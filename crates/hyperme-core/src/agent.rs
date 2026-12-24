@@ -53,6 +53,8 @@ pub struct Limits {
     pub reads: Duration,
     /// The request ends this long after the start, whatever is happening.
     pub end: Duration,
+    /// The most reads of a request; one more ends the reads, and those over it do not run.
+    pub most_reads: usize,
     /// This many equal reads end the reads; the last of them does not run (R-11).
     pub equal_reads: usize,
     /// What the request may cost, in USD, by `prices` (R-47).
@@ -85,6 +87,7 @@ impl Params {
             bounds: Bounds::Request(Limits {
                 reads: Duration::from_secs(15),
                 end: Duration::from_secs(20),
+                most_reads: MOST_READS,
                 equal_reads: 3,
                 usd: 0.25,
                 prices,
@@ -103,12 +106,21 @@ impl Params {
     }
 }
 
+/// The most reads of one request. Every prompt holds all the reads before it, and over 100,000
+/// tokens a model may cost several times more than the catalogue says (Claude Haiku 5.5: five
+/// times), which the cost stop would not see. A read is at most [`access::READ_LIMIT`], 16,000
+/// characters: 8,000 tokens at 2 characters each, a dense text (JSON, ids; prose is lighter). So
+/// 10 reads are 80,000 tokens, and 20,000 are left for the rules, the tools and the question.
+const MOST_READS: usize = 80_000 * 2 / access::READ_LIMIT;
+
 /// Which limit ended the reads or the request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
     Rounds,
     Time,
     Cost,
+    /// More reads than a request may make.
+    Reads,
     /// The same read asked for too many times.
     Repeated,
 }
@@ -139,13 +151,20 @@ pub enum Outcome {
         tokens_in: u64,
         tokens_out: u64,
     },
-    /// The model asked for these changes, in order, and none was done (R-31, R-34).
-    Changes(Vec<Change>),
+    /// The model asked for these changes and none was done (R-31, R-34).
+    Changes {
+        /// In the order asked.
+        changes: Vec<Change>,
+        /// What the same reply asked of tools it was not offered, so the user hears of it too.
+        /// The names are the model's own words and may quote what it read.
+        not_offered: Vec<Change>,
+    },
     /// A limit ended the request and the model gave no whole answer. The caller says which reads
     /// were made and which failed (R-9).
     Stopped {
         why: Stop,
-        /// What the model had written of its last answer when the time ended; often empty.
+        /// What the model had written of its answer when the time ended; often empty. Never the
+        /// text of a round that called a tool or could have asked for a change (R-12).
         text: String,
         ran: Vec<Ran>,
     },
@@ -219,7 +238,8 @@ enum Step {
 enum Next {
     /// One step for each call, in order, and what ends the reads, if something does.
     Steps(Vec<Step>, Option<Stop>),
-    Propose(Vec<Change>),
+    /// The changes, and the calls of the same reply to tools that were not offered.
+    Propose(Vec<Change>, Vec<Change>),
     Fail(Error),
 }
 
@@ -238,11 +258,17 @@ fn next(
     let mut stop = limits.and_then(|limits| state.over(limits, now));
     let mut asked: Vec<(&str, &Value)> = state.asked.iter().map(|(n, a)| (n.as_str(), a)).collect();
     let (mut steps, mut changes, mut broken_change) = (Vec::new(), Vec::new(), false);
+    let mut unknown = Vec::new();
     for call in calls {
+        let asked_for = || Change {
+            tool: call.name.clone(),
+            arguments: call.arguments.clone(),
+        };
         let Some(tool) = offered.iter().find(|t| t.name == call.name) else {
             if !tell {
                 return Next::Fail(not_offered(&call.name, tools, params.about_mail));
             }
+            unknown.push(asked_for());
             steps.push(Step::Refuse(
                 "That tool is not available; answer without it.",
             ));
@@ -254,10 +280,7 @@ fn next(
             broken_change |= !reads;
             Step::Refuse("The arguments did not fit the tool's schema; answer without it.")
         } else if !reads {
-            changes.push(Change {
-                tool: call.name.clone(),
-                arguments: call.arguments.clone(),
-            });
+            changes.push(asked_for());
             Step::Refuse(
                 "Not done: another change of the same reply did not fit its schema. Ask for all of \
                  them again.",
@@ -265,8 +288,12 @@ fn next(
         } else {
             asked.push((call.name.as_str(), &call.arguments));
             let equal = asked.iter().filter(|a| Some(*a) == asked.last()).count();
-            if stop.is_none() && limits.is_some_and(|limits| equal >= limits.equal_reads) {
-                stop = Some(Stop::Repeated);
+            if let (None, Some(limits)) = (stop, limits) {
+                if equal >= limits.equal_reads {
+                    stop = Some(Stop::Repeated);
+                } else if asked.len() > limits.most_reads {
+                    stop = Some(Stop::Reads);
+                }
             }
             if stop.is_some() {
                 Step::Refuse("Not read: no more reads in this request.")
@@ -279,7 +306,7 @@ fn next(
     if changes.is_empty() || broken_change {
         Next::Steps(steps, stop)
     } else {
-        Next::Propose(changes)
+        Next::Propose(changes, unknown)
     }
 }
 
@@ -352,6 +379,7 @@ pub async fn run<M: AnswerModel + Sync>(
         tokens: Tokens::default(),
         stopped: None,
     };
+    let only_reads = tools.iter().all(|tool| tool.class == ToolClass::Read);
     let end = params.limits().map(|limits| state.start + limits.end);
     let rounds = rounds(model, messages, tools, &params, runner, on_text, &mut state);
     let Some(end) = end else {
@@ -361,8 +389,9 @@ pub async fn run<M: AnswerModel + Sync>(
     let ended = tokio::time::timeout_at(end, rounds).await;
     ended.unwrap_or_else(|_| Outcome::Stopped {
         why: Stop::Time,
-        // A round that could still call a tool may have been about to (R-12).
-        text: if state.last && !state.called {
+        // A round with a change on offer may have been about to ask for one: its "Added it" is
+        // not given (R-12). With only reads on offer the text is the start of the answer.
+        text: if !state.called && (state.last || only_reads) {
             state.text
         } else {
             String::new()
@@ -494,7 +523,12 @@ async fn rounds<M: AnswerModel + Sync>(
         }
         let steps = match next(&calls, offered, tools, params, state, Instant::now()) {
             Next::Fail(error) => return Outcome::Failed(error),
-            Next::Propose(changes) => return Outcome::Changes(changes),
+            Next::Propose(changes, not_offered) => {
+                return Outcome::Changes {
+                    changes,
+                    not_offered,
+                };
+            }
             Next::Steps(steps, stop) => {
                 state.stopped = state.stopped.or(stop);
                 steps

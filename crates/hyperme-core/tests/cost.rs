@@ -182,5 +182,10 @@ fn a_requests_cost_counts_the_cache_at_its_own_prices() {
         ..haiku.clone()
     };
     assert!((usd(&no_cache_prices) - (0.10 + 0.10 + 0.20 + 0.50)).abs() < 1e-9);
-    assert!(TokenPrices::of(&ModelEntry::named("llama-local")).is_none());
+    let (mut no_input, mut no_output) = (haiku.clone(), haiku.clone());
+    no_input.price_input_per_million_usd = None;
+    no_output.price_output_per_million_usd = None;
+    for lacking in [no_input, no_output, ModelEntry::named("llama-local")] {
+        assert!(TokenPrices::of(&lacking).is_none(), "{lacking:?}");
+    }
 }

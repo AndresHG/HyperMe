@@ -262,27 +262,12 @@ async fn text_can_wait_until_its_round_is_final() {
     assert!(model.sent(1).contains("Added it."), "{}", model.sent(1));
 }
 
-/// AC-1 (R-8): Chat keeps its values on the shared loop: three rounds, the last with no tool, and
-/// text shown as it arrives, once, also when it comes before a call.
-#[tokio::test(start_paused = true)]
-async fn chat_keeps_three_rounds_and_its_early_text() {
-    let day = || call(DAY_CONTEXT, json!({"range": "today"}));
-    let model = Scripted::new(vec![
-        vec![say("Let me look. "), day()],
-        vec![day()],
-        // Longer than the deadline, shorter than `idle`: Chat passes each in its place.
-        vec![
-            (
-                Duration::from_secs(3),
-                AnswerEvent::Text("The dentist ".to_owned()),
-            ),
-            say("at 15:00."),
-        ],
-    ]);
+/// One Chat question about today, with a deadline of 2 s and an idle limit of 5 s.
+async fn ask_chat(model: &Scripted) -> (AnswerOutcome, Vec<String>) {
     let config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("config.toml")).unwrap();
     let rows = DayRows::new(&config.commands.day);
     let answers = Answers {
-        model: &model,
+        model,
         day_rows: &rows,
         search: Vec::new(),
         deadline: Duration::from_secs(2),
@@ -306,6 +291,37 @@ async fn chat_keeps_three_rounds_and_its_early_text() {
     let outcome = answers
         .answer(&question, &Runner::default(), |t| shown.push(t.to_owned()))
         .await;
+    (outcome, shown)
+}
+
+/// AC-1 (R-8): Chat's first word has its deadline, not its longer idle limit.
+#[tokio::test(start_paused = true)]
+async fn chats_first_word_has_the_deadline() {
+    let start = Instant::now();
+    let model = Scripted::new(vec![vec![after(3, say("late"))]]);
+    let (outcome, _) = ask_chat(&model).await;
+    assert!(matches!(outcome, AnswerOutcome::TooLong), "{outcome:?}");
+    assert_eq!(start.elapsed().as_secs(), 2);
+}
+
+/// AC-1 (R-8): Chat keeps its values on the shared loop: three rounds, the last with no tool, and
+/// text shown as it arrives, once, also when it comes before a call.
+#[tokio::test(start_paused = true)]
+async fn chat_keeps_three_rounds_and_its_early_text() {
+    let day = || call(DAY_CONTEXT, json!({"range": "today"}));
+    let model = Scripted::new(vec![
+        vec![say("Let me look. "), day()],
+        vec![day()],
+        // Longer than the deadline, shorter than `idle`: Chat passes each in its place.
+        vec![
+            (
+                Duration::from_secs(3),
+                AnswerEvent::Text("The dentist ".to_owned()),
+            ),
+            say("at 15:00."),
+        ],
+    ]);
+    let (outcome, shown) = ask_chat(&model).await;
     assert_eq!(model.offered(), [1, 1, 0]);
     assert_eq!(shown, ["Let me look. ", "The dentist ", "at 15:00."]);
     assert!(
@@ -431,20 +447,87 @@ async fn cached_tokens_do_not_reach_the_cost_limit_early() {
     assert_eq!(model.offered(), [1, 1]);
 }
 
-/// R-9 (critic of slice 1a): text that is not shown does not stop the clock. A round that writes
-/// a little at a time ends at 20 s; it could still have called a tool, so its text is not given.
-#[tokio::test(start_paused = true)]
-async fn held_text_does_not_stop_the_clock() {
+/// A request with `tools` on offer whose round writes a word every 3 s, 60 s long: how it ended
+/// at 20 s, and what was shown.
+async fn cut_while_writing(tools: &[&Tool]) -> (Outcome, usize) {
     let start = Instant::now();
-    let trickle = (0..20).map(|_| after(4, say("word "))).collect();
+    let trickle = (0..20).map(|_| after(3, say("word "))).collect();
     let model = Scripted::new(vec![trickle]);
-    let (outcome, shown, _) = go(&model, agent()).await;
+    let mut shown = 0;
+    let messages = vec![Message::User("x".to_owned())];
+    let runner = Runner::default();
+    let outcome = run(&model, messages, tools, agent(), &runner, |_| shown += 1).await;
     assert_eq!(start.elapsed().as_secs(), 20);
+    (outcome, shown)
+}
+
+/// R-9 (critic of slice 1a): text that is not shown does not stop the clock. With only reads on
+/// offer, what was written by 20 s is the start of an answer and comes back with why it stopped.
+#[tokio::test(start_paused = true)]
+async fn an_answer_cut_at_the_end_comes_back_as_far_as_it_got() {
+    let (outcome, shown) = cut_while_writing(&[&look()]).await;
+    assert!(
+        matches!(&outcome, Outcome::Stopped { why: Stop::Time, text, .. }
+            if *text == "word ".repeat(6)),
+        "{outcome:?}"
+    );
+    assert_eq!(shown, 0);
+}
+
+/// R-12: with a change on offer the round could still have asked for it, so its words, which may
+/// say it was done, are not given.
+#[tokio::test(start_paused = true)]
+async fn text_cut_at_the_end_is_dropped_when_a_change_was_on_offer() {
+    let mut create = named("create_event");
+    create.class = ToolClass::Outside;
+    let (outcome, shown) = cut_while_writing(&[&look(), &create]).await;
     assert!(
         matches!(&outcome, Outcome::Stopped { why: Stop::Time, text, .. } if text.is_empty()),
         "{outcome:?}"
     );
-    assert!(shown.is_empty(), "{shown:?}");
+    assert_eq!(shown, 0);
+}
+
+/// R-9: a round that has begun to write goes on after 15 s, but a read it asks for then does not
+/// run: the last round is asked instead.
+#[tokio::test(start_paused = true)]
+async fn a_read_asked_for_after_the_reads_stop_does_not_run() {
+    let model = Scripted::new(vec![
+        vec![say("Let me look."), after(16, look_for("a"))],
+        vec![say("I found nothing.")],
+    ]);
+    let (outcome, _, runner) = go(&model, agent()).await;
+    assert!(matches!(outcome, Outcome::Answered { .. }), "{outcome:?}");
+    assert!(runner.ran.lock().unwrap().is_empty());
+    assert_eq!(model.offered(), [1, 0]);
+}
+
+/// R-20, R-47: a request makes at most 10 reads, over all its replies, so its prompt cannot grow
+/// into a dearer price. Those over it go back as not run.
+#[tokio::test(start_paused = true)]
+async fn reads_over_the_most_of_a_request_do_not_run() {
+    let reads = |from: usize| (from..from + 6).map(|n| look_for(&n.to_string())).collect();
+    let model = Scripted::new(vec![reads(0), reads(6), vec![say("Found ten.")]]);
+    let (outcome, _, runner) = go(&model, agent()).await;
+    assert!(matches!(outcome, Outcome::Answered { .. }), "{outcome:?}");
+    assert_eq!(runner.ran.lock().unwrap().len(), 10);
+    assert_eq!(model.sent(2).matches("Not read").count(), 2);
+    assert_eq!(model.offered(), [1, 1, 0]);
+}
+
+/// R-47: tokens written to the cache count too, at twice the input price when the catalogue has
+/// none for them: 200,000 tokens cost 20 cents, and 30 when half of them were written.
+#[tokio::test(start_paused = true)]
+async fn cache_written_tokens_reach_the_cost_limit() {
+    for (written, reads) in [(0, 1), (100_000, 0)] {
+        let cached = AnswerEvent::Cached { read: 0, written };
+        let model = Scripted::new(vec![
+            vec![look_for("a"), used(200_000), (Duration::ZERO, cached)],
+            vec![say("Friday.")],
+        ]);
+        let (_, _, runner) = go(&model, agent()).await;
+        assert_eq!(runner.ran.lock().unwrap().len(), reads, "{written}");
+    }
 }
 
 /// R-9, R-12: a last round that still calls a tool ends the request with what was read and why
@@ -594,7 +677,7 @@ async fn a_dropped_request_starts_nothing_more() {
 }
 
 /// R-31, R-34, R-12: the changes of a reply come back as a list, in order, with nothing run and
-/// its words not shown. When one of them does not fit its schema none is returned: the model asks
+/// its words not shown; a call to a tool that was not offered comes back beside them. When one of them does not fit its schema none is returned: the model asks
 /// for all of them again.
 #[tokio::test(start_paused = true)]
 async fn changes_come_back_as_a_list_and_nothing_runs() {
@@ -609,6 +692,7 @@ async fn changes_come_back_as_a_list_and_nothing_runs() {
             look_for("a"),
             add(json!("one")),
             add(json!("two")),
+            call("send_mail", json!({})),
         ],
     ]);
     let runner = Runner::default();
@@ -618,7 +702,11 @@ async fn changes_come_back_as_a_list_and_nothing_runs() {
         shown.push(t.to_owned())
     })
     .await;
-    let Outcome::Changes(changes) = outcome else {
+    let Outcome::Changes {
+        changes,
+        not_offered,
+    } = outcome
+    else {
         panic!("{outcome:?}");
     };
     let change = |q: &str| Change {
@@ -626,6 +714,11 @@ async fn changes_come_back_as_a_list_and_nothing_runs() {
         arguments: json!({ "q": q }),
     };
     assert_eq!(changes, [change("one"), change("two")]);
+    let send = Change {
+        tool: "send_mail".to_owned(),
+        arguments: json!({}),
+    };
+    assert_eq!(not_offered, [send]);
     assert!(model.sent(1).contains("Not done"), "{}", model.sent(1));
     assert!(runner.ran.lock().unwrap().is_empty());
     assert!(shown.is_empty(), "{shown:?}");
@@ -688,13 +781,19 @@ fn read(tools: &[&str]) -> ToolLists {
 async fn only_real_reads() {
     let off = ToolLists {
         off: vec!["get_event".to_owned()],
-        ..read(&["create_draft", "create_event"])
+        ..read(&["create_draft", "create_event", "update_draft"])
     };
-    let registry = registry(&[("google", off), ("linear", read(&["save_issue"]))]);
+    let registry = registry(&[
+        ("google", off),
+        ("linear", read(&["save_issue", "save_comment"])),
+    ]);
     for (id, tool, runs) in [
         ("google", "create_draft", false),
         ("google", "create_event", false),
         ("linear", "save_issue", false),
+        // No `[[actions]]` entry names these two: only the preset's lists keep them out.
+        ("google", "update_draft", false),
+        ("linear", "save_comment", false),
         ("pages", "make_page", false),
         ("google", "get_event", false),
         ("google", "list_events", true),

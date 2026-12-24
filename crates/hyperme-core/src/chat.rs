@@ -279,7 +279,9 @@ fn outcome(ended: Outcome, day_offered: bool) -> AnswerOutcome {
         Outcome::Failed(error) => AnswerOutcome::Failed(error),
         Outcome::TooLong => AnswerOutcome::TooLong,
         // Chat offers only read tools and has none of the agent's limits, so neither comes.
-        Outcome::Changes(_) | Outcome::Stopped { .. } => AnswerOutcome::Failed(agent::no_answer()),
+        Outcome::Changes { .. } | Outcome::Stopped { .. } => {
+            AnswerOutcome::Failed(agent::no_answer())
+        }
     }
 }
 
