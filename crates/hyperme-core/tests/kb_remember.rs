@@ -115,6 +115,37 @@ fn since_when_and_by_when() {
             due("en enero", "2027-01"),
             "- signs 📅 2027-01 (2026-12-24) · told",
         ),
+        // A month said is a month, whatever day the model made of it, and no day is made up.
+        (
+            "signs in January",
+            due("in January", "2027-01-01"),
+            "- signs 📅 2027-01 (2026-12-24) · told",
+        ),
+        (
+            "leads it desde marzo de 2026",
+            since("desde marzo de 2026", "2026-03-01"),
+            "- signs (2026-03) · told",
+        ),
+        (
+            "leads it since 2021",
+            since("since 2021", "2021-01-01"),
+            "- signs (2021) · told",
+        ),
+        (
+            "signs at the end of January",
+            due("end of January", "2027-01-31"),
+            "- signs 📅 2027-01-31 (2026-12-24) · told",
+        ),
+        (
+            "signs on the 30th of February",
+            due("30th of February", "2027-02-30"),
+            "- signs (2026-12-24) · told",
+        ),
+        (
+            "signs some time",
+            due("some time", "2027-13"),
+            "- signs (2026-12-24) · told",
+        ),
         // Our own reading wins over the model's slip.
         (
             "firma mañana",
@@ -162,6 +193,12 @@ fn the_sentence_is_only_words() {
             "signs #commitment 📅 2027-01-15 · told #private ^f0q7r4c9ze",
             "signs",
         ),
+        ("signs 📅 2027-01-15 📅 2027-02-01", "signs"),
+        ("signs #commitment #status", "signs"),
+        ("signs (2021) #private #private", "signs (2021)"),
+        ("met [[[[Acme]]]]", "met Acme"),
+        ("met [[Acme|a [[Alex]] b]]", "met Acme|a Alex b"),
+        ("met [[Acme", "met Acme"),
         ("[x] signs", "signs"),
         ("- signs", "signs"),
         ("works there (2021)", "works there (2021)"),
@@ -187,8 +224,11 @@ fn on_another_page_it_keeps_its_name() {
     let moved = read.clone().on_another_page();
     assert_eq!(moved.fact.words, "the Apollo pilot: delivers the report");
     assert_eq!(moved.names, ["the Apollo pilot", "Acme"]);
-    let named = told(json!({"sentence": "in March Apollo ends", "about": "Apollo"})).unwrap();
-    assert_eq!(named.on_another_page().fact.words, "in March Apollo ends");
+    let named = json!({"sentence": "reports to Ana García", "about": "[[Ana]]"});
+    let named = told(named).unwrap().on_another_page();
+    assert_eq!(named.fact.words, "Ana: reports to Ana García");
+    let mine = told(json!({"sentence": "delivers it", "about": "me"})).unwrap();
+    assert_eq!(mine.clone().on_another_page(), mine);
     let nobody = told(json!({"sentence": "is away"})).unwrap();
     assert_eq!(nobody.clone().on_another_page(), nobody);
 }

@@ -27,6 +27,7 @@ fn folder() -> Folder {
             page("alex", person, "Alex Example"),
         ),
         ("people/Ana Ruiz.md", page("ana", person, "Ana Ruiz")),
+        ("people/Diego Vega.md", page("diego", person, "Diego Vega")),
         ("people/Inés Núñez.md", page("ines", person, "Inés Núñez")),
         ("people/Sam Sample.md", page("sam", person, "Sam Sample")),
         ("people/Sam Ortiz.md", page("ortiz", person, "Sam Ortiz")),
@@ -200,20 +201,58 @@ fn once_each() {
     );
 }
 
-/// What stands inside a link is not looked at, and the first word of a sentence has its capital
-/// anyway.
+/// A name with more of a name beside it may be somebody else's, whatever is between them and
+/// whichever name the model gave first.
+#[test]
+fn what_may_be_a_longer_name_is_asked() {
+    for (words, names, said, page) in [
+        ("met Ana de la Fuente", &["Ana"][..], "Ana", "ana"),
+        ("met Ana van Dijk", &["Ana"], "Ana", "ana"),
+        ("met Diego del Valle", &["Diego"], "Diego", "diego"),
+        ("met Ana García", &["García", "Ana"], "Ana", "ana"),
+        ("met Ana GARCÍA", &["Ana"], "Ana", "ana"),
+        ("met Ana (García)", &["Ana"], "Ana", "ana"),
+        ("met Juan Vega", &["Juan", "Vega"], "Vega", "diego"),
+        ("met Juan de Vega", &["Vega"], "Vega", "diego"),
+        ("Juan Vega owes it", &["Vega"], "Vega", "diego"),
+        // A needless question, and the price of the line above.
+        ("Ayer Ana firmó", &["Ana"], "Ana", "ana"),
+    ] {
+        check(words, names, words, &[open(said, &[page])]);
+    }
+    check(
+        "met Ana [[Acme|García]]",
+        &["Ana"],
+        "met Ana [[Acme|García]]",
+        &[open("Ana", &["ana"])],
+    );
+    check(
+        "knows Diego de Acme",
+        &["Diego", "Acme"],
+        "knows [[Diego Vega|Diego]] de [[Acme]]",
+        &[],
+    );
+    check(
+        "met Ana\u{2011}Belén and Ana\u{2013}Belén",
+        &["Ana"],
+        "met Ana\u{2011}Belén and Ana\u{2013}Belén",
+        &[],
+    );
+    check(
+        "the CEO Ana asked",
+        &["Ana"],
+        "the CEO [[Ana Ruiz|Ana]] asked",
+        &[],
+    );
+}
+
+/// What stands inside a link is not looked at.
 #[test]
 fn what_is_beside_it() {
     check(
         "asked [[Alex Example|Sam]] twice",
         &["Sam"],
         "asked [[Alex Example|Sam]] twice",
-        &[],
-    );
-    check(
-        "Ayer Ana firmó",
-        &["Ana"],
-        "Ayer [[Ana Ruiz|Ana]] firmó",
         &[],
     );
     check("met Ana, Ruiz too", &["Ana Ruiz"], "met Ana, Ruiz too", &[]);
@@ -276,7 +315,7 @@ fn the_answer_is_a_link() {
 fn a_page_that_cannot_be_read_still_counts() {
     for broken in [None, Some("---\nid: [\n---\n# Sam Ortiz\n".to_owned())] {
         let mut folder = folder();
-        folder[5].1 = broken;
+        folder[6].1 = broken;
         let linked = link_in(&folder, "own", "works with Sam", &["Sam"], &[]);
         assert_eq!(linked.words, "works with Sam");
         assert_eq!(linked.open, [open("Sam", &["people/Sam Ortiz.md", "sam"])]);
@@ -365,7 +404,7 @@ fn from_the_sentence_to_both_pages() {
         path: folder[n].0,
         text: folder[n].1.as_deref().unwrap(),
     };
-    let pages = [of("alex", 1), of("acme", 6), of("pilot", 7)];
+    let pages = [of("alex", 1), of("acme", 7), of("pilot", 8)];
     let (_, edits) = tell(&fact, None, pages[0], "2026-12-24");
     let mut change = Change {
         edits,

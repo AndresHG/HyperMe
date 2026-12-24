@@ -94,11 +94,19 @@ pub struct Renamed {
 pub fn renamed(was: &str, page: Page<'_>, names: &Names) -> Option<Renamed> {
     let header = page::header(page.text).ok()?;
     let old = file(was);
-    let taken = key(old) != key(file(page.path)) && names.file_of_another(old, page.id);
+    let (by_file, by_any) = names.of_another(old, page.id);
+    let same = key(old) == key(file(page.path));
+    let taken = by_file && !same;
+    // The links that had the folder, as those to one of two with the name do.
+    let by_path = if same {
+        key(was) != key(page.path)
+    } else {
+        by_any
+    };
     let path = was.strip_suffix(".md").unwrap_or(was);
     let mut all = header.aliases.as_slice().to_vec();
     let had = all.len();
-    for name in [Some(old), taken.then_some(path)].into_iter().flatten() {
+    for name in [Some(old), by_path.then_some(path)].into_iter().flatten() {
         let has = |n: &str| key(n) == key(name);
         if !has(file(page.path)) && !all.iter().any(|n| has(n)) {
             all.push(name.to_owned());

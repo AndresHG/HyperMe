@@ -8,7 +8,7 @@ use super::change::Open;
 use super::copies::{Names, file, key};
 use super::merge::{file_name, is_name};
 use super::page::{self, Kind};
-use super::who::{Asked, Known, Who, who};
+use super::who::{Asked, Known, PARTICLES, Who, who};
 
 /// Whom the words of a fact may name.
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +37,11 @@ const USER: [&str; 9] = [
     "me", "yo", "mi", "i", "myself", "we", "us", "nosotros", "nosotras",
 ];
 
+/// Whether a name is the user, said by themselves.
+pub(super) fn is_user(name: &str) -> bool {
+    USER.contains(&name.trim().to_lowercase().as_str())
+}
+
 impl Mentions<'_> {
     /// The words with a link at the first place of each name that is clearly one page's.
     pub fn link(&self, words: &str) -> Linked {
@@ -50,15 +55,14 @@ impl Mentions<'_> {
             .map(|p| p.page.clone())
             .collect();
         let mut open: Vec<Open> = Vec::new();
-        for spots in self.spots(words, &tokens) {
+        let given: Vec<_> = self
+            .given()
+            .flat_map(|n| places(words, &tokens, n))
+            .collect();
+        for spots in self.spots(words, &tokens, &given) {
             let free = |spot: &Range<usize>| !taken[spot.clone()].contains(&true);
             let free: Vec<_> = spots.into_iter().filter(free).collect();
-            let alone = |spot: &&Range<usize>| {
-                let part = |n: usize| tokens[n].capital && !taken[n];
-                let before = spot.start > 1 && tokens[spot.start].follows && part(spot.start - 1);
-                let after = tokens.get(spot.end).is_some_and(|t| t.follows) && part(spot.end);
-                !before && !after
-            };
+            let alone = |spot: &&Range<usize>| !in_a_longer_name(&tokens, &given, spot);
             let whole = free.iter().find(alone);
             let Some(spot) = whole.or(free.first()) else {
                 continue;
@@ -78,11 +82,11 @@ impl Mentions<'_> {
                 ),
             };
             let pages = match found {
-                // The answer was of the first place.
+                Who::One(page) if page == self.own || done.contains(&page) => Vec::new(),
+                // The answer was of the first place. Without one, beside a word that may be more of
+                // the name, it may be somebody else.
                 Who::One(page) if chosen.is_some() || whole.is_some() => {
-                    if page == self.own || done.contains(&page) {
-                        Vec::new()
-                    } else if let Some(link) = self.files.link_to(&page, said) {
+                    if let Some(link) = self.files.link_to(&page, said) {
                         links.push((at.clone(), link));
                         done.push(page);
                         Vec::new()
@@ -90,7 +94,6 @@ impl Mentions<'_> {
                         vec![page]
                     }
                 }
-                // Beside a word that may be more of the name, it may be somebody else.
                 Who::One(page) => vec![page],
                 Who::Ask(pages) | Who::Suggest(pages) => pages,
                 Who::Nobody => Vec::new(),
@@ -114,20 +117,27 @@ impl Mentions<'_> {
         }
     }
 
+    fn given(&self) -> impl Iterator<Item = &str> {
+        let names = self.names.iter().map(String::as_str);
+        names.filter(|n| !is_user(n))
+    }
+
     /// The places of each name, the longest name first. A longer name of a known page counts where
     /// it stands over one that was given: "the Acme pilot" is not Acme.
-    fn spots(&self, words: &str, tokens: &[Token]) -> Vec<Vec<Range<usize>>> {
-        let given = self.names.iter().map(String::as_str);
-        let given = given.filter(|n| !USER.contains(&n.trim().to_lowercase().as_str()));
-        let mut all: Vec<_> = given.map(|n| places(words, tokens, n)).collect();
-        let over: Vec<_> = all.iter().flatten().cloned().collect();
+    fn spots(
+        &self,
+        words: &str,
+        tokens: &[Token],
+        given: &[Range<usize>],
+    ) -> Vec<Vec<Range<usize>>> {
+        let mut all: Vec<_> = self.given().map(|n| places(words, tokens, n)).collect();
         let holds = |long: &Range<usize>, short: &Range<usize>| {
             long.len() > short.len() && long.start <= short.start && short.end <= long.end
         };
         for page in self.known {
             for name in std::iter::once(&page.name).chain(&page.aliases) {
                 let mut longer = places(words, tokens, name);
-                longer.retain(|long| over.iter().any(|short| holds(long, short)));
+                longer.retain(|long| given.iter().any(|short| holds(long, short)));
                 all.push(longer);
             }
         }
@@ -137,15 +147,40 @@ impl Mentions<'_> {
     }
 }
 
+/// Whether the word beside a place may be more of the name: "Ana García", "Ana de la Fuente", "María
+/// Ana". Past a "de" it is not, when it is a name of its own: "Diego de Acme".
+fn in_a_longer_name(tokens: &[Token], given: &[Range<usize>], spot: &Range<usize>) -> bool {
+    let after = || {
+        let mut n = spot.end;
+        while tokens.get(n).is_some_and(|t| t.follows && t.particle) {
+            n += 1;
+        }
+        let own = n > spot.end && given.iter().any(|g| g.start == n);
+        tokens.get(n).is_some_and(|t| t.follows && t.capital) && !own
+    };
+    let before = || {
+        let mut n = spot.start;
+        while n > 0 && tokens[n].follows && tokens[n - 1].particle {
+            n -= 1;
+        }
+        let own = n < spot.start && given.iter().any(|g| g.end == n);
+        n > 0 && tokens[n].follows && tokens[n - 1].capital && !own
+    };
+    after() || before()
+}
+
 /// A word of a sentence, with what is joined to it: "ana@acme.example", "Ana-Belén", "O'Brien".
+/// Where a link leads is no word of it, only what it shows.
 struct Token {
     at: Range<usize>,
     key: String,
     /// Inside a link.
     linked: bool,
-    /// It may be part of a name: "García", and not "CEO".
+    /// It may be part of a name: "García" and "GARCÍA", and not "CEO".
     capital: bool,
-    /// Only spaces are between it and the word before.
+    /// "de la", "van": between the parts of a name.
+    particle: bool,
+    /// Nothing but spaces, brackets and quotes is between it and the word before.
     follows: bool,
 }
 
@@ -153,11 +188,32 @@ fn tokens(text: &str) -> Vec<Token> {
     let letter = |c: char| {
         c.is_alphanumeric() || matches!(c, '+' | '#' | '_') || ('\u{300}'..='\u{36f}').contains(&c)
     };
-    let joins = |c: char| matches!(c, '-' | '@' | '.' | '/' | '\'' | '\u{2019}' | '&');
+    let joins = |c: char| {
+        let hyphen = matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{2013}');
+        hyphen || matches!(c, '@' | '.' | '/' | '\'' | '\u{2019}' | '&')
+    };
+    let open = |c: char| c.is_whitespace() || "[]()\"\u{201c}\u{201d}\u{ab}\u{bb}".contains(c);
+    // Each link whole, and where what it shows begins.
+    let mut links: Vec<(Range<usize>, usize)> = Vec::new();
+    let mut at = 0;
+    while let Some(close) = text[at..].find("]]").map(|n| at + n) {
+        if let Some(start) = text[at..close].rfind("[[").map(|n| at + n) {
+            let shown = text[start..close]
+                .rfind('|')
+                .map_or(start + 2, |n| start + n + 1);
+            links.push((start..close + 2, shown));
+        }
+        at = close + 2;
+    }
+    let hidden = |at: usize| {
+        links
+            .iter()
+            .any(|(all, shown)| (all.start..*shown).contains(&at))
+    };
     let mut all: Vec<Token> = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
-        if !letter(c) {
+        if !letter(c) || hidden(start) {
             continue;
         }
         let mut end = start + c.len_utf8();
@@ -175,16 +231,19 @@ fn tokens(text: &str) -> Vec<Token> {
             .iter()
             .find_map(|s| word.strip_suffix(s));
         let word = own.filter(|w| !w.is_empty()).unwrap_or(word);
-        let end = start + word.len();
-        let before = &text[..start];
         let last = all.last().map_or(0, |t| t.at.end);
+        let mut gap = text[last..start].char_indices();
+        let letters = word.chars().count();
+        let low = word.to_lowercase();
         all.push(Token {
-            at: start..end,
+            at: start..start + word.len(),
             key: key(word),
-            linked: before.rfind("[[") > before.rfind("]]") && text[end..].contains("]]"),
+            linked: links.iter().any(|(all, _)| all.contains(&start)),
             capital: word.starts_with(char::is_uppercase)
-                && (word.chars().count() == 1 || word.contains(char::is_lowercase)),
-            follows: !all.is_empty() && text[last..start].trim().is_empty(),
+                && (letters == 1 || letters > 4 || word.contains(char::is_lowercase)),
+            particle: PARTICLES.contains(&low.as_str())
+                || matches!(low.as_str(), "del" | "di" | "do" | "dos" | "du"),
+            follows: !all.is_empty() && gap.all(|(n, c)| open(c) || hidden(last + n)),
         });
     }
     all

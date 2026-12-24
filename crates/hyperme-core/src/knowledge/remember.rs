@@ -4,11 +4,12 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use time::PrimitiveDateTime;
+use time::{Date, Month, PrimitiveDateTime};
 
 use super::change::{Detail, Open};
 use super::copies::shown;
 use super::fact::{Fact, FactKind, is_date, one_line};
+use super::link::is_user;
 use super::who::words;
 use crate::commands::dates::{Reading, check_one, said_in};
 use crate::commands::tools::{object, text, when};
@@ -24,7 +25,7 @@ pub fn schema() -> Value {
     let mut fields = vec![
         text(
             "sentence",
-            "The fact as one short sentence, without the name when it starts with it: \"prefers a call to email\".",
+            "The fact as one short sentence, without the name when it starts with it, and in lower case unless it starts with another name: \"prefers a call to email\".",
         ),
         text(
             "about",
@@ -106,17 +107,17 @@ impl Told {
         let list = |all: Vec<String>| all.into_iter().filter_map(some).take(MOST).collect();
         // No reader of ours for "since Friday": it looks forward, and that Friday is behind.
         let since = answer.date.filter(|words| said_in(words, heard));
-        let since = since.and(answer.date_iso).filter(|day| is_date(day));
+        let since = since.and_then(|words| as_said(&words, &answer.date_iso?));
         let (words, day) = (answer.due.as_deref(), answer.due_iso.as_deref());
         let due = check_one(words, day, heard, now, rules, Reading::Task);
-        let due = due.map(|d| d.value().chars().take(10).collect::<String>());
+        let due = due.and_then(|d| as_said(words?, d.value().get(..10).unwrap_or(d.value())));
         Some(Self {
-            about: answer.about.and_then(some),
-            names: list(answer.names),
+            about: answer.about.map(|name| plain(&name)).and_then(some),
+            names: list(answer.names.iter().map(|name| plain(name)).collect()),
             fact: Fact {
                 words: only_words(&some(answer.sentence)?)?,
                 kind: answer.kind,
-                due: due.filter(|day| is_date(day) && day.len() > 4),
+                due: due.filter(|day| day.len() > 4),
                 dates: Some(since.unwrap_or_else(|| now.date().to_string())),
                 told: true,
                 private: answer.sensitive != Some(false),
@@ -127,15 +128,13 @@ impl Told {
     }
 
     /// For a page that is not whom it was about: the user chose another, or a card asked who owes
-    /// it. The sentence was told without the name, which goes back in front.
+    /// it. The sentence was told without the name, which goes back in front, also when it is in it
+    /// already: "Ana" may be there as part of somebody else's.
     pub fn on_another_page(mut self) -> Self {
-        let Some(about) = self.about.clone() else {
+        let Some(about) = self.about.clone().filter(|name| !is_user(name)) else {
             return self;
         };
-        let (name, said) = (words(&about), words(&self.fact.words));
-        if !said.windows(name.len().max(1)).any(|w| w == name) {
-            self.fact.words = format!("{about}: {}", self.fact.words);
-        }
+        self.fact.words = format!("{about}: {}", self.fact.words);
         self.names.insert(0, about);
         self
     }
@@ -152,18 +151,92 @@ impl Told {
     }
 }
 
-/// A model's sentence without what a line would read as something else: links nobody checked, a box,
-/// and the marks at its end. Dates in brackets are words of the sentence.
-fn only_words(sentence: &str) -> Option<String> {
-    let plain = shown(sentence);
-    let mut rest = plain.trim();
-    while let Some(less) = ["- ", "[ ] ", "[x] ", "[X] "]
-        .iter()
-        .find_map(|mark| rest.strip_prefix(mark))
-    {
-        rest = less.trim_start();
+const MONTHS: [&str; 24] = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+/// Around a month or a year without making a day of it.
+const AROUND: [&str; 28] = [
+    "in", "on", "by", "the", "of", "since", "from", "before", "next", "this", "last", "early",
+    "late", "mid", "en", "el", "la", "de", "del", "para", "desde", "antes", "este", "proximo",
+    "pasado", "que", "viene", "a",
+];
+
+/// A model's day, when there is one, no finer than its words: "in January" is a month, whatever day
+/// came with it.
+fn as_said(said: &str, day: &str) -> Option<String> {
+    let mut parts = day.split('-').map(|part| part.parse::<u16>().ok());
+    let mut part = || parts.next().flatten();
+    let (year, month, date) = (part()?, part().unwrap_or(1), part().unwrap_or(1));
+    let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
+    let real = Date::from_calendar_date(year.into(), month, u8::try_from(date).ok()?).is_ok();
+    if !is_date(day) || !real {
+        return None;
     }
-    let fact = Fact::read(&format!("- {rest}"))?;
-    let dates = fact.dates.map(|dates| format!(" ({dates})"));
-    Some(fact.words + &dates.unwrap_or_default())
+    let all = words(said);
+    let is_month = |w: &String| MONTHS.contains(&w.as_str());
+    let is_year = |w: &String| w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit());
+    let around = |w: &String| is_month(w) || is_year(w) || AROUND.contains(&w.as_str());
+    let long = match all.iter().all(around) {
+        true if all.iter().any(is_month) => 7,
+        true if all.iter().any(is_year) => 4,
+        _ => day.len(),
+    };
+    Some(day.get(..long).unwrap_or(day).to_owned())
+}
+
+/// A model's words without links, which nobody checked.
+fn plain(text: &str) -> String {
+    let mut text = text.to_owned();
+    loop {
+        let less = shown(&text).replace("[[", "").replace("]]", "");
+        if less == text {
+            return text;
+        }
+        text = less;
+    }
+}
+
+/// A model's sentence without what a line would read as something else: links, a box, and the marks
+/// at its end, however many. Dates in brackets are words of the sentence.
+fn only_words(sentence: &str) -> Option<String> {
+    let mut text = plain(sentence);
+    loop {
+        let mut rest = text.trim();
+        while let Some(less) = ["- ", "[ ] ", "[x] ", "[X] "]
+            .iter()
+            .find_map(|mark| rest.strip_prefix(mark))
+        {
+            rest = less.trim_start();
+        }
+        let fact = Fact::read(&format!("- {rest}"))?;
+        let dates = fact.dates.map(|dates| format!(" ({dates})"));
+        let less = fact.words + &dates.unwrap_or_default();
+        if less == text {
+            return Some(text);
+        }
+        text = less;
+    }
 }

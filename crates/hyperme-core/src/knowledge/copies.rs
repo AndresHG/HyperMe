@@ -112,18 +112,21 @@ impl Names {
         self.files.contains_key(&key) || self.aliases.contains_key(&key)
     }
 
-    /// Whether the file of a page other than this one has the name.
-    pub(super) fn file_of_another(&self, name: &str, page: &str) -> bool {
+    /// Whether a page other than this one has the name: by its file, and by its file or as another
+    /// name.
+    pub(super) fn of_another(&self, name: &str, page: &str) -> (bool, bool) {
         let other = |p: &Option<Place>| p.as_ref().is_none_or(|p| p.page != page);
-        self.files
-            .get(&key(name))
-            .is_some_and(|all| all.iter().any(other))
+        let has = |all: &HashMap<String, Vec<Option<Place>>>| {
+            all.get(&key(name)).is_some_and(|all| all.iter().any(other))
+        };
+        let file = has(&self.files);
+        (file, file || has(&self.aliases))
     }
 
     /// A page that cannot be read and may have this name: it is in its text, or there is none.
     pub(super) fn may_have(&self, name: &str) -> Option<&str> {
         let name = words(name);
-        let has = |text: &String| words(text).windows(name.len()).any(|w| w == name);
+        let has = |text: &String| words(text).windows(name.len().max(1)).any(|w| w == name);
         let mut unread = self.unread.iter();
         let found = unread.find(|(_, text)| text.as_ref().is_none_or(has));
         found.map(|(path, _)| path.as_str())
@@ -178,15 +181,8 @@ impl Names {
     /// The words with the links to these pages as plain words: what the user did by deleting the
     /// line there (R-16). The page keeps no list of what it must not show; the fact's line says it.
     fn without(&self, words: &str, pages: &[&str]) -> String {
-        let mut left = words.to_owned();
-        for link in links(words) {
-            let theirs = |p: &Place| pages.contains(&p.page.as_str());
-            if self.place(link).is_some_and(theirs) {
-                let shown = link.rsplit('|').next().unwrap_or(link);
-                left = left.replace(&format!("[[{link}]]"), shown);
-            }
-        }
-        left
+        let theirs = |p: &Place| pages.contains(&p.page.as_str());
+        without_links(words, |link| self.place(link).is_some_and(theirs))
     }
 }
 
@@ -207,10 +203,14 @@ fn links(words: &str) -> impl Iterator<Item = &str> {
 
 /// The words as they are read, with each link as what it shows.
 pub(super) fn shown(words: &str) -> String {
+    without_links(words, |_| true)
+}
+
+fn without_links(words: &str, which: impl Fn(&str) -> bool) -> String {
     let mut left = words.to_owned();
-    for link in links(words) {
+    for link in links(words).filter(|link| which(link)) {
         let shown = link.rsplit('|').next().unwrap_or(link);
-        left = left.replacen(&format!("[[{link}]]"), shown, 1);
+        left = left.replace(&format!("[[{link}]]"), shown);
     }
     left
 }
@@ -224,16 +224,7 @@ pub(super) fn file(path: &str) -> &str {
 /// Whether two lines say the same of the same fact. Who said it and the private mark are not words:
 /// they are put right on every line.
 fn same(a: &Fact, b: &Fact) -> bool {
-    let says = |f: &Fact| {
-        (
-            f.words.clone(),
-            f.kind,
-            f.due.clone(),
-            f.dates.clone(),
-            f.source.clone(),
-        )
-    };
-    says(a) == says(b)
+    a.says() == b.says()
 }
 
 /// A fact's line on a page, as it is there now.

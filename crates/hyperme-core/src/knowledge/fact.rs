@@ -142,6 +142,12 @@ impl Fact {
         line
     }
 
+    /// What two lines of it must agree on. Who said it and the private mark are put right by code.
+    pub(super) fn says(&self) -> (&str, Option<FactKind>, [Option<&str>; 3]) {
+        let rest = [&self.due, &self.dates, &self.source];
+        (&self.words, self.kind, rest.map(Option::as_deref))
+    }
+
     /// What it says, to know it again: its words as they are shown, wherever their links lead, and
     /// its day, so that the right one can be learned after a wrong one.
     pub fn fingerprint(&self) -> String {
@@ -728,18 +734,10 @@ pub(super) fn by_hand(
             }
         }
     }
-    let says = |f: &Fact| {
-        (
-            f.words.clone(),
-            f.kind,
-            f.due.clone(),
-            f.dates.clone(),
-            f.private,
-        )
-    };
-    let differ = copies
-        .iter()
-        .filter(|(_, all)| all.iter().any(|f| says(f) != says(&all[0])));
+    let differ = copies.iter().filter(|(_, all)| {
+        all.iter()
+            .any(|f| (f.says(), f.private) != (all[0].says(), all[0].private))
+    });
     done.differ = differ.map(|(id, _)| id.clone()).collect();
     done.differ.sort();
     if unsure {
