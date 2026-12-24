@@ -208,7 +208,9 @@ rest follows spec 391 as cited.
 - **One exception to the 400 ms** *(default, 24 December 2026, owner may veto, #1235)*: when its
   side has no room at all, the panel hops back at once, if the other side takes it by the rules
   above. Otherwise Hyper thrown to an edge and straight back left the panel off the margin. A side
-  that is only small keeps the 400 ms.
+  that is only small keeps the 400 ms, and so does any side while another screen is within 192 pt of
+  the middle of Hyper: where two screens meet, a wavering hand would make the panel flicker. There
+  it can still lie past the margin, as a rule on the other screen, until the 400 ms end.
 - **Neither side is usable:** it keeps its side and shrinks to the room there is, live, never below
   what fits (R-39: "the minimum gives way"). The remembered size does not change by a hop or a
   shrink. A side that is usable but holds less than the remembered size also shrinks the panel,
@@ -409,7 +411,7 @@ unless replaced here (section 12).
 - R-7. While Hyper is dragged, the panel shall keep its side while the side fits, hop to the other
   side on an axis only when it would pass the 12 pt margin and the other side fits, or when its
   side is smaller than 360 by 400 on that axis and the other side is not (D-10), either only when
-  the other side is 24 pt better (#1239), not hop back within 400 ms unless its side has no room at all (#1235: default, 24 December 2026, owner may veto), shrink to the room there is otherwise, and stay fully inside the usable area of
+  the other side is 24 pt better (#1239), not hop back within 400 ms unless its side has no room at all and no other screen is near (#1235: default, 24 December 2026, owner may veto), shrink to the room there is otherwise, and stay fully inside the usable area of
   the screen that holds the middle of Hyper's cell (section 5.2).
 - R-8. When the drag ends, the panel shall stay where it is, on its side, open. The two-minute idle
   close counts from the drop.
@@ -733,7 +735,8 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
 - AC-5 (R-4, R-7): geometry, on the usable areas of spec 391 AC-4 (1512 by 913 and 1920 by 1050
   pt, two screens), through the `extern "C"` function with its context: a drag from the bottom
   right to the left edge keeps the side until the margin, hops once, never hops back within 400 ms
-  unless its side has no room at all (#1235: default, 24 December 2026, owner may veto),
+  unless its side has no room at all and no other screen is near (#1235: default, 24 December 2026,
+  owner may veto), and does not flicker where two screens meet,
   never leaves the usable area of the screen under Hyper's middle, shrinks when neither side fits
   and keeps the remembered size; at any size the grip can give, it hops when its side is under 360
   by 400 and the other side is usable and 24 pt better (D-10), so a panel left on its side is at

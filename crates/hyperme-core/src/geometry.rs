@@ -706,8 +706,13 @@ pub fn resize(place: Place, area: Rect, pointer: Point) -> Sheet {
 }
 
 /// How long after a hop the panel may not hop back (spec 1049, 5.2), unless its side has no room
-/// at all (#1235).
+/// at all and no other screen is within [`SEAM_REACH`] (#1235).
 pub const HOP_HOLD_MS: f64 = 400.0;
+
+/// How near another screen keeps the whole [`HOP_HOLD_MS`] (#1235): where two screens meet, a hand
+/// that wavers changes the screen, and so the side with no room, at every crossing. Wider than a
+/// Dock and a menu bar between two screens.
+const SEAM_REACH: f64 = 2.0 * CELL;
 
 /// How much more room the other side must have than the panel's own before the panel hops there
 /// (#1239, D-10), so Hyper moved a few points back and forth never flips it.
@@ -729,7 +734,8 @@ pub struct Follow {
 /// axis is taken on its own: the panel keeps its side while it fits, and hops to the other side
 /// of Hyper only when at its present size it would pass the 12 pt margin on its side (or it is
 /// already shrunk there), the other side has room for the remembered size, and [`HOP_HOLD_MS`]
-/// have passed since the last hop, or its side has no room at all (#1235). A side under
+/// have passed since the last hop, or its side has no room at all and no other screen is near
+/// (#1235). A side under
 /// [`SHEET_MIN`] is too small to use: it leaves that one as soon as the other side has the minimum
 /// (D-10, #1239). In both cases the other side must be [`HOP_SLACK`] better.
 /// Otherwise it keeps its side and is as large as the room there allows, up to the remembered
@@ -758,6 +764,13 @@ pub fn follow(
         height: saved.height.max(SHEET_MIN.height),
     };
     let may_hop = since_hop_ms.is_none_or(|t| t >= HOP_HOLD_MS);
+    let near_another = screens
+        .iter()
+        .any(|a| *a != area && a.distance_to(cell.centre()) <= SEAM_REACH);
+    let hop = MayHop {
+        any: may_hop,
+        no_room: !near_another,
+    };
     let x_axis = Axis {
         lo: area.x + MARGIN,
         hi: area.right() - MARGIN,
@@ -778,7 +791,7 @@ pub fn follow(
         side,
         PanelSide::UpLeft | PanelSide::Above | PanelSide::UpRight
     );
-    let (y, height, up) = y_axis.place(up, frame.height, want.height, SHEET_MIN.height, may_hop);
+    let (y, height, up) = y_axis.place(up, frame.height, want.height, SHEET_MIN.height, hop);
     let (x, width, new_side) = match side {
         PanelSide::Above | PanelSide::Below => {
             // Along the edge: the same offset from Hyper, kept 12 pt inside, centred on where it
@@ -796,7 +809,7 @@ pub fn follow(
         _ => {
             let left = matches!(side, PanelSide::UpLeft | PanelSide::DownLeft);
             let (x, width, left) =
-                x_axis.place(left, frame.width, want.width, SHEET_MIN.width, may_hop);
+                x_axis.place(left, frame.width, want.width, SHEET_MIN.width, hop);
             let side = match (left, up) {
                 (true, true) => PanelSide::UpLeft,
                 (false, true) => PanelSide::UpRight,
@@ -867,6 +880,14 @@ pub fn panel_resize(
     })
 }
 
+/// Whether the panel may hop now: from `any` side, or only from one with `no_room` at all, where it
+/// would be left off the margin (#1235).
+#[derive(Debug, Clone, Copy)]
+struct MayHop {
+    any: bool,
+    no_room: bool,
+}
+
 /// One axis of the panel beside Hyper during a drag: the room inside the margins (`lo`..`hi`),
 /// where the panel ends on the low side (left or up) and where it starts on the high side.
 #[derive(Debug, Clone, Copy)]
@@ -890,15 +911,14 @@ impl Axis {
     /// hops only when it is forced (at `now`, its length now, it would pass the margin, or it is
     /// already shrunk below `want` because its side has no room for it), the other side has room
     /// for `want`, or for `min` when its own does not (D-10), the other side is better by
-    /// [`HOP_SLACK`], and a hop `may` happen or its side has no room at all (#1235: it would be
-    /// left off the margin); else it keeps its side at `want` or the room there is.
-    fn place(&self, low: bool, now: f64, want: f64, min: f64, may: bool) -> (f64, f64, bool) {
+    /// [`HOP_SLACK`], and it `may` hop; else it keeps its side at `want` or the room there is.
+    fn place(&self, low: bool, now: f64, want: f64, min: f64, may: MayHop) -> (f64, f64, bool) {
         const EPS: f64 = 1e-9;
         let room = self.room(low);
         let passes = now > room + EPS || (now + EPS < want && room + EPS < want);
         let other = self.room(!low);
         let fits = other + EPS >= want || (room + EPS < min && other + EPS >= min);
-        let may = may || room <= EPS;
+        let may = may.any || (may.no_room && room <= EPS);
         let low = if passes && may && fits && other + EPS >= room + HOP_SLACK {
             !low
         } else {

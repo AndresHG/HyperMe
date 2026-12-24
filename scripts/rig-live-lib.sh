@@ -160,7 +160,8 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
 # nearest Hyper's middle stays within DRAG_HOLD_PT of the settled one. A change past that opens a
 # hop: for DRAG_HOP_MS any offset is allowed, then the panel must be on Hyper's other side on
 # some axis (else it moved without a hop), its new offset settles, and another hop may not start
-# within DRAG_HOP_BACK_MS (R-7). AC-6's drag goes through a hop, so a drag with none is red.
+# within DRAG_HOP_BACK_MS (R-7; the exception for a side with no room at all, #1235, needs a far
+# faster drag than this one). AC-6's drag goes through a hop, so a drag with none is red.
 # AC-6's one `placed` per hop with the new side, and Hyper's set_sheet_open side following it, are
 # drag_log_verdict's, below; the live job judges both (drag_full_verdict). Not here: R-19's other
 # exception (while the panel shrinks, the offset is the one geometry gives for that frame; a shrink
