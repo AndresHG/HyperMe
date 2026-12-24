@@ -1378,17 +1378,12 @@ mod tests {
 
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
     /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
-    /// named site: the done card's timer (serial-checked) and a second Draft asked for (the open
-    /// one shown again). A new raw take elsewhere fails here.
+    /// named site: a second Draft asked for (the open one shown again). A new raw take elsewhere fails here.
     #[test]
     fn ac7_577_the_command_step_is_taken_only_where_it_cannot_drop_a_draft() {
         let squash = |text: &str| text.split_whitespace().collect::<String>();
         let runtime = include_str!("runtime.rs");
-        let allowed = [
-            ("fn take_step(", 1),
-            ("fn arm_command_card(", 1),
-            ("pub fn draft_asked(", 1),
-        ];
+        let allowed = [("fn take_step(", 1), ("pub fn draft_asked(", 1)];
         let total = squash(runtime).matches("command.take()").count();
         let mut named = 0;
         for (head, count) in allowed {
@@ -1460,5 +1455,14 @@ mod tests {
         let close = body(runtime, "pub fn card_draft_close(");
         assert!(close.contains("dismiss_card_when("));
         assert!(close.contains("pill::shows_command(shared.card.card(), serial)"));
+    }
+
+    /// #1361 AC-6: the done card's clock closes only the card it saw, under the lock that changes
+    /// the panel, so never an alert or another command's card.
+    #[test]
+    fn ac6_1361_the_clock_closes_only_what_it_saw() {
+        let watch = body(include_str!("runtime.rs"), "fn watch_done_card(");
+        assert!(watch.contains("settle_when(app, |shared| !shared.busy && card(shared) =="));
+        assert!(!watch.contains("settle(&app)") && !watch.contains("settle(app)"));
     }
 }

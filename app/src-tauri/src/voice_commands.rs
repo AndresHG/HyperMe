@@ -230,8 +230,8 @@ pub fn discards_words(step: &Step) -> bool {
     matches!(step, Step::Done { .. })
 }
 
-/// A step the runtime let go of (Esc, the card went, a new dictation, the done card's five
-/// seconds ran out): a done step ends as done or confirmed, with its Undo value, and its words'
+/// A step the runtime let go of (Esc, the card went, a new dictation, the done card's time
+/// ran out): a done step ends as done or confirmed, with its Undo value, and its words'
 /// History row goes; an undone one ends undone and keeps the row; any other ends dropped and
 /// keeps it.
 pub fn dropped(app: &AppHandle, step: Step) {
@@ -332,7 +332,7 @@ pub enum Step {
     Confirm { plan: Plan, said: Said },
     /// A ticket's preview: ↵ makes it, Esc drops it (R-13, R-16).
     Ticket { plan: TicketPlan, said: Said },
-    /// Saved: ⌘Z undoes it for 5 seconds (R-13, R-15). `confirmed`: after ↵ or a pick.
+    /// Saved: ⌘Z undoes it for 10 seconds (R-13, R-15). `confirmed`: after ↵ or a pick.
     Done {
         undo: Option<Undo>,
         said: Said,
@@ -407,9 +407,6 @@ pub(crate) fn unkept(said: Option<&Said>) -> Option<Said> {
 pub(crate) fn words_unkept(said: &Said) -> bool {
     unkept(Some(said)).is_some()
 }
-
-/// How long the done card offers ⌘Z (spec 92, T-3).
-pub const UNDO_FOR: Duration = Duration::from_secs(5);
 
 /// A command being worked out: if the engine drops it before it is decided (Esc on the pill,
 /// or the engine's backstop), it still ends, dropped, in one command log row (review of PR
@@ -3253,7 +3250,7 @@ mod tests {
     }
 
     /// Review of PR 365 (AC-13): every way the runtime lets go of a card (Esc, a new dictation
-    /// taking its place, the busy card parked, the done card's five seconds) goes through
+    /// taking its place, the busy card parked, the end of the done card's time) goes through
     /// `dropped`, and each step ends in exactly one row with its outcome; a notice's command
     /// had already ended, so it adds none, nor does a parked card dropped later.
     #[test]

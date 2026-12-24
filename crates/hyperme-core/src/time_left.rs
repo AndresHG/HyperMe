@@ -3,8 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-/// How long the card of a to-do changed by voice offers Undo. Proposed on 24 December 2026; the
-/// owner has not answered yet.
+/// How long a done card stays and offers Undo (owner, 24 December 2026).
 pub const UNDO_FOR: Duration = Duration::from_secs(10);
 /// However long the pointer stays on it, a card leaves after this long (AC-4b).
 pub const AT_MOST: Duration = Duration::from_secs(60);

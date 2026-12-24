@@ -31,6 +31,10 @@ tests="$tests todays_issue_rows_open_their_page"
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
 # #1345: Undo on the Commands page takes back a day and a due time the task did not have before.
 tests="$tests the_commands_page_undoes_a_first_due_time"
+# Issue 1361 AC-1 to AC-3: a done card stays 10 s with its line, and Undo works late on it.
+tests="$tests done_card_stays undo_late_on_the_card"
+# AC-5: a dictation while the card is up starts its time again, and Undo still works on a click.
+tests="$tests done_card_after_a_dictation"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
@@ -1339,6 +1343,104 @@ the_commands_page_undoes_a_first_due_time() {
   fi
   unseed_task "$title"
   report "$t" "$(undo_page_verdict "$given" "$ended" "$left")"
+}
+
+# Issue 1361: the done card, by a typed command that adds a task. It has to be there past the 5 s it
+# had before, so each test looks at 7 s.
+done_card_up() { [ "$(js pill "return document.querySelector('#card:not([hidden]) h1')?.innerText ?? ''")" = '"Added"' ]; }
+done_card_gone() { ! done_card_up; }
+# done_card_for <words> <title>: types the command and waits for its card; fails when none shows.
+done_card_for() {
+  clear_pill
+  invoke task sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$1" '$t')}"
+  answer task > /dev/null
+  until_n 15 task_titled "$2" && until_n 5 done_card_up
+}
+# done_card_verdict <shown> <line> <at 7 s> <left> <ended> <status>: AC-1, AC-2. Says each fault.
+done_card_verdict() {
+  local bad=0
+  if [ "$1" != yes ]; then echo "no done card showed"; return 1; fi
+  if [ "$2" != true ]; then echo "the card has no line that runs: '$2'"; bad=1; fi
+  if [ "$3" != yes ]; then echo "the card was gone before 7 s"; bad=1; fi
+  if [ "$4" != yes ]; then echo "the card was still there after 15 s"; bad=1; fi
+  if [ "$5" != "done" ]; then echo "the command did not end as done: '$5'"; bad=1; fi
+  if [ "$6" != open ]; then echo "the task was not kept: '$6'"; bad=1; fi
+  return "$bad"
+}
+done_card_stays() {
+  local t=done_card_stays title="Water the plants" shown=no line="" late=no left=no
+  if done_card_for "Hyper, add a task: water the plants" "$title"; then
+    shown=yes
+    line=$(js pill "return !!document.querySelector('#card .time-left.running')")
+    shot pill "$t"
+    sleep 7
+    if done_card_up; then late=yes; fi
+    if until_n 8 done_card_gone; then left=yes; fi
+    until_n 5 command_ended_as "water the plants" "done"
+  fi
+  report "$t" "$(done_card_verdict "$shown" "$line" "$late" "$left" "$(command_ended "water the plants")" "$(task_status "$(task_id "$title")")")"
+}
+# line_stopped: the card's line is there and does not run (AC-5: a dictation stops it).
+line_stopped() { [ "$(js pill "return !!document.querySelector('#card .time-left:not(.running)')")" = true ]; }
+card_shows_keys() { js pill "return document.querySelector('#card').innerText.includes('⌘Z')"; }
+keys_on_card() { [ "$(card_shows_keys)" = true ]; }
+# after_dictation_verdict <keys before> <stopped> <up at 6 s after> <keys after> <pressed> <ended>:
+# AC-5. The card showed 4 s before the press, so 6 s after the dictation its first 10 s are long
+# over. Says each fault.
+after_dictation_verdict() {
+  local bad=0
+  if [ "$1" != true ]; then echo "nothing measured: the card never showed its keys: '$1'"; return 1; fi
+  shift
+  if [ "$1" != yes ]; then echo "the line did not stop for the dictation"; bad=1; fi
+  if [ "$2" != yes ]; then echo "the card was gone 6 s after the dictation"; return 1; fi
+  if [ "$3" != false ]; then echo "the card still shows its keys after the dictation: '$3'"; bad=1; fi
+  if [ "$4" != true ]; then echo "no Undo to press after the dictation: '$4'"; bad=1; fi
+  if [ "$5" != undone ]; then echo "the command did not end as undone: '$5'"; bad=1; fi
+  return "$bad"
+}
+done_card_after_a_dictation() {
+  local t=done_card_after_a_dictation held="" stopped=no up=no keys="" pressed=""
+  if done_card_for "Hyper, add a task: feed the cat" "Feed the cat"; then
+    # The page hears about the keys a moment after the card.
+    until_n 3 keys_on_card
+    held=$(card_shows_keys)
+    sleep 4
+    rig_post /rig/press > /dev/null
+    if until_n 5 line_stopped; then stopped=yes; fi
+    until_n 15 not_busy
+    sleep 6
+    if done_card_up; then
+      up=yes
+      keys=$(card_shows_keys)
+      pressed=$(js pill "const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
+        if (undo) undo.click(); return !!undo")
+      until_n 10 command_ended_as "feed the cat" undone
+    fi
+    # Text left on the clipboard has a card of its own to show, so the done card rightly goes.
+    say "#   the dictation ended as (outcome and ms): $(insert_times | tail -1)"
+  fi
+  report "$t" "$(after_dictation_verdict "$held" "$stopped" "$up" "$keys" "$pressed" "$(command_ended "feed the cat")")"
+  clear_pill
+}
+# undo_late_verdict <pressed> <ended> <task>: AC-3: Undo pressed 7 s after the card showed took
+# the task away. Says each fault.
+undo_late_verdict() {
+  local bad=0
+  if [ "$1" != true ]; then echo "no Undo to press 7 s after the card showed: '$1'"; bad=1; fi
+  if [ "$2" != undone ]; then echo "the command did not end as undone: '$2'"; bad=1; fi
+  if [ "$3" = open ]; then echo "the task is still open"; bad=1; fi
+  return "$bad"
+}
+undo_late_on_the_card() {
+  local t=undo_late_on_the_card title="Buy the stamps" pressed=""
+  if done_card_for "Hyper, add a task: buy the stamps" "$title"; then
+    sleep 7
+    pressed=$(js pill "const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
+      if (undo) undo.click(); return !!undo")
+    until_n 10 command_ended_as "buy the stamps" undone
+  fi
+  report "$t" "$(undo_late_verdict "$pressed" "$(command_ended "buy the stamps")" "$(task_status "$(task_id "$title")")")"
+  clear_pill
 }
 
 # #1301: stand-ins for the tools HyperMe starts; each notes its name when it runs, and none may

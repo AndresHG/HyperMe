@@ -873,7 +873,7 @@ fn thousands(n: u64) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum CommandStep {
-    /// Saved: Undo (⌘Z) for 5 seconds (R-13, R-15).
+    /// Saved: Undo (⌘Z) for 10 seconds (R-13, R-15).
     Done,
     /// Undone: Paste as text (↵) (R-15).
     Undone,
@@ -1574,6 +1574,33 @@ pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
     matches!(card, Some(Card::Command(view)) if view.serial == serial)
 }
 
+/// Where the done card `serial` is (issue 1361). Its clock follows the card and not the command, so
+/// no way of ending the command leaves the card up for ever.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoneCard {
+    /// On the panel, with its Undo.
+    Up,
+    /// On the panel, its command over: an Undo under way, or a next card that could not show.
+    LeftBehind,
+    /// Not on the panel, whatever is.
+    Gone,
+}
+
+#[cfg(target_os = "macos")]
+impl DoneCard {
+    /// `card` is what the panel shows, `current` the command that waits for an answer.
+    pub fn of(card: Option<&Card>, current: Option<u64>, serial: u64) -> Self {
+        if !shows_command(card, serial) {
+            Self::Gone
+        } else if current == Some(serial) {
+            Self::Up
+        } else {
+            Self::LeftBehind
+        }
+    }
+}
+
 /// What a key on a card does.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1898,12 +1925,13 @@ impl Card {
     /// edit's text (spec 151, review of PR 324), a draft's Edit form (spec 381), nor a Draft's
     /// preview or its writing and saving states, which hold text he would lose (spec 577 R-14).
     /// The other draft panel states (read first, saved, failed, drafts off, nothing saved) keep
-    /// the linger.
+    /// the linger. A done card has its own time (issue 1361).
     #[cfg(target_os = "macos")]
     pub fn lingers(&self) -> bool {
         match self {
             Card::Alert(alert) => alert.copy.is_none(),
             Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing) => false,
+            Card::Command(view) if view.step == CommandStep::Done => false,
             Card::Command(view) => {
                 !(view.sheet_frame && (view.draft.is_some() || view.working.is_some()))
             }
@@ -4441,6 +4469,36 @@ mod draft_card_tests {
             assert!(Card::Command(view.clone()).lingers(), "{}", view.title);
         }
         assert!(ticket().lingers());
+    }
+
+    /// Issue 1361 AC-6 and AC-1: a done card's clock never takes another card for its own, one that
+    /// rose at that moment included, and still knows its card once the command is over.
+    #[test]
+    fn ac6_1361_a_done_cards_clock_follows_only_its_own_card() {
+        let mut view = view_of(ticket());
+        view.step = CommandStep::Done;
+        view.serial = 7;
+        let done = Card::Command(view.clone());
+        assert!(!done.lingers(), "its own time, not the linger's");
+        assert_eq!(DoneCard::of(Some(&done), Some(7), 7), DoneCard::Up);
+        for over in [None, Some(8)] {
+            assert_eq!(DoneCard::of(Some(&done), over, 7), DoneCard::LeftBehind);
+        }
+
+        view.serial = 8;
+        let next = Card::Command(view);
+        let alert = Card::Alert(AlertView {
+            title: "Due now".to_owned(),
+            detail: "Call Ana".to_owned(),
+            action: "Open Today".to_owned(),
+            link: None,
+            copy: None,
+        });
+        for other in [Some(&next), Some(&alert), None] {
+            for current in [None, Some(7), Some(8)] {
+                assert_eq!(DoneCard::of(other, current, 7), DoneCard::Gone);
+            }
+        }
     }
 
     /// Spec 577 AC-6 (R-7c, R-7d, R-7e): a Draft that finishes during a dictation, or with

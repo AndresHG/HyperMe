@@ -19,7 +19,7 @@ milestone.
 
 Slice 9 notes (PR 358 and #284, 29 November 2026): `voice_commands::ended()` writes the command
 log row and the usage totals through the one call `SqliteHistory::log_command`, on a blocking
-thread, when the command ends: the done card's five seconds, ↵, Esc, a pick, Paste as text or a
+thread, when the command ends: the end of the done card's time, ↵, Esc, a pick, Paste as text or a
 failure. A ⌘Z on the card happens before that, so the command ends Undone and its row carries no
 undo record: the Commands page cannot undo it again. Only a command still done when its card goes
 keeps the record (`log_row`). The card's ⌘Z and the page share `task_actions::undo`. The stages
