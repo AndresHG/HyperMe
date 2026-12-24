@@ -339,7 +339,31 @@ fn digits(word: &str) -> usize {
 /// one is about days too.
 fn another_day(heard: &[String], said: &[String]) -> bool {
     let small = [
-        "un", "una", "one", "two", "other", "or", "o", "y", "and", "to", "hace",
+        "un",
+        "una",
+        "one",
+        "two",
+        "dos",
+        "other",
+        "or",
+        "o",
+        "y",
+        "and",
+        "to",
+        "hace",
+        "al",
+        "this",
+        "este",
+        "por",
+        "dentro",
+        "partir",
+        "morning",
+        "noon",
+        "afternoon",
+        "evening",
+        "manana",
+        "tarde",
+        "noche",
     ];
     let small =
         |w: &&String| among(&[&FILLER, &SINCE, &BESIDE, &small], w) || (1..=2).contains(&digits(w));
@@ -347,7 +371,22 @@ fn another_day(heard: &[String], said: &[String]) -> bool {
         "week", "weeks", "days", "month", "months", "year", "years", "semana", "semanas", "mes",
         "meses", "ano", "anos",
     ];
-    let more = ["next", "proximo", "coming", "siguiente", "each", "ago"];
+    let more = [
+        "next",
+        "proximo",
+        "coming",
+        "siguiente",
+        "each",
+        "ago",
+        "following",
+        "fortnight",
+        "eve",
+        "vispera",
+        "instead",
+        "vez",
+        "apart",
+        "excepto",
+    ];
     let of_days = |w: &String| {
         weekday(w).is_some()
             || digits(w) == 4

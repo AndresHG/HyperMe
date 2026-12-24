@@ -492,6 +492,38 @@ fn what_was_said_before_the_day_counts() {
             "2027-01-15",
         ),
         ("Ana calls a week on Friday", "on Friday", "2026-12-25"),
+        ("Ana calls a week from this Friday", "Friday", "2026-12-25"),
+        (
+            "llama el viernes por la tarde de la semana que viene",
+            "el viernes",
+            "2026-12-25",
+        ),
+        (
+            "Ana calls on Friday morning next week",
+            "on Friday",
+            "2026-12-25",
+        ),
+        (
+            "empieza dentro de un mes a partir de mañana",
+            "mañana",
+            "2026-12-25",
+        ),
+        (
+            "el viernes de dentro de dos semanas",
+            "el viernes",
+            "2026-12-25",
+        ),
+        ("lo cambió del viernes al lunes", "viernes", "2026-12-25"),
+        (
+            "firma la víspera del 15 de enero",
+            "15 de enero",
+            "2027-01-15",
+        ),
+        (
+            "viene el martes en vez del viernes",
+            "viernes",
+            "2026-12-25",
+        ),
         ("calls Friday the 15th of January", "Friday", "2026-12-25"),
         ("Ana llama los viernes", "viernes", "2026-12-25"),
         ("Ana calls on Friday or Monday", "Friday", "2026-12-25"),
