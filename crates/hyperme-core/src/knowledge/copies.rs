@@ -531,7 +531,7 @@ pub fn by_hand(
         // Lines the user changed, of those that said what the fact did. Any other that says
         // something else is theirs, and tells nothing about the rest.
         let in_step = |f: &Fact| old.as_ref().is_some_and(|old| same(old, f));
-        // With a line under Now, one under History is the past: neither gives words to the other.
+        // A line under History is the past: it never takes words from another, nor gives them.
         let current = lines.iter().any(|l| l.placed.section == Section::Now);
         // Also when the one under Now is on a page that is away, or in its file where no fact is read.
         let was_now = || was.iter().filter(|(_, _, p)| p.section == Section::Now);
@@ -543,11 +543,7 @@ pub fn by_hand(
                 page.is_some_and(|page| !unread(page.text, id, &[p], &there).is_empty())
             });
         let out_of_reach = buried || !current && was_now().any(|(b, _, _)| b.now == Now::Unsure);
-        // And once the one under Now is gone, moved there or deleted.
-        let left = was_now().next().is_some();
-        let past = |l: &Here<'_>| {
-            l.placed.section == Section::History && (current || out_of_reach || left)
-        };
+        let past = |l: &Here<'_>| l.placed.section == Section::History;
         let changed: Vec<_> = lines
             .iter()
             .filter(|l| l.read && !past(l) && !in_step(&l.fact))

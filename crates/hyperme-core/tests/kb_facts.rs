@@ -2065,7 +2065,7 @@ fn any_rounds_of_three_pages() {
                 let facts: Vec<_> = (0..all.len())
                     .filter(|i| id_in(&all[*i]).is_some())
                     .collect();
-                if let (Some(at), what @ 0..8) = (facts.get(roll(3)), roll(11)) {
+                if let (Some(at), what @ 0..9) = (facts.get(roll(3)), roll(12)) {
                     let (at, f) = (*at, id_in(&all[*at]).unwrap());
                     let word = format!("r{case}n{round}{n}{}", words.len());
                     match what {
@@ -2092,10 +2092,14 @@ fn any_rounds_of_three_pages() {
                                 all[at] = all[at].replacen(" ^", " #private ^", 1);
                             }
                         }
-                        7 => {
-                            // The words of today, kept as the past.
+                        6 | 7 => {
+                            // The words of today, kept as the past or moved there.
                             doubled[f] = true;
                             let line = all[at].trim_start().replacen('*', "-", 1);
+                            if what == 6 {
+                                deleted[f] = true;
+                                all.remove(at);
+                            }
                             if !all.iter().any(|l| l == "## History") {
                                 all.push("## History".to_owned());
                             }
@@ -2179,7 +2183,6 @@ fn any_rounds_of_three_pages() {
                     assert!(*was == is || !home, "{note} {story}");
                 }
             }
-            let everywhere: Vec<_> = after.iter().flat_map(|t| known(t)).collect();
             for (now, after) in now.iter().zip(&after) {
                 let past = |t: &str| {
                     let all = known(t)
@@ -2188,19 +2191,8 @@ fn any_rounds_of_three_pages() {
                     all.map(|(id, p)| (id, p.line.replace(" #private", "")))
                         .collect::<Vec<_>>()
                 };
-                let current = |id: &str| {
-                    // Also one that is hidden, or on a page that is away.
-                    let hidden = done.keep.iter().map(|(_, i, p)| (i, p));
-                    let away = away.iter().flat_map(|n| &lines[*n]).map(|(i, p)| (i, p));
-                    let mut all = everywhere
-                        .iter()
-                        .map(|(i, p)| (i, p))
-                        .chain(hidden)
-                        .chain(away);
-                    all.any(|(i, p)| i == id && p.section == Section::Now)
-                };
                 let kept = past(after);
-                for line in past(now).iter().filter(|(id, _)| current(id)) {
+                for line in &past(now) {
                     assert!(kept.contains(line), "{line:?} {story}");
                 }
             }
@@ -2239,6 +2231,13 @@ fn any_rounds_of_three_pages() {
                         placed.line.contains("#private") || homeless || done.edits.iter().any(gone);
                     assert!(!is_secret || marked, "{id} {story}");
                 }
+            }
+            // Deleted, it is no fact any more: a line they type later with its id is a new one, and a
+            // copy that stayed for its note makes it ask.
+            for (f, id) in ids.iter().enumerate().filter(|_| away.is_none()) {
+                let home = |(i, p): &(String, Placed)| i == id && p.section != Section::Others;
+                let at_home = after.iter().any(|t| known(t).iter().any(home));
+                secret[f] &= at_home || done.held.iter().any(|held| held == id);
             }
             for f in (0..3).filter(|f| !deleted[*f] && !doubled[*f]) {
                 for t in &after {
@@ -2373,6 +2372,27 @@ fn a_hidden_line_is_known_beside_the_past() {
     let mut now = was.clone();
     now[0] = now[0].replacen(&format!("{RUNS}\n"), "", 1);
     now[1] = now[1].replace("- runs", "- leads") + &format!("\n## History\n{RUNS}\n");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+
+    // Rounds after a move to History, a copy that stayed for its note is reworded.
+    let mut was = shared();
+    was[0] = was[0].replacen(RUNS, &format!("\n## History\n{RUNS}"), 1);
+    was[1] = was[1].replace(RUNS, &format!("{RUNS}\n  mine"));
+    was[2] = was[2].replace(&format!("{RUNS}\n"), "");
+    assert!(known(&was[0])[0].1.section == Section::History && was[1].contains("  mine"));
+    let mut now = was.clone();
+    now[1] = now[1].replace("- runs", "- leads");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+
+    // Two past lines: one reworded says nothing of the other.
+    let mut was = shared().map(|t| t.replace(&format!("{RUNS}\n"), ""));
+    for page in &mut was[..2] {
+        *page += &format!("\n## History\n{RUNS}\n");
+    }
+    let mut now = was.clone();
+    now[1] = now[1].replace("- runs", "- led");
     let (done, all) = three(&was, &now);
     assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
 
