@@ -1,5 +1,5 @@
 //! When a meeting may be recorded, and every way its recording ends (specs/1293-meetings, R-1 to
-//! R-4, R-12 to R-15 and R-52). These rules live here and nowhere else.
+//! R-4, R-12 to R-15, R-52 and R-53). These rules live here and nowhere else.
 //!
 //! [`Meeting`] is given events and the time, and answers with what to do and when to call it
 //! again. It opens nothing: no stream, no file, no thread, no clock. Where the spec leaves room,
@@ -31,6 +31,10 @@ use std::time::Duration;
 
 use crate::call_sense::{AppKey, AppUse, At, Reading};
 
+mod start;
+use start::Start;
+pub use start::{NOBODY_ENDS, NOBODY_NOTICE};
+
 const fn minutes(n: u64) -> Duration {
     Duration::from_secs(n * 60)
 }
@@ -53,9 +57,6 @@ pub const ANOTHER_CALL: Duration = Duration::from_secs(5);
 /// A gap in its sound up to this does not start those seconds again: Firefox's stops for up to
 /// 2.4 s when its microphone changes.
 pub const SOUND_GAP: Duration = Duration::from_secs(3);
-/// Nobody has been heard since the start: the notice, and the end (R-53).
-pub const NOBODY_NOTICE: Duration = minutes(2);
-pub const NOBODY_ENDS: Duration = minutes(5);
 /// A recognizer that fails and comes back again and again hides a silence for this long (6.5).
 pub const UNSURE: Duration = minutes(20);
 /// Words still being recognized hold back a question about silence at most this long (6.2).
@@ -88,6 +89,22 @@ pub enum Side {
     Me,
     Them,
     Room,
+}
+
+const EVERYBODY: [Side; 3] = [Side::Me, Side::Them, Side::Room];
+
+/// What can be heard while a meeting is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hearing {
+    /// Nobody can tell a silence, so no row that needs one runs. It is not a hearing that failed
+    /// (6.5), so nothing asks for it either (spec, 12.1).
+    Nothing,
+    /// Whether somebody speaks, on each side, without words. Enough for the start with nobody
+    /// (R-53), and used for nothing after the first voice: one that misses soft voices must not
+    /// end a real meeting later.
+    Voices,
+    /// A recognizer: every row about silence runs (R-12), and words may be pending (6.2).
+    Words,
 }
 
 /// The user's yes to one meeting. Only [`Meeting`] makes it, and it cannot be copied.
@@ -205,7 +222,8 @@ pub enum Event {
     /// Esc on "Transcribe?".
     No(CardId),
     Sense(Arc<Reading>),
-    /// Speech, up to the moment it was said, however late its text came.
+    /// Speech, up to the moment it was said, however late its text came. With
+    /// [`Hearing::Voices`], a voice.
     Heard {
         side: Side,
         until: At,
@@ -217,8 +235,8 @@ pub enum Event {
         side: Side,
         from: Option<At>,
     },
-    /// Whether a recognizer or a side is down (6.5). A meeting starts as if none were: said again
-    /// after each [`Do::Open`] when one is.
+    /// Whether a recognizer, a voice detector or a side is down (6.5). A meeting starts as if none
+    /// were: said again after each [`Do::Open`] when one is.
     CannotHear(bool),
     KeepGoing(CardId),
     StopNow(CardId),
@@ -272,14 +290,6 @@ struct Hold {
     card: Option<Card>,
 }
 
-/// Nobody has been heard yet (R-53).
-#[derive(Debug)]
-struct Start {
-    /// The yes, or the binding when it came later.
-    from: At,
-    notice: Option<Card>,
-}
-
 /// A listed app that took the microphone after the yes: another call, or the first one of a meeting
 /// bound to none.
 #[derive(Debug)]
@@ -295,12 +305,11 @@ struct Run {
 struct Recording {
     meeting: MeetingNo,
     kind: Kind,
-    listens: bool,
+    hearing: Hearing,
     yes: At,
     bound: Option<Bound>,
     hold: Option<Hold>,
-    /// `None` once R-53 is over for this meeting.
-    start: Option<Start>,
+    start: Start,
     /// The apps that have held the microphone since the yes or before: none of them is a new call.
     /// `None` until something could be read.
     older: Option<BTreeSet<AppKey>>,
@@ -315,7 +324,7 @@ struct Recording {
     long: At,
     heard: BTreeMap<Side, At>,
     pending: BTreeMap<Side, At>,
-    /// Since when a recognizer or a side is down.
+    /// Since when a recognizer, a voice detector or a side is down.
     deaf: Option<At>,
     /// When the last one was back: silence counts from there.
     hears: At,
@@ -330,7 +339,8 @@ enum Row {
     Released,
     /// R-53's end, and its notice.
     Nobody,
-    Notice,
+    /// Until when it stays up.
+    Notice(At),
     Ask(CardKind),
 }
 
@@ -345,10 +355,7 @@ enum Phase {
 /// The rules of one user's meetings, one at a time.
 #[derive(Debug)]
 pub struct Meeting {
-    /// Whether a recognizer runs during the call. When none does, nobody can tell a silence, so no
-    /// row that needs one runs; it is not one that failed (6.5), so nothing asks for it either
-    /// (spec, 12.1).
-    listens: bool,
+    hearing: Hearing,
     now: At,
     reading: Arc<Reading>,
     phase: Phase,
@@ -357,10 +364,10 @@ pub struct Meeting {
 }
 
 impl Meeting {
-    /// `listens`: a recognizer will run during the meetings, and tell what it hears.
-    pub fn new(listens: bool) -> Self {
+    /// `hearing`: what will run during the meetings, and tell what it hears.
+    pub fn new(hearing: Hearing) -> Self {
         Meeting {
-            listens,
+            hearing,
             now: At::ZERO,
             reading: Arc::new(Reading::Unreadable { since: At::ZERO }),
             phase: Phase::Idle,
@@ -445,9 +452,7 @@ impl Meeting {
                         seen: now,
                     });
                     r.hide_notice(out);
-                    if let Some(start) = &mut r.start {
-                        start.from = now;
-                    }
+                    r.start.restart(now);
                 } else {
                     let first = r.runs.get(&app).map(|run| run.first);
                     self.close(Why::AnotherCall, first, out);
@@ -457,13 +462,10 @@ impl Meeting {
             // Counted from when it is known: an end found late leaves the same time to answer.
             Row::Released => self.show(CardKind::CallEnded, now + (HOLD - BACK), out),
             Row::Nobody => self.close(Why::NobodyHeard, None, out),
-            Row::Notice => {
-                let until = r.start.as_ref().map_or(now, |s| s.from + NOBODY_ENDS);
+            Row::Notice(until) => {
                 let card = self.card(CardKind::NobodyYet, until);
-                if let Phase::Recording(r) = &mut self.phase
-                    && let Some(start) = &mut r.start
-                {
-                    start.notice = Some(card);
+                if let Phase::Recording(r) = &mut self.phase {
+                    r.start.set_notice(card);
                     out.push(Do::Show(card));
                 }
             }
@@ -533,12 +535,15 @@ impl Meeting {
                     let last = r.heard.entry(side).or_insert(until);
                     *last = until.max(*last);
                     if until >= r.yes {
-                        r.end_start(out);
+                        r.hide_notice(out);
+                        r.start = Start::Over;
                     }
                 }
             }
             Event::Pending { side, from } => {
-                if let Phase::Recording(r) = &mut self.phase {
+                if let Phase::Recording(r) = &mut self.phase
+                    && r.hearing == Hearing::Words
+                {
                     match from {
                         // Older words are of the meeting before.
                         Some(from) if from < r.yes => None,
@@ -549,7 +554,8 @@ impl Meeting {
             }
             Event::CannotHear(true) => {
                 if let Phase::Recording(r) = &mut self.phase {
-                    r.end_start(out);
+                    r.hide_notice(out);
+                    r.start.fail();
                     r.pending.clear();
                     r.deaf.get_or_insert(self.now);
                 }
@@ -618,7 +624,7 @@ impl Meeting {
         self.phase = Phase::Recording(Box::new(Recording {
             meeting,
             kind,
-            listens: self.listens,
+            hearing: self.hearing,
             yes: now,
             // As if it were in use at the yes: if it is not, its end is the yes.
             bound: app.map(|app| Bound {
@@ -627,10 +633,7 @@ impl Meeting {
                 seen: now,
             }),
             hold: None,
-            start: self.listens.then_some(Start {
-                from: now,
-                notice: None,
-            }),
+            start: Start::new(self.hearing, now),
             older: None,
             runs: BTreeMap::new(),
             blind: false,
@@ -654,7 +657,7 @@ impl Meeting {
 
     fn notice(&self) -> Option<CardId> {
         match &self.phase {
-            Phase::Recording(r) => r.start.as_ref()?.notice.map(|c| c.id),
+            Phase::Recording(r) => r.start.notice().map(|c| c.id),
             _ => None,
         }
     }
@@ -668,7 +671,7 @@ impl Meeting {
         {
             out.push(Do::Hide(id));
             out.push(Do::JoinHold);
-            r.start = None;
+            r.start.keep_going();
             // It answers every row that was due. A hold found late began long ago, and the next
             // question is not due for that.
             r.kept = Some(hold.from.max(self.now.saturating_sub(HOLD)));
@@ -755,14 +758,8 @@ impl Recording {
     }
 
     fn hide_notice(&mut self, out: &mut Vec<Do>) {
-        let notice = self.start.as_mut().and_then(|s| s.notice.take());
+        let notice = self.start.take_notice();
         out.extend(notice.map(|card| Do::Hide(card.id)));
-    }
-
-    /// R-53 is over for this meeting.
-    fn end_start(&mut self, out: &mut Vec<Do>) {
-        self.hide_notice(out);
-        self.start = None;
     }
 
     /// Opens the hold, or makes the open one begin earlier.
@@ -888,7 +885,14 @@ impl Recording {
     fn questions(&self, rows: &mut Vec<(At, Row)>) {
         use CardKind::{CallEnded, StillThere};
         rows.push((self.long, Row::Ask(StillThere)));
-        if self.listens {
+        let words = self.hearing == Hearing::Words;
+        match &self.start {
+            Start::Waiting { from, notice } => self.nobody(*from, notice.is_none(), rows),
+            Start::Unknown => self.unsure(rows),
+            Start::Over if words => self.unsure(rows),
+            Start::Over => {}
+        }
+        if words && self.deaf.is_none() {
             self.silences(rows);
         }
         if self.kind == Kind::Room {
@@ -905,34 +909,38 @@ impl Recording {
         rows.push((from + TEN_MINUTES, Row::Ask(kind)));
     }
 
-    /// The rows that need somebody to hear whether there is speech.
-    fn silences(&self, rows: &mut Vec<(At, Row)>) {
-        use CardKind::{CallEnded, StillThere};
-        let everybody = [Side::Me, Side::Them, Side::Room];
-        if let Some(start) = &self.start {
-            let ends = self.unless_pending(&everybody, start.from + NOBODY_ENDS);
-            // A call that is being joined is waited for: its 5 seconds are already running.
-            let joining = self.runs.values().filter(|run| run.on && self.can_bind());
-            let joined = joining.map(|run| run.first + ANOTHER_CALL).max();
-            rows.push((ends.max(joined.unwrap_or(ends)), Row::Nobody));
-            if start.notice.is_none() {
-                rows.push((start.from + NOBODY_NOTICE, Row::Notice));
-            }
-        } else if let Some(since) = self.deaf {
+    /// Nobody has been heard since `from` (R-53).
+    fn nobody(&self, from: At, no_notice: bool, rows: &mut Vec<(At, Row)>) {
+        let ends = self.unless_pending(&EVERYBODY, from + NOBODY_ENDS);
+        // A call that is being joined is waited for: its 5 seconds are already running.
+        let joining = self.runs.values().filter(|run| run.on && self.can_bind());
+        let joined = joining.map(|run| run.first + ANOTHER_CALL).max();
+        rows.push((ends.max(joined.unwrap_or(ends)), Row::Nobody));
+        if no_notice {
+            rows.push((from + NOBODY_NOTICE, Row::Notice(from + NOBODY_ENDS)));
+        }
+    }
+
+    /// The hearing is down, or comes and goes: what it says of a silence is not enough (6.5).
+    fn unsure(&self, rows: &mut Vec<(At, Row)>) {
+        if let Some(since) = self.deaf {
             let from = self.kept.map_or(since, |kept| kept.max(since));
-            rows.push((from + TEN_MINUTES, Row::Ask(StillThere)));
-        } else {
-            rows.push((self.silent_at(&everybody, TEN_MINUTES), Row::Ask(CallEnded)));
+            rows.push((from + TEN_MINUTES, Row::Ask(CardKind::StillThere)));
         }
-        if self.start.is_none() {
-            let sure = self.last_sign(&everybody);
-            rows.push((sure + UNSURE, Row::Ask(StillThere)));
+        let sure = self.last_sign(&EVERYBODY);
+        rows.push((sure + UNSURE, Row::Ask(CardKind::StillThere)));
+    }
+
+    /// The rows of a recognizer that works (R-12).
+    fn silences(&self, rows: &mut Vec<(At, Row)>) {
+        let mut ask = |sides: &[Side], length| {
+            rows.push((self.silent_at(sides, length), Row::Ask(CardKind::CallEnded)));
+        };
+        if !matches!(self.start, Start::Waiting { .. }) {
+            ask(&EVERYBODY, TEN_MINUTES);
         }
-        if self.kind == Kind::Call && self.deaf.is_none() {
-            rows.push((
-                self.silent_at(&[Side::Them], THEM_SILENT),
-                Row::Ask(CallEnded),
-            ));
+        if self.kind == Kind::Call {
+            ask(&[Side::Them], THEM_SILENT);
         }
     }
 }

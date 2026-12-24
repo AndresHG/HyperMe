@@ -39,7 +39,7 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        Rig::with(Meeting::new(true))
+        Rig::with(Meeting::new(Hearing::Words))
     }
 
     fn with(meeting: Meeting) -> Self {
@@ -334,7 +334,7 @@ fn a_yes_to_an_old_card() {
 #[test]
 fn a_room_is_the_microphone_only() {
     for (kind, sides) in [(Kind::Room, Sides::Microphone), (Kind::Call, Sides::Both)] {
-        let mut meeting = Meeting::new(true);
+        let mut meeting = Meeting::new(Hearing::Words);
         let Some(Do::Show(card)) = meeting.handle(s(1), Event::Ask { app: None }).pop() else {
             panic!("a card")
         };
@@ -1602,7 +1602,11 @@ fn never_long_after_the_end() {
 impl Rig {
     /// Recording since 10 s with nobody heard: in a Zoom call, or in a room.
     fn nobody(kind: Kind) -> Self {
-        let mut rig = Rig::new();
+        Rig::nobody_with(Hearing::Words, kind)
+    }
+
+    fn nobody_with(hearing: Hearing, kind: Kind) -> Self {
+        let mut rig = Rig::with(Meeting::new(hearing));
         if kind == Kind::Call {
             rig.app(s(5), ZOOM, true, true);
         }
@@ -1921,7 +1925,7 @@ fn the_notice_does_not_wait_for_pending_words() {
 /// hang-up ends it as always.
 #[test]
 fn with_nobody_listening_only_the_clock_and_the_call_ask() {
-    let mut rig = Rig::with(Meeting::new(false));
+    let mut rig = Rig::with(Meeting::new(Hearing::Nothing));
     rig.app(s(5), CHROME, true, true);
     rig.yes_in_silence(s(10), Some(CHROME), Kind::Call);
     let yes = rig.now;
@@ -1936,7 +1940,7 @@ fn with_nobody_listening_only_the_clock_and_the_call_ask() {
     rig.at(end + HOLD, Event::Tick);
     rig.assert_closed(Why::Unanswered, end);
 
-    let mut rig = Rig::with(Meeting::new(false));
+    let mut rig = Rig::with(Meeting::new(Hearing::Nothing));
     rig.yes_in_silence(s(10), None, Kind::Call);
     let yes = rig.now;
     rig.quiet(yes + TEN_MINUTES - s(1));
@@ -1944,9 +1948,133 @@ fn with_nobody_listening_only_the_clock_and_the_call_ask() {
     rig.quiet(yes + TEN_MINUTES);
     assert_eq!(rig.kind(), Some(CardKind::StillThere));
 
-    let mut rig = Rig::with(Meeting::new(false));
+    let mut rig = Rig::with(Meeting::new(Hearing::Nothing));
     rig.yes_in_silence(s(10), None, Kind::Room);
     let yes = rig.now;
     rig.quiet(yes + LONG - s(1));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+}
+
+// --- Voices without words (R-53 with no recognizer) ---------------------------------------
+
+/// AC-37 with voices only: the notice at 2 minutes, the end at 5. Nobody recognizes words, so none
+/// can be pending and put the end off.
+#[test]
+fn voices_alone_close_a_start_with_nobody() {
+    for kind in [Kind::Call, Kind::Room] {
+        let mut rig = Rig::nobody_with(Hearing::Voices, kind);
+        rig.quiet(s(129));
+        assert_eq!(rig.card, None);
+        rig.quiet(s(130));
+        assert_eq!(rig.kind(), Some(CardKind::NobodyYet), "{kind:?}");
+        rig.quiet(s(300));
+        rig.raw(
+            s(300),
+            Event::Pending {
+                side: Side::Me,
+                from: Some(s(299)),
+            },
+        );
+        rig.quiet(s(309));
+        assert_eq!(rig.meeting.state(), State::Recording);
+        rig.quiet(s(310));
+        rig.assert_closed(Why::NobodyHeard, s(310));
+    }
+}
+
+/// AC-37 with voices only: one voice, on either side, is enough for the whole meeting. A detector
+/// that misses soft voices, or fails, after it asks nothing: only the 2 hours do.
+#[test]
+fn one_voice_is_enough() {
+    for (kind, side) in [
+        (Kind::Call, Side::Me),
+        (Kind::Call, Side::Them),
+        (Kind::Room, Side::Room),
+    ] {
+        for fails in [false, true] {
+            let mut rig = Rig::nobody_with(Hearing::Voices, kind);
+            rig.quiet(s(290));
+            rig.raw(
+                s(290),
+                Event::Heard {
+                    side,
+                    until: s(290),
+                },
+            );
+            assert_eq!(rig.card, None);
+            if fails {
+                rig.raw(s(291), Event::CannotHear(true));
+            }
+            rig.quiet(s(10) + LONG - s(1));
+            assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+            rig.quiet(s(10) + LONG);
+            assert_eq!(rig.kind(), Some(CardKind::StillThere), "{side:?}");
+        }
+    }
+}
+
+/// AC-37 (6.5) with voices only: one that fails before anybody was heard closes nothing by itself,
+/// but an empty call is still asked about, until a voice is heard.
+#[test]
+fn a_voice_detector_that_fails_asks() {
+    for kind in [Kind::Call, Kind::Room] {
+        // It stays down: 10 minutes after, and 10 after each answer.
+        let mut rig = Rig::nobody_with(Hearing::Voices, kind);
+        rig.quiet(s(140));
+        rig.raw(s(140), Event::CannotHear(true));
+        assert_eq!(rig.card, None);
+        rig.quiet(s(739));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(s(740));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{kind:?}");
+        rig.keep_going(s(750));
+        rig.quiet(s(1339));
+        assert_eq!(rig.card, None);
+        rig.quiet(s(1340));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere));
+        rig.quiet(s(1370));
+        rig.assert_closed(Why::Unanswered, s(1340));
+
+        // It is back: 20 minutes after the yes, and not 10 after it came back.
+        let back = || {
+            let mut rig = Rig::nobody_with(Hearing::Voices, kind);
+            rig.quiet(s(70));
+            rig.raw(s(70), Event::CannotHear(true));
+            rig.quiet(s(100));
+            rig.raw(s(100), Event::CannotHear(false));
+            rig.quiet(s(1209));
+            assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+            rig
+        };
+        let mut rig = back();
+        rig.quiet(s(1210));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{kind:?}");
+
+        let mut rig = back();
+        let side = Side::Me;
+        rig.raw(
+            s(1209),
+            Event::Heard {
+                side,
+                until: s(1209),
+            },
+        );
+        rig.quiet(s(10) + LONG - s(1));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    }
+}
+
+/// AC-37 with voices only: "Keep going" ends the rule, and nothing about silence comes after it.
+#[test]
+fn keep_going_ends_the_wait_for_a_voice() {
+    let mut rig = Rig::nobody_with(Hearing::Voices, Kind::Call);
+    rig.quiet(s(300));
+    rig.app(s(300), ZOOM, false, false);
+    rig.quiet(s(303));
+    rig.keep_going(s(304));
+    // Back in the call, which asks once (R-15).
+    rig.app(s(310), ZOOM, true, true);
+    rig.keep_going(s(312));
+    rig.quiet(s(10) + LONG - s(1));
     assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
 }
