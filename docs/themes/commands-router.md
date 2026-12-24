@@ -235,8 +235,9 @@ Not here: the tools a command calls on a connector
 
 ## Open questions
 
-- Hyper as an agent: the paid run that picks its model, what a request may cost and take, his things and the web in one request, and
-  the new words of the privacy boundary wait for the owner ([research](../research/2026-12-24-hyper-agent.md), section 9).
+- Hyper as an agent: what a request may cost and take is decided with the test's results; the part of that test not paid to Anthropic waits for
+  the owner's word (24 December 2026; [spec 922](../../specs/922-hyper-agent/spec.md), section 2). Slice 1 is ready to start once the spec is approved
+  ([tasks](../../specs/922-hyper-agent/tasks.md)).
 
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known
   (owner's 0.3.0 sitting, 9 December 2026). Theme A of his feedback list (17 December 2026):

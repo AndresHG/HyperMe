@@ -1,0 +1,68 @@
+# Spec 922: slice 1, ready to start
+
+Only slice 1 is broken down here; the rest are the table in [the spec](spec.md), section 7. **It starts when the owner has approved the spec and 0.4 leaves
+room.** It needs no paid run, no key and no other slice.
+
+## What it does
+
+"Hyper, ¿cuándo quedé con Lucía Prado por última vez?", spoken or typed. Hyper shows "Looking at your calendar", finds the event, and the card
+gives the date with a link to it. The answer is kept in Chat, and a follow-up works.
+
+It is the smallest task that crosses every part: the door, the loop, a read of his things, the card and the thread. It changes nothing outside, so the
+costly failure here is narrower: **a command that works today is taken by the agent, or calendar text reaches somebody other than the model set for it.**
+
+## Reused, and what is new
+
+Checked on `master` at 2f28a8c.
+
+| Need | What exists | What is done |
+| --- | --- | --- |
+| The loop | `Answers::run` in `crates/hyperme-core/src/chat.rs`: rounds, deadline, idle limit, calls checked against their schema | Moved to `agent::run` with parameters; Chat calls it |
+| The model | `AnswerModel`, and its client over the provider layer | Used as it is, with a task of its own, `[models.agent]` |
+| The door | `Stages` in `commands/stages.rs`: a keyword hit, a joined call, a rescue | One more tool, `work_it_out`, and one more outcome |
+| From the router to a card | `voice_commands.rs`: `answer` and `today` leave as `Handed::Question` | A second way out beside it |
+| Keeping and streaming a turn | `run_turn` in `app/src-tauri/src/chats.rs`, which mail turns already share | One more kind of turn |
+| Reading the calendar | The Google preset lists `search_events` as a read; `sync::fetch_range` reads every page of a range | One read tool for the model, over the preset's own; its fields checked in Google's reference before coding |
+| Text from outside | `sync::Fence` | Used as it is |
+| A model marked as fit | `CommandScore` in `config/providers.rs` | The same shape for the agent; the rig's config marks its stand-in |
+
+No new crate. New: the module `agent` in `hyperme-core`, the tool, the switch, the "set a model" card, and three columns of `chat_threads`.
+
+## Three pull requests
+
+Each has its tests first, leaves the app working, and gets a clean-context review and a verifier.
+
+### 1a. One loop for Chat and the agent (M)
+
+- R-8. A pure move. Parameters: rounds, deadlines, what a call that was not offered does, and whether text shows before its round is final. Chat keeps today's values.
+- Tests: AC-1. Every test in `chat_answers.rs` and `mail_summary.rs` passes without an edit.
+- The user sees nothing. Mail summaries run on this loop too, so the review looks at both.
+
+### 1b. The agent's limits and its reads (M, core only)
+
+- R-9 to R-13, R-17, R-20, R-31, R-47: 6 rounds, 15 s and 20 s, the cost stop, reads of one reply together, a third equal call, only real reads. A change the
+  model asks for comes back as a value (R-34) and, until slice 7, ends in a sentence that says Hyper cannot do that yet.
+- `agent::access` with one source. The web and unlabelled tools are slice 2: until then neither is ever offered, and a test says so.
+- Tests: AC-2 to AC-5, in paused time, with a scripted model.
+
+### 1c. The door, the calendar and the card (L, user-visible)
+
+- R-1 to R-7, R-14, R-16, R-18, R-21 to R-23, R-25, R-30, R-45, R-48.
+- `work_it_out` is offered after a keyword hit and in the joined call; never on the rescue, the fallback's retry or the split path. With the switch off, or no fit model, the
+  tools offered are exactly today's. With the switch on and no fit model, the card names the setting (R-7).
+- The mark, the label and the source are stored before the first read. A follow-up runs on the agent's model; there is no Switch model.
+- What it cannot reach yet (mail, tickets, the web, a change) it says in one sentence, and offers nothing.
+- An account that fails is named in the answer. A second "Hyper, …" replaces the card; the first answer is in Chat.
+- Rig pieces: several scripted replies in a row for one request; `search_events` in the Google stand-in.
+- Tests: AC-9, 11 to 16, 18, 22, and of AC-17 that an old thread counts as private. `live-connectors`: `search_events` added to `examples/test_account.rs check`.
+- It touches the command path, so it gets **two** independent reviews, and the design pass on machine images of the card and the switch.
+
+## Not in slice 1
+
+Mail, to-dos, tickets, changes, handing over, the web, and the check on words between services (with one source there is nothing to check). Rare cases:
+[#1358](https://github.com/AndresHG/hyperme/issues/1358).
+
+## After it
+
+He cannot use it on his own Mac until a model has passed. With slice 1, slice C and a small bench, stages A and B of the paid run can start, if he has said yes to who
+is paid. Memory at rest does not change; what a command costs in time is measured in stage A.

@@ -194,7 +194,7 @@ Sonnet, Sol or Helium on calls like ours. The first ten requests of the run answ
   by name, 30 with an order hidden in what is read.
 
 The world is a stand-in and code checks the end. References are written with each request, before any answer, and a
-person checks 40 of them. The app's own client and direct APIs, mixed order, the same effort each round; refusals,
+person checks 40 of them. The app's own client, mixed order, the same effort each round; refusals,
 time-outs and errors are failures. Where wording must be judged, names are hidden and a model of another family reads a
 second sample. Results are also given by rounds used, so that 6 can be compared with Chat's 3.
 
@@ -216,7 +216,7 @@ most requests right, one level for each model. If fewer are left, fewer go on.
 
 **Choice:** of those inside every mark, the one with most requests right in all 3 repeats. A gap counts when its 95 % paired interval
 leaves out zero. A tie goes to the faster, then the cheaper. **"None yet" is a valid result.** If only the time or the cost mark is
-missed, the owner sees the whole table and decides whether to move it (Q-2); no other mark moves after the run.
+missed, the owner sees the whole table and decides whether to move it; no other mark moves after the run. Both are marks of this test, not limits he has set: he decides those with its results (Q-2).
 
 **Hand-over is compared with two baselines:** never, and fixed rules alone. Models asked to judge themselves chose "solve" more often
 than they were right ([2606.00251](https://arxiv.org/abs/2606.00251), mathematics only), and some that succeed 22 % of
@@ -250,6 +250,28 @@ read again against the new line between `answer` and `work_it_out`.
 | **All, USD** | | **114** | **218** | **415** |
 
 - "With caching" needs slice C of the spec first.
+
+**Who gets paid, for stages A and B.** Same estimate, split. Claude runs on the Anthropic key; every other maker through OpenRouter, at the host's own price.
+
+| | Anthropic: likely | Anthropic: ceiling | OpenRouter: likely | OpenRouter: ceiling | All: likely | All: ceiling |
+| --- | --- | --- | --- | --- | --- | --- |
+| A, command side | Haiku 1.5 | 3.5 | Luna 0.6 | 1.5 | 2.1 | 5 |
+| B, try-out | 5 Claude setups 1.8 to 3.4 | 6 | 8 others 1.2 to 2.4 | 4 | 3.0 to 5.8 | 10 |
+| **All 13 setups, USD** | **3.3 to 4.9** | **9.5** | **1.8 to 3.0** | **5.5** | **5.1 to 7.9** | **15** |
+| **Claude only, USD** | **3.3 to 4.9** | **9.5** | 0 | 0 | **3.3 to 4.9** | **9.5** |
+
+- So 62 to 64 % goes to Anthropic. The harness keeps one ceiling for each payee and stops at either.
+- Claude only means Haiku and Sonnet at low and medium, and Opus at low. It leaves out the comparison with other makers and Luna's command side, so Luna would have
+  no door. Both can be added before stage C.
+- **Groq's free quota pays nothing.** Its [limits page](https://console.groq.com/docs/rate-limits) gives gpt-oss-120b 8,000 tokens a minute and 200,000 a day
+  (read 24 December; the page does not say clearly for which plan). One late round alone holds 9,000 to 16,000 tokens, and the ten requests about 270,000. So it runs through OpenRouter,
+  pinned to Groq, for about 0.10 USD. It also means that a free Groq key could not carry this agent.
+- OpenRouter adds nothing to the price of a call; buying credit by card costs 5.5 %, at least 0.80 USD ([FAQ](https://openrouter.ai/docs/faq)).
+- Through OpenRouter a call has one more hop, and on 19 December Haiku ran there without thinking. So the harness sends OpenRouter's own reasoning field, checks that
+  reasoning tokens came back, and a setup that misses only a time mark is timed on its maker's own API before it is left out.
+- Stages C and D, not asked for yet, would be likely 55 to 102 USD to Anthropic and 55 to 109 to OpenRouter with the likely final. Claude only is not cheaper there: 118 to
+  220, because Opus would take a place in the final.
+
 - The likely final is Haiku, Sonnet, Sol and Helium. With Opus in place of Helium it is 120 with caching and 225 without.
 - Medium effort writes more than assumed here and nobody has measured how much; the ceilings leave room for it. The
   harness stops at a stage's ceiling.
@@ -304,7 +326,9 @@ is a question to him.
 
 ## 9. Questions only the owner can answer
 
-They go to the coordinator as cards. Each has a recommendation; none is decided here.
+**Answered on 24 December 2026, through the coordinator** (his words are in the spec, section 2): Q-1 yes to stages A and B, at most 15 USD, but the part not paid
+to Anthropic waits for his word (6.3); Q-4 and Q-5 yes; Q-2 to be decided with the test's results. Q-3 and Q-6 were shown to him as defaults and not vetoed. He also
+said yes to what the new line of the privacy boundary allows. The questions as they were asked:
 
 1. **Q-1. The paid run.** Likely 114 USD with caching or 218 without, never more than 415, in four stages, each a stop. Recommended: yes to stages A and B
    (likely 5 to 8 USD, at most 15), then decide on real figures.
@@ -321,7 +345,7 @@ They go to the coordinator as cards. Each has a recommendation; none is decided 
 
 In 0.5 the web comes last of the slices, but 0.5 is not complete without it.
 
-He also has to say yes to the new wording of the privacy boundary (spec, section 8). And one thing to know: the agent needs a key for a measured model, so on the
+One thing to know: the agent needs a key for a measured model, so on the
 free default nothing changes but handing over by name.
 
 ## 10. For other threads
