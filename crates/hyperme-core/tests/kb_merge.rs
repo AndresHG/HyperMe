@@ -220,10 +220,11 @@ fn what_is_typed_below_the_other_text_stays_a_line() {
 }
 
 /// AC-10, R-16: a merged line the user moved is named also when the page was read back before the
-/// undo, which gives the line an id of its own and counts it as told.
+/// undo, which gives the line an id of its own and counts it as told. The kept page's own line, given
+/// one too, is not.
 #[test]
 fn a_merged_line_read_back_is_named() {
-    let keep = "---\nid: k\ntype: person\n---\n## Now\n- plays chess ^faaaaaaaaa\n";
+    let keep = "---\nid: k\ntype: person\n---\n## Now\n- plays chess ^faaaaaaaaa\n- mine\n";
     let other = "---\nid: g\ntype: person\n---\nMet in Lisbon.\n\n## Now\n- b two ^fbbbbbbbbb\n- typed there #private\n";
     let on = page("k", "people/K.md", keep);
     let change = merge(on, page("g", "people/G.md", other), "c1", "").unwrap();
@@ -251,7 +252,7 @@ fn a_merged_line_read_back_is_named() {
             n += 1;
             format!("fnew00000{n}")
         });
-        assert_eq!(read.edits.len(), want.len() + 1, "{typed}");
+        assert_eq!(read.edits.len(), want.len() + 2, "{typed}");
         let mut left = theirs;
         for edit in read.edits.iter().chain(&undo(&change, "c2", "").edits) {
             if let Ok(Applied::Changed(new)) = apply(&left, &edit.edit) {
@@ -391,10 +392,14 @@ fn any_merge_undone() {
             let part = matches!(*l, "## Now" | "## History");
             known.map(|at| before.swap_remove(at)).is_none() && !empty && !part
         });
-        let mut named: Vec<_> = stayed(&undo(&change, "c2", ""), &left)
+        let named: Vec<_> = stayed(&undo(&change, "c2", ""), &left)
             .iter()
             .map(|s| s.line)
             .collect();
+        // Of two lines with the same words, either may be named.
+        let words = |l: &str| Fact::read(l).map_or_else(|| l.to_owned(), |f| f.words);
+        let mut new: Vec<_> = new.into_iter().map(words).collect();
+        let mut named: Vec<_> = named.into_iter().map(words).collect();
         new.sort_unstable();
         named.sort_unstable();
         assert_eq!(named, new, "{}", show());

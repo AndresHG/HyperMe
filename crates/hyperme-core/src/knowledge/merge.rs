@@ -64,7 +64,7 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
             path: gone.path.into(),
             text: gone.text.into(),
         }],
-        had: Some(own_lines(keep.text).map(mark).collect()),
+        had: Some(own_lines(keep.text).map(mark_of_words).collect()),
         ..Change::default()
     };
     let mut there = page::facts(keep.text);
@@ -194,8 +194,8 @@ fn mark(line: &str) -> String {
     fingerprint(line)[..16].to_owned()
 }
 
-/// The mark of what a line says, without what HyperMe adds to a fact, so that one the user moved and
-/// that was read back since is known again.
+/// The mark of what a line says, without what HyperMe adds to a fact, so that one that was read back
+/// since is known again. Of two lines with the same words, either may be the one named.
 fn mark_of_words(line: &str) -> String {
     Fact::read(line).map_or_else(|| mark(line), |fact| mark(&fact.words))
 }
@@ -223,14 +223,14 @@ pub fn stayed<'a>(undo: &Change, text: &'a str) -> Vec<Stayed<'a>> {
     let theirs: Vec<_> = theirs.map(mark_of_words).collect();
     let mut had = undo.had.clone();
     let left = own_lines(text).filter_map(|line| {
-        let now = mark(line);
+        let now = mark_of_words(line);
         let at = had.iter().flatten().position(|had| *had == now);
         if let (Some(had), Some(at)) = (&mut had, at) {
             had.swap_remove(at);
             return None;
         }
-        let brought = ids.iter().any(|id| line.contains(id))
-            || (had.is_some() && theirs.contains(&mark_of_words(line)));
+        let brought =
+            ids.iter().any(|id| line.contains(id)) || (had.is_some() && theirs.contains(&now));
         (brought || had.is_some()).then_some(Stayed { line, brought })
     });
     left.collect()
