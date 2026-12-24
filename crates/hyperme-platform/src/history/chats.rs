@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use hyperme_core::agent::label::{Label, Mark, Used};
 use hyperme_core::config::{self, Retention};
 use hyperme_core::traits::{DictationId, Error};
 use rusqlite::{Connection, params};
@@ -84,6 +85,8 @@ pub struct Thread {
     pub title: Option<String>,
     /// Tied to a mail thread (spec 381): Chat shows it as plain text (R-27).
     pub mail: bool,
+    /// The agent's (spec 922, R-22): plain text too (R-30).
+    pub agent: bool,
 }
 
 /// The mail thread a Chat thread is tied to, because it started from its summary (spec 381,
@@ -109,6 +112,8 @@ pub struct Turn {
     /// The model that answered, for Switch model (R-12).
     pub model: Option<String>,
     pub has_audio: bool,
+    /// What an answer of the agent's used (spec 922, R-21); empty for any other.
+    pub used: Vec<Used>,
 }
 
 pub(super) fn create(db: &Connection) -> Result<(), Error> {
@@ -134,38 +139,42 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
         CREATE INDEX IF NOT EXISTS chat_turns_thread ON chat_turns (thread_id, id);",
     )
     .map_err(|e| error(format!("creating the chat tables: {e}")))?;
-    // Spec 381 slice 5: a thread tied to a mail thread (R-22) and when it goes (R-31). Additive,
+    // Spec 381 slice 5: a thread tied to a mail thread (R-22) and when it goes (R-31). Spec 922,
+    // R-22: the agent's mark, the label and the accounts read, and what an answer used. Additive,
     // so tables made before them get them; old rows stay `NULL`.
-    for (column, kind) in [
-        ("title", "TEXT"),
-        ("mail_account", "TEXT"),
-        ("mail_thread", "TEXT"),
-        ("expires_ms", "INTEGER"),
+    for (table, column, kind) in [
+        ("chat_threads", "title", "TEXT"),
+        ("chat_threads", "mail_account", "TEXT"),
+        ("chat_threads", "mail_thread", "TEXT"),
+        ("chat_threads", "expires_ms", "INTEGER"),
+        ("chat_threads", "agent", "INTEGER"),
+        ("chat_threads", "label", "TEXT"),
+        ("chat_threads", "sources", "TEXT"),
+        ("chat_turns", "used", "TEXT"),
     ] {
         let has: bool = db
             .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('chat_threads') WHERE name = ?1",
-                [column],
+                "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+                [table, column],
                 |r| r.get::<_, i64>(0),
             )
             .map_err(|e| error(format!("creating the chat tables: {e}")))?
             > 0;
         if !has {
-            db.execute_batch(&format!(
-                "ALTER TABLE chat_threads ADD COLUMN {column} {kind}"
-            ))
-            .map_err(|e| error(format!("creating the chat tables: {e}")))?;
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
+                .map_err(|e| error(format!("creating the chat tables: {e}")))?;
         }
     }
     Ok(())
 }
 
-const TURN_COLUMNS: &str = "id, asked_ms, question, answer, state, message, model, audio_bytes";
+const TURN_COLUMNS: &str =
+    "id, asked_ms, question, answer, state, message, model, audio_bytes, used";
 
 const THREAD_SELECT: &str = "SELECT t.id, t.started_ms, t.updated_ms,
         (SELECT question FROM chat_turns WHERE thread_id = t.id ORDER BY id LIMIT 1),
         (SELECT COUNT(*) FROM chat_turns WHERE thread_id = t.id),
-        t.title, t.mail_thread IS NOT NULL
+        t.title, t.mail_thread IS NOT NULL, t.agent IS 1
      FROM chat_threads t";
 
 /// A row of [`THREAD_SELECT`] as a [`Thread`].
@@ -178,6 +187,7 @@ fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         turns: r.get::<_, i64>(4)? as usize,
         title: r.get(5)?,
         mail: r.get(6)?,
+        agent: r.get(7)?,
     })
 }
 
@@ -392,6 +402,87 @@ impl SqliteHistory {
         }
     }
 
+    /// Makes `thread` the agent's (spec 922, R-22), before anything is read in it: clean, with no
+    /// account read.
+    pub fn mark_agent(&mut self, thread: ThreadId) -> Result<(), Error> {
+        self.set_mark(thread, Label::Clean, &[])
+    }
+
+    /// Something of `source` is about to be read in the agent's `thread` (spec 922, R-22): it is
+    /// private from here on, and `source` is one of its accounts.
+    pub fn read_from(&mut self, thread: ThreadId, source: &str) -> Result<(), Error> {
+        let mark = self.mark(thread)?;
+        if !mark.agent {
+            return Err(error(format!("thread {thread} is not the agent's")));
+        }
+        let mut sources = mark.sources.unwrap_or_default();
+        if !sources.iter().any(|s| s == source) {
+            sources.push(source.to_owned());
+        }
+        self.set_mark(thread, Label::Private, &sources)
+    }
+
+    fn set_mark(
+        &mut self,
+        thread: ThreadId,
+        label: Label,
+        sources: &[String],
+    ) -> Result<(), Error> {
+        let sources =
+            serde_json::to_string(sources).map_err(|e| error(format!("the sources: {e}")))?;
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_threads SET agent = 1, label = ?2, sources = ?3 WHERE id = ?1",
+            params![thread, label.as_str(), sources],
+        ))?;
+        if changed == 0 {
+            return Err(error(format!("no thread {thread}")));
+        }
+        Ok(())
+    }
+
+    /// Whose `thread` is and what it holds (spec 922, R-22). A thread from before the mark, like
+    /// one that is not there, is not the agent's, is private, and its accounts are not known.
+    pub fn mark(&self, thread: ThreadId) -> Result<Mark, Error> {
+        let found = self.db.query_row(
+            "SELECT agent, label, sources FROM chat_threads WHERE id = ?1",
+            params![thread],
+            |r| {
+                Ok(Mark {
+                    agent: r.get::<_, Option<bool>>(0)?.unwrap_or(false),
+                    label: Label::stored(r.get::<_, Option<String>>(1)?.as_deref()),
+                    sources: r
+                        .get::<_, Option<String>>(2)?
+                        .and_then(|json| serde_json::from_str(&json).ok()),
+                })
+            },
+        );
+        match found {
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(Mark {
+                agent: false,
+                label: Label::Private,
+                sources: None,
+            }),
+            found => Self::sql(found),
+        }
+    }
+
+    /// The agent's answer arrived, with the items it used (spec 922, R-21): as
+    /// [`answered`](Self::answered).
+    pub fn agent_answered(
+        &mut self,
+        turn: TurnId,
+        answer: &str,
+        model: &str,
+        used: &[Used],
+    ) -> Result<(), Error> {
+        let used = serde_json::to_string(used).map_err(|e| error(format!("the items: {e}")))?;
+        Self::sql(self.db.execute(
+            "UPDATE chat_turns SET used = ?2 WHERE id = ?1",
+            params![turn, used],
+        ))?;
+        self.answered(turn, answer, Some(model))
+    }
+
     /// The account was disconnected: its mail threads in Chat go now (spec 381, R-31).
     pub fn delete_mail_threads(&mut self, account: &str) -> Result<(), Error> {
         let threads: Vec<ThreadId> = {
@@ -436,6 +527,10 @@ impl SqliteHistory {
                 message: r.get(5)?,
                 model: r.get(6)?,
                 has_audio: r.get::<_, i64>(7)? as u64 > HEADER_BYTES,
+                used: r
+                    .get::<_, Option<String>>(8)?
+                    .and_then(|json| serde_json::from_str(&json).ok())
+                    .unwrap_or_default(),
             })
         }))?;
         let turns: Vec<Turn> = Self::sql(rows.collect())?;
