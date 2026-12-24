@@ -4255,11 +4255,16 @@ pub fn rig_key_state(app: &AppHandle) -> Option<(bool, bool, bool, bool)> {
 /// with no answer in 2 s.
 #[cfg(feature = "rig")]
 pub fn rig_paste_key(app: &AppHandle) -> Option<bool> {
+    rig_answer(panel_key_now(app.clone()))
+}
+
+/// What `ask` says, waited for up to 2 s from the rig's server, which runs on a worker of the
+/// runtime.
+#[cfg(feature = "rig")]
+fn rig_answer<T: Send + 'static>(ask: impl Future<Output = T> + Send + 'static) -> Option<T> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = tx.send(panel_key_now(app).await);
-    });
+    // On a thread of its own: spawned from here it would wait for this very worker.
+    std::thread::spawn(move || tx.send(tauri::async_runtime::block_on(ask)));
     rx.recv_timeout(Duration::from_secs(2)).ok()
 }
 
@@ -5004,6 +5009,15 @@ mod tests {
         assert!(key(true, false));
         assert!(key(false, true));
         assert!(key(true, true));
+    }
+
+    /// #1266 AC-2: the rig's server asks from a worker of the runtime and blocks it; the answer comes
+    /// all the same.
+    #[cfg(feature = "rig")]
+    #[test]
+    fn the_rig_gets_an_answer_while_it_blocks_its_worker() {
+        let asked = tauri::async_runtime::spawn(async { rig_answer(async { 7 }) });
+        assert_eq!(tauri::async_runtime::block_on(asked).unwrap(), Some(7));
     }
 
     /// Issue 1266 AC-1, AC-2: with the claims settled a paste waits for nobody, even when the main
