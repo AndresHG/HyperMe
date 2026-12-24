@@ -276,7 +276,7 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   On `master`, each Mac job is skipped when the merged pull request's own run already passed
   that same job on exactly the same content: each pull request run records the tree it tests
   as an artifact, and `scripts/ci-master-mac.sh` looks it up; anything unsure runs the job. The
-  Linux jobs and the gate still run on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
+  Linux jobs still run on every merge with code, and the gate on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
   card [#800](https://github.com/AndresHG/hyperme/issues/800), default and veto).
   A job the pull request skipped is never vouched for: when a pull request that did not need the
   Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
