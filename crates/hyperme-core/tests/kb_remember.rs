@@ -34,6 +34,7 @@ fn one_answer_is_a_fact() {
         said: said.into(),
         whole: Some(said.into()),
         other: other.map(Into::into),
+        ..Name::default()
     };
     assert_eq!(read.names, [name("Acme", Some(""))]);
     assert_eq!(read.about, Some(name("Alex", None)));

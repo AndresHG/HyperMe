@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::change::{How, Open, Settled};
 use super::copies::{Names, file, key};
@@ -16,7 +16,7 @@ use super::page::{self, Kind};
 use super::who::{Asked, Known, Who, who, words};
 
 /// A name as the model that wrote the fact gives it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Name {
     /// As the fact's words have it.
     pub said: String,
@@ -25,6 +25,9 @@ pub struct Name {
     /// The source's words that tell this one from somebody else of the same name: "my cousin". Empty
     /// when there are none.
     pub other: Option<String>,
+    /// Theirs in the source, put here by code: never the model's.
+    #[serde(default)]
+    pub address: Option<String>,
 }
 
 /// The pages a name may be.
@@ -57,6 +60,7 @@ impl Name {
             said: name.to_owned(),
             whole: whole.and_then(|all| all.into_iter().max_by_key(String::len)),
             other: other.map(|all| all.into_iter().max_by_key(String::len).unwrap_or_default()),
+            address: None,
         }
     }
 
@@ -81,7 +85,7 @@ impl Name {
         let whole = whole.unwrap_or(&self.said).clone();
         let asked = Asked {
             said: Some(&whole),
-            address: None,
+            address: self.address.as_deref(),
         };
         let pages = who(asked, known);
         Fits {

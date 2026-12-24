@@ -61,7 +61,7 @@ const DUE: &str = " 📅 ";
 
 /// A fact as its line says it: `- words #kind 📅 due (dates) [[source]] · told #private ^id`. What is not
 /// recognised stays in the words, so a line is never cut short.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fact {
     pub id: String,
     pub words: String,
@@ -306,8 +306,19 @@ pub fn tell(
     today: &str,
 ) -> (Fact, Vec<PageEdit>) {
     let mut fact = fact.clone();
-    fact.words = one_line(&fact.words);
     fact.told = true;
+    put(&fact, replaces, page, today)
+}
+
+/// The same for a fact that was learned, or told already.
+pub(super) fn put(
+    fact: &Fact,
+    replaces: Option<&Fact>,
+    page: Page<'_>,
+    today: &str,
+) -> (Fact, Vec<PageEdit>) {
+    let mut fact = fact.clone();
+    fact.words = one_line(&fact.words);
     fact.private |= private::is_marked(&fact.words) || private::is_sensitive(&fact.words);
     let mut edits: Vec<_> = replaces
         .map(|old| {

@@ -4,9 +4,11 @@
 pub mod change;
 pub mod copies;
 pub mod fact;
+pub mod intake;
 pub mod link;
 pub mod merge;
 pub mod page;
 pub mod private;
 pub mod remember;
+pub mod secrets;
 pub mod who;

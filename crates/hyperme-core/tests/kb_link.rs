@@ -46,6 +46,7 @@ fn name(said: &str) -> Name {
         said: said.into(),
         whole: Some(said.into()),
         other: Some(String::new()),
+        ..Name::default()
     }
 }
 
@@ -217,6 +218,7 @@ fn somebody_else_of_that_name() {
         said: said.into(),
         whole: whole.map(Into::into),
         other: other.map(Into::into),
+        ..Name::default()
     };
     let ask = |said: &str, page: &str| vec![open(said, &[page])];
     for (words, name, asks) in [
