@@ -7476,8 +7476,12 @@ test('pill-deep-servers', async ({ page }) => {
   await page.keyboard.press('Escape');
   await panel.getByRole('button', { name: 'Start without them' }).click();
   expect((await presses()).map((p) => p.kind)).toEqual(['allow', 'enter', 'esc', 'refuse']);
-  await panel.getByRole('button', { name: 'Cancel' }).click();
+  // Enter on Cancel cancels: it does not start the run without them.
+  await panel.getByRole('button', { name: 'Cancel' }).focus();
+  await page.keyboard.press('Enter');
   expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+  expect((await presses()).map((p) => p.kind)).toEqual(['allow', 'enter', 'esc', 'refuse', 'other']);
+  await page.evaluate(() => document.activeElement.blur());
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-servers.png');

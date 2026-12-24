@@ -548,22 +548,32 @@ async fn prepare(
     Ok((spec, servers, connector, read))
 }
 
-/// The files that name the user's own servers, with their links resolved. One in a project's folder
-/// is refused: whoever changes the project would choose what starts, with no card (R-61).
+/// The files that name the user's own servers, with their links resolved. One in a project's folder,
+/// or elsewhere in its repository, is refused: whoever changes the project would choose what starts,
+/// with no card (R-61).
 fn mcp_config(
     projects: &[DeepProject],
     project: &DeepProject,
     home: &Path,
 ) -> Result<Vec<PathBuf>, String> {
+    if project.mcp_config.is_empty() {
+        return Ok(Vec::new());
+    }
     let real = |path: &String| std::fs::canonicalize(whole(path, home));
-    let folders = projects.iter().flat_map(|project| &project.folders);
-    let folders: Vec<PathBuf> = folders.filter_map(|folder| real(folder).ok()).collect();
+    let real_home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
+    let mut own = Vec::new();
+    for path in projects.iter().flat_map(|project| &project.folders) {
+        // One that is not there holds no file.
+        let Ok(folder) = real(path) else { continue };
+        let folders = servers::projects_own(&folder, &real_home);
+        own.extend(folders.map_err(|_| format!("The repository of {path} can't be read"))?);
+    }
     let files = project.mcp_config.iter().map(|path| {
         let file = real(path).map_err(|_| format!("{path} is not there"))?;
-        if folders.iter().any(|folder| file.starts_with(folder)) {
+        if own.iter().any(|folder| servers::within(&file, folder)) {
             return Err(format!(
-                "{path} is in a project's folder, so its tool servers would start without asking \
-                 you. Take it out of mcp_config"
+                "{path} is in a project's folder or repository, so its tool servers would start \
+                 without asking you. Take it out of mcp_config"
             ));
         }
         Ok(file)

@@ -63,8 +63,9 @@
       e.preventDefault();
       press(e.repeat ? { kind: 'other' } : what);
     };
-    // A button the user tabbed to does its own thing: Enter on "No answer" never sends one.
-    if (question && e.key === 'Enter' && e.target instanceof HTMLButtonElement) press({ kind: 'other' });
+    // A button the user tabbed to does its own thing: Enter on "No answer" never sends one, and on
+    // Cancel starts nothing.
+    if ((question || servers) && e.key === 'Enter' && e.target instanceof HTMLButtonElement) press({ kind: 'other' });
     else if (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'k') take({ kind: 'more' });
     else if (e.key === 'Escape') take({ kind: 'esc' });
     else if (e.key === 'Enter') take(text.trim() ? { kind: 'send', text } : { kind: 'enter' });

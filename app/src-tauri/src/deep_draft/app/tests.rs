@@ -723,8 +723,14 @@ fn a_servers_file_in_a_project_is_refused() {
     let home = Folder::new("servers-file");
     let home = std::fs::canonicalize(&home.0).unwrap();
     std::fs::create_dir_all(home.join("other/deep")).unwrap();
-    std::fs::create_dir(home.join("mine")).unwrap();
-    for file in ["servers.json", "other/deep/servers.json"] {
+    // `mine` is a folder of the repository `code`.
+    std::fs::create_dir_all(home.join("code/mine")).unwrap();
+    std::fs::create_dir(home.join("code/.git")).unwrap();
+    for file in [
+        "servers.json",
+        "other/deep/servers.json",
+        "code/servers.json",
+    ] {
         std::fs::write(home.join(file), "{}").unwrap();
     }
     std::os::unix::fs::symlink(home.join("other/deep"), home.join("link")).unwrap();
@@ -734,13 +740,17 @@ fn a_servers_file_in_a_project_is_refused() {
             mcp_config: files,
             ..project()
         };
-        let projects = [of("~/mine", vec![path.to_owned()]), of("~/other", vec![])];
+        let projects = [
+            of("~/code/mine", vec![path.to_owned()]),
+            of("~/other", vec![]),
+        ];
         mcp_config(&projects, &projects[0], &home)
     };
     assert_eq!(files("~/servers.json"), Ok(vec![home.join("servers.json")]));
     for path in [
         "~/other/deep/servers.json",
         "~/link/servers.json",
+        "~/code/servers.json",
         "~/gone.json",
     ] {
         assert!(files(path).is_err(), "{path}");

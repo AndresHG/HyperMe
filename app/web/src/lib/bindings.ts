@@ -923,18 +923,6 @@ export type AskQuestion = {
 	of: number,
 };
 
-/**
- *  How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
- *  "Writing…", `sheet_panel::BoxPhase`), a failure's message, or empty once it is over.
- */
-export type AskStatus = string;
-
-/**
- *  A dictation's words for the quick sheet's ask box, said while it had the cursor (spec 391,
- *  R-23): the page puts them in the box.
- */
-export type AskText = string;
-
 /**  Each of `parts` and `sets` is drawn in marks of its own, so that none passes for another. */
 export type AskServer = {
 	name: string,
@@ -955,6 +943,18 @@ export type AskServers = {
 	seen: boolean,
 	may_allow: boolean,
 };
+
+/**
+ *  How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
+ *  "Writing…", `sheet_panel::BoxPhase`), a failure's message, or empty once it is over.
+ */
+export type AskStatus = string;
+
+/**
+ *  A dictation's words for the quick sheet's ask box, said while it had the cursor (spec 391,
+ *  R-23): the page puts them in the box.
+ */
+export type AskText = string;
 
 /**
  *  The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say

@@ -1224,7 +1224,7 @@ server already runs its command on this Mac, before any tool is called; Claude C
   the root of its repository, the main checkout of a linked worktree included, since a server turned off in any of them is left out; never in the home
   folder, whose file is the user's own (R-38). A link, a file over 256 KB, or one that is not plain text gives no server at all, and the start card says
   "Without its tool servers: HyperMe can't read their settings". So does a project that is the home folder or holds it. All of it is read when the start
-  card is drawn, and nothing again before the run. A path in `mcp_config` that leads into a project's folder is refused, or it
+  card is drawn, and nothing again before the run. A path in `mcp_config` that leads into a project's folder, or into the repository it is in **[25 Dec]**, is refused, or it
   would start a project's servers with no card.
 - **R-62. The run gets a copy, never the project's file.** HyperMe reads the entries once, shows them, and gives Claude Code what it showed:
   a file only the user can read, in HyperMe's data folder, removed once the servers have started, and at the next launch after a crash. So a pull

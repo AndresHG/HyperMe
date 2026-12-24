@@ -179,6 +179,7 @@ tests="$tests deep_draft_picks_the_second_project deep_draft_another_draft_shows
 # Slice 7: the question card.
 tests="$tests deep_ask_question_reaches_the_agent deep_ask_three_questions_together deep_ask_several_choices"
 tests="$tests deep_ask_typed_answer deep_ask_unknown_tool_enter_refuses deep_ask_a_allows_once"
+tests="$tests deep_ask_undeclared_tool_is_refused"
 tests="$tests deep_ask_cut_arguments_need_more deep_ask_with_mail_words_offers_no_a deep_ask_sixth_is_refused"
 tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card deep_ask_esc_key_answers_only_the_ask"
 tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_answered_by_voice_copies_the_words"
@@ -6483,6 +6484,21 @@ deep_ask_unknown_tool_enter_refuses() {
   why=$(ask_ends "$why" "$mark")
   deep_clear
   report deep_ask_unknown_tool_enter_refuses "$why"
+}
+
+# AC-81, R-69: a tool that did not say it only reads is refused with no card, and shown as refused.
+deep_ask_undeclared_tool_is_refused() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(looks '{"query":"slide sizes"}' | jq -c '.[0].undeclared = true')")
+  why=$(ask_ends "$why" "$mark")
+  if [ -z "$why" ] && ! deep_told_has 1 '["mcp__own__look",false,'; then why="it was not refused: $(deep_told 1)"; fi
+  if [ -z "$why" ]; then
+    press_pill "More"
+    until_n 10 page_has pill "it doesn't say that it only reads" || why="nothing says why under More: $(pill_text)"
+  fi
+  deep_clear
+  report deep_ask_undeclared_tool_is_refused "$why"
 }
 
 # AC-27, AC-35, R-27a: A allows one call. The next call of the same tool asks again, and that card

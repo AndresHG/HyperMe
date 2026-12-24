@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use hyperme_core::deep::Private;
@@ -161,11 +162,11 @@ fn configured(
         return servers::read("{}", &[], env);
     };
     // Its settings would be the user's own, which HyperMe never opens (R-38).
-    if home.starts_with(folder) {
+    if within(home, folder) {
         return Err(Unreadable);
     }
     let mut settings = Vec::new();
-    for folder in settings_folders(folder, home)? {
+    for folder in projects_own(folder, home)? {
         for name in [".claude/settings.json", ".claude/settings.local.json"] {
             settings.extend(own(&folder, name)?);
         }
@@ -174,34 +175,42 @@ fn configured(
     servers::read(&file, &settings, env)
 }
 
-/// Where a project's settings may be: its folder and each one above it up to the root of its
-/// repository, with the main checkout's root for a linked worktree. More than Claude Code may read,
-/// since a server turned off in any of them is left out.
-fn settings_folders(folder: &Path, home: &Path) -> Result<Vec<PathBuf>, Unreadable> {
-    let above = folder
-        .ancestors()
-        .take_while(|above| !home.starts_with(above));
+/// The folders of a project whose files are the project's to write: its own and each one above it up
+/// to the root of its repository, with the main checkout's root for a linked worktree. Its settings
+/// may be in any: more than Claude Code may read, since a server turned off in one is left out.
+/// `folder` and `home` have their links resolved.
+pub fn projects_own(folder: &Path, home: &Path) -> Result<Vec<PathBuf>, Unreadable> {
+    let above = folder.ancestors().take_while(|above| !within(home, above));
     let above: Vec<&Path> = above.collect();
     let root = above.iter().position(|above| above.join(".git").exists());
     let Some(root) = root else {
         return Ok(vec![folder.to_owned()]);
     };
     let mut folders: Vec<PathBuf> = above[..=root].iter().map(|p| (*p).to_owned()).collect();
-    let git = above[root].join(".git");
-    if git.is_file() {
+    if above[root].join(".git").is_file() {
         let text = own(above[root], ".git")?.ok_or(Unreadable)?;
         let place = text.strip_prefix("gitdir:").ok_or(Unreadable)?.trim();
         let place = std::fs::canonicalize(above[root].join(place)).map_err(|_| Unreadable)?;
-        // `main/.git/worktrees/name`. A submodule's is another, and has no other checkout.
+        // `main/.git/worktrees/name`. Any other, a submodule's too, has no other checkout.
         let mut parts = place.ancestors().skip(1);
         if let (Some(worktrees), Some(git)) = (parts.next(), parts.next())
             && worktrees.ends_with("worktrees")
-            && let Some(main) = git.parent().filter(|main| !home.starts_with(main))
+            && git.ends_with(".git")
+            && let Some(main) = git.parent().filter(|main| !within(home, main))
         {
             folders.push(main.to_owned());
         }
     }
     Ok(folders)
+}
+
+/// `path` is `folder` or in it, whatever they are called: macOS has a second name for the home folder
+/// (`/System/Volumes/Data/Users/..`), which no link leads to.
+pub fn within(path: &Path, folder: &Path) -> bool {
+    let id = |path: &Path| std::fs::metadata(path).map(|of| (of.dev(), of.ino())).ok();
+    let is = id(folder);
+    path.ancestors()
+        .any(|above| above == folder || (is.is_some() && id(above) == is))
 }
 
 /// The text of a file of `folder`'s own; None when there is none. A link, which could lead to a
@@ -219,6 +228,11 @@ fn own(folder: &Path, name: &str) -> Result<Option<String>, Unreadable> {
     }
     let mut text = String::new();
     let file = std::fs::File::open(&path).map_err(|_| Unreadable)?;
+    // Still that one, and not a link put there since.
+    let opened = file.metadata().map_err(|_| Unreadable)?;
+    if (opened.dev(), opened.ino()) != (kind.dev(), kind.ino()) {
+        return Err(Unreadable);
+    }
     let read = file.take(MOST_BYTES + 1).read_to_string(&mut text);
     match read {
         Ok(length) if length as u64 <= MOST_BYTES => Ok(Some(text)),

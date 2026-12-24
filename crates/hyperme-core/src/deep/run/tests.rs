@@ -283,3 +283,16 @@ fn an_agent_is_woken_when_it_asked() {
     run.stop();
     assert_eq!((run.next_tick(), run.tick(at(4))), (None, Vec::new()));
 }
+
+/// R-69: a line that comes when the agent is due to be woken is read first, and may end the run.
+#[test]
+fn a_line_is_read_before_the_agent_is_woken() {
+    let mut run = started();
+    line(&mut run, 1, "wake");
+    assert_eq!(line(&mut run, 3, "ready"), [Action::Ready]);
+    assert_eq!(run.tick(at(3)), [wrote("woken 1")]);
+    line(&mut run, 3, "wake");
+    let ended = line(&mut run, 5, "bad");
+    assert!(!ended.contains(&wrote("woken 2")), "{ended:?}");
+    assert_eq!(run.tick(at(5)), []);
+}

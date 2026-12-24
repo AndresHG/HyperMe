@@ -162,7 +162,9 @@ impl Asking {
     /// The card for the project's servers that wait for an answer.
     pub fn servers(id: u64, card: servers::Asked) -> Asking {
         let parts = |line: &servers::Line| -> usize {
-            let texts = line.parts.iter().chain(&line.sets);
+            let texts = std::iter::once(&line.name)
+                .chain(&line.parts)
+                .chain(&line.sets);
             texts.map(|text| text.chars().count()).sum()
         };
         let names = card.not_used.iter().map(|left| left.name.chars().count());

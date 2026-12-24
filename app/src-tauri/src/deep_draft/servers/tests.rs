@@ -4,6 +4,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
+use crate::deep_draft::Told;
+use crate::deep_draft::tests::project;
 
 /// A home folder with the project `work/sample` in it, and a data folder beside them.
 struct Mac(PathBuf);
@@ -235,6 +237,56 @@ fn a_server_turned_off_in_the_repository_is_left_out() {
     assert!(mac.found().any());
     mac.write("home/main/.claude/settings.local.json", off);
     assert!(!mac.found().any());
+}
+
+/// R-38: the home folder is known by any of its names, and no `.git` file of a project leads HyperMe
+/// to the user's own settings.
+#[test]
+fn the_users_own_settings_stay_closed() {
+    let mac = Mac::new();
+    let home = mac.at("home");
+    // The second name macOS gives every folder of the user's.
+    let other = Path::new("/System/Volumes/Data").join(home.strip_prefix("/").unwrap());
+    assert!(within(&home.join("work"), &other) && within(&other, &home));
+    assert!(!within(&home, &mac.at("home/work")));
+    mac.has(&[("notes", "notes")]);
+    mac.write(
+        "home/.claude/settings.json",
+        r#"{"disabledMcpjsonServers": ["notes"]}"#,
+    );
+    for place in [".git/worktrees/x", "work/worktrees/x"] {
+        std::fs::create_dir_all(home.join(place)).unwrap();
+        for home in [&home, &other] {
+            let git = format!("gitdir: {}\n", home.join(place).display());
+            mac.write("home/work/sample/.git", &git);
+            assert!(mac.found().any(), "{git}");
+        }
+    }
+}
+
+/// AC-77 (R-65, R-66): the start card tells of the chosen project's servers, and a yes is for the
+/// folder it was given in.
+#[tokio::test]
+async fn an_answer_is_for_the_chosen_project_alone() {
+    let mac = Mac::new();
+    mac.has(&[("notes", "notes")]);
+    let entry = r#"{"mcpServers": {"notes": {"command": "notes"}}}"#;
+    mac.write("home/work/two/.mcp.json", entry);
+    mac.settled(&mac.found(), false, says(Reply::Allow)).await;
+    let (first, second) = (mac.found(), mac.read("home/work/two"));
+    assert!(first.line().is_some() && second.line().is_none());
+    assert!(first.is_of(&mac.at("home/work/sample")) && !first.is_of(&mac.at("home/work/two")));
+    let mut told = Told {
+        projects: vec![project(), project()],
+        chosen: 0,
+        sign_in: hyperme_core::deep::claude::SignIn::Plan,
+        servers: vec![first, second],
+    };
+    let line = "Also starts notes, which you allowed".to_owned();
+    assert!(told.view().lines.contains(&line));
+    told.pick(2);
+    let view = told.view();
+    assert!(!view.lines.contains(&line) && view.more.is_some());
 }
 
 /// AC-80 (R-61, R-38): a file that can't be read as the project's own means no servers, and the start

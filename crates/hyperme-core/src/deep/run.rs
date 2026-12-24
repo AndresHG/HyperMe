@@ -310,10 +310,14 @@ impl<A: AgentAdapter> Run<A> {
     }
 
     pub fn on_line(&mut self, now: Duration, line: &str, resolve: Resolve<'_>) -> Vec<Action> {
+        // What the agent said may change what it is woken for: the mail is not given while an answer
+        // about its servers waits to be read (R-69). The next tick wakes it.
+        let wake = self.wake.take();
         let mut actions = self.tick(now);
         if self.over() {
             return actions;
         }
+        self.wake = wake;
         let effects = self.agent.on_line(line, resolve);
         actions.extend(self.follow(effects));
         actions

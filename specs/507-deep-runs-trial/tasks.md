@@ -273,7 +273,11 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   Where Claude Code keeps `settings.local.json` in a repository was not looked up: every place it may be is read, and a server turned
   off in any is left out.
 - **New crate in the app:** `sha2`, already in the tree. The kept yes is a hash of text the project writes, so it needs one nobody can collide.
-- **Machine checks:** `deep_servers_start_only_on_a`, `deep_servers_changed_ask_again`, and the page test `pill-deep-servers`, whose three images
+- **Its reviews [25 Dec]:** two security passes by reading, both FIX FIRST, no call wrongly allowed. Fixed: a `mcp_config` file elsewhere in a
+  project's repository started with no card; a planted `.git` file could lead to the user's own settings by the home folder's second name; Enter on
+  a focused Cancel started the run; an answer that came at the 30th second was read after the mail was given.
+- **Known:** a project's server and one of the user's own with the same name look the same on a call's card (R-63 asks for the plain name).
+- **Machine checks:** `deep_ask_undeclared_tool_is_refused`, `deep_servers_start_only_on_a`, `deep_servers_changed_ask_again`, and the page test `pill-deep-servers`, whose three images
   are not made yet.
 
 ### 8 and 9
