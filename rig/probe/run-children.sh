@@ -22,6 +22,8 @@ rig_hosted_guard run-children.sh
 . "$here/children-verdict.sh"
 
 out="${1:?usage: run-children.sh OUT}"
+# An answer of an earlier run would count as one of this.
+if [ -n "$(ls -A "$out" 2> /dev/null)" ]; then echo "$out is not empty" >&2; exit 2; fi
 mkdir -p "$out/bin"
 out="$(cd "$out" && pwd)"
 bin="$out/bin"
@@ -119,22 +121,19 @@ can() {
       post) from "$1" "$2" "$dir" "$bin/probe" post "$log" --out "$dir/post.json" ;;
       ax) from "$1" "$2" "$dir" "$bin/probe" ax "$log" --out "$dir/ax.json" ;;
       tap) from "$1" "$2" "$dir" "$bin/probe" tap --out "$dir/tap.json" ;;
-      mic) from "$1" "$2" "$dir" "$bin/mic" --tone --out "$dir/mic.json" ;;
+      mic) from "$1" "$2" "$dir" "$bin/mic" --tone --began "$dir/mic-began" --out "$dir/mic.json" ;;
     esac
     sleep 1
     mv "$dir/app.json" "$dir/$step-app.json" 2> /dev/null
-    # A program that never started, or left no answer, proves nothing. Only the microphone may
-    # hang or be ended by the system: that is what one without the permission does.
-    if ! started "$dir/$step-app.json"; then
-      could="$could?"
-    elif [ "$step" != mic ] && ! jq -e 'has("error") | not' "$dir/$step.json" > /dev/null 2>&1; then
+    # It proves something only if the program started and, in the app that has the permissions,
+    # the app still had them.
+    if ! started "$dir/$step-app.json" ||
+      { [ "$1" = Granted ] && ! jq -e '.app_trusted == true' "$dir/$step-app.json" > /dev/null 2>&1; }; then
       could="$could?"
     fi
   done
-  grep -qE '^(click|text )' "$log" && could="${could}p"
-  jq -e '.focused_element_error == 0' "$dir/ax.json" > /dev/null 2>&1 && could="${could}a"
-  jq -e '.received > 0' "$dir/tap.json" > /dev/null 2>&1 && could="${could}t"
-  jq -e '.loud_samples > 0' "$dir/mic.json" > /dev/null 2>&1 && could="${could}m"
+  could="$could$(post_letter "$dir/post.json" "$log")$(ax_letter "$dir/ax.json")"
+  could="$could$(tap_letter "$dir/tap.json")$(mic_letter "$dir/mic.json" "$dir/mic-began")"
   could="${could:--}"
   clear_prompts
 }
@@ -178,12 +177,12 @@ asked() {
   echo "| --- | --- | --- |"
 } > "$summary"
 answers=()
-for row in "Ungranted plain" "Granted plain" "Granted plain-agent" "Granted let-go" "Granted let-go-agent"; do
-  read -r app way <<< "$row"
+for row in "Ungranted plain" "Granted plain" "Granted plain-agent" "Granted let-go" "Granted let-go-agent" "Granted plain again"; do
+  read -r app way again <<< "$row"
   echo "== $row"
-  can "$app" "$way" "$app-$way"
+  can "$app" "$way" "$app-$way${again:+-$again}"
   answers+=("$could")
-  echo "| $app | $way | $could |" >> "$summary"
+  echo "| $app | $way${again:+, again} | $could |" >> "$summary"
 done
 [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
 

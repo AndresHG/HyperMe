@@ -68,11 +68,8 @@ where
     A: AgentAdapter + Send + 'static,
 {
     let (run, command, first) = Run::start(agent, limit).map_err(|_| NotStarted::Unguarded)?;
-    // Dropped before `go`, it ends without having run.
-    let mut process = Process::start(&command).await?;
     let _awake = KeepAwake::hold("HyperMe deep task");
-    process.note(record).map_err(NotStarted::Record)?;
-    process.go();
+    let mut process = Process::begin(&command, record).await?;
     for line in first {
         process.write(line);
     }
@@ -87,10 +84,13 @@ where
 }
 
 /// What a program says when it is asked one thing about itself, such as its version: its lines,
-/// until it ends or `limit` has passed. It starts as a run's does.
-pub async fn ask(command: &Command, limit: Duration) -> Result<Vec<String>, NotStarted> {
-    let mut process = Process::start(command).await?;
-    process.go();
+/// until it ends or `limit` has passed. It starts as a run's does, and `record` is as a run's.
+pub async fn ask(
+    command: &Command,
+    limit: Duration,
+    record: &Path,
+) -> Result<Vec<String>, NotStarted> {
+    let mut process = Process::begin(command, record).await?;
     process.input = None;
     let until = Instant::now() + limit;
     let mut said = Vec::new();
@@ -98,6 +98,7 @@ pub async fn ask(command: &Command, limit: Duration) -> Result<Vec<String>, NotS
         said.push(line);
     }
     process.end().await;
+    let _ = std::fs::remove_file(record);
     Ok(said)
 }
 
@@ -246,6 +247,15 @@ struct Process {
 }
 
 impl Process {
+    /// The program, let go, written down and running. Dropped before that, it ends without having
+    /// run.
+    async fn begin(command: &Command, record: &Path) -> Result<Process, NotStarted> {
+        let mut process = Process::start(command).await?;
+        process.note(record).map_err(NotStarted::Record)?;
+        process.go();
+        Ok(process)
+    }
+
     /// The program, let go (R-72). On macOS it is held: nothing of it runs before [`Process::go`].
     async fn start(command: &Command) -> Result<Process, NotStarted> {
         let system = System::find().map_err(NotStarted::NotLetGo)?;

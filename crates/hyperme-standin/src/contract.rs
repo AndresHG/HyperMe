@@ -557,7 +557,9 @@ async fn version(program: &Path, place: &Place) -> String {
         env: env.map(|(name, value)| (name.to_owned(), value)).into(),
         folder: home,
     };
-    let said = ask(&command, LIMIT).await.unwrap_or_default();
+    let said = ask(&command, LIMIT, &place.at("process"))
+        .await
+        .unwrap_or_default();
     let first = said.first().and_then(|line| line.split_whitespace().next());
     first.unwrap_or_default().to_owned()
 }

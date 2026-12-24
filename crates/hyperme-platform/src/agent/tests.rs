@@ -989,6 +989,13 @@ mod letting_go {
         }
     }
 
+    async fn asked(command: &Command) -> Result<Vec<String>, NotStarted> {
+        let record = command.folder.join("process");
+        let said = ask(command, LONG, &record).await;
+        assert!(!record.exists(), "a note of a process that is gone");
+        said
+    }
+
     fn who(pid: libc::pid_t) -> libc::pid_t {
         let system = System::find().unwrap();
         // SAFETY: takes a number and gives one.
@@ -1035,16 +1042,58 @@ mod letting_go {
     #[tokio::test]
     async fn it_starts_with_what_the_run_gives_it_and_no_more() {
         let folder = Folder::new();
-        let said = ask(&command(&folder, "/usr/bin/env", &[]), LONG).await;
+        let said = asked(&command(&folder, "/usr/bin/env", &[])).await;
         assert_eq!(said.unwrap(), ["ONE=1", "TWO=a b=c"]);
         let script = "pwd; echo \"$#\" \"$1\" \"$2\"";
-        let said = ask(
-            &command(&folder, "/bin/sh", &["-c", script, "sh", "a b", ""]),
-            LONG,
-        )
+        let said = asked(&command(
+            &folder,
+            "/bin/sh",
+            &["-c", script, "sh", "a b", ""],
+        ))
         .await;
         let place = folder.0.display().to_string();
         assert_eq!(said.unwrap(), [place.as_str(), "2 a b "]);
+    }
+
+    /// AC-87, R-10: of HyperMe's open files it gets none, only its own three pipes. Some that
+    /// macOS opens for HyperMe are not marked to be closed.
+    #[tokio::test]
+    async fn it_gets_no_open_file_of_hypermes() {
+        use std::os::fd::AsRawFd as _;
+        let folder = Folder::new();
+        let open = std::fs::File::open("/dev/null").unwrap();
+        // SAFETY: both take numbers; the copy lives until the test's end.
+        #[allow(unsafe_code)]
+        let copy = unsafe {
+            let copy = libc::fcntl(open.as_raw_fd(), libc::F_DUPFD, 57);
+            assert_eq!(
+                libc::fcntl(copy, libc::F_GETFD),
+                0,
+                "a program would get it"
+            );
+            copy
+        };
+        let script = "for n in 0 1 2 $1; do [ -e /dev/fd/$n ] && echo $n; done; echo x >&2; cat";
+        let args = ["-c", script, "sh", &copy.to_string()];
+        let said = asked(&command(&folder, "/bin/sh", &args)).await;
+        assert_eq!(said.unwrap(), ["0", "1", "2"]);
+    }
+
+    /// AC-87, R-43: when HyperMe dies, macOS ends a program that is still held by a signal, which
+    /// must work also when HyperMe itself was started without it (`nohup`).
+    #[tokio::test]
+    async fn it_hears_the_signal_that_ends_a_held_program() {
+        let folder = Folder::new();
+        // SAFETY: nothing here is sent this signal meanwhile, and it is put back.
+        #[allow(unsafe_code)]
+        let before = unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+        let script = "kill -HUP $$; echo it went on";
+        let said = asked(&command(&folder, "/bin/sh", &["-c", script])).await;
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::signal(libc::SIGHUP, before)
+        };
+        assert!(said.unwrap().is_empty());
     }
 
     /// AC-87: nothing of a program runs before `go`, and one that is dropped first never does.

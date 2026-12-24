@@ -18,6 +18,15 @@ use super::{NotStarted, group};
 /// How long the system may take to hold a program it has started.
 const HELD: Duration = Duration::from_secs(2);
 
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    /// Documented by macOS, and not in `libc`: this open file of ours goes to the program.
+    fn posix_spawn_file_actions_addinherit_np(
+        files: *mut libc::posix_spawn_file_actions_t,
+        file: c_int,
+    ) -> c_int;
+}
+
 type Disclaim = unsafe extern "C" fn(*mut libc::posix_spawnattr_t, c_int) -> c_int;
 type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
 
@@ -94,6 +103,7 @@ struct Ready {
     args: Vec<*mut c_char>,
     env: Vec<*mut c_char>,
     attributes: libc::posix_spawnattr_t,
+    files: libc::posix_spawn_file_actions_t,
     _texts: Vec<CString>,
 }
 
@@ -127,10 +137,17 @@ impl Ready {
             args: pointers(&args),
             env: pointers(&env),
             attributes: null_mut(),
+            files: null_mut(),
             _texts: args.into_iter().chain(env).collect(),
         };
-        let flags = libc::POSIX_SPAWN_SETEXEC | libc::POSIX_SPAWN_START_SUSPENDED;
-        // SAFETY: the attributes are made by the first call, and are ours until `drop`.
+        // Of our open files, only its three pipes. SIGHUP ends it if HyperMe dies while it is
+        // held, and HyperMe may have been started without it.
+        let flags = libc::POSIX_SPAWN_SETEXEC
+            | libc::POSIX_SPAWN_START_SUSPENDED
+            | libc::POSIX_SPAWN_CLOEXEC_DEFAULT
+            | libc::POSIX_SPAWN_SETSIGDEF;
+        // SAFETY: the attributes and the files are made by the first calls, and are ours until
+        // `drop`; the set of signals is one of numbers, for which zeros are a value.
         #[allow(unsafe_code)]
         unsafe {
             done(libc::posix_spawnattr_init(&mut ready.attributes))?;
@@ -138,6 +155,20 @@ impl Ready {
                 &mut ready.attributes,
                 flags as libc::c_short,
             ))?;
+            let mut signals: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut signals);
+            libc::sigaddset(&mut signals, libc::SIGHUP);
+            done(libc::posix_spawnattr_setsigdefault(
+                &mut ready.attributes,
+                &signals,
+            ))?;
+            done(libc::posix_spawn_file_actions_init(&mut ready.files))?;
+            for file in 0..=2 {
+                done(posix_spawn_file_actions_addinherit_np(
+                    &mut ready.files,
+                    file,
+                ))?;
+            }
             done((system.disclaim)(&mut ready.attributes, 1))?;
         }
         Ok(ready)
@@ -151,7 +182,7 @@ impl Ready {
             libc::posix_spawn(
                 null_mut(),
                 self.args[0],
-                std::ptr::null(),
+                &self.files,
                 &self.attributes,
                 self.args.as_ptr(),
                 self.env.as_ptr(),
@@ -168,6 +199,13 @@ impl Drop for Ready {
             #[allow(unsafe_code)]
             unsafe {
                 libc::posix_spawnattr_destroy(&mut self.attributes)
+            };
+        }
+        if !self.files.is_null() {
+            // SAFETY: as above.
+            #[allow(unsafe_code)]
+            unsafe {
+                libc::posix_spawn_file_actions_destroy(&mut self.files)
             };
         }
     }

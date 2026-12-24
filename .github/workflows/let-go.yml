@@ -17,6 +17,10 @@ on:
       - crates/hyperme-platform/examples/let_go_probe.rs
       - rig/probe/run-children.sh
       - rig/probe/children-verdict.sh
+      - rig/probe/guard.sh
+      - rig/probe/Probe.swift
+      - rig/probe/Fixture.swift
+      - rig/probe/mic/**
       - .github/workflows/let-go.yml
   schedule:
     - cron: "47 3 * * *"

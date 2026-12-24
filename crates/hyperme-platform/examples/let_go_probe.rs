@@ -48,7 +48,7 @@ mod probe {
         Ok(())
     }
 
-    fn let_go(program: &str, args: &[String]) -> Result<(), String> {
+    fn let_go(program: &str, args: &[String], record: &Path) -> Result<(), String> {
         let command = hyperme_core::deep::run::Command {
             program: PathBuf::from(program),
             args: args.to_vec(),
@@ -59,7 +59,7 @@ mod probe {
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?
-            .block_on(hyperme_platform::agent::ask(&command, LIMIT))
+            .block_on(hyperme_platform::agent::ask(&command, LIMIT, record))
             .map(|_| ())
             .map_err(|error| format!("{error:?}"))
     }
@@ -78,7 +78,7 @@ mod probe {
         };
         let went = match way {
             "plain" => plain(&program, &args),
-            "let-go" => let_go(&program, &args),
+            "let-go" => let_go(&program, &args, &dir.join("process")),
             _ => Err("no such way".to_owned()),
         };
         let answer = serde_json::json!({
