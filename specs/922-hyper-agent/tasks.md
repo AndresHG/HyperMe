@@ -20,13 +20,15 @@ Checked on `master` at 2f28a8c.
 | The loop | `Answers::run` in `crates/hyperme-core/src/chat.rs`: rounds, deadline, idle limit, calls checked against their schema | Moved to `agent::run` with parameters; Chat calls it |
 | The model | `AnswerModel`, and its client over the provider layer | Used as it is, with a task of its own, `[models.agent]` |
 | The door | `Stages` in `commands/stages.rs`: a keyword hit, a joined call, a rescue | One more tool, `work_it_out`, and one more outcome |
+| A spoken question | `dictation.rs` and `commands/questions.rs` send it straight to Chat, before the router | With the door open, the router first (R-2a) |
 | From the router to a card | `voice_commands.rs`: `answer` and `today` leave as `Handed::Question` | A second way out beside it |
 | Keeping and streaming a turn | `run_turn` in `app/src-tauri/src/chats.rs`, which mail turns already share | One more kind of turn |
-| Reading the calendar | The Google preset lists `search_events` as a read; `sync::fetch_range` reads every page of a range | One read tool for the model, over the preset's own; its fields checked in Google's reference before coding |
+| Reading the calendar | The preset's `list_events`, whose `fullText` and `pageToken` were seen live (`docs/results/2026-11-27-google-live-check.md`), and the paging inside `sync.rs` | One read tool for the model over it: words and dates in, every page read, ending now for "last time". What `fullText` searches is checked in Google's reference first. Not `search_events`: the stand-in has no recorded shape for it |
 | Text from outside | `sync::Fence` | Used as it is |
 | A model marked as fit | `CommandScore` in `config/providers.rs` | The same shape for the agent; the rig's config marks its stand-in |
 
-No new crate. New: the module `agent` in `hyperme-core`, the tool, the switch, the "set a model" card, and three columns of `chat_threads`.
+No new crate. New: the module `agent` in `hyperme-core`, the tool, the switch, the "set a model" card, three columns of `chat_threads` (mark, label, sources) and one of `chat_turns` (the ids of the items an answer used, so its
+links survive a restart).
 
 ## Three pull requests
 
@@ -47,7 +49,7 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
 
 ### 1c. The door, the calendar and the card (L, user-visible)
 
-- R-1 to R-7, R-14, R-16, R-18, R-21 to R-23, R-25, R-30, R-45, R-48.
+- R-1 to R-7 (R-2a too), R-14, R-16, R-18, R-21 to R-23, R-25, R-30, R-45, R-48.
 - `work_it_out` is offered after a keyword hit and in the joined call, and its description names only questions about his calendar on other days (R-3). A
   ticket, a to-do or a draft goes to its command as today, and a reply with several calls keeps today's retry (R-5). It is never offered on the rescue, the
   fallback's retry or the split path.
@@ -56,9 +58,9 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
 - The mark, the label and the source are stored before the first read. A follow-up runs on the agent's model; there is no Switch model.
 - If a request also needs what it cannot reach yet (mail, tickets, the web, a change), it says so in one sentence and offers nothing.
 - An account that fails is named in the answer. A second "Hyper, …" replaces the card; the first answer is in Chat.
-- Rig pieces: several scripted replies in a row for one request; `search_events` in the Google stand-in.
-- Tests: AC-9, 11 to 16, 18, 22, and of AC-17 that an old thread counts as private. `live-connectors`: `search_events` added to `examples/test_account.rs check`.
-- It touches the command path, so it gets **two** independent reviews, and the design pass on machine images of the card and the switch.
+- Rig pieces: several scripted replies in a row for one request; `fullText` honoured by the Google stand-in's `list_events`.
+- Tests: AC-9, 11 to 16, 18, 22, and a unit test that a thread from before counts as private (AC-17 itself is slice 6). `live-connectors`: a `list_events` with `fullText` added to `examples/test_account.rs check`.
+- It changes where a spoken question goes, on the dictation path, so it gets **two** independent reviews, and the design pass on machine images of the card and the switch.
 
 ## Not in slice 1
 

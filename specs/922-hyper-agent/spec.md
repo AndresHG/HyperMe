@@ -103,6 +103,9 @@ its source and its label.
   offer one more tool, `work_it_out`. No extra request is made. This is a change for keyword hits: today "ticket" can only
   become a ticket, so "open a ticket for the bug Marco wrote to me about" makes one without reading the mail. A retry on the fallback model
   does not offer it.
+- **R-2a.** A spoken question ("¿cuándo …?") goes straight to Chat today and never meets a Commands model. Where the door is open it goes through the router first, as a typed one
+  already does, and `answer` sends it on to Chat; a router that fails or runs late sends it to Chat too, never to an error. A whole day question still needs no model. This is one more
+  request for each spoken question, about 1.3 s with Haiku, only with the switch on. Stage A times it. If it is felt, the router and Chat are asked at the same time.
 - **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people, tickets or
   notes, for more than one step, for two things asked at once, and for something to be done that no command does. The two descriptions say so, and the bench measures it. The web joins the
   description only with slice 11; until then those questions stay with `answer`, as today. In the same way it names only what Hyper can do already: in slice 1, questions about
@@ -264,14 +267,14 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 - **AC-9.** For every command case and every request of `requests.json`, the row stage 1 gives and the tools offered are as written in a table; only
   `work_it_out` is new. (R-1, R-2) [check: agent_door::stage1_table]
 - **AC-10.** The command side of the paid run is inside every mark of the note, with the description of `work_it_out` that ships: in slice 3 with the wording slice 7 will ship, and again in slice 11 with the web. (R-2, R-3) [record: docs/results/*-agent-door.md]
-- **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today, a direct hand-over apart. (R-2, R-4, R-5, R-48)
+- **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today, a direct hand-over apart. A spoken question with the switch off asks only Chat. (R-2, R-2a, R-4, R-5, R-48)
   [check: e2e::agent_door_closed]
 - **AC-12.** The same words typed with the name reach the door; without it, in the ask box and on the Chat page, they open Chat, and in a mail thread "make it shorter" still asks no model. (R-6) [check: e2e::agent_door_typed]
 - **AC-13.** With no fit model set, a request no command fits shows "Didn't understand" with the setting's name, the tools offered are today's, and no agent's provider is called. (R-7, R-45) [check: e2e::agent_needs_model]
 
 **Answers (slices 1 and 6)**
 
-- **AC-14.** "When did I last meet Lucía Prado?" is answered from the stand-in calendar, showing the step, the date and the source. (R-16, R-21)
+- **AC-14.** "When did I last meet Lucía Prado?" spoken and typed, is answered from the stand-in calendar, showing the step, the date and the source; so it is when the event is on the second page of the list. A general question spoken the same way is still answered in Chat, also when the router fails. (R-2a, R-14, R-16, R-21)
   [check: e2e::agent_answers_from_calendar]
 - **AC-15.** An answer with an image and a link written by the model draws neither, and the content policy stays closed to other hosts. (R-30)
   [check: pages::agent_answer_is_plain, tauri_conf::csp_is_closed]
@@ -336,7 +339,7 @@ Each is one pull request that leaves the app working, behind the switch.
 
 | # | Slice | Proves | Must exist first |
 | --- | --- | --- | --- |
-| 1 | **One task from end to end: a question about his calendar**, spoken or typed, answered on the card. Three pull requests, in [tasks.md](tasks.md) | AC-1 to 5, 9, 11 to 16, 18, 22; of AC-17, an old thread is private | – |
+| 1 | **One task from end to end: a question about his calendar**, spoken or typed, answered on the card. Three pull requests, in [tasks.md](tasks.md) | AC-1 to 5, 9, 11 to 16, 18, 22 | – |
 | C | Prompt caching in the provider layer (Chat and mail gain too) | AC-41 | – |
 | 2 | The label with the web and unlabelled tools, and the hand-over decision, in the core only | AC-6, 8 | 1 |
 | S | The outgoing check, taken out of the deep runs' `Seen` and shared | AC-7 | 2; the deep-run policy merged ([PR 1314](https://github.com/AndresHG/hyperme/pull/1314)) |
@@ -371,6 +374,7 @@ The spec cannot make these by itself.
 | His "Hyper, …" always tries | It says "Didn't understand" | It tries where the Commands model has a measured score. On the free default, and on Luna until it has one, all stays as today, except handing over by name |
 | "Asked for directly, it goes without asking" | His decision of 24 December | Kept when the request **opens** with it ("Hyper, pásale a Claude Code que …"). Said at the end ("… y pásaselo a Claude Code"), Hyper asks first, so that a reminder or a ticket that names Claude never opens it. Accepted on 24 December (Q-4) |
 | Questions about his own things | Go to Chat, which answers in one or two seconds and cannot look them up | Go to Hyper, which takes several seconds and shows each step |
+| Any other spoken question | Chat's model is the first one asked | One request to the Commands model comes first, about 1.3 s, only with the switch on (R-2a) |
 | #722 | Typed words with the name that fit no command go to Chat | They go to the agent where the door exists |
 | `docs/VISION.md` V-8 (0.6, not decided by approving this spec) | What he tells Hyper, and Chat, teach the knowledge base without asking | R-49 and R-50 wait for his answers to points A to D of the note's section 10 |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card. Accepted on 24 December (Q-4) |
@@ -491,3 +495,17 @@ Only on the fixes above. All taken.
 
 **The same reviewers on those answers:** FITS, and FIX FIRST for one line (three words in a request or six). Taken: three, and R-19 says what counts as a word. Then, on that and on R-49 and R-50: **FITS and MERGE**. Their
 last notes, all wording that makes a rule clearer or stricter, are in the text.
+
+### Slice 1 and the split of the run's cost, new reviewers, the same day: CHANGE FIRST and FIX FIRST
+
+| From | Finding | Answer |
+| --- | --- | --- |
+| Architect | A spoken question goes to Chat before the router, so the slice's own example would never reach the door | R-2a, AC-11, AC-14, section 8 |
+| Architect | `search_events` has no recorded shape, and the paging named does not cover it | `list_events` with `fullText`; second page in AC-14 |
+| Both | Stages A and B needed a to-do reader slice 1 does not have | Calendar only |
+| Architect | AC-17's part proved nothing in slice 1; links had no place to be kept | Unit test; a column in `chat_turns` |
+| Critic | Commands that work today would go to an agent that cannot change anything yet | R-3, R-5 |
+| Critic | The rule on who runs which model could be passed by a provider with another name, a fallback or the judge | R-51, AC-44 |
+| Critic | A ceiling that stops after the spending can be passed | Note, 6.3 |
+| Critic | With no fit model, 1c said two things | R-7, AC-13 |
+| Critic | Three lines said more than the owner did | Section 2; note, 6.3 and 9 |

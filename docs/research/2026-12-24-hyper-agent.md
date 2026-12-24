@@ -228,7 +228,7 @@ hand-over marks find a bad model, not a fine difference. Gaps under 5 to 6 point
 **The command side, run apart**, on Haiku and Luna, 3 repeats, with and without the door: the 441 cases that keywords leave open (347 commands and 94 dictations), 39
 that a keyword decides and 100 more of those to be written, and, with the door only, the 98 agent requests. Of those, 80 should reach the agent; 12 need only the web and stay with `answer` until the web
 slice, which runs this side again with them on the agent's side (about 1 USD); 6 are opened by code before any model. Before it runs, each case that expects `answer` or `today` is
-read again against the new line between `answer` and `work_it_out`.
+read again against the new line between `answer` and `work_it_out`. The time a spoken question now waits for the router (spec, R-2a) is reported on its own line.
 
 | Measure | Pass mark |
 | --- | --- |
