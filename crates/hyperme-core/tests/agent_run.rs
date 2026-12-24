@@ -174,6 +174,35 @@ async fn the_deadline_is_for_the_first_word_and_idle_for_the_rest() {
     assert_eq!(start.elapsed().as_secs(), 9);
 }
 
+/// Never answers within any limit used here.
+struct Stuck;
+
+impl ToolRunner for Stuck {
+    async fn run(&self, _: &str, _: &Value) -> Result<String, String> {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        Ok("too late".to_owned())
+    }
+}
+
+/// AC-1 (R-8): a tool gets `idle` to answer; after it the model is told, and answers without it.
+#[tokio::test(start_paused = true)]
+async fn a_slow_tool_is_given_up_after_idle() {
+    let model = Scripted::new(vec![
+        vec![say("Looking. "), call(LOOK, json!({}))],
+        vec![say("I could not look.")],
+    ]);
+    let tool = look();
+    let messages = vec![Message::User("x".to_owned())];
+    let start = Instant::now();
+    let outcome = run(&model, messages, &[&tool], params(), &Stuck, |_| {}).await;
+    assert_eq!(start.elapsed().as_secs(), 5);
+    assert!(model.sent(1).contains("took too long"), "{}", model.sent(1));
+    assert!(
+        matches!(&outcome, Outcome::Answered { text, .. } if text == "Looking. I could not look."),
+        "{outcome:?}"
+    );
+}
+
 /// AC-1 (R-8): a call that was not offered never runs. It ends the request, or the model is told
 /// and answers, as `not_offered` says.
 #[tokio::test(start_paused = true)]
@@ -234,7 +263,14 @@ async fn chat_keeps_three_rounds_and_its_early_text() {
     let model = Scripted::new(vec![
         vec![say("Let me look. "), day()],
         vec![day()],
-        vec![say("The dentist "), say("at 15:00.")],
+        // Longer than the deadline, shorter than `idle`: Chat passes each in its place.
+        vec![
+            (
+                Duration::from_secs(3),
+                AnswerEvent::Text("The dentist ".to_owned()),
+            ),
+            say("at 15:00."),
+        ],
     ]);
     let config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("config.toml")).unwrap();
     let rows = DayRows::new(&config.commands.day);
@@ -242,8 +278,8 @@ async fn chat_keeps_three_rounds_and_its_early_text() {
         model: &model,
         day_rows: &rows,
         search: Vec::new(),
-        deadline: Duration::from_secs(6),
-        idle: Duration::from_secs(6),
+        deadline: Duration::from_secs(2),
+        idle: Duration::from_secs(5),
     };
     let context = Context {
         now: datetime!(2026-11-27 12:30),

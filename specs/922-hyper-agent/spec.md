@@ -249,7 +249,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 **The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7.
 
-- **AC-1.** Every test Chat has today passes, unchanged, on the shared loop. (R-8) [check: answers::*]
+- **AC-1.** Every test Chat has today passes, unchanged, on the shared loop. (R-8) [check: answers::*, chat_answers::*, mail_summary::*]
 - **AC-2.** In paused time, a scripted model that never stops ends at round 6, a slow one by 20 s, one at its cost limit there, and each says
   what was found. (R-9, R-47) [check: agent_run::limits]
 - **AC-3.** Reads of one reply start together; one that fails is named. (R-10) [check: agent_run::reads_together]
