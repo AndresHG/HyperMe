@@ -237,6 +237,8 @@
       forget(id);
       stopAudio();
       items = items.filter((i) => i.id !== id);
+      // A delete fires no scroll: the next page comes before the rows left stop filling the window.
+      if (items.length < PAGE) loadMore();
       if (next) select(next.id);
     } catch (error) {
       stateOf(id).mode = null;
