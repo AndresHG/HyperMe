@@ -120,6 +120,9 @@ pub enum Part {
     /// The heading a page did not have, with the empty lines round it. It is made with the first
     /// line under it, and here only to be taken away with the last (R-22).
     Heading(Section),
+    /// The page's last line, which had no line ending until something came after it: here too only
+    /// to be as it was again.
+    LastLine,
 }
 
 /// As [`LineEdit`], for a [`Part`]: its exact text, line endings included.
@@ -424,14 +427,28 @@ pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> 
         let without = empty.and_then(|made| without_heading(text, section, made));
         return Ok(without.map_or(Applied::Already, Applied::Changed));
     }
+    if matches!(edit.part, Part::LastLine) {
+        let (Some(from), Some(to)) = (&edit.from, &edit.to) else {
+            return Ok(Applied::Already);
+        };
+        let last = text.split_inclusive('\n').next_back();
+        let back = last == Some(from.as_str()) && from.trim_end_matches(['\r', '\n']) == to;
+        return Ok(if back {
+            Applied::Changed(format!("{}{to}", &text[..text.len() - from.len()]))
+        } else {
+            Applied::Already
+        });
+    }
+    // What was added to a page of a header alone begins with the ending of its last line.
+    let body = text[..rest].trim_end_matches(['\r', '\n']).len();
     let now = match (&edit.part, &edit.from, &edit.to) {
         (Part::Key(name), ..) => key(text, name),
         (Part::End, from, to) => {
-            let there = |t: &&String| text[rest..].contains(t.as_str());
+            let there = |t: &&String| text[body..].contains(t.as_str());
             let found = to.as_ref().filter(there);
             found.or(from.as_ref().filter(there)).map(String::as_str)
         }
-        (Part::Heading(_), ..) => None,
+        (Part::Heading(_) | Part::LastLine, ..) => None,
     };
     if now == edit.to.as_deref() {
         return Ok(Applied::Already);
@@ -445,7 +462,7 @@ pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> 
         (Some(now), Part::Key(_)) => Some(now.as_ptr() as usize - text.as_ptr() as usize),
         (None, Part::End) => Some(text.len()),
         (None, Part::Key(_)) => text[..rest].trim_end().rfind("---"),
-        (_, Part::Heading(_)) => None,
+        (_, Part::Heading(_) | Part::LastLine) => None,
     };
     let new = edit.to.as_deref().unwrap_or_default();
     let new = splice(text, at.unwrap_or(rest), now.map_or(0, str::len), new);
@@ -536,16 +553,23 @@ fn splice(text: &str, at: usize, len: usize, new: &str) -> String {
     [&text[..at], new, &text[at + len..]].concat()
 }
 
-/// The page without a heading that was `made`, when nothing is under it.
+/// The page without a heading that was `made`, when nothing is under it. The lines above and below
+/// stay two lines, whatever the user did there since.
 fn without_heading(text: &str, section: Section, made: &str) -> Option<String> {
     let all = lines(text);
     let at = all
         .iter()
         .position(|l| l.heading && l.section == Some(section))?;
-    let below = all[at + 1..].iter().take_while(|l| !l.heading);
+    // A smaller heading of the user's is under it too.
+    let under = |l: &&Line<'_>| !l.heading || l.section == Some(section);
+    let below = all[at + 1..].iter().take_while(under);
     let start = all[at].start.checked_sub(made.find("##")?)?;
     let empty = below.into_iter().all(|l| bare(l.text).is_empty());
-    (empty && text.get(start..)?.starts_with(made)).then(|| splice(text, start, made.len(), ""))
+    let after = text.get(start..)?.strip_prefix(made)?;
+    let ended =
+        text[..start].ends_with('\n') || after.is_empty() || after.starts_with(['\r', '\n']);
+    let join = if ended { "" } else { ending(text) };
+    empty.then(|| splice(text, start, made.len(), join))
 }
 
 /// The heading that `edit` makes on this page, if it makes one, as [`Part::Heading`] keeps it.

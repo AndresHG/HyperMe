@@ -527,6 +527,11 @@ fn deleted_line() {
         assert!(page.contains("- owns a red bicycle · told ^"), "{page}");
     }
 
+    // Its words moved under History without its id: he still says them.
+    let past = without.replace("## History\n", "## History\n- prefers a call to email\n");
+    let (done, _) = both([&text, &acme], [Some(&past), Some(&acme)]);
+    assert!(past != without && done.struck.is_empty(), "{done:?}");
+
     // Its words rubbed out.
     let cleared = text.replace(CALLS, "- ^f8d1x0m4rt");
     let (done, _) = both([&text, &acme], [Some(&cleared), Some(&acme)]);

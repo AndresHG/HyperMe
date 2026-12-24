@@ -23,7 +23,7 @@ fn after(text: &str, change: &Change) -> String {
     };
     // The heading is there with its first line, and stays with lines of the user's.
     let part = |text: String, part: &PartEdit| match (apply_part(&text, part), &part.part) {
-        (Ok(Applied::Already), Part::Heading(_)) => text,
+        (Ok(Applied::Already), Part::Heading(_) | Part::LastLine) => text,
         (done, _) => changed(done),
     };
     let text = change
@@ -116,6 +116,141 @@ fn a_merge_undone_leaves_no_heading() {
             );
         }
     }
+}
+
+/// AC-10: what the user wrote round a heading the merge made is as it was when the merge is undone.
+#[test]
+fn a_merge_undone_leaves_what_was_written_since() {
+    let other = "---\nid: a\ntype: person\n---\n## Now\n- likes tea ^fbbbbbbbbb\n";
+    let head = "---\nid: alex\ntype: person\n---\n# Alex Example";
+    let tea = "- likes tea ^fbbbbbbbbb\n";
+    let work = "### Work\n- leads sales ^fddddddddd\n";
+    let past = "## History\n- was here ^fddddddddd\n";
+    for (keep, from, to, want) in [
+        // Under it, below a smaller heading.
+        (
+            format!("{head}\n"),
+            tea,
+            format!("{tea}{work}"),
+            format!("{head}\n\n## Now\n{work}"),
+        ),
+        // Right below its line, on a page whose last line had no ending.
+        (
+            head.to_owned(),
+            tea,
+            format!("{tea}{past}"),
+            format!("{head}\n{past}"),
+        ),
+        (
+            head.to_owned(),
+            tea,
+            format!("{tea}## Notes\nmine\n"),
+            format!("{head}\n## Notes\nmine\n"),
+        ),
+        // The empty line above it typed over.
+        (
+            format!("{head}\n"),
+            "\n\n## Now\n- likes tea ^fbbbbbbbbb\n",
+            format!("\nA friend\n## Now\n{tea}## Notes\n"),
+            format!("{head}\nA friend\n## Notes\n"),
+        ),
+    ] {
+        for form in ["\n", "\r\n"] {
+            let form = |t: &str| t.replace('\n', form);
+            let keep = form(&keep);
+            let on = page("alex", "people/Alex Example.md", &keep);
+            let change = merge(on, page("a", "people/A.md", other), "c1", "").unwrap();
+            let one = after(&keep, &change);
+            let theirs = one.replace(&form(from), &form(&to));
+            assert_ne!(theirs, one);
+            let back = after(&theirs, &undo(&change, "c2", ""));
+            assert_eq!(back, form(&want));
+        }
+    }
+}
+
+/// AC-10: any two pages, made of parts at random, are as they were to the byte once their merge is
+/// undone, also when the undo is done twice over, as after a crash.
+#[test]
+fn any_merge_undone() {
+    let mut seed = 20_261_224_u64;
+    let mut roll = |n: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).unwrap() % n
+    };
+    // More of them by hand: `KB_MERGES=100000`.
+    let cases = std::env::var("KB_MERGES").map_or(1_000, |n| n.parse().unwrap());
+    let mut made = 0;
+    for case in 0..cases {
+        let mut text = |id: &str, fact: char| {
+            let mut text = format!("---\nid: {id}\ntype: person\n");
+            text += [
+                "",
+                "aliases: [Lexi] # mine\n",
+                "email:\n  - alex@acme.example\n",
+            ][roll(3)];
+            text += "---\n";
+            let parts = [
+                format!("# Page {id}\n"),
+                "Met in Lisbon.\n".to_owned(),
+                format!(
+                    "## Now\n- likes tea ^{fact}aaaaaaaaa\n- mine\n### Work\n- sells ^{fact}bbbbbbbbb\n"
+                ),
+                "## Now\n".to_owned(),
+                format!("## History\n- was away ^{fact}ccccccccc\n"),
+                "## Notes\nCafé 🙂\n".to_owned(),
+                "```\n## Now\n```\n".to_owned(),
+            ];
+            for part in parts {
+                if roll(3) == 0 {
+                    text += &"\n".repeat(roll(3));
+                    text += &part;
+                }
+            }
+            text += &"\n".repeat(roll(3));
+            if roll(3) == 0 {
+                text.truncate(text.trim_end().len());
+            }
+            if roll(4) == 0 {
+                text.replace('\n', "\r\n")
+            } else {
+                text
+            }
+        };
+        let (keep, gone) = (text("k", 'k'), text("g", 'g'));
+        let on = page("k", "people/K.md", &keep);
+        let Some(change) = merge(on, page("g", "people/G.md", &gone), "c1", "") else {
+            panic!("{case} {keep:?} {gone:?}");
+        };
+        let step = |mut text: String, change: &Change| {
+            let next = |done| match done {
+                Ok(Applied::Changed(new)) => Some(new),
+                Ok(Applied::Already) => None,
+                other => panic!("{case} {other:?} {keep:?} {gone:?}"),
+            };
+            for edit in &change.edits {
+                text = next(apply(&text, &edit.edit)).unwrap_or(text);
+            }
+            for edit in &change.parts {
+                text = next(apply_part(&text, &edit.edit)).unwrap_or(text);
+            }
+            text
+        };
+        let one = step(keep.clone(), &change);
+        made += usize::from(one != keep);
+        let back = undo(&change, "c2", "");
+        let two = step(one.clone(), &back);
+        assert_eq!(two, keep, "{case} {gone:?} {one:?}");
+        assert_eq!(step(two.clone(), &back), keep, "{case} twice {gone:?}");
+        assert_eq!(
+            step(two, &undo(&back, "c3", "")),
+            one,
+            "{case} again {gone:?}"
+        );
+    }
+    assert!(made * 5 > cases * 4, "{made}");
 }
 
 /// AC-10: nothing is added inside a block of code the user left open.

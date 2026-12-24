@@ -597,11 +597,9 @@ pub fn by_hand(
                 gone.id.clone_into(&mut fact.id);
                 known.get(gone.id)
             }
-            // Only what is typed under Now is a new fact.
-            (None, None) if placed.section != Section::Now => {
-                said.insert(fingerprint(&fact.words));
-                continue;
-            }
+            // Only what is typed under Now is a new fact. One with the words of a fact that is gone
+            // was matched above, so it is not among these.
+            (None, None) if placed.section != Section::Now => continue,
             (None, None) => {
                 // It may be one of those gone, written anew. Which cannot be told: what is left of
                 // an id is none, and with a private one among them it is private.

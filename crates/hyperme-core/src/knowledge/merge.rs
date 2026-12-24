@@ -85,6 +85,18 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
             }
         }
     }
+    let last = keep.text.split_inclusive('\n').next_back();
+    if let Some(last) = last.filter(|l| !l.ends_with('\n')) {
+        change.parts.push(PagePart {
+            page: keep.id.into(),
+            path: keep.path.into(),
+            edit: PartEdit {
+                part: Part::LastLine,
+                from: Some(last.to_owned()),
+                to: Some(format!("{last}{}", page::ending(keep.text))),
+            },
+        });
+    }
     let mut text = keep.text.to_owned();
     for edit in &change.edits {
         if let Some(edit) = page::made_heading(&text, &edit.edit) {
