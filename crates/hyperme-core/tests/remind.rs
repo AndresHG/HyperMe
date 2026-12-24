@@ -129,6 +129,59 @@ fn an_hour_alone_is_the_next_to_come() {
     );
 }
 
+/// AC-25, from the review of PR 1393: at twelve or in the small hours, "night" does not say which
+/// day, and "12 de la mañana" is noon to some and midnight to others, so neither is guessed. An
+/// evening hour still is one.
+#[test]
+fn a_night_or_morning_hour_that_could_be_two_is_not_guessed() {
+    let ten = utc_datetime!(2026-11-26 09:00);
+    for words in [
+        "tonight at 12",
+        "esta noche a las 12",
+        "a las 12 de la noche",
+        "a las 12 y media de la noche",
+        "Friday night at 12",
+        "esta noche a la una",
+        "tonight at 1",
+        "tonight at 1am",
+        "a la 1 de la noche",
+        "Friday night at 1",
+        "mañana a las 12 de la mañana",
+        "tomorrow at 12 in the morning",
+    ] {
+        assert_eq!(read_at(ten, words), Err(NoReminder::NotRead), "{words}");
+    }
+    at(
+        ten,
+        &[
+            ("tonight at 11", "26 23:00"),
+            ("a las 9 y media de la noche", "26 21:30"),
+            ("this evening at 6", "26 18:00"),
+            ("tonight at 20:30", "26 20:30"),
+            ("a la 1 de la tarde", "26 13:00"),
+            ("a las 12 de la tarde", "26 12:00"),
+            ("a la 1 de la mañana", "27 01:00"),
+        ],
+    );
+}
+
+/// AC-25, from the same review: an hour written with a leading zero, as the choices show theirs,
+/// is that hour of the day, not the afternoon's.
+#[test]
+fn an_hour_with_a_leading_zero_is_read_as_written() {
+    at(
+        utc_datetime!(2026-11-26 09:00),
+        &[
+            ("05:30", "27 05:30"),
+            ("at 06:00", "27 06:00"),
+            ("09:00", "27 09:00"),
+            ("tomorrow at 05:30", "27 05:30"),
+            ("00:30", "27 00:30"),
+            ("5:30", "26 17:30"),
+        ],
+    );
+}
+
 /// After midnight and before the day turns, "tomorrow" is the day that is about to begin, and
 /// "tonight" the night to come.
 #[test]

@@ -457,6 +457,7 @@ struct Clock {
 /// an hour out of range).
 fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Option<Clock>> {
     let mut half = None;
+    let mut night = false;
     // A part of the day: "por la tarde", "de la mañana", "in the evening".
     for (phrase, h) in [
         (&["por", "la", "mañana"][..], Half::Am),
@@ -474,6 +475,7 @@ fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Opt
         {
             mark(used, at, phrase.len());
             half = Some(h);
+            night = matches!(*phrase.last()?, "noche" | "evening");
         }
     }
     let mut found: Vec<Clock> = Vec::new();
@@ -530,17 +532,27 @@ fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Opt
                 _ => {}
             }
         }
+        // "12 de la mañana" is noon to some and midnight to others.
+        if reading == Reading::Reminder && half == Some(Half::Am) && hour == 12 {
+            return None;
+        }
         let said_half = said_half.or(half);
-        let bare = said_half.is_none() && (7..=12).contains(&hour);
+        // "05:30" is written as a clock shows it, so a reminder takes it as it is.
+        let as_shown = reading == Reading::Reminder && t.len() > 1 && t.starts_with('0');
+        let bare = said_half.is_none() && !as_shown && (7..=12).contains(&hour);
         match said_half {
             Some(Half::Pm) if hour < 12 => hour += 12,
             // 12am is midnight, 12:30am half past it.
             Some(Half::Am) if hour == 12 => hour = 0,
             // An event "at 1" is at 13:00 (spec 232 AC-13).
-            None if reading != Reading::Task && (1..=6).contains(&hour) => hour += 12,
+            None if reading != Reading::Task && !as_shown && (1..=6).contains(&hour) => hour += 12,
             _ => {}
         }
         if minute > 59 || hour > 23 {
+            return None;
+        }
+        // "Tonight at 12", "a la 1 de la noche": the night's end, and which day is not said.
+        if reading == Reading::Reminder && night && hour < 17 {
             return None;
         }
         found.push(Clock {

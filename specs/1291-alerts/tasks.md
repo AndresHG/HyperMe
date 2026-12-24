@@ -158,6 +158,8 @@ Nothing in the app uses them yet; the pages, the keys and the list below the lin
 - Said here because the spec does not: "tomorrow afternoon" is 16:00 and "tomorrow evening" 20:00, as
   "this afternoon" and "tonight" are; "at 12" with no day, after noon, is midnight, the next one to come.
   Hours are written "09:00", as everywhere in the app, not "9:00" as in the spec's examples.
+- From its review: twelve or a small hour said with "night" ("tonight at 12", "a la 1 de la noche"), and
+  "12 de la mañana", are not guessed: `NotRead`. An hour written "05:30" is that hour, not 17:30.
 - "0 At 16:00" is the alert's own (slice 4), and the hour of a day with none stays 9:00 until slice 7.
 
 For 3b, from the review of 3a:
