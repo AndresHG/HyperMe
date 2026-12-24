@@ -37,7 +37,7 @@ struct Main {
         emit(["ev": "info", "max_reserved_locales": AssetInventory.maximumReservedLocales])
         // Everything is prepared first, then all the streams share one clock.
         let clock = ContinuousClock()
-        var jobs: [(Int, [String], SpeechAnalyzer, [SpeechTranscriber], [AVAudioPCMBuffer], Double)] = []
+        var jobs: [(Int, [String], SpeechAnalyzer, [SpeechTranscriber], AVAudioFile, Double)] = []
         for (i, (locs, path)) in specs.enumerated() {
             let names = locs.split(separator: "+").map(String.init)
             let mods = names.map {
@@ -56,21 +56,14 @@ struct Main {
             let fmt = file.processingFormat
             let ok = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: mods, considering: fmt)
             guard ok == fmt else { emit(["ev": "error", "s": i, "at": "format", "msg": "\(String(describing: ok))"]); exit(3) }
-            var bufs: [AVAudioPCMBuffer] = []
-            let step = AVAudioFrameCount(fmt.sampleRate / 10)
-            while file.framePosition < file.length, Double(file.framePosition) / fmt.sampleRate < limit {
-                let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: step)!
-                try file.read(into: b, frameCount: step)
-                bufs.append(b)
-            }
             let an = SpeechAnalyzer(modules: mods)
             let p0 = clock.now
             do { try await an.prepareToAnalyze(in: fmt) } catch {
                 emit(["ev": "error", "s": i, "at": "prepare", "msg": "\(error)", "ns": "\((error as NSError).domain) \((error as NSError).code)"])
             }
-            let secs = bufs.reduce(0.0) { $0 + Double($1.frameLength) } / fmt.sampleRate
+            let secs = min(Double(file.length) / fmt.sampleRate, limit)
             emit(["ev": "ready", "s": i, "loc": locs, "secs": secs, "prepare": sec(clock.now - p0)])
-            jobs.append((i, names, an, mods, bufs, secs))
+            jobs.append((i, names, an, mods, file, secs))
         }
         let t0 = clock.now
         let longest = jobs.map(\.5).max() ?? 0
@@ -79,7 +72,7 @@ struct Main {
             emit(["ev": "error", "s": -1, "at": "timeout", "msg": "not finished 90 s after the audio"]); exit(4)
         }
         await withTaskGroup(of: Void.self) { g in
-            for (i, names, an, mods, bufs, _) in jobs {
+            for (i, names, an, mods, file, secs) in jobs {
                 for (m, tr) in mods.enumerated() {
                     g.addTask {
                         do {
@@ -106,7 +99,10 @@ struct Main {
                     do {
                         try await an.start(inputSequence: seq)
                         var fed = 0.0, late = 0.0, settled = 0.0
-                        for b in bufs {
+                        let fmt = file.processingFormat, step = AVAudioFrameCount(fmt.sampleRate / 10)
+                        while file.framePosition < file.length, fed < secs {  // read as it goes, so memory is only the recognizer's
+                            let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: step)!
+                            try file.read(into: b, frameCount: step)
                             fed += Double(b.frameLength) / b.format.sampleRate
                             if pace > 0 {  // a chunk arrives once it has been spoken
                                 try await clock.sleep(until: t0 + .seconds(fed / pace), tolerance: .milliseconds(2))
