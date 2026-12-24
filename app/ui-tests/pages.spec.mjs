@@ -6849,10 +6849,11 @@ const OTHERS = {
   github: { id: 'github:work', title: 'GitHub · work', features: ['issues'], tickets: true, default_repo: 'octo/app', repos: ['octo/mobile-app'], tools: [read('list_issues'), read('get_issue')] },
   linear: {
     id: 'linear:team', title: 'Linear · team', label: 'team', features: ['issues'], state: 'Works · not synced yet · tickets to Mobile', destination_label: 'Team', default_destination: 'MOB',
-    destinations: [{ id: 'MOB', name: 'Mobile', said: null }, { id: 'WEB', name: 'Web', said: 'the site' }], tools: [read('list_issues'), read('get_user')],
+    destinations: [{ id: 'MOB', name: 'Mobile', said: null }, { id: 'WEB', name: 'Web', said: 'the site' }], tools: [read('list_issues'), read('get_user')], tools_verified: false,
   },
   custom: { id: 'wiki', title: 'Team wiki', label: '', account: false, oauth: false, features: [], state: 'Not signed in', tone: 'warn', tools: [] },
-  'signed-out': { state: 'Not signed in', tone: 'warn' },
+  // A stopped sync's link waits: signing in comes first.
+  'signed-out': { state: 'Not signed in', tone: 'warn', sync_off: [{ tool: 'search_threads', line: 'Mail is not updating while this is Off.', stopped: true }] },
 };
 for (const [name, over] of Object.entries(OTHERS)) {
   test(`connector-page-${name}`, async ({ page }) => {
@@ -6860,6 +6861,8 @@ for (const [name, over] of Object.entries(OTHERS)) {
     const tickets = name === 'github' || name === 'linear' ? ['Tickets'] : [];
     expect(await groupsOf(account)).toEqual(['Account', ...tickets, 'Tools']);
     if (name === 'custom') await expect(account).not.toContainText('For all your');
+    if (name === 'linear') await expect(account).toContainText('For all your Linear accounts · names not checked against the live server yet');
+    await expect(account.getByRole('link', { name: 'See Tools' })).toHaveCount(0);
     await expect(page).toHaveScreenshot(`connector-page-${name}.png`);
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });

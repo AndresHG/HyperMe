@@ -140,7 +140,8 @@
   <h1>{page.title}</h1>
   <p class="lead">
     <span class="state {tone(page.tone)}">{page.state}</span>
-    {#if page.sync_off.some((off) => off.stopped)}
+    <!-- Not beside "Not signed in": that is fixed first, and not under Tools. -->
+    {#if page.state.includes('not updating')}
       <a class="link" href="#tools" onclick={(e) => (e.preventDefault(), showStopped())}>See Tools</a>
     {/if}
   </p>
@@ -250,13 +251,13 @@
   </div>
   <div class="rows-group">
     <h2>Tools{#if page.account || !page.tools_verified}<span class="note"
-          >{#if page.account}For all your {name} accounts{/if}{#if page.account && !page.tools_verified}&#32;·&#32;{/if}{#if !page.tools_verified}<span class="warn"
+          >{#if page.account}For all your {name} accounts{/if}{#if page.account && !page.tools_verified}{' · '}{/if}{#if !page.tools_verified}<span class="warn"
               >{page.account ? 'names' : 'Names'} not checked against the live server yet</span
             >{/if}</span
         >{/if}</h2>
     <div class="rows-card">
       {#each page.tools as t (t.name)}
-        <div class="row tool" data-words="tool {t.name}">
+        <div class="row tool" data-words="tool {t.name}{page.sync_off.some((off) => off.tool === t.name) ? ' sync off not updating read' : ''}">
           <div class="what">
             <code>{t.name}</code>
             <!-- #1362 (#745): beside the menu that fixes it, and in the row, so the search keeps both. -->
