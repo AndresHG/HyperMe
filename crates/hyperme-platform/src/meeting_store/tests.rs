@@ -33,14 +33,17 @@ impl Place {
     fn meeting(&self) -> MeetingId {
         let id = self
             .store
-            .create(&NewMeeting {
-                started_ms: 1_000,
-                utc_offset_min: 60,
-                started_by: StartedBy::Card,
-                language: "es-ES".into(),
-                cleanup: MeetingCleanup::ThisMac,
-                named: None,
-            })
+            .create(
+                &NewMeeting {
+                    started_ms: 1_000,
+                    utc_offset_min: 60,
+                    started_by: StartedBy::Card,
+                    language: "es-ES".into(),
+                    cleanup: MeetingCleanup::ThisMac,
+                    named: None,
+                },
+                &[Step::Read, Step::Clean],
+            )
             .unwrap();
         std::fs::create_dir_all(self.sound(&id)).unwrap();
         std::fs::write(self.sound(&id).join("me.wav"), "sound").unwrap();
@@ -1323,7 +1326,7 @@ fn the_setting_it_was_recorded_with_stays() {
             cleanup,
             named,
         };
-        let id = place.store.create(&new).unwrap();
+        let id = place.store.create(&new, &[]).unwrap();
         assert_eq!(place.store.meeting(&id).unwrap().unwrap().start, new);
         let db = place.store.tasks.db();
         db.execute("UPDATE meeting SET cleanup = 'x' WHERE id = ?1", [&id.0])
@@ -1331,4 +1334,64 @@ fn the_setting_it_was_recorded_with_stays() {
         drop(db);
         assert!(place.store.meeting(&id).is_err());
     }
+}
+
+/// AC-38: only what the yes or the switch asked for runs by itself. The switch turns on only
+/// while the meeting is recorded, and a pressed step that is interrupted never starts again.
+#[test]
+fn only_what_was_asked_for_runs_by_itself() {
+    let mut place = Place::new("by-itself");
+    let steps = |place: &Place, id: &MeetingId| -> Vec<(Step, StepState, bool)> {
+        let lines = place.store.steps(id).unwrap();
+        lines
+            .iter()
+            .map(|l| (l.step, l.state, l.by_itself))
+            .collect()
+    };
+    let id = place.meeting();
+    let first = [
+        (Step::Read, StepState::Waiting, true),
+        (Step::Clean, StepState::Waiting, true),
+    ];
+    assert_eq!(steps(&place, &id), first);
+    assert!(place.store.set_by_itself(&id, Step::Notes, true).unwrap());
+    assert_eq!(
+        steps(&place, &id)[2],
+        (Step::Notes, StepState::Waiting, true)
+    );
+    assert!(place.store.set_by_itself(&id, Step::Notes, false).unwrap());
+    assert!(!place.store.set_by_itself(&id, Step::Notes, false).unwrap());
+    assert_eq!(steps(&place, &id), first);
+    place.store.end(&id, 9_000).unwrap();
+    assert!(!place.store.set_by_itself(&id, Step::Notes, true).unwrap());
+    let words = place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "alpha")]);
+
+    // From a press: a correction in the middle, and HyperMe ending.
+    let pressed = place.begin(&id, Step::Notes);
+    assert!(place.store.correct(words[0].id, Some("bravo")).unwrap());
+    let saved = place.store.end_step(&pressed, StepState::Done).unwrap();
+    assert_eq!(saved, Saved::No);
+    assert_eq!(
+        steps(&place, &id)[2],
+        (Step::Notes, StepState::Failed, false)
+    );
+    let _cut = place.begin(&id, Step::Notes);
+    place.relaunch();
+    assert_eq!(
+        steps(&place, &id)[2],
+        (Step::Notes, StepState::Failed, false)
+    );
+
+    // By itself: cut off, and left to run, until the service may no longer read by itself.
+    let _cut = place.begin(&id, Step::Clean);
+    place.relaunch();
+    assert_eq!(
+        steps(&place, &id)[1],
+        (Step::Clean, StepState::CutOff, true)
+    );
+    assert!(place.store.set_by_itself(&id, Step::Clean, false).unwrap());
+    assert_eq!(
+        steps(&place, &id)[1],
+        (Step::Clean, StepState::Failed, false)
+    );
 }
