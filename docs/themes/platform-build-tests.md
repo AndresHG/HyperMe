@@ -622,7 +622,7 @@ run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
 In the first seconds of a start the left button can stay down after a posted click (#1221, cause
 not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
-runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
+runs 2b to 2h wait 20 s before their first click of a check. A check that is not green after
 a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
@@ -1026,6 +1026,10 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1; built, see [dictation-speech.md](dictation-speech.md)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
+- More Mac capacity ([research](../research/2026-12-24-mac-capacity.md), 24 December 2026; nothing
+  decided). macOS may not run on a computer that is not Apple's, and a Windows or Linux one takes
+  nothing off the Mac queue. While Mac jobs waited, 22 to 24 December, GitHub ran five of ours at
+  once 1% of the time and none 23%, which points to its supply and not to the limit of five.
 
 ## Budgets
 
