@@ -142,6 +142,14 @@ job "Gate" skipped "" 0 ubuntu-latest; jobs 901 1
 answer 901
 expect 0 "901 --failed --repo owner/name" "two Mac jobs with no runner"
 
+# Issue 1240: a draft's run skips its Mac jobs and its gate is red. Nothing was lost: no re-run.
+fresh; run 921 1; newest 921; green_rest
+job "Rust (macOS)" skipped "" 0 macos-26
+job "App start" skipped "" 0 ubuntu-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 921 1
+answer 921
+expect 0 "" "1240 a draft's skipped Mac jobs are not re-run" "no Mac job cancelled before a runner took it"
+
 # T-2 AC-7: a second cancel is not re-run; the workflow fails and names the job.
 fresh; run 902 2; newest 902; green_rest
 job "Native bubble (Swift, macOS)" cancelled "" 0 macos-latest
@@ -316,6 +324,35 @@ job "Page images (WebKit, macos-26)" cancelled "GitHub Actions 7" 18 macos-26; j
 answer 943
 expect 0 "" "#977 AC-3 a Look run cancelled after it ran"
 
+# A pull request's own Mac workflows are followed too: run 51057248426 (Update test) lost its
+# runner on 22 December 2026 and nothing re-ran it.
+for wf in release-rehearsal.yml update-test.yml upgrade-fixtures.yml; do
+  fresh; run 944 1 completed ".github/workflows/$wf"; newest 944 feature%2Fone "$wf"
+  job "Update from the previous release (macos-26)" cancelled "" 0 macos-26
+  job "The update test's script checks (ubuntu)" success "GitHub Actions 2" 9 ubuntu-latest; jobs 944 1
+  answer 944
+  expect 0 "944 --failed --repo owner/name" "a Mac job of $wf cancelled with no runner"
+done
+
+# A run cancelled as a whole, by a person or by a newer push, ends `cancelled`; one GitHub gave no
+# runner ends `failure`. The jobs look the same. Two runs cancelled by hand on PR 1220 were
+# re-run on 22 December 2026 (51072978179, 51072977973).
+fresh; run 945 1 completed .github/workflows/e2e.yml feature/one owner/name cancelled; newest 945 feature%2Fone e2e.yml
+job "End to end (macos-26)" cancelled "" 0 macos-26; jobs 945 1
+answer 945
+expect 0 "" "a run cancelled on purpose is not re-run" "cancelled as a whole"
+# ... nor is it this workflow's failure when the re-run is the one cancelled.
+fresh; run 946 2 completed .github/workflows/e2e.yml feature/one owner/name cancelled; newest 946 feature%2Fone e2e.yml
+job "End to end (macos-26)" cancelled "" 0 macos-26; jobs 946 2
+answer 946
+expect 0 "" "a re-run cancelled on purpose is left alone" "cancelled as a whole"
+# ... nor when it was stopped before GitHub made any job (51022235814, attempt 2).
+for attempt in 1 2; do
+  fresh; run 947 "$attempt" completed .github/workflows/ci.yml feature/one owner/name cancelled; newest 947; jobs 947 "$attempt"
+  answer 947
+  expect 0 "" "a run cancelled before any job, attempt $attempt" "cancelled as a whole"
+done
+
 # #977: a fork's pull request run is never re-run (it is a run of this repository, from a head
 # someone else holds; review of PR 981, finding 8).
 fresh; run 950 1 completed .github/workflows/pages-look.yml feature/one; newest 950 feature%2Fone pages-look.yml
@@ -362,7 +399,7 @@ else
     need "checks out only the default branch" '! grep -q "ref:" "$workflow"'
     need "leaves no token in the checkout" 'grep -q "persist-credentials: false" "$workflow"'
     need "uses actions by commit, not tag" '! grep -E "uses: [^ ]+@" "$workflow" | grep -vqE "@[0-9a-f]{40}( |$)"'
-    need "follows CI, End to end, Look, Rig build and the nightly App start and Live rig (#977 AC-3, #1008)" 'grep -q "workflows: \[App start, CI, End to end, Live rig, Look, Rig build\]" "$workflow"'
+    need "follows CI, End to end, Look, Rig build, the nightly App start, Let go and Live rig (#977 AC-3, #1008), and the other Mac workflows of a pull request" 'grep -q "workflows: \[App start, CI, End to end, Let go, Live rig, Look, Release rehearsal, Rig build, Update test, Upgrade fixtures\]" "$workflow"'
     need "waits for CI to finish" 'grep -q "types: \[completed\]" "$workflow"'
     need "can be started by hand" 'grep -q "workflow_dispatch:" "$workflow"'
     need "acts once per CI run at a time" 'grep -q "^concurrency:" "$workflow"'

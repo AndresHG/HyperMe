@@ -384,6 +384,10 @@ impl<M: Microphone, O: OutputMute> Microphone for Muting<M, O> {
         self.mic.first_sample_ago()
     }
 
+    fn input_kind(&self) -> Option<&'static str> {
+        self.mic.input_kind()
+    }
+
     fn start(&mut self) -> Result<(), Error> {
         self.mic.start()?;
         let generation = {
@@ -701,10 +705,10 @@ mod tests {
         fail: bool,
     }
 
-    /// #1224 review 1: the app wraps its microphone in `Muting`, so the first sample's age
-    /// must pass through, or every dictation would log none.
+    /// #1224 review 1 and AC-7: the app wraps its microphone in `Muting`, so the first sample's
+    /// age and the input's kind must pass through, or every dictation would log none.
     #[test]
-    fn muting_passes_the_first_sample_on() {
+    fn muting_passes_the_first_sample_and_the_kind_on() {
         struct Aged;
         impl Microphone for Aged {
             fn start(&mut self) -> Result<(), Error> {
@@ -714,6 +718,9 @@ mod tests {
             fn first_sample_ago(&self) -> Option<Duration> {
                 Some(Duration::from_millis(21))
             }
+            fn input_kind(&self) -> Option<&'static str> {
+                Some("usb")
+            }
         }
         let mic = Muting::new(
             Aged,
@@ -722,8 +729,9 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(mic.first_sample_ago(), Some(Duration::from_millis(21)));
-        // A microphone with no clock of its own (the trait's default) tells no first sample,
-        // never a made-up one (#1230 mutants).
+        assert_eq!(mic.input_kind(), Some("usb"));
+        // A microphone with no clock of its own (the trait's default) tells no first sample and
+        // no kind, never a made-up one (#1230 mutants).
         let plain = Muting::new(
             FakeMic::default(),
             FakeOutput::default(),
@@ -731,6 +739,7 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(plain.first_sample_ago(), None);
+        assert_eq!(plain.input_kind(), None);
     }
 
     impl Microphone for FakeMic {
@@ -796,6 +805,7 @@ mod tests {
 
     /// Runs `dictate` with a dictation trace, as the engine does, and returns that trace.
     fn traced(dictate: impl FnOnce(&crate::trace::DictationTrace)) -> crate::trace::FinishedTrace {
+        register_spans();
         let sink = Arc::new(Sink::default());
         let sinks: Vec<Arc<dyn crate::trace::TraceSink>> = vec![sink.clone()];
         tracing::dispatcher::with_default(&crate::trace::subscriber(sinks), || {
@@ -807,7 +817,23 @@ mod tests {
         traces.remove(0)
     }
 
+    /// Registers the mute's two spans with `tracing` before a test reads them (#1241). The
+    /// thread that registers a span decides, for the whole process, whether it is recorded. When
+    /// that was a test with no subscriber, while another test's trace was open, the answer was
+    /// "never" and that trace had no mute. Registered here under a subscriber that wants them,
+    /// since without one the level is off and a span is not registered at all.
+    fn register_spans() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            tracing::dispatcher::with_default(&crate::trace::subscriber(Vec::new()), || {
+                mute_span(Some(&Span::none()), false, OutputInfo::default());
+                restore_span(Some(&Span::none()), false, OutputInfo::default());
+            });
+        });
+    }
+
     fn muting(on: bool, delay: Duration) -> (Muting<FakeMic, FakeOutput>, Arc<AtomicBool>) {
+        register_spans();
         let output = FakeOutput::default();
         let muted = output.muted.clone();
         let mic = Muting::new(FakeMic::default(), output, MuteSettings::new(on), delay);

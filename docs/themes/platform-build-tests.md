@@ -62,7 +62,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   "A": a nightly cloud check every night once built; a nightly job on his Mac reading the timing
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b,
-  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 are not started and not in 0.3.1.
+  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 were not in 0.3.1; of them, 2b's field is built (#1224) and its report per kind is
+  left (#860).
 - Spec 671's CI guards ([#702](https://github.com/AndresHG/hyperme/issues/702)): both Rust
   jobs time the replay suite after the build (`scripts/replay-suite.sh`, under 10 s, AC-5); the
   macOS job builds the app with the release's features and checks its symbols
@@ -85,6 +86,16 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `tasks::LiveSettings`, `connectors::Disconnecting`, `runtime::CardPanel`). The verifier's named
   mutation of each line is applied by hand and turns a test red; `mutants.yml` runs on the diff.
   What stays untested is the app's own implementation of each trait, one call per method.
+- An engine in a test binary that reads traces runs under a subscriber of its own
+  ([#1279](https://github.com/AndresHG/hyperme/issues/1279)). `tracing` decides once per process
+  whether a span is wanted, when a thread first reaches it; with one subscriber alive it asks only
+  that thread's own. An engine without one, in a parallel test, switched the dictation's spans off
+  for a replay beside it: the text was pasted and its timings were missing. The replay now holds a
+  second subscriber for its whole run (`tests/replay_timing.rs` forces that order). The app has
+  one subscriber for the whole process, and installing it switches the spans on again for every
+  thread (`hyperme-core/tests/trace_install.rs`). `runtime::start` installs it before the engine
+  starts (by reading, no test), so a dictation cannot meet this. A span first reached during the
+  install itself still can ([#1281](https://github.com/AndresHG/hyperme/issues/1281)).
 - The harness's glue (T-13, [#808](https://github.com/AndresHG/hyperme/issues/808),
   [#817](https://github.com/AndresHG/hyperme/issues/817)): both replay paths, frames and late
   input, start a sample through one step (`replay::start`): drain, key-down, wait for Recording.
@@ -193,11 +204,12 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   failed, or was cancelled with nothing to re-run it, or cancelled again after its re-run, opens
   or adds to it; a green run closes it once every workflow's newest push run on master is green.
   `rerun-cancelled.yml` re-runs a Mac job no runner took for CI, End to end, Look and Rig build
-  (#964), and the nightly App start and Live rig (#1008: the nightly App start of 14 December
-  2026 lost its runner and stayed red); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`,
+  (#964), the nightly App start and Live rig (#1008: the nightly App start of 14 December
+  2026 lost its runner and stayed red), and Release rehearsal, Update test and Upgrade fixtures (an
+  Update test of 22 December 2026 lost its runner and nobody re-ran it); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`,
   which also holds the job rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a
-  workflow on push to master, or on a schedule (a nightly runs on master too), is left out of
-  either list or followed by no report, or a `scripts/test-*.sh` is run by no workflow.
+  Mac workflow on push to master, on a schedule (a nightly runs on master too) or on pull requests
+  is left out of either list, or a master one is followed by no report, or a `scripts/test-*.sh` is run by no workflow.
   A Mac job "no runner took" is GitHub's arm64 capacity, not the repository (#1017): such jobs
   carry GitHub's annotation "The job was not acquired by Runner of type hosted even after
   multiple attempts" and are cancelled at exactly 15 minutes of queue time, whatever the job's
@@ -214,6 +226,18 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
   the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
   step itself against a stand-in).
+- A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
+  2026: hosted Macs were short, 19 jobs cancelled that day without one). Its Linux jobs and scans
+  run, and its `CI gate` is always red: it says the Mac jobs have not run. "Ready for review"
+  starts the full set on that head; re-running the draft's run does not, because a re-run keeps
+  the old event, and it would cancel the ready run of that workflow: only CI has a gate that shows
+  it. Work that is still being pushed to stays in draft; a label or a run by hand
+  starts its Mac on a draft as on any other. `scripts/ci-wiring.sh` holds a new workflow to it: a
+  Mac job on pull requests needs `if: github.event.pull_request.draft != true` and the types
+  `[opened, synchronize, reopened, ready_for_review]`, never `converted_to_draft`, whose run would
+  cancel the one under way.
+  The check reads the workflows with a YAML parser (Ruby's, then jq): two reviews found ordinary
+  layouts that a reader made of patterns let through.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -555,6 +579,11 @@ open, so a check of this menu clicks the icon first (`tray_open`) and closes the
 one holds the app's main thread. Closed again, macOS 26 still lists the menu and its items, at a size
 of 0 (run 51188668284): only a menu with a size is open.
 
+**The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
+how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
+and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. By hand, "Rig probe" with
+`only: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
+
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
 and the gesture helper (`rig/fixture/Gesture.swift`), makes BlackHole the default input and
@@ -566,7 +595,7 @@ each of those moments (`live::focus_stays`); the field holds each dictation once
 clipboard comes back (`live::paste_lands`); the secure field records nothing once the pill said
 "Not available in password fields" (`live::secure_field_is_silent`); at least 20 dictations are
 traced (`live::dictations_traced`). A run of its own (#1028) opens a correction in History with
-the fixture in front: a real click on the app's Dock tile, a real ⌘Tab and a real click on Home
+the fixture in front (raised only once Home has come up and is at rest, #1244): a real click on the app's Dock tile, a real ⌘Tab and a real click on Home
 each keep it, a real click on Home's
 minimise button and another on the tile bring Home back with it, and with Home closed the event
 the Dock sends (`scripts/rig-reopen.swift`) opens Home at its home page
@@ -590,11 +619,39 @@ without the soak; a check red then ok is "unreliable" (the run stays green and t
 the tracking issue), red twice is a red night. `live-report.yml`, the only part that may write
 (issues), opens, adds to or closes "Nightly rig is red" for scheduled runs of `master`; R-3 and the
 morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
-quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. Cost cap 0
+quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. It
+can turn the job green, not the report the version gate reads: while that check is red or not
+measured, the report ends with an exit other than 0 and every step tagged `live` fails. When it is
+the only red one there is no second try either, and a step on the quarantined check itself is "not
+run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
+In the first seconds of a start the left button can stay down after a posted click (#1221, cause
+not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
+runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
+a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
+- **HyperMe starts the system's tools through `hyperme_core::tools` only** (#1301).
+  `tool_starts_tests.rs` reads the sources and fails on a start made any other way, or when `main`
+  does anything before `keep_to_system_tools`; that line and its own test hold it for libraries.
+  `e2e::the_apps_tools_are_the_systems` checks HyperMe's own starts on the running
+  app. A new tool is a new line in `Tool`. The test names one other place, the runner of a deep task (`hyperme-platform`'s
+  `agent`): it starts the user's own agent, only by its whole path (#507).
+- **What those tools are for is checked by its effect** (#1318): `e2e::a_link_opens_in_the_browser`
+  (the link's address, on loopback, is asked for and the default browser is on screen),
+  `e2e::show_in_finder_opens_the_folder` and `e2e::a_saved_report_is_where_the_panel_says` (a name
+  typed in the save panel with real keys). A test copy never opens itself again (#750), so
+  `scripts/update-test.sh reopen`, the end to end job's last step, installs the same build at
+  /Applications on the runner and runs the command behind "Relaunch HyperMe", clicks a setting's
+  "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
+  process. The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
+  made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
+  release's, and the job puts that key's public half in place of the release's.
+- **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
+  to back; `.optionAll` has no order. `rig-windows list` prints the on-screen windows first, and
+  `window_at` passes over the Dock's full-screen window and the pointer's. A gesture check must hold
+  at any hour: on workdays the morning card rises from 06:00, and Calendar's window ends at 24:00 from 17:00.
 
 **Checks added red** (spec 1049 slice 1, approved by the coordinator on 18 December 2026): a live
 or end to end check may join before the code it checks, failing. It then also goes on
@@ -635,6 +692,20 @@ cores, coalesced timers) reproduces such a runner on a Mac: 20 of 20 red. It now
 writer's first write, needs one write while the reports run, and judges failures and the slowest
 write ([#897](https://github.com/AndresHG/hyperme/issues/897)).
 
+**Bring a window forward only after the one before it has settled.** `live::dock_click_keeps_home`
+raised the fixture while Home was still opening; Home came up over it and the first try of 22
+December 2026 was red. The check waits until the app is in front and Home covers the point the
+fixture will be clicked at, in two looks 0.5 s apart
+([#1244](https://github.com/AndresHG/hyperme/issues/1244)).
+
+**A test that reads a trace registers its spans first, under a subscriber.** `tracing` keeps one
+answer per span for the whole process, asked first of the thread that registers it and again only
+when a subscriber is created. A parallel test with no subscriber answered "never", and another test's trace lost its mute: 45 of 500 runs of
+`microphones::` under `cargo test`. CI and the release script run each test in its own process
+(cargo-nextest), so they never saw it. Registering with no subscriber does nothing, because the
+level is off until one exists; that first fix still failed 387 of 3,000
+([#1241](https://github.com/AndresHG/hyperme/issues/1241)).
+
 **GitHub's Apple-silicon machines can run short.** On 8 December 2026, from 13:00 UTC, 31 of
 186 Mac jobs waited 10 to 58 minutes and were cancelled with no step run ("The job was not
 acquired by Runner of type hosted even after multiple attempts"), while GitHub's status page
@@ -645,10 +716,10 @@ the run's first attempt, only in the newest CI run of its branch, and never besi
 failure (the CI gate aside, which fails on it). A second cancel fails that workflow with the
 job named, and the run stays red, in the morning report and on the tracking issue (#977). It
 covers End to end, Look and Rig build too since #977. It holds `actions: write` and no secret, and runs only the
-default branch's script. Two limits: a run someone cancelled by hand while its Mac jobs still
-waited looks the same and is re-run (Mac minutes only, never a green); and whether GitHub starts
-it again when the re-run, made with the workflow's own token, finishes is not known until the
-first real case, so a second cancel may show only as CI's red gate. Try it on a recorded run with its script and a `gh` that only prints
+default branch's script. A run that ended `cancelled` is left alone: GitHub ends a run `failure` when it
+gave a job no runner, and `cancelled` when a person or a newer push stopped it, although the jobs
+look the same (two runs cancelled by hand on 22 December 2026 were re-run before this). GitHub does start it
+again when the re-run it made finishes (run 51117907985), so a second loss is named. Try it on a recorded run with its script and a `gh` that only prints
 `run rerun`: `GH=<that gh> REPO=AndresHG/HyperMe sh scripts/ci-rerun-cancelled.sh <run id>`. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
 labels do not, is observed from the queued jobs on 8 December 2026, not checked against
 GitHub's documentation; the Intel labels test another architecture than the one we ship.
@@ -875,6 +946,12 @@ writing our own: cargo-mutants is the maintained Rust tool (releases every few m
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).
 
+**HyperMe's Keychain entries are never reached through macOS's `security` tool**, in a program or
+a recipe: one "Always Allow" on its prompt lets every program of the user read the whole entry
+(issue 1277). Ask for the one key without showing it, or use the app's `KeychainStore`.
+`scripts/check-key-entry.sh` holds this in CI, with `.config/security-tool.txt`. The one exception
+is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
+
 ## Open questions
 
 - The time of the one daily sitting is not fixed
@@ -909,8 +986,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the
   slowest one in ten (spec 27 AC-15), now that the owner put accuracy before speed for commands
   on 5 December: decision card [#862](https://github.com/AndresHG/hyperme/issues/862), default
-  the 1.0 s / 1.5 s line, red until met. Key-down per kind of input waits on spec 671 slice 2b
-  (AC-18), which puts the kind on the trace ([#860](https://github.com/AndresHG/hyperme/issues/860)).
+  the 1.0 s / 1.5 s line, red until met. Key-down per kind of input: the trace has the kind
+  since #1224 (`mic_start.input`, spec 671 AC-18); the report per kind is left ([#860](https://github.com/AndresHG/hyperme/issues/860)).
 - `scripts/test-hands-on.sh` is not yet run by CI: `ci.yml` has one writer in the test-system
   version (T-2), asked to add `shellcheck scripts/hands-on.sh scripts/test-hands-on.sh` and
   `sh scripts/test-hands-on.sh` beside the ledger's step. What only the real Mac shows (the

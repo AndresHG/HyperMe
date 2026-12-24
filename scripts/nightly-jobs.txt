@@ -5,3 +5,4 @@
 # opened, added to and closed by scripts/live-report.sh (spec 671 AC-32).
 app-start.yml Nightly app start is red
 live.yml Nightly rig is red
+let-go.yml Nightly let go check is red

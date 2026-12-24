@@ -149,7 +149,7 @@
         {/await}
       {:else if route.id === 'dictionary'}
         <!-- Spec 93, D4: the Dictionary page lives only here, as in Wispr Flow (V0.1 redesign). -->
-        <section id="dictionary" aria-label="Dictionary">
+        <section id="page-dictionary" aria-label="Dictionary">
           <header>
             <div>
               <h1>Dictionary</h1>

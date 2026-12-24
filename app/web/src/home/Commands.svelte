@@ -127,7 +127,7 @@
   });
 </script>
 
-<section id="commands" aria-labelledby="commands-title">
+<section id="page-commands" aria-labelledby="commands-title">
   <header>
     <div>
       <h1 id="commands-title">Commands</h1>

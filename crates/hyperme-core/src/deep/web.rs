@@ -79,6 +79,7 @@ const PRIVATE: &[&str] = &[
     "home",
     "intranet",
     "corp",
+    "private",
     "arpa",
     "test",
 ];

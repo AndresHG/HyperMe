@@ -91,7 +91,7 @@ fn running() -> Claude {
 }
 
 fn hook(request: &str, call: &str, name: &str, input: &Value) -> Value {
-    json!({"type": "control_request", "request_id": request, "request": {
+    let mut line = json!({"type": "control_request", "request_id": request, "request": {
         "subtype": "hook_callback",
         "callback_id": "pre",
         "input": {
@@ -100,7 +100,11 @@ fn hook(request: &str, call: &str, name: &str, input: &Value) -> Value {
             "tool_input": input,
             "tool_use_id": call,
         },
-    }})
+    }});
+    if name.starts_with("mcp__") {
+        line["request"]["input"]["mcp_server"] = json!({"name": "fake", "source": "dynamic"});
+    }
+    line
 }
 
 fn permission(request: &str, call: &str, name: &str, input: &Value) -> Value {
@@ -385,14 +389,20 @@ fn a_wrong_start_answers_no_call() {
         with("plugins", Value::Null),
         with("mcp_servers", plugin["mcp_servers"].clone()),
         with("mcp_servers", Value::Null),
-        server(json!({"name": "a", "status": "connected", "source": "claudeai"})),
-        server(json!({"name": "a", "status": "connected"})),
+        server(json!({"name": "fake", "status": "connected", "source": "claudeai"})),
+        server(json!({"name": "fake", "status": "connected"})),
+        // The tools of a server that is not in the list, so that nobody says where it comes from.
+        with("mcp_servers", json!([])),
+        server(json!({"name": "fak", "status": "connected", "source": "dynamic"})),
         with("permissionMode", json!("plan")),
         with("claude_code_version", json!("2.1.353")),
         hook("r", "c", "Read", &json!({"file_path": "a.md"})),
     ] {
         assert_eq!(feed(&mut given(), &line), wrong, "{line}");
     }
+    let mut spaced = server(json!({"name": "my fake.one", "source": "dynamic"}));
+    spaced["tools"] = json!(["Read", "mcp__my_fake_one__look"]);
+    assert_eq!(feed(&mut given(), &spaced), [Effect::Started]);
     let mut agent = given();
     assert_eq!(feed(&mut agent, &recorded[1]), [Effect::Started]);
     // It says it again at its next turn, and is held to it.
@@ -456,6 +466,17 @@ fn a_result_from_a_secret_file_ends_the_run() {
             [Effect::Failed(Failure::SecretShown)]
         );
     }
+    // The same in blocks, below an ordinary file.
+    let mut agent = running();
+    let input = json!({"pattern": "TOKEN", "output_mode": "content"});
+    feed(&mut agent, &hook("r", "c", "Grep", &input));
+    let mut line = result("c", "", false);
+    line["message"]["content"][0]["content"] =
+        json!([{"type": "text", "text": format!("a.md:1:TOKEN\n{shown}")}]);
+    assert_eq!(
+        feed(&mut agent, &line),
+        [Effect::Failed(Failure::SecretShown)]
+    );
     let mut agent = running();
     feed(
         &mut agent,
@@ -472,6 +493,10 @@ fn what_the_run_read_stays_in() {
         (json!(words), false),
         (json!(words), true),
         (json!([{"type": "text", "text": words}]), false),
+        (
+            json!([{"type": "text", "text": words.replace(' ', "\n")}]),
+            false,
+        ),
         (
             json!([{"type": "resource", "resource": {"text": words}}]),
             false,
@@ -542,9 +567,11 @@ fn a_permission_request_is_for_the_call_that_was_decided() {
         permission("p", "c", "WebFetch", &more),
         permission("p", "", "WebFetch", &input),
     ] {
-        let effects = feed(&mut decided(), &line);
+        let mut agent = decided();
+        let effects = feed(&mut agent, &line);
         assert_eq!(answered(&effects), "deny", "{line}");
         assert!(matches!(effects[1], Effect::Step(Step::Refused { .. })));
+        assert_eq!(agent.unreadable(), 1, "{line}");
     }
     // One that was refused stays refused.
     let mut agent = running();
@@ -713,6 +740,21 @@ fn an_answer_that_does_not_fit_refuses() {
     }
 }
 
+/// R-23: the agent hears whether a question got no answer or a call got a no.
+#[test]
+fn a_no_says_what_it_is() {
+    for (name, input, words) in [
+        ("AskUserQuestion", question(), "did not answer"),
+        ("mcp__fake__lookup", json!({"q": "1"}), "did not allow"),
+    ] {
+        let mut agent = running();
+        feed(&mut agent, &hook("r", "c", name, &input));
+        feed(&mut agent, &permission("p", "c", name, &input));
+        let line = agent.answer("p", &Reply::Refuse).concat();
+        assert!(line.contains(words), "{line}");
+    }
+}
+
 /// AC-68: an answer the user typed goes to the agent, and not on to the web.
 #[test]
 fn a_typed_answer_does_not_leave() {
@@ -775,6 +817,13 @@ fn an_unknown_line_is_skipped_and_a_broken_one_is_not() {
     assert_eq!(agent.unknown_lines(), 2);
     assert_eq!(
         feed(&mut agent, &json!({"type": "system", "subtype": "new"})),
+        []
+    );
+    assert_eq!(agent.unknown_lines(), 2, "a kind it knows");
+    // Nor does one end a run that has not started yet.
+    let mut opening = Claude::new(spec()).unwrap();
+    assert_eq!(
+        feed(&mut opening, &json!({"type": "system", "subtype": "new"})),
         []
     );
     for line in ["", "Debugger attached.", "{\"type\":", "[]", "7"] {
@@ -1248,6 +1297,29 @@ fn a_yes_is_used_once() {
     assert_eq!(feed(&mut agent, &result("c1", "a", false)), over);
 }
 
+/// AC-55: a call that has its result is over. Asked for again under the same id, it is refused, and
+/// no card opens for it.
+#[test]
+fn a_call_that_is_over_is_not_allowed_again() {
+    let page = json!({"url": "https://example.com/a", "prompt": "p"});
+    let mut agent = running();
+    assert_eq!(
+        answered(&feed(&mut agent, &hook("r", "c", "WebFetch", &page))),
+        "allow"
+    );
+    feed(&mut agent, &result("c", "a page", false));
+    let again = feed(&mut agent, &permission("p", "c", "WebFetch", &page));
+    assert_eq!(answered(&again), "deny");
+
+    let input = json!({"q": "a"});
+    let mut agent = running();
+    feed(&mut agent, &hook("r", "c", "mcp__fake__look", &input));
+    feed(&mut agent, &result("c", "it broke", true));
+    let again = feed(&mut agent, &permission("p", "c", "mcp__fake__look", &input));
+    assert_eq!(answered(&again), "deny");
+    assert!(!again.iter().any(|effect| matches!(effect, Effect::Ask(_))));
+}
+
 /// AC-55: a result of a shape HyperMe does not know ends the run, since it could be anything's.
 #[test]
 fn a_result_of_another_shape_ends_the_run() {
@@ -1298,6 +1370,8 @@ fn a_call_in_another_mode_or_of_another_source_is_blocked() {
             json!({"name": "fake", "source": "claudeai"}),
             "error",
         ),
+        ("mcp_server", json!({"name": "fake"}), "error"),
+        ("mcp_server", Value::Null, "error"),
     ] {
         let mut line = hook("r", "c", "mcp__fake__list_issues", &json!({}));
         line["request"]["input"][key] = value;

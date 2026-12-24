@@ -18,3 +18,12 @@ stand-in model on the same Mac: no login and no spend. macOS 26, Apple silicon, 
 The row that failed said a run reads the project's `CLAUDE.md` by itself. With `--restricted` it does not; the row, the fake agent
 and the spec now say so. The sandbox around the check closed the user's own files and Keychain, so the check cannot say what the
 program would do with them; it does look in the Keychain at each start, even with a made-up key.
+
+## 24 December 2026: the runner that lets go
+
+Not passed. One run on the same version, with the runner of R-72: the program was started and never ran an instruction, and the run was ended by hand
+after about 6 minutes. No row was answered and no record written. The stand-in agent held 36 of 36 in the same sandbox.
+
+This copy came from Homebrew, which leaves macOS's mark of a download on it. The system log shows that macOS put up its question about opening
+the program and waited for the answer. The runs of 23 December started the same file without letting go and showed no question. Programs built on this Mac,
+which carry no mark, start as before. What an answer changes was not tested here.

@@ -472,13 +472,17 @@ impl Agent {
 
     fn hook(&mut self, name: &str, input: &Value, id: &Value) -> Result<(), String> {
         self.left_open = false;
-        let answer = self.request(
-            json!({"subtype": "hook_callback", "callback_id": "pre", "tool_use_id": id, "input": {
-                "hook_event_name": "PreToolUse", "tool_name": name, "tool_input": input,
-                "tool_use_id": id, "cwd": self.folder,
-            }}),
-            Some(self.limit),
-        );
+        let mut request = json!({"subtype": "hook_callback", "callback_id": "pre", "tool_use_id": id, "input": {
+            "hook_event_name": "PreToolUse", "tool_name": name, "tool_input": input,
+            "tool_use_id": id, "cwd": self.folder,
+        }});
+        if let Some((server, _)) = name
+            .strip_prefix("mcp__")
+            .and_then(|name| name.split_once("__"))
+        {
+            request["input"]["mcp_server"] = json!({"name": server, "source": "dynamic"});
+        }
+        let answer = self.request(request, Some(self.limit));
         let Some(answer) = answer else {
             return if self.broken("a host that is silent blocks") {
                 Ok(())

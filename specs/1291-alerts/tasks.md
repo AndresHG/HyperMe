@@ -1,0 +1,120 @@
+# Slices: alerts and "Remind me later"
+
+Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
+for. Only slice 1 is planned here; each later one is planned when it is next.
+
+**Slice 1 has not started. It starts when the coordinator says, from `master` after spec 1276's
+quiet part** (built and reviewed on `feat/1276-hyper-rules`), since both touch the presence stream
+(coordinator, 24 December 2026). Read against `master` at 79b41cb;
+code is named by function, since lines move.
+
+## Slice 1: an alert at the hour, and one for a to-do set late
+
+**Done means:** AC-1 to AC-5 pass on a machine. The costly failure to tell the reviewers: a to-do
+that speaks again after it was answered, or one that never speaks.
+
+**What stays as today until slice 2:** one card per moment (a newer card replaces an older one,
+which leaves its mark), and what a dictation, the panel or a Draft does to a card. So in this slice
+a moment that was refused, held and then dropped, or cut short is let go with its mark. Left open it would
+come up at some later, odd time.
+
+### Two pull requests
+
+| # | What | Why apart |
+| --- | --- | --- |
+| 1a | The rig's clock, `POST /rig/clock/<ms>`, and a task store that fails, `POST /rig/task-store-fault/<on\|off>` | only in the rig build; the tests of 1b need them |
+| 1b | The rows, the planning, the scheduler, the card | one behaviour: no half of it can ship alone |
+
+### Files
+
+**1a**
+
+- `app/src-tauri/src/rig.rs`: the route, beside `/rig/clock-ahead/`, which stays (it moves only the
+  runtime's wall clock, and `panel_rereads_after_a_sleep` needs that). It also sends the wake event,
+  through the one presence stream that spec 1276 makes the scheduler and Hyper share.
+- The second route, in `rig.rs` beside `/rig/todo-read-fault/` (which fails only the quick panel's
+  reads): while it is on, every read and write of the task store fails, planning's among them.
+- `app/src-tauri/src/tasks/` (`mod.rs`, `commands.rs`, `runner.rs`, `sheet.rs`, `server.rs`): one
+  clock for the app in place of the direct `UtcDateTime::now()` and `MacClock` calls, and the same
+  clock given to the scheduler. Outside the rig build it is `MacClock`, unchanged.
+- `app/src-tauri/src/runtime.rs`: `unix_ms` and `rise_held` read that clock too.
+- `app/src-tauri/tests/release_build.rs` and `scripts/release-symbols.sh`: neither route is in a
+  release build. The script knows the app's `rig` module by name; whatever the fault needs outside
+  that module (in `hyperme-platform`, say) is added to its list, with a case in its test.
+
+**1b**
+
+- `crates/hyperme-core/src/alerts.rs` (new, pure): `wanted`, `reconcile`, and the part of `view` that
+  picks the next moment. *Ahead*, *on time* and *join* only.
+- `crates/hyperme-core/src/sync.rs`: `local_midnight` becomes local day and time to instant, used by
+  both. A time the clock skips or repeats gets a test. The meetings read is every cached one, not
+  one day's.
+- `crates/hyperme-core/src/scheduler.rs`: the timer is set for the next open row; `due` no longer
+  drops a late moment. **The call that plans again on wake:** `Scheduler::event`, on `Woke`,
+  `ClockChanged` and `ZoneChanged`, calls a new `Runner::plan_alerts` before `recompute`. Today
+  nothing there plans: `recompute` sets only the jobs' times, and `plan_nudges` runs at start,
+  after a job and after an edit. `DailyRunner` implements it with the function `plan_nudges` uses.
+- `crates/hyperme-platform/src/task_store.rs`: table `alert` in the next free migration (16 today;
+  look again before merging), and reconcile in one transaction with the write that caused it: add,
+  done, drop, move, undo, and the sync's writes. Closed rows go after 30 days.
+- `app/src-tauri/src/tasks/nudges.rs`: `nudges_for` and its `due_at` go; the card's words stay, plus
+  those of *on time*. `mod.rs`: `plan_nudges` reads `open_now` and every cached meeting. It keeps in
+  memory the last plan **and the to-dos and meetings it was made from**: the rows hold no titles, so
+  with the store failing the card takes its words from there. A store that fails from the start has
+  nothing to say, and planning tries again at the next event.
+- `app/src-tauri/src/tasks/runner.rs`: `plan_alerts`; the `Nudge` job finds its card by the moment's
+  key, in the store or, when that fails, in what `plan_nudges` kept.
+- `app/src-tauri/src/pill.rs` and `runtime.rs`: `OwnCard::nudge` takes the key; `own_left` and
+  `own_answered` say how the card left (pressed, ran out, cut short) and with which key, so that
+  row is closed. The mark's kinds do not change.
+- `docs/UX.md` ("Alerts") and `docs/themes/tasks-home.md`.
+
+### Tests first, each seen red
+
+In this order; each cites its `AC-n`.
+
+1. `alerts::no_time_no_alert` (AC-5), then `alerts::planned_late` (AC-2, AC-4).
+2. `alerts::keeps_the_local_hour`, `alerts::planning_twice_changes_nothing` (AC-3), and in
+   `crates/hyperme-core/tests/scheduler.rs` that a wake, a clock change and a zone change each call
+   `plan_alerts` (AC-3).
+3. `alerts::undo_plans_again`, `alerts::a_meeting_that_moves` (AC-5).
+4. `task_store::alert_migration_raises_nothing_old` (AC-4), on a store of the version before.
+5. The E2E tests below. AC-1 and AC-2 fail on today's app, which is the proof of the two faults.
+
+**Tests that change:** `nudges_come_two_minutes_before_meetings_and_ten_before_due_times` in
+`tasks/tests.rs` (its subject goes; its cases move to `alerts`), and
+`a_nudge_missed_asleep_shows_only_while_still_useful` and the held-while-paused test in
+`crates/hyperme-core/tests/scheduler.rs` (a late moment is no longer dropped by the scheduler; the
+row's `until` decides).
+`a_nudge_card_says_what_and_when`, `the_nudge_job_shows_its_card`, the `OwnCard` tests in `pill.rs`
+and the upgrade fixtures (`upgrade_fixtures.rs`) must stay green, with only the key's new form.
+
+### The machine check
+
+In `scripts/rig-e2e-lib.sh`, run by `e2e.yml` on the hosted Mac, with invented to-dos and the clock
+of 1a, so no test waits for real minutes. Each reads the words of the card.
+
+| Test | What it does |
+| --- | --- |
+| `todo_alerts_ahead_and_on_time` (AC-1) | due in 20 min: nothing at 9 min, the card at 10, left alone, the card again at 20, nothing at 40. Again with ↵ at the first, and with Esc: nothing at 20 |
+| `todo_set_late_alerts_on_time` (AC-2) | due in 5 min: nothing at once, one card at 5 |
+| `closed_todo_takes_its_alert` (AC-5) | done with its card up: the card goes, and nothing comes at the hour |
+| `alert_without_the_store` (AC-5) | a to-do is planned, then the store is made to fail (1a) and the clock moved: the card still rises with the to-do's title and time, and Diagnostics has its line |
+
+- `panel_holds_cards` seeds a to-do due ten minutes after its first alert, so it now has a second
+  one. Check that it does not come up in a later test of the `cards` start.
+- `e2e.yml` runs on the paths it lists: check that these files are among them.
+
+### Gates
+
+- Two independent reviews of 1b (it decides which card holds ↵ and Esc) and one of 1a.
+- The design pass, on machine-made images of the *on time* card, whose words are new.
+- The verifier against AC-1 to AC-5. No step for the owner is expected.
+
+### Before starting
+
+- Spec 1276's quiet part is on `master` (above). It changes how `tasks::start` gets its presence
+  events, so read `tasks/mod.rs`, `runtime.rs` and `presence.rs` again. Its later slices edit
+  `runtime.rs` and `pill.rs` too: one writer at a time, and the coordinator says who.
+- Out of this slice: the Later choices, the list below the line, Google's reminders, one alert for
+  several, and anything missed while locked or away (slices 2 to 6).

@@ -727,6 +727,11 @@ expect 1 "R-9: a warm-up of cleanup's host alone is red" \
 expect 1 "R-9: a command key press that never landed is red" \
   warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4399,"hit":"models"}]'
 expect 1 "R-9: the rig's requests unread is red" warm_verdict 4399 rig-scored "" ""
+expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
+expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
+expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
+expect 1 "#1224: one press traced of two is red" press_wait_verdict "1700"
+expect 1 "#1224: waits not read are red" press_wait_verdict ""
 
 expect 0 "#1061: Home fitted onto the display is green" home_on_screen_verdict "304 40 720 480 0 0 1024 768" "40 720 480"
 expect 1 "#1061: Home centred instead of moved the least is red" home_on_screen_verdict "152 144 720 480 0 0 1024 768" "40 720 480"
@@ -890,6 +895,139 @@ expect 0 "AC-8: no tree with the pointer on the row is red" hover_status 1 missi
 expect 0 "AC-8: no tree with the pointer away is red" hover_status 1 "reply draft more" missing
 expect 0 "AC-8: a mail row with no frame to move to is red" hover_status 1 "reply draft more" none noframe
 expect 0 "AC-8: no mail row is red" hover_status 1 "reply draft more" none nomail
+# #1221: run 2d's first click waits for a settled app, once Hyper is on screen.
+# shellcheck disable=SC2016 # the script's own words, written as is
+waits_before_hover() { # <rig-live.sh>
+  sed -n '/run 2d: no Reply task/,/"$gesture" click $hover_bubble/p' "$1" \
+    | grep -Eo 'until_n 30 bubble_up|sleep "\$SETTLED_S"|"\$gesture" click \$[a-z_]+|start_click [$][(]field_centre[)]' | tr '\n' '|' \
+    | grep -qxF 'until_n 30 bubble_up|start_click $(field_centre)|sleep "$SETTLED_S"|"$gesture" click $hover_bubble|'
+}
+expect 0 "#1221: the mail row's check clicks Hyper only on a settled app" waits_before_hover "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # written as is
+grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
+expect 1 "#1221: the mail row's check without that wait is caught" waits_before_hover "$scratch/no-wait.sh"
+expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
+# <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
+click_ended() { # <reads> <want word> <want status> <want in the reason>
+  (
+    echo "$1" | tr ' ' '\n' > "$scratch/reads"
+    : > "$scratch/stuck.txt"
+    tick=0 tap="$scratch/ended.tap"
+    # shellcheck disable=SC2329 # called through button_state
+    rw() {
+      local now
+      now=$(head -1 "$scratch/reads")
+      if [ "$(wc -l < "$scratch/reads")" -gt 1 ]; then sed 1d "$scratch/reads" > "$scratch/reads2"; mv "$scratch/reads2" "$scratch/reads"; fi
+      if [ "$now" = - ]; then echo "pointer unknown"; else echo "pointer 500 344 left $now"; fi
+    }
+    name_stuck_click "$scratch/stuck.txt" "click 500 344"
+    start_click_word "$scratch/stuck.txt" > "$scratch/start-click.txt"
+    got=0
+    why=$(start_click_verdict "$scratch/start-click.txt") || got=$?
+    [ "$(cat "$scratch/start-click.txt")" = "$2" ] && [ "$got" = "$3" ] && [[ "$why" == *"$4"* ]]
+  )
+}
+expect 0 "#1221: a button let go is ok" click_ended "up" up 0 "0 stuck"
+expect 0 "#1221: a button let go within 2 s is ok" click_ended "down down up" up 0 "0 stuck"
+expect 0 "#1221: a button let go after that is red, by its number" click_ended "down down down down down down up" late 1 "#1221"
+expect 0 "#1221: a button never let go is red, by its number" click_ended "down" lost 1 "#1221"
+expect 0 "#1221: a button that cannot be read is not measured" click_ended "-" unread 3 "not measured"
+start_click_none() { local got=0; start_click_verdict "$scratch/no-start-click.txt" || got=$?; [ "$got" = 3 ]; }
+expect 0 "#1221: no click in the start is not measured" start_click_none
+# start_click itself: <under: yes|no> <gesture's status> <reads>; what it left goes to st.txt.
+start_block() {
+  (
+    echo "$3" | tr ' ' '\n' > "$scratch/reads"
+    : > "$scratch/stuck.txt"; : > "$scratch/freed.txt"; rm -f "$scratch/start-click.txt"
+    tick=0 tap="$scratch/block.tap" failures=0 app_started_ms=0
+    : > "$tap"
+    # shellcheck disable=SC2329 # these are called by start_click
+    {
+      rw() {
+        local now
+        now=$(head -1 "$scratch/reads")
+        if [ "$(wc -l < "$scratch/reads")" -gt 1 ]; then sed 1d "$scratch/reads" > "$scratch/reads2"; mv "$scratch/reads2" "$scratch/reads"; fi
+        echo "pointer 500 344 left $now"
+      }
+      fixture_under() { [ "$under" = yes ]; }
+      posted() { name_stuck_click "$scratch/stuck.txt" "$*"; return "$ends"; }
+      freeing() { echo "$*" >> "$scratch/freed.txt"; }
+    }
+    under=$1 ends=$2 gesture=posted gesture_bin=freeing
+    start_click 5 6 "$scratch/stuck.txt" "$scratch/start-click.txt" > /dev/null
+    echo "$(cat "$scratch/start-click.txt" 2> /dev/null || echo none) $(grep -c 'click 5 6' "$scratch/freed.txt") $(grep -c . "$scratch/stuck.txt")"
+  )
+}
+block_is() { [ "$(start_block "$1" "$2" "$3")" = "$4" ]; } # word, freeing clicks, stuck lines left
+downs="down down down down down down down down down down down"
+expect 0 "#1221: a click in the start that let go needs no freeing" block_is yes 0 "up" "up 0 0"
+expect 0 "#1221: a stuck one is read before it is freed, and then not blamed on" block_is yes 0 "$downs down down up" "lost 2 0"
+expect 0 "#1221: one that cannot be freed stays named" block_is yes 0 "down" "lost 3 1"
+expect 0 "#1221: with the fixture not under the point nothing is clicked" block_is no 0 "up" "none 0 0"
+expect 0 "#1221: a click that was not posted has no word" block_is yes 1 "up" "none 0 0"
+late_said() { (tap="$scratch/late.tap" tick=0; : > "$tap"; echo 0 > "$scratch/n"
+  # shellcheck disable=SC2329 # called by name_stuck_click
+  button_state() { local n; n=$(cat "$scratch/n"); echo $((n + 1)) > "$scratch/n"; if [ "$n" -lt 2 ]; then echo down; else echo up; fi; }
+  : > "$scratch/stuck.txt"; name_stuck_click "$scratch/stuck.txt" "click 1 2"
+  [ ! -s "$scratch/stuck.txt" ] && grep -q '^#   #1221: .*up within 2 s: click 1 2$' "$tap"); }
+expect 0 "#1221: a release that comes late, within 2 s, is in the report" late_said
+stuck_named() { # <file's text> <check status> <want in the report> <not in it>
+  (
+    tap="$scratch/named.tap" stuck_clicks="$scratch/stuck.txt" failures=0
+    : > "$tap"
+    printf '%s' "$1" > "$stuck_clicks"
+    # shellcheck disable=SC2329 # called by report_check
+    says() { echo "no panel"; return "$1"; }
+    report_check green_check says 0 > /dev/null
+    report_check some_check says "$2" > /dev/null
+    grep -qF "$3" "$tap" && ! grep -qF "$4" "$tap"
+  )
+}
+expect 0 "#1221: a red check after a stuck button names it, with a green one between" stuck_named "still down 2 s after: click 1 2" 1 "#   #1221, still down 2 s after: click 1 2 no panel" "ok some_check #"
+expect 0 "#1221: a check not measured after a stuck button names it" stuck_named "still down 2 s after: click 1 2" 3 "ok some_check # SKIP #1221, still down" "not ok"
+expect 0 "#1221: a red check with no stuck button does not" stuck_named "" 1 "#   no panel" "#1221"
+# shellcheck disable=SC2016 # the script's own line, written as is
+expect 0 "#1221: the click's own line is written by the real gesture wrapper" grep -qxF '  name_stuck_click "$stuck_clicks" "$*"' "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # the script's own line, written as is
+forgets() { sed -n '/^start_app() {/,/^}/p' "$root/scripts/rig-live.sh" | grep -qxF '  : > "$stuck_clicks"'; }
+expect 0 "#1221: a new start of the app forgets the last one's stuck clicks" forgets
+# The real wrapper, with stand-ins for what it calls: a gesture that failed is still a failure.
+wrapper_status() {
+  (
+    work="$scratch" tap="$scratch/w.tap" clicks="$scratch/w-clicks.tsv" stuck_clicks="$scratch/stuck.txt"
+    last_check=x last_prompt=down last_gesture=x gesture_bin=fails
+    # shellcheck disable=SC2329 # these are called by logged_gesture
+    { fails() { return 4; }; rw() { echo "pointer 1 2 left up"; }; desktop_prompt() { echo down; }; front_app() { echo x; }; window_at() { echo x; }; }
+    eval "$(sed -n '/^logged_gesture() {/,/^}/p' "$root/scripts/rig-live.sh")"
+    logged_gesture click 1 2
+  )
+}
+status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
+expect 0 "#1221: a click that was not posted is told to its caller" status_kept
+# shellcheck disable=SC2016 # the script's own words, written as is
+start_click_said() { [ "$(grep -cxF 'say "#   $(start_click_verdict "$work/start-click.txt")"' "$1")" = 1 ]; }
+expect 0 "#1221: the report says once how the click in a start ended" start_click_said "$root/scripts/rig-live.sh"
+printf 'live::one\nlive::two\n' > "$scratch/checks-sc.txt"
+printf '# live\n#   #1221: 1 click, 1 stuck\nok one\nnot ok two\n' > "$scratch/sc1.tap"
+printf '# live\n#   #1221: 1 click, 0 stuck\nok one\nok two\n' > "$scratch/sc2.tap"
+both_said() { [ "$(merge_reports "$scratch/checks-sc.txt" "$scratch/sc1.tap" "$scratch/sc2.tap" | tail -3 | tr '\n' '|')" = "#   #1221, first try: 1 click, 1 stuck|#   #1221, retry: 1 click, 0 stuck|# exit 0|" ]; }
+expect 0 "#1221: a stuck click in a start stays in the merged report beside the retry's" both_said
+# Runs 2b, 2c, 2e and 2f: the wait comes after the app is up and before their first real click.
+# shellcheck disable=SC2016 # written as is
+waits_before() { # <rig-live.sh> <from: a line's words> <the first click's words>
+  awk -v from="$2" -v click="$3" '
+    index($0, from) { on = 1 }
+    on && index($0, "sleep \"$SETTLED_S\"") { waited = 1 }
+    on && index($0, click) { exit !waited }
+    END { if (!waited) exit 1 }' "$1"
+}
+# shellcheck disable=SC2016 # written as is
+for run in '2c|start_app run2c-auto|    front' '2b|start_app dock|dock_open=$(came_back dock)' '2e|start_app ask-box|"$gesture" click $box_bubble' '2f|start_app flick|"$gesture" title "$pid"'; do
+  IFS='|' read -r name from click <<< "$run"
+  expect 0 "#1221: run $name clicks only on a settled app" waits_before "$root/scripts/rig-live.sh" "$from" "$click"
+  grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
+  expect 1 "#1221: run $name without its wait is caught" waits_before "$scratch/no-wait.sh" "$from" "$click"
+done
 hover_status_none() { local got=0; hover_verdict "$scratch/no-hover" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
 expect 0 "AC-8: no tree after a click on Hyper is not measured" hover_status_none
 
@@ -1076,6 +1214,18 @@ paste_case 3 "issue 561: no panel opened is not measured" 'rm opened.jsonl'
 paste_case 1 "issue 561: words only copied (the field empty) are red" ': > value.txt'
 paste_case 1 "issue 561: a dictation that ended copied is red" 'echo copied > outcome.txt'
 paste_case 1 "issue 561: the panel gone during the dictation proves nothing" ': > after.jsonl'
+# #1266 AC-6: the same verdict, and the main thread must have been held.
+busy_paste() { # <want> <name> <key-state.json> [setup]
+  local got=0 d="$scratch/s5-paste"
+  pastes "${4:-}" > /dev/null
+  echo "$3" > "$d/key-state.json"
+  panel_busy_paste_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+busy_paste 0 "#1266: words pasted with the main thread held are green" '{"held_main":true}'
+busy_paste 1 "#1266: a main thread that was not held proves nothing" '{"held_main":false}'
+busy_paste 1 "#1266: words only copied with the main thread held are red" '{"held_main":true}' ': > value.txt; echo copied > outcome.txt'
+busy_paste 3 "#1266: no panel opened is not measured" '{"held_main":true}' 'rm opened.jsonl'
 paste_case 1 "issue 561: an unread field is red" 'rm value.txt'
 
 # Issue 561: with the rig saying the native panel is key, a dictation is only copied.
@@ -1103,6 +1253,125 @@ held 3 "issue 561: a run whose paste step did not paste is not measured" 'echo c
 held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/outcome.txt'
 
 
+# --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
+# flick_file <file> <dir 1|-1> <points a frame> <frames> [overlap|gap|against] [first key]: a
+# list of rows 70 pt tall moving <points a frame> towards the end times <dir>, through a 600 pt
+# viewport; the rows' keys count from <first key> (0).
+flick_file() {
+  jq -n --argjson dir "$2" --argjson step "$3" --argjson n "$4" --arg fault "${5:-}" --argjson base "${6:-0}" '
+    {posted: "posted 59 scroll events", wheel: 59,
+     frames: [range(0; $n) as $i
+       | ($dir * $step * $i) as $s
+       | ($s - ($s / 70 | floor) * 70) as $off
+       | [$i * 16, $s, 600, -100000, 100000,
+          [range(-1; 10) as $k
+            | ((($s / 70 | floor) + $k + $base) | tostring) as $key
+            | [("r" + $key), ($k * 70 - $off), 70]
+            | if $fault == "overlap" and $k == 3 then .[1] -= 10
+              elif $fault == "gap" and $k == 3 then .[1] += 10
+              elif $fault == "against" and $i == 5 then .[1] += $dir * 50
+              else . end
+            | select(.[1] + .[2] > 0 and .[1] < 600)]]]}' > "$1"
+}
+flick_case() { # <cold points a frame> [fault for up] [seen keys, a JSON list]
+  flick_file down.json 1 30 40
+  flick_file up.json -1 30 40 "${2:-}"
+  flick_file cold.json -1 "$1" 40 "" 1000
+  echo "${3:-[]}" > seen.json
+  flick_verdict down.json up.json cold.json seen.json
+}
+# flick_is <status> <words the verdict must say> <flick_case args...>: that exact status (0 green,
+# 1 red, 3 not measured) and those words, so a crash or a skip never passes for red.
+flick_is() {
+  local want=$1 words=$2 got=0
+  shift 2
+  flick_case "$@" > flick.out || got=$?
+  [ "$got" -eq "$want" ] && grep -q "$words" flick.out
+}
+expect 0 "#1191: flicks that move with the scroll, rows whole, cold as far as warm, are green" flick_is 0 "cold for" 30
+expect 0 "#1191: a cold flick at 90% of the warm one is green" flick_is 0 "cold for" 27
+expect 0 "#1191: a cold flick cut to 80% of the warm one is red" flick_is 1 "cut the momentum short" 24
+expect 0 "#1191: rows overlapping in a frame are red" flick_is 1 "overlap r" 30 overlap
+expect 0 "#1191: a blank between rows is red" flick_is 1 "gap r" 30 gap
+expect 0 "#1191: the row in view moving against the flick is red" flick_is 1 "against the flick" 30 against
+expect 0 "#1191: a cold flick over rows drawn before is not measured" flick_is 3 "it was not cold" 30 "" '["r990","r991","r992","r993","r994","r995","r996","r997","r998","r999","r980","r981","r982"]'
+# Rows drawn before only where the momentum ends (the last fifth of the travel): still measured.
+expect 0 "#1191: a cold flick that ends over rows drawn before is measured" flick_is 0 "cold for" 30 "" '["r985","r984"]'
+flick_not_measured() { flick_case 30 > /dev/null; flick_file up.json -1 1 40; flick_verdict down.json up.json cold.json seen.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1191: a flick that did not land is not measured" flick_not_measured
+flick_missing() { flick_verdict down.json nothing.json cold.json seen.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1191: a recording not kept is not measured" flick_missing
+flick_no_seen() { flick_verdict down.json up.json cold.json none.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1191: no list of the rows drawn before is not measured" flick_no_seen
+# Live run 51235965717: the page's error was kept as that list, and its strings are no rows.
+flick_seen_error() { flick_case 30 "" '{"error": "javascript error", "message": "undefined is not an object"}' > flick.out; [ $? -eq 3 ] && grep -q "no list of the rows drawn before" flick.out; }
+expect 0 "#1191: an error in place of the rows drawn before is not measured" flick_seen_error
+# Three readable recordings, but the cold one's scroll position is no number: how cold the flick
+# was cannot be worked out. Red, never green without it (review of ebee3e8).
+flick_cold_fails() {
+  flick_case 30 > /dev/null
+  jq '.frames[0][1] = "x"' cold.json > broken.json
+  flick_verdict down.json up.json broken.json seen.json > flick.out
+  [ $? -eq 1 ] && grep -q "how cold the cold flick was could not be worked out" flick.out
+}
+expect 0 "#1191: a cold flick whose coldness cannot be worked out is red" flick_cold_fails
+# macOS's bash 3.2 expands braces with a comma inside a quoted "$(...)", so that run's page got two
+# broken scripts for one and the list never grew. The real line, its page a stand-in; and, as the
+# bash of CI's Linux does not do that, no such braces in the source either.
+history_long_whole() {
+  sed -n '/^history_long_js=/,/46000"$/p; /^history_long()/,/}$/p' "$here/scripts/rig-live.sh" > long.sh
+  # shellcheck disable=SC2016 # expanded by the bash that runs it
+  /bin/bash -c 'js() { printf "%s\n--\n" "$2" >> long.txt; echo true; }; . ./long.sh; rm -f long.txt; history_long' 2> /dev/null &&
+    [ "$(grep -c '^--$' long.txt)" -eq 1 ] && grep -qF '{ids: [], stops: []}' long.txt
+}
+expect 0 "#1191: the page gets History's load script whole" history_long_whole
+quoted_js_braces() { perl -0ne 'while (/"\$\(js (.*?)\)"/sg) { my $js = $1; print "$js\n" if $js =~ /\{[^{}]*,[^{}]*\}/ }' "$@"; }
+no_quoted_js_braces() { [ -z "$(quoted_js_braces "$here"/scripts/rig-live.sh "$here"/scripts/rig-live-lib.sh "$here"/scripts/rig-e2e-lib.sh)" ]; }
+expect 0 "#1191: no script to the page has braces that bash 3.2 expands" no_quoted_js_braces
+# cal_file <file> <tops...>: the window's top in hours, one a frame, start the floor of each.
+cal_file() {
+  local f=$1
+  shift
+  printf '%s\n' "$@" | jq -s '{posted: "posted 59 scroll events", frames: [to_entries[] | [.key * 16, (.value | floor), .value]]}' > "$f"
+}
+cal_status() { cal_file cal.json "$@"; calendar_flick_verdict cal.json > /dev/null; echo $?; }
+cal_is() { [ "$(cal_status "${@:2}")" = "$1" ]; }
+expect 0 "#1191: a calendar flick that moves by the point and settles on 9 is green" cal_is 0 8 8 8.2 8.5 8.8 9.1 9.3 9.2 9 9
+expect 0 "#1191: a calendar flick that moves only in whole hours is red" cal_is 1 8 8 9 9 10 10 10
+expect 0 "#1191: a jump of an hour between frames is red" cal_is 1 8 8.2 8.3 9.3 9.4 9.2 9
+expect 0 "#1191: a window left between hours is red" cal_is 1 8 8.2 8.4 8.5 8.6 8.6
+expect 0 "#1191: a calendar flick that did not move is not measured" cal_is 3 8 8 8 8 8 8
+cal_missing() { calendar_flick_verdict none.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1191: a calendar recording not kept is not measured" cal_missing
+# Live run 50929024859: macOS awk (20200816) reads `\x27` greedily, so `\x27en` became `~n` and
+# the seed's SQL broke: 0 rows, and both flick checks not measured on both passes. The seed is
+# run as run 2f runs it, with the system's awk (/usr/bin/awk, the runner's) and sqlite3.
+seeded() { # <sql query>: its answer on a store seeded by history_seed_sql
+  rm -f seed.sqlite3
+  (PATH="/usr/bin:$PATH" history_seed_sql 1766400000000) | sqlite3 seed.sqlite3 > /dev/null 2>&1
+  sqlite3 seed.sqlite3 "$1" 2> /dev/null
+}
+seed_rows() {
+  [ "$(seeded "SELECT count(*), sum(language = 'en'), sum(state = 'done'), sum(text LIKE '%.'), sum(app = 'Notes') FROM dictations")" = "1000|1000|1000|1000|1000" ]
+}
+expect 0 "#1191: run 2f's seed makes 1,000 dictations in English, done, each ending in a full stop" seed_rows
+# Every awk of the live job takes its quote as a variable (awk -v q="'"): no `\x27` escape at all,
+# so a Linux awk that reads it well cannot hide the fault from this test.
+no_hex_quote() { ! grep -n '\\x27' "$root/scripts/rig-live.sh" "$root/scripts/rig-live-lib.sh"; }
+expect 0 "#1191: no awk of the live job writes a quote as \\x27 (macOS awk misreads it)" no_hex_quote
+# The coordinator's rule for #1191: a flick check not measured is never green.
+printf 'live::history_flick_keeps_place\nlive::calendar_flick_settles\n' > "$scratch/checks-flick.txt"
+flick_skips() { # <report lines...>
+  tap="$scratch/fs.tap"
+  echo "# live" > "$tap"
+  for l in "$@"; do echo "$l" >> "$tap"; done
+  failures=0
+  live_verdict "$scratch/checks-flick.txt" > /dev/null
+}
+expect 0 "#1191: both flick checks ok is green" flick_skips "ok history_flick_keeps_place" "ok calendar_flick_settles"
+expect 1 "#1191: History's flick not measured is red" flick_skips "ok history_flick_keeps_place # SKIP not measured: no recording" "ok calendar_flick_settles"
+expect 1 "#1191: the calendar's flick not measured is red" flick_skips "ok history_flick_keeps_place" "ok calendar_flick_settles # SKIP not measured: no recording"
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -1126,13 +1395,17 @@ verdict_for() {
     panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
+    a_real_key_press_is_timed) echo press_wait_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
+    panel_dictation_pastes_while_busy) echo panel_busy_paste_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
+    history_flick_keeps_place) echo flick_verdict ;;
+    calendar_flick_settles) echo calendar_flick_verdict ;;
     *) return 1 ;;
   esac
 }
@@ -1490,8 +1763,161 @@ expect 0 "21 Dec: an education window off screen, or another owner naming it, is
 printf '107\t23673\tWindowManagerShowDesktopEducati\t0\t1\t12\t40\t392\t148\t\n' >> "$scratch/list.tsv"
 prompt_up() { [ "$(desktop_prompt "$scratch/list.tsv")" = up ]; }
 expect 0 "21 Dec: the education window on screen, the prompt is up" prompt_up
+
+# --- #1244: the fixture is raised only once Home has come to the front (home_settled) --------------
+# Lists as `rig-windows list` prints them: Home (pid 77) over the fixture's field at 500 344, and
+# the fixture over Home, as it was on the night of 22 December 2026 before Home came up.
+fixture_line=$(printf '29\t7235\tfixture\t0\t1\t200\t236\t600\t232\tRig live fixture')
+home_line=$(printf '40\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')
+printf '%s\n' "$home_line" "$fixture_line" > "$scratch/home-over.tsv"
+printf '%s\n' "$fixture_line" "$home_line" > "$scratch/fixture-over.tsv"
+printf '41\t77\thyperme\t25\t1\t440\t328\t120\t32\t\n%s\n' "$fixture_line" > "$scratch/pill-over.tsv"
+expect 0 "#1244: Home over the field in both looks, its app in front, has settled" home_settled "$scratch/home-over.tsv" "$scratch/home-over.tsv" 77 77 500 344
+expect 1 "#1244: Home that comes up after the first look has not settled" home_settled "$scratch/fixture-over.tsv" "$scratch/home-over.tsv" 77 77 500 344
+expect 1 "#1244: the fixture over Home in the second look is not settled" home_settled "$scratch/home-over.tsv" "$scratch/fixture-over.tsv" 77 77 500 344
+expect 1 "#1244: Home drawn over the field with the fixture still the front app is not settled" home_settled "$scratch/home-over.tsv" "$scratch/home-over.tsv" 77 7235 500 344
+expect 1 "#1244: the app's pill over the field is not Home" home_settled "$scratch/pill-over.tsv" "$scratch/pill-over.tsv" 77 77 500 344
+expect 1 "#1244: no window list, no pid or no front app is not settled" home_settled "$scratch/none.tsv" "$scratch/none.tsv" "" "" 500 344
+home_waited() {
+  awk '/^  if dock_why=\$\(open_correction\); then$/ { opened = NR }
+    /^    until_n 10 home_up / && opened { waited = NR }
+    /^    dock_open=\$\(came_back dock\)$/ { found = waited && waited > opened }
+    END { exit !found }' "$here/scripts/rig-live.sh"
+}
+expect 0 "#1244: rig-live.sh waits for Home after opening the correction and before the first Dock click" home_waited
 frame_of() { [ "$(fixture_frame "$scratch/list.tsv")" = "92,100 600x232" ] && [ "$(fixture_frame "$scratch/none.tsv")" = none ]; }
 expect 0 "21 Dec: the fixture's frame, or none with no list" frame_of
+
+# Live run 51259004857: both tries posted the calendar flick and the page saw no wheel event. The
+# morning card can lie over Home's middle: run 2f dismisses it before each flick, and names any
+# window that is not Home under the flick's point.
+printf '%s\n' \
+  "$(printf '40\t77\thyperme\t25\t1\t332\t394\t360\t198\tTauri App')" \
+  "$(printf '41\t77\thyperme\t0\t1\t150\t40\t720\t480\tHyperMe')" > "$scratch/flick.tsv"
+expect 0 "#1191: Home under the flick's point" flick_on_home "$scratch/flick.tsv" 77 614 300
+expect 1 "#1191: the app's own card over Home is not Home" flick_on_home "$scratch/flick.tsv" 77 614 420
+expect 1 "#1191: another app's window is not Home" flick_on_home "$scratch/flick.tsv" 78 614 300
+expect 1 "#1191: no window list is not Home" flick_on_home "$scratch/none.tsv" 77 614 300
+# The real flick_record, with the page, the driver and the gesture as stand-ins: the order of what
+# it did, and what it said.
+# shellcheck disable=SC1091,SC2034,SC2329 # the sourced flick_record reads and calls them
+flick_order() { # <what page_has answers> <window list> [points]
+  sed -n '/^flick_record()/,/^}/p' "$here/scripts/rig-live.sh" > flick-record.sh
+  ( . ./flick-record.sh
+    pid=77 gesture=gesture_stub; rm -f order.txt
+    card=$1; page_has() { return "$card"; }
+    clear_pill() { echo dismiss >> order.txt; }
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    card_gone() { echo gone >> order.txt; }
+    flick_point() { echo "614 420"; }
+    rw() { cat "$list"; }; list=$2
+    js() { echo page >> order.txt; echo '"{}"'; }
+    gesture_stub() { echo flick >> order.txt; echo "$*" > flick-args.txt; echo "posted 1"; }
+    say() { echo "$*" >> order.txt; }
+    flick_record recorder .grid "${3:-60}" flick-out.json )
+  cat order.txt
+}
+flick_dismisses() { [ "$(flick_order 0 "$scratch/flick.tsv" | grep -E '^(dismiss|gone|flick)$' | tr '\n' ' ')" = "dismiss gone flick " ]; }
+expect 0 "#1191: the morning card is dismissed before the flick" flick_dismisses
+flick_leaves() { ! flick_order 1 "$scratch/flick.tsv" | grep -q '^dismiss$'; }
+expect 0 "#1191: with no morning card nothing is dismissed" flick_leaves
+flick_names() { flick_order 1 "$scratch/flick.tsv" | grep -qF "under the flick on .grid at 614 420 is hyperme (77) layer 25 'Tauri App', not Home"; }
+expect 0 "#1191: a window over the flick's point is named" flick_names
+
+# From 17:00 the calendar's window ends at 24:00, where a flick down moves nothing; before 04:00
+# it starts at 00:00, where a flick up moves nothing. The flick goes where three hours are left.
+flick_way() { [ "$(calendar_flick_points "$1" 10)" = "$2" ]; }
+every_hour_has_room() {
+  local hour start
+  for hour in $(seq 0 23); do
+    start=$((hour - 3)); [ "$start" -lt 0 ] && start=0; [ "$start" -gt 14 ] && start=14
+    if [ "$(calendar_flick_points "$start" 10)" -gt 0 ]; then
+      [ $((24 - 10 - start)) -ge 3 ] || return 1
+    else
+      [ "$start" -ge 3 ] || return 1
+    fi
+  done
+}
+expect 0 "#1191: a window at the day's start is flicked later" flick_way 0 60
+expect 0 "#1191: a window at the day's end is flicked earlier" flick_way 14 -60
+expect 0 "#1191: at any hour the flick has three hours to move" every_hour_has_room
+expect 0 "#1191: with no start read the flick goes later" flick_way "" 60
+# shellcheck disable=SC2016 # the script's own text
+calendar_way_used() { grep -qF 'flick_record "$calendar_recorder" .grid "$(calendar_flick_points $calendar_window)" "$flick_cal"' "$here/scripts/rig-live.sh"; }
+expect 0 "#1191: rig-live.sh flicks the calendar the way there is room" calendar_way_used
+
+# #1244, live run 51259004857: the window list had no order (every kept list of three runs), and
+# window_at read it as front to back: "Home over the fixture" was read off chance. The list is
+# front to back now (scripts/rig-windows.swift), which puts the Dock's own full-screen window and
+# the pointer's over every app's, though a click there reaches the app's (but on the Dock's tiles).
+printf '%s\n' \
+  "$(printf '3\t160\tWindow Server\t2147483630\t1\t496\t340\t28\t40\tCursor')" \
+  "$(printf '6\t325\tDock\t20\t1\t0\t0\t1024\t768\tDock')" \
+  "$(printf '30\t9\tfixture\t0\t1\t200\t236\t600\t232\tRig live fixture')" \
+  "$(printf '75\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')" > "$scratch/ordered.tsv"
+through_the_dock() { [ "$(window_at "$scratch/ordered.tsv" 500 344)" = "fixture (9) layer 0 'Rig live fixture'" ]; }
+expect 0 "#1244: a click passes the pointer's window and the Dock's full-screen one" through_the_dock
+expect 0 "#1244: a front to back list is in order" windows_in_order "$scratch/ordered.tsv"
+# The red retry's own lines: Hyper (19) and the pill (25) after two windows at 0.
+printf '%s\n' \
+  "$(printf '206\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')" \
+  "$(printf '162\t9\tfixture\t0\t1\t200\t236\t600\t232\tRig live fixture')" \
+  "$(printf '205\t77\thyperme\t19\t1\t102\t600\t96\t96\t')" > "$scratch/unordered.tsv"
+expect 1 "#1244: a higher layer after a lower one is not front to back" windows_in_order "$scratch/unordered.tsv"
+expect 1 "#1244: no window list is not in order" windows_in_order "$scratch/none.tsv"
+flick_distance() { flick_order 1 "$scratch/flick.tsv" -60 > /dev/null; [ "$(cat flick-args.txt)" = "scroll 614 420 -60 0.125" ]; }
+expect 0 "#1191: the flick posts the distance it was given" flick_distance
+
+# #1221: a click on Hyper opened nothing on both tries of two live runs, and nothing kept said what
+# was on screen: the window lists were written over and the retry's app output was not uploaded.
+missing_kept() (
+  mkdir -p "$scratch/missing/look"
+  work="$scratch/missing" pid=77 data_dir=""
+  echo at-click > "$work/gesture-before.tsv"; echo said > "$work/app-hover.out"
+  rw() { echo now; }; js() { echo '"page"'; }; front_app() { echo fixture; }; screencapture() { echo png > "$3"; }
+  keep_missing_panel hover first
+  cd "$work/look/no-panel-first" && [ "$(cat windows-at-click.tsv windows.tsv app.txt screen.png | tr '\n' ' ')" = "at-click now said png " ] \
+    && grep -q '^front: fixture' state.txt && grep -q page state.txt
+)
+expect 0 "#1221: a panel that did not open keeps what was on screen" missing_kept
+# The next click, on the fixture at 500,344: Hyper beside its place or gone with the pointer.
+after_click_kept() (
+  work="$scratch/missing" pid=77 last_gesture=$1
+  rm -f "$work/look/no-panel-first/windows-click-ended.tsv"
+  field_centre() { echo "500 344"; }
+  hyper_at() { printf '205\t77\thyperme\t19\t1\t%s\t%s\t96\t96\t\n' "$1" "$2"; }
+  hyper_at 464 600 > "$work/look/no-panel-first/windows-at-click.tsv"
+  hyper_at 464 600 > "$work/gesture-after.tsv"
+  rw() { if [ "$1" = pointer ]; then echo "pointer 500 344 left up"; else hyper_at 452 296; fi; }; front_app() { echo HyperMe; }
+  keep_after_click first
+  cat "$work/look/no-panel-first/after-click.txt"
+)
+after_click_told() {
+  [ "$(after_click_kept "click 500 344")" = "last gesture: click 500 344
+pointer 500 344 left up
+front: HyperMe
+Hyper in windows-at-click: 512 648
+Hyper in windows: none
+Hyper in windows-click-ended: 512 648
+Hyper in windows-after-click: 500 344" ]
+}
+expect 0 "#1221: after the next click, where Hyper and the pointer were" after_click_told
+# `front` made no click: the last list is the one of the click on Hyper, and is not told as another's.
+no_click_told() {
+  after_click_kept "click 512 648" > "$scratch/no-click.txt"
+  grep -qx "last gesture: click 512 648" "$scratch/no-click.txt" && grep -qx "Hyper in windows-click-ended: no list" "$scratch/no-click.txt"
+}
+expect 0 "#1221: with no click on the fixture, the earlier click's list is not kept as its own" no_click_told
+# In the run: straight after `front`, before the next click on Hyper writes over the list.
+after_click_used() { grep -A1 '^    front$' "$root/scripts/rig-live.sh" | grep -qx '    keep_after_click first'; }
+expect 0 "#1221: run 2d keeps it straight after the fixture's click" after_click_used
+after_click_quiet() (
+  work="$scratch/missing-none" pid=77; mkdir -p "$work"
+  rw() { touch "$work/asked"; }
+  keep_after_click first && [ -z "$(ls -A "$work")" ]
+)
+expect 0 "#1221: a panel that opened leaves nothing and asks nothing" after_click_quiet
 
 echo "# $total failed"
 [ "$total" -eq 0 ]
