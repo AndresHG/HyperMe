@@ -579,7 +579,7 @@ each of those moments (`live::focus_stays`); the field holds each dictation once
 clipboard comes back (`live::paste_lands`); the secure field records nothing once the pill said
 "Not available in password fields" (`live::secure_field_is_silent`); at least 20 dictations are
 traced (`live::dictations_traced`). A run of its own (#1028) opens a correction in History with
-the fixture in front: a real click on the app's Dock tile, a real ⌘Tab and a real click on Home
+the fixture in front (raised only once Home has come up and is at rest, #1244): a real click on the app's Dock tile, a real ⌘Tab and a real click on Home
 each keep it, a real click on Home's
 minimise button and another on the tile bring Home back with it, and with Home closed the event
 the Dock sends (`scripts/rig-reopen.swift`) opens Home at its home page
@@ -664,6 +664,20 @@ twice on the macOS runner with 10, with no write slow or failed. `taskpolicy -b`
 cores, coalesced timers) reproduces such a runner on a Mac: 20 of 20 red. It now waits for the
 writer's first write, needs one write while the reports run, and judges failures and the slowest
 write ([#897](https://github.com/AndresHG/hyperme/issues/897)).
+
+**Bring a window forward only after the one before it has settled.** `live::dock_click_keeps_home`
+raised the fixture while Home was still opening; Home came up over it and the first try of 22
+December 2026 was red. The check waits until the app is in front and Home covers the point the
+fixture will be clicked at, in two looks 0.5 s apart
+([#1244](https://github.com/AndresHG/hyperme/issues/1244)).
+
+**A test that reads a trace registers its spans first, under a subscriber.** `tracing` keeps one
+answer per span for the whole process, asked first of the thread that registers it and again only
+when a subscriber is created. A parallel test with no subscriber answered "never", and another test's trace lost its mute: 45 of 500 runs of
+`microphones::` under `cargo test`. CI and the release script run each test in its own process
+(cargo-nextest), so they never saw it. Registering with no subscriber does nothing, because the
+level is off until one exists; that first fix still failed 387 of 3,000
+([#1241](https://github.com/AndresHG/hyperme/issues/1241)).
 
 **GitHub's Apple-silicon machines can run short.** On 8 December 2026, from 13:00 UTC, 31 of
 186 Mac jobs waited 10 to 58 minutes and were cancelled with no step run ("The job was not
