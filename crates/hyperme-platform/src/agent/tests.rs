@@ -657,6 +657,29 @@ fn the_program_is_found_without_a_path_variable() {
     );
 }
 
+/// R-72: macOS asks the user before it opens a program with the mark of a download, until they
+/// have said yes to it. The file here is only read, never started.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_downloaded_program_is_known_by_its_mark() {
+    let folder = Folder::new();
+    let (program, link) = (folder.0.join("agent"), folder.0.join("link"));
+    std::fs::write(&program, "").unwrap();
+    std::os::unix::fs::symlink(&program, &link).unwrap();
+    assert!(!macos_will_ask(&link).unwrap());
+    for (mark, asks) in [
+        ("0381;6b2959ab;;E3273E4B", true),
+        ("0083;6b2959ab;Safari;", true),
+        ("03c1;6b2959ab;;E3273E4B", false),
+        ("nonsense", true),
+        ("", true),
+    ] {
+        xattr::set(&program, "com.apple.quarantine", mark.as_bytes()).unwrap();
+        assert_eq!(macos_will_ask(&link).unwrap(), asks, "{mark:?}");
+    }
+    assert!(macos_will_ask(&folder.0.join("none")).is_err());
+}
+
 /// AC-9, R-12: a change to any file of the runner voids the record.
 #[test]
 fn the_record_is_for_every_file_of_the_runner() {

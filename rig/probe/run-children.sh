@@ -4,7 +4,9 @@
 # by .github/workflows/let-go.yml on a GitHub-hosted Mac, never on a person's: it writes TCC.db,
 # installs an audio driver and posts clicks and keys, so rig/probe/guard.sh stops it anywhere else.
 #
-#   rig/probe/run-children.sh OUT
+#   rig/probe/run-children.sh OUT [marked]
+#
+# With `marked`, also what macOS asks about a downloaded program: rig/probe/marked.sh.
 #
 # The app is crates/hyperme-platform/examples/let_go_probe.rs, which holds the real runner, in a
 # bundle granted the permissions and started by `open` as HyperMe is. The program is rig/probe's
@@ -20,8 +22,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 rig_hosted_guard run-children.sh
 # shellcheck source=rig/probe/children-verdict.sh
 . "$here/children-verdict.sh"
+# shellcheck source=rig/probe/marked.sh
+. "$here/marked.sh"
 
-out="${1:?usage: run-children.sh OUT}"
+out="${1:?usage: run-children.sh OUT [marked]}"
 # An answer of an earlier run would count as one of this.
 if [ -n "$(ls -A "$out" 2> /dev/null)" ]; then echo "$out is not empty" >&2; exit 2; fi
 mkdir -p "$out/bin"
@@ -207,6 +211,8 @@ for place in Documents Desktop; do
   read=$(jq -r 'if .read then "reads it" else .why_not end' "$out/$place/read.json" 2> /dev/null)
   echo "| reads a project in $place | $(asked "$out/$place") | ${read:-waits} |" >> "$summary"
 done
+
+[ "${2:-}" = marked ] && marked
 
 granted=no
 [ "$(jq -r .app_trusted "$out/Granted-plain/post-app.json" 2> /dev/null)" = true ] && granted=yes

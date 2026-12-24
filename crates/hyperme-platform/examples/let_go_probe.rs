@@ -48,7 +48,8 @@ mod probe {
         Ok(())
     }
 
-    fn let_go(program: &str, args: &[String], record: &Path) -> Result<(), String> {
+    /// Whether it said anything.
+    fn let_go(program: &str, args: &[String], record: &Path) -> Result<bool, String> {
         let command = hyperme_core::deep::run::Command {
             program: PathBuf::from(program),
             args: args.to_vec(),
@@ -60,7 +61,7 @@ mod probe {
             .build()
             .map_err(|error| error.to_string())?
             .block_on(hyperme_platform::agent::ask(&command, LIMIT, record))
-            .map(|_| ())
+            .map(|said| !said.is_empty())
             .map_err(|error| format!("{error:?}"))
     }
 
@@ -76,15 +77,19 @@ mod probe {
         } else {
             args.remove(0)
         };
+        let will_ask = hyperme_platform::agent::macos_will_ask(Path::new(&program)).ok();
         let since = Instant::now();
         let went = match way {
-            "plain" => plain(&program, &args),
-            "let-go" => let_go(&program, &args, &dir.join("process")),
+            "plain" => plain(&program, &args).map(|()| None),
+            "let-go" => let_go(&program, &args, &dir.join("process")).map(Some),
             _ => Err("no such way".to_owned()),
         };
         let answer = serde_json::json!({
             "app_trusted": AXIsProcessTrusted() != 0,
+            "will_ask": will_ask,
             "started": went.is_ok(),
+            // Known for the runner's own start only.
+            "said": went.as_ref().ok().copied().flatten(),
             "why_not": went.err(),
             // It was still there at the end: it waits, rather than failed.
             "waited": since.elapsed() >= LIMIT,

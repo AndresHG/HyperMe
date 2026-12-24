@@ -23,8 +23,12 @@ pub mod checked;
 mod group;
 #[cfg(target_os = "macos")]
 mod let_go;
+#[cfg(target_os = "macos")]
+mod mark;
 
 pub use group::{Leftover, end_leftover};
+#[cfg(target_os = "macos")]
+pub use mark::macos_will_ask;
 
 /// Between asking a run's processes to end and ending them (R-20).
 const GRACE: Duration = Duration::from_secs(2);
