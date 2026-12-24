@@ -92,9 +92,27 @@ final class QuickPanelAskCell: NSTextFieldCell {
         var r = super.drawingRect(forBounds: rect)
         r.origin.x += Self.leading
         r.size.width = max(r.width - Self.leading - Self.trailing, 0)
-        let h = cellSize(forBounds: r).height
-        guard h < r.height else { return r }
-        return NSRect(x: r.minX, y: r.minY + (r.height - h) / 2, width: r.width, height: h)
+        // The same room above and below at every height: `fitAsk` makes the box as tall as its
+        // lines. The cell's own size would be that of the text before it was typed on.
+        let room = (Tokens.Size.controlHeightLarge - Self.lineHeight) / 2
+        return r.insetBy(dx: 0, dy: min(room, r.height / 2))
+    }
+
+    static let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: Tokens.Text.body)))
+
+    /// AppKit hands the editor the whole box: the text would move as the cursor comes, and a long
+    /// line run under the microphone.
+    override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
+        super.edit(
+            withFrame: drawingRect(forBounds: rect), in: view, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int
+    ) {
+        super.select(
+            withFrame: drawingRect(forBounds: rect), in: view, editor: editor, delegate: delegate, start: start,
+            length: length)
     }
 }
 
@@ -724,7 +742,7 @@ final class QuickPanelView: NSView {
     /// The box's height for its text: one line, up to three, then it scrolls (5.5).
     func fitAsk() {
         guard let font = askField.font else { return }
-        let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        let lineHeight = QuickPanelAskCell.lineHeight
         // The box's width inside the panel's inset, less the cell's insets and its text padding.
         let width = max(
             bounds.width - 2 * Tokens.Space.n3 - QuickPanelAskCell.leading - QuickPanelAskCell.trailing - 4, 1)

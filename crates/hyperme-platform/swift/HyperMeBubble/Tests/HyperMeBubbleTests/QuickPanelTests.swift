@@ -2747,6 +2747,30 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// #1329, AC-1: the cursor does not move the box's text, and what is typed has all the box's
+    /// lines and ends before the microphone. The editor's own frame is measured: AppKit gives it
+    /// the whole box unless the cell says otherwise, and then one line of three.
+    func testTheTypedTextStaysWhereTheBoxDrawsIt() throws {
+        let (c, _) = try todoPanel()
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let field = view.askField
+        let atRest = try XCTUnwrap(field.cell).drawingRect(forBounds: field.bounds)
+        c.apply(.focusBox(true))
+        layout(c)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        func typed() -> NSRect { editor.convert(editor.bounds, to: field) }
+        XCTAssertEqual(typed(), atRest, "the cursor came")
+        editor.insertText(
+            Array(repeating: "a long question", count: 9).joined(separator: " "),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+        layout(c)
+        let shown = editor.convert(editor.visibleRect, to: field)
+        XCTAssertGreaterThanOrEqual(shown.height, 3 * QuickPanelAskCell.lineHeight, "three lines show")
+        XCTAssertLessThanOrEqual(field.convert(typed(), to: view).maxX, view.askMicrophone.frame.minX)
+        c.apply(.close(cause: 0))
+    }
+
     /// #1329, AC-3, AC-4: the placeholder is in the secondary label colour; the accent border and
     /// the focus ring show around the box exactly while it has the cursor, whoever takes it away.
     func testTheBoxShowsTheFocusRingWhileItHasTheCursor() throws {
