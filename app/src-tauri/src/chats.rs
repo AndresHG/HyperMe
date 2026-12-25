@@ -1531,11 +1531,12 @@ pub async fn answer_copy(app: AppHandle) -> Result<(), String> {
 
 /// ↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
 pub(crate) async fn copy_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
+    use hyperme_core::traits::Inserter;
     let view = answer_on_screen(&app, serial)?;
     if !view.done {
         return Err("The answer is still coming".to_owned());
     }
-    inserter().copy_asked(&view.text).map_err(|e| e.message)?;
+    inserter().copy(&view.text).await.map_err(|e| e.message)?;
     let _ = crate::runtime::dismiss_card(&app, serial);
     Ok(())
 }

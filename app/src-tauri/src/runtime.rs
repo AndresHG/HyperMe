@@ -4866,7 +4866,7 @@ pub fn menu_action(app: &AppHandle, id: &str) {
                 let _ = if paste {
                     inserter.paste(&text).await
                 } else {
-                    inserter.copy_asked(&text)
+                    inserter.copy(&text).await
                 };
             });
         }

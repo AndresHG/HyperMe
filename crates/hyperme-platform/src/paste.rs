@@ -21,9 +21,9 @@ pub type Item = Vec<(String, Vec<u8>)>;
 /// contents to the other ones nearby (Universal Clipboard).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
-    /// Words HyperMe put there by itself, to paste them or because it could not.
+    /// Words that are there only for the moment of a paste.
     ThisMac,
-    /// Words the user copied, with a Copy of HyperMe's.
+    /// Words left there for the user, as anything they copy is.
     Nearby,
 }
 
@@ -36,8 +36,8 @@ pub trait Pasteboard: Send + Sync + 'static {
     /// Replaces the contents with `text`, for the devices `reach` says; returns the change count
     /// after the write.
     fn write_text(&self, text: &str, reach: Reach) -> Result<i64, Error>;
-    /// Replaces the contents with `items` (none leaves the clipboard empty). They are the user's
-    /// own, so every device may paste them again.
+    /// Replaces the contents with `items` (none leaves the clipboard empty). As with
+    /// [`Reach::Nearby`], the other devices may paste them.
     fn restore(&self, items: &[Item]) -> Result<(), Error>;
 }
 
@@ -165,20 +165,6 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
     pub fn sharing(mut self, restores: &Restores) -> Self {
         self.restores = restores.clone();
         self
-    }
-
-    /// The user pressed Copy: the text stays on the clipboard as anything they copy does, also
-    /// for their other devices. [`Inserter::copy`] is for words HyperMe copies by itself (#1467).
-    pub fn copy_asked(&mut self, text: &str) -> Result<(), Error> {
-        self.copy_with(text, Reach::Nearby)
-    }
-
-    fn copy_with(&mut self, text: &str, reach: Reach) -> Result<(), Error> {
-        let mut state = self.restores.lock();
-        state.late = None;
-        // A restore still pending would overwrite this copy.
-        state.pending = None;
-        self.board.write_text(text, reach).map(|_| ())
     }
 
     /// Blocks until the last scheduled restore has run or been skipped. For tests.
@@ -341,6 +327,10 @@ impl<P: Pasteboard, K: Keystrokes + Send + Sync> Inserter for ClipboardInserter<
 
     /// R-31: the text stays on the clipboard; there is nothing to restore.
     async fn copy(&mut self, text: &str) -> Result<(), Error> {
-        self.copy_with(text, Reach::ThisMac)
+        let mut state = self.restores.lock();
+        state.late = None;
+        // A restore still pending would overwrite this copy.
+        state.pending = None;
+        self.board.write_text(text, Reach::Nearby).map(|_| ())
     }
 }

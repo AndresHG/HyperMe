@@ -189,28 +189,16 @@ async fn copy_leaves_the_text_and_cancels_a_pending_restore() {
     );
 }
 
-/// #1467 AC-1: words HyperMe puts on the clipboard by itself, to paste them or because it could
-/// not, are for this Mac only.
+/// #1467 AC-1, AC-2: a dictation is on the clipboard only to be pasted here, so the user's other
+/// devices are not offered it; words left there for the user are theirs everywhere.
 #[tokio::test]
-async fn words_hyperme_writes_by_itself_stay_on_this_mac() {
+async fn only_what_is_pasted_stays_on_this_mac() {
     let board = FakeBoard::holding("original");
     let (mut inserter, _) = inserter(&board);
     inserter.paste("Pasted.").await.unwrap();
     inserter.copy("Copied, not pasted.").await.unwrap();
     let reaches = board.reaches.lock().unwrap().clone();
-    assert_eq!(reaches, [Reach::ThisMac, Reach::ThisMac]);
-}
-
-/// #1467 AC-2: a Copy the user presses is theirs, on every device, and stays there.
-#[tokio::test]
-async fn a_copy_the_user_asks_for_is_for_all_their_devices() {
-    let board = FakeBoard::holding("original");
-    let (mut inserter, _) = inserter(&board);
-    inserter.paste("Pasted first.").await.unwrap();
-    inserter.copy_asked("Copied in Home.").unwrap();
-    inserter.wait_for_restore();
-    assert_eq!(board.reaches.lock().unwrap().last(), Some(&Reach::Nearby));
-    assert_eq!(board.text().as_deref(), Some("Copied in Home."));
+    assert_eq!(reaches, [Reach::ThisMac, Reach::Nearby]);
 }
 
 /// #1390 AC-1: an app too busy to answer the paste shortcut at once, which reads the clipboard

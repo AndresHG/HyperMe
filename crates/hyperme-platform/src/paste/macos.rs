@@ -278,6 +278,6 @@ mod tests {
         for (item, kinds) in users.iter().zip(&saved) {
             assert!(item.iter().all(|kind| kinds.contains(kind)));
         }
-        board.releaseGlobally();
+        board.clearContents();
     }
 }

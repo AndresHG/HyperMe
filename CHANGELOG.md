@@ -9,8 +9,8 @@ All notable changes to HyperMe are recorded here. The format follows
 ### Fixed
 
 - HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).
-- A dictation stays on this Mac while it is on the clipboard: your iPhone and your other Macs are no
-  longer offered it. What you copy yourself, also with HyperMe's Copy, still reaches them (#1467).
+- While HyperMe pastes a dictation, your iPhone and your other Macs are no longer offered it. What
+  you copy still reaches them, also when HyperMe copies the words instead of pasting them (#1467).
 
 ## [0.3.4] - 2026-12-23
 

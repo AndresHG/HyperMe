@@ -407,7 +407,7 @@ mod window {
     use std::time::{Duration, Instant};
 
     use hyperme_core::geometry::{Display, Rect, fit_window};
-    use hyperme_core::traits::{DictationId, Dictionary, History};
+    use hyperme_core::traits::{DictationId, Dictionary, History, Inserter};
     use hyperme_platform::history::{Item, Stats};
     use hyperme_platform::paste::macos as mac;
     use serde::{Deserialize, Serialize};
@@ -1024,7 +1024,7 @@ mod window {
     /// Puts `text` on the clipboard as Copy does (`home_copy`'s path): the quick panel's Chat
     /// copies a finished answer with it (spec 1049 5.7).
     pub async fn copy_text(text: &str) -> Result<(), String> {
-        mac::inserter().copy_asked(text).map_err(|e| e.message)
+        mac::inserter().copy(text).await.map_err(|e| e.message)
     }
 
     /// Copy (R-14).
@@ -1032,7 +1032,7 @@ mod window {
     #[specta::specta]
     pub async fn home_copy(app: AppHandle, id: DictationId) -> Result<(), String> {
         let (text, _) = text_of(&app, id)?;
-        mac::inserter().copy_asked(&text).map_err(|e| e.message)
+        mac::inserter().copy(&text).await.map_err(|e| e.message)
     }
 
     /// Copy original: the selection a voice edit replaced (spec 151, R-28).
@@ -1046,7 +1046,7 @@ mod window {
             .map(|e| e.original)
             .filter(|o| !o.is_empty())
             .ok_or_else(|| "This is not an edit".to_owned())?;
-        mac::inserter().copy_asked(&original).map_err(|e| e.message)
+        mac::inserter().copy(&original).await.map_err(|e| e.message)
     }
 
     /// Brings an app forward and waits, at most [`FRONT_WAIT`], until it is in front.
