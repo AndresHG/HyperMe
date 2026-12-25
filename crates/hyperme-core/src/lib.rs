@@ -31,6 +31,7 @@ pub mod learning;
 pub mod llm;
 pub mod mail;
 pub mod microphones;
+pub mod outgoing;
 pub mod own_runs;
 pub mod people;
 pub mod registry;
