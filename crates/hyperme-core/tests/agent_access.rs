@@ -438,9 +438,9 @@ fn a_passage_does_not_leave_in_slices() {
         assert!(answers.contains(&Err(Stopped::Copied)), "{slices:?}");
     }
     // An operator is one of the words, in its place.
-    let slices = ["release from:marco", "velez"];
+    let slices = ["release from:mark", "velez"];
     assert_eq!(
-        over_calls(HIS, "The release from marco velez", &slices),
+        over_calls(HIS, "The release from mark velez", &slices),
         [Ok(vec![slices[0].to_owned()]), Err(Stopped::Copied)]
     );
 }
