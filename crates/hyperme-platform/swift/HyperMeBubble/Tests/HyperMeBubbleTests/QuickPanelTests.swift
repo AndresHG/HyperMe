@@ -255,7 +255,7 @@ final class QuickPanelTests: XCTestCase {
             ("\"actions\": [\"join\"]", "\"actions\": \"join\""), ("\"done\": true", "\"done\": \"yes\""),
             ("\"title\": \"Standup\"", "\"name\": \"Standup\""),
             ("\"id\": \"task:12\"", "\"key\": \"task:12\""),
-            ("\"done\": false}", "\"done\": false, \"extra\": 0}"),
+            ("\"back\": null}", "\"back\": null, \"extra\": 0}"),
             ("\"held\": true,", ""), ("\"held\": true", "\"held\": null"),
             ("\"held\"", "\"keys_held\""),
             ("\"info\": null,", ""), ("\"info\"", "\"notice\""), ("\"info\": null", "\"info\": 1"),
