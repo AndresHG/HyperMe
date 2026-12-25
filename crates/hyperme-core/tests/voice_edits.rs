@@ -4,10 +4,10 @@
 
 mod common;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::*;
-use hyperme_core::commands::handler::Ran;
+use hyperme_core::commands::handler::{CommandHandler, Ran};
 use hyperme_core::commands::questions::Asked;
 use hyperme_core::dictation::{Event, Status};
 use hyperme_core::traits::{ErrorKind, Focus, Probe};
@@ -823,6 +823,7 @@ fn with_questions(log: &Log, selection: FakeSelection, answer: Option<Asked>) ->
             log: log.clone(),
             answer,
             holds: false,
+            takes: Duration::ZERO,
         }),
         ..FakeEdits::on(selection)
     }
@@ -1036,7 +1037,15 @@ async fn a_dropped_handler_that_holds_the_question_discards_the_entry() {
     h.send(Event::Esc).await;
     h.until(&Status::Cancelled).await;
     h.settle().await;
-    assert!(log.has("history discard 1"), "{:?}", log.entries());
+    let gone_first = |log: &Log| {
+        // Review of PR 1413: the handler goes, and closes its card, before the end is told.
+        let (dropped, told) = (
+            position(log, "question dropped"),
+            position(log, "history discard 1"),
+        );
+        assert!(dropped.is_some() && dropped < told, "{:?}", log.entries());
+    };
+    gone_first(&log);
     assert!(!log.has("history failed 1"));
 
     let log = Log::new();
@@ -1048,7 +1057,7 @@ async fn a_dropped_handler_that_holds_the_question_discards_the_entry() {
     })
     .await;
     h.settle().await;
-    assert!(log.has("history discard 1"));
+    gone_first(&log);
 }
 
 /// Spec 27 R-23: with no handler, a question is pasted; a command that is not a question is
@@ -1561,4 +1570,185 @@ async fn an_edit_only_copied_goes_to_the_card() {
         text: "Edited.".to_owned(),
     })
     .await;
+}
+
+// Spec 922, R-2a: with the agent's door open, a question meets the router first.
+
+const LAST_LUNCH: &str = "Hyper, when did I last have lunch with Alex?";
+
+/// AC-12 (R-2, R-2a): the router's answer decides who is asked. Given to the agent, the question
+/// is marked as the agent's; anything else that is no command (its `answer`, a refusal, a
+/// failure) is asked in Chat as today, with no error and nothing pasted.
+#[tokio::test(start_paused = true)]
+async fn a_question_meets_the_router_first_while_the_door_is_open() {
+    for (ran, agent) in [
+        (Ran::WorkItOut, " | agent"),
+        (Ran::Question, ""),
+        (Ran::Failed("Commands have no key".to_owned()), ""),
+    ] {
+        let log = Log::new();
+        let edits = FakeEdits {
+            door: true,
+            ..with_commands(&log, Some(ran.clone()), Some(Asked::Answered))
+        };
+        let mut h = engine(&log, LAST_LUNCH, edits);
+        dictate(&h).await;
+        let seen = h.until(&Status::Answered).await;
+        assert!(
+            !seen.iter().any(|s| matches!(s, Status::Failed { .. })),
+            "{ran:?}: {seen:?}"
+        );
+        h.settle().await;
+        let command = position(&log, "command: when did I last have lunch with Alex?");
+        let question = position(&log, "question: ");
+        assert!(command.is_some() && command < question, "{ran:?}");
+        let asked = format!(
+            "question: when did I last have lunch with Alex? | id Some(1) | selection None \
+             | app Some(\"TextEdit\"){agent}"
+        );
+        assert!(log.has(&asked), "{ran:?}: {:?}", log.entries());
+        assert!(log.pasted().is_empty(), "{ran:?}");
+        assert!(position(&log, "history failed").is_none(), "{ran:?}");
+    }
+}
+
+/// R-2a: a router that never answers does not keep the question: Chat has it after the backstop.
+#[tokio::test(start_paused = true)]
+async fn a_question_a_late_router_holds_is_asked_in_chat() {
+    let log = Log::new();
+    let edits = FakeEdits {
+        door: true,
+        ..with_commands(&log, None, Some(Asked::Answered))
+    };
+    let mut h = engine(&log, LAST_LUNCH, edits);
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    assert!(position(&log, "question: ").is_some());
+}
+
+/// AC-11 (R-7, R-48): with the door closed a question never reaches the router.
+#[tokio::test(start_paused = true)]
+async fn a_question_skips_the_router_while_the_door_is_closed() {
+    let log = Log::new();
+    let edits = with_commands(&log, Some(Ran::WorkItOut), Some(Asked::Answered));
+    let mut h = engine(&log, LAST_LUNCH, edits);
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    assert!(position(&log, "command: ").is_none(), "{:?}", log.entries());
+    assert!(!log.entries().iter().any(|e| e.ends_with("| agent")));
+    // A handler that says nothing of questions is not asked them.
+    let handler = FakeCommands {
+        log: Log::new(),
+        ran: None,
+    };
+    assert!(!CommandHandler::routes_question(&handler, LAST_LUNCH));
+}
+
+/// R-2a: over a selection the question goes to the router with it, and to Chat with it, as
+/// today; no copy with Cmd+C is spent on it.
+#[tokio::test(start_paused = true)]
+async fn a_question_over_a_selection_keeps_it() {
+    let log = Log::new();
+    let edits = FakeEdits {
+        door: true,
+        selection: FakeSelection::text(&log, "Quarterly report"),
+        ..with_commands(&log, Some(Ran::Question), Some(Asked::Answered))
+    };
+    let mut h = engine(&log, "Hyper, what does this mean?", edits);
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    let has = |start: &str| {
+        let entries = log.entries();
+        let entry = entries.iter().find(|e| e.starts_with(start));
+        entry.is_some_and(|e| e.contains("Quarterly report"))
+    };
+    assert!(has("command: ") && has("question: "), "{:?}", log.entries());
+}
+
+/// R-2a (spec 151, R-4): with only white space selected, the question goes to the router with no
+/// selection, as it goes to Chat.
+#[tokio::test(start_paused = true)]
+async fn a_question_over_white_space_has_no_selection() {
+    let log = Log::new();
+    let edits = FakeEdits {
+        door: true,
+        selection: FakeSelection::text(&log, " \n\t"),
+        ..with_commands(&log, Some(Ran::Question), Some(Asked::Answered))
+    };
+    let mut h = engine(&log, LAST_LUNCH, edits);
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    let command = position(&log, "command: ").expect("the router has it");
+    let command = &log.entries()[command];
+    assert!(!command.contains("| selection"), "{command}");
+}
+
+/// Spec 922, R-2: an answer that takes 20 s, the question kept at once, as the app does.
+fn slow_answer(log: &Log, ran: Ran) -> FakeEdits {
+    let edits = with_commands(log, Some(ran), None);
+    FakeEdits {
+        door: true,
+        questions: Some(FakeQuestions {
+            log: log.clone(),
+            answer: Some(Asked::Answered),
+            holds: true,
+            takes: ms(20_000),
+        }),
+        ..edits
+    }
+}
+
+/// R-2 (review of PR 1413): once the agent's request is kept, the engine is free while the answer
+/// is worked out: a plain dictation is recorded and pasted meanwhile, its audio not lost, and the
+/// answer still comes.
+#[tokio::test(start_paused = true)]
+async fn a_dictation_is_pasted_while_the_agent_works() {
+    let log = Log::new();
+    let mut h = engine(&log, LAST_LUNCH, slow_answer(&log, Ran::WorkItOut));
+    dictate(&h).await;
+    h.until(&Status::Acted).await;
+    h.settle().await;
+    assert!(
+        log.has("history discard 1"),
+        "the thread holds it: {:?}",
+        log.entries()
+    );
+
+    h.switch
+        .send(std::sync::Arc::new(hyperme_core::dictation::Providers {
+            speech: FakeSpeech::new(&log, "The report is ready."),
+            cleanup: FakeCleanup::new(&log, "The report is ready."),
+        }))
+        .unwrap();
+    dictate(&h).await;
+    let seen = h
+        .until(&Status::Done {
+            raw: false,
+            via: None,
+        })
+        .await;
+    assert!(seen.contains(&Status::Recording), "{seen:?}");
+    assert!(!seen.contains(&Status::StillWorking), "{seen:?}");
+    assert_eq!(log.pasted().len(), 1, "{:?}", log.entries());
+    assert!(
+        position(&log, "question answered").is_none(),
+        "pasted before the answer came"
+    );
+
+    tokio::time::sleep(ms(20_000)).await;
+    h.settle().await;
+    assert!(log.has("question answered"), "{:?}", log.entries());
+}
+
+/// Spec 271, R-23: Chat's own question still holds the engine until it is answered.
+#[tokio::test(start_paused = true)]
+async fn a_chat_question_still_holds_the_engine() {
+    let log = Log::new();
+    let mut h = engine(&log, LAST_LUNCH, slow_answer(&log, Ran::Question));
+    dictate(&h).await;
+    h.until(&Status::Question).await;
+    h.send(Event::KeyDown).await;
+    let seen = h.until(&Status::Answered).await;
+    assert!(seen.contains(&Status::StillWorking), "{seen:?}");
+    assert!(!seen.contains(&Status::Acted), "{seen:?}");
 }

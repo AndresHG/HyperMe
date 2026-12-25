@@ -1,0 +1,57 @@
+//! What a Chat thread holds, for the agent (specs/922-hyper-agent, R-19, R-22, R-25): whose
+//! thread it is, whether anything private was read in it, and from where. Stored with the thread
+//! before each read, so a follow-up after a restart knows it too.
+
+use serde::{Deserialize, Serialize};
+
+/// Whether a thread holds anything private.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Label {
+    /// Only his words so far: nothing was read.
+    Clean,
+    Private,
+}
+
+impl Label {
+    /// The word stored.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Label::Clean => "clean",
+            Label::Private => "private",
+        }
+    }
+
+    /// The label of a stored word. A thread from before labels has none, and that, like a word
+    /// this build does not know, counts as private (R-22).
+    pub fn stored(word: Option<&str>) -> Label {
+        match word {
+            Some("clean") => Label::Clean,
+            _ => Label::Private,
+        }
+    }
+}
+
+/// What is stored with a thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// The agent's thread: its follow-ups go to the agent's model and to no other (R-22).
+    pub agent: bool,
+    pub label: Label,
+    /// The accounts read, such as `google:personal`; `None` when it is not known, as in a thread
+    /// from before.
+    pub sources: Option<Vec<String>>,
+}
+
+/// An item an answer used (R-21), kept with the answer so its link lives as long.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Used {
+    /// The account it was read from, `google:personal`.
+    pub source: String,
+    pub id: String,
+    pub title: String,
+    /// When it starts: its day, and the time unless it lasts all day.
+    pub when: String,
+    /// The page that shows it, from the service and checked to be its own; never one the model
+    /// wrote (R-30).
+    pub page: Option<String>,
+}

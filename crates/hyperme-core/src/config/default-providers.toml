@@ -39,6 +39,8 @@
 # `[[providers.x.models.commands]]` is a command score this project measured (spec 1037, R-13):
 # the split of stages 2 and 3 ("joined" is the only one read), the level, the answers right, p50
 # and p90 of the two stages, the cost per command and the results file.
+# `[[providers.x.models.agent]]` marks a model that passed the run that lets it work things out
+# (spec 922, R-45): the `reasoning` level, the day `measured` and the `source` file. None has yet.
 
 [providers.speechmatics]
 name = "Speechmatics"

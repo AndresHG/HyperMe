@@ -122,6 +122,8 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         body_path: None,
         thread: None,
         search: Default::default(),
+        soonest_first: Default::default(),
+        newest_first: Default::default(),
         inbox_label: None,
         gone_labels: Vec::new(),
         skip_labels: Vec::new(),

@@ -312,7 +312,7 @@ did. When a question needs current facts and you have no search tool, say so.{}\
 /// The rules' last line (#971): the question's language named, as a mail draft names its
 /// thread's (spec 381 R-16), so earlier turns, the dictionary or a tool's titles in the other
 /// language never set it. Last, so it is the rule the model read most recently.
-fn language_line(language: Option<Lang>) -> &'static str {
+pub(crate) fn language_line(language: Option<Lang>) -> &'static str {
     match language {
         Some(Lang::En) => {
             "The question is in English: answer in English, even when earlier turns, names or \
@@ -329,7 +329,7 @@ language, not the language of earlier turns, names or tool results."
     }
 }
 
-fn data(question: &str, selection: Option<&str>) -> String {
+pub(crate) fn data(question: &str, selection: Option<&str>) -> String {
     let clean = |t: &str| t.replace('<', "‹");
     let mut user = format!("<question>{}</question>", clean(question));
     if let Some(selection) = selection {

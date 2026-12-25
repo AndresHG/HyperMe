@@ -153,6 +153,12 @@ Not here: the tools a command calls on a connector
 - What the agent may read is decided in one place, `hyperme_core::agent::access`, asked for what is offered and again at each call (spec 922,
   R-17): HyperMe's own preset lists the tool as a read, no `[[actions]]` entry names it, and the user has not taken it away. A switch to Read
   or a server's own word never makes a read. For now one connector is the only source; the web and every other tool are refused.
+- The door to the agent is `work_it_out` (spec 922, R-2 to R-7). The app adds it to the tools only with the switch on (`[commands] work_it_out`, off by default)
+  and a fit model in `[models.agent]`; `commands::stages` then offers it to a Commands model with a measured score alone, after a keyword hit or in the joined call.
+  The fallback, the rescue and the split path send the requests they always sent. Only then does a spoken question meet the router before Chat, and one that
+  comes to no command is asked in Chat, never shown as an error.
+- The engine is given back once the agent's request is stored (`questions::Kept::goes_on`): a dictation records and pastes while it works. A card in its place lets
+  the answer end in Chat (`chats::replace_card_answer`); closing the card stops it (`chats::cancel_card_answer`). Chat's own answers keep the engine as before.
 - The agent runs only on a model whose prices the catalogue has, since its 25 cent stop cannot work without them (spec 922, R-47).
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order

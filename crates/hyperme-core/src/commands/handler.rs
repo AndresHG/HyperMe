@@ -37,6 +37,9 @@ pub struct Command {
     /// The dictation's trace key, so the command log row finds its own trace (spec 27 R-29;
     /// review of PR 365). `None` outside a dictation (Retry).
     pub trace_key: Option<u64>,
+    /// The words are a question, here only because [`CommandHandler::routes_question`] asked for
+    /// it (spec 922, R-2a): when they come to no command, they are [`Ran::Question`].
+    pub question: bool,
 }
 
 /// What the handler made of the command.
@@ -46,6 +49,9 @@ pub enum Ran {
     Taken,
     /// A question: the engine hands it to the question handler.
     Question,
+    /// A request for the agent (spec 922, R-2): the engine hands it to the question handler too,
+    /// marked as the agent's.
+    WorkItOut,
     /// The message names what failed (the provider, the deadline) and never holds a key. The
     /// engine keeps the dictation for Retry (R-21).
     Failed(String),
@@ -60,6 +66,14 @@ pub trait CommandHandler: Send + Sync {
     /// Whether the answer card on screen is a mail thread's (spec 381 R-23): a draft's words
     /// then go to the router rather than ending as an edit with nothing selected.
     fn in_mail_thread(&self) -> bool {
+        false
+    }
+
+    /// Whether `question` goes to [`run`](Self::run) first, because the agent might be the one
+    /// to answer it (spec 922, R-2a). A question that comes to no command, whatever the reason,
+    /// is then asked in Chat, as it is today.
+    fn routes_question(&self, question: &str) -> bool {
+        let _ = question;
         false
     }
 }

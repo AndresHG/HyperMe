@@ -789,6 +789,51 @@ mod mac {
             .collect())
     }
 
+    /// The connector whose calendar the agent reads, and its accounts.
+    pub type AgentCalendar = (
+        hyperme_core::registry::Connector,
+        Vec<hyperme_core::agent::calendar::Account<hyperme_providers::mcp::McpCaller>>,
+    );
+
+    /// The connector whose calendar the agent reads, and every account that has it on (spec 922,
+    /// R-14): one that needs a new sign-in, or cannot be reached, comes with nobody to ask, so
+    /// the answer names it. Each caller may call the pull's list tool and nothing else (R-16).
+    pub fn for_agent(app: &AppHandle) -> Result<AgentCalendar, String> {
+        let store = crate::tasks::task_store(app)?;
+        let registry = crate::tasks::connector_registry(app)?;
+        let connector = registry
+            .get("google")
+            .ok_or("Google is not connected")?
+            .clone();
+        let pull = connector
+            .pulls
+            .iter()
+            .find(|p| p.into == "events")
+            .ok_or("no calendar pull")?;
+        let server = connector.server(&pull.server).ok_or("no calendar server")?;
+        let accounts = accounts(app, &store)?
+            .into_iter()
+            .map(|account| {
+                let remote = (!account.sign_in)
+                    .then(|| {
+                        crate::tasks::remote_server_for(&connector, server, &account.id, &store)
+                    })
+                    .and_then(|remote| remote.ok().flatten());
+                hyperme_core::agent::calendar::Account {
+                    caller: remote.map(|remote| {
+                        hyperme_providers::mcp::McpCaller::new(
+                            vec![remote],
+                            vec![pull.tool.clone()],
+                        )
+                    }),
+                    id: account.id,
+                    label: account.label,
+                }
+            })
+            .collect();
+        Ok((connector, accounts))
+    }
+
     struct AppSource {
         app: AppHandle,
         store: Arc<SqliteTaskStore>,

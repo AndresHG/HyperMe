@@ -534,7 +534,7 @@
                 answer={t.answer ?? null}
                 failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null}
                 pending={t.state === 'asking'}
-                plain={t.mail}
+                plain={t.mail || t.agent}
                 onlink={(href) => commands.chatOpenLink(href, chat.state === 'ready' ? (chat.value.thread?.id ?? null) : null).catch((e) => (note = String(e)))}
               />
             {/each}
@@ -544,7 +544,7 @@
               question={pending.question}
               answer={pending.answer}
               pending
-              plain={chat.value.turns.some((t) => t.mail)}
+              plain={chat.value.turns.some((t) => t.mail || t.agent)}
               onlink={(href) => commands.chatOpenLink(href, chat.state === 'ready' ? (chat.value.thread?.id ?? null) : null).catch((e) => (note = String(e)))}
             />
           {/if}

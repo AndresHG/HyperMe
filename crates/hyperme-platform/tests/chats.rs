@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use hyperme_core::agent::label::{Label, Mark, Used};
 use hyperme_core::config::Retention;
 use hyperme_core::traits::History;
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory, TurnState};
@@ -727,7 +728,29 @@ fn spec381_disconnect_deletes_that_accounts_mail_threads() {
     };
     store.tie_mail(work, &other, "Sam · Offsite").unwrap();
 
-    store.delete_mail_threads("google:personal").unwrap();
+    // Spec 922 R-22 (review of PR 1413): the agent's chats that read the account go too, and one
+    // whose accounts cannot be told; one that read only another account, or nothing, stays.
+    let mut agents = |sources: &[&str]| {
+        let (thread, _) = store.ask(None, "When was my last lunch?", None).unwrap();
+        store.mark_agent(thread).unwrap();
+        for source in sources {
+            store.read_from(thread, source).unwrap();
+        }
+        thread
+    };
+    agents(&["google:work", "google:personal"]);
+    let other_account = agents(&["google:work"]);
+    let read_nothing = agents(&[]);
+    let unknown = agents(&["google:work"]);
+    rusqlite::Connection::open(dir.join("history.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE chat_threads SET sources = 'not a list' WHERE id = ?1",
+            [unknown],
+        )
+        .unwrap();
+
+    store.delete_account_threads("google:personal").unwrap();
     let mut left: Vec<i64> = store
         .threads(None, 50)
         .unwrap()
@@ -735,7 +758,7 @@ fn spec381_disconnect_deletes_that_accounts_mail_threads() {
         .map(|t| t.id)
         .collect();
     left.sort_unstable();
-    assert_eq!(left, vec![plain, work]);
+    assert_eq!(left, vec![plain, work, other_account, read_nothing]);
 }
 
 /// Spec 381 R-24a: with Keep chats off, a mail thread lives only while its card is open, as
@@ -790,4 +813,106 @@ fn spec381_a_draft_note_is_a_turn_without_the_draft() {
     assert_eq!(turns.len(), 2);
     assert_eq!(turns[1].answer.as_deref(), Some("Draft saved in Gmail"));
     assert_eq!(turns[1].state, TurnState::Answered);
+}
+
+/// Spec 922, R-22, R-25: the agent's thread is clean until something is about to be read in it,
+/// then private, with each account once; a new question in it changes nothing, and all of it
+/// is there after a restart, with the items the answer used.
+#[test]
+fn the_agents_mark_label_and_sources_are_kept() {
+    let dir = temp_dir("agent-mark");
+    let settings = || history(true, Retention::Days(30), 500);
+    let used = [Used {
+        source: "google:personal".to_owned(),
+        id: "e1".to_owned(),
+        title: "Lunch with Alex".to_owned(),
+        when: "Thu 2026-11-19 13:00 to 14:00".to_owned(),
+        page: Some("https://calendar.google.com/calendar/event?eid=e1".to_owned()),
+    }];
+    let mark = |label, sources: &[&str]| Mark {
+        agent: true,
+        label,
+        sources: Some(sources.iter().map(|s| (*s).to_owned()).collect()),
+    };
+    let thread = {
+        let (mut store, _) = open_store(&dir, settings(), chats(true, Retention::Days(30)));
+        let (thread, turn) = store.ask(None, "When was my last lunch?", None).unwrap();
+        store.mark_agent(thread).unwrap();
+        assert_eq!(store.mark(thread).unwrap(), mark(Label::Clean, &[]));
+        for source in ["google:personal", "google:studio", "google:personal"] {
+            store.read_from(thread, source).unwrap();
+        }
+        let note = Some("I could not read this calendar: studio.");
+        store
+            .agent_answered(turn, "On 19 November.", "m", &used, note)
+            .unwrap();
+        store.ask(Some(thread), "And before?", None).unwrap();
+        // Review of PR 1413: a turn of Chat's never takes an answer of the agent's.
+        let (_, chats) = store.ask(None, "Capital of Peru?", None).unwrap();
+        assert!(store.agent_answered(chats, "No", "m", &[], None).is_err());
+        thread
+    };
+    let (store, _) = open_store(&dir, settings(), chats(true, Retention::Days(30)));
+    assert_eq!(
+        store.mark(thread).unwrap(),
+        mark(Label::Private, &["google:personal", "google:studio"])
+    );
+    let turns = store.turns(thread).unwrap();
+    assert_eq!(turns[0].used, used);
+    // HyperMe's own note is kept apart from the answer, which a follow-up sends (R-14).
+    assert_eq!(turns[0].answer.as_deref(), Some("On 19 November."));
+    assert_eq!(
+        turns[0].shown_answer().as_deref(),
+        Some("On 19 November.\n\nI could not read this calendar: studio.")
+    );
+    assert!(turns[1].used.is_empty());
+    // Review of PR 1413: HyperMe quit before it was answered, so it no longer waits.
+    assert_eq!(turns[1].state, TurnState::Failed);
+    assert_eq!(
+        turns[1].message.as_deref(),
+        Some("HyperMe stopped while answering")
+    );
+}
+
+/// Spec 922, R-22: a thread from a database made before the mark is not the agent's and counts as
+/// private, from accounts not known; nothing can be read into it.
+#[test]
+fn a_thread_from_before_the_mark_is_private() {
+    let dir = temp_dir("agent-before");
+    {
+        let (mut store, _) = open_store(
+            &dir,
+            history(true, Retention::Days(30), 500),
+            chats(true, Retention::Days(30)),
+        );
+        store.ask(None, "What is the time in Tokyo?", None).unwrap();
+    }
+    let db = rusqlite::Connection::open(dir.join("history.sqlite3")).unwrap();
+    for (table, column) in [
+        ("chat_threads", "agent"),
+        ("chat_threads", "label"),
+        ("chat_threads", "sources"),
+        ("chat_turns", "used"),
+        ("chat_turns", "note"),
+    ] {
+        db.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {column}"))
+            .unwrap();
+    }
+    drop(db);
+
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 500),
+        chats(true, Retention::Days(30)),
+    );
+    let thread = store.threads(None, 10).unwrap()[0].id;
+    let before = Mark {
+        agent: false,
+        label: Label::Private,
+        sources: None,
+    };
+    assert_eq!(store.mark(thread).unwrap(), before);
+    assert!(store.read_from(thread, "google:personal").is_err());
+    assert_eq!(store.mark(thread).unwrap(), before);
+    assert_eq!(store.turns(thread).unwrap().len(), 1);
 }
