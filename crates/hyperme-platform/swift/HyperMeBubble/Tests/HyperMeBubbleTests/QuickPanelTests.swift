@@ -1625,9 +1625,11 @@ final class QuickPanelTests: XCTestCase {
         return Array(try! JSONSerialization.data(withJSONObject: object))
     }
 
-    private func click(_ view: NSView, _ count: Int) throws -> NSEvent {
+    private func click(
+        _ view: NSView, _ count: Int, _ type: NSEvent.EventType = .leftMouseDown, at point: NSPoint = .zero
+    ) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            with: type, location: point, modifierFlags: [], timestamp: 0,
             windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
             clickCount: count, pressure: 1))
     }
@@ -1772,7 +1774,17 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(today.backLabel.isHidden)
         XCTAssertEqual(bank.accessibilityLabel(), "Call the bank, comes back 15:30")
 
-        try XCTUnwrap(hit(bank, at: bank.titleLabel)).mouseDown(with: try click(bank, 1))
+        // The choices wait for the release, on the row: one that opened on the press would take the
+        // release as its own.
+        let pressed = try XCTUnwrap(hit(bank, at: bank.titleLabel))
+        let on = bank.convert(NSPoint(x: bank.bounds.midX, y: bank.bounds.midY), to: nil)
+        pressed.mouseDown(with: try click(bank, 1, at: on))
+        XCTAssertEqual(intents, [], "nothing on the press")
+        pressed.mouseUp(with: try click(bank, 1, .leftMouseUp, at: NSPoint(x: on.x, y: on.y + bank.bounds.height)))
+        pressed.mouseUp(with: try click(bank, 2, .leftMouseUp, at: on))
+        XCTAssertEqual(intents, [], "let go off the row, or a second click")
+        pressed.mouseUp(with: try click(bank, 1, .leftMouseUp, at: on))
+        XCTAssertEqual(intents, [intent("task:21", "remind")])
         XCTAssertTrue(bank.accessibilityPerformPress())
         try XCTUnwrap(bank.doneCircle).performClick(nil)
         XCTAssertEqual(intents, [

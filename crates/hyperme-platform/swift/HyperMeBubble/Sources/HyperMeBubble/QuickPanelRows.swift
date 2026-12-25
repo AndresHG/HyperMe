@@ -264,18 +264,23 @@ final class QuickPanelRowView: NSView {
     }
 
     /// A click on a dictation's body sends `copy` at once, never waiting for a second click, and a
-    /// double-click sends `history` too (R-12). On a put-off to-do it asks for its choices.
+    /// double-click sends `history` too (R-12). On a put-off to-do the release asks for its choices.
     override func mouseDown(with event: NSEvent) {
-        if isPutOff {
-            if event.clickCount == 1 { onAction?(self, "remind", self) }
-            return
-        }
+        if isPutOff { return }
         guard isDictation else { return super.mouseDown(with: event) }
         switch event.clickCount {
         case 1: onAction?(self, "copy", self)
         case 2: onAction?(self, "history", self)
         default: break
         }
+    }
+
+    /// A click on a put-off to-do asks for its choices once the button is up: a menu that opened under
+    /// a button still down would take its release as a choice.
+    override func mouseUp(with event: NSEvent) {
+        guard isPutOff else { return super.mouseUp(with: event) }
+        guard event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        onAction?(self, "remind", self)
     }
 
     /// VoiceOver's press on a dictation copies it, as a click on its body does (R-12), and on a
