@@ -2590,7 +2590,10 @@ export type MeetingPage = {
 	button: NotesButton[],
 	/**  The notes could be made, but only a server on this Mac may read and none is chosen. */
 	no_server: boolean,
+	/**  It was deleted, or is to be: nobody reads it any more. */
 	sound_gone: boolean,
+	/**  `sound_gone`, but its files could not be deleted yet (issue 1356). */
+	sound_left: boolean,
 	/**  Some side has a file with sound in it now, so the page may say that it is kept. */
 	has_sound: boolean,
 	/**  Offered for deletion (R-42): `short`, `no_words`, or empty. */

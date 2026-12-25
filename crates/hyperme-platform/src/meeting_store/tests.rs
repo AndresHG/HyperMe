@@ -725,9 +725,9 @@ fn sound_that_stays_is_tried_again() {
         lock(locked);
         assert!(place.store.delete(&deleted, 1).is_err());
         let first = sweep(8_000 + DAYS_30);
-        let after_first = (sound(&old), place.sound(&old).exists());
+        let after_first = (sound(&old), place.store.sound_left(&old));
         let second = sweep(8_000 + DAYS_30);
-        let after_second = place.sound(&old).exists();
+        let after_second = place.store.sound_left(&old);
         lock(0o700);
         assert_eq!(
             first,
@@ -740,6 +740,7 @@ fn sound_that_stays_is_tried_again() {
         let third = sweep(8_000 + DAYS_30);
         assert!(third.contains(&old), "its page reads otherwise again");
         assert!(!place.sound(&old).exists() && !place.sound(&deleted).exists());
+        assert!(!place.store.sound_left(&old));
         assert_eq!(place.store.turns(&old).unwrap()[0].words(), "words");
         for id in [&unread, &recorded] {
             assert_eq!(sound(id), Sound::Kept);

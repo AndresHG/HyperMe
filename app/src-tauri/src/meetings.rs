@@ -69,7 +69,10 @@ pub struct MeetingPage {
     pub button: Vec<NotesButton>,
     /// The notes could be made, but only a server on this Mac may read and none is chosen.
     pub no_server: bool,
+    /// It was deleted, or is to be: nobody reads it any more.
     pub sound_gone: bool,
+    /// `sound_gone`, but its files could not be deleted yet (issue 1356).
+    pub sound_left: bool,
     /// Some side has a file with sound in it now, so the page may say that it is kept.
     pub has_sound: bool,
     /// Offered for deletion (R-42): `short`, `no_words`, or empty.
@@ -269,6 +272,8 @@ pub struct Kept {
     pub guests: Vec<Guest>,
     /// Some side has a file with sound in it.
     pub has_sound: bool,
+    /// The folder of its sound is there, or cannot be looked at.
+    pub sound_left: bool,
 }
 
 /// `es` or `en`.
@@ -347,6 +352,7 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         button,
         no_server,
         sound_gone: meeting.sound == Sound::Gone,
+        sound_left: meeting.sound == Sound::Gone && kept.sound_left,
         has_sound: meeting.sound == Sound::Kept && kept.has_sound,
         worthless: match meeting.ended_ms {
             Some(_) if silent => "no_words",
@@ -1067,6 +1073,7 @@ mod mac {
             items: store.items(&id).map_err(words)?,
             guests: store.guests(&id).map_err(words)?,
             has_sound: store.has_sound(&id),
+            sound_left: store.sound_left(&id),
         };
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
         let sign = sign(&app, &id);
@@ -1582,6 +1589,7 @@ mod tests {
             items: vec![],
             guests: vec![],
             has_sound: true,
+            sound_left: true,
         }
     }
 
@@ -1786,18 +1794,22 @@ mod tests {
     }
 
     /// AC-19 (R-30): the page is told that there is sound only when a file of it is there and it
-    /// was not deleted.
+    /// was not deleted. 1356 AC-1: and that some is left when it should have been.
     #[test]
     fn the_page_knows_whether_there_is_sound() {
-        for (sound, file, there) in [
-            (Sound::Kept, true, true),
-            (Sound::Kept, false, false),
-            (Sound::Gone, true, false),
+        for (sound, file, folder, there, left) in [
+            (Sound::Kept, true, true, true, false),
+            (Sound::Kept, false, true, false, false),
+            (Sound::Gone, true, true, false, true),
+            // Its files cannot be looked at.
+            (Sound::Gone, false, true, false, true),
+            (Sound::Gone, false, false, false, false),
         ] {
             let mut call = kept(meeting(MeetingCleanup::Cloud), vec![]);
             call.meeting.sound = sound;
-            call.has_sound = file;
-            assert_eq!(page(&call, &config("cloud", ""), None).has_sound, there);
+            (call.has_sound, call.sound_left) = (file, folder);
+            let shown = page(&call, &config("cloud", ""), None);
+            assert_eq!((shown.has_sound, shown.sound_left), (there, left));
         }
     }
 
@@ -1844,6 +1856,7 @@ mod tests {
             items: vec![],
             guests: vec![],
             has_sound: store.has_sound(&id),
+            sound_left: store.sound_left(&id),
         };
         let shown = page(&kept, &config("cloud", ""), None);
         let had: Vec<_> = shown.sides.iter().map(|s| (s.side, s.had)).collect();

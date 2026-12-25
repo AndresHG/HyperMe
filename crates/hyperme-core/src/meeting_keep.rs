@@ -66,8 +66,10 @@ pub fn is_due(meeting: &Meeting, steps: &[StepLine], keep: KeepSound, now_ms: i6
     now_ms.saturating_sub(from) >= days * DAY_MS
 }
 
-/// Deletes the sound of every meeting that is due, and answers with those meetings. One that
-/// fails does not stop the others. It deletes files, so not on a thread that draws or records.
+/// Deletes the sound of every meeting that is due, and tries again with what could not be deleted
+/// before. Answers with the meetings whose page may read otherwise now, those that failed among
+/// them. One that fails does not stop the others. It deletes files, so not on a thread that draws
+/// or records.
 ///
 /// For whoever runs the app to call at launch, once a day, after the steps of a meeting, and when
 /// the setting changes.
@@ -76,15 +78,22 @@ pub fn delete_old_sound(
     keep: KeepSound,
     now_ms: i64,
 ) -> Result<Vec<MeetingId>, Error> {
-    let mut deleted = vec![];
+    // First, so that one that fails below is not tried twice at once.
+    let mut changed = store.finish_deletions().unwrap_or_else(|e| {
+        tracing::warn!("the sound left of meetings was not deleted: {:?}", e.kind);
+        vec![]
+    });
     for id in store.with_sound()? {
         match delete_if_due(store, &id, keep, now_ms) {
-            Ok(true) => deleted.push(id),
+            Ok(true) => changed.push(id),
             Ok(false) => {}
-            Err(e) => tracing::warn!("the sound of a meeting was not deleted: {:?}", e.kind),
+            Err(e) => {
+                tracing::warn!("the sound of a meeting was not deleted: {:?}", e.kind);
+                changed.push(id);
+            }
         }
     }
-    Ok(deleted)
+    Ok(changed)
 }
 
 fn delete_if_due(
