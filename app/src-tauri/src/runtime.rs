@@ -5047,6 +5047,34 @@ mod tests {
         assert!(!menu_moves_keys(Some("card"), false));
     }
 
+    /// #1565: the app's code never writes the clipboard past `inserter()`, whose copy first drops
+    /// what HyperMe still has to put back; written past it, the text of an edited-text card can
+    /// be taken for a voice edit's late copy, and the clipboard put back over it.
+    #[test]
+    fn every_copy_goes_through_the_inserter() {
+        // Built here, so this test's own text never matches.
+        let write = [".write_", "text("].concat();
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut read = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    assert!(
+                        !text.contains(&write),
+                        "{} writes the clipboard itself",
+                        path.display()
+                    );
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 20, "only {read} files read");
+    }
+
     /// Issue 561 (spec 1049 AC-10): words for the app are only copied while either of HyperMe's
     /// panels is key, the pill's or the native quick panel, and pasted only when neither is.
     #[test]

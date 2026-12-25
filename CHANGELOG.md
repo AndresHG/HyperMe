@@ -15,6 +15,8 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ### Fixed
 
+- Copy on the card of an edited text keeps that text on the clipboard, even while another voice edit
+  is starting (#1565).
 - HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).
 
 ## [0.3.4] - 2026-12-23
