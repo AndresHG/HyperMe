@@ -215,6 +215,10 @@ Known and left, each rare:
 - When a dictation or a command takes the place while the morning card waits, the card is not shown again;
   its mark stays, and its to-dos alert by themselves.
 - The text of an edit that gave way is kept in memory: quitting HyperMe then loses it, as it does on screen.
+- A second edited text left open while a first one waits holds the alerts and the morning card back until the
+  user closes it; what waits lights Hyper's mark.
+- A Draft that finished out of sight more than 2 minutes ago can be covered by a *join* as soon as it first
+  shows; it is back after it, whole.
 
 Left for later, from the reviews:
 
