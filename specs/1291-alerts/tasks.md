@@ -329,7 +329,6 @@ From the review of 3a, for 3b (what is still open of them is in the next section
   silences a due time then changed to 16:03; the undo does not outlive a restart of the app.
 - To do later, from its reviews:
   - Holding ↵ on a row below the line in the panel can pick Bring back now by the key's own repeat.
-  - While HyperMe is paused, an open Home shows a to-do that came back only at the next plan.
   - Home's ⌘Z, after a later put-off of the same to-do in the panel, undoes the panel's first.
 - A sync, the roll-over or a voice command redraws an open Home from scratch, so what is being typed there is lost,
   and Hyper's mark for what waited clears, as before this slice. The alert that is up stays (`today-redrawn`).
@@ -451,13 +450,47 @@ go and the join stays (R-53). A day Google withholds keeps its cached events who
    (AC-29): `examples/test_account.rs check` asserts it, and `docs/results/` records it. The committed shape
    (`tests/fixtures/live-shapes/list_events.json`) gains the new keys from that run.
 2. Done in 2c-i: a calendar moment shows its meeting, with Open Today and never Join.
-3. The stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
+3. With slice 7: the stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
    `e2e::calendar_reminder_alerts` is written on them.
-4. Slice 7's Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The store keeps
-   every pop-up, those of 5 minutes or less too, so a setting needs no new sync.
+4. With slice 7: its Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The
+   store keeps every pop-up, those of 5 minutes or less too, so a setting needs no new sync.
 
 Each its own issue, rare and with little harm (the join alert still comes):
 
 - An event just made by voice has no reminders until the next sync, since the answer to `create_event` has
   no defaults.
 - A reminder exactly 7 days ahead of an event just after midnight can be read too late, and is let go.
+
+## Slice 7: Settings and the pause
+
+On `feat/1291-alert-settings`, on top of slice 4. AC-30, AC-31, and with item 3 of 6b the end-to-end part of
+AC-27.
+
+| # | What | Where |
+| --- | --- | --- |
+| 7a | The rules of the two rows: how long before a to-do's time, and which of a meeting's moments | `alerts.rs` (`Rules`), read by `wanted` and `closes`; the store holds them, so every write plans by the same ones |
+| 7b | `[alerts]` in `config.toml`: `todos`, `meetings`, `no_hour` | `config/sections.rs`, `default-config.toml` |
+| 7c | The pause: its rule, its end kept in the store, what waits for it | `alerts.rs` (`paused`), `task_store.rs` (table `alert_pause`), `scheduler.rs`, `tasks/nudges.rs` |
+| 7d | The menu's line, and what else rises on its own | `main.rs`, `runtime.rs`, `tasks/mod.rs` |
+| 7e | The Alerts group | `settings/Alerts.svelte`, in General |
+| 7f | The stand-in's reminders and the three E2E tests, in a commit of their own | `scripts/`, `hyperme-standin` |
+
+Readings taken where the spec leaves a choice open:
+
+- **A value HyperMe cannot read counts as that row's default**, and Settings shows the default. Everywhere else in
+  the file a bad value refuses the whole file, which turns daily tasks off and with them every alert.
+- **A new lead moves the moment still open**; with the new time already past, it speaks at once. What was answered
+  or let go stays so (R-16).
+- **Off takes the open moments away.** On again, those still to come are back; one whose time passed
+  meanwhile is let go (R-14).
+- With the first row off or "At the time", a reminder answered just before the due time silences nothing (R-5).
+- **The pause holds** the alerts, the morning card, and the notices of a job that failed or a server that needs an
+  OK. A missing permission still shows: without it dictation does not work, and dictation is not paused.
+- During the pause the lists and Hyper's mark still follow what came; only the cards wait.
+- An alert on screen goes when the pause starts, with its moments still open. A morning card already on screen stays
+  until it is closed.
+- **The pause ends at its hour whatever happens.** It also ends early if the Mac's clock is set back by more than
+  five minutes, since its end would otherwise be further away than an hour.
+- A pause that ends with the Mac locked leaves the morning card for the unlock.
+- The group is in General, after the everyday rows. The third row offers whole hours from 06:00 to 12:00; another
+  hour written in the file is kept and shown.
