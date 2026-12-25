@@ -1239,6 +1239,32 @@ for (const history of [false, true]) test(`history-${history ? 'on' : 'off'}-del
   expect((await invokes(page, history ? 'home_page' : 'home_failed')).length).toBe(2);
 });
 
+// #1347 (spec 98, AC-15): with no dictation listed, from the start or once the last one was deleted,
+// a new one is listed at once and only once, and the first page is read once for it.
+for (const history of [false, true]) for (const count of [0, 1]) test(`history-${history ? 'on' : 'off'}-empty-shows-the-new-one, ${count ? 'after a delete' : 'from the start'}`, async ({ page }) => {
+  await failedHistory(page, count, history);
+  await open(page, 'home.html#history');
+  const rows = page.locator('#list .row');
+  if (count) {
+    await expect(rows).toHaveCount(1);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Meta+Backspace');
+    await page.keyboard.press('Enter');
+    await expect(rows).toHaveCount(0);
+  } else {
+    await expect(page.locator('#more')).toHaveText(history ? 'No dictations yet.' : 'No dictation is waiting for a retry.');
+  }
+  const read = history ? 'home_page' : 'home_failed';
+  const asked = (await invokes(page, read)).length;
+
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect(page.locator(`.row[data-id="${count + 1}"]`)).toBeVisible();
+  await expect(page.locator('#more')).toHaveText('');
+  await page.evaluate(() => window.__mockEmit('home://changed', null));
+  await expect.poll(async () => (await invokes(page, read)).slice(asked)).toEqual([{ before: null, limit: 50 }, { before: null, limit: 50 }]);
+  await expect(rows).toHaveCount(1);
+});
+
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
 // dictation's details with the whole text selected in an editor, never in the list row; Esc
 // cancels; ⌘↵ saves, the first save asks once, in a modal, before anything is kept; the details
