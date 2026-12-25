@@ -427,6 +427,10 @@ Readings taken where the spec left a choice open:
   says: its `remind` is then read as a day or a due time, as before.
 - The words are read by HyperMe. Only words it cannot read take the model's value, as due dates do, and the card
   shows the time. A time already past, or words that were not said, open the choices.
+- A time said with "remind me" that the model leaves out is never lost in silence: with no reminder and no due
+  time, HyperMe reads the user's words itself. One clear time is the reminder. Two times, several to-dos, a
+  time not read whole, how long something takes, or a date that may be the to-do's own ("prepare Thursday's
+  demo") ask when. With no word of time the to-do is added as before.
 - "Later" with a to-do that is not on the list yet asks first, and adds it with the answer. Esc adds nothing.
 - The card has the choices 1 to 5. "Pick a day and time" is not there: a to-do that is not saved yet has nothing
   for that field to open on, and the user can say the time.
@@ -443,8 +447,9 @@ Readings taken where the spec left a choice open:
 
 - Nothing here has been compiled or run: the unit tests, the E2E tests `remind_me_by_voice`,
   `remind_me_of_it` and `later_with_no_time_asks` (start `cards`) and AC-26's paid run wait for a Mac.
-- "Remind me to call Ana on Thursday" whose time the model leaves out of its answer adds the to-do with no
-  reminder; its card then shows none. AC-26 counts how often that happens.
+- "Remind me on Thursday to send the slides due Friday" whose Thursday the model leaves out keeps only the due
+  time. HyperMe reads the words itself only when both are missing.
+- With "remind me", a word of time that is not one ("the 3rd draft", "may") asks when, if the model gave no time.
 - The hour of a day given with none is `remind::day_hour` for voice and typed words. A day picked in the
   calendar takes `Reminder::on`'s own. Slice 7's setting must reach both.
 

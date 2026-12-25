@@ -1258,6 +1258,95 @@ async fn remind_me_of_it_is_the_one_known_or_asks() {
     }
 }
 
+/// Spec 1291, AC-23 (R-40, R-43): a time said with "remind me" that the model left out is never
+/// lost in silence. One clear time is the reminder, by the reader; what is not clear asks, as a
+/// date that may be the to-do's own does ("Thursday's demo"); with no time said nothing is asked.
+#[tokio::test]
+async fn a_time_the_model_left_out_is_read_or_asked() {
+    let thursday = datetime!(2026-12-03 09:00);
+    for (said, title, wanted) in [
+        (
+            "remind me to call Ana on Thursday",
+            "Call Ana",
+            Some(thursday),
+        ),
+        (
+            "recuérdame llamar a Ana el jueves",
+            "Llamar a Ana",
+            Some(thursday),
+        ),
+        (
+            "remind me in half an hour to call Ana",
+            "Call Ana",
+            Some(datetime!(2026-11-26 14:30)),
+        ),
+        (
+            "recuérdame a las 5 llamar a Ana",
+            "Llamar a Ana",
+            Some(datetime!(2026-11-26 17:00)),
+        ),
+        ("remind me to call Ana", "Call Ana", None),
+        ("recuérdame llamar a Ana", "Llamar a Ana", None),
+        ("remind me to buy 3 lamps", "Buy 3 lamps", None),
+    ] {
+        let store = MemoryTaskStore::default();
+        let args = json!({"tasks": [{"title": title}]});
+        let plan = plan_at(&store, said, "add_tasks", args, TWO, &[])
+            .await
+            .unwrap();
+        assert!(plan.questions.is_empty(), "{said}: {:?}", plan.questions);
+        let id = apply_at_two(&store, plan).await.ids[0];
+        assert_eq!(reminder(&store, id).await, wanted, "{said}");
+    }
+
+    for (said, titles) in [
+        (
+            "remind me to prepare Thursday's demo",
+            &["Prepare Thursday's demo"][..],
+        ),
+        (
+            "recuérdame preparar la demo del jueves",
+            &["Preparar la demo del jueves"],
+        ),
+        ("remind me on Thursday or Friday to call Ana", &["Call Ana"]),
+        ("recuérdame llamar a Ana por la mañana", &["Llamar a Ana"]),
+        (
+            "recuérdame a las 12 de la noche llamar a Ana",
+            &["Llamar a Ana"],
+        ),
+        ("remind me to cook the rice for 2 hours", &["Cook the rice"]),
+        ("remind me to pay the rent on January 5", &["Pay the rent"]),
+        (
+            "remind me on Thursday to call Ana and buy milk",
+            &["Call Ana", "Buy milk"],
+        ),
+    ] {
+        let store = MemoryTaskStore::default();
+        let tasks: Vec<Value> = titles.iter().map(|t| json!({"title": t})).collect();
+        let args = json!({"tasks": tasks});
+        let plan = plan_at(&store, said, "add_tasks", args, TWO, &[])
+            .await
+            .unwrap();
+        let asked = plan
+            .questions
+            .iter()
+            .filter(|q| matches!(q, Question::When { past: false, .. }))
+            .count();
+        assert_eq!(asked, titles.len(), "{said}: {:?}", plan.questions);
+    }
+
+    let store = MemoryTaskStore::default();
+    let budget = add(&store, "Send the budget").await;
+    let said = "remind me of the budget on Friday";
+    let args = json!({"task": "the budget"});
+    let plan = plan_at(&store, said, "update_task", args, TWO, &[])
+        .await
+        .unwrap();
+    apply_at_two(&store, plan).await;
+    let friday = datetime!(2026-11-27 09:00);
+    assert_eq!(reminder(&store, budget).await, Some(friday));
+}
+
 /// Spec 1291, AC-25 (R-44): "later", a part of the day already past and words the model did not
 /// take from the command open the choices; the answer is the reminder. A new to-do is added with
 /// the answer, and one whose choice has passed since is not left on the list.

@@ -2362,13 +2362,17 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
                 "No link".to_owned(),
             ],
         ),
-        Some(Question::When { past, choices, .. }) => (
+        Some(Question::When { at, past, choices }) => (
             if *past {
                 crate::tasks::PAST
             } else {
                 "When to remind you?"
             },
-            said_by.words.clone(),
+            // Of several to-dos, the one asked about.
+            match (&plan.change, at) {
+                (Change::Add(tasks), Some(i)) if tasks.len() > 1 => tasks[*i].title.clone(),
+                _ => said_by.words.clone(),
+            },
             choices
                 .iter()
                 .map(|c| format!("{} · {}", c.label, shown(&c.reminder)))

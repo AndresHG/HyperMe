@@ -213,14 +213,13 @@ pub fn plan(
                     None => None,
                 };
                 let times = times(item, &pointer, dates, heard);
-                let open_end = items.len() == 1
-                    && times.is_empty()
-                    && remind::asked(heard.said)
-                    && remind::ends_open(heard.said);
                 let remind = match times.remind {
-                    Some(remind) => Some(remind),
-                    None if open_end => Some(Remind::Ask { past: false }),
-                    None => None,
+                    None if times.due.is_none() => match unfilled(item, heard) {
+                        // Which of several to-dos the time is for is not said.
+                        Some(_) if items.len() > 1 => Some(Remind::Ask { past: false }),
+                        found => found,
+                    },
+                    remind => remind,
                 };
                 tasks.push(AddTask {
                     title: task_title(&text(item, "title").unwrap_or_default()),
@@ -274,7 +273,8 @@ fn change_of(
     let nothing = times.is_empty() && title.is_none() && after.is_none();
     let remind = match times.remind {
         Some(remind) => Some(remind),
-        None if asked && nothing => Some(Remind::Ask { past: false }),
+        None if times.due.is_none() => unfilled(item, heard)
+            .or((asked && nothing).then_some(Remind::Ask { past: false })),
         None => None,
     };
     Ok(Change::Update {
@@ -410,6 +410,26 @@ fn times(item: &Value, pointer: &str, dates: &[CheckedDate], heard: &Heard<'_>) 
         due,
         remind: words.map(|words| read_reminder(&words, iso.as_deref(), heard)),
     }
+}
+
+/// The reminder of a task whose fields came with no time, from the command's own words: a time said
+/// is never lost in silence. `None` when none was said, or none asked for.
+fn unfilled(item: &Value, heard: &Heard<'_>) -> Option<Remind> {
+    if !remind::asked(heard.said) {
+        return None;
+    }
+    let named = ["title", "task", "notes", "after"]
+        .iter()
+        .filter_map(|key| text(item, key))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let found = remind::find(heard.said, &named, heard.now, heard.zone, heard.rules)?;
+    Some(match found {
+        Ok(reminder) => Remind::At(reminder),
+        Err(no) => Remind::Ask {
+            past: no == NoReminder::Past,
+        },
+    })
 }
 
 /// Whether `day` and `hour` are parts of one phrase in `said`.
