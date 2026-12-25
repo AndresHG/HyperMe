@@ -3781,8 +3781,13 @@ extension QuickPanelTests {
         let view = try XCTUnwrap(c.panel?.panelView)
         for (count, tab) in [(nil, 2), (4, 0)] as [(Int?, Int)] {
             c.apply(.update(counted(count, tab: tab)))
-            XCTAssertEqual(running(c), [], "count \(String(describing: count)), tab \(tab)")
-            XCTAssertEqual(view.tabFill.frame, view.segments[tab].frame)
+            let what = "count \(String(describing: count)), tab \(tab)"
+            XCTAssertNil(view.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey), what)
+            XCTAssertNil(view.content.layer?.animation(forKey: kCATransition), what)
+            // The new tabs get their places in the layout before the next frame.
+            view.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(view.segments[tab].frame.width, 0, what)
+            XCTAssertEqual(view.tabFill.frame, view.segments[tab].frame, what)
         }
         c.apply(.update(counted(4, tab: 2)))
         XCTAssertNotNil(view.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey), "a switch alone moves")
