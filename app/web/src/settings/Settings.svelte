@@ -10,6 +10,7 @@
   import Connectors from './connectors/Connectors.svelte';
   import Diagnostics from './Diagnostics.svelte';
   import General from './General.svelte';
+  import Meetings from './Meetings.svelte';
   import Privacy from './Privacy.svelte';
   import Providers from './providers/Providers.svelte';
   import Setup from './Setup.svelte';
@@ -30,6 +31,8 @@
     'Everyday',
     { id: 'general', title: 'General' },
     { id: 'shortcuts', title: 'Shortcuts' },
+    // #1502: only while Meetings is on.
+    ...(s.meetings ? [{ id: 'meetings', title: 'Meetings' }] : []),
     'AI models',
     { id: 'speech', title: 'Speech to text' },
     { id: 'language', title: 'Language model' },
@@ -100,6 +103,7 @@
     <Setup on={shown('setup')} />
     <General on={shown('general')} />
     <Shortcuts on={shown('shortcuts')} />
+    {#if s.meetings}<Meetings m={s.meetings} on={shown('meetings')} />{/if}
     <Providers {shown} />
     <Connectors on={shown('connectors')} />
     <Privacy on={shown('privacy')} />

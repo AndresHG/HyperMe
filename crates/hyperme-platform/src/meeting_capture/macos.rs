@@ -59,18 +59,23 @@ use crate::microphone::{CpalBackend, InputBackend, InputStream, StreamError, ope
 use crate::perf_marks::uptime_ns;
 use crate::permissions::{MicrophoneAccess, microphone as microphone_access};
 
-/// The streams of this Mac; `None` before macOS 26, which has no recognizer for meetings. It
-/// opens nothing and asks for nothing: [`MeetingCapture::open`] does.
-pub fn capture(
-    dictating: Dictating,
-    tell: impl Fn(News) + Send + Sync + 'static,
-) -> Option<Box<dyn MeetingCapture + Send>> {
+/// Whether this Mac can have meetings: before macOS 26 there is no recognizer for them (R-50).
+pub fn supported() -> bool {
     let needed = NSOperatingSystemVersion {
         majorVersion: 26,
         minorVersion: 0,
         patchVersion: 0,
     };
-    if NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(needed) {
+    NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(needed)
+}
+
+/// The streams of this Mac; `None` where they are not [`supported`]. It
+/// opens nothing and asks for nothing: [`MeetingCapture::open`] does.
+pub fn capture(
+    dictating: Dictating,
+    tell: impl Fn(News) + Send + Sync + 'static,
+) -> Option<Box<dyn MeetingCapture + Send>> {
+    if supported() {
         Some(Box::new(Capture::new(ThisMac, dictating, tell)))
     } else {
         None

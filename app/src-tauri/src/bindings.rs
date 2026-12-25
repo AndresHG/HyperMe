@@ -152,6 +152,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::calendar::calendar_refresh,
         crate::calendar::calendar_open,
         crate::calendar::calendar_leave,
+        crate::meetings::meetings_settings,
+        crate::meetings::meetings_keep_sound,
         crate::meetings::meetings_list,
         crate::meetings::meetings_page,
         crate::meetings::meetings_stop,
