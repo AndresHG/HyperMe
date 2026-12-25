@@ -88,7 +88,7 @@ live::click_at_start_lets_go
 # Draft and ⋯; leaving collapses it.
 live::panel_mail_row_hover
 # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): with the fixture in front, real ↓ selects
-# the mail row, ⇧↵ opens ⋯, ↓ ↓ ↓ ↵ choose Not now, ⌘Z brings the row back, and Esc on a second
+# the mail row, ⇧↵ opens ⋯, ↓ ↓ ↓ ↓ ↵ choose Not now, ⌘Z brings the row back, and Esc on a second
 # opening closes only the menu, none of these keys reaching the fixture; with nothing selected a
 # real ⇧↵ reaches the fixture's field.
 live::panel_menu_keys

@@ -1149,7 +1149,7 @@ menu_keys_files() {
   local d=$1 row='{"depth":2,"id":"row:mail:14","selected":false,"frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
   local task='{"depth":2,"id":"row:task:3","selected":false,"frame":[520,312,400,28]}'
   local drawn='{"depth":2,"id":"row:mail:14","selected":true,"frame":[520,340,400,28]}'
-  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
+  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Remind me later"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
   mkdir -p "$d"
   printf '%s\n%s\n' "$task" "$row" > "$d/opened.jsonl"
   printf '%s\n%s\n%s\n' "$task" "$drawn" "$more" > "$d/selected.jsonl"
@@ -1198,7 +1198,7 @@ menu_keys_status() { # <want status> [fault]
   menu_keys_verdict "$scratch/menu-keys" > "$scratch/menu-keys.out" 2>&1 || got=$?
   [ "$got" = "$1" ]
 }
-expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
+expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
 for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail not_drawn two_drawn drawn_at_open drawn_after_letgo; do
   expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
 done

@@ -1162,7 +1162,7 @@ features = [\"gmail\", \"calendar\"]"; then
     until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after Escape"
     # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): the panel's keys as a hand types
     # them, with the fixture in front. A real click on Hyper; real ↓ to the mail row; ⇧↵ opens ⋯;
-    # ↓ ↓ ↓ ↵ choose Not now (no item is lit when it opens, and the last ↓ stays on the last
+    # ↓ ↓ ↓ ↓ ↵ choose Not now (no item is lit when it opens, and the last ↓ stays on the last
     # item); ⌘Z brings the row back; a real letter typed into the fixture lets the keys go, and
     # the panel says "Click to choose". Closed and opened again: ↓ to the row, ⇧↵, and Esc closes
     # only the menu. None of these keys reach the fixture. Closed and opened a third time, with
@@ -1193,7 +1193,7 @@ features = [\"gmail\", \"calendar\"]"; then
         "$gesture" key shift_return hid
         until_n 5 menu_read
         cp "$work/panel/menu.jsonl" "$menu_keys/menu.jsonl" 2> /dev/null
-        for k in down down down return; do
+        for k in down down down down return; do
           "$gesture" key "$k" hid
           sleep 0.3
         done

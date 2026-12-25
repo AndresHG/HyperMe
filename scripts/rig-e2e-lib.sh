@@ -181,6 +181,10 @@ tests="$tests alert_without_the_store"
 # or that nobody saw, speaks when it can.
 tests="$tests missed_alerts_come_back_as_one a_missed_reminder_comes_back"
 tests="$tests alert_waits_for_someone everything_held_rises_as_one alert_time_adds_up"
+# Spec 1291 slice 3b, AC-12 to AC-17, in the same start: Remind me later in Home and the quick panel.
+# The last two in this order: one starts the app again, the other moves the clock on to a Monday.
+tests="$tests put_off_from_home put_off_to_a_chosen_day put_off_from_the_panel put_off_below_the_line"
+tests="$tests put_off_comes_back_once a_due_time_by_voice_brings_it_back"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -2512,7 +2516,7 @@ panel_shown_tab() {
 # Draft (AC-8).
 PANEL_THREAD_WORDS="free for lunch on Thursday"
 # The ⋯ menu's items, in order (5.6).
-PANEL_MENU_ITEMS="Summarise in Chat|Open in HyperMe|Not now"
+PANEL_MENU_ITEMS="Summarise in Chat|Open in HyperMe|Remind me later|Not now"
 # AC-7's twelve rows: ten shown, then this line.
 PANEL_MORE_LINE="2 more in HyperMe"
 
@@ -3435,7 +3439,7 @@ panel_mail_row_actions() {
 }
 
 # panel_menu_verdict <menu lines>: AC-8 (5.6): the open ⋯ menu, as `reader menu` prints it, holds
-# Summarise in Chat, Open in HyperMe and Not now, in that order. Says the fault.
+# Summarise in Chat, Open in HyperMe, Remind me later and Not now, in that order. Says the fault.
 panel_menu_verdict() {
   local items
   items=$(jq -rs '[.[] | select(.role == "AXMenuItem") | .title // ""] | join("|")' "$1" 2> /dev/null)
@@ -3471,7 +3475,7 @@ panel_menu_on_mail() {
   panel_menu_verdict "$work/panel/menu.jsonl"
 }
 
-# AC-8 (5.6): ⇧↵ on the selected mail row opens ⋯ with its three items; Not now chosen from it
+# AC-8 (5.6): ⇧↵ on the selected mail row opens ⋯ with its four items; Not now chosen from it
 # hides the row and ⌘Z brings it back; hidden again (Not now's intent), a new reply on the thread,
 # once pulled, shows it again; and Open in HyperMe chosen from ⋯ opens Home's Today with the thread.
 panel_mail_more_menu() {
@@ -5684,7 +5688,7 @@ missed_alerts_come_back_as_one() {
 }
 # AC-6 (R-4, R-11): a to-do put off, with no due time, whose reminder comes with the screen locked
 # speaks on the unlock; with the screen open, one speaks when it comes. The row is written as Remind
-# me later writes it, which has no button until slice 3b.
+# me later writes it; put_off_comes_back_once goes through its button.
 a_missed_reminder_comes_back() {
   local t=a_missed_reminder_comes_back why at locked back open saw
   alert_begin
@@ -5789,6 +5793,490 @@ alert_time_adds_up() {
   clear_pill
   report "$t" "$why"
 }
+# --- Spec 1291 slice 3b: Remind me later in Home and the quick panel ------------------------------
+# state_verdict (<what> <wanted> <got>)...: each is exactly as wanted. Says each fault.
+state_verdict() {
+  local bad=0
+  while [ $# -ge 3 ]; do
+    if [ "$2" != "$3" ]; then echo "$1: '${3:-nothing read}', not '$2'"; bad=1; fi
+    shift 3
+  done
+  return "$bad"
+}
+# remind_verdict (<what> <wanted> <asked at s> <comes back at s>)...: each reminder is for the time
+# wanted, on this Mac's clock: `+<seconds>` after it was asked, give or take 90 s; or `<day> <HH:MM>`
+# with `tomorrow`, a weekday (the next one, a week away at most) or a date. Says each fault.
+remind_verdict() {
+  python3 - "$@" << 'PY'
+import sys, time
+rest, bad = sys.argv[1:], 0
+days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+while len(rest) >= 4:
+    what, want, asked, at = rest[:4]
+    rest = rest[4:]
+    good = False
+    if asked.isdigit() and at.isdigit():
+        asked, at = int(asked), int(at)
+        s, g = time.localtime(asked), time.localtime(at)
+        if want.startswith("+"):
+            good = abs(at - asked - int(want[1:])) <= 90
+        else:
+            day, hour = want.split()
+            if day == "tomorrow":
+                day = time.strftime("%Y-%m-%d", time.localtime(time.mktime((s.tm_year, s.tm_mon, s.tm_mday + 1, 12, 0, 0, 0, 0, -1))))
+            on = 0 < at - asked <= 7 * 86400 + 3600 and days[g.tm_wday] == day if day in days else time.strftime("%Y-%m-%d", g) == day
+            good = on and time.strftime("%H:%M", g) == hour
+        at = time.strftime("%a %Y-%m-%d %H:%M", g)
+    if not good:
+        print(f"{what}: comes back at '{at}', not {want}")
+        bad = 1
+sys.exit(bad)
+PY
+}
+# remind_begin: nothing on the screen and no open to-do, at a time of the app's day from 4:00 to
+# 18:59, so the hours these tests add stay in it: the clock passes the next 4:00 first otherwise.
+remind_begin() {
+  local now hour minute id
+  alert_begin
+  now=$(alert_now)
+  # Read apart, as in alert_begin.
+  hour=$(date -r "$now" +%H 2> /dev/null)
+  minute=$(date -r "$now" +%M 2> /dev/null)
+  hour=$((10#${hour:-5}))
+  if [ "$hour" -lt 4 ] || [ "$hour" -ge 19 ]; then
+    alert_go $((now + ((240 - hour * 60 - 10#${minute:-0} + 1440) % 1440) * 60 + 60))
+    until_n 10 card_view
+    clear_pill
+  fi
+  for id in $(task_db "SELECT id FROM task WHERE status = 'open'"); do task_act "$id" drop; done
+}
+# remind_add <title>: a to-do for today, added as Home does. Prints why not.
+remind_add() {
+  invoke add tasks_add "{\"title\":\"$1\"}"
+  answer add > /dev/null
+  until_n 10 task_titled "$1" || echo "'$1' was not added"
+}
+# remind_at <title>: when it comes back, in seconds, or `none`.
+remind_at() { task_db "SELECT coalesce(remind_at / 1000, 'none') FROM task WHERE title = '$1' ORDER BY id DESC LIMIT 1"; }
+remind_is() { [ "$(remind_at "$1")" = "$2" ]; }
+remind_is_not() { [ "$(remind_at "$1")" != "$2" ]; }
+# remind_state <title>: all that ⌘Z must bring back: day, due date and time, reminder, roll-overs.
+remind_state() { echo "$(when_of "$1") $(remind_at "$1") $(task_db "SELECT rolled FROM task WHERE title = '$1'")"; }
+remind_state_is() { [ "$(remind_state "$1")" = "$2" ]; }
+# remind_act <title> <action> [value]: a row's action, as either list sends it. Prints why not.
+remind_act() {
+  invoke remind tasks_act "$(jq -cn --argjson id "$(task_id "$1")" --arg a "$2" --arg v "${3:-}" \
+    '{id: $id, action: $a, value: (if $v == "" then null else $v end)}')"
+  answer remind | jq -r 'if has("ok") then empty else "tasks_act: \(.)" end' 2>&1
+}
+# home_titles <today|later>: the titles above or below Home's thin line, in order, joined with `|`.
+home_titles() {
+  js home "return [...document.querySelectorAll('.tasks [data-piece=\"task-row\"]')]
+    .filter((r) => !!r.closest('#later') === $([ "$1" = later ] && echo true || echo false))
+    .map((r) => (r.querySelector('.title') || {}).textContent).join('|')" | jq -r '. // empty' 2> /dev/null
+}
+home_titles_are() { [ "$(home_titles "$1")" = "$2" ]; }
+# home_row <title>: that row, as JavaScript.
+home_row() { echo "[...document.querySelectorAll('.tasks [data-piece=\"task-row\"]')].find((r) => (r.querySelector('.title') || {}).textContent === '$1')"; }
+# home_menu: the items of the menu open in Home, joined with `|`, less each choice's time.
+home_menu() {
+  js home "return [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((i) => i.textContent.trim()).join('|')" | jq -r '. // empty' 2> /dev/null
+}
+home_menu_has() { menu_placed && case "$(home_menu)" in *"$1"*) ;; *) return 1 ;; esac; }
+# home_pick <words>: the item of the open menu with those words, pressed as the mouse does. One
+# field in its braces: bash 3.2 expands two (#1191).
+home_pick() {
+  [ "$(js home "const i = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((i) => i.textContent.includes('$1'));
+    if (i) i.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); return !!i")" = true ]
+}
+# home_key <key> [meta]: that key pressed in Home, outside any field.
+home_key() {
+  js home "if (document.activeElement) document.activeElement.blur();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '$1', metaKey: $([ "${2:-}" = meta ] && echo true || echo false), bubbles: true, cancelable: true})); return true" > /dev/null
+}
+# home_choices <title>: the choices of "Remind me later" open on that row: from ⋯, or, below the
+# line, from a click on it. Prints why not.
+home_choices() {
+  if [ "$(js home "const r = $(home_row "$1"); if (!r) return 'none'; r.scrollIntoView({block: 'center'});
+    if (r.closest('#later')) { r.querySelector('.back').click(); return 'later'; }
+    const b = r.querySelector('button[aria-haspopup=menu]'); b.focus({preventScroll: true}); b.click(); return 'today'")" = '"today"' ]; then
+    until_n 5 home_menu_has "Remind me later" || { echo "no Remind me later in ⋯ of '$1': $(home_menu)"; return 1; }
+    home_pick "Remind me later"
+  fi
+  until_n 5 home_menu_has "Pick a day and time" || { echo "no choices on '$1': $(home_menu)"; return 1; }
+}
+# home_field <title> <words>: "Pick a day and time" on that row, with those words and ↵.
+home_field() {
+  home_choices "$1" || return 1
+  home_pick "Pick a day and time"
+  until_n 5 home_field_open || { echo "no field on '$1'"; return 1; }
+  js home "const f = document.querySelector('.when input.words'); f.value = '$2'; f.dispatchEvent(new Event('input', {bubbles: true}));
+    f.form.requestSubmit(); return true" > /dev/null
+}
+home_field_open() { [ "$(js home "return !!document.querySelector('.when input.words')")" = true ]; }
+home_refused() { js home "return (document.querySelector('.when [role=alert]') || {}).textContent || ''" | jq -r '. // empty' 2> /dev/null; }
+home_refuses() { [ -n "$(home_refused)" ]; }
+# AC-12 (R-20, R-22, R-23, R-26): ⋯ on a to-do in Home has no Tomorrow; each of the choices, one by
+# its digit and the rest by the mouse, sets its time, and ⌘Z puts the to-do back as it was.
+put_off_from_home() {
+  local t=put_off_from_home why title="Order the paint" due before tools="" choice label asked at back left="" times=()
+  remind_begin
+  due=$(alert_due 240)
+  why=$(alert_task "$title" "$due")
+  before=$(remind_state "$title")
+  if [ -z "$why" ] && ! { open_home home && until_n 20 home_titles_are today "$title"; }; then
+    why="no row '$title' in Today: $(home_titles today)"
+  fi
+  if [ -z "$why" ]; then
+    js home "const b = $(home_row "$title").querySelector('button[aria-haspopup=menu]'); b.focus(); b.click(); return true" > /dev/null
+    until_n 5 menu_placed && tools=$(home_menu)
+    home_key Escape
+    for choice in "In 30 minutes=+1800" "In 1 hour=+3600" "In 3 hours=+10800" "Tomorrow=tomorrow 09:00" "Monday=monday 09:00"; do
+      label=${choice%%=*}
+      why=$(home_choices "$title") || break
+      asked=$(alert_now)
+      if [ "$label" = "In 1 hour" ]; then home_key 2; else home_pick "$label"; fi
+      until_n 10 remind_is_not "$title" none
+      at=$(remind_at "$title")
+      times+=("$label" "${choice#*=}" "$asked" "$at")
+      until_n 10 home_titles_are later "$title" || left="$left; $label: not below the line"
+      home_key z meta
+      until_n 10 remind_state_is "$title" "$before"
+      back=$(remind_state "$title")
+      [ "$back" = "$before" ] || left="$left; $label, after ⌘Z: $back"
+      until_n 10 home_titles_are today "$title" || left="$left; $label, after ⌘Z: not in Today"
+    done
+    shot home "$t"
+    if [ -z "$why" ]; then
+      why=$(remind_verdict "${times[@]}"
+        state_verdict "⋯ holds" "Remind me later|Drop" "$tools" "each ⌘Z, from '$before'" "" "${left#; }")
+    fi
+  fi
+  gone_home
+  clear_pill
+  report "$t" "$why"
+}
+# AC-13 (R-21, R-22): the field takes "thursday" (9:00), "jueves a las 5" (17:00) and a day of its
+# calendar (9:00); a time already past is refused with its words, and changes nothing.
+put_off_to_a_chosen_day() {
+  local t=put_off_to_a_chosen_day why title="Sweep the porch" asked first second third day refused kept
+  remind_begin
+  why=$(remind_add "$title")
+  asked=$(alert_now)
+  day=$(date -r $((asked + 12 * 86400)) +%F 2> /dev/null)
+  if [ -z "$why" ] && ! { open_home home && until_n 20 home_titles_are today "$title"; }; then
+    why="no row '$title' in Today: $(home_titles today)"
+  fi
+  if [ -z "$why" ] && why=$(home_field "$title" "today at $(date -r $((asked - 7200)) +%H:%M 2> /dev/null)"); then
+    until_n 10 home_refuses
+    refused=$(home_refused)
+    shot home "$t"
+    kept=$(remind_at "$title")
+    js home "document.querySelector('.when button[type=button]').click(); return true" > /dev/null
+    if why=$(home_field "$title" "thursday"); then
+      until_n 10 remind_is_not "$title" none
+      first=$(remind_at "$title")
+      until_n 10 home_titles_are later "$title"
+      if why=$(home_field "$title" "jueves a las 5"); then
+        until_n 10 remind_is_not "$title" "$first"
+        second=$(remind_at "$title")
+        sleep 2
+        if why=$(home_choices "$title"); then
+          home_pick "Pick a day and time"
+          until_n 5 home_field_open
+          js home "const d = document.querySelector('.when input[type=date]'); d.value = '$day'; d.dispatchEvent(new Event('change', {bubbles: true})); return true" > /dev/null
+          until_n 10 remind_is_not "$title" "$second"
+          third=$(remind_at "$title")
+          why=$(state_verdict "a past time" "That time has already passed" "$refused" "a past time leaves" none "$kept"
+            remind_verdict "thursday" "thursday 09:00" "$asked" "$first" "jueves a las 5" "thursday 17:00" "$asked" "$second" \
+              "a day of the calendar" "$day 09:00" "$asked" "$third")
+        fi
+      fi
+    fi
+  fi
+  gone_home
+  clear_pill
+  report "$t" "$why"
+}
+# panel_choices <title> <key>: the panel opened afresh, that row selected with ↓ and <key> pressed;
+# the menu it shows is in <work>/panel/menu.jsonl. Prints why not.
+panel_choices() {
+  panel_close
+  panel_open || return 1
+  panel_select "task:$(task_id "$1")" || return 1
+  panel_keys "$2" || { echo "$2 reached no panel"; return 1; }
+  until_n 5 menu_read || { echo "no menu 5 s after $2 on '$1': $(head -c 300 "$work/panel/menu.jsonl" 2> /dev/null)"; return 1; }
+}
+# menu_labels: the items of the menu last read, joined with `|`, each choice without its time.
+menu_labels() { jq -rs '[.[] | select(.role == "AXMenuItem") | .title // "" | sub(" · .*"; "")] | join("|")' "$work/panel/menu.jsonl" 2> /dev/null; }
+# menu_choose_like <words>: the item of the menu last read that starts so.
+menu_choose_like() {
+  local item
+  item=$(jq -r --arg w "$1" 'select(.role == "AXMenuItem") | .title // "" | select(startswith($w))' "$work/panel/menu.jsonl" 2> /dev/null | head -1)
+  [ -n "$item" ] && menu_choose "$item"
+}
+# panel_task_rows: To do's rows by title, those put off after a `/`, in order.
+panel_task_rows() {
+  local row id out="" line=no
+  panel_read || return 1
+  for row in $(panel_rows "$work/panel/tree.jsonl"); do
+    id=${row#*:}
+    if [ "$line" = no ] && panel_has "$work/panel/tree.jsonl" "back:$row"; then line=yes; out="$out/"; fi
+    out="$out$(task_db "SELECT title FROM task WHERE id = $id")|"
+  done
+  echo "$out"
+}
+panel_task_rows_are() { [ "$(panel_task_rows)" = "$1" ]; }
+PANEL_REMIND_ITEMS="In 30 minutes|In 1 hour|In 3 hours|Tomorrow|Monday|Pick a day and time"
+# AC-14 (R-20, R-21, R-23, R-31): from the quick panel with the keys: ⇧↵ on a to-do shows the
+# choices, one puts it off and ⌘Z brings it back as it was; the ask box takes a day and time and
+# refuses one that is past; ↵ on a row below the line offers Bring back now. The items are pressed
+# through accessibility, as in ⋯ (menu_choose): the menu is AppKit's own.
+put_off_from_the_panel() {
+  local t=put_off_from_the_panel why title="Fix the shelf" before items later asked at below back note kept typed typed_at again now_first
+  remind_begin
+  why=$(remind_add "$title")
+  before=$(remind_state "$title")
+  if [ -z "$why" ] && why=$(panel_choices "$title" shift-return); then
+    items=$(menu_labels)
+    asked=$(alert_now)
+    menu_choose_like "In 1 hour"
+    until_n 10 remind_is_not "$title" none
+    at=$(remind_at "$title")
+    until_n 10 panel_task_rows_are "/$title|"
+    below=$(panel_task_rows)
+    panel_keep "$t"
+    panel_keys cmd-z
+    until_n 10 remind_state_is "$title" "$before"
+    back=$(remind_state "$title")
+    if why=$(panel_choices "$title" shift-return); then
+      menu_choose_like "Pick a day and time"
+      sleep 1
+      typed=$(alert_now)
+      ask_submit "today at $(date -r $((typed - 7200)) +%H:%M 2> /dev/null)"
+      until_n 10 panel_note_is "That time has already passed"
+      note=$(panel_text "$work/panel/tree.jsonl" note)
+      kept=$(remind_state "$title")
+      ask_submit "in 2 hours"
+      until_n 10 remind_is_not "$title" none
+      typed_at=$(remind_at "$title")
+      if why=$(panel_choices "$title" return); then
+        later=$(menu_labels)
+        menu_choose_like "Bring back now"
+        until_n 10 panel_task_rows_are "$title|"
+        now_first=$(panel_task_rows)
+        again=$(remind_is "$title" "$typed_at" && echo "still put off" || echo back)
+        why=$(state_verdict "⇧↵ shows" "$PANEL_REMIND_ITEMS" "$items" \
+            "put off, To do holds" "/$title|" "$below" \
+            "after ⌘Z" "$before" "$back" \
+            "a past time says" "That time has already passed" "$note" \
+            "a past time leaves" "$before" "$kept" \
+            "↵ below the line shows" "Bring back now|$PANEL_REMIND_ITEMS" "$later" \
+            "brought back, To do holds" "$title|" "$now_first" \
+            "brought back, it is" back "$again"
+          remind_verdict "In 1 hour" +3600 "$asked" "$at" "in 2 hours" +7200 "$typed" "$typed_at")
+      fi
+    fi
+  fi
+  panel_close
+  clear_pill
+  report "$t" "$why"
+}
+# AC-15 (R-30 to R-32, R-34): two to-dos for today and five put off: both lists show the first three
+# to come back below the thin line, in that order, and how many more; the numbers count the two.
+put_off_below_the_line() {
+  local t=put_off_below_the_line why now home_today home_later more title backs line rows panel_more count wanted="Sand the door|Oil the hinge|Paint the wall"
+  remind_begin
+  now=$(alert_due 0)
+  why=$(remind_add "Hang the lamp"; remind_add "Clean the lens"
+    alert_put_off "Paint the wall" $((now + 10800)); alert_put_off "Sand the door" $((now + 3600))
+    alert_put_off "Wax the floor" $((now + 180000)); alert_put_off "Oil the hinge" $((now + 7200))
+    alert_put_off "Trim the hedge" $((now + 100000)))
+  if [ -z "$why" ] && ! { open_home home && until_n 20 home_titles_are later "$wanted"; }; then
+    why="below the line in Home: '$(home_titles later)', not '$wanted'"
+  fi
+  if [ -z "$why" ]; then
+    home_today=$(home_titles today)
+    home_later=$(home_titles later)
+    title=$(js home "return document.querySelector('.tasks-title').textContent.replace(/^.*[·,] /, '')" | jq -r '. // empty')
+    line=$(js home "return getComputedStyle(document.getElementById('later')).borderTopWidth" | jq -r '. // empty')
+    backs=$(js home "return [...document.querySelectorAll('#later .back')].map((b) => b.textContent).join('|')" | jq -r '. // empty')
+    more=$(js home "return [...document.querySelectorAll('#later button')].map((b) => b.textContent.trim()).filter((b) => b.startsWith('Show')).join('|')" | jq -r '. // empty')
+    shot home "$t"
+    gone_home
+    if why=$(panel_open); then
+      rows=$(panel_task_rows)
+      panel_keep "$t"
+      panel_more=$(panel_text "$work/panel/tree.jsonl" more)
+      count=$(panel_text "$work/panel/tree.jsonl" count:todo)
+      why=$(state_verdict "today in Home" "Hang the lamp|Clean the lens" "$home_today" \
+        "below the line in Home" "$wanted" "$home_later" \
+        "Home counts" "2 to go" "$title" \
+        "Home's line" 1px "$line" \
+        "when each comes back" "$(date -r $((now + 3600)) +%H:%M)|$(date -r $((now + 7200)) +%H:%M)|$(date -r $((now + 10800)) +%H:%M)" "$backs" \
+        "Home's button" "Show 2 more" "$more" \
+        "the panel's rows" "Hang the lamp|Clean the lens|/$wanted|" "$rows" \
+        "the panel's last line" "2 more in HyperMe" "$panel_more" \
+        "the panel's count" 2 "$count")
+    fi
+  fi
+  gone_home
+  panel_close
+  clear_pill
+  report "$t" "$why"
+}
+# AC-16 (R-4, R-33): two to-dos planned for a later day. Bring back now puts one in today's list at
+# once, first, with no alert. The other, put off an hour, comes back first and alerts once; nobody
+# answers, and neither ten minutes later nor after a restart does it alert again; it is still first.
+put_off_comes_back_once() {
+  local t=put_off_comes_back_once why day created other="Mend the kite" title="Book the table" planned brought quiet at waits came first gone=no again restarted after saw
+  remind_begin
+  created=$(now_ms)
+  day=$(date -r $(($(alert_now) + 172800)) +%F 2> /dev/null)
+  why=$(remind_add "Hang the lamp"
+    sqlite3 "$data_dir/hyperme.sqlite3" ".timeout 5000" "INSERT INTO task (title, day, created_at, arrived_day)
+      VALUES ('$other', '$day', $created, '$(date -r "$(alert_now)" +%F)'), ('$title', '$day', $created, '$(date -r "$(alert_now)" +%F)')" 2>&1
+    remind_act "$title" rename "$title")
+  if [ -z "$why" ] && ! { open_home home && until_n 20 home_titles_are today "Hang the lamp"; }; then
+    why="Today is not as seeded: $(home_titles today)"
+  fi
+  if [ -z "$why" ]; then
+    planned=$(home_titles later)
+    if why=$(home_choices "$other"); then
+      home_pick "Bring back now"
+      until_n 10 home_titles_are today "$other|Hang the lamp"
+      brought=$(home_titles today)
+      alert_at "$(alert_now)" "$other"; quiet=$saw
+      why=$(home_choices "$title") && home_pick "In 1 hour"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    until_n 10 remind_is_not "$title" none
+    at=$(remind_at "$title")
+    waits=$(home_titles later)
+    is_number "$at" || at=$(alert_now)
+    alert_at $((at + 2)) "$title"; came=$saw
+    until_n 10 home_titles_are today "$title|$other|Hang the lamp"
+    first=$(home_titles today)
+    shot home "$t"
+    until_n 75 alert_down "$title" && gone=yes
+    alert_at $((at + 600)) "$title"; again=$saw
+    gone_home
+    keep_keychain cards
+    stop
+    # The new copy's clock is the Mac's: it passes the reminder again.
+    alert_ahead=0
+    if ! launch "$work/cards/scenario.toml"; then
+      why="the app did not start again"
+    else
+      alert_go $((at + 700))
+      # The morning card may come first and names to-dos: only the reminder's own words count.
+      restarted=$(alert_reads "Back now")
+      clear_pill
+      open_home home && until_n 20 home_titles_are today "$title|$other|Hang the lamp"
+      after=$(home_titles today)
+      why=$(state_verdict "planned for a later day" "$other|$title" "$planned" \
+          "Bring back now, at once" "$other|Hang the lamp" "$brought" \
+          "put off an hour, below the line" "$title" "$waits" \
+          "when it comes, today" "$title|$other|Hang the lamp" "$first" \
+          "after a restart, today" "$title|$other|Hang the lamp" "$after"
+        alert_verdict "Bring back now" nothing "$quiet" \
+          "when it comes" "Back now" "$came" \
+          "left alone for its minute" yes "$gone" \
+          "ten minutes later" nothing "$again" \
+          "after a restart" nothing "$restarted")
+    fi
+  fi
+  gone_home
+  clear_pill
+  report "$t" "$why"
+}
+# remind_say <words>: a command typed in the box, as said; the scenario's scripted update_task call
+# answers it.
+remind_say() {
+  invoke said sheet_ask "$(jq -cn --arg t "$1" '{thread: null, text: $t}')"
+  answer said > /dev/null
+}
+# AC-17 (R-5, R-16, R-23): put off past its due time, a to-do is silent then and says it is past due
+# on return; brought back by ⌘Z in between, it alerts at its due time. Put off to Monday and given a
+# due time today by a command, it is in today's list and alerts for it; given one after Monday, it
+# still comes back on Monday at 9:00, and is in today's list then.
+a_due_time_by_voice_brings_it_back() {
+  local t=a_due_time_by_voice_brings_it_back why due at ahead on_time back mark hour monday kept early now_then today_has spoke monday_says monday_has saw
+  remind_begin
+  due=$(alert_due 20)
+  why=$(alert_task "Pay the deposit" "$due"; remind_act "Pay the deposit" remind 2)
+  if [ -z "$why" ]; then
+    at=$(remind_at "Pay the deposit")
+    is_number "$at" || at=$((due + 2400))
+    alert_at $((due - 598)) "Pay the deposit"; ahead=$saw
+    alert_at $((due + 2)) "Pay the deposit"; on_time=$saw
+    alert_at $((at + 2)) "Pay the deposit"; back=$saw
+    clear_pill
+    open_home home && until_n 20 home_titles_are today "Pay the deposit"
+    mark=$(js home "return ($(home_row "Pay the deposit").querySelector('.tag.warn') || {}).textContent || ''" | jq -r '. // empty')
+    gone_home
+    # Brought back before its due time.
+    due=$(alert_due 12)
+    why=$(alert_task "Sign the form" "$due")
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Sign the form"
+    why=$(remind_act "Sign the form" remind 2; remind_act "Sign the form" put_back)
+  fi
+  if [ -z "$why" ]; then
+    clear_pill
+    alert_at $((due - 540)) "Sign the form"; early=$saw
+    alert_at $((due + 2)) "Sign the form"; now_then=$saw
+    clear_pill
+    # A due time by a command, on the next whole hour at least 15 minutes away.
+    hour=$((($(alert_now) + 900) / 3600 * 3600 + 3600))
+    why=$(remind_add "The library card"; remind_act "The library card" remind 5
+      remind_add "The garden tools"; remind_act "The garden tools" remind 5)
+  fi
+  if [ -z "$why" ]; then
+    monday=$(remind_at "The garden tools")
+    remind_say "Hyper, move the library card, due today at $(date -r "$hour" +%H:00)"
+    until_n 15 remind_is "The library card" none
+    clear_pill
+    remind_say "Hyper, move the garden tools, due in two weeks at 17:00"
+    until_n 15 has_due_time "The garden tools"
+    clear_pill
+    kept="$(remind_at "The garden tools") $(when_of "The garden tools" | cut -d' ' -f3)"
+    open_home home && until_n 20 home_has_today "The library card"
+    today_has=$(home_has_today "The library card" && echo yes || echo no)
+    gone_home
+    alert_at $((hour - 598)) "The library card"; spoke=$saw
+    clear_pill
+    # Monday's own morning card first, then the reminder.
+    if is_number "$monday"; then
+      alert_go $((monday - 1800))
+      until_n 10 card_view
+      clear_pill
+      alert_at $((monday + 2)) "The garden tools"; monday_says=$saw
+    fi
+    clear_pill
+    open_home home && until_n 20 home_has_today "The garden tools"
+    monday_has=$(home_has_today "The garden tools" && echo yes || echo no)
+    why=$(alert_verdict \
+        "put off, 10 minutes before its due time" nothing "$ahead" \
+        "put off, at its due time" nothing "$on_time" \
+        "when it comes back" "Back now" "$back" \
+        "its mark in Today then" due "$mark" \
+        "brought back before its due time, at once" nothing "$early" \
+        "brought back, at its due time" "Due at $(date -r "$due" +%H:%M) · now" "$now_then" \
+        "10 minutes before the due time given" "Due at $(date -r "$hour" +%H:%M) · in 10 min" "$spoke" \
+        "on Monday" "Back now" "$monday_says"
+      state_verdict "given a due time today, in Today" yes "$today_has" \
+        "given one after Monday, it keeps" "$monday 17:00" "$kept" \
+        "on Monday, in Today" yes "$monday_has"
+      remind_verdict "put off to Monday" "monday 09:00" "$hour" "$monday")
+  fi
+  gone_home
+  clear_pill
+  report "$t" "$why"
+}
+home_has_today() { case "|$(home_titles today)|" in *"|$1|"*) ;; *) return 1 ;; esac; }
 # refresh_says <true|false>: the calendar's ⌘R starts a sync, or says the one it asked for runs.
 refresh_says() {
   invoke refresh calendar_refresh '{}'
@@ -6096,7 +6584,7 @@ watch_menu_frames() {
     }; requestAnimationFrame(look); return true" > /dev/null
 }
 # #1093 AC (PR 1096), #1099 (PR 1102), #1116 (PR 1131): with the test's row at Home's bottom edge,
-# its "⋯" opens a menu of Tomorrow and Drop wholly inside the window, 8 px (--space-2) from every
+# its "⋯" opens a menu of Remind me later and Drop wholly inside the window, 8 px (--space-2) from every
 # edge, from its button's left edge and leaving the button in sight, never seen at the window's
 # corner on its way there; Drop ends the row. #1116's race shows only while the stylesheets load
 # late, which the page test controls-menu-placed-before-it-shows forces: here its frames are read.
@@ -6137,7 +6625,7 @@ a_menu_opens_inside_home() {
           const b = $menu_row_js.querySelector('button[aria-haspopup=menu]').getBoundingClientRect();
           const items = [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((i) => i.textContent.trim()).join(',');
           const say = [];
-          if (items !== 'Tomorrow,Drop') say.push('items ' + items);
+          if (items !== 'Remind me later,Drop') say.push('items ' + items);
           if (m.top < 7.5 || m.left < 7.5 || m.bottom > innerHeight - 7.5 || m.right > innerWidth - 7.5)
             say.push('#1093 out of the window: ' + [m.left, m.top, m.right, m.bottom].map(Math.round) + ' in ' + innerWidth + 'x' + innerHeight);
           if (!(m.top >= b.bottom - 0.5 || m.bottom <= b.top + 0.5)) say.push('#1093 over its button: menu ' + [m.top, m.bottom].map(Math.round) + ', button ' + [b.top, b.bottom].map(Math.round));
@@ -6935,6 +7423,8 @@ start_of() {
     closed_todo_takes_its_alert | alert_without_the_store) echo cards ;;
     missed_alerts_come_back_as_one | a_missed_reminder_comes_back) echo cards ;;
     alert_waits_for_someone | everything_held_rises_as_one | alert_time_adds_up) echo cards ;;
+    put_off_from_home | put_off_to_a_chosen_day | put_off_from_the_panel) echo cards ;;
+    put_off_below_the_line | put_off_comes_back_once | a_due_time_by_voice_brings_it_back) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
     the_ask_box_waits_out_a_paste) echo hidden ;;
