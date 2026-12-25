@@ -6,8 +6,7 @@
 // end; at the default size (420 by 520) and the smallest (360 by 400),
 // against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
 // `cacheDisplay`, the panel being a tree of views). The panel is flat, in the web sheet's colours
-// (7.3), so an offscreen render has the colours the screen has, except the labels' text, which comes out
-// too light (#1501); its shadow is only on screen. As for
+// (7.3), so an offscreen render has the colours the screen has; its shadow is only on screen. As for
 // the bubble, the references are made on the
 // CI runner by the "Approve images" workflow (`HYPER_RECORD=1 swift test --filter RenderTests`),
 // never on a developer's Mac (spec 671, R-25), and each render is listed in
@@ -218,15 +217,37 @@ final class QuickPanelRenderTests: XCTestCase {
         layerTree(try XCTUnwrap(view.layer)).forEach { $0.removeAllAnimations() }
         // AppKit's own drawing of the view tree, at 2x whatever the screen: CARenderer on the
         // view's layer draws image views' contents upside down.
-        let rep = try XCTUnwrap(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(size.width * OffscreenRender.scale),
-            pixelsHigh: Int(size.height * OffscreenRender.scale), bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        rep.size = size
-        view.cacheDisplay(in: view.bounds, to: rep)
+        func drawn() throws -> NSBitmapImageRep {
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(size.width * OffscreenRender.scale),
+                pixelsHigh: Int(size.height * OffscreenRender.scale), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            rep.size = size
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return rep
+        }
+        // The image is the second drawing: hidden after a first one, the inner views stay out of it;
+        // hidden before any, the labels still came out twice (run 51733878450; why is not known).
+        _ = try drawn()
+        Self.paintTextOnce(view)
+        let rep = try drawn()
         try seen(view)
         c.apply(.close(cause: 0))
         return try XCTUnwrap(rep.cgImage)
+    }
+
+    /// AppKit's `cacheDisplay` paints a label's text twice (#1501): the label paints it, and so does
+    /// a view of AppKit's own inside it, so text of 55% comes out at 80%. The screen has it once.
+    /// Those inner views are hidden for the image, a button's title being such a label too; the box
+    /// that has the cursor keeps its editor.
+    private static func paintTextOnce(_ view: NSView) {
+        for part in view.subviews {
+            if let label = part as? NSTextField, label.currentEditor() == nil {
+                label.subviews.forEach { $0.isHidden = true }
+            } else {
+                paintTextOnce(part)
+            }
+        }
     }
 
     /// `color` drawn over the grey `under` (0 to 1), as a level of 255.
