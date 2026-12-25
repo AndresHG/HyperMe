@@ -86,6 +86,20 @@ before the first, 10 seconds after each, as in the plan, and also 2 minutes afte
 does not count. It gave 1.5 to 1.6% of a core and 113 MB at most. The memory was 48 MB before, and after the three calls 98, 48 and 104 MB at 10 seconds, and 73, 48
 and 84 MB at 2 minutes, where the limit is 58. So it may well break that limit when it is counted.
 
+**The counted run: it breaks the memory limit** (25 December, 15:28 to 15:50 UTC, 0ed312c, load 1.8 to 6.9, no build beside it):
+
+| | Before | Call 1 | Call 2 | Call 3 | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Processor, % of a core | - | 1.1 | 1.4 | 1.3 | 15 |
+| Memory at most, MB | - | 102 | 104 | 105 | 400 |
+| 10 seconds after, MB | 48 | 100 | 104 | 98 | 58 |
+| 2 minutes after, MB | 48 | **48** | **104** | **89** | 58 |
+| Apple's service, 2 minutes after, MB | 19 | 4 | 4 | 4 | 29 |
+
+Processor time and the most it takes are well inside. What it does not do is give the memory back each time: 41 to 56 MB stayed 2 minutes after two of the three
+calls. It does not grow from call to call. In the app that would come on top of what it has at rest, 54 to 55 MB whole on a hosted Mac on 21 December, where the
+budget is under 100. **So it is not built into the app like this**, and the limit stays as it is.
+
 ## What he would have accepted with the careful level
 
 - **It closes nothing at first.** On his first 10 calls it only writes down when it would have closed. That is not built yet.
