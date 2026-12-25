@@ -16,11 +16,14 @@
 //! `--wait-for-a-late-answer` stays for two minutes after the end, to answer the question about
 //! system sound then: whatever opens has to close at once, with no sound.
 //!
+//! The seconds count from the first sound of every side, so an answer that takes its time costs none
+//! of them; after 90 seconds with no answer it ends.
+//!
 //! "sound" next to "time" shows whether the rate is right: they should be as long as each other.
 
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::time::{Duration, Instant};
 
@@ -80,9 +83,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         macos::capture(Dictating::default(), tell).ok_or("meetings need macOS 26")?
     };
 
+    // As long as macOS holds a start that waits for an answer.
+    const ANSWER: u32 = 90;
     let start = now();
     let mut to_open = sides.clone();
-    for second in 1..=seconds {
+    let mut begun = BTreeSet::new();
+    let (mut second, mut left, mut refused) = (0, seconds, false);
+    while left > 0 && !refused {
+        second += 1;
         capture.keep_open(&session);
         for side in to_open.drain(..) {
             capture.open(&session, side);
@@ -93,6 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match news.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(said) => match said.what {
                     What::Sound { from, pcm } => {
+                        begun.insert(said.side);
                         let side = heard.entry(said.side).or_default();
                         if side.pieces == 0 {
                             let from = from.saturating_sub(start);
@@ -110,7 +119,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         println!("{:?}: lost, asked for again", said.side);
                         to_open.push(said.side);
                     }
-                    What::Refused => println!("{:?}: macOS refuses it", said.side),
+                    What::Refused => {
+                        println!("{:?}: macOS refuses it", said.side);
+                        refused = true;
+                    }
                 },
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return Err("the capture went".into()),
@@ -128,6 +140,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
                 None => println!("{side:?}: no frames"),
             }
+        }
+        if begun.len() == sides.len() {
+            left -= 1;
+        } else if second == ANSWER {
+            println!("no answer in {ANSWER} s");
+            break;
         }
     }
 
