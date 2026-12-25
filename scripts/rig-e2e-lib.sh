@@ -7017,8 +7017,8 @@ deep_ask_keeps_its_words_under_a_join() {
   report "$t" "$why"
 }
 # #1587, spec 1293 AC-5: a recording that stops because nothing red shows says so at once over a Draft
-# whose Edit form is open, once the words dictated into it meanwhile are there; put away, the form is
-# back with every word.
+# whose Edit form is open, but not in a pause of the writing: 20 s after the words dictated into it
+# meanwhile. Put away, the form is back with every word.
 deep_draft_form_under_a_stopped_recording() {
   local t=deep_draft_form_under_a_stopped_recording why="" typed="Friday at noon is better." was said
   if [ -z "$(meet_begin)" ]; then why="no meeting began: $(rig_get /rig/meeting)"; fi
@@ -7038,6 +7038,10 @@ deep_draft_form_under_a_stopped_recording() {
     until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
     said=$(newest_done_text)
     if [ -z "$said" ]; then why="${why:-the dictation has no words}"; fi
+    until_n 20 not_dictating || why="${why:-the dictation does not end}"
+    sleep 8
+    if meet_told "Recording stopped" || ! form_open; then why="${why:-it took the form in a pause: $(pill_text)}"; fi
+    untouched 15 || why="${why:-the rig did not age the touch}"
     until_n 10 meet_told "Recording stopped" || why="${why:-it is not said over the form: $(pill_text)}"
     clear_pill
     until_n 10 form_open || why="${why:-the form is not back: $(pill_text)}"

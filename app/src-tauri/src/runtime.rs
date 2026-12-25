@@ -1880,8 +1880,7 @@ fn show_stopped(app: &AppHandle) -> bool {
             || (shared.view.as_ref())
                 .is_some_and(|v| v.kind != "card" && v.hide_after_ms.is_some());
         // Words dictated into the field count too: the page tells of them a moment later.
-        let typing = key_holder() != pill::KeyHolder::Nobody
-            && (crate::tasks::input().key).min(shared.card_touched.elapsed()) < pill::TYPING_PAUSE;
+        let typing = pill::writes_in_a_field(key_holder(), shared.card_touched.elapsed());
         !shared.busy
             && !soon
             && kind != Some(crate::sheet_panel::KIND)

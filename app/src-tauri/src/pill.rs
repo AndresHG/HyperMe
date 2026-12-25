@@ -1720,10 +1720,19 @@ pub fn alert_place(
     }
 }
 
-/// How long the user has typed nothing in a Draft's form or a deep task's question before the notice
-/// that a recording stopped takes its place.
+/// How long a Draft's form or a deep task's question has had no key and no dictated word before the
+/// notice that a recording stopped takes its place. Long enough to stop and think: the next keys, ↵
+/// among them, would go to the app in front (coordinator, 25 December 2026).
 #[cfg(target_os = "macos")]
-pub const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
+const WRITING_PAUSE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the user is writing in the card's field, open as `holder` says: the card was last touched
+/// `touched` ago, by a key in it, the pointer or dictated words. Not the keys typed in other apps:
+/// notes taken in a call would hold the notice back for as long as they are written.
+#[cfg(target_os = "macos")]
+pub fn writes_in_a_field(holder: KeyHolder, touched: std::time::Duration) -> bool {
+    matches!(holder, KeyHolder::EditForm | KeyHolder::AskCard) && touched < WRITING_PAUSE
+}
 
 /// Whether the notice that a recording stopped may take the place of `card` (spec 1293): losing part
 /// of a meeting without knowing is lost data, so it does not wait for a card that can stay. A Draft,
@@ -5384,6 +5393,15 @@ mod draft_card_tests {
         // Seen once, it covers nothing any more.
         for on in [&draft, &run, &text] {
             assert!(!stopped_may_show(Some(on), true, true, false, false, false));
+        }
+        // A pause to think is still writing; with no field open nothing waits.
+        let s = std::time::Duration::from_secs;
+        for holder in [KeyHolder::EditForm, KeyHolder::AskCard] {
+            assert!(writes_in_a_field(holder, s(19)));
+            assert!(!writes_in_a_field(holder, s(20)));
+        }
+        for holder in [KeyHolder::Nobody, KeyHolder::AskBox] {
+            assert!(!writes_in_a_field(holder, s(0)));
         }
         let own = OwnCard::stopped();
         assert!(own.is_stopped() && own.back && !own.is_alert() && own.missed.is_some());
