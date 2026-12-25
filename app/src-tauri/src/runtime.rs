@@ -238,11 +238,15 @@ pub fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
 }
 
 /// This process's data folder under `support` (`~/Library/Application Support`), named by the
-/// test-copy verdict; a rig build's scenario names its own (spec 671, AC-26).
+/// test-copy verdict; a rig build's scenario names its own (spec 671, AC-26), and so may whoever
+/// starts a test copy (`install::DEV_DATA`).
 pub(crate) fn data_dir_in(support: PathBuf) -> PathBuf {
     #[cfg(feature = "rig")]
     if let Some(scenario) = crate::rig::scenario() {
         return scenario.data_dir.clone();
+    }
+    if let Some(own) = crate::install::own_data() {
+        return own.to_path_buf();
     }
     support.join(crate::install::data_folder_name(
         crate::install::running_test_copy(),

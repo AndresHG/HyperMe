@@ -178,6 +178,12 @@ impl LogFolder {
                 dir: scenario.logs_dir.clone(),
             };
         }
+        if let Some(own) = own_data() {
+            return LogFolder {
+                home,
+                dir: own.join("logs"),
+            };
+        }
         LogFolder::in_home(&home, running_test_copy())
     }
 
@@ -208,8 +214,9 @@ impl LogFolder {
 }
 
 /// The folders of a real HyperMe under `home`: the installed app's and the dev app's data and log
-/// folders, which a rig scenario may not be, be inside or hold (spec 671, AC-26).
-#[cfg(all(target_os = "macos", feature = "rig"))]
+/// folders, which a rig scenario (spec 671, AC-26) and a test copy's own folder (#1575) may not
+/// be, be inside or hold.
+#[cfg(target_os = "macos")]
 pub fn real_folders(home: &Path) -> Vec<PathBuf> {
     let support = home.join("Library").join("Application Support");
     let mut folders = Vec::new();
@@ -218,6 +225,136 @@ pub fn real_folders(home: &Path) -> Vec<PathBuf> {
         folders.push(LogFolder::in_home(home, test_copy).dir);
     }
     folders
+}
+
+/// `path` with its deepest existing part resolved (links followed), and the rest as written.
+/// `None` for a relative path or one with `..`, which no caller may use.
+#[cfg(target_os = "macos")]
+fn resolved(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return None;
+    }
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            return Some(rest.iter().rev().fold(real, |p, part| p.join(part)));
+        }
+        rest.push(existing.file_name()?.to_owned());
+        existing = existing.parent()?;
+    }
+}
+
+/// Where `path` is on the disk: the identity of its deepest existing part, and the names after it
+/// without case, since APFS ignores case and `hyperme dev` is `HyperMe Dev` (review 2 of PR 932).
+/// Another name of the same place (`/System/Volumes/Data/Users`) has the same identity.
+#[cfg(target_os = "macos")]
+fn place(path: &Path) -> (Option<(u64, u64)>, Vec<String>) {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut rest = Vec::new();
+    for at in path.ancestors() {
+        if let Ok(found) = std::fs::metadata(at) {
+            return (Some((found.dev(), found.ino())), rest);
+        }
+        let name = at.file_name().unwrap_or_default();
+        rest.push(name.to_string_lossy().to_lowercase());
+    }
+    (None, rest)
+}
+
+/// Whether `inner` is `outer` or is inside it.
+#[cfg(target_os = "macos")]
+fn holds(outer: &Path, inner: &Path) -> bool {
+    let outer = place(outer);
+    inner.ancestors().any(|at| place(at) == outer)
+}
+
+/// `folder` with its links followed, or why not: it must be an absolute path that is not, is not
+/// inside and does not hold one of `real` ([`real_folders`]).
+#[cfg(target_os = "macos")]
+pub fn apart_from(folder: &Path, real: &[PathBuf]) -> Result<PathBuf, String> {
+    let Some(mine) = resolved(folder) else {
+        return Err(format!(
+            "must be an absolute path without `..`: {}",
+            folder.display()
+        ));
+    };
+    for theirs in real {
+        let theirs = resolved(theirs).unwrap_or_else(|| theirs.clone());
+        if holds(&theirs, &mine) || holds(&mine, &theirs) {
+            return Err(format!(
+                "{} is, is inside or holds {}, a folder of a real HyperMe",
+                folder.display(),
+                theirs.display()
+            ));
+        }
+    }
+    Ok(mine)
+}
+
+/// The folder a test copy keeps everything in instead of the shared `HyperMe Dev` one (#1575), so
+/// that a branch with newer files never spoils the other copies' data. The installed app ignores
+/// it.
+#[cfg(target_os = "macos")]
+pub const DEV_DATA: &str = "HYPERME_DEV_DATA";
+
+/// The folder [`DEV_DATA`] gave this process, checked and made by [`take_own_data`].
+#[cfg(target_os = "macos")]
+static OWN_DATA: OnceLock<PathBuf> = OnceLock::new();
+
+/// This test copy's own data folder; `None` for the installed app and a copy that was given none.
+#[cfg(target_os = "macos")]
+pub fn own_data() -> Option<&'static Path> {
+    OWN_DATA.get().map(PathBuf::as_path)
+}
+
+/// The home folder of the account that runs this, whatever `$HOME` says.
+#[cfg(target_os = "macos")]
+fn account_home() -> Option<PathBuf> {
+    use hyperme_core::tools::{Tool, command};
+    // name:password:uid:gid:class:change:expire:full name:home:shell
+    let out = command(Tool::Id).arg("-P").output().ok()?;
+    let entry = String::from_utf8(out.stdout).ok()?;
+    entry.trim_end().rsplit(':').nth(1).map(PathBuf::from)
+}
+
+/// The folders a test copy's own may not touch: the real ones under `$HOME` and under the
+/// account's home, which the app falls back to when `$HOME` is empty.
+#[cfg(target_os = "macos")]
+fn kept_away(home: Option<PathBuf>, account: Option<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let mut real = Vec::new();
+    for home in [home, account] {
+        let home = home.filter(|h| h.is_absolute());
+        real.extend(real_folders(
+            &home.ok_or("cannot be checked without a home folder")?,
+        ));
+    }
+    Ok(real)
+}
+
+/// Called by `main`'s head before anything names a folder: takes the folder in [`DEV_DATA`] for a
+/// test copy and makes it. An error is a refusal to start, never another folder.
+#[cfg(target_os = "macos")]
+pub fn take_own_data() -> Result<(), String> {
+    let Some(asked) = std::env::var_os(DEV_DATA).filter(|_| running_test_copy()) else {
+        return Ok(());
+    };
+    let real = kept_away(home(), account_home())?;
+    let own = apart_from(Path::new(&asked), &real)?;
+    let unusable = |e: std::io::Error| format!("cannot be used: {e}");
+    std::fs::create_dir_all(&own).map_err(unusable)?;
+    // A link in it, such as `logs` or `config.toml`, may not lead to a real folder either.
+    for entry in std::fs::read_dir(&own).map_err(unusable)? {
+        // Followed first: a link to a file that is not there yet is refused here.
+        let path = std::fs::canonicalize(entry.map_err(unusable)?.path()).map_err(unusable)?;
+        apart_from(&path, &real)?;
+    }
+    let _ = OWN_DATA.set(own);
+    Ok(())
 }
 
 /// The log folder `main` made at start, as the app's managed state: read by every log writer and
@@ -236,7 +373,8 @@ pub const REQUIRE_TEST_COPY: &str = "HYPERME_REQUIRE_TEST_COPY";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const DEV_KEYS_SWITCH: &str = "HYPERME_DEV_KEYS";
 
-/// The exit status of an installed copy that refused a test script's start (#820).
+/// The exit status of an installed copy that refused a test script's start (#820), and of a test
+/// copy that refused the folder it was given (#1575).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const REFUSED_EXIT: i32 = 3;
 
@@ -909,6 +1047,44 @@ mod tests {
             let expected = usize::from(name == "main.rs");
             assert_eq!(made, expected, "{name} makes a log folder");
         }
+    }
+
+    /// #1575 AC-3: with `$HOME` changed, the folders of the account that runs it are kept away
+    /// too; without a usable home there is nothing to check against, which refuses.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_accounts_own_folders_are_kept_away_whatever_home_says() {
+        let real = kept_away(Some(Path::new("/scratch").into()), Some("/Users/me".into())).unwrap();
+        for home in ["/scratch", "/Users/me"] {
+            let data = Path::new(home).join("Library/Application Support/HyperMe");
+            assert!(real.contains(&data), "{real:?}");
+        }
+        for home in [None, Some(PathBuf::new()), Some("here".into())] {
+            assert!(kept_away(home.clone(), Some("/Users/me".into())).is_err());
+            assert!(kept_away(Some("/scratch".into()), home).is_err());
+        }
+        assert!(account_home().is_some_and(|home| home.is_dir()));
+    }
+
+    /// #1575 AC-3: a real folder is found under another name of the same place, which neither a
+    /// link nor its text shows.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_real_folder_under_another_name_is_found() {
+        let home = scratch_home::Home::new("another-name");
+        let real = std::fs::canonicalize(home.path()).unwrap().join("HyperMe");
+        std::fs::create_dir_all(&real).unwrap();
+        let other = Path::new("/System/Volumes/Data").join(real.strip_prefix("/").unwrap());
+        assert!(other.is_dir(), "{other:?}");
+        let refused = |folder: &Path| apart_from(folder, std::slice::from_ref(&real)).is_err();
+        assert!(refused(&other.join("mine")));
+        assert!(refused(other.parent().unwrap()));
+        // Before that HyperMe ever ran, too.
+        std::fs::remove_dir(&real).unwrap();
+        assert!(refused(&other));
+        assert!(refused(&other.with_file_name("hyperme").join("mine")));
+        let mine = real.with_file_name("HyperMe 2");
+        assert_eq!(apart_from(&mine, &[real]), Ok(mine.clone()));
     }
 
     /// #820 AC-4: only the installed app refuses, and only with the variable set; a normal start
