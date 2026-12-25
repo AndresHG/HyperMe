@@ -17,6 +17,9 @@ import XCTest
 final class QuickPanelTests: XCTestCase {
     private let offscreen = -20_000.0
     private var events: [(kind: UInt8, json: String)] = []
+    /// What the box alone reported, and its window, which never shows (`boxOffScreen`).
+    private var reports: [(text: String, rev: Int)] = []
+    private var offScreen: NSWindow?
     /// The panel's calls to take the keyboard; giving it back is Rust's `pass_key_on`.
     private var keyCalls = 0
     /// Where the grip's tests put the pointer (slice 6).
@@ -53,6 +56,8 @@ final class QuickPanelTests: XCTestCase {
             },
             geometry: geometry, bubble: { bubble }))
         controller.takeKey = { [unowned self] _ in self.keyCalls += 1 }
+        // Opened and closed at once, but in the tests of those two motions (`showingPanel`).
+        controller.movesOpenAndClose = false
         return controller
     }
 
@@ -176,6 +181,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.ask.phase, ask["phase"] as? String)
             XCTAssertEqual(model.ask.line, ask["line"] as? String)
             XCTAssertEqual(model.ask.rev, ask["rev"] as? Int)
+            XCTAssertEqual(model.ask.seen, ask["seen"] as? Int)
             // Slice 5: Chat's thread on tab 1, null elsewhere.
             XCTAssertEqual(model.chat == nil, raw["chat"] is NSNull, file.lastPathComponent)
             XCTAssertEqual(model.chat != nil, model.tab == 1, file.lastPathComponent)
@@ -530,8 +536,7 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// `pointer_over` on entering and leaving,
-    /// only while the panel shows.
+    /// `pointer_over` on entering and leaving, only while the panel shows.
     func testPointerOver() throws {
         let c = makeController()
         open(c)
@@ -623,8 +628,12 @@ final class QuickPanelTests: XCTestCase {
 
     /// Every animation running in the panel's layers.
     private func running(_ c: QuickPanelController) -> [String] {
-        guard let root = c.panel?.contentView?.layer else { return ["no layer"] }
-        return layerTree(root).flatMap { $0.animationKeys() ?? [] }
+        guard let view = c.panel?.contentView, let root = view.layer else { return ["no layer"] }
+        // Every view's own layer too: the tree from the root missed a tab switch's (run 51713933664).
+        func layers(_ view: NSView) -> [CALayer] {
+            (view.layer.map(layerTree) ?? []) + view.subviews.flatMap(layers)
+        }
+        return Set(layerTree(root) + layers(view)).flatMap { $0.animationKeys() ?? [] }
     }
 
     private func motion(_ view: NSView?) -> CAAnimation? {
@@ -985,7 +994,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(row.noteLabel.isHidden, "the offer takes the note's place")
         XCTAssertFalse(list.stack.arrangedSubviews.contains { $0 === offer })
         XCTAssertEqual(offer.yes.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
-        XCTAssertEqual(offer.notNow.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        XCTAssertEqual(offer.notNow.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
 
         c.apply(.update(todo { ($0["offer"] as? NSMutableDictionary)?["keys"] = false }))
         XCTAssertTrue(list.offerView === offer)
@@ -1091,9 +1100,10 @@ final class QuickPanelTests: XCTestCase {
         let line = try XCTUnwrap(view.noteLabel.font).boundingRectForFont.height
         XCTAssertLessThan(view.noteLabel.frame.height, line * 1.6, "one line")
         XCTAssertLessThan(view.noteLabel.frame.width, view.noteLabel.intrinsicContentSize.width, "cut")
-        // Under the rows, above the ask box.
+        // Under the rows, above the ask box; all in the panel's own coordinates, since the rows and
+        // the lines sit in a stack of their own.
         let note = view.noteLabel.convert(view.noteLabel.bounds, to: view)
-        XCTAssertLessThan(note.maxY, view.rowList.frame.minY + 1)
+        XCTAssertLessThan(note.maxY, view.rowList.convert(view.rowList.bounds, to: view).minY + 1)
         XCTAssertGreaterThan(note.minY, view.askField.frame.maxY - 1)
         // A read that failed with no rows: the red line, never the empty line.
         c.apply(.update(todo {
@@ -1125,7 +1135,7 @@ final class QuickPanelTests: XCTestCase {
         }))
         layout(c)
         let under = view.noteLabel.convert(view.noteLabel.bounds, to: view)
-        XCTAssertLessThan(under.maxY, view.rowList.frame.minY + 1)
+        XCTAssertLessThan(under.maxY, view.rowList.convert(view.rowList.bounds, to: view).minY + 1)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.noteLabel.isHidden)
         c.apply(.close(cause: 0))
@@ -1229,9 +1239,10 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(view.noteLabel.isHidden)
         XCTAssertEqual(view.infoLabel.stringValue, "The GitHub issue is still closed.")
         XCTAssertEqual(view.infoLabel.accessibilityIdentifier(), "info")
-        XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.pillLabelSecondary)
-        XCTAssertLessThan(view.infoLabel.frame.maxY, view.rowList.frame.minY + 1)
-        XCTAssertGreaterThan(view.infoLabel.frame.minY, view.askField.frame.maxY - 1)
+        XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.labelSecondary)
+        let info = view.infoLabel.convert(view.infoLabel.bounds, to: view)
+        XCTAssertLessThan(info.maxY, view.rowList.convert(view.rowList.bounds, to: view).minY + 1)
+        XCTAssertGreaterThan(info.minY, view.askField.frame.maxY - 1)
         // The design pass (PR #1143): the quiet line starts on the rows' text edge, as the empty
         // line does (DESIGN.md check 2).
         c.apply(.update(todo { $0["rows"] = NSArray(); $0["info"] = "Copied" }))
@@ -1313,8 +1324,18 @@ final class QuickPanelTests: XCTestCase {
 
     /// AC-11 (R-14, section 5): each change's timing: mail grow 160 ms after 250 ms of hover and
     /// collapse 120 ms after 120 ms, ease-out; tick fill 120 ms, then Rust's 600 ms, then fold
-    /// 180 ms; the highlight fades in 120 ms when the selection goes.
+    /// 180 ms; the highlight fades in 120 ms when the selection goes. The open, the close and the
+    /// tabs' motions (5.1, 5.7) have their times here and run in their own tests below.
     func testTimingsMatch() throws {
+        XCTAssertEqual(QuickPanelShow.open, 0.18)
+        XCTAssertEqual(QuickPanelShow.openFade, 0.12)
+        XCTAssertEqual(QuickPanelShow.openScale, 0.94)
+        XCTAssertEqual(QuickPanelShow.close, 0.14)
+        XCTAssertEqual(QuickPanelShow.closeScale, 0.96)
+        XCTAssertEqual(QuickPanelShow.reduced, 0.1)
+        XCTAssertEqual(QuickPanelShow.replaced, 1, "interface.md's number, Rust's CLOSE_REPLACED")
+        XCTAssertEqual(QuickPanelMotion.segment, 0.18)
+        XCTAssertEqual(QuickPanelMotion.tabContent, 0.12)
         XCTAssertEqual(QuickPanelMotion.mailHoverDelay, 0.25)
         XCTAssertEqual(QuickPanelMotion.mailGrow, 0.16)
         XCTAssertEqual(QuickPanelMotion.mailCollapseDelay, 0.12)
@@ -1464,14 +1485,34 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.dateLabel.frame.midY, header.bounds.midY, accuracy: 0.5)
         XCTAssertEqual(view.dateLabel.stringValue, "Thursday 17 December")
         XCTAssertEqual(view.openButton.title, "Open in HyperMe ⌘↑")
-        XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.pillAccentText)
+        XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.accentText)
         view.openButton.performClick(nil)
         XCTAssertEqual(intents, [intent("home", "open")])
         let count = try XCTUnwrap(view.countLabels.first)
         XCTAssertTrue(count.isDescendant(of: view.segments[0]))
         XCTAssertTrue(view.tabButtons[0].isDescendant(of: view.segments[0]))
-        XCTAssertEqual(view.segments.map { $0.layer?.backgroundColor == Tokens.Color.pillHover.cgColor },
-                       [true, false, false])
+        layout(c)
+        XCTAssertEqual(view.tabFill.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
+        XCTAssertEqual(view.segments.map { $0.frame == view.tabFill.frame }, [true, false, false])
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (7.3): the panel is the web sheet's flat frame, with that sheet's colours for the edge,
+    /// the tabs' track and the ask box, so none of them is lost on it. The images do not hold the
+    /// background: their tolerance is wider than the step from the pill's near-black; the shown tab's count has
+    /// its tab's colour, another tab's the secondary one.
+    func testThePanelHasTheWebSheetsColours() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        layout(c)
+        XCTAssertEqual(view.layer?.backgroundColor, Tokens.Color.contentBg.cgColor)
+        XCTAssertEqual(view.layer?.borderColor, Tokens.Color.separator.cgColor)
+        XCTAssertEqual(view.tabFill.superview?.layer?.backgroundColor, Tokens.Color.fill.cgColor)
+        XCTAssertEqual(view.askField.layer?.backgroundColor, Tokens.Color.fill.cgColor)
+        let count = try XCTUnwrap(view.countLabels.first)
+        XCTAssertEqual(count.textColor, Tokens.Color.label)
+        c.apply(.update(todo { $0["tab"] = 1 }))
+        XCTAssertEqual(try XCTUnwrap(view.countLabels.first).textColor, Tokens.Color.labelSecondary)
         c.apply(.close(cause: 0))
     }
 
@@ -1485,26 +1526,26 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(event.layer?.backgroundColor, Tokens.Color.accentSoft.cgColor)
         XCTAssertEqual(event.noteLabel.stringValue, "09:30")
         XCTAssertEqual(event.soonLabel.stringValue, "in 1 h 30 min")
-        XCTAssertEqual(event.soonLabel.textColor, Tokens.Color.pillAccentText)
+        XCTAssertEqual(event.soonLabel.textColor, Tokens.Color.accentText)
         XCTAssertEqual(event.buttons["join"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
         XCTAssertEqual(event.buttons["join"]?.contentTintColor, Tokens.Color.onAccent)
         XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.orangeText)
         XCTAssertEqual(list.row("task:13")?.noteLabel.textColor, Tokens.Color.orangeText)
-        XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.labelSecondary)
         // Swift decides nothing: the colour follows `warn`, not the note's words.
         c.apply(.update(todo {
             $0["selected"] = NSNull()
             (($0["rows"] as? NSArray)?[2] as? NSMutableDictionary)?["warn"] = false
         }))
         XCTAssertEqual(list.row("task:12")?.noteLabel.stringValue, "overdue")
-        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.labelSecondary)
         let review = try XCTUnwrap(list.row("waiting:connector:gmail")?.buttons["review"])
         XCTAssertEqual(review.layer?.backgroundColor, NSColor.clear.cgColor)
-        XCTAssertEqual(review.contentTintColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(review.contentTintColor, Tokens.Color.labelSecondary)
         let mail = try XCTUnwrap(list.row("mail:14"))
         XCTAssertEqual(mail.buttons["draft"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
-        XCTAssertEqual(mail.buttons["reply"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
-        XCTAssertEqual(mail.buttons["more"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        XCTAssertEqual(mail.buttons["reply"]?.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
+        XCTAssertEqual(mail.buttons["more"]?.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
         // "n more · n done" on one line, the dot only when both show.
         XCTAssertFalse(list.footer.arrangedSubviews[2].isHidden)
         c.apply(.update(todo { $0["done_line"] = NSNull() }))
@@ -1627,9 +1668,9 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertLessThanOrEqual(long.titleLabel.frame.height, Tokens.Size.rowHeight)
         XCTAssertEqual(list.row("dictation:40")?.titleLabel.stringValue, "Buy milk and bread")
         XCTAssertEqual(list.rows.map(\.noteLabel.stringValue), ["09:42", "09:15", "08:58"])
-        XCTAssertEqual(list.rows.map(\.noteLabel.textColor), Array(repeating: Tokens.Color.pillLabelSecondary, count: 3))
+        XCTAssertEqual(list.rows.map(\.noteLabel.textColor), Array(repeating: Tokens.Color.labelSecondary, count: 3))
         XCTAssertEqual(list.rows.map(\.titleLabel.textColor),
-                       [Tokens.Color.pillLabel, Tokens.Color.pillLabel, Tokens.Color.orangeText])
+                       [Tokens.Color.label, Tokens.Color.label, Tokens.Color.orangeText])
         XCTAssertEqual(list.rows.map { $0.buttons.keys.sorted() }, [[], [], ["retry"]])
         let retry = try XCTUnwrap(list.row("dictation:39")?.buttons["retry"])
         XCTAssertEqual(retry.title, "Retry")
@@ -1838,7 +1879,7 @@ extension QuickPanelTests {
         XCTAssertEqual(first.question.text, "What's on tomorrow?")
         XCTAssertEqual(first.answer.text, "Standup at 09:30 and the design review at 14:00. The agenda is at https://example.com/agenda.")
         XCTAssertEqual(first.answer.accessibilityLabel(), first.answer.text)
-        XCTAssertEqual(first.answer.textColor, Tokens.Color.pillLabel)
+        XCTAssertEqual(first.answer.textColor, Tokens.Color.label)
         XCTAssertEqual(first.answer.links.map(\.n), [0])
         XCTAssertEqual(first.answer.links.map(\.range), [NSRange(location: 66, length: 26)])
         // A long answer wraps at the panel's width: more than one line, inside the list.
@@ -1883,14 +1924,14 @@ extension QuickPanelTests {
         let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
         let pending = try XCTUnwrap(chatView.turn("turn:pending"))
         XCTAssertEqual(pending.answer.text, "Thinking…")
-        XCTAssertEqual(pending.answer.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(pending.answer.textColor, Tokens.Color.labelSecondary)
         XCTAssertTrue(chatView.newButton.isHidden, "no New while a question runs")
         XCTAssertFalse(chatView.olderButton.isHidden)
         c.apply(.update(golden("v1-chat-streaming.json")))
         layout(c)
         XCTAssertTrue(chatView.turn("turn:pending") === pending, "the same turn, drawn again")
         XCTAssertEqual(pending.answer.text, "On Friday you have")
-        XCTAssertEqual(pending.answer.textColor, Tokens.Color.pillLabel)
+        XCTAssertEqual(pending.answer.textColor, Tokens.Color.label)
         XCTAssertTrue(chatView.newButton.isHidden)
         c.apply(.update(chat { self.turns($0).add(self.turn("turn:9", "failed", question: "And now?", answer: "The model did not answer.")) }))
         layout(c)
@@ -2221,24 +2262,218 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
-    /// Review of PR 1160: a late model that still carries the text sent before ↵ does not undo
-    /// what was typed just after ↵; Rust's own clear, never sent by the box, is drawn.
-    func testALateModelAfterReturnKeepsWhatWasTypedSince() throws {
-        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
-            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
-        }
-        let (c, field, editor) = try boxWithCursor()
-        editor.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+    /// #1176, 5.5: a letter typed after ↵ before Rust's emptied box arrives stays, alone: the sent
+    /// question does not come back with it, and Rust, which left out the edit made on the old
+    /// text, is told the letter again on the new one. So on through a second ↵, and while a late
+    /// model with the text from before ↵ (review of PR 1160) or a frame repeating the empty box
+    /// (#1163) arrives.
+    func testALetterTypedAfterReturnStaysAlone() throws {
+        let (field, editor) = try boxOffScreen()
+        let newline = #selector(NSResponder.insertNewline(_:))
         field.currentEvent = { self.returnKey() }
-        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
-        editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
-        c.apply(.update(ask("hello", 5, 0)))
-        XCTAssertEqual(editor.string, "hellox", "the late model does not drop the x")
-        c.apply(.update(ask("", 0, 1)))
-        XCTAssertEqual(editor.string, "", "Rust's clear is drawn")
-        c.apply(.update(ask("x", 1, 1)))
+        type(editor, "hello")
+        let hello = field.sent
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        type(editor, "x")
+        field.apply(try ask("hello", 5, 0, seen: hello))
+        XCTAssertEqual(editor.string, "hellox", "a late model does not drop the x")
+        reports = []
+        field.apply(try ask("", 0, 1, seen: hello))
         XCTAssertEqual(editor.string, "x")
-        c.apply(.close(cause: 0))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 0))
+        XCTAssertEqual(reports.last?.text, "x")
+        XCTAssertEqual(reports.last?.rev, 1)
+        field.apply(try ask("", 0, 1, seen: hello))
+        XCTAssertEqual(editor.string, "x", "a frame from before Rust read the x")
+        // Rust emptied the box again before it read the x sent again.
+        type(editor, "y")
+        field.apply(try ask("", 0, 2, seen: hello))
+        XCTAssertEqual(editor.string, "xy")
+    }
+
+    /// #1176: dictated words that land while a letter is on its way keep both, at the caret.
+    func testDictatedWordsAndALetterOnItsWayBothStay() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "Note: end")
+        editor.setSelectedRange(NSRange(location: 5, length: 0))
+        let seen = field.sent
+        type(editor, "!")
+        field.apply(try ask("Note: two words end", 15, 1, seen: seen))
+        XCTAssertEqual(editor.string, "Note:! two words end")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 6, length: 0), "typing goes on after the !")
+        XCTAssertEqual(reports.last?.text, "Note:! two words end")
+    }
+
+    /// #1176: a failed question's words come back with a letter on its way: both stay.
+    func testAFailedQuestionsWordsAndALetterBothStay() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "hello")
+        let hello = field.sent
+        field.apply(try ask("", 0, 1, seen: hello))
+        type(editor, "x")
+        field.apply(try ask("hello", 5, 2, seen: hello))
+        XCTAssertEqual(editor.string, "x hello")
+        XCTAssertEqual(reports.last?.text, "x hello")
+        XCTAssertEqual(reports.last?.rev, 2)
+    }
+
+    /// #1176: a model Rust made before the one the box has changes nothing: the sent question does
+    /// not come back, and what is typed goes on being sent on the newer text.
+    func testAModelOlderThanTheBoxsIsLeftOut() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "hello")
+        let hello = field.sent
+        field.apply(try ask("", 0, 1, seen: hello))
+        type(editor, "x")
+        field.apply(try ask("hello", 5, 0, seen: hello))
+        XCTAssertEqual(editor.string, "x")
+        type(editor, "y")
+        XCTAssertEqual(reports.last?.text, "xy")
+        XCTAssertEqual(reports.last?.rev, 1)
+    }
+
+    /// #1176: Rust's change waits for an unfinished accent, so "´" and then "e" is "é" alone.
+    func testAnUnfinishedAccentIsFinishedBeforeRustsText() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "hello")
+        let hello = field.sent
+        editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(editor.hasMarkedText())
+        field.apply(try ask("", 0, 1, seen: hello))
+        XCTAssertEqual(editor.string, "hello´")
+        type(editor, "é")
+        XCTAssertEqual(editor.string, "é")
+        XCTAssertEqual(reports.last?.text, "é")
+        XCTAssertEqual(reports.last?.rev, 1)
+    }
+
+    /// #1176: an accent finished by a click in the box lets Rust's text in at once, not at the next
+    /// letter: AppKit reports a text change for it.
+    func testAnAccentFinishedByAClickLetsRustsTextIn() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "hello")
+        let hello = field.sent
+        editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        field.apply(try ask("", 0, 1, seen: hello))
+        editor.unmarkText()
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(editor.string, "´")
+        XCTAssertEqual(reports.last?.text, "´")
+        XCTAssertEqual(reports.last?.rev, 1)
+    }
+
+    /// #1176: letters typed and deleted while words land leave Rust the caret the box shows.
+    func testTheCaretIsSentBackWhenOnlyItDiffers() throws {
+        let (field, editor) = try boxOffScreen()
+        var sent: [[Int]] = []
+        type(editor, "hel")
+        let seen = field.sent
+        field.onEdited = { _, caret, rev, _ in sent.append([caret, rev]) }
+        type(editor, "l")
+        editor.deleteBackward(nil)
+        field.apply(try ask("hel words", 9, 1, seen: seen))
+        XCTAssertEqual(editor.string, "hel words")
+        XCTAssertEqual(editor.selectedRange().location, 3)
+        XCTAssertEqual(sent.last, [3, 1], "sent back on Rust's new text")
+    }
+
+    /// #1176: a new opening's box is Rust's as it is: a letter typed as the panel closed, which
+    /// Rust never took, is not in it.
+    func testANewOpeningDoesNotBringALostLetterBack() throws {
+        let (c, field, editor) = try boxWithCursor()
+        type(editor, "hello")
+        let hello = field.sent
+        type(editor, "x")
+        c.apply(.close(cause: 1))
+        c.apply(.open(model: box("", 0, 1, seen: hello), frame: frame, side: 1, parented: false))
+        XCTAssertEqual(c.panel?.panelView.askField.shownText, "")
+        c.apply(.close(cause: 1))
+    }
+
+    /// #1176, 5.5: letters, ↵ and dictated words in any order, with each side reading the other's
+    /// messages late: once all are read both hold the same text, and each letter and word is, once,
+    /// either in it or in a question that was sent. The Rust side is `AskBox`'s rules
+    /// (`panel_chat.rs`: `typed`, `insert` at the caret, `clear`; a ↵ on an old `rev` sends nothing).
+    func testNoWordIsLostOrDoubledWhateverArrivesLate() throws {
+        var seed: UInt64 = 1176
+        func random(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33) % n
+        }
+        let marks = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map(String.init)
+        for round in 0..<100 {
+            let (field, editor) = try boxOffScreen()
+            var rust = (text: "", caret: 0, rev: 0, seen: 0)
+            var toRust: [() -> Void] = [], toSwift: [PanelAsk] = []
+            var questions: [String] = [], used: [String] = []
+            func draw() throws { toSwift.append(try ask(rust.text, rust.caret, rust.rev, seen: rust.seen)) }
+            field.onEdited = { text, caret, rev, n in
+                toRust.append { if rev == rust.rev { rust = (text, caret, rev, n) } }
+            }
+            field.currentEvent = { nil }
+            field.onSubmit = { text, _, rev in
+                toRust.append {
+                    guard rev == rust.rev, !text.isEmpty else { return }
+                    questions.append(text)
+                    rust = ("", 0, rev + 1, rust.seen)
+                    try? draw()
+                }
+            }
+            func step(_ what: Int) throws {
+                switch what {
+                case 0, 1, 2:
+                    editor.setSelectedRange(NSRange(location: random((editor.string as NSString).length + 1), length: 0))
+                    used.append(marks[used.count])
+                    type(editor, used.last!)
+                case 3:
+                    _ = field.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+                case 4:
+                    used.append(marks[used.count])
+                    let text = NSMutableString(string: rust.text)
+                    text.insert(" \(used.last!) ", at: rust.caret)
+                    rust = (text as String, rust.caret + 3, rust.rev + 1, rust.seen)
+                    try draw()
+                case 5: try draw()
+                case 6, 7: if !toRust.isEmpty { toRust.removeFirst()() }
+                default: if !toSwift.isEmpty { field.apply(toSwift.removeFirst()) }
+                }
+            }
+            for _ in 0..<40 { try step(random(10)) }
+            while !toRust.isEmpty || !toSwift.isEmpty { try step(toRust.isEmpty ? 8 : 6) }
+            XCTAssertEqual(editor.string, rust.text, "round \(round)")
+            XCTAssertEqual(editor.selectedRange().location, rust.caret, "round \(round): the caret")
+            let all = (questions + [rust.text]).joined()
+            for mark in used {
+                XCTAssertEqual(all.components(separatedBy: mark).count, 2, "round \(round): '\(mark)' in \(all)")
+            }
+        }
+    }
+
+    /// #1176: what was typed goes on what Rust made of the same text.
+    func testWhatWasTypedGoesOnRustsText() {
+        // base, typed, its caret, Rust's, its caret, the result, its caret.
+        let cases: [(String, String, Int, String, Int, String, Int)] = [
+            ("hello", "hellox", 6, "", 0, "x", 1), // ↵, then a letter
+            ("hello", "helloo", 6, "", 0, "o", 1), // the same letter as the last
+            ("hello", "xhello", 1, "", 0, "x", 1), // typed at the start
+            ("hello", "hell", 4, "", 0, "", 0), // a deletion inside the sent question
+            ("hello", "x", 1, "", 0, "x", 1), // all of it typed over
+            ("hello", "hello", 5, "", 0, "", 0), // nothing typed
+            ("hel", "hell", 4, "hel words", 9, "hell words", 4), // dictated at the letter's place
+            ("", "x", 1, "words", 5, "x words", 1),
+            ("a b", "a bc", 4, "a words b", 7, "a words bc", 10), // after the words
+            ("a b", "xa b", 1, "a words b", 7, "xa words b", 1), // before them
+            ("hello", "hellox", 6, "words", 5, "x words", 1), // sent, then dictated, then read
+            ("😀", "😀😁", 4, "", 0, "😁", 2), // the two share their first unit
+        ]
+        for (base, typed, caret, rust, rustCaret, text, at) in cases {
+            var carry = AskCarry(base: base, rust: rust, caret: rustCaret)
+            carry.edit(typed, caret: caret)
+            let got = carry.result
+            XCTAssertEqual(got.text, text, "\(base) / \(typed) / \(rust)")
+            XCTAssertEqual(got.caret, at, "\(base) / \(typed) / \(rust)")
+        }
     }
 
     /// #1163, 5.5: after ↵ the answer's frames carry Rust's cleared box again. A letter typed
@@ -2247,13 +2482,8 @@ extension QuickPanelTests {
     /// clear after ↵, dictated words) is always drawn, even when it equals Rust's text before, and a
     /// ↵ that waits does not let a frame draw over a letter.
     func testAFrameRepeatingTheClearedBoxKeepsALetterTypedAfterReturn() throws {
-        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
-            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
-        }
-        let type: (NSTextView, String) -> Void = { editor, text in
-            editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        }
         let (c, field, editor) = try boxWithCursor()
+        let ask: (String, Int, Int) -> [UInt8] = { self.box($0, $1, $2, seen: field.sent) }
         let newline = #selector(NSResponder.insertNewline(_:))
         field.currentEvent = { self.returnKey() }
         type(editor, "hello")
@@ -2298,6 +2528,38 @@ extension QuickPanelTests {
             context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: repeated, keyCode: 36)
     }
 
+    /// The box alone with the cursor, in a window that never shows; its edits go to `reports`.
+    private func boxOffScreen() throws -> (QuickPanelAskField, NSTextView) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 40), styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let field = QuickPanelAskField(frame: NSRect(x: 0, y: 0, width: 300, height: 30))
+        field.delegate = field
+        field.mayTakeCursor = { true }
+        field.onEdited = { [weak self] text, _, rev, _ in self?.reports.append((text, rev)) }
+        window.contentView?.addSubview(field)
+        reports = []
+        field.apply(try ask("", 0, 0, seen: 0))
+        field.takeCursor(in: window, caret: 0)
+        offScreen = window
+        return (field, try XCTUnwrap(field.currentEditor() as? NSTextView))
+    }
+
+    private func ask(_ text: String, _ caret: Int, _ rev: Int, seen: Int) throws -> PanelAsk {
+        try PanelModel.decode(box(text, caret, rev, seen: seen)).ask
+    }
+
+    /// A model whose box holds this, Swift's edit number `seen` the last in it.
+    private func box(_ text: String, _ caret: Int, _ rev: Int, seen: Int) -> [UInt8] {
+        todo {
+            ($0["ask"] as! NSMutableDictionary)
+                .addEntries(from: ["text": text, "caret": caret, "rev": rev, "seen": seen])
+        }
+    }
+
+    private func type(_ editor: NSTextView, _ text: String) {
+        editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
     /// The panel open with the cursor in the box, as after Rust's `focus_box(true)`.
     private func boxWithCursor(_ model: [UInt8]? = nil) throws -> (QuickPanelController, QuickPanelAskField, NSTextView) {
         let (c, _) = try todoPanel(model)
@@ -2324,7 +2586,65 @@ extension QuickPanelTests {
         editor.setSelectedRange(NSRange(location: 1, length: 0))
         XCTAssertEqual(edited.count, 1)
         XCTAssertEqual(events.map(\.kind), [3])
-        XCTAssertEqual(events[0].json, "{\"caret\":1,\"text\":\"a😀\"}")
+        XCTAssertEqual(events[0].json, "{\"caret\":1,\"n\":2,\"rev\":0,\"text\":\"a😀\"}")
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-1 (e2e run 51701225362: a letter after a click in the margin replaced the dictated
+    /// words): a click in the box beside its text, which reaches the box and not its editor, puts
+    /// the caret at the nearest letter and selects nothing; a drag from there selects as it goes.
+    func testAClickBesideTheBoxsTextKeepsItsWords() throws {
+        let words = "The meeting moved to Friday."
+        let (c, field, editor) = try boxWithCursor()
+        let panel = try XCTUnwrap(c.panel)
+        type(editor, words)
+        panel.layoutIfNeeded()
+        let area = field.bounds
+        func event(_ kind: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: kind, location: field.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        func press(_ point: NSPoint) throws {
+            let view = panel.panelView
+            XCTAssertTrue(
+                view.hitTest(view.convert(point, from: field)) === field, "the click reaches the box, not its editor")
+            // AppKit's own path waits for the release.
+            NSApp.postEvent(try event(.leftMouseUp, point), atStart: false)
+            field.mouseDown(with: try event(.leftMouseDown, point))
+            while NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil {}
+        }
+        let left = NSPoint(x: 3, y: area.midY)
+        // Left of the first letter, and above and below the line, past its last letter.
+        let past = area.maxX - QuickPanelAskCell.trailing - 10
+        for (point, caret) in [(left, 0), (NSPoint(x: past, y: 2), 28), (NSPoint(x: past, y: area.maxY - 2), 28)] {
+            editor.setSelectedRange(NSRange(location: 5, length: 0))
+            events = []
+            try press(point)
+            XCTAssertTrue(field.currentEditor() === editor, "the box keeps the cursor")
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: caret, length: 0), "a click at \(point)")
+            XCTAssertEqual(edited.last?["caret"] as? Int, caret, "Rust hears the caret")
+        }
+        try press(left)
+        type(editor, "x")
+        XCTAssertEqual(editor.string, "x" + words, "a letter after the click loses none of the words")
+        try press(left)
+        field.mouseDragged(with: try event(.leftMouseDragged, NSPoint(x: past, y: area.midY)))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 29), "a drag from the margin selects")
+        // Words that land while the button is down are not selected by the rest of the drag.
+        try press(left)
+        c.apply(.update(box("Hi. " + editor.string, 4, 1, seen: field.sent)))
+        XCTAssertEqual(editor.string, "Hi. x" + words)
+        field.mouseDragged(with: try event(.leftMouseDragged, NSPoint(x: past, y: area.midY)))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 4, length: 0), "the drag ended")
+        c.apply(.update(box("x" + words, 0, 2, seen: field.sent)))
+        // An accent or an input method's text is unfinished: a click beside it leaves it alone.
+        editor.setSelectedRange(NSRange(location: 29, length: 0))
+        editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try press(left)
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, "x" + words + "´")
+        editor.unmarkText()
         c.apply(.close(cause: 0))
     }
 
@@ -2348,7 +2668,7 @@ extension QuickPanelTests {
         field.currentEvent = { self.returnKey(repeated: true) }
         XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
         XCTAssertEqual(events.map(\.kind), [4, 4])
-        XCTAssertEqual(events.map(\.json), ["{\"repeat\":false,\"text\":\"hi\\n\\n\"}", "{\"repeat\":true,\"text\":\"hi\\n\\n\"}"])
+        XCTAssertEqual(events.map(\.json), ["{\"repeat\":false,\"rev\":0,\"text\":\"hi\\n\\n\"}", "{\"repeat\":true,\"rev\":0,\"text\":\"hi\\n\\n\"}"])
         XCTAssertEqual(editor.string, "hi\n\n", "Rust clears the box, not Swift")
         c.apply(.close(cause: 0))
         // Without the cursor ↵ is not the box's.
@@ -2366,10 +2686,8 @@ extension QuickPanelTests {
     /// drawn over what was typed since; without the cursor the text is simply drawn; when the box
     /// takes the cursor the caret is Rust's.
     func testRustsTextReachesTheBoxWithoutTakingTheCursor() throws {
-        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
-            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
-        }
         let (c, field, editor) = try boxWithCursor()
+        let ask: (String, Int, Int) -> [UInt8] = { self.box($0, $1, $2, seen: field.sent) }
         editor.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
         editor.insertText("b", replacementRange: NSRange(location: NSNotFound, length: 0))
         events = []
@@ -2425,7 +2743,7 @@ extension QuickPanelTests {
         layout(c)
         XCTAssertFalse(view.askLine.isHidden)
         XCTAssertEqual(view.askLine.stringValue, "Listening…")
-        XCTAssertEqual(view.askLine.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(view.askLine.textColor, Tokens.Color.labelSecondary)
         XCTAssertEqual(view.askLine.accessibilityIdentifier(), "ask-line")
         // The rig finds the box by this id (spec 1049 AC-9, AC-10; e2e::panel_dictation_into_box).
         XCTAssertEqual(view.askField.accessibilityIdentifier(), "ask")
@@ -2433,6 +2751,165 @@ extension QuickPanelTests {
         c.apply(.update(ask("", "")))
         XCTAssertTrue(view.askLine.isHidden)
         XCTAssertNil(view.askLine.toolTip)
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-1, AC-2: the microphone is at the box's end on every tab; a click asks Rust and
+    /// takes no cursor itself; with the cursor in the box the caret and the typed text stay where
+    /// they are, also when Rust answers with `focus_box`; it is in the recording colour while the
+    /// box listens, says whether it is on, and never takes the cursor from the box.
+    func testTheMicrophoneAsksRustAndKeepsTheBoxsCursor() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let mic = view.askMicrophone
+        let click = ["row_id": "ask", "action": "dictate"] as NSDictionary
+        for name in ["v1-todo.json", "v1-chat.json", "v1-dictations.json"] {
+            c.apply(.update(golden(name)))
+            layout(c)
+            let (box, button) = (view.askField.frame, mic.frame)
+            XCTAssertEqual(view.convert(box, from: view.askField.superview).maxX - button.maxX, Tokens.Space.n1, name)
+            XCTAssertTrue(view.hitTest(NSPoint(x: button.midX, y: button.midY)) === mic, name)
+            events = []
+            mic.performClick(nil)
+            XCTAssertEqual(events.map(\.kind), [1], name)
+            XCTAssertEqual(object(events[0].json), click, name)
+            XCTAssertEqual(mic.state, .off, "a click alone does not turn it on")
+            XCTAssertEqual(keyCalls, 0, name)
+        }
+        XCTAssertTrue(mic.acceptsFirstMouse(for: nil), "a click works on a panel that is not key")
+        XCTAssertFalse(mic.acceptsFirstResponder)
+        XCTAssertEqual(mic.accessibilityLabel(), "Dictate")
+        XCTAssertEqual(mic.accessibilityIdentifier(), "ask-microphone")
+
+        c.apply(.update(todo { _ in }))
+        c.apply(.focusBox(true))
+        let editor = try XCTUnwrap(view.askField.currentEditor() as? NSTextView)
+        editor.insertText("Note: end", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.setSelectedRange(NSRange(location: 6, length: 0))
+        mic.performClick(nil)
+        c.apply(.focusBox(true))
+        XCTAssertTrue(c.panel?.firstResponder === editor, "the cursor stays in the box")
+        XCTAssertEqual(editor.string, "Note: end")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 6, length: 0))
+
+        for (phase, on) in [("idle", false), ("listening", true), ("writing", false), ("working", false)] {
+            c.apply(.update(todo { ($0["ask"] as! NSMutableDictionary)["phase"] = phase }))
+            // As drawn, at the left side of the glyph's capsule: red while it listens, else grey.
+            let rep = try XCTUnwrap(mic.bitmapImageRepForCachingDisplay(in: mic.bounds))
+            mic.cacheDisplay(in: mic.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / mic.bounds.width
+            let drawn = try XCTUnwrap(rep.colorAt(x: Int(7.5 * scale), y: Int(8 * scale)))
+            XCTAssertGreaterThan(drawn.alphaComponent, 0.3, phase)
+            XCTAssertEqual(drawn.redComponent - drawn.greenComponent > 0.3, on, "\(phase): \(drawn)")
+            // The cell's is what another process reads; the view's own is empty for any button.
+            XCTAssertEqual(mic.cell?.accessibilityValue() as? Int, on ? 1 : 0, phase)
+        }
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-1: the box and its microphone stay where they are as its line comes and goes, so
+    /// a second click in the same place ends the dictation.
+    func testTheMicrophoneStaysPutWhileTheBoxListens() throws {
+        let (c, _) = try todoPanel()
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let (mic, box) = (view.askMicrophone.frame, view.askField.frame)
+        XCTAssertGreaterThan(mic.height, 0)
+        for (phase, line) in [("listening", "Listening…"), ("writing", "Writing…"), ("idle", "")] {
+            c.apply(.update(todo {
+                ($0["ask"] as! NSMutableDictionary).addEntries(from: ["phase": phase, "line": line])
+            }))
+            layout(c)
+            XCTAssertEqual(view.askMicrophone.frame, mic, phase)
+            XCTAssertEqual(view.askField.frame, box, phase)
+            guard !line.isEmpty else { continue }
+            XCTAssertGreaterThanOrEqual(view.askLine.frame.minY, 0, phase)
+            let text = try XCTUnwrap(view.askField.cell).drawingRect(forBounds: view.askField.bounds)
+            XCTAssertEqual(
+                view.askField.convert(text, to: view).minX,
+                view.askLine.convert(view.askLine.bounds, to: view).minX, "one text edge")
+        }
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-1: the box's text ends before the microphone, and its height is measured at that
+    /// width, so no word is under the button or in a line the box has no room for.
+    func testTheBoxsTextEndsBeforeTheMicrophone() throws {
+        let (c, _) = try todoPanel()
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let field = view.askField
+        let text = try XCTUnwrap(field.cell).drawingRect(forBounds: field.bounds)
+        XCTAssertLessThanOrEqual(field.convert(text, to: view).maxX, view.askMicrophone.frame.minX)
+        // One line up to the microphone, two past it.
+        let font = try XCTUnwrap(field.font)
+        func width(_ s: String) -> CGFloat { NSAttributedString(string: s, attributes: [.font: font]).size().width }
+        var words = "a"
+        while width(words + " a") < text.width - 4 { words += " a" }
+        for (s, tall) in [(words, false), (words + " aaa", true)] {
+            c.apply(.update(todo { ($0["ask"] as! NSMutableDictionary)["text"] = s }))
+            layout(c)
+            XCTAssertEqual(field.frame.height > Tokens.Size.controlHeightLarge, tall, "\(s.count)")
+        }
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-1: the cursor does not move the box's text, and what is typed has all the box's
+    /// lines and ends before the microphone. The editor's own frame is measured: AppKit gives it
+    /// the whole box unless the cell says otherwise, and then one line of three.
+    func testTheTypedTextStaysWhereTheBoxDrawsIt() throws {
+        let (c, _) = try todoPanel()
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let field = view.askField
+        let atRest = try XCTUnwrap(field.cell).drawingRect(forBounds: field.bounds)
+        c.apply(.focusBox(true))
+        layout(c)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        func typed() -> NSRect { editor.convert(editor.bounds, to: field) }
+        XCTAssertEqual(typed(), atRest, "the cursor came")
+        editor.insertText(
+            Array(repeating: "a long question", count: 9).joined(separator: " "),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+        layout(c)
+        let shown = editor.convert(editor.visibleRect, to: field)
+        XCTAssertGreaterThanOrEqual(shown.height, 3 * QuickPanelAskCell.lineHeight, "three lines show")
+        XCTAssertLessThanOrEqual(field.convert(typed(), to: view).maxX, view.askMicrophone.frame.minX)
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-3, AC-4: the placeholder is in the secondary label colour; the accent border and
+    /// the focus ring show around the box exactly while it has the cursor, whoever takes it away.
+    func testTheBoxShowsTheFocusRingWhileItHasTheCursor() throws {
+        let (c, _) = try todoPanel()
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let hint = try XCTUnwrap(view.askField.placeholderAttributedString)
+        XCTAssertEqual(
+            hint.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
+            Tokens.Color.labelSecondary)
+        func rings(_ on: Bool, _ when: String) {
+            XCTAssertEqual(view.askRing.isHidden, !on, when)
+            XCTAssertEqual(view.askField.layer?.borderWidth, on ? Tokens.Size.borderWidth : 0, when)
+        }
+        rings(false, "at rest")
+        c.apply(.focusBox(true))
+        rings(true, "with the cursor")
+        let box = view.convert(view.askField.frame, from: view.askField.superview)
+        XCTAssertEqual(
+            view.askRing.frame, box.insetBy(dx: -Tokens.Size.focusRingWidth, dy: -Tokens.Size.focusRingWidth))
+        XCTAssertEqual(view.askRing.layer?.borderColor, Tokens.Color.focusRing.cgColor)
+        c.apply(.focusBox(false))
+        rings(false, "Rust took the cursor back")
+        c.apply(.focusBox(true))
+        c.panel?.resignKey()
+        rings(false, "the panel stopped being key")
+        // Closed with the cursor in the box, Rust's `focus_box(false)` never coming.
+        c.apply(.focusBox(true))
+        c.apply(.close(cause: 0))
+        open(c)
+        rings(false, "opened again")
+        XCTAssertNil(view.askField.currentEditor())
         c.apply(.close(cause: 0))
     }
 
@@ -2447,7 +2924,7 @@ extension QuickPanelTests {
         let view = try XCTUnwrap(c.panel?.panelView)
         let line = view.askLine
         XCTAssertEqual(line.font?.pointSize, Tokens.Text.subheadline)
-        XCTAssertEqual(line.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(line.textColor, Tokens.Color.labelSecondary)
         for message in ["Nothing heard", "Copied"] {
             c.apply(.update(ask(message)))
             layout(c)
@@ -2571,8 +3048,8 @@ extension QuickPanelTests {
         XCTAssertEqual((json["frame"] as? NSDictionary)?["x"] as? Double, answer.minX - 10)
         XCTAssertEqual(bubble.state.sheetSide, .upRight, "Hyper turns at once (R-54)")
         XCTAssertTrue(c.hopping)
-        XCTAssertEqual(panel.frame, frame, "the old panel leaves from where it was")
-        clock.advance(QuickPanelHop.out + QuickPanelHop.into)
+        XCTAssertEqual(panel.frame, answer.offsetBy(dx: -10, dy: -5), "on its new side at once (#1441)")
+        clock.advance(QuickPanelHop.into)
         XCTAssertFalse(c.hopping)
         XCTAssertEqual(panel.frame, answer.offsetBy(dx: -10, dy: -5))
         XCTAssertTrue(panel.parent === bubble.panel, "still Hyper's child")
@@ -2583,8 +3060,8 @@ extension QuickPanelTests {
 
     /// 5.3 (spec 391 R-38): the grip is in the corner farthest from Hyper: by the side beside it,
     /// and straight above or below on the side the panel leans to (top left when centred, as
-    /// `geometry::layout`), drawn in that corner whatever the size. After a hop it moves to the
-    /// new far corner when the panel shows on the new side, not before.
+    /// `geometry::layout`), drawn in that corner whatever the size. A hop moves it to the new far
+    /// corner with the panel.
     func testGripCornerFollowsTheSide() throws {
         let bubble = makeBubble()
         let (c, panel) = try movingPanel(bubble: bubble)
@@ -2617,8 +3094,6 @@ extension QuickPanelTests {
 
         c.apply(.place(
             frame: NSRect(x: hyper.minX - 368, y: hyper.maxY + 8, width: 360, height: 400), side: 1, hop: true))
-        XCTAssertEqual(grip.corner, .bottomRight, "not before the panel shows on its new side")
-        clock.advance(QuickPanelHop.out)
         XCTAssertEqual(grip.corner, .topLeft)
         XCTAssertEqual(grip.frame.minX, view.bounds.minX)
         XCTAssertEqual(grip.frame.maxY, view.bounds.maxY)
@@ -2845,59 +3320,119 @@ extension QuickPanelTests {
         }
     }
 
-    /// AC-11 (5.2): a hop takes 200 ms: the panel slides 16 pt away from Hyper and fades out over
-    /// the first 80 ms, then shows on the new side, sliding in 16 pt and fading in over 120 ms,
-    /// eased; with Reduce motion it is a 100 ms cross-fade with nothing sliding. Rust's place with
-    /// `hop` runs it too, and `placed` goes at its start.
+    /// AC-11 (5.2, #1441): the hop is one step: the panel is on its new side at once, and its content
+    /// slides in 16 pt and fades in there over 120 ms. In two halves the second one waited for a timer
+    /// that came late, and for 80 to 180 ms the screen showed no panel. Rust's place with `hop` runs
+    /// it too, and `placed` goes at its start. The grip's reset springs 180 ms.
     func testHopTimings() throws {
-        XCTAssertEqual(QuickPanelHop.out, 0.08)
         XCTAssertEqual(QuickPanelHop.into, 0.12)
-        XCTAssertEqual(QuickPanelHop.reduced, 0.05)
         XCTAssertEqual(QuickPanelHop.distance, 16)
         XCTAssertEqual(QuickPanelHop.spring, 0.18)
         let right = frame.offsetBy(dx: 524, dy: 0)
+        let (c, panel) = try movingPanel(side: 1)
+        let timers = clock.delays.count
+        c.apply(.place(frame: right, side: 3, hop: true))
+        XCTAssertEqual(panel.frame, right, "no time on the old side")
+        XCTAssertEqual(events.map(\.kind), [10])
+        XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
+        let into = try XCTUnwrap(hopMotion(panel))
+        XCTAssertEqual(into.duration, QuickPanelHop.into)
+        XCTAssertEqual(controlPoints(into.timingFunction), Tokens.Motion.easing)
+        XCTAssertEqual(number(part(into, "opacity")?.fromValue), 0.01, "never from nothing, as the opening (#1243)")
+        XCTAssertEqual(number(part(into, "opacity")?.toValue), 1)
+        XCTAssertEqual(number(part(into, "transform.translation.x")?.fromValue), 16, "from away on the new side")
+        XCTAssertEqual(number(part(into, "transform.translation.x")?.toValue), 0)
+        XCTAssertEqual(number(part(into, "transform.translation.y")?.fromValue), 0)
+        XCTAssertFalse(panel.hasShadow, "none while it fades")
+        XCTAssertEqual(Array(clock.delays.dropFirst(timers)), [QuickPanelHop.into], "one timer, its end")
+        clock.advance(QuickPanelHop.into)
+        XCTAssertNil(hopMotion(panel))
+        XCTAssertFalse(c.hopping)
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.2 "Drop" (#1441): Hyper let go while the hop still shows, with and without Reduce motion:
+    /// `placed` says where the panel is, on its new side, and the hop ends there.
+    func testADropDuringAHopSaysWhereThePanelIs() throws {
         for reduced in [false, true] {
-            let (c, panel) = try movingPanel(side: 1, reduced: reduced)
-            c.apply(.place(frame: right, side: 3, hop: true))
-            XCTAssertEqual(events.map(\.kind), [10])
-            XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
-            let first = reduced ? QuickPanelHop.reduced : QuickPanelHop.out
-            let second = reduced ? QuickPanelHop.reduced : QuickPanelHop.into
-            let away = try XCTUnwrap(hopMotion(panel))
-            XCTAssertEqual(away.duration, first)
-            XCTAssertEqual(clock.delays.last, first)
-            XCTAssertEqual(controlPoints(away.timingFunction), Tokens.Motion.easing)
-            XCTAssertEqual(number(part(away, "opacity")?.fromValue), 1)
-            XCTAssertEqual(number(part(away, "opacity")?.toValue), 0)
-            if reduced {
-                XCTAssertNil(part(away, "transform.translation.x"), "nothing slides")
-                XCTAssertNil(part(away, "transform.translation.y"))
-            } else {
-                XCTAssertEqual(number(part(away, "transform.translation.x")?.toValue), -16, "away from Hyper")
-                XCTAssertEqual(number(part(away, "transform.translation.y")?.toValue), 0)
-            }
-            clock.advance(first - 0.001)
-            XCTAssertEqual(panel.frame, frame)
-            clock.advance(0.001)
+            let bubble = makeBubble()
+            let (c, panel) = try movingPanel(
+                bubble: bubble, geometry: fakeGeometryFunction, reduced: reduced)
+            c.setGeometryContext([1, 982, 420, 520, 1, 0, 0, 1512, 913])
+            let hyper = bubble.panel.frame
+            let right = NSRect(x: hyper.maxX + 18, y: hyper.minY, width: 400, height: 500)
+            fakeGeometry = FakeGeometry(hopFrom: 1, frame: right, side: 3)
+            let start = NSPoint(x: hyper.midX, y: hyper.midY)
+            bubble.pressBegan(at: start)
+            bubble.beginDrag()
+            bubble.sampleDrag(at: start)
+            clock.advance(0.016)
+            XCTAssertTrue(c.hopping)
             XCTAssertEqual(panel.frame, right)
-            let back = try XCTUnwrap(hopMotion(panel))
-            XCTAssertEqual(back.duration, second)
-            XCTAssertEqual(clock.delays.last, second)
-            XCTAssertEqual(number(part(back, "opacity")?.fromValue), 0)
-            XCTAssertEqual(number(part(back, "opacity")?.toValue), 1)
-            if !reduced {
-                XCTAssertEqual(number(part(back, "transform.translation.x")?.fromValue), 16, "from away on the new side")
-                XCTAssertEqual(number(part(back, "transform.translation.x")?.toValue), 0)
-            }
-            clock.advance(second)
-            XCTAssertNil(hopMotion(panel))
+            events = []
+            bubble.pressEnded(at: start)
+            let said = try XCTUnwrap(object(try XCTUnwrap(events.first { $0.kind == 10 }).json))
+            XCTAssertEqual(said["side"] as? String, "up_right")
+            XCTAssertEqual((said["frame"] as? NSDictionary)?["x"] as? Double, right.minX)
+            clock.advance(QuickPanelHop.into)
             XCTAssertFalse(c.hopping)
-            XCTAssertEqual(clock.now, reduced ? 0.1 : 0.2, accuracy: 1e-9)
+            XCTAssertNil(hopMotion(panel))
             c.apply(.close(cause: 0))
         }
     }
 
-    /// 5.8: after a hop and its 200 ms nothing runs, no animation and no timer, and the panel is
+    /// 5.2, #1235, #1441: a side with no room sends the panel back while its hop still shows: it is in
+    /// the last place at once, with one timer, and lands once.
+    func testAHopDuringAHopEndsInTheLastPlace() throws {
+        let (c, panel) = try movingPanel(side: 1)
+        c.apply(.place(frame: frame.offsetBy(dx: 524, dy: 0), side: 3, hop: true))
+        clock.advance(QuickPanelHop.into / 2)
+        c.apply(.place(frame: frame, side: 1, hop: true))
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertEqual(events.compactMap { object($0.json)?["side"] as? String }, ["up_right", "up_left"])
+        XCTAssertEqual(clock.pending, 1, "the first hop's end is cancelled")
+        clock.advance(QuickPanelHop.into / 2)
+        XCTAssertTrue(c.hopping, "the second hop has its whole time")
+        XCTAssertFalse(panel.hasShadow)
+        clock.advance(QuickPanelHop.into / 2)
+        XCTAssertFalse(c.hopping)
+        XCTAssertNil(hopMotion(panel))
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (5.2, #1243): with Reduce motion the hop is one step: the panel is on its new side at
+    /// once and fades in there over 100 ms, with nothing sliding and no timer before it shows. In two
+    /// halves the second one waited for a timer that came late.
+    func testAReducedHopIsOneStep() throws {
+        let right = frame.offsetBy(dx: 524, dy: 0)
+        let (c, panel) = try movingPanel(side: 1, reduced: true)
+        let timers = clock.delays.count
+        c.apply(.place(frame: right, side: 3, hop: true))
+        XCTAssertEqual(panel.frame, right, "no time on the old side")
+        XCTAssertEqual(events.map(\.kind), [10])
+        XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
+        let fade = try XCTUnwrap(hopMotion(panel))
+        XCTAssertEqual(fade.duration, 0.1)
+        XCTAssertEqual(controlPoints(fade.timingFunction), Tokens.Motion.easing)
+        XCTAssertEqual(number(part(fade, "opacity")?.fromValue), 0.01)
+        XCTAssertEqual(number(part(fade, "opacity")?.toValue), 1)
+        XCTAssertNil(part(fade, "transform.translation.x"), "nothing slides")
+        XCTAssertNil(part(fade, "transform.translation.y"))
+        XCTAssertFalse(panel.hasShadow, "none while it fades")
+        XCTAssertEqual(Array(clock.delays.dropFirst(timers)), [0.1], "one timer, its end")
+        clock.advance(0.1)
+        XCTAssertNil(hopMotion(panel))
+        XCTAssertFalse(c.hopping)
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.8: after a hop and its 120 ms nothing runs, no animation and no timer, and the panel is
     /// whole again (opaque, its content unmoved, its shadow back). Closed during a hop, it lands
     /// at once and leaves nothing running.
     func testNoAnimationAtRestAfterAHop() throws {
@@ -2949,6 +3484,338 @@ extension QuickPanelTests {
         bubble.pressEnded(at: start)
         c.apply(.close(cause: 0))
         XCTAssertFalse(c.watchingScreens)
+    }
+
+    // MARK: #1243: the open, the close and the tabs' motions (5.1, 5.7)
+
+    /// A closed panel, built, whose open and close move, with the test's clock.
+    private func showingPanel(
+        bubble: BubbleController? = nil, reduced: Bool = false
+    ) throws -> (QuickPanelController, QuickPanel) {
+        let (c, panel) = try movingPanel(bubble: bubble, reduced: reduced)
+        c.apply(.close(cause: 0))
+        c.movesOpenAndClose = true
+        return (c, panel)
+    }
+
+    private func showMotion(_ panel: QuickPanel) -> CAAnimationGroup? {
+        panel.panelView.layer?.animation(forKey: QuickPanelShow.key) as? CAAnimationGroup
+    }
+
+    private func scales(_ group: CAAnimationGroup) -> [CATransform3D] {
+        let part = group.animations?.first { ($0 as? CAPropertyAnimation)?.keyPath == "transform" }
+        return ((part as? CAKeyframeAnimation)?.values as? [NSValue])?.map(\.caTransform3DValue) ?? []
+    }
+
+    /// AC-11 (5.1, R-32, #1243): the panel opens with its content drawn, in a 180 ms spring from
+    /// scale 0.94 with a fade that ends at 120 ms, and is whole and still after it; it closes in
+    /// 140 ms, ease-in, to 0.96 with a fade, then is ordered out. With Reduce motion both are a
+    /// 100 ms fade with nothing scaled.
+    func testOpenAndCloseMotions() throws {
+        for reduced in [false, true] {
+            let (c, panel) = try showingPanel(reduced: reduced)
+            c.apply(.open(model: todoModel, frame: frame, side: 1, parented: false))
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertEqual(panel.panelView.rowList.rows.count, 8, "its content is in the first frame")
+            let opens = try XCTUnwrap(showMotion(panel))
+            XCTAssertEqual(opens.duration, reduced ? 0.1 : 0.18)
+            XCTAssertEqual(clock.delays.last, opens.duration)
+            let fadeIn = try XCTUnwrap(part(opens, "opacity"))
+            XCTAssertEqual(fadeIn.duration, reduced ? 0.1 : 0.12)
+            XCTAssertEqual(number(fadeIn.fromValue), 0.01, "never from nothing: that was not drawn")
+            XCTAssertEqual(number(fadeIn.toValue), 1)
+            let grows = scales(opens).map(\.m11)
+            if reduced {
+                XCTAssertEqual(grows, [], "nothing is scaled")
+            } else {
+                XCTAssertEqual(try XCTUnwrap(grows.first), 0.94, accuracy: 1e-9)
+                XCTAssertEqual(try XCTUnwrap(grows.last), 1, accuracy: 1e-9)
+                XCTAssertEqual(grows, grows.sorted(), "it never passes its size")
+                let anchor = try XCTUnwrap(panel.panelView.layer?.anchorPoint)
+                let first = QuickPanelShow.scaled(
+                    0.94, about: NSPoint(x: frame.width, y: 0), in: frame.size, anchor: anchor)
+                XCTAssertTrue(
+                    try CATransform3DEqualToTransform(XCTUnwrap(scales(opens).first), first),
+                    "up and to the left of Hyper, from its bottom right corner")
+            }
+            XCTAssertFalse(panel.hasShadow, "the shadow does not scale with the content")
+            clock.advance(opens.duration)
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+            XCTAssertTrue(panel.hasShadow)
+
+            c.apply(.close(cause: 0))
+            XCTAssertTrue(panel.isVisible, "still on screen while it fades")
+            let closes = try XCTUnwrap(showMotion(panel))
+            XCTAssertEqual(closes.duration, reduced ? 0.1 : 0.14)
+            XCTAssertEqual(clock.delays.last, closes.duration)
+            let fadeOut = try XCTUnwrap(part(closes, "opacity"))
+            XCTAssertEqual(fadeOut.duration, closes.duration)
+            XCTAssertEqual(number(fadeOut.fromValue), 1)
+            XCTAssertEqual(number(fadeOut.toValue), 0)
+            if reduced {
+                XCTAssertTrue(scales(closes).isEmpty, "nothing is scaled")
+            } else {
+                XCTAssertEqual(scales(closes).map(\.m11), [1, 0.96])
+                XCTAssertEqual(
+                    controlPoints(closes.timingFunction),
+                    controlPoints(CAMediaTimingFunction(name: .easeIn)))
+            }
+            clock.advance(closes.duration - 0.001)
+            XCTAssertTrue(panel.isVisible)
+            clock.advance(0.001)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+            XCTAssertTrue(panel.hasShadow)
+            XCTAssertTrue(panel.panelView.takesPointer)
+        }
+    }
+
+    /// 5.1: it scales from the corner nearest Hyper on each side; straight above or below, from the
+    /// place on its edge over Hyper's middle.
+    func testItOpensFromTheCornerNearestHyper() {
+        let panel = NSRect(x: 100, y: 100, width: 420, height: 520)
+        let hyper = NSRect(x: 180, y: 0, width: 96, height: 96)
+        let corners: [(UInt8, NSPoint)] = [
+            (1, NSPoint(x: 420, y: 0)), (2, NSPoint(x: 128, y: 0)), (3, NSPoint(x: 0, y: 0)),
+            (4, NSPoint(x: 420, y: 520)), (5, NSPoint(x: 128, y: 520)), (6, NSPoint(x: 0, y: 520)),
+        ]
+        for (side, corner) in corners {
+            XCTAssertEqual(QuickPanelShow.corner(side: side, panel: panel, hyper: hyper), corner, "side \(side)")
+        }
+        XCTAssertEqual(QuickPanelShow.corner(side: 2, panel: panel, hyper: nil).x, 210, "no Hyper: its middle")
+        // That corner stays where it is while the rest is scaled, wherever the layer's anchor is.
+        for anchor in [NSPoint.zero, NSPoint(x: 0.5, y: 0.5)] {
+            let corner = NSPoint(x: 420, y: 0)
+            let t = QuickPanelShow.scaled(0.94, about: corner, in: panel.size, anchor: anchor)
+            let x = corner.x - anchor.x * 420, y = corner.y - anchor.y * 520
+            XCTAssertEqual(x * t.m11 + t.m41, x, accuracy: 1e-9)
+            XCTAssertEqual(y * t.m22 + t.m42, y, accuracy: 1e-9)
+        }
+    }
+
+    /// R-5, 5.1: while it fades out the panel is closed for everything but the eye: not Hyper's
+    /// child, not watching the screens, no key, no pointer, and no place or focus is taken.
+    func testWhileItFadesOutThePanelIsClosed() throws {
+        let bubble = makeBubble()
+        let (c, panel) = try showingPanel(bubble: bubble)
+        open(c, parented: true)
+        clock.advance(1)
+        c.apply(.focusBox(true))
+        events = []
+        keyCalls = 0
+        c.apply(.close(cause: 0))
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(c.shows)
+        XCTAssertNil(panel.parent)
+        let middle = NSPoint(x: frame.width / 2, y: frame.height / 2)
+        XCTAssertNil(panel.panelView.hitTest(middle))
+        XCTAssertFalse(c.watchingScreens)
+        XCTAssertFalse(panel.canBecomeKey)
+        c.apply(.place(frame: frame.offsetBy(dx: 50, dy: 0), side: 3, hop: true))
+        c.apply(.focusBox(true))
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertEqual(keyCalls, 0)
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertTrue(events.isEmpty)
+        clock.advance(0.14)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    /// R-14b, R-11: a card, a Draft or a pill that takes the panel's place never shows beside it:
+    /// the close with that cause has no motion, and ends one already fading.
+    func testWhatTakesItsPlaceEndsItAtOnce() throws {
+        let (c, panel) = try showingPanel()
+        for fading in [false, true] {
+            open(c)
+            clock.advance(1)
+            if fading {
+                c.apply(.close(cause: 0))
+                clock.advance(0.05)
+            }
+            c.apply(.close(cause: QuickPanelShow.replaced))
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+            XCTAssertTrue(panel.hasShadow)
+        }
+    }
+
+    /// #1266 with 5.1: the panel closed while key is key until Rust passes the keyboard on, so a paste
+    /// asked for during the fade must hear it, or its ⌘V goes to the fading panel.
+    func testAFadingPanelStillKeyCountsAsKey() throws {
+        let (c, panel) = try showingPanel()
+        var key = true
+        c.hasKey = { _ in key }
+        open(c)
+        clock.advance(1)
+        c.apply(.close(cause: 0))
+        XCTAssertTrue(panel.isVisible, "it fades out")
+        XCTAssertFalse(c.shows)
+        XCTAssertTrue(c.keyOrWaiting)
+        key = false
+        XCTAssertFalse(c.keyOrWaiting)
+    }
+
+    /// 5.1, 5.4 (review of PR 1149): opened again while it fades out, it stays on screen, starts at
+    /// rest, and the fade's end does not order it out.
+    func testOpenedAgainWhileItFadesOut() throws {
+        let bubble = makeBubble()
+        let (c, panel) = try showingPanel(bubble: bubble)
+        let list = panel.panelView.rowList
+        list.schedule = clock.schedule
+        let opens = PanelCommand.open(model: todoModel, frame: frame, side: 1, parented: true)
+        c.apply(opens)
+        clock.advance(1)
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        mail.mouseEntered(with: NSEvent())
+        clock.advance(1)
+        XCTAssertTrue(mail.grown)
+        c.apply(.close(cause: 0))
+        clock.advance(0.05)
+        c.apply(opens)
+        XCTAssertTrue(c.shows)
+        XCTAssertNotNil(panel.panelView.hitTest(NSPoint(x: frame.width / 2, y: frame.height / 2)))
+        XCTAssertTrue(panel.parent === bubble.panel)
+        XCTAssertFalse(list.row("mail:14")?.grown ?? true, "nothing grown from the last opening")
+        XCTAssertEqual(showMotion(panel)?.duration, 0.18)
+        clock.advance(1)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(c.watchingScreens, "turned on again")
+        XCTAssertEqual(running(c), [])
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
+        clock.advance(1)
+    }
+
+    /// R-5 (review of #1243): a mail row the pointer enters while the panel fades out leaves no
+    /// timer behind, so it does not grow on a hidden panel.
+    func testARowEnteredDuringTheFadeDoesNotGrowAfterIt() throws {
+        let (c, panel) = try showingPanel()
+        let list = panel.panelView.rowList
+        list.schedule = clock.schedule
+        c.apply(.open(model: todoModel, frame: frame, side: 1, parented: false))
+        clock.advance(1)
+        c.apply(.close(cause: 0))
+        try XCTUnwrap(list.row("mail:14")).mouseEntered(with: NSEvent())
+        XCTAssertEqual(clock.pending, 2, "the fade and the row's wait")
+        clock.advance(0.15)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(clock.pending, 0)
+        clock.advance(1)
+        XCTAssertFalse(list.row("mail:14")?.grown ?? true)
+    }
+
+    /// 5.1 (review of #1243): a close during the opening, and an opening during the close, start from
+    /// how the panel looks at that moment, so nothing jumps; from rest they start whole or at 0.94.
+    func testOpenAndCloseTakeOverFromEachOther() throws {
+        let (c, panel) = try showingPanel()
+        c.presented = { _ in (opacity: 0.6, scale: 0.97) }
+        func starts() throws -> (opacity: CGFloat?, scale: CGFloat) {
+            let motion = try XCTUnwrap(showMotion(panel))
+            let fade = motion.animations?.compactMap { $0 as? CABasicAnimation }.first
+            return (fade?.fromValue as? CGFloat, try XCTUnwrap(scales(motion).first).m11)
+        }
+        func check(_ opacity: CGFloat, _ scale: CGFloat, _ what: String) throws {
+            let start = try starts()
+            XCTAssertEqual(try XCTUnwrap(start.opacity), opacity, accuracy: 1e-6, what)
+            XCTAssertEqual(start.scale, scale, accuracy: 1e-6, what)
+        }
+        let opens = PanelCommand.open(model: todoModel, frame: frame, side: 1, parented: false)
+        c.apply(opens)
+        try check(0.01, 0.94, "opened from rest")
+        clock.advance(0.03)
+        c.apply(.close(cause: 0))
+        try check(0.6, 0.97, "closed while it opens")
+        clock.advance(0.03)
+        c.apply(opens)
+        try check(0.6, 0.97, "opened while it closes")
+        clock.advance(1)
+        XCTAssertTrue(panel.isVisible)
+        c.apply(.close(cause: 0))
+        try check(1, 1, "closed from rest")
+        // Opened again at the very end of the close, when almost nothing of it is left.
+        c.presented = { _ in (opacity: 0, scale: 0.96) }
+        c.apply(opens)
+        try check(0.01, 0.96, "opened as the close ends")
+        c.apply(.close(cause: 0))
+        try check(0, 0.96, "closed as it starts to open")
+        clock.advance(1)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(clock.pending, 0)
+    }
+
+    /// AC-11 (5.7, #1243): a switch of tab moves the filled segment from the old one's place and
+    /// width to the new one's in a 180 ms spring and cross-fades the content in 120 ms, with no
+    /// slide; with Reduce motion the segment fades in 100 ms and the content changes at once.
+    /// Neither runs for a model on the same tab, and nothing is left after them.
+    func testTabMotions() throws {
+        let chat = todo { $0["tab"] = 2 }
+        for reduced in [false, true] {
+            let (c, _) = try todoPanel(reduced: reduced)
+            let view = try XCTUnwrap(c.panel?.panelView)
+            let fill = try XCTUnwrap(view.tabFill.layer)
+            let old = fill.position
+            c.apply(.update(todoModel))
+            XCTAssertEqual(running(c), [], "the same tab")
+            c.apply(.update(chat))
+            XCTAssertEqual(view.tabFill.frame, view.segments[2].frame)
+            let moves = try XCTUnwrap(fill.animation(forKey: QuickPanelView.segmentKey))
+            XCTAssertNotEqual(running(c), [], "a motion is seen")
+            let fades = view.content.layer?.animation(forKey: kCATransition) as? CATransition
+            // A frame drawn before the motion begins would show the new tab whole.
+            XCTAssertEqual(moves.fillMode, .backwards)
+            if reduced {
+                XCTAssertEqual((moves as? CABasicAnimation)?.keyPath, "opacity")
+                XCTAssertEqual(moves.duration, 0.1)
+                XCTAssertNil(fades)
+            } else {
+                XCTAssertEqual(moves.duration, 0.18)
+                let parts = ((moves as? CAAnimationGroup)?.animations ?? []).compactMap { $0 as? CAKeyframeAnimation }
+                XCTAssertEqual(parts.map(\.keyPath), ["position", "bounds"])
+                XCTAssertEqual((parts.first?.values?.first as? NSValue)?.pointValue, old)
+                XCTAssertEqual((parts.first?.values?.last as? NSValue)?.pointValue, fill.position)
+                XCTAssertEqual(fades?.type, .fade)
+                XCTAssertEqual(fades?.duration, 0.12)
+                XCTAssertEqual(fades?.fillMode, .backwards)
+            }
+            clock.advance(0.18)
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+            // Closed in the middle of a switch, nothing runs while hidden (R-5).
+            c.apply(.update(todoModel))
+            c.apply(.close(cause: 0))
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+        }
+    }
+
+    /// #1243 (default, owner may veto): To do's count appearing or going in the same update as a switch
+    /// of tab builds the tabs again, so that switch has no motion: the new tab is there at once, and
+    /// the next switch moves again.
+    func testATabSwitchWithACountComingOrGoingHasNoMotion() throws {
+        func counted(_ n: Int?, tab: Int) -> [UInt8] {
+            todo {
+                (($0["tabs"] as? NSMutableArray)?[0] as? NSMutableDictionary)?["count"] = n.map { $0 as Any } ?? NSNull()
+                $0["tab"] = tab
+            }
+        }
+        let (c, _) = try todoPanel(counted(4, tab: 0))
+        let view = try XCTUnwrap(c.panel?.panelView)
+        for (count, tab) in [(nil, 2), (4, 0)] as [(Int?, Int)] {
+            c.apply(.update(counted(count, tab: tab)))
+            let what = "count \(String(describing: count)), tab \(tab)"
+            XCTAssertNil(view.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey), what)
+            XCTAssertNil(view.content.layer?.animation(forKey: kCATransition), what)
+            // The new tabs get their places in the layout before the next frame.
+            view.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(view.segments[tab].frame.width, 0, what)
+            XCTAssertEqual(view.tabFill.frame, view.segments[tab].frame, what)
+        }
+        c.apply(.update(counted(4, tab: 2)))
+        XCTAssertNotNil(view.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey), "a switch alone moves")
+        c.apply(.close(cause: 0))
     }
 }
 

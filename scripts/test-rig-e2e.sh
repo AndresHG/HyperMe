@@ -185,6 +185,20 @@ for t in $relaunch $setting $update; do
   reads 0 "$t: the copy that opened ended at once" "$t" 'opens() { command sleep 60 & next=$!; scenario; }; sleep() { [ "$1" != 5 ] || { command kill "$next"; wait "$next"; }; }'
 done
 reads 0 "a restart into the old version is no update" $update 'installed_version() { echo 0.3.4; }'
+# Spec 1049 AC-16: the way back. A start takes the panel its variables ask for, and a click on
+# Hyper shows it or takes it away.
+back=the_old_panel_opens_on_the_installed_app
+panels='RIG_READER=reader; session_env=(A=1); has=""; on=""; driver_up() { :; }
+  start_installed() { case "${session_env[*]}" in *HYPERME_NATIVE_PANEL=0*) has=web ;; *) has=native ;; esac; }
+  rig_post() { if [ -n "$on" ]; then on=""; else on=$has; fi; }
+  panel_read() { [ "$on" = native ] || [ "$on" = both ]; }
+  sheet_drawn() { if [ "$on" = web ] || [ "$on" = both ]; then echo true; else echo false; fi; }'
+reads 1 "the switch opens the old panel, also after a relaunch, and without it the native one" $back "$panels"
+reads 0 "a switch that does nothing is red" $back "$panels; start_installed() { has=native; }"
+reads 0 "the old panel without the switch is red" $back "$panels; start_installed() { has=web; }"
+reads 0 "a switch lost at a relaunch is red" $back "$panels; press_relaunch() { ends; opens; has=native; }"
+reads 0 "both panels at once are red" $back "$panels; start_installed() { has=both; }"
+reads 0 "with the switch, no reader proves nothing" $back "$panels; RIG_READER=''"
 }
 
 # A test that reads two things fails when only one of them is there.
@@ -596,6 +610,15 @@ verdict_is 1 "R-17 (web sheet): Waiting with no row is red (home_waiting gave no
 verdict_is 1 "R-17 (web sheet): a Waiting row of another account is red" web "Google Calendar calendar wants your OK before HyperMe reads it for rig" Chat
 verdict_is 1 "R-14 (web sheet): reopening on Today after closing on Chat is red (sheet_closed kept nothing)" web "$ok_row" Today
 verdict_is 1 "R-14 (web sheet): no tab read on reopening is red" web "$ok_row" ""
+
+update() { setup s3 > /dev/null && panel_update_verdict "$@"; }
+verdict_is 0 "AC-16: Hyper kept in all three starts, one panel in each" update "150 590" "150 590" "150 591" "150 590" false true no
+verdict_is 1 "AC-16: Hyper back at the bottom centre after the update is red" update "150 590" "464 590" "150 590" "150 590" false true no
+verdict_is 1 "AC-16: Hyper moved by the way back is red" update "150 590" "150 590" "464 590" "150 590" false true no
+verdict_is 1 "AC-16: Hyper not seen on the return is red" update "150 590" "150 590" "150 590" "" false true no
+verdict_is 1 "AC-16: a web sheet drawn after the update is red (two panels, or the old one)" update "150 590" "150 590" "150 590" "150 590" true true no
+verdict_is 1 "AC-16: no web sheet on the way back is red (no panel)" update "150 590" "150 590" "150 590" "150 590" false false no
+verdict_is 1 "AC-16: the native panel beside the web sheet is red (two panels)" update "150 590" "150 590" "150 590" "150 590" false true yes
 
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
@@ -1011,11 +1034,30 @@ verdict_is 1 "AC-10: the words at the end, not at the caret, are red" box "Note:
 verdict_is 1 "AC-10: the words replacing the box's text are red" box "The meeting moved to Friday." "Note: " " end" "The meeting moved to Friday." 3 3
 verdict_is 1 "AC-10: ↵ during Writing… that asked Chat is red" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." 3 4
 verdict_is 1 "AC-10: an unread store proves nothing" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." "" ""
+microphone() { setup s5 > /dev/null && panel_microphone_verdict "$@"; }
+verdict_is 0 "#1329: two clicks on the microphone leave the words in the box, unsent" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 3 3
+verdict_is 1 "#1329: a box without the words is red" microphone "" "The meeting moved to Friday." 1 0 3 3
+verdict_is 1 "#1329: a microphone not on while it listens is red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 0 0 3 3
+verdict_is 1 "#1329: a microphone still on after is red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 1 3 3
+verdict_is 1 "#1329: words sent by themselves are red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 3 4
+verdict_is 1 "#1329: an unread store proves nothing" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 "" ""
+margin() { setup s5 > /dev/null && panel_margin_verdict "$@"; }
+verdict_is 0 "#1329: a letter typed after a click left of the box's text goes before it" margin "xThe words." "xThe words." yes
+verdict_is 1 "#1329: a letter that replaced the box's text is red" margin "x" "xThe words." yes
+verdict_is 1 "#1329: a letter that went elsewhere is red" margin "The words." "xThe words." yes
+verdict_is 1 "#1329: a box that lost its cursor is red" margin "xThe words." "xThe words." ""
+letter() { setup s5 > /dev/null && panel_letter_verdict "$@"; }
+verdict_is 0 "#1176: the letter after ↵ alone in the box, the question asked once" letter x x 1 2
+verdict_is 1 "#1176: the sent question back in the box is red" letter "how many daysx" x 1 2
+verdict_is 1 "#1176: the letter lost is red" letter "" x 1 2
+verdict_is 1 "#1176: a question asked twice is red" letter x x 1 3
+verdict_is 1 "#1176: an unread count proves nothing" letter x x "" ""
 cancel() { setup s5 > /dev/null && panel_box_cancel_verdict "$@"; }
-verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7
-verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7
-verdict_is 1 "AC-10: the line still Listening… after Esc is red" cancel "Keep this" "Keep this" "Listening…" 7 7
-verdict_is 1 "AC-10: a dictation done after Esc is red" cancel "Keep this" "Keep this" "" 7 8
+verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7 listening
+verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7 listening
+verdict_is 1 "AC-10: the line still Listening… after Esc is red" cancel "Keep this" "Keep this" "Listening…" 7 7 listening
+verdict_is 1 "AC-10: a dictation done after Esc is red" cancel "Keep this" "Keep this" "" 7 8 listening
+verdict_is 1 "AC-10: words that land after Esc while writing are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 8 writing
 
 # 7.6 (AC-7's Chat part): Chat's read failed, then Retry.
 chat_failed='{"id":"note","role":"AXStaticText","value":"Couldn'"'"'t read your chats."}\n'
@@ -1696,6 +1738,20 @@ size_expect() { # <case> <size_case args...>
   if size_case "$@"; then pass "R-40: $name"; else fail "R-40: $name"; fi
 }
 size_expect "the remembered size after a restart is green" 0 420 520 380 460
+room_case() { # <want status> <shown h> <saved w> <saved h>
+  local got=0
+  (
+    setup size > /dev/null
+    size_tree "$work/opened.jsonl" 420 "$2"
+    echo "{\"quick_panel_size\":{\"w\":$3,\"h\":$4}}" > "$work/size.json"
+    panel_room_verdict "$work/opened.jsonl" "$work/size.json" 380 5000
+  ) > /dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+room_expect() { local name=$1; shift; if room_case "$@"; then pass "#1235: $name"; else fail "#1235: $name"; fi; }
+room_expect "the height kept when only the width changed is green" 0 545 380.0 5000.0
+room_expect "the height shown for lack of room remembered is red" 1 545 380 545
+room_expect "a panel that was not short of room is red" 1 5000 380 5000
 size_expect "the default size after a restart (today's app) is red" 1 420 520 420 520
 size_expect "a size 2 pt off the remembered one is red" 1 420 520 382 458
 size_expect "a first opening at another size than 420 by 520 is red" 1 380 460 380 460

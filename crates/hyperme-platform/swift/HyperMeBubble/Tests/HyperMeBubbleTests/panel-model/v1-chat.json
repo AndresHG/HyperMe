@@ -5,6 +5,7 @@
     "phase": "idle",
     "placeholder": "Ask Hyper",
     "rev": 0,
+    "seen": 0,
     "text": "And on Friday?"
   },
   "chat": {

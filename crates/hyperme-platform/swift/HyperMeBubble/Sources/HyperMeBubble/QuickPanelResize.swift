@@ -50,35 +50,25 @@ func gripCentred(side: UInt8, panel: NSRect, hyper: NSRect?) -> Bool {
     return abs(panel.midX - hyper.midX) < 0.5
 }
 
-/// The hop's motion (5.2): 200 ms, the old panel sliding 16 pt away from Hyper and fading out over
-/// the first 80 ms, the new one sliding in 16 pt and fading in over the last 120 ms; with Reduce
-/// motion a 100 ms cross-fade (half out, half in) with nothing sliding. And the grip's reset: a
-/// 180 ms spring, none with Reduce motion.
+/// The hop's motion (5.2), one step: the panel is on its new side at once, and its content slides in
+/// 16 pt and fades in there over 120 ms; with Reduce motion it fades in over 100 ms, with nothing
+/// sliding (#1243, #1441). And the grip's reset: a 180 ms spring, none with Reduce motion.
 enum QuickPanelHop {
-    /// No token for this one: spec 1049, 5.2.
-    static let out: TimeInterval = 0.08
     static let into = Tokens.Motion.fast
-    /// Each half of the cross-fade with Reduce motion; no token either.
-    static let reduced: TimeInterval = 0.05
+    /// The fade in with Reduce motion, the whole hop.
+    static let reduced = QuickPanelMotion.reducedFade
     static let distance = Tokens.Space.n4
     /// The place that answers the grip's reset springs this long; no other place does.
     static let spring = Tokens.Motion.base
     /// The key of the hop's animation on the panel's content.
     static let key = "quickPanel.hop"
 
-    /// The hop at `t` seconds from its start, linear in each phase: the content's opacity, its
-    /// distance from its place away from Hyper, and whether it shows on the new side yet. The
-    /// animations run the same values, eased; the render test draws its frames from this.
-    static func look(at t: TimeInterval, reduced: Bool = false) -> (opacity: CGFloat, distance: CGFloat, arrived: Bool) {
-        let first = reduced ? Self.reduced : out
-        let second = reduced ? Self.reduced : into
-        let slide = reduced ? 0 : distance
-        if t < first {
-            let p = CGFloat(max(t, 0) / first)
-            return (1 - p, slide * p, false)
-        }
-        let p = CGFloat(min((t - first) / second, 1))
-        return (p, slide * (1 - p), true)
+    /// The hop at `t` seconds from its start, linear: the content's opacity, and its distance from its
+    /// place away from Hyper. The animation runs the same values, eased; the render test draws its
+    /// frames from this.
+    static func look(at t: TimeInterval) -> (opacity: CGFloat, distance: CGFloat) {
+        let p = CGFloat(min(max(t, 0) / into, 1))
+        return (p, distance * (1 - p))
     }
 
     /// The unit direction away from Hyper on `side`, along the axes the hop from `from` to `to`
@@ -100,6 +90,12 @@ enum QuickPanelHop {
         guard u < 1 else { return 1 }
         let k = 7.0
         return 1 - exp(-k * u) * (1 + k * u)
+    }
+
+    /// `value` at each step of the 180 ms spring, for a keyframe animation on a layer (120 a second).
+    static func springValues<T>(_ value: (CGFloat) -> T) -> [T] {
+        let steps = Int((spring * 120).rounded(.up))
+        return (0...steps).map { value(CGFloat(springProgress(Double($0) / Double(steps)))) }
     }
 }
 
@@ -142,7 +138,7 @@ final class QuickPanelGrip: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.size, height: Self.size))
         wantsLayer = true
         // Not the tertiary label: that is a disabled control's (docs/DESIGN.md, "Behaviour").
-        lines.strokeColor = Tokens.Color.pillLabelSecondary.cgColor
+        lines.strokeColor = Tokens.Color.labelSecondary.cgColor
         lines.fillColor = nil
         lines.lineWidth = Tokens.Size.borderWidth
         lines.lineCap = .round

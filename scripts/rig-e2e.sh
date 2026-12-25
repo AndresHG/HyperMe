@@ -112,8 +112,9 @@ finish() {
 # with one open issue (rig/github/panel.toml) and one overdue task. `panel-twelve` is the same
 # with eight more tasks for today: twelve rows. `panel-http` is `panel` with the event's meeting
 # link on plain http:// (rig/google/panel-http.toml), which Join refuses (7.6's red line).
-# `websheet` is `panel` launched without HYPERME_NATIVE_PANEL: the web quick sheet the owner uses
-# until slice 7 turns the native panel on. `empty`, no press and no Google account: To do has
+# `websheet` is `panel` launched with HYPERME_NATIVE_PANEL=0: the web quick sheet, the way back
+# until 0.4 removes it. `update`, no press and no Google account: its test leaves the folder as
+# 0.3.4 did and starts the app again, as an update does. `empty`, no press and no Google account: To do has
 # nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
 # the day starting 3 to 4 minutes after the scenario is written (the header's date turn).
 # `tabturn`, no press, no Google account and no task, with the day starting 2 to 3 minutes after
@@ -281,8 +282,8 @@ scenario() {
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
     # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
-    # `cards`', `historyoff`'s or `size`'s.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != size ]; then
+    # `cards`', `historyoff`'s, `size`'s or `update`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != size ] && [ "$1" != update ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -351,18 +352,19 @@ start_app() {
 # launch <scenario>: starts the app under it and opens the driver's session.
 launch() {
   # No walkthrough when the app is opened again: the runner grants no permission (#1028).
-  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
+  # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, in
+  # `websheet` and while a test sets `web_panel`.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
-  # `websheet` keeps the web sheet: the switch is on only when it is exactly 1.
-  local native=1 idle_ms idle_env=()
-  if [ "$started" = websheet ]; then native=""; fi
+  local idle_ms idle_env=()
+  unset HYPERME_NATIVE_PANEL
+  if [ "$started" = websheet ] || [ "${web_panel:-}" = 1 ]; then export HYPERME_NATIVE_PANEL=0; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
   if [ -n "$idle_ms" ]; then idle_env=("HYPERME_RIG_SHEET_IDLE_MS=$idle_ms"); fi
   # #1301: stand-ins for the tools the app starts, none of which may run.
   other_tools "$work/other-tools" "$work/other-tools.txt"
-  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   driver_up || return 1
   baseline=$(windows)

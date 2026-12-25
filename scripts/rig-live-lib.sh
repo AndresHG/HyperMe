@@ -160,7 +160,8 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
 # nearest Hyper's middle stays within DRAG_HOLD_PT of the settled one. A change past that opens a
 # hop: for DRAG_HOP_MS any offset is allowed, then the panel must be on Hyper's other side on
 # some axis (else it moved without a hop), its new offset settles, and another hop may not start
-# within DRAG_HOP_BACK_MS (R-7). AC-6's drag goes through a hop, so a drag with none is red.
+# within DRAG_HOP_BACK_MS (R-7; the exception for a side with no room at all, #1235, needs a far
+# faster drag than this one). AC-6's drag goes through a hop, so a drag with none is red.
 # AC-6's one `placed` per hop with the new side, and Hyper's set_sheet_open side following it, are
 # drag_log_verdict's, below; the live job judges both (drag_full_verdict). Not here: R-19's other
 # exception (while the panel shrinks, the offset is the one geometry gives for that frame; a shrink
@@ -599,13 +600,84 @@ grip_verdict() { # <folder>
   return "$bad"
 }
 
+# #1239 AC-6 (5.2, D-10): a panel made very tall, then one made very wide, by real drags of the grip,
+# is carried by a real drag of Hyper to where its side is too small to use, and dropped. <folder>
+# holds, for `tall` and `wide`: <name>-opened.jsonl (after the click on Hyper), <name>-made.jsonl (after the grip's drag), <name>-dropped.jsonl
+# (after the drop), <name>-hyper.txt (Hyper's centre at rest there) and <name>-frames.tsv, whose
+# `# usable` line is the screen's. Green when each lies on Hyper's other side (below; to the right),
+# at least 360 by 400, inside the 12 pt margin (within 1 pt). Not measured (3) when the panel did not
+# open for one, or when the case is not the one meant: its old side still usable, or the other side with
+# room for the whole size made, where it hopped before #1239 too. Says each fault.
+hop_verdict() { # <folder>
+  local d=$1 name made dropped got bad=0 unmeasured=0
+  for name in tall wide; do
+    [ -r "$d/$name-opened.jsonl" ] || { echo "$name: not measured: the panel never opened for it"; unmeasured=1; continue; }
+    if ! made=$(panel_window_frame "$d/$name-made.jsonl"); then echo "$name: no panel read after the grip's drag"; bad=1; continue; fi
+    if ! dropped=$(panel_window_frame "$d/$name-dropped.jsonl"); then echo "$name: no panel read after the drop"; bad=1; continue; fi
+    got=0
+    awk -v n="$name" -v m="$made" -v f="$dropped" -v h="$(cat "$d/$name-hyper.txt" 2> /dev/null)" \
+      -v u="$(sed -n 's/^# usable //p' "$d/$name-frames.tsv" 2> /dev/null | head -1)" 'BEGIN {
+        if (split(h, p, " ") != 2 || split(u, s, " ") != 4) { print n ": not measured: Hyper or the usable area was not found after the drop"; exit 3 }
+        split(m, a, " "); split(f, b, " ")
+        # Along the axis the panel is long on: 48 pt is half of Hyper, 8 the gap, 12 the margin.
+        k = (n == "tall") ? 2 : 1; least = (n == "tall") ? 400 : 360
+        old = p[k] - 56 - s[k] - 12
+        new = s[k] + s[k + 2] - 12 - p[k] - 56
+        if (old >= least) { printf "%s: not measured: Hyper rests at %s, where the old side still has %d pt\n", n, h, old; exit 3 }
+        if (a[k + 2] <= new) { printf "%s: not measured: the panel was made %d pt, and the other side has %d\n", n, a[k + 2], new; exit 3 }
+        if (b[k] < p[k] + 55) { printf "%s: dropped at %s, the panel is not on the other side of Hyper (%s)\n", n, f, h; bad = 1 }
+        if (b[3] < 359 || b[4] < 399) { printf "%s: dropped, the panel is %d by %d, under 360 by 400\n", n, b[3], b[4]; bad = 1 }
+        if (b[1] < s[1] + 11 || b[2] < s[2] + 11 || b[1] + b[3] > s[1] + s[3] - 11 || b[2] + b[4] > s[2] + s[4] - 11) {
+          printf "%s: dropped at %s, the panel passes the margin of the usable area (%s)\n", n, f, u; bad = 1
+        }
+        exit bad
+      }' || got=$?
+    case "$got" in 0) ;; 3) unmeasured=1 ;; *) bad=1 ;; esac
+  done
+  if [ "$bad" = 1 ]; then return 1; fi
+  if [ "$unmeasured" = 1 ]; then return 3; fi
+}
+
+# #1243 (5.1): the panel closed by a real click on Hyper fades out before it leaves the screen.
+# <folder>/frames.tsv is the sampler's file from before the click (its `# clock` as in
+# reset_verdict), <folder>/log.json the panel's notes from then. Green when the panel's window was
+# last on screen FADE_MIN_MS to FADE_MAX_MS after Rust closed it: the fade is 140 ms (100 with Reduce
+# motion), and one hidden at once is gone within a frame or two. Not measured (3) with no frames or
+# no clock. The window's own opacity is not read: only that it stays, then goes.
+# Not measured either when the samples cannot tell: a gap in them over FADE_MIN_MS, or sampling that
+# ended before FADE_MAX_MS. A slow main thread also delays the window's leaving, so this shows that
+# it does not leave at once, not how it looks; the Swift tests hold the motion itself.
+FADE_MIN_MS=80
+FADE_MAX_MS=500
+fade_verdict() { # <folder>
+  local d=$1 clock at
+  [ -r "$d/frames.tsv" ] || { echo "not measured: no frames at $d (the panel never opened)"; return 3; }
+  clock=$(sed -n 's/^# clock \([0-9][0-9]*\)$/\1/p' "$d/frames.tsv" | head -1)
+  [ -n "$clock" ] || { echo "not measured: the frames carry no clock"; return 3; }
+  at=$(jq -r '[.[] | select(.what == "closed")][0].at // empty' "$d/log.json" 2> /dev/null)
+  [ -n "$at" ] || { echo "a real click on Hyper did not close the panel (no note of it)"; return 1; }
+  awk -F'\t' -v clock="$clock" -v at="$at" -v least="$FADE_MIN_MS" -v most="$FADE_MAX_MS" '
+    /^#/ || NF < 9 { next }
+    { n++; end = $1; if ($6 != "-") { seen = 1; last = $1; gone = "" } else if (gone == "") gone = $1 }
+    END {
+      if (!seen) { print "not measured: the panel is in none of the " n + 0 " frames"; exit 3 }
+      stayed = clock + last - at
+      if (gone == "" && stayed <= most) { printf "not measured: the frames end %d ms after the close, the panel still on screen\n", stayed; exit 3 }
+      if (gone == "") { print "the panel was still on screen in the last frame"; exit 1 }
+      if (clock + gone - at < least) { printf "the panel left within %d ms of its close, under %d: it did not fade\n", clock + gone - at, least; exit 1 }
+      if (stayed < least) { printf "not measured: no frame from %d to %d ms after the close, when the panel left\n", stayed, clock + gone - at; exit 3 }
+      if (stayed > most) { printf "the panel left %d ms after its close, over %d\n", stayed, most; exit 1 }
+      printf "on screen for %d ms after its close\n", stayed
+    }' "$d/frames.tsv"
+}
+
 # AC-6a (5.2, "Hyper moved without a drag"): Reset position glides Hyper to the bottom centre with
 # the panel open; Rust places the panel again once the glide is over. <folder>/frames.tsv is the
 # sampler's file (`rig-windows frames`, whose `# clock` is the Unix ms of its 0 ms), from before
 # Reset position to after it; <folder>/log.json the panel's notes from just before it. Green when
 # Rust sent exactly one `place`, no earlier than RESET_EARLY_MS before Hyper's last move (the
 # glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the
-# hop's 200 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
+# hop's 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
 # measured (3) with no frames, no clock or usable area in them, a Hyper that did not glide, or a
 # panel that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
 RESET_EARLY_MS=20
@@ -884,7 +956,94 @@ panel_click_outside_verdict() {
   if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "a click in the fixture's field left the panel on screen"; bad=1; fi
   if ! in_front "$d/after.state"; then echo "after the click the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
   if [ "$(state_of "$d/after.state" sel)" != 0,0 ]; then echo "the click did not reach the fixture's field (caret at $(state_of "$d/after.state" sel), not 0,0)"; bad=1; fi
-  return "$bad"
+  [ "$bad" = 0 ] || return 1
+  # With an empty field the caret is at its start whether or not the click landed.
+  if ! [ "$(state_of "$d/after.state" text)" -ge 1 ] 2> /dev/null; then echo "not measured: the fixture's field was empty"; return 3; fi
+}
+
+# panel_outside_ways_verdict <folder>: #1256: what panel_click_outside_verdict asks, after each other
+# way of opening the panel, a folder each: ⌥Space (shortcut), Hyper dragged with the panel open
+# (drag), ⌥Space with Hyper hidden (hidden), over a Draft (draft), and over that Draft again once
+# it came back (returned). The Draft is back, no longer parked, each time. Says each fault with its
+# way; not measured when none is red and a way was not run.
+panel_outside_ways_verdict() {
+  local way said got bad=0 unread=0
+  for way in shortcut drag hidden draft returned; do
+    got=0
+    if [ -e "$1/$way/dragged-shut" ]; then echo "$way: the drag of Hyper closed the panel"; bad=1; continue; fi
+    said=$(panel_click_outside_verdict "$1/$way") || got=$?
+    if [ -n "$said" ]; then echo "$way: ${said//$'\n'/; }"; fi
+    case "$got" in
+      0)
+        case "$way" in draft | returned)
+          if [ "$(cat "$1/$way/back" 2> /dev/null)" != yes ]; then echo "$way: the Draft did not come back when the panel closed"; bad=1; fi ;;
+        esac ;;
+      3) unread=1 ;;
+      *) bad=1 ;;
+    esac
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$unread" = 0 ] || return 3
+}
+
+# draft_follows_verdict <folder>: #1251: Hyper is dragged DRAFT_FAR_PT to the left, the panel opened
+# there, Hyper sent home by Reset position and Draft picked at once. Each round <n> has
+# <n>-panel.jsonl (the panel before), <n>-log.json (Rust's notes since) and <n>-hyper.txt (Hyper's
+# centre at rest, "x y"). A round counts when the Draft's first card opened after Hyper was sent and
+# before the panel was placed again, and the panel's old middle is more than 2 points from Hyper's
+# new one. In each of those the card's middle is within 2 points of Hyper's. Not measured when no
+# round counts. Says each fault.
+DRAFT_ROUNDS=3
+# shellcheck disable=SC2034 # read by rig-live.sh
+DRAFT_FAR_PT=300
+draft_follows_verdict() {
+  local d=$1 n x old got counted=0 bad=0
+  for ((n = 1; n <= DRAFT_ROUNDS; n++)); do
+    x=$(cut -d ' ' -f 1 "$d/$n-hyper.txt" 2> /dev/null)
+    old=$(panel_window_frame "$d/$n-panel.jsonl" | awk '{ print $1 + $3 / 2 }')
+    got=$(jq -r '[.[].what] as $w | ($w | index("hyper_moved")) as $m | ($w | index("draft")) as $c | ($w | index("place")) as $p
+      | if $m != null and $c != null and $m < $c and ($p == null or $p > $c) then .[$c] | .x + .w / 2 else empty end' "$d/$n-log.json" 2> /dev/null)
+    if ! is_count "$x" || [ -z "$old" ] || [ -z "$got" ] || near "$old" "$x"; then continue; fi
+    counted=$((counted + 1))
+    if ! near "$got" "$x"; then echo "round $n: the Draft opened with its middle at $got, not at Hyper's $x"; bad=1; fi
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$counted" -gt 0 ] || { echo "not measured: in no round did the Draft open between Hyper's move and the panel's"; return 3; }
+  echo "$counted of $DRAFT_ROUNDS rounds counted"
+}
+near() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; exit !(d <= 2 && d >= -2) }'; }
+
+# panel_again_verdict <folder>: #1271: rounds.txt has one line a round, `<round> window=<yes|no>
+# rust=<true|false> hyper=<true|false>`, read once a real Esc and a real click on Hyper at about the
+# same moment, in either order, are over: whether the panel's window is on screen, whether Rust
+# holds the panel for open, and what Rust last told Hyper. The three agree in each of the
+# PANEL_AGAIN_ROUNDS rounds. Not measured when fewer than two rounds ended open: then hardly an opening came right after a close. After the
+# last, ⌥Space opens the panel with the cursor in the box (box.jsonl), a click on Hyper closes it,
+# and a real letter lands in the fixture's field. Says each fault.
+PANEL_AGAIN_ROUNDS=8
+panel_again_verdict() {
+  local d=$1 bad=0 n line before after
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
+    line=$(grep "^$n " "$d/rounds.txt" 2> /dev/null)
+    case "$line" in
+      "$n window=yes rust=true hyper=true" | "$n window=no rust=false hyper=false") ;;
+      "") echo "round $n was not read"; bad=1 ;;
+      *) echo "after Esc and a click on Hyper at once the panel's window, Rust and Hyper do not agree: $line"; bad=1 ;;
+    esac
+  done
+  if ! box_has_cursor "$d/box.jsonl"; then echo "⌥Space at the end did not open the panel with the cursor in the box"; bad=1; fi
+  if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "the panel did not close at the end"; bad=1; fi
+  if ! in_front "$d/after.state"; then echo "at the end the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+  before=$(state_of "$d/before.state" text)
+  after=$(state_of "$d/after.state" text)
+  if ! [ "${before:-x}" -ge 0 ] 2> /dev/null || [ "${after:-}" != $((before + 1)) ]; then
+    echo "a letter typed at the end did not land in the fixture's field (its text ${before:-unread}, then ${after:-unread})"
+    bad=1
+  fi
+  [ "$bad" = 0 ] || return 1
+  n=$(grep -c ' window=yes ' "$d/rounds.txt")
+  [ "$n" -ge 2 ] || { echo "not measured: the panel opened again in only $n of the $PANEL_AGAIN_ROUNDS rounds"; return 3; }
 }
 
 # panel_dictation_pastes_verdict <folder> <text>: issue 561, AC-9: with the panel opened over the
@@ -1424,17 +1583,106 @@ unreliable_checks() {
     done
 }
 
+# open_times <perf log> <mark>: each click on Hyper (`click`) to the first frame after it (<mark>:
+# `drawn sheet` for the web panel, `drawn panel` for the native one), in ms, one a line, in order.
+open_times() {
+  [ -r "$1" ] || return 0
+  sort -t "$(printf '\t')" -k2,2n "$1" | awk -F '\t' -v mark="$2" '
+    $1 == "click" { click = $2; open = 1 }
+    $1 == mark && open { printf "%.1f\n", ($2 - click) / 1e6; open = 0 }'
+}
+# AC-13, R-18: OPEN_MS_STARTS starts of the app for each panel, each with its first open and then
+# OPEN_MS_OPENS ordinary ones. A block is one start, since a first open needs a fresh one.
+OPEN_MS_STARTS=6
+OPEN_MS_OPENS=10
+# One refresh of a 60 Hz display.
+OPEN_MS_MARGIN=16.7
+# open_sides <n>: the panels in the order of the nth pair of starts. They take turns, and turns at
+# going first, so a runner that slows down or speeds up favours neither.
+open_sides() { if [ $(($1 % 2)) = 1 ]; then echo web; echo native; else echo native; echo web; fi; }
+# panel_open_verdict <folder>: AC-13, from open-ms-<web|native>-<start>.tsv there (open_times). Red
+# when the native panel's ordinary opens are slower at the median by more than OPEN_MS_MARGIN, or
+# when an open is missing: a start short of one may have lost its first. The first opens are
+# reported, never judged: with six a side, two equal panels can differ by 114 to 153 ms (the
+# simulation of 25 December 2026, in #1330). Always says both medians and their difference; the interval is
+# a bootstrap's, the opens drawn again 4000 times, with no regard to which start they came from. Slice 7 takes the web panel away; its recorded
+# numbers (docs/results/) then stand in for the first side.
+panel_open_verdict() {
+  python3 -I - "$1" "$OPEN_MS_STARTS" "$OPEN_MS_OPENS" "$OPEN_MS_MARGIN" << 'PY'
+import random, statistics, sys
+
+folder, starts, opens, margin = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+first, rest, short = {"web": [], "native": []}, {"web": [], "native": []}, False
+for side in first:
+    for start in range(1, starts + 1):
+        try:
+            with open(f"{folder}/open-ms-{side}-{start}.tsv") as f:
+                times = [float(line) for line in f]
+        except (OSError, ValueError):
+            times = []
+        if len(times) != opens + 1:
+            print(f"{side}, start {start}: {len(times)} of {opens + 1} opens timed")
+            short = True
+            continue
+        first[side].append(times[0])
+        rest[side] += times[1:]
+draw = random.Random(1)
+
+
+def say(what, times):
+    web, native = times["web"], times["native"]
+    if not web or not native:
+        print(f"{what}: nothing to compare")
+        return 0
+    median = statistics.median
+    slower = median(native) - median(web)
+    again = sorted(
+        median(draw.choices(native, k=len(native))) - median(draw.choices(web, k=len(web)))
+        for _ in range(4000))
+    count = f"{len(web)} each" if len(web) == len(native) else f"{len(web)} and {len(native)}"
+    what = what.replace("N each", count)
+    print(f"{what}: web median {median(web):.1f} ms, native {median(native):.1f}; native slower by "
+          f"{slower:.1f} ms (95% interval {again[99]:.1f} to {again[3899]:.1f})")
+    return slower
+
+
+slower = say("ordinary opens, N each", rest)
+say("first opens, N each, not judged", first)
+if slower > margin:
+    print(f"the native panel is slower by more than one frame ({margin} ms)")
+sys.exit(1 if short or slower > margin else 0)
+PY
+}
+
+# PANEL_LOOK_PERMILLE: the panel's own limit, about a row's icon, since what changes with the day is
+# left out. panel_look_ignored <tree>: what that is (AC-12), from the reader's lines, as the window
+# tool's compare takes it: the window's width, then `x,y,w,h` from its top left for the header's date
+# (up to the Open button, so a longer date is covered), the event's time and words (up to Join) and
+# the right end of the mail row's first line, its age. Fails when one of them is not in the tree.
+# shellcheck disable=SC2034 # read by rig-live.sh
+PANEL_LOOK_PERMILLE=3
+panel_look_ignored() {
+  jq -ers '
+    def by(f): [.[] | select((.frame | type) == "array" and f)][0].frame;
+    by(.role == "AXWindow") as $w | by(.id == "date") as $d | by(.id == "open-home") as $o
+    | by((.id // "") | startswith("row:event:")) as $e | by((.id // "") | startswith("join:event:")) as $j
+    | by((.id // "") | startswith("row:mail:")) as $m
+    | if ([$w, $d, $o, $e, $j, $m] | any(. == null)) then empty else
+      [[$d[0], $d[1], $o[0] - $d[0], $d[3]], [$e[0], $e[1], $j[0] - $e[0], $e[3]], [$m[0] + $m[2] - 96, $m[1], 96, ([$m[3], 28] | min)]]
+      | map("\(.[0] - $w[0]),\(.[1] - $w[1]),\(.[2]),\(.[3])") | "\($w[2]) \(join(" "))" end' "$1" 2> /dev/null
+}
+
 # AC-31: the native look. <results> holds one line a window of LOOK_WINDOWS, `<name> <result>`, as
 # rig-live.sh writes it from `swift scripts/rig-windows.swift compare <capture> <approved>`:
 # `diff <differing pixels> <pixels>`, `size <capture WxH> <approved WxH>`, `no-capture` or
-# `no-approved`. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
+# `no-approved`. Other windows and another limit are given as <windows> and <permille>. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
 # is red; a window with no capture, no approved image, or no readable result is not measured
 # (status 3), never green. Says each window's result on stdout.
 LOOK_WINDOWS="bubble pill card"
 LOOK_MAX_PERMILLE=10
 look_verdict() {
-  local status=0 w line differing pixels
-  for w in $LOOK_WINDOWS; do
+  local status=0 w line differing pixels most=${3:-$LOOK_MAX_PERMILLE}
+  for w in ${2:-$LOOK_WINDOWS}; do
     line=$(awk -v w="$w" '$1 == w { $1 = ""; sub(/^ /, ""); print; exit }' "$1" 2> /dev/null)
     case "$line" in
       "diff "*)
@@ -1442,8 +1690,8 @@ look_verdict() {
         if ! is_count "$differing" || ! is_count "$pixels" || [ "$pixels" -eq 0 ]; then
           echo "$w: not measured: the comparison said '$line'"
           [ "$status" -eq 1 ] || status=3
-        elif [ $((differing * 1000)) -gt $((pixels * LOOK_MAX_PERMILLE)) ]; then
-          echo "$w: $differing of $pixels pixels changed, over $LOOK_MAX_PERMILLE in 1000"
+        elif [ $((differing * 1000)) -gt $((pixels * most)) ]; then
+          echo "$w: $differing of $pixels pixels changed, over $most in 1000"
           status=1
         else
           echo "$w: $differing of $pixels pixels changed"

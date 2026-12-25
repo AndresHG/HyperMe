@@ -468,6 +468,10 @@ pub enum PanelNote {
     },
     /// Hyper let go after a drag with the panel open.
     DragEnded,
+    /// Hyper was sent to another place with the panel open, which follows once the glide is over.
+    HyperMoved,
+    /// Where the first card of a Draft that took the panel's place opened, in top-left points.
+    Draft { x: f64, y: f64, w: f64, h: f64 },
     /// The panel closed, for any cause.
     Closed,
 }
@@ -913,7 +917,7 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             "400 Bad Request",
             json!({"error": "the kind is not a byte"}).to_string(),
         ),
-        Ok(kind) => match crate::quick_panel::decode(kind, body.as_bytes()) {
+        Ok(kind) => match crate::quick_panel::decode(kind, on_the_box_now(kind, body).as_bytes()) {
             Err(why) => (
                 "400 Bad Request",
                 json!({"error": why.to_string()}).to_string(),
@@ -934,6 +938,24 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             },
         },
     })
+}
+
+/// An event of the ask box (an edit, ↵) with what Swift adds to it, the text it was made on, when
+/// the test did not say: the box as it is now.
+fn on_the_box_now(kind: u8, body: &str) -> String {
+    let edit = kind == crate::quick_panel::kind::ASK_EDITED;
+    if !edit && kind != crate::quick_panel::kind::ASK_SUBMIT {
+        return body.to_owned();
+    }
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(body) else {
+        return body.to_owned();
+    };
+    let (rev, seen) = crate::quick_panel::mac::ask_at();
+    fields.entry("rev").or_insert(rev.into());
+    if edit {
+        fields.entry("n").or_insert(seen.into());
+    }
+    serde_json::Value::Object(fields).to_string()
 }
 
 /// The keys of `POST /rig/key/<names>`, in order: `up`, `down`, `return`, `cmd-return`,
@@ -3088,6 +3110,14 @@ reasoning = ["off"]
         );
         let (status, _) = panel_request(&post("/rig/panel/12", ""), None).unwrap();
         assert_eq!(status, "409 Conflict");
+        // #1176: a test's edit and ↵ need not say which text of the box they are made on.
+        for (path, body) in [
+            ("/rig/panel/3", r#"{"text":"hi","caret":2}"#),
+            ("/rig/panel/4", r#"{"text":"hi","repeat":false}"#),
+        ] {
+            let (status, _) = panel_request(&post(path, body), None).unwrap();
+            assert_eq!(status, "409 Conflict", "{path} {body}");
+        }
         for (path, body) in [
             ("/rig/panel/2", r#"{"n":7}"#),
             ("/rig/panel/99", "{}"),
@@ -3167,14 +3197,29 @@ reasoning = ["off"]
             hop: true,
         });
         note_panel(PanelNote::DragEnded);
+        note_panel(PanelNote::HyperMoved);
         note_panel(PanelNote::Closed);
+        note_panel(PanelNote::Draft {
+            x: 302.0,
+            y: 100.0,
+            w: 420.0,
+            h: 520.0,
+        });
         let (status, body) = panel_request("GET /rig/panel-log HTTP/1.1\r\n\r\n", None).unwrap();
         assert_eq!(status, "200 OK");
         let notes: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
         let whats: Vec<&str> = notes.iter().map(|n| n["what"].as_str().unwrap()).collect();
         assert_eq!(
             whats,
-            ["placed", "hyper_side", "place", "drag_ended", "closed"],
+            [
+                "placed",
+                "hyper_side",
+                "place",
+                "drag_ended",
+                "hyper_moved",
+                "closed",
+                "draft"
+            ],
             "no scenario: the first close is not kept"
         );
         assert_eq!(notes[0]["side"], "up_right");
@@ -3183,6 +3228,10 @@ reasoning = ["off"]
         assert_eq!(notes[1]["side"], "up_right");
         assert_eq!(notes[2]["w"], 420.0);
         assert_eq!(notes[2]["hop"], true);
+        assert_eq!(
+            (&notes[6]["x"], &notes[6]["w"]),
+            (&302.0.into(), &420.0.into())
+        );
         let at: Vec<u64> = notes.iter().map(|n| n["at"].as_u64().unwrap()).collect();
         assert!(at.windows(2).all(|w| w[0] <= w[1]), "{at:?}");
         assert!(at[0] > 1_700_000_000_000, "Unix ms: {}", at[0]);

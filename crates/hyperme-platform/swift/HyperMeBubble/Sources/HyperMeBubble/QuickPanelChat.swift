@@ -60,7 +60,7 @@ final class QuickPanelTextBlock: NSView {
         let drawn = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
         for link in self.links {
             drawn.addAttributes([
-                .foregroundColor: Tokens.Color.pillAccentText,
+                .foregroundColor: Tokens.Color.accentText,
                 .underlineStyle: NSUnderlineStyle.single.rawValue,
             ], range: link.range)
         }
@@ -162,9 +162,9 @@ final class QuickPanelTurnView: NSStackView {
         for block in [question, answer] {
             block.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
-        // The line under the turn, in the pill's border colour.
+        // The line under the turn, in the separator colour.
         wantsLayer = true
-        line.backgroundColor = Tokens.Color.pillBorder.cgColor
+        line.backgroundColor = Tokens.Color.separator.cgColor
         layer?.addSublayer(line)
         answer.onClick = { [weak self] block, down, up in self?.clicked(block, down, up) }
         draw()
@@ -193,16 +193,16 @@ final class QuickPanelTurnView: NSStackView {
     private func draw() {
         let body = NSFont.systemFont(ofSize: Tokens.Text.body)
         question.set(
-            turn.question, font: .systemFont(ofSize: Tokens.Text.body, weight: .semibold), color: Tokens.Color.pillLabel)
+            turn.question, font: .systemFont(ofSize: Tokens.Text.body, weight: .semibold), color: Tokens.Color.label)
         question.setAccessibilityIdentifier(turn.id + ":question")
         answer.setAccessibilityIdentifier(turn.id)
         let words = turn.answer ?? ""
         if turn.state == "failed" {
             answer.set(words.isEmpty ? "The answer failed" : words, font: body, color: Tokens.Color.orangeText)
         } else if turn.running && words.isEmpty {
-            answer.set("Thinking…", font: body, color: Tokens.Color.pillLabelSecondary)
+            answer.set("Thinking…", font: body, color: Tokens.Color.labelSecondary)
         } else {
-            answer.set(words, font: body, color: Tokens.Color.pillLabel, links: turn.plain ? [] : turn.links)
+            answer.set(words, font: body, color: Tokens.Color.label, links: turn.plain ? [] : turn.links)
         }
     }
 
@@ -272,7 +272,7 @@ final class QuickPanelChatView: NSView {
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
         ] { c.isActive = true }
 
-        olderButton.contentTintColor = Tokens.Color.pillAccentText
+        olderButton.contentTintColor = Tokens.Color.accentText
         olderButton.alignment = .left
         olderButton.target = self
         olderButton.action = #selector(olderPressed)
