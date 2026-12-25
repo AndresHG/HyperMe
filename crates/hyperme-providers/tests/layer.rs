@@ -529,6 +529,52 @@ async fn i3_every_documented_end_reason_on_each_client() {
     }
 }
 
+/// Spec 1293, 2-1b: a whole answer that does not say it finished never ends as a good one. Its text
+/// still arrives with no error, as commands read it.
+#[tokio::test]
+async fn a_whole_answer_ends_well_only_when_it_says_so() {
+    let responses = |status: Value| {
+        let mut body = json!({"output": [{"type": "message",
+            "content": [{"type": "output_text", "text": "Half"}]}]});
+        if !status.is_null() {
+            body["status"] = status;
+        }
+        body
+    };
+    let cases = [
+        (Kind::Responses, responses(json!("completed")), true),
+        (Kind::Responses, responses(Value::Null), false),
+        (Kind::Responses, responses(json!("cancelled")), false),
+        (Kind::Responses, responses(json!("in_progress")), false),
+        (
+            Kind::Chat,
+            json!({"choices": [{"message": {"content": "Half"}}]}),
+            false,
+        ),
+        (
+            Kind::Messages,
+            json!({"content": [{"type": "text", "text": "Half"}]}),
+            false,
+        ),
+    ];
+    for (kind, body, good) in cases {
+        let body = body.to_string();
+        let (base, _) = serve(models(), answer("200 OK", "application/json", &body)).await;
+        let request = Request {
+            stream: false,
+            ..request()
+        };
+        let mut events = Vec::new();
+        let result = client(kind, &base)
+            .stream(&request, &mut |e| events.push(e))
+            .await;
+        assert!(result.is_ok(), "{kind:?} {body}: {result:?}");
+        assert!(events.contains(&Event::Text("Half".to_owned())), "{body}");
+        let end = ending(&events, &result);
+        assert_eq!(end == Some(End::Stop), good, "{kind:?} {body}: {end:?}");
+    }
+}
+
 /// A form whose fields are not in the order of the alphabet, as the notes' are not.
 const FORM: &str = r#"{"type":"object","properties":{"what":{"type":"string"},"at":{"type":"string"}},"required":["what","at"],"additionalProperties":false}"#;
 

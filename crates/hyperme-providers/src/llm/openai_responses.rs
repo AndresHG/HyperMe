@@ -37,7 +37,7 @@
 //!   `error` (`code`, `message`). `response.function_call_arguments.delta` and `.done` are not
 //!   needed: `response.output_item.done` carries the whole call. Others are skipped.
 //! - Not streamed: the same `output` items, `status` (`completed`, `incomplete`, `failed`) and
-//!   `usage`.
+//!   `usage`. With any other status, or none, the answer did not finish.
 //! - An answer held to a form (`Output::Json`), checked 24 December 2026 (the guide "Structured
 //!   Outputs" and the SDK's types): `text.format` as `{type: "json_schema", name, strict: true,
 //!   schema}`. A refusal is a `refusal` part in the message's `content`
@@ -311,7 +311,12 @@ impl LanguageModel for OpenAiResponses {
                 called |= Self::item(item, on_event);
             }
             on_event(usage(&answer["usage"]));
-            on_event(Event::End(finished(called, refused)));
+            // Not an error: commands, which read whole answers too, take such an answer as it is.
+            let end = match answer["status"].as_str() {
+                Some("completed") => finished(called, refused),
+                status => End::Other(status.unwrap_or("no status").to_owned()),
+            };
+            on_event(Event::End(end));
             return Ok(());
         }
         let (mut called, mut refused) = (false, false);
