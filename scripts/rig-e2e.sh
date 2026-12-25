@@ -143,7 +143,7 @@ finish() {
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
 # app again on the same folder. Every start scripts the two add_tasks calls of #1027.
-# Spec 1293's `meetings`, no press and no Google account: Meetings is on (HYPERME_MEETINGS), its
+# Spec 1293's `meetings`, one press and no Google account: Meetings is on (HYPERME_MEETINGS), its
 # streams and recognizer are made up, and the cleanup stand-in answers with notes a request that
 # holds what was said.
 scenario() {

@@ -42,6 +42,8 @@ on:
       - "rig/probe/test-reader.sh"
       # Spec 1049 slice 5: the gesture helper the run builds for its one real click.
       - "rig/fixture/Gesture.swift"
+      # Spec 1293: it reads the red sign and the red icon off the screen.
+      - "scripts/rig-windows.swift"
       - "rig/awaiting-checks.txt"
       # The Google stand-in's seed and scenario (spec 975): its tests read them (issue 999).
       - "rig/google/**"

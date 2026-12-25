@@ -79,10 +79,12 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   shown; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
 - Permissions: the microphone's state is asked of macOS before the card and after a start that was refused, and the alert of
   `permission_notice.rs` says so, with a button to its page. For the Mac's sound macOS says nothing, so the sign offers its page until the others are heard.
-- **Not proven yet.** The sign, the card and the icon were written with nothing built or run.
+- **Not proven yet.** The sign, the card and the icon were written with nothing built or run, and so were their
+  e2e checks (`a_whole_meeting`, `close_on_the_card_is_a_no`, `no_sign_no_recording`, `dictated_words_stay_out`), which need a hosted Mac.
   The sign over full-screen apps and Spaces, the focus and a stray ↵ need a live check on a Mac.
 - `app/src-tauri/src/rig/meeting.rs`: whole meetings without a microphone, in `rig` builds with `meetings = true` in the scenario. Its routes
-  (`/rig/meeting/...`) give the yes, the voices, the hang-up and the recognizer's faults, on `fake_capture.rs` and `fake_reader.rs`. The e2e
+  (`/rig/meeting/...`) give the voices, the hang-up, "Start meeting", a sign that fails and the recognizer's faults, on `fake_capture.rs` and
+  `fake_reader.rs`. **No route gives a yes**: the checks press the card's own button. They read the sign and the icon off the screen. The e2e
   checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. A rig build has no other streams, so slice 1's real ones must stay behind
   `not(feature = "rig")` in `wiring.rs`.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch

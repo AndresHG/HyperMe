@@ -1537,6 +1537,15 @@ meet_with() {
     curl() { printf '%s\n%s' '{}' "$status"; }
     gone_home() { :; }
     meet_steps_over() { true; }
+    clear_pill() { :; }
+    # The sign, in the window server's list and to the accessibility reader.
+    pid=42 level=20 on=1 name="Meeting sign" label="Recording. 1:05"
+    rw() { [ "$on" = unread ] || printf '7\t42\tHyperMe\t%s\t%s\t10\t20\t120\t30\t%s\n' "$level" "$on" "$name"; }
+    reader() { jq -cn --arg l "$label" '{label: $l}'; }
+    RIG_READER=reader
+    sign_up() { meet_sign_up || echo "no sign"; }
+    sign_gone() { meet_sign_gone || echo "a sign, or nothing to tell by"; }
+    sign_at() { [ "$(meet_sign_seconds)" = "$1" ] || echo "not $1 s"; }
     report() { [ -z "$2" ] || echo "$2"; }
     routed() { meet "$@" > /dev/null; status=200; meet_report t ""; }
     closed() { meet_closed || echo "not closed by the app"; }
@@ -1561,12 +1570,25 @@ meet_says_of 1 "a stream asked for with no yes is seen" 'state=${state/\"asked\"
 meet_says_of 1 "an open stream is seen" 'state=${state/\"open\":false/\"open\":true}' meet_untouched 0 0
 meet_says_of 1 "a meeting written with no yes is seen" 'meetings=1' meet_untouched 0 0
 meet_says_of 1 "an app that does not answer proves nothing" 'state=""' meet_untouched 0 0
-meet_says_of 0 "a route that is carried out is no fault" : routed yes
-meet_says_of 1 "a route that is refused is red" 'status=503' routed yes
+meet_says_of 0 "a route that is carried out is no fault" : routed start
+meet_says_of 1 "a route that is refused is red" 'status=503' routed start
 meet_says_of 1 "a route that gives no answer is red" 'status=000' routed say/them words
 meet_says_of 0 "streams that the app closed are closed" : closed
 meet_says_of 1 "streams that only their deadline closed are seen" 'state=${state/\"expired\":0/\"expired\":1}' closed
 meet_says_of 0 "a deadline of an earlier test is not this one's" 'state=${state/\"expired\":0/\"expired\":1}; echo 1 > "$work/meet.expired"' closed
+meet_says_of 0 "the sign on the screen is found" : sign_up
+meet_says_of 1 "a sign that is not on the screen is not found" 'on=0' sign_up
+meet_says_of 0 "a sign that went is gone" 'on=0' sign_gone
+meet_says_of 1 "a sign that stays is seen" : sign_gone
+meet_says_of 1 "a sign that stays is seen in a list without names" 'name=""' sign_gone
+meet_says_of 1 "windows that cannot be read prove nothing" 'on=unread' sign_gone
+meet_says_of 0 "the time on the sign is read" : sign_at 65
+meet_says_of 1 "a sign that does not say it records has no time" 'label="Stopped. 1:05"' sign_at 65
+meet_says_of 0 "nothing came of a no" 'on=0' meet_nothing_since "0 0 0"
+meet_says_of 1 "a sign after a no is seen" : meet_nothing_since "0 0 0"
+meet_says_of 1 "sound kept after a no is seen" 'on=0; echo x > "$(meet_folder)/x"' meet_nothing_since "0 0 0"
+meet_says_of 1 "a stream asked for after a no is seen" 'on=0; state=${state/\"asked\":0/\"asked\":2}' meet_nothing_since "0 0 0"
+meet_says_of 1 "counts that could not be read prove nothing" 'on=0' meet_nothing_since "0 0"
 meet_says_of 0 "a deleted meeting left nothing" : meet_left m1 4 "$left"
 meet_says_of 1 "a row left of a deleted meeting is seen" 'rows="1 1"' meet_left m1 4 "$left"
 meet_says_of 1 "its folder left is seen" 'mkdir -p "$(meet_folder m1)"' meet_left m1 4 "$left"

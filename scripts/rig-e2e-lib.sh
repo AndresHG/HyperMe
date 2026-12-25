@@ -174,6 +174,9 @@ tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts
 tests="$tests meeting_needs_a_yes meeting_is_read_after meeting_sound_never_leaves"
 tests="$tests meeting_words_not_in_traces a_late_start_is_closed words_after_hang_up_are_gone"
 tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
+# AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
+# last, since its card and its row are nobody else's.
+tests="$tests a_whole_meeting close_on_the_card_is_a_no no_sign_no_recording dictated_words_stay_out"
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
 # System Settings and a save panel come to the front.
 tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
@@ -5871,16 +5874,18 @@ history_off_loads_in_pages() {
 # ---- Meetings (spec 1293), in a start of their own (`meetings`) ----
 #
 # The call, the two voices, the streams and the recognizer are the rig's (rig/meeting.rs in the
-# app); what is recorded, kept, read, sent, shown and deleted is the app's. "Transcribe?" has no
-# window yet, so its yes and no go through the routes, as the card will send them; Stop, Delete and
-# the rest are pressed on the page. The recognizer gives a phrase's words only where its sound is
-# in the file it reads, so words that must be gone are looked for by what was read of them.
+# app); what is recorded, kept, read, sent, shown and deleted is the app's. No route gives a yes: it
+# is the button of the card, in the pill's page, that is pressed; Stop, Delete and the rest are
+# pressed too. The recognizer gives a phrase's words only where its sound is in the file it reads,
+# so words that must be gone are looked for by what was read of them.
 
 # Invented. No apostrophe: the notes go into the scenario between them.
 MEET_THEM="The orange boat leaves on Monday"
 MEET_ME="I will bring the paper maps"
 MEET_AFTER="Nobody told the lighthouse keeper"
 MEET_AFTER_ME="Now I can say it was a dull call"
+MEET_BEFORE="The harbour cat is asleep"
+MEET_DICTATED="Write to the baker about the bread"
 MEET_DELETED="The blue kettle is broken again"
 MEET_DECISION="Sail out at the start of the week"
 MEET_OPEN="Carry the maps on board"
@@ -5903,10 +5908,104 @@ meet_is() { rig_get /rig/meeting | jq -e "$1" > /dev/null 2>&1; } # <jq conditio
 meet_now() { rig_get /rig/meeting | jq -r "$1 // empty" 2> /dev/null; } # <jq path>
 # meet_says <me|them> <words>: that side says them, which takes a second.
 meet_says() { meet "say/$1" "$2" > /dev/null; sleep 2; }
-# meet_begin: a call, its card and the yes. Prints the meeting's id once it is recorded.
+# meet_card: what "Transcribe?" says in the pill's page; empty with no such card.
+meet_card() {
+  js pill "const c = document.querySelector('#card');
+    return c && !c.hidden && c.querySelector('h1')?.textContent.trim() === 'Transcribe?' ? c.innerText : ''" \
+    | jq -r 'strings' 2> /dev/null
+}
+meet_card_up() { [ -n "$(meet_card)" ]; }
+# Said by the page, so one that does not answer is not a card that went.
+meet_card_gone() {
+  [ "$(js pill "const c = document.querySelector('#card');
+    return !c || c.hidden || c.querySelector('h1')?.textContent.trim() !== 'Transcribe?'")" = true ] \
+    && meet_is '.card != "Transcribe"'
+}
+# meet_answer <Transcribe|Close>: that button of the card, pressed. Its key is no part of its words.
+meet_answer() {
+  meet_card_up && [ "$(js pill "const b = [...document.querySelectorAll('#card .keys button')].find(b =>
+      [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join('').trim() === '$1');
+    if (b) b.click(); return !!b")" = true ]
+}
+# meet_ask: "Start meeting" as the menu's event gives it (a_whole_meeting presses the menu itself),
+# and its card.
+meet_ask() { meet start > /dev/null && until_n 10 meet_card_up; }
+meet_recording() { meet_is '.recording and .open and .state == "Recording"'; }
+# meet_begin: a call, "Start meeting", its card and Transcribe. Prints the meeting's id once it is
+# recorded.
 meet_begin() {
-  meet ask > /dev/null
-  meet yes | jq -r 'select(.recording and .open and .state == "Recording") | .meeting // empty' 2> /dev/null
+  meet call > /dev/null
+  meet_ask && meet_answer Transcribe && until_n 10 meet_recording && meet_now .meeting
+}
+
+# What macOS says of the red sign: its window by its name (MeetingSign.swift) in the window server's
+# list, which is empty only when it cannot be read; its words by accessibility; its colour, as the
+# icon's, by a picture of the screen.
+MEET_SIGN="Meeting sign"
+# Its level, one above Hyper's, which nothing else of the app has: a list without names (macOS leaves
+# them out for want of a permission) must not read as a sign that went.
+MEET_SIGN_LEVEL=20
+meet_windows() { mkdir -p "$work/panel" && rw list > "$work/panel/meet-windows.tsv" 2> /dev/null && [ -s "$work/panel/meet-windows.tsv" ]; }
+# meet_sign_row: `number x y width height` of the sign in the list last read; fails with none on screen.
+meet_sign_row() {
+  awk -F'\t' -v pid="$pid" -v name="$MEET_SIGN" -v level="$MEET_SIGN_LEVEL" \
+    '$2 == pid && $5 == 1 && ($10 == name || $4 == level) { print $1, $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$work/panel/meet-windows.tsv"
+}
+meet_sign_up() { meet_windows && meet_sign_row > /dev/null; }
+meet_sign_gone() { meet_windows && ! meet_sign_row > /dev/null; }
+# The pill's panel, at the size of a card (runtime.rs, place_card): on the screen, at its level.
+meet_card_on_screen() {
+  meet_windows && awk -F'\t' -v pid="$pid" '$2 == pid && $4 == 25 && $5 == 1 && $8 >= 300 { found = 1 } END { exit !found }' "$work/panel/meet-windows.tsv"
+}
+meet_sign_read() { [ -n "${RIG_READER:-}" ] && "$RIG_READER" tree "$pid" --window "$MEET_SIGN" > "$work/panel/sign.jsonl" 2>&1; }
+# meet_sign_seconds: the time the sign says it has recorded for; nothing when it does not say so.
+meet_sign_seconds() {
+  meet_sign_read || return 1
+  jq -r '.label // empty' "$work/panel/sign.jsonl" 2> /dev/null \
+    | sed -n 's/^Recording\. \([0-9][0-9]*\):\([0-5][0-9]\).*/\1 \2/p' | awk '{ print $1 * 60 + $2; exit }'
+}
+meet_sign_counts() { is_number "$(meet_sign_seconds)"; }
+# meet_sign_red: the sign on the screen has red in it: its border and its dot.
+meet_sign_red() {
+  local reds
+  meet_sign_up || return 1
+  screencapture -x -o -l "$(meet_sign_row | cut -d' ' -f1)" "$work/panel/meet-sign.png" 2> /dev/null
+  reds=$(rw reds "$work/panel/meet-sign.png" 2> /dev/null)
+  is_number "$reds" && [ "$reds" -ge 60 ]
+}
+# meet_sign_press <button>: a real click on the sign, which opens it, and one on that button.
+meet_sign_button() { # <button>: its middle, `x y`
+  meet_sign_read && jq -se -r --arg t "$1" '[.[] | select(.role == "AXButton" and .title == $t and (.frame | length) == 4)][0].frame
+    | "\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)"' "$work/panel/sign.jsonl" > "$work/panel/sign-button.txt" 2> /dev/null
+}
+meet_sign_press() {
+  local x y w h
+  meet_sign_up && read -r _ x y w h <<< "$(meet_sign_row)" \
+    && real_gesture click $((x + w / 2)) $((y + h / 2)) && until_n 5 meet_sign_button "$1" \
+    && read -r x y < "$work/panel/sign-button.txt" && real_gesture click "$x" "$y"
+}
+# meet_icon <name>: the menu-bar icon as the screen shows it now, in <work>/panel/<name>.png.
+meet_icon() {
+  local at
+  mkdir -p "$work/panel"
+  rm -f "$work/panel/$1.png"
+  tray_read && at=$(jq -se -r '[.[] | select(.role == "AXMenuBarItem" and (.frame | length) == 4)][0].frame
+    | map(floor | tostring) | join(",")' "$work/panel/tray.jsonl" 2> /dev/null) \
+    && screencapture -x -R"$at" "$work/panel/$1.png" 2> /dev/null && [ -s "$work/panel/$1.png" ]
+}
+# meet_icon_red <before>: there is more red where the icon is than in the picture <before>.
+meet_icon_red() {
+  local was now
+  meet_icon icon-now || return 1
+  was=$(rw reds "$work/panel/$1.png" 2> /dev/null)
+  now=$(rw reds "$work/panel/icon-now.png" 2> /dev/null)
+  is_number "$was" && is_number "$now" && [ "$now" -ge $((was + 30)) ]
+}
+# meet_icon_as <before>: the same picture, but for 2 pixels in 100.
+meet_icon_as() {
+  local said differing pixels
+  meet_icon icon-now && read -r said differing pixels <<< "$(rw compare "$work/panel/icon-now.png" "$work/panel/$1.png" 2> /dev/null)"
+  [ "${said:-}" = diff ] && is_number "$differing" && is_number "$pixels" && [ "$pixels" -gt 0 ] && [ $((differing * 50)) -le "$pixels" ]
 }
 # meet_closed: nothing records and no stream is open, and it was the app that closed them: the
 # streams' own deadline, 5 s, never had to since this test began (meet_report leaves the count).
@@ -5973,10 +6072,12 @@ meet_report() {
   local id why=$2
   meet starts/now > /dev/null
   meet reader/well > /dev/null
+  meet sign/shows > /dev/null
+  meet icon/shows > /dev/null
   if [ -s "$work/meet.refused" ]; then why="${why:+$why; }a route was refused: $(head -1 "$work/meet.refused")"; fi
-  # Refused when nothing was asked, which is no fault here.
-  meet no > /dev/null
   rm -f "$work/meet.refused"
+  clear_pill
+  until_n 3 meet_is '.card != "Transcribe"'
   id=$(meet_now .meeting)
   if [ -n "$id" ]; then
     invoke meet_end meetings_stop "{\"id\":\"$id\",\"asks\":false}"
@@ -5999,26 +6100,23 @@ meet_untouched() {
   [ "$(task_db 'SELECT count(*) FROM meeting')" = "$2" ] \
     || { echo "there are $(task_db 'SELECT count(*) FROM meeting') meetings, not $2"; return 1; }
 }
-# AC-2 (R-1, R-4): a card on the screen, a no, a card that goes by itself and a yes that comes after
-# it open nothing and leave nothing; the yes opens both sides; after the end, another card opens
-# nothing either. The first test of its start: it counts from none.
+# AC-2 (R-1, R-4): a card on the screen, one that goes by itself and a yes that comes after it, by
+# the button's own command, open nothing and leave nothing; the yes opens both sides; after the end,
+# another card opens nothing either. The first test of its start: it counts from none.
 meeting_needs_a_yes() { meet_report meeting_needs_a_yes "$(meeting_needs_a_yes_fault)"; }
 meeting_needs_a_yes_fault() {
-  local id title
+  local id serial
   meet_untouched 0 0 || return
-  title=$(meet ask | jq -r .title 2> /dev/null)
-  if [ "$title" != "In a call in Zoom. Transcribe?" ]; then echo "the card says '$title'"; return; fi
-  meet_is '.card == "Transcribe"' || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  meet call > /dev/null
+  meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  serial=$(pill_view_now | jq -r '[.. | objects | select(.kind? == "meeting") | .serial][0] // empty' 2> /dev/null)
+  is_number "$serial" || { echo "the card has no number to answer it by"; return; }
   meet_says them "$MEET_THEM"
   meet_untouched 0 0 || { echo "with the card up"; return; }
   if [ "$(meet_files)" != 0 ]; then echo "there is sound on the disk with no yes"; return; fi
-  meet no > /dev/null
-  meet_is '.card == null' || { echo "the card stays after a no"; return; }
-  meet_untouched 0 0 || { echo "after a no"; return; }
-  meet ask > /dev/null
-  meet_is '.card == "Transcribe"' || { echo "no second card"; return; }
-  until_n 25 meet_is '.card == null' || { echo "the card stays with no answer"; return; }
-  meet yes > /dev/null
+  until_n 25 meet_card_gone || { echo "the card stays with no answer"; return; }
+  invoke meet_late meetings_transcribe "{\"serial\":$serial}"
+  if [ "$(answer meet_late)" != '{"ok":null}' ]; then echo "the late yes answered $(answer meet_late)"; return; fi
   sleep 2
   meet_untouched 0 0 || { echo "after a yes to a card that had gone"; return; }
   if [ "$(meet_files)" != 0 ]; then echo "there is sound on the disk before any yes"; return; fi
@@ -6031,8 +6129,7 @@ meeting_needs_a_yes_fault() {
   until_n 10 meet_listed "$id" || { echo "the list does not show the meeting"; return; }
   until_n 10 meet_listed_as "$id" Recording || { echo "the list does not say that it records"; return; }
   if ! meet_stop "$id"; then echo "Stop did not close the streams: $(rig_get /rig/meeting)"; return; fi
-  meet ask > /dev/null
-  meet_is '.card == "Transcribe"' || { echo "no card after the first meeting"; return; }
+  meet_ask || { echo "no card after the first meeting"; return; }
   sleep 3
   meet_untouched 2 1 || echo "with the next card up"
 }
@@ -6294,6 +6391,156 @@ a_deleted_meeting_is_neither_read_nor_sent_fault() {
   if [ -n "$why" ]; then echo "after a Delete while it was recorded: $why"; fi
 }
 
+# AC-2, AC-5 (R-5, R-7, R-8, R-25): a whole meeting as its user has it. "Start meeting" is pressed in
+# the menu-bar menu; the card says its words, and until Transcribe is pressed there is no stream, no
+# meeting, no sound and nothing red. Then the sign is on the screen, red, with a time that goes on,
+# and the icon is red. Stop is pressed on the sign: the sign goes, the icon is as it was, and the
+# page has what each side said, without what was said before the yes.
+# Not seen here: the sound itself, what macOS asks about it, the keys of the card, and other Spaces
+# or full-screen apps. The presses on the card are the page's, not a pointer's.
+a_whole_meeting() {
+  local why
+  why=$(a_whole_meeting_fault)
+  # An open menu holds the app's main thread.
+  if tray_opened; then real_gesture key escape hid; fi
+  real_gesture move 5 5
+  meet_report a_whole_meeting "$why"
+}
+# meet_counts: what a no must leave as it is: `<streams asked for> <meetings> <files of sound>`.
+meet_counts() { echo "$(rig_get /rig/meeting | jq -er .asked 2> /dev/null) $(task_db 'SELECT count(*) FROM meeting') $(meet_files)"; }
+# meet_nothing_since <counts>: says what there is of a recording that must not have begun.
+meet_nothing_since() {
+  local asked meetings files
+  read -r asked meetings files <<< "$1"
+  if ! is_number "$asked" || ! is_number "$meetings" || ! is_number "$files"; then echo "it could not be counted: '$1'"; return; fi
+  meet_untouched "$asked" "$meetings" || return
+  if [ "$(meet_files)" != "$files" ]; then echo "there are $(meet_files) files of sound, not $files"; return; fi
+  meet_sign_gone || echo "the sign is on the screen, or the windows cannot be read"
+}
+a_whole_meeting_fault() {
+  local id counts said why words first later
+  if [ -z "${RIG_READER:-}" ]; then echo "no accessibility reader (RIG_READER is not set)"; return; fi
+  meet call > /dev/null
+  counts=$(meet_counts)
+  until_n 5 meet_icon icon-before || { echo "no picture of the menu-bar icon: $(head -c 300 "$work/panel/tray.jsonl" 2> /dev/null)"; return; }
+
+  if ! why=$(tray_open whole-meeting); then echo "$why"; return; fi
+  if [ "$(jq -r 'select(.role == "AXMenuItem" and .title == "Start meeting") | .enabled' "$work/panel/tray.jsonl" 2> /dev/null)" != true ]; then
+    echo "the menu has no Start meeting that can be pressed"
+    return
+  fi
+  tray_choose "Start meeting" || { echo "Start meeting could not be pressed: $(cat "$work/panel/chose.json" 2> /dev/null)"; return; }
+  real_gesture move 5 5
+  until_n 10 meet_card_up || { echo "no card after Start meeting: $(rig_get /rig/meeting)"; return; }
+  said=$(meet_card)
+  for words in "Language: " "No service gets the text unless you press Make notes." \
+    "Tell the others that you are transcribing." "Copy message" Transcribe Close; do
+    case $said in *"$words"*) ;; *) echo "the card does not say '$words': '$said'"; return ;; esac
+  done
+  until_n 3 meet_card_on_screen || { echo "the card's window is not on the screen"; return; }
+  meet_says them "$MEET_BEFORE"
+  why=$(meet_nothing_since "$counts")
+  if [ -n "$why" ]; then echo "before the yes: $why"; return; fi
+  meet_icon_as icon-before || { echo "the icon changed before the yes"; return; }
+
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_recording || { echo "the yes began nothing: $(rig_get /rig/meeting)"; return; }
+  id=$(meet_now .meeting)
+  until_n 5 meet_sign_red || { echo "no red sign on the screen"; return; }
+  until_n 5 meet_icon_red icon-before || { echo "the menu-bar icon is not red"; return; }
+  until_n 5 meet_sign_counts || { echo "the sign does not say that it records: $(jq -r '.label // empty' "$work/panel/sign.jsonl" 2> /dev/null | head -3)"; return; }
+  first=$(meet_sign_seconds)
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  later=$(meet_sign_seconds)
+  if ! is_number "$later" || [ "$later" -lt $((first + 3)) ]; then echo "4 s later the sign says '$later' s, $first before"; return; fi
+
+  meet_sign_press Stop || { echo "Stop could not be pressed on the sign ($(gesture_why)): $(head -c 300 "$work/panel/sign.jsonl")"; return; }
+  real_gesture move 5 5
+  until_n 10 meet_closed || { echo "Stop on the sign did not close the streams: $(rig_get /rig/meeting)"; return; }
+  until_n 5 meet_sign_gone || { echo "the sign stays after the end"; return; }
+  until_n 5 meet_icon_as icon-before || { echo "the icon is not as it was before"; return; }
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || echo "the page shows as said: '$(meet_text)'"
+}
+
+# AC-2 (R-1): Close on the card is a no: nothing is opened, no meeting and no sound are kept, and no
+# sign shows, whatever is said after.
+close_on_the_card_is_a_no() { meet_report close_on_the_card_is_a_no "$(close_on_the_card_is_a_no_fault)"; }
+close_on_the_card_is_a_no_fault() {
+  local counts
+  counts=$(meet_counts)
+  meet call > /dev/null
+  meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  meet_answer Close || { echo "no Close on the card"; return; }
+  # Well before the 20 s in which it goes by itself.
+  until_n 5 meet_card_gone || { echo "the card stays after Close"; return; }
+  meet_says them "$MEET_AFTER"
+  meet_nothing_since "$counts"
+}
+
+# AC-5 (R-7): with a sign that cannot be shown a yes opens nothing, and it is said why. While it is
+# recorded the sign goes: the red icon is enough to go on. With the icon gone too, it stops by itself
+# and says why. The rig hides the sign and takes the icon away; that they are not there is what
+# macOS says, to the app and here.
+no_sign_no_recording() { meet_report no_sign_no_recording "$(no_sign_no_recording_fault)"; }
+meet_told() { page_has pill "$1" && page_has pill "The red sign could not be shown."; } # <title>
+no_sign_no_recording_fault() {
+  local counts why
+  if [ -z "${RIG_READER:-}" ]; then echo "no accessibility reader (RIG_READER is not set)"; return; fi
+  counts=$(meet_counts)
+  until_n 5 meet_icon icon-before || { echo "no picture of the menu-bar icon"; return; }
+  meet sign/fails > /dev/null
+  meet call > /dev/null
+  meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_told "Nothing was recorded" || { echo "it does not say that nothing was recorded: $(rig_get /rig/meeting)"; return; }
+  why=$(meet_nothing_since "$counts")
+  if [ -n "$why" ]; then echo "with no sign: $why"; return; fi
+  until_n 5 meet_icon_as icon-before || { echo "the icon stays red with nothing recorded"; return; }
+  clear_pill
+
+  meet sign/shows > /dev/null
+  if [ -z "$(meet_begin)" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  until_n 5 meet_sign_red || { echo "no red sign on the screen"; return; }
+  meet sign/fails > /dev/null
+  until_n 5 meet_sign_gone || { echo "the rig did not hide the sign"; return; }
+  sleep 4
+  meet_recording || { echo "it stopped with the red icon on the screen: $(rig_get /rig/meeting)"; return; }
+  meet_icon_red icon-before || { echo "the icon is not red while it is recorded"; return; }
+  meet icon/gone > /dev/null
+  until_n 10 meet_closed || { echo "it goes on with nothing red on the screen: $(rig_get /rig/meeting)"; return; }
+  until_n 10 meet_told "Recording stopped" || echo "it does not say why it stopped"
+}
+
+# AC-14 (R-22, R-23): a dictation in the middle of a meeting is written as always. What the user's
+# side said during it is not on the page, though the others are, and so is that side after it. The
+# recognizer reads the file, so words it does not give are not in the sound. The rig gives the
+# streams what the dictation says of itself; the queues of the real ones are not seen, nor the
+# output that must not be muted.
+dictated_words_stay_out() { meet_report dictated_words_stay_out "$(dictated_words_stay_out_fault)"; }
+meet_dictations() { sql "SELECT count(*) FROM dictations WHERE state = 'done'"; }
+meet_dictated_since() { [ "$(meet_dictations)" -gt "$1" ] 2> /dev/null; }
+dictated_words_stay_out_fault() {
+  local id was
+  was=$(meet_dictations)
+  is_number "$was" || { echo "the dictations cannot be read"; return; }
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  # The key is held for 1.6 s, and a phrase takes 1. It begins a moment after the key: the real
+  # streams keep the last 0.2 s back to silence them, these do not.
+  press || { echo "the rig sent no press"; return; }
+  sleep 0.3
+  meet say/me "$MEET_DICTATED" > /dev/null
+  meet say/them "$MEET_THEM" > /dev/null
+  until_n 60 meet_dictated_since "$was" || { echo "the dictation did not end well"; return; }
+  until_n 20 pill_settled
+  meet_recording || { echo "the dictation ended the recording: $(rig_get /rig/meeting)"; return; }
+  meet_says me "$MEET_ME"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || echo "the page shows as said: '$(meet_text)'"
+}
+
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
 # for a test that runs in whichever is running.
 start_of() {
@@ -6342,6 +6589,7 @@ start_of() {
     meeting_needs_a_yes | meeting_is_read_after | meeting_sound_never_leaves) echo meetings ;;
     meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
     a_deleted_meeting_is_neither_read_nor_sent) echo meetings ;;
+    a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
