@@ -1540,9 +1540,9 @@ let panelSide: CGFloat = {
 ///   260 s, listening with the made-up level until 360 s, then alive for the owner's gestures.
 ///
 /// In both, the dictation's activity from Rust wins over the phase (`HyperActivity`), as in a
-/// normal build: listening shows Hyper's pill, and the time of its first committed frame goes to
-/// `HYPERME_PERF_LOG` as "hyper listening", on the clock of `perf_marks.rs`; idle returns to the
-/// phase. The small movements while waiting are on, as in a normal build, so the gate measures
+/// normal build; idle returns to the phase. The black pill's first frame goes to `HYPERME_PERF_LOG`
+/// as "drawn pill", on the clock of `perf_marks.rs`; with the glass look (`dictationLook`) it is
+/// Hyper's, as "hyper listening", which the gate no longer reads. The small movements while waiting are on, as in a normal build, so the gate measures
 /// them; each one is logged as "gesture-<kind>".
 @MainActor
 final class HyperSpike {
