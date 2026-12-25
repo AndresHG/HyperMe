@@ -21,11 +21,15 @@ swiftc -O "$here/../fixture/Fixture.swift" -o "$bin/fixture" || exit 1
 swiftc -O "$here/../fixture/Gesture.swift" -o "$bin/gesture" || exit 1
 
 flog="$out/logs/fixture.log"; ctl="$out/logs/fixture.ctl"; table="$out/table.tsv"; bad=0
+# As live.yml: a click on the wallpaper must not push every window away.
+defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false
+killall WindowManager 2> /dev/null || true
+sleep 2
 "$bin/fixture" "$flog" "$ctl" &
 fixture=$!
 pids=""
 trap 'kill $fixture $pids 2> /dev/null' EXIT
-for _ in $(seq 50); do grep -q '^ready ' "$flog" 2> /dev/null && break; sleep 0.2; done
+for _ in $(seq 100); do grep -q '^ready ' "$flog" 2> /dev/null && break; sleep 0.2; done
 grep '^ready ' "$flog" || { echo "the fixture did not start"; exit 1; }
 fx() { echo "$*" >> "$ctl"; sleep 0.3; }
 centre() { sed -n "s/^ready .* $1=\\([0-9-]*\\),\\([0-9-]*\\),\\([0-9]*\\),\\([0-9]*\\).*/\\1 \\2 \\3 \\4/p" "$flog" | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }'; }
@@ -34,23 +38,25 @@ centre() { sed -n "s/^ready .* $1=\\([0-9-]*\\),\\([0-9-]*\\),\\([0-9]*\\),\\([0
 holder() {
   "$bin/hotkey" hold "$2" "$out/logs/$1.log" ${3:-} &
   pids="$pids $!"
-  for _ in $(seq 50); do grep -q ' ready$' "$out/logs/$1.log" 2> /dev/null && return; sleep 0.1; done
+  for _ in $(seq 200); do grep -q ' ready$' "$out/logs/$1.log" 2> /dev/null && return; sleep 0.1; done
   echo "$1 did not start"; bad=1
 }
 stop_holders() { for p in $pids; do kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; done; pids=""; sleep 0.5; }
 lines() { wc -l < "$1" | tr -d ' '; }
 new() { tail -n +$(($2 + 1)) "$1" | grep -c "$3"; }
 
-printf 'case\tpress\tfield\tround\tfixture_downs\tlength_before\tlength_after\tours_pressed\tours_released\ttap_downs\ttap_repeats\tother_pressed\n' > "$table"
+printf 'case\tpress\tfield\tround\tfixture_downs\tlength_before\tlength_after\tours_pressed\tours_released\ttap_downs\ttap_repeats\tother_pressed\tpressed_secure\n' > "$table"
 # press <case> <variant> <text|secure> <rounds>: `ours` is HyperMe's stand-in, `other` another app.
 press() {
   local n f o t before after tag ours="$out/logs/$1-ours.log" other="$out/logs/$1-other.log"
   touch "$other"
   for ((n = 1; n <= $4; n++)); do
+    fx raise
     # shellcheck disable=SC2046 # two numbers
     "$bin/gesture" click $(centre "$([ "$3" = secure ] && echo secure || echo field)")
     fx "focus $3"
-    if [ "$3" = text ]; then fx clear; "$bin/gesture" type aaa hid; fi
+    if [ "$3" = text ]; then fx clear; fi
+    "$bin/gesture" type aaa hid # in the secure field it replaces the text and leaves the caret at its end
     tag="$1-$2-$3-$n"
     fx "state $tag-before"; f=$(lines "$flog"); o=$(lines "$ours"); t=$(lines "$other")
     if [ "$2" = gesture ]; then "$bin/gesture" key option_space hid; else "$bin/hotkey" post "$2"; fi
@@ -59,21 +65,22 @@ press() {
     before=$(sed -n "s/^state $tag-before .* $3=\\([0-9]*\\).*/\\1/p" "$flog" | head -1)
     after=$(sed -n "s/^state $tag-after .* $3=\\([0-9]*\\).*/\\1/p" "$flog" | head -1)
     if ! grep -q "^state $tag-after active=1 key=1 .* responder=$3 " "$flog"; then echo "$tag: the fixture was not key with the $3 field"; bad=1; fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$n" "$(new "$flog" "$f" '^keydown code=49$')" "${before:-?}" "${after:-?}" \
-      "$(new "$ours" "$o" ' pressed$')" "$(new "$ours" "$o" ' released$')" "$(new "$ours" "$o" ' tap-down ')" "$(new "$ours" "$o" ' tap-down repeat=1')" "$(new "$other" "$t" ' pressed$')" >> "$table"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$n" "$(new "$flog" "$f" '^keydown code=49$')" "${before:-?}" "${after:-?}" \
+      "$(new "$ours" "$o" ' pressed ')" "$(new "$ours" "$o" ' released ')" "$(new "$ours" "$o" ' tap-down ')" "$(new "$ours" "$o" ' tap-down repeat=1')" "$(new "$other" "$t" ' pressed ')" "$(new "$ours" "$o" ' pressed secure=1$')" >> "$table"
   done
 }
 
 # The control: no hotkey, as HyperMe is today.
 holder today-ours none tap
-for v in gesture option repeat fn plain; do press today "$v" text 3; done
+for v in gesture option repeat early fn caps shift plain; do press today "$v" text 3; done
 press today option secure 3
 stop_holders
 # The design: a shared registration beside the listener.
 holder shared-ours shared tap
 for v in gesture option; do press shared "$v" text 10; done
-for v in repeat early fn caps shift plain; do press shared "$v" text 5; done
+for v in repeat early fn caps shift; do press shared "$v" text 5; done
 for v in gesture option plain; do press shared "$v" secure 5; done
+press shared plain text 5 # the tap still hears after the password field
 stop_holders
 # Another app with the same chord, shared; then exclusive, started before ours and after it.
 holder two-other shared; holder two-ours shared tap
@@ -86,10 +93,24 @@ press after option text 5; stop_holders
 holder ended-ours none tap
 press ended option text 3; stop_holders
 
-grep -h 'registered\|tap made\|tap-disabled' "$out"/logs/*.log | sort | uniq -c > "$out/registrations.txt"
-for l in "$out"/logs/*-ours.log "$out"/logs/*-other.log; do sed -n "s/^[0-9]* \\(registered.*\\|tap made.*\\)/$(basename "$l" .log): \\1/p" "$l"; done | tee -a "$out/registrations.txt"
-awk -F '\t' 'NR > 1 && $1 == "today" && $3 == "text" && $5 < 1 { print "control: " $2 " round " $4 " did not reach the fixture"; n++ }
-  NR > 1 && ($6 == "?" || $7 == "?") { print "not read: " $0; n++ } END { exit n > 0 }' "$table" || bad=1
+for l in "$out"/logs/*-ours.log "$out"/logs/*-other.log; do
+  sed -nE "s/^[0-9]+ (registered.*|tap made.*|tap-disabled.*)/$(basename "$l" .log): \\1/p" "$l"
+done | tee "$out/registrations.txt"
+for c in shared two before after; do
+  grep -q 'registered how=shared status=0 handler=0$' "$out/logs/$c-ours.log" || { echo "$c-ours: not registered"; bad=1; }
+done
+grep -q 'how=shared status=0 handler=0$' "$out/logs/two-other.log" || { echo "two-other: not registered"; bad=1; }
+grep -q 'how=exclusive status=0 handler=0$' "$out/logs/before-other.log" || { echo "before-other: not registered"; bad=1; }
+# after-other's status is a result, not a fault: refused, the `after` rows are the shared case again.
+for l in "$out"/logs/*-ours.log; do grep -q ' tap made=1$' "$l" || { echo "$l: no tap"; bad=1; }; done
+awk -F '\t' 'NR == 1 { next }
+  { want = ($2 == "repeat" || $2 == "early") ? 21 : 1 }
+  $6 == "?" || $7 == "?" { print "not read: " $0; n++; next }
+  $6 < 3 { print "the field was not prepared: " $0; n++ }
+  $1 == "today" && ($5 < want || $7 <= $6) { print "control, fixture: " $0; n++ }
+  $1 == "today" && $3 == "text" && $10 < want { print "control, tap: " $0; n++ }
+  $1 == "shared" && $2 == "plain" && $3 == "text" && ($10 < 1 || $5 < 1) { print "control, after the password field: " $0; n++ }
+  END { exit (n > 0) }' "$table" || bad=1
 column -t -s "$(printf '\t')" "$table"
 { echo '```'; cat "$out/registrations.txt"; column -t -s "$(printf '\t')" "$table"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 exit "$bad"

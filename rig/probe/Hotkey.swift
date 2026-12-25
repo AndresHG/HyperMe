@@ -27,6 +27,7 @@ func usage() -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 let space: CGKeyCode = 49
 nonisolated(unsafe) var log: FileHandle?
+nonisolated(unsafe) var tapPort: CFMachPort?
 func write(_ line: String) {
     log?.write("\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000) \(line)\n".data(using: .utf8)!)
 }
@@ -72,17 +73,29 @@ func post(_ variant: String) {
         send(option, false, .maskSecondaryFn, modifier: true)
         send(fn, false, [], modifier: true)
     case "caps":
-        send(space, true, alt.union(.maskAlphaShift))
-        send(space, false, .maskAlphaShift)
+        let caps = alt.union(.maskAlphaShift)
+        send(option, true, caps, modifier: true)
+        send(space, true, caps)
+        send(space, false, caps)
+        send(option, false, .maskAlphaShift, modifier: true)
     case "shift":
-        send(space, true, alt.union(.maskShift))
-        send(space, false, [])
+        let shift: CGKeyCode = 56
+        let shifted = CGEventFlags(rawValue: CGEventFlags.maskShift.rawValue | 0x2) // the left key's bit
+        let both = alt.union(shifted)
+        send(shift, true, shifted, modifier: true)
+        send(option, true, both, modifier: true)
+        send(space, true, both)
+        send(space, false, both)
+        send(option, false, shifted, modifier: true)
+        send(shift, false, [], modifier: true)
     case "plain":
         send(space, true, [])
         send(space, false, [])
     default:
         usage()
     }
+    // macOS can refuse an event whose sender has ended (#1221).
+    usleep(700_000)
 }
 
 func hold(_ how: String, tap: Bool) -> Never {
@@ -92,7 +105,8 @@ func hold(_ how: String, tap: Bool) -> Never {
         var kinds = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         let installed = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
-            write(GetEventKind(event) == UInt32(kEventHotKeyPressed) ? "pressed" : "released")
+            let kind = GetEventKind(event) == UInt32(kEventHotKeyPressed) ? "pressed" : "released"
+            write("\(kind) secure=\(IsSecureEventInputEnabled() ? 1 : 0)")
             return noErr
         }, 2, &kinds, nil, nil)
         var held: EventHotKeyRef?
@@ -105,12 +119,15 @@ func hold(_ how: String, tap: Bool) -> Never {
         let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, event, _ in
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 write("tap-disabled \(type.rawValue)")
+                // As HyperMe does: on again.
+                if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
             } else if event.getIntegerValueField(.keyboardEventKeycode) == Int64(space) {
                 write("tap-\(type == .keyDown ? "down" : "up") repeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)) secure=\(IsSecureEventInputEnabled() ? 1 : 0)")
             }
             return Unmanaged.passUnretained(event)
         }, userInfo: nil)
         if let port {
+            tapPort = port
             CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
             CGEvent.tapEnable(tap: port, enable: true)
         }
