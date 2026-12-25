@@ -606,14 +606,16 @@ async fn main() -> Result<()> {
 /// to target/.
 async fn commands_run(args: &Args) -> Result<()> {
     let world = commands::World::new()?;
-    let fixtures = commands::load(
-        &args
-            .commands_file
-            .first()
-            .cloned()
-            .unwrap_or_else(|| crate_dir().join("commands.json")),
-        &world,
-    )?;
+    let file = args
+        .commands_file
+        .first()
+        .cloned()
+        .unwrap_or_else(|| crate_dir().join("commands.json"));
+    let fixtures = commands::load(&file, &world)?;
+    let now = match commands::said_at(&file)? {
+        Some(now) => now,
+        None => commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
+    };
     let classifier = commands::chat_model(&args.classifier)?;
     let (fields, skipped) = commands::candidates(&args.fields)?;
     for line in &skipped {
@@ -631,7 +633,7 @@ async fn commands_run(args: &Args) -> Result<()> {
         runs: args.runs,
         pace: Duration::from_millis(args.pace_ms),
         stt_ms: &args.stt_ms,
-        now: commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
+        now,
         time_zone: time_zone(),
         app: args.app.clone(),
         // The app's line for an empty personal dictionary.

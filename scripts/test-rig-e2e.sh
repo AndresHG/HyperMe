@@ -1461,6 +1461,17 @@ verdict_is 0 "1291: an event moved in the one account" event_moved '{"event":"ev
 verdict_is 1 "1291: an event no account has is red" event_moved '{"event":"event-own","accounts":0}'
 verdict_is 1 "1291: a rig that does not answer is red" event_moved ""
 
+# Spec 1291 slice 5: a to-do said by voice counts only once it is there with a reminder.
+is_set() { # <remind_at's answer>
+  setup s5 > /dev/null
+  local answer=$1
+  remind_at() { printf '%s' "$answer"; }
+  remind_set "Ring Ana"
+}
+verdict_is 0 "1291: a to-do with a reminder is put off by voice" is_set 1795770000
+verdict_is 1 "1291: a to-do with no reminder is not" is_set none
+verdict_is 1 "1291: a to-do not on the list is not" is_set ""
+
 parked() { setup s5 > /dev/null && panel_parked_verdict "$@"; }
 verdict_is 0 "AC-10a: the Draft parked by the click comes back when the panel closes" parked yes yes yes yes
 verdict_is 1 "AC-10a: a Draft not parked by the click is red" parked no yes yes yes

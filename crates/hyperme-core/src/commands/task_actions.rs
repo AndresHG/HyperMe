@@ -2,18 +2,22 @@
 //! R-2 to R-4, R-8, R-9): a valid call to `add_tasks`, `update_task` or `finish_task` becomes a
 //! [`Plan`], the change it makes and the questions still open. Nothing is written while a
 //! question is open (R-24); then [`apply`] writes the change at once (T-3) and returns what
-//! [`undo`] needs for ⌘Z.
+//! [`undo`] needs for ⌘Z. "Remind me" (specs/1291-alerts, R-40 to R-44) puts a to-do off instead
+//! of giving it a due time, and may mean one by "it".
+
+use std::cmp::Reverse;
 
 use serde_json::Value;
-use time::{Date, Time};
+use time::{Date, SignedDuration, Time, UtcDateTime};
 
-use super::dates::{CheckedDate, DateCheck};
+use super::dates::{self, CheckedDate, DateCheck, Reading};
+use super::remind::{self, Choice, NoReminder};
 use super::tools::ValidCall;
 use crate::dictionary;
 use crate::schedule::Zone;
 use crate::tasks::{
-    DayRules, Due, Finish, NewTask, RevertStep, Source, Task, TaskError, TaskGuard, TaskId,
-    TaskStore, TaskUpdate,
+    DayRules, Due, Finish, NewTask, Reminder, RevertStep, Source, Task, TaskError, TaskGuard,
+    TaskId, TaskStore, TaskUpdate,
 };
 
 /// The most candidates a card lists, keyed 1, 2, 3 (R-24).
@@ -40,7 +44,20 @@ pub struct AddTask {
     pub notes: Option<String>,
     pub day: Option<Date>,
     pub due: Option<Due>,
+    /// When it is put off to from the start (specs/1291-alerts, R-40).
+    pub remind: Option<Reminder>,
     pub after: Option<Pick>,
+}
+
+/// What a command was said with, for its reminders (specs/1291-alerts, R-40 to R-44).
+pub struct Heard<'a> {
+    /// The command, with the name stripped.
+    pub said: &'a str,
+    pub now: UtcDateTime,
+    pub zone: &'a dyn Zone,
+    pub rules: &'a DayRules,
+    /// What "it" may mean (R-42): one is that one, several are asked, none asks among all.
+    pub it: &'a [TaskId],
 }
 
 /// What a task command changes.
@@ -79,6 +96,13 @@ pub enum Question {
     /// No open task matches a named blocker (spec 92, R-9): 1 adds it as a new task, 2 adds no
     /// link.
     AddBlocker { slot: Slot, said: String },
+    /// No time, or one already past (specs/1291-alerts, R-44): each choice puts off the added
+    /// task at `at`, or the one the update changes (`None`).
+    When {
+        at: Option<usize>,
+        past: bool,
+        choices: Vec<Choice>,
+    },
 }
 
 /// A change and the questions still open, answered in order.
@@ -160,14 +184,27 @@ impl From<TaskError> for UndoError {
 }
 
 /// The plan for `call`, with its dates checked against the words (`dates`) and its named tasks
-/// matched against `open`.
-pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Plan, PlanError> {
+/// matched against `open`. `heard` reads its reminders.
+pub fn plan(
+    call: &ValidCall,
+    dates: &[CheckedDate],
+    open: &[Task],
+    heard: &Heard<'_>,
+) -> Result<Plan, PlanError> {
     let args = &call.arguments;
     let mut questions = Vec::new();
     let change = match call.tool.name.as_str() {
         "add_tasks" => {
             let chain = args["chain"].as_bool().unwrap_or(false);
             let items = args["tasks"].as_array().cloned().unwrap_or_default();
+            // "Remind me of it" as a new task: no to-do is called "it".
+            if let [item] = items.as_slice()
+                && remind::asked(heard.said)
+                && remind::is_it(&text(item, "title").unwrap_or_default())
+            {
+                let change = change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
+                return Ok(Plan { change, questions });
+            }
             let mut tasks = Vec::new();
             for (i, item) in items.iter().enumerate() {
                 let at = Some(i);
@@ -177,33 +214,30 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
                     None if chain && i > 0 => Some(Pick::Earlier(i - 1)),
                     None => None,
                 };
+                let times = times(item, &pointer, dates, heard);
+                let remind = match times.remind {
+                    None if times.due.is_none() => match unfilled(item, heard) {
+                        // Which of several to-dos the time is for is not said.
+                        Some(_) if items.len() > 1 => Some(Remind::Ask { past: false }),
+                        found => found,
+                    },
+                    None => beside_due(dates, heard),
+                    remind => remind,
+                };
                 tasks.push(AddTask {
                     title: task_title(&text(item, "title").unwrap_or_default()),
                     notes: text(item, "notes"),
-                    day: date(dates, &pointer, "day").map(|(d, _)| d),
-                    due: date(dates, &pointer, "due").map(|(date, time)| Due { date, time }),
+                    day: times.day,
+                    due: times.due,
+                    remind: remind.and_then(|r| r.or_ask(at, heard, &mut questions)),
                     after,
                 });
             }
             Change::Add(tasks)
         }
         "update_task" => {
-            let task = target(args, open, false, &mut questions)?;
-            let update = TaskUpdate {
-                title: text(args, "title").map(|t| task_title(&t)),
-                notes: text(args, "notes").map(Some),
-                day: date(dates, "", "day").map(|(d, _)| Some(d)),
-                due: date(dates, "", "due").map(|(date, time)| Some(Due { date, time })),
-                ..TaskUpdate::default()
-            };
-            let after = text(args, "after")
-                .map(|said| blocker(Slot::After(None), &said, open, &mut questions))
-                .transpose()?;
-            Change::Update {
-                task,
-                update,
-                after,
-            }
+            let title = text(args, "title").map(|t| task_title(&t));
+            change_of(args, "", title, dates, open, heard, &mut questions)?
         }
         "finish_task" => Change::Finish {
             task: target(args, open, true, &mut questions)?,
@@ -215,6 +249,250 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
         other => return Err(PlanError::NotATaskTool(other.to_owned())),
     };
     Ok(Plan { change, questions })
+}
+
+/// The change to an open task that `item`, at `pointer` in the arguments, describes. In a
+/// reminder the task may be "it" (specs/1291-alerts, R-42), as it is when a new task is called so.
+fn change_of(
+    item: &Value,
+    pointer: &str,
+    title: Option<String>,
+    dates: &[CheckedDate],
+    open: &[Task],
+    heard: &Heard<'_>,
+    questions: &mut Vec<Question>,
+) -> Result<Change, PlanError> {
+    let asked = remind::asked(heard.said);
+    let said = text(item, "task").or_else(|| text(item, "title"));
+    let task = match said {
+        Some(said) if asked && remind::is_it(&said) => it(said, open, heard, questions)?,
+        _ => target(item, open, false, questions)?,
+    };
+    let notes = text(item, "notes");
+    let after = text(item, "after")
+        .map(|said| blocker(Slot::After(None), &said, open, questions))
+        .transpose()?;
+    let times = times(item, pointer, dates, heard);
+    let nothing = times.is_empty() && title.is_none() && after.is_none();
+    let remind = match times.remind {
+        Some(remind) => Some(remind),
+        None if times.due.is_none() => unfilled(item, heard)
+            .or((asked && nothing).then_some(Remind::Ask { past: false })),
+        None => beside_due(dates, heard),
+    };
+    Ok(Change::Update {
+        task,
+        update: TaskUpdate {
+            title,
+            notes: notes.map(Some),
+            day: times.day.map(Some),
+            due: times.due.map(Some),
+            remind: remind
+                .and_then(|r| r.or_ask(None, heard, questions))
+                .map(Some),
+            ..TaskUpdate::default()
+        },
+        after,
+    })
+}
+
+/// The day, the due time and the reminder of one task in a command.
+struct Times {
+    day: Option<Date>,
+    due: Option<Due>,
+    remind: Option<Remind>,
+}
+
+impl Times {
+    fn is_empty(&self) -> bool {
+        self.day.is_none() && self.due.is_none() && self.remind.is_none()
+    }
+}
+
+/// A reminder as said: its time, or the choices to ask with (R-44).
+enum Remind {
+    At(Reminder),
+    Ask { past: bool },
+}
+
+impl Remind {
+    /// The time, or `None` and the question for the task at `at`.
+    fn or_ask(
+        self,
+        at: Option<usize>,
+        heard: &Heard<'_>,
+        questions: &mut Vec<Question>,
+    ) -> Option<Reminder> {
+        match self {
+            Remind::At(reminder) => Some(reminder),
+            Remind::Ask { past } => {
+                questions.push(Question::When {
+                    at,
+                    past,
+                    choices: remind::choices(heard.now, heard.zone, heard.rules),
+                });
+                None
+            }
+        }
+    }
+}
+
+/// What `item` says about time. After "remind me" a day or an hour is the reminder, wherever the
+/// model put it, unless it is said as a deadline; without it nothing is a reminder (R-40).
+fn times(item: &Value, pointer: &str, dates: &[CheckedDate], heard: &Heard<'_>) -> Times {
+    let mut day = date(dates, pointer, "day").map(|(date, _)| date);
+    let mut due = date(dates, pointer, "due").map(|(date, time)| Due { date, time });
+    let words = text(item, "remind");
+    let iso = text(item, "remind_iso");
+    if !remind::asked(heard.said) {
+        if day.is_none() && due.is_none() {
+            let local = heard.now.to_offset(heard.zone.offset_at(heard.now));
+            let read = dates::check_one(
+                words.as_deref(),
+                iso.as_deref(),
+                heard.said,
+                local.date().with_time(local.time()),
+                heard.rules,
+                Reading::Task,
+            );
+            match read.as_ref().and_then(value) {
+                Some((date, time @ Some(_))) => due = Some(Due { date, time }),
+                Some((date, None)) => day = Some(date),
+                None => {}
+            }
+        }
+        return Times {
+            day,
+            due,
+            remind: None,
+        };
+    }
+
+    // Words nobody said are left out, as `check_dates` leaves them out.
+    let when = |key: &str| {
+        text(item, key).filter(|words| {
+            remind::all_in(words, heard.said) && !remind::is_deadline(words, heard.said)
+        })
+    };
+    let (day_said, due_said) = (when("day"), when("due"));
+    // A day the user must be done by is a deadline: the task's day is the reminder's (R-23).
+    if day_said.is_none()
+        && let Some(date) = day
+    {
+        due = due.or(Some(Due { date, time: None }));
+    }
+    let words = match (words, day_said) {
+        // "At 5" and "on Thursday", said together.
+        (Some(words), Some(day)) if together(&day, &words, heard.said) => Some(joined(day, words)),
+        (Some(words), _) => Some(words),
+        (None, day) => day,
+    };
+    let words = match (words, due_said) {
+        // "Remind me on Thursday to call Ana at 5": one day and one hour, wherever they were said.
+        (Some(words), Some(hour)) => {
+            let both = joined(words.clone(), hour.clone());
+            let same = remind::all_in(&hour, &words) || remind::all_in(&words, &hour);
+            if same || remind::read(&both, heard.now, heard.zone, heard.rules).is_ok() {
+                due = None;
+                Some(both)
+            } else {
+                Some(words)
+            }
+        }
+        (None, Some(hour)) => {
+            due = None;
+            Some(hour)
+        }
+        (words, None) => words,
+    };
+    let iso = iso
+        .or_else(|| text(item, "due_iso"))
+        .or_else(|| text(item, "day_iso"));
+    Times {
+        day: None,
+        due,
+        remind: words.map(|words| read_reminder(&words, iso.as_deref(), heard)),
+    }
+}
+
+/// The reminder of a task whose fields came with no time, from the command's own words: a time said
+/// is never lost in silence. `None` when none was said, or none asked for.
+fn unfilled(item: &Value, heard: &Heard<'_>) -> Option<Remind> {
+    if !remind::asked(heard.said) {
+        return None;
+    }
+    let named = ["title", "task", "notes", "after"]
+        .iter()
+        .filter_map(|key| text(item, key))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let found = remind::find(heard.said, &named, heard.now, heard.zone, heard.rules)?;
+    Some(match found {
+        Ok(reminder) => Remind::At(reminder),
+        Err(no) => Remind::Ask {
+            past: no == NoReminder::Past,
+        },
+    })
+}
+
+/// Asks when, for a task that came with a due time only, if the command asks for a reminder and
+/// still speaks of time without the words of its `dates`: "remind me on Thursday to send the
+/// slides due Friday".
+fn beside_due(dates: &[CheckedDate], heard: &Heard<'_>) -> Option<Remind> {
+    if !remind::asked(heard.said) {
+        return None;
+    }
+    let mut words: Vec<&str> = dates.iter().map(|d| d.words.as_str()).collect();
+    // The longest first: "Friday" may be a part of "Friday at 10".
+    words.sort_unstable_by_key(|w| (Reverse(w.len()), *w));
+    words.dedup();
+    let mut rest = heard.said.to_owned();
+    for date in words {
+        rest = remind::without(&rest, date);
+    }
+    remind::find(&rest, "", heard.now, heard.zone, heard.rules)
+        .map(|_| Remind::Ask { past: false })
+}
+
+/// Whether `day` and `hour` are parts of one phrase in `said`.
+fn together(day: &str, hour: &str, said: &str) -> bool {
+    remind::all_in(day, hour)
+        || remind::all_in(hour, day)
+        || dates::said_in(&format!("{day} {hour}"), said)
+        || dates::said_in(&format!("{hour} {day}"), said)
+}
+
+/// Two parts of one time as one phrase; the longer when it holds the other.
+fn joined(day: String, hour: String) -> String {
+    if remind::all_in(&day, &hour) {
+        hour
+    } else if remind::all_in(&hour, &day) {
+        day
+    } else {
+        format!("{day} {hour}")
+    }
+}
+
+/// The reminder `words` name. The model's value counts only for words the reader cannot read
+/// (R-43), and never for words nobody said.
+fn read_reminder(words: &str, iso: Option<&str>, heard: &Heard<'_>) -> Remind {
+    if !remind::all_in(words, heard.said) {
+        return Remind::Ask { past: false };
+    }
+    match remind::read(words, heard.now, heard.zone, heard.rules) {
+        Ok(reminder) => Remind::At(reminder),
+        Err(NoReminder::NotRead) => iso
+            .and_then(parse_iso)
+            .map(|(date, time)| {
+                let time = time.unwrap_or_else(remind::day_hour);
+                Reminder::on(date, Some(time), heard.zone)
+            })
+            .filter(|reminder| reminder.instant() > heard.now)
+            .map_or(Remind::Ask { past: false }, Remind::At),
+        Err(no) => Remind::Ask {
+            past: no == NoReminder::Past,
+        },
+    }
 }
 
 impl Plan {
@@ -237,6 +515,10 @@ impl Plan {
                 1 => self.set_pick(slot, Pick::Nothing),
                 _ => return Err(AnswerError::OutOfRange),
             },
+            Question::When { at, choices, .. } => {
+                let choice = choices.get(choice).ok_or(AnswerError::OutOfRange)?;
+                self.set_reminder(at, choice.reminder);
+            }
         }
         self.questions.remove(0);
         Ok(())
@@ -256,11 +538,24 @@ impl Plan {
             _ => {}
         }
     }
+
+    fn set_reminder(&mut self, at: Option<usize>, reminder: Reminder) {
+        match (&mut self.change, at) {
+            (Change::Add(tasks), Some(i)) => {
+                if let Some(task) = tasks.get_mut(i) {
+                    task.remind = Some(reminder);
+                }
+            }
+            (Change::Update { update, .. }, None) => update.remind = Some(Some(reminder)),
+            _ => {}
+        }
+    }
 }
 
 /// Writes `plan` (R-13: a local change runs at once). Refused while a question is open. A due
 /// date with no day said plans the task for the due date's day by `rules`' day start (spec 92,
-/// AC-1 and Day start): due at 02:00 on Saturday is on Friday's list.
+/// AC-1 and Day start): due at 02:00 on Saturday is on Friday's list. A reminder puts its task off
+/// (specs/1291-alerts, R-23); one no longer ahead, since the card can wait, is refused.
 ///
 /// All or nothing: what can be checked is checked before the first write (a blocker that is the
 /// task itself or would close a loop, R-7), and a write that fails later puts back what this
@@ -290,6 +585,7 @@ pub async fn apply<S: TaskStore + Sync>(
         arrived_day: today,
         check_date: false,
     };
+    let now = UtcDateTime::UNIX_EPOCH + SignedDuration::milliseconds(now_ms);
     match plan.change {
         Change::Add(tasks) => {
             let mut ids: Vec<TaskId> = Vec::new();
@@ -312,6 +608,7 @@ pub async fn apply<S: TaskStore + Sync>(
                     },
                     Some(Pick::Asked | Pick::Nothing) | None => {}
                 }
+                let remind = task.remind;
                 let task = NewTask {
                     notes: task.notes,
                     day: task.day.or(task.due.map(|d| match d.time {
@@ -322,7 +619,7 @@ pub async fn apply<S: TaskStore + Sync>(
                     blocked_by,
                     ..new(task.title)
                 };
-                match store.add(task).await {
+                match add(store, task, remind, now, zone, rules).await {
                     Ok(id) => {
                         ids.push(id);
                         added.push(id);
@@ -373,7 +670,20 @@ pub async fn apply<S: TaskStore + Sync>(
                     return Err(TaskError::Cycle(path));
                 }
             }
-            let update = update.given_for(before, zone, rules);
+            let update = match update.remind.flatten() {
+                Some(reminder) => {
+                    let put_off = before
+                        .put_off(reminder, now, zone, rules)
+                        .ok_or_else(already_past)?;
+                    TaskUpdate {
+                        title: update.title,
+                        notes: update.notes,
+                        due: update.due,
+                        ..put_off
+                    }
+                }
+                None => update.given_for(before, zone, rules),
+            };
             let restore = before.before(&update);
             let had = before.blocked_by.clone();
             let mut new_blocker = None;
@@ -444,6 +754,42 @@ pub async fn apply<S: TaskStore + Sync>(
             })
         }
     }
+}
+
+/// Adds `task`, put off to `remind` when it has one. One that could not be put off is removed
+/// again: it would be on the list with its time lost.
+async fn add<S: TaskStore + Sync>(
+    store: &S,
+    task: NewTask,
+    remind: Option<Reminder>,
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+    rules: &DayRules,
+) -> Result<TaskId, TaskError> {
+    let id = store.add(task).await?;
+    let Some(reminder) = remind else {
+        return Ok(id);
+    };
+    let put_off = async {
+        let task = store.task(id).await?.ok_or(TaskError::NotFound(id))?;
+        let update = task
+            .put_off(reminder, now, zone, rules)
+            .ok_or_else(already_past)?;
+        store.update(id, update).await
+    }
+    .await;
+    if let Err(error) = put_off {
+        let _ = store.remove(id).await;
+        return Err(error);
+    }
+    Ok(id)
+}
+
+fn already_past() -> TaskError {
+    TaskError::Store(crate::traits::Error {
+        kind: crate::traits::ErrorKind::Other,
+        message: "That time has already passed".to_owned(),
+    })
 }
 
 /// Reverses an [`apply`] (R-15), once: it takes the [`Undo`] by value. When a task was changed
@@ -579,19 +925,51 @@ fn target(
     match found.as_slice() {
         [] => Err(PlanError::NoTask(said)),
         [one] if !vague => Ok(Pick::Task(one.id)),
-        many if many.len() > MOST_CANDIDATES => Err(PlanError::TooMany {
+        many => which(Slot::Target, said, many, questions),
+    }
+}
+
+/// The task "it" means (specs/1291-alerts, R-42): the one the app knows, or the question. Never a
+/// guess, so one task alone on the list is asked too.
+fn it(
+    said: String,
+    open: &[Task],
+    heard: &Heard<'_>,
+    questions: &mut Vec<Question>,
+) -> Result<Pick, PlanError> {
+    let known: Vec<&Task> = open.iter().filter(|t| heard.it.contains(&t.id)).collect();
+    match (heard.it, known.as_slice()) {
+        ([_], [one]) => Ok(Pick::Task(one.id)),
+        _ if open.is_empty() => Err(PlanError::NoTask(said)),
+        (_, []) => which(
+            Slot::Target,
+            said,
+            &open.iter().collect::<Vec<_>>(),
+            questions,
+        ),
+        (_, several) => which(Slot::Target, said, several, questions),
+    }
+}
+
+/// Asks which of `many` tasks `said` means (R-24).
+fn which(
+    slot: Slot,
+    said: String,
+    many: &[&Task],
+    questions: &mut Vec<Question>,
+) -> Result<Pick, PlanError> {
+    if many.len() > MOST_CANDIDATES {
+        return Err(PlanError::TooMany {
             said,
             count: many.len(),
-        }),
-        many => {
-            questions.push(Question::WhichTask {
-                slot: Slot::Target,
-                said,
-                candidates: candidates(many),
-            });
-            Ok(Pick::Asked)
-        }
+        });
     }
+    questions.push(Question::WhichTask {
+        slot,
+        said,
+        candidates: candidates(many),
+    });
+    Ok(Pick::Asked)
 }
 
 /// A blocker named by description (spec 92, R-9).
@@ -611,18 +989,7 @@ fn blocker(
             });
             Ok(Pick::Asked)
         }
-        many if many.len() > MOST_CANDIDATES => Err(PlanError::TooMany {
-            said: said.to_owned(),
-            count: many.len(),
-        }),
-        many => {
-            questions.push(Question::WhichTask {
-                slot,
-                said: said.to_owned(),
-                candidates: candidates(many),
-            });
-            Ok(Pick::Asked)
-        }
+        many => which(slot, said.to_owned(), many, questions),
     }
 }
 
@@ -672,8 +1039,11 @@ fn matching<'t>(said: &str, open: &'t [Task]) -> Vec<&'t Task> {
 /// words the reader cannot read. The card shows the date saved, and ⌘Z undoes it.
 fn date(dates: &[CheckedDate], pointer: &str, key: &str) -> Option<(Date, Option<Time>)> {
     let field = format!("{pointer}/{key}");
-    let checked = dates.iter().find(|d| d.field == field)?;
-    match &checked.check {
+    value(&dates.iter().find(|d| d.field == field)?.check)
+}
+
+fn value(check: &DateCheck) -> Option<(Date, Option<Time>)> {
+    match check {
         DateCheck::Agree(value)
         | DateCheck::WordsOnly(value)
         | DateCheck::Disagree { ours: value, .. }

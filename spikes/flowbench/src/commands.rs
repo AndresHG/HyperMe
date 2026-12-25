@@ -32,15 +32,17 @@ use hyperme_core::commands::dates::{CheckedDate, DateCheck};
 use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::route::{Route, route};
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
-use hyperme_core::commands::tools::{Refusal, Tool, ToolRegistry};
+use hyperme_core::commands::task_actions::{self, Change, Heard, Pick, Plan, Question};
+use hyperme_core::commands::tools::{Refusal, Tool, ToolRegistry, ValidCall};
 use hyperme_core::config::{Config, DEFAULT_CONFIG, ReasoningWire};
 use hyperme_core::own_runs::check_openrouter_model;
-use hyperme_core::tasks::DayRules;
+use hyperme_core::schedule::Zone;
+use hyperme_core::tasks::{DayRules, Task};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_providers::commands::{StageModel, TokenUsage};
 use hyperme_providers::llm::{AnthropicMessages, AnyModel, OpenAiChat, OpenAiResponses};
 use serde_json::{Value, json};
-use time::{Date, Month, PrimitiveDateTime, Time};
+use time::{Date, Month, PrimitiveDateTime, Time, UtcDateTime, UtcOffset};
 use tokio::time::Instant;
 
 use crate::http::{ensure_ok, key_from_env};
@@ -370,6 +372,14 @@ pub enum Day {
     None,
 }
 
+/// The reminder a "remind me" should set (specs/1291-alerts, AC-26).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remind {
+    At(PrimitiveDateTime),
+    /// No time said: the card asks when.
+    Ask,
+}
+
 /// One case from the command file.
 #[derive(Clone, Debug)]
 pub struct Fixture {
@@ -381,16 +391,34 @@ pub struct Fixture {
     pub tasks: Option<usize>,
     /// The day of the first task, when the case checks it.
     pub day: Option<Day>,
+    /// The reminder, when the case checks it: then no due time may be set.
+    pub remind: Option<Remind>,
+    /// With `remind`, the to-do: words its new title holds, the open to-do put off, or `it`.
+    pub task: Option<String>,
     /// The words as transcribed, with or without "Hyper, " before them.
     pub text: String,
     /// What "this" refers to, when the command has a selection (R-17).
     pub selection: Option<String>,
 }
 
+impl Fixture {
+    pub fn checks_day(&self) -> bool {
+        self.day.is_some() || self.remind.is_some()
+    }
+}
+
 pub fn load(path: &Path, world: &World) -> Result<Vec<Fixture>> {
     let raw =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     parse_fixtures(&raw, &world.registry)
+}
+
+/// The moment a file's cases are said at (`now`), when their right answers hold only then.
+pub fn said_at(path: &Path) -> Result<Option<PrimitiveDateTime>> {
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let doc: Value = serde_json::from_str(&raw).context("commands file is not JSON")?;
+    doc["now"].as_str().map(parse_now).transpose()
 }
 
 fn parse_fixtures(raw: &str, registry: &ToolRegistry) -> Result<Vec<Fixture>> {
@@ -426,11 +454,18 @@ fn parse_fixtures(raw: &str, registry: &ToolRegistry) -> Result<Vec<Fixture>> {
                 Some("none") => Some(Day::None),
                 Some(other) => bail!("{id}: day {other}: today, tomorrow or none"),
             };
+            let remind = match text("remind").as_deref() {
+                None => None,
+                Some("ask") => Some(Remind::Ask),
+                Some(at) => Some(Remind::At(parse_now(at).with_context(|| id.clone())?)),
+            };
             Ok(Fixture {
                 lang: text("lang").with_context(|| format!("{id}: no lang"))?,
                 expect,
                 tasks: item["tasks"].as_u64().map(|n| n as usize),
                 day,
+                remind,
+                task: text("task"),
                 text: text("text").with_context(|| format!("{id}: no text"))?,
                 selection: text("selection"),
                 id,
@@ -570,7 +605,8 @@ pub enum Verdict {
     Right,
     /// The right tool with the wrong number of tasks.
     WrongCount,
-    /// The right tool on the wrong day, or a day the card shows twice (words and model disagree).
+    /// The right tool on the wrong day, or a day the card shows twice (words and model disagree);
+    /// for a reminder, another time or another to-do.
     WrongDay,
     WrongTool,
     /// A real command pasted as dictation: the worst miss.
@@ -653,8 +689,85 @@ fn iso(date: Date) -> String {
     )
 }
 
-/// Scores what the stages made of a case. `today` is the task list's day.
-pub fn score(fixture: &Fixture, understood: &Understood<'_>, today: Date) -> Scored {
+/// The clock of a case's reminders: its `now` read as UTC, so a run scores the same anywhere.
+struct CaseClock;
+
+impl Zone for CaseClock {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        UtcOffset::UTC
+    }
+}
+
+/// What the app would do with a task call, on a list of two to-dos: the case's own (1) and
+/// another (2), which "it" means unless the case is about "it". `None` when it would do nothing.
+fn planned(
+    fixture: &Fixture,
+    call: &ValidCall<'_>,
+    dates: &[CheckedDate],
+    context: &Context,
+) -> Option<Plan> {
+    let today = context.today();
+    let (title, it) = match fixture.task.as_deref() {
+        None | Some("it") => ("Order the lamp", 1),
+        Some(title) => (title, 2),
+    };
+    let open = [
+        Task::new(1, title, 0, today),
+        Task::new(2, "Feed the cat", 0, today),
+    ];
+    let heard = Heard {
+        said: &command_words(&fixture.text),
+        now: UtcDateTime::new(context.now.date(), context.now.time()),
+        zone: &CaseClock,
+        rules: &context.rules,
+        it: &[it],
+    };
+    task_actions::plan(call, dates, &open, &heard).ok()
+}
+
+/// The day a plan's first reminder is on.
+fn reminder_day(plan: &Plan) -> Option<Date> {
+    let reminder = match &plan.change {
+        Change::Add(tasks) => tasks.first()?.remind,
+        Change::Update { update, .. } => update.remind.flatten(),
+        Change::Finish { .. } => None,
+    };
+    Some(reminder?.local_in(&CaseClock).date())
+}
+
+/// Whether a plan puts off the case's to-do, and only that, to `want`, with no due time.
+fn reminds(plan: &Plan, want: Remind, fixture: &Fixture) -> bool {
+    let (reminder, due, right_task) = match &plan.change {
+        Change::Add(tasks) => {
+            let [task] = tasks.as_slice() else {
+                return false;
+            };
+            let title = task.title.to_lowercase();
+            let named = fixture.task.as_ref();
+            let right = named.is_none_or(|name| title.contains(&name.to_lowercase()));
+            (task.remind, task.due, right)
+        }
+        Change::Update { task, update, .. } => (
+            update.remind.flatten(),
+            update.due.flatten(),
+            *task == Pick::Task(1),
+        ),
+        Change::Finish { .. } => return false,
+    };
+    let asks = plan
+        .questions
+        .iter()
+        .any(|q| matches!(q, Question::When { .. }));
+    let right_time = match want {
+        Remind::Ask => asks,
+        Remind::At(at) => reminder.is_some_and(|r| r.local_in(&CaseClock) == at),
+    };
+    right_task && due.is_none() && right_time
+}
+
+/// Scores what the stages made of a case said in `context`.
+pub fn score(fixture: &Fixture, understood: &Understood<'_>, context: &Context) -> Scored {
+    let today = context.today();
     let (tool, call) = match understood {
         Understood::Call { call, dates, .. } => (call.tool.name.clone(), Some((call, dates))),
         Understood::Paste => ("just_dictation".to_owned(), None),
@@ -676,14 +789,20 @@ pub fn score(fixture: &Fixture, understood: &Understood<'_>, today: Date) -> Sco
     let count_right = fixture.tasks.is_none_or(|n| {
         tool != "add_tasks" || call.arguments["tasks"].as_array().map_or(0, Vec::len) == n
     });
-    let day_right = fixture.day.map(|day| {
+    let plan = planned(fixture, call, dates, context);
+    let remind_right = fixture
+        .remind
+        .map(|want| plan.as_ref().is_some_and(|plan| reminds(plan, want, fixture)));
+    let day_right = remind_right.or(fixture.day.map(|day| {
         let want = match day {
             Day::Today => Some(iso(today)),
             Day::Tomorrow => today.next_day().map(iso),
             Day::None => None,
         };
-        first_day(dates) == Ok(want)
-    });
+        // "Remind me tomorrow" is a reminder, with no day or due time beside it.
+        first_day(dates).map(|day| day.or(plan.as_ref().and_then(reminder_day).map(iso)))
+            == Ok(want)
+    }));
     let verdict = if day_right == Some(false) {
         Verdict::WrongDay
     } else if !count_right {
@@ -816,7 +935,7 @@ async fn one(
     };
     Outcome {
         lang: fixture.lang.clone(),
-        scored: score(fixture, &understood, context.today()),
+        scored: score(fixture, &understood, &context),
         reason,
         tokens: TokenUsage {
             input: after.input - before.input,
@@ -826,7 +945,7 @@ async fn one(
         classifier_ms: classifier.total(),
         by_classifier: classifier.asked.load(std::sync::atomic::Ordering::Relaxed),
         total_ms,
-        checks_day: fixture.day.is_some(),
+        checks_day: fixture.checks_day(),
     }
 }
 
@@ -1109,6 +1228,7 @@ pub fn header() -> Result<String> {
 mod tests {
     use super::*;
     use crate::testserver;
+    use hyperme_core::commands::remind::{self, NoReminder};
 
     fn world() -> World {
         World::new().unwrap()
@@ -1311,6 +1431,8 @@ mod tests {
             expect: vec!["add_tasks".to_owned()],
             tasks: Some(1),
             day,
+            remind: None,
+            task: None,
             text: text.to_owned(),
             selection: None,
         };
@@ -1324,6 +1446,70 @@ mod tests {
         assert!(!outcome.by_classifier);
         assert!(outcome.fields_ms.is_some());
         (outcome.scored, handle.await.unwrap())
+    }
+
+    /// AC-26 (specs/1291-alerts): 20 phrases per language, each with a time that some of its own
+    /// words give at the file's moment, or "later" words that ask.
+    #[test]
+    fn the_reminder_phrases_can_be_read_as_they_expect() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("remind.json");
+        let world = world();
+        let fixtures = load(&path, &world).unwrap();
+        let now = said_at(&path).unwrap().unwrap();
+        let now = UtcDateTime::new(now.date(), now.time());
+        for lang in ["en", "es"] {
+            assert_eq!(fixtures.iter().filter(|f| f.lang == lang).count(), 20);
+        }
+        for fixture in &fixtures {
+            assert!(fixture.task.is_some(), "{} names no to-do", fixture.id);
+            let said = command_words(&fixture.text);
+            let words: Vec<&str> = said.split_whitespace().collect();
+            let read = (0..words.len())
+                .flat_map(|from| (from + 1..=words.len()).map(move |to| (from, to)))
+                .map(|(from, to)| {
+                    remind::read(&words[from..to].join(" "), now, &CaseClock, &world.rules)
+                })
+                .any(|read| match (fixture.remind.unwrap(), read) {
+                    (Remind::At(at), Ok(reminder)) => reminder.local_in(&CaseClock) == at,
+                    (Remind::Ask, Err(NoReminder::Open)) => true,
+                    _ => false,
+                });
+            assert!(read, "{}: no words of it give its time", fixture.id);
+        }
+    }
+
+    /// AC-26: a reminder is right with its time, its to-do and no due time, and a case that
+    /// checks a day finds it in the reminder.
+    #[tokio::test]
+    async fn a_reminder_is_scored_by_its_time_and_its_to_do() {
+        let call = |title: &str| {
+            let arguments = json!({"tasks": [{"title": title, "remind": "tomorrow at 10",
+                "remind_iso": "2026-12-06T10:00:00"}]});
+            tool_answer("add_tasks", &arguments.to_string())
+        };
+        let text = "Hyper, remind me to call Ana tomorrow at 10";
+        let (scored, _) = through_stages(text, Some(Day::Tomorrow), vec![call("Call Ana")]).await;
+        assert_eq!(scored.verdict, Verdict::Right);
+
+        let at = |hour| Remind::At(parse_now(&format!("2026-12-06 {hour}")).unwrap());
+        for (remind, title, verdict) in [
+            (at("10:00"), "Call Ana", Verdict::Right),
+            (at("09:00"), "Call Ana", Verdict::WrongDay),
+            (at("10:00"), "Call Luis", Verdict::WrongDay),
+            (Remind::Ask, "Call Ana", Verdict::WrongDay),
+        ] {
+            let (base, handle) = testserver::serve(vec![call(title)]).await;
+            let case = Fixture {
+                remind: Some(remind),
+                task: Some("call ana".to_owned()),
+                ..fixture(text)
+            };
+            let routing: Routing = Mutex::new(HashMap::new());
+            let model = chat(&base);
+            let outcome = one(&world(), &model, &model, &context(), &case, &routing).await;
+            handle.await.unwrap();
+            assert_eq!(outcome.scored.verdict, verdict, "{remind:?} {title}");
+        }
     }
 
     const TODAY_TASK: &str =
@@ -1492,6 +1678,8 @@ mod tests {
             expect: vec!["add_tasks".to_owned()],
             tasks: Some(1),
             day: None,
+            remind: None,
+            task: None,
             text: text.to_owned(),
             selection: None,
         }

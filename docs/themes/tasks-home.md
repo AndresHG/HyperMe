@@ -73,8 +73,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
   [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
   first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run;
-  Remind me later is built in Home, the quick panel (3a, 3b) and on the alert itself (slice 4), and so are
-  the Alerts group in Settings and the menu's pause (slice 7), none yet run on a Mac, and the voice is not;
+  Remind me later is built in Home, the quick panel (3a, 3b), on the alert itself (slice 4) and by voice
+  (slice 5), and so are the Alerts group in Settings and the menu's pause (slice 7), none yet run on a Mac;
   so are the reading, storage and rules of Google's reminders (6a), whose card is still to do; the rest
   is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):

@@ -2945,6 +2945,7 @@ fn a_task_added_with_no_morning_card_is_new_until_undone() {
             notes: None,
             day: Some(day(FRI)),
             due: None,
+            remind: None,
             after: None,
         }]),
         questions: Vec::new(),
