@@ -498,9 +498,14 @@ const SELECTION_LEFT_OUT: &str = "Selected text not used. To use it, say \u{201c
 /// Says on the command's first card that the selected text was left out, when it was. A card with
 /// a quiet line of its own keeps it; the command's steps say it in every case.
 fn say_left_out(card: &mut CommandView, said: &Said) {
-    if card.note.is_none() && said.steps.iter().any(|s| s == SELECTION_LEFT_OUT) {
+    if card.note.is_none() && left_out(said) {
         card.note = Some(SELECTION_LEFT_OUT.to_owned());
     }
+}
+
+/// Whether the words may mean the selected text and it was not sent (#1567).
+fn left_out(said: &Said) -> bool {
+    said.steps.iter().any(|s| s == SELECTION_LEFT_OUT)
 }
 
 /// What a spoken command's answer comes to: its card, or the "didn't understand" card when the
@@ -520,7 +525,11 @@ fn spoken(
             Ok((step, card))
         }
         None => {
-            let (step, card) = unclear(command.clone(), said.clone());
+            let (step, mut card) = unclear(command.clone(), said.clone());
+            // Its quiet line holds the words, so this one goes above it.
+            if left_out(said) {
+                card.lines.push(SELECTION_LEFT_OUT.to_owned());
+            }
             Ok((step, Some(card)))
         }
     }
@@ -1515,13 +1524,15 @@ async fn save_offline(
         .map(|task| hyperme_core::tasks::TaskGuard::of(&task))
         .into_iter()
         .collect();
+    let mut card = done_card("Saved offline", vec![title, "Check the date".to_owned()]);
+    say_left_out(&mut card, &said);
     (
         Step::Done {
             undo: Some(Undo::Remove(written)),
             said,
             confirmed: false,
         },
-        done_card("Saved offline", vec![title, "Check the date".to_owned()]),
+        card,
     )
 }
 
@@ -1679,7 +1690,13 @@ fn tried(
 ) -> Tried {
     match spoken(found, command, said) {
         Ok(found) => match for_retry(Some(found), open, false) {
-            Retried::Card(card) => Tried::Card(card),
+            Retried::Card(mut card) => {
+                // A change gets a card of its own here, built after `spoken`.
+                if matches!(card.0, Step::Confirm { .. }) {
+                    say_left_out(&mut card.1, said);
+                }
+                Tried::Card(card)
+            }
             Retried::Ended(end, why) => Tried::Ended(end, why),
             Retried::Nothing(why) => Tried::Ended(End::Dropped, why),
         },
@@ -2062,7 +2079,9 @@ fn with_similar(
             Some((view, issues.into_iter().map(|i| i.url).collect()))
         }
         None => {
-            view.note = Some(similar::COULD_NOT_CHECK.to_owned());
+            // A line already there (#1567: the selected text was left out) matters more.
+            view.note
+                .get_or_insert_with(|| similar::COULD_NOT_CHECK.to_owned());
             Some((view, Vec::new()))
         }
     }
@@ -2966,8 +2985,26 @@ mod tests {
         );
         assert_eq!(
             card(&command, Some("Its own")),
-            (Some("Its own".to_owned()), vec![line])
+            (Some("Its own".to_owned()), vec![line.clone()])
         );
+        // "Didn't understand": the words keep the quiet line, and this one stands above it.
+        let heard = Said::of_said(&command, None);
+        let Ok((_, Some(view))) = spoken(Ok(None), &command, &heard) else {
+            panic!("no card");
+        };
+        assert_eq!(view.lines, [line.clone()]);
+        assert_eq!(view.note.as_deref(), Some(command.words.as_str()));
+        // Try again, when the words come to a change: its best-guess card says it too.
+        let apply = Step::Apply {
+            plan: which_report(),
+            said: heard.clone(),
+            title: "Done",
+            lines: vec![],
+        };
+        let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
+            panic!("no best-guess card");
+        };
+        assert_eq!(again.1.note, Some(line));
     }
 
     /// #539 AC-2 (reviews of #539): Try again never writes: a change that would save at once
@@ -3237,6 +3274,11 @@ mod tests {
         let (quiet, links) = with_similar(card.clone(), None).unwrap();
         assert_eq!(quiet.note.as_deref(), Some(similar::COULD_NOT_CHECK));
         assert!(quiet.similar.is_empty() && links.is_empty());
+        // #1567: it never takes the place of the line that the selected text was left out.
+        let mut told = card.clone();
+        told.note = Some(SELECTION_LEFT_OUT.to_owned());
+        let (told, _) = with_similar(told, None).unwrap();
+        assert_eq!(told.note.as_deref(), Some(SELECTION_LEFT_OUT));
         assert!(with_similar(card, Some(Vec::new())).is_none());
     }
 

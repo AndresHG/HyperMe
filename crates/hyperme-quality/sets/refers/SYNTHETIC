@@ -1,5 +1,8 @@
-These phrases were invented for issue 1567 by models that had not seen the word rule they judge
-(hyperme_core::commands::refers), two blind sets of 160, English and Spanish. `refers` says whether
-a person would need the selected text to answer. The rule's word lists were adjusted once, after
-set 1; set 2 came later and nothing was changed for it, so set 2 is the honest count. None is a
-real command or selection. Add only invented texts here.
+These phrases were invented for issue 1567, English and Spanish. `refers` says whether a person
+would need the selected text to do what is asked. None is a real command or selection. Add only
+invented texts here.
+
+Sets 1, 2 and 3 were written by models that had not seen the word rule they judge
+(hyperme_core::commands::refers). The rule was adjusted after sets 1 and 2; set 3, commands only
+and written to fool it, came last and nothing was changed for it, so set 3 is the honest count.
+Set 4 is the phrases of the two reviews that found the first rule sending what was not meant.

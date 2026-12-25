@@ -1340,6 +1340,45 @@ async fn the_selection_goes_only_with_words_that_refer_to_it() {
     }
 }
 
+/// Issue 1567 AC-1: a question found out only after the first model call follows the same rule,
+/// as a command and as the question it turns out to be.
+#[tokio::test(start_paused = true)]
+async fn a_command_found_to_be_a_question_follows_the_same_rule() {
+    for (said, want) in [
+        ("remind me what is on this Friday", None),
+        ("remind me what this paragraph means", Some(SELECTED)),
+    ] {
+        let log = Log::new();
+        let edits = FakeEdits {
+            commands: Some(FakeCommands {
+                log: log.clone(),
+                ran: Some(Ran::Question),
+            }),
+            ..with_questions(
+                &log,
+                FakeSelection::text(&log, SELECTED),
+                Some(Asked::Answered),
+            )
+        };
+        let mut h = engine(&log, &format!("Hyper, {said}"), edits);
+        dictate(&h).await;
+        h.until(&Status::Answered).await;
+        let entries = log.entries();
+        let as_command = entries.iter().find(|e| e.starts_with("command: ")).unwrap();
+        assert_eq!(
+            as_command.contains(SELECTED),
+            want.is_some(),
+            "{as_command}"
+        );
+        assert!(
+            log.has(&format!(
+                "question: {said} | id Some(1) | selection {want:?} | app Some(\"TextEdit\")"
+            )),
+            "{entries:?}"
+        );
+    }
+}
+
 /// AC-B1 (review of PR 355): when the app cannot say what is selected, a command with a keyword
 /// goes to the handler with no ⌘C; one without a keyword goes once the copy finds nothing.
 #[tokio::test(start_paused = true)]

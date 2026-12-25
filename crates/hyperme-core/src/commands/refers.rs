@@ -1,16 +1,16 @@
-//! Whether the words of a command or a question refer to the selected text (#1567; spec 27 R-17,
-//! R-30; spec 271 R-14). Only then does the selection leave the Mac. A plain word rule, English
-//! and Spanish, a few microseconds long. In doubt the text stays: [`Refers::Unsure`] sends
-//! nothing, and the command's card says so.
+//! Whether the words of a command refer to the selected text (#1567; spec 27 R-17, R-30). Only
+//! then does the selection leave the Mac. A plain word rule, English and Spanish, a few
+//! microseconds long; it reads questions too, for Chat (#1570). In doubt the text stays:
+//! [`Refers::Unsure`] sends nothing, and the command's card says so.
 
 /// What the words say about the selected text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refers {
     /// They mean it: "this", "esto", "this paragraph", "lo seleccionado".
     Yes,
-    /// They may mean it ("that", "this meeting", "here"): it is not sent.
+    /// They may mean it ("that", "it", "this meeting", "here"): it is not sent.
     Unsure,
-    /// They do not: "what's on today", "this week".
+    /// They do not: "call the bank", "this week".
     No,
 }
 
@@ -69,7 +69,6 @@ const NEAR_TEXT: &[&str] = &[
     "thread",
     "post",
     "article",
-    "page",
     "document",
     "contract",
     "clause",
@@ -80,7 +79,6 @@ const NEAR_TEXT: &[&str] = &[
     "question",
     "answer",
     "review",
-    "list",
     "table",
     "link",
     "address",
@@ -93,7 +91,6 @@ const NEAR_TEXT: &[&str] = &[
     "dates",
     "step",
     "steps",
-    "point",
     "points",
     "acronym",
     "function",
@@ -112,7 +109,6 @@ const NEAR_TEXT: &[&str] = &[
     "término",
     "hilo",
     "artículo",
-    "página",
     "documento",
     "contrato",
     "cláusula",
@@ -123,7 +119,6 @@ const NEAR_TEXT: &[&str] = &[
     "pregunta",
     "respuesta",
     "reseña",
-    "lista",
     "tabla",
     "enlace",
     "dirección",
@@ -136,7 +131,6 @@ const NEAR_TEXT: &[&str] = &[
     "fechas",
     "paso",
     "pasos",
-    "punto",
     "puntos",
     "sigla",
     "siglas",
@@ -153,9 +147,8 @@ const BETWEEN: &[&str] = &[
     "última", "primer", "primera", "dos", "tres",
 ];
 
-/// Nouns of time, and things that are not text, after "this" or "este": "this week", "esta
-/// reunión". Never the selected text.
-const OTHER: &[&str] = &[
+/// Nouns of time after "this" or "este": never the selected text.
+const TIME: &[&str] = &[
     "week",
     "weekend",
     "month",
@@ -169,14 +162,6 @@ const OTHER: &[&str] = &[
     "days",
     "weeks",
     "months",
-    "meeting",
-    "call",
-    "app",
-    "project",
-    "sprint",
-    "event",
-    "task",
-    "mac",
     "semana",
     "semanas",
     "fin",
@@ -191,30 +176,80 @@ const OTHER: &[&str] = &[
     "días",
     "vez",
     "momento",
-    "reunión",
-    "llamada",
-    "aplicación",
-    "proyecto",
-    "evento",
-    "tarea",
-    "ordenador",
 ];
 
-/// Words that follow a "this" that stands alone: "what does this mean", "a ticket for this in
-/// GitHub", "is this right". Any other word may be its noun ("this meeting").
+/// Words that follow a "this" that stands alone: "a ticket for this in GitHub", "apunta esto para
+/// mañana". Any other word may be its noun ("this meeting") or what the user dictates next.
 const AFTER_ALONE: &[&str] = &[
     "mean", "means", "say", "says", "is", "are", "was", "a", "an", "the", "sound", "sounds",
     "look", "looks", "seem", "seems", "come", "comes", "make", "makes", "work", "works", "happen",
     "happens", "refer", "in", "into", "to", "for", "on", "with", "from", "by", "as", "at", "about",
     "and", "or", "please", "today", "tomorrow", "tonight", "later", "now", "next", "before",
     "after", "until", "when", "if", "saying", "again", "right", "true", "correct", "wrong", "ok",
-    "because", "so",
+    "because", "so", "en", "para", "al", "por", "con", "como", "y", "o", "hoy", "mañana", "ahora",
+    "luego", "antes", "después", "cuando", "si", "esta", "este", "el",
 ];
 
-/// A word as said, lower case, and the mark right after it, if any.
+/// Words that make "that paragraph" a thing and not a clause: "for that paragraph", but "saying that
+/// words are lost".
+const LINKS: &[&str] = &[
+    "for", "from", "with", "about", "of", "in", "into", "on", "to", "para", "con", "de", "sobre",
+    "en", "a",
+];
+
+/// Words that aim a "this" at something there, so a pause after it announces nothing: "a ticket for
+/// this, high priority", but "add this, buy milk".
+const AIMED: &[&str] = &["for", "from", "with", "to", "into", "con", "para", "a"];
+
+/// Words that open a clause: what follows says something new ("and this is urgent").
+const OPENERS: &[&str] = &[
+    "that", "que", "and", "y", "because", "porque", "so", "when", "cuando", "if", "si", "where",
+    "donde", "but", "pero", "while", "mientras",
+];
+
+/// Words that may follow a pause without being what the user dictates.
+const POLITE: &[&str] = &["please", "thanks", "thank", "por", "gracias", "porfa"];
+
+/// Words before an "it" that may be the selected text: "a ticket for it", "add it to my list".
+const OBJECT_OF: &[&str] = &[
+    "for", "file", "add", "log", "put", "note", "save", "about", "with", "turn", "make", "of",
+    "in", "from", "on", "answer", "book",
+];
+
+/// Spanish words with their "it" inside.
+const LO: &[&str] = &[
+    "ello",
+    "añádelo",
+    "añadelo",
+    "apúntalo",
+    "apuntalo",
+    "apúntamelo",
+    "apuntamelo",
+    "anótalo",
+    "anotalo",
+    "créalo",
+    "crealo",
+    "guárdalo",
+    "guardalo",
+    "recuérdamelo",
+    "recuerdamelo",
+    "ponlo",
+    "mételo",
+    "metelo",
+    "explícamelo",
+    "resúmelo",
+];
+
+/// Words beside a "here" that is the selected text: "qué pone aquí", "what it says here".
+const HERE: &[&str] = &["say", "says", "written", "pone", "dice", "escrito"];
+
+/// The marks that end or pause a sentence.
+const PAUSES: &[char] = &[',', '.', ';', ':', '?', '!', '…', '—'];
+
+/// A word as said, lower case, and the pause right after it, if any.
 struct Word {
     text: String,
-    mark: Option<char>,
+    pause: Option<char>,
 }
 
 /// Lower case with the accents kept: "está" (is) is not "esta" (this).
@@ -226,7 +261,7 @@ fn words(said: &str) -> Vec<Word> {
             if !open {
                 words.push(Word {
                     text: String::new(),
-                    mark: None,
+                    pause: None,
                 });
                 open = true;
             }
@@ -235,11 +270,10 @@ fn words(said: &str) -> Vec<Word> {
             }
         } else {
             open = false;
-            if !c.is_whitespace()
+            if PAUSES.contains(&c)
                 && let Some(word) = words.last_mut()
-                && word.mark.is_none()
             {
-                word.mark = Some(c);
+                word.pause.get_or_insert(c);
             }
         }
     }
@@ -252,7 +286,13 @@ pub fn refers(said: &str) -> Refers {
     let asks = said.contains('?');
     let mut found = Refers::No;
     for at in 0..words.len() {
-        match one(&words, at, asks) {
+        match (Said {
+            words: &words,
+            asks,
+            at,
+        })
+        .refers()
+        {
             Refers::Yes => return Refers::Yes,
             Refers::Unsure => found = Refers::Unsure,
             Refers::No => {}
@@ -261,97 +301,138 @@ pub fn refers(said: &str) -> Refers {
     found
 }
 
-/// What the word at `at` says about the selected text.
-fn one(words: &[Word], at: usize, asks: bool) -> Refers {
-    let word = words[at].text.as_str();
-    let has = |list: &[&str], word: &str| list.contains(&word);
-    let next = |n: usize| {
-        // Nothing past a mark belongs to the word before it.
-        (at..at + n)
-            .all(|i| words.get(i).is_some_and(|w| w.mark.is_none()))
-            .then(|| words.get(at + n))
-            .flatten()
-            .map(|w| w.text.as_str())
-    };
-    // The noun of a "this": the next word, or the one after a number or an adjective.
-    let noun = match next(1) {
-        Some(w) if has(BETWEEN, w) => next(2),
-        w => w,
-    };
-    let is_text = noun.is_some_and(|w| has(TEXT, w));
-    let is_near = noun.is_some_and(|w| has(NEAR_TEXT, w));
-    let is_other = noun.is_some_and(|w| has(OTHER, w) || super::dates::is_weekday(w));
-    // "Add this for Monday: buy milk": "this" is what comes next.
-    let announces = words[at..].iter().any(|w| w.mark == Some(':'));
-    // "This is urgent, call Ana", but not "is this a scam?" or "¿esto es un timo?".
-    let opens = at == 0 && !asks;
-    let beside = |list: &[&str]| {
-        next(1).is_some_and(|w| has(list, w))
-            || at
-                .checked_sub(1)
-                .is_some_and(|i| words[i].mark.is_none() && has(list, &words[i].text))
-    };
-    match word {
-        "this" | "these" | "este" | "esta" | "estos" | "estas" if is_text || is_near => Refers::Yes,
-        "this" | "these" | "este" | "esta" | "estos" | "estas" if is_other => Refers::No,
-        // Unaccented speech writes "está" as "esta": alone or before any other word it is no
-        // sign of the selection, only of doubt.
-        "este" | "esta" | "estos" | "estas" => Refers::Unsure,
-        "this" | "these" => match next(1) {
-            _ if announces => Refers::Unsure,
-            Some(_) if opens => Refers::Unsure,
-            None => Refers::Yes,
-            Some(w) if has(AFTER_ALONE, w) => Refers::Yes,
-            Some(_) => Refers::Unsure,
-        },
-        "esto" if announces || (opens && next(1) == Some("es")) => Refers::Unsure,
-        "esto" => Refers::Yes,
-        "that" | "those" | "ese" | "esa" | "esos" | "esas" if is_text => Refers::Yes,
-        "that" | "those" => match next(1) {
-            None => Refers::Unsure,
-            _ if is_near => Refers::Unsure,
-            Some("the" | "a" | "an" | "when" | "if") => Refers::No,
-            Some(w) if has(AFTER_ALONE, w) => Refers::Unsure,
-            // "Remind me that I have to call", "that meeting".
-            Some(_) => Refers::No,
-        },
-        "eso" => Refers::Unsure,
-        "ese" | "esa" | "esos" | "esas" if is_near => Refers::Unsure,
-        // "What does it mean?", "¿qué significa?", "¿qué pone aquí?"
-        "it" if matches!(next(1), Some("mean" | "say")) => Refers::Unsure,
-        "here" | "aquí" if beside(&["say", "says", "written", "pone", "dice", "escrito"]) => {
-            Refers::Yes
+/// The word at `at`, among the others.
+struct Said<'a> {
+    words: &'a [Word],
+    asks: bool,
+    at: usize,
+}
+
+impl Said<'_> {
+    /// The `n`th word after this one, with no pause between.
+    fn next(&self, n: usize) -> Option<&str> {
+        let between = self.words.get(self.at..self.at + n)?;
+        let word = self.words.get(self.at + n)?;
+        between
+            .iter()
+            .all(|w| w.pause.is_none())
+            .then_some(word.text.as_str())
+    }
+
+    /// The `n`th word before this one, with no pause between.
+    fn before(&self, n: usize) -> Option<&str> {
+        let from = self.at.checked_sub(n)?;
+        let between = &self.words[from..self.at];
+        between
+            .iter()
+            .all(|w| w.pause.is_none())
+            .then_some(self.words[from].text.as_str())
+    }
+
+    /// Whether the word `n` before this one opens a clause of its own. A question's first word
+    /// does not: "is this a scam?", "¿esto es un timo?".
+    fn opens_clause(&self, n: usize) -> bool {
+        self.before(n + 1).is_none_or(|w| OPENERS.contains(&w)) && !(self.at == n && self.asks)
+    }
+
+    /// Whether the user goes on after a pause, as in "add this, buy milk": "this" is what comes.
+    fn announces(&self) -> bool {
+        let rest = &self.words[self.at..];
+        if rest.iter().any(|w| w.pause == Some(':')) {
+            return true;
         }
-        "significa" | "here" | "above" | "aquí" | "ahí" | "arriba" => Refers::Unsure,
-        "selected" | "highlighted" => {
-            let before = at.checked_sub(1).map(|i| words[i].text.as_str());
-            match before {
-                Some("i" | "i've" | "i’ve" | "have" | "is" | "what's" | "what’s") => {
+        let after = rest.iter().position(|w| w.pause.is_some());
+        let goes_on = after
+            .and_then(|i| rest.get(i + 1))
+            .is_some_and(|w| !POLITE.contains(&w.text.as_str()));
+        let aimed = self.before(1).is_some_and(|w| AIMED.contains(&w));
+        goes_on && !aimed && !self.asks
+    }
+
+    fn refers(&self) -> Refers {
+        let word = self.words[self.at].text.as_str();
+        let has = |list: &[&str], word: Option<&str>| word.is_some_and(|w| list.contains(&w));
+        let (before, next) = (self.before(1), self.next(1));
+        // The noun of a "this": the next word, or the one after a number or an adjective.
+        let noun = if has(BETWEEN, next) {
+            self.next(2)
+        } else {
+            next
+        };
+        let is_text = has(TEXT, noun);
+        let is_near = has(NEAR_TEXT, noun);
+        let sure = |yes: bool| if yes { Refers::Yes } else { Refers::Unsure };
+        match word {
+            "this" | "these" | "este" | "esta" | "estos" | "estas"
+                if has(TIME, noun) || noun.is_some_and(super::dates::is_weekday) =>
+            {
+                Refers::No
+            }
+            // "Remind me to call Ana, this is urgent"; "apunta esto, comprar leche".
+            "this" | "these" | "este" | "esta" | "estos" | "estas" | "esto"
+                if self.opens_clause(0) || self.announces() =>
+            {
+                Refers::Unsure
+            }
+            "this" | "these" | "este" | "esta" | "estos" | "estas" if is_text || is_near => {
+                Refers::Yes
+            }
+            // Unaccented speech writes "está" as "esta": alone it is a sign of doubt only.
+            "este" | "esta" | "estos" | "estas" => Refers::Unsure,
+            // "Mark this as urgent" speaks of the ticket.
+            "this" | "these" | "esto"
+                if has(&["mark", "make", "set", "marca", "pon"], before)
+                    && has(&["as", "a", "como"], next) =>
+            {
+                Refers::Unsure
+            }
+            "esto" if self.asks => Refers::Yes,
+            "this" | "these" | "esto" => sure(next.is_none() || has(AFTER_ALONE, next)),
+            "ese" | "esa" | "esos" | "esas" if is_text => Refers::Yes,
+            "that" | "those" if is_text => {
+                sure(has(LINKS, before) || has(&["does", "is", "are", "do"], before))
+            }
+            "that" | "those" | "ese" | "esa" | "esos" | "esas" if is_near => Refers::Unsure,
+            // "Remind me that the rent is due", "that meeting".
+            "that" | "those" if has(&["the", "a", "an", "when", "if"], next) => Refers::No,
+            "that" | "those" if next.is_none() || has(AFTER_ALONE, next) => Refers::Unsure,
+            "it" | "them" if has(&["mean", "say"], next) || has(OBJECT_OF, before) => {
+                Refers::Unsure
+            }
+            "here" | "aquí" if has(HERE, next) || has(HERE, before) => Refers::Yes,
+            "eso" | "significa" | "here" | "above" | "aquí" | "ahí" | "arriba" => Refers::Unsure,
+            "the" | "el" | "la" | "los" | "las" if has(TEXT, next) => Refers::Unsure,
+            "selected" | "highlighted" => match before {
+                Some("i've" | "i’ve" | "what's" | "what’s") => Refers::Yes,
+                Some("i") if has(&["what", "that", "text"], self.before(2)) => Refers::Yes,
+                Some("is") if self.before(2) == Some("what") => Refers::Yes,
+                Some("have") if self.before(2) == Some("i") => Refers::Yes,
+                // "The selected text is lost on paste" is a bug, not the text.
+                Some("the") => {
+                    sure((next.is_none() || is_text || is_near) && !self.opens_clause(1))
+                }
+                _ => Refers::No,
+            },
+            "seleccionado" | "seleccionada" | "seleccionados" | "seleccionadas" | "marcado"
+            | "resaltado" | "subrayado" => match before {
+                Some("he" | "tengo") => Refers::Yes,
+                Some("está") if self.before(2) == Some("que") && self.before(3) == Some("lo") => {
                     Refers::Yes
                 }
-                Some("the") if next(1).is_none() || is_text || is_near => Refers::Yes,
+                Some("lo") => sure(!self.opens_clause(1)),
+                Some(w) if TEXT.contains(&w) || NEAR_TEXT.contains(&w) => {
+                    sure(!self.opens_clause(2))
+                }
                 _ => Refers::No,
-            }
-        }
-        "seleccionado" | "seleccionada" | "seleccionados" | "seleccionadas" => {
-            let before = at.checked_sub(1).map(|i| words[i].text.as_str());
-            match before {
-                Some("lo" | "he" | "tengo" | "está") => Refers::Yes,
-                Some(w) if has(TEXT, w) || has(NEAR_TEXT, w) => Refers::Yes,
+            },
+            "seleccioné" => Refers::Yes,
+            "selection" | "selección" if !self.opens_clause(1) => match before {
+                Some("my" | "mi") => Refers::Yes,
+                Some("the") if next.is_none() => Refers::Yes,
                 _ => Refers::No,
-            }
+            },
+            _ if LO.contains(&word) => Refers::Unsure,
+            _ => Refers::No,
         }
-        "seleccioné" => Refers::Yes,
-        // "The selection"; "la selección" is also the national team.
-        "selection" | "selección" => {
-            let before = at.checked_sub(1).map(|i| words[i].text.as_str());
-            match before {
-                Some("the" | "my") if next(1).is_none() => Refers::Yes,
-                Some("mi") => Refers::Yes,
-                Some("la") if next(1).is_none() => Refers::Unsure,
-                _ => Refers::No,
-            }
-        }
-        _ => Refers::No,
     }
 }

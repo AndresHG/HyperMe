@@ -65,12 +65,12 @@ tests="$tests privacy_names_the_automatic_commands_provider a_commands_test_chec
 # Spec 1037 AC-10: in `auto` too, a spoken command that stage 1 cannot decide reaches the scored
 # Commands host alone, on a port of its own.
 tests="$tests a_spoken_command_reaches_only_the_commands_host"
-# #1567 (spec 27 R-30): with text selected, a spoken command sends it to the model only when its
-# words refer to it, in a start of its own (`selected`) that speaks three commands.
-tests="$tests the_selected_text_goes_only_when_the_words_refer_to_it"
 # Spec 1037 AC-13: in `auto`, the Commands model is set under Advanced; it ends on Automatic, as
 # the tests above found it.
 tests="$tests the_commands_model_is_set_under_advanced"
+# #1567 (spec 27 R-30): with text selected, a spoken command sends it to the model only when its
+# words refer to it, in a start of its own (`selected`) that speaks three commands.
+tests="$tests the_selected_text_goes_only_when_the_words_refer_to_it"
 # #1086 (the owner: "Sí, con botón"): the "no key" card's button opens the Voice commands key
 # box, in a start of its own (`nokey`) whose Commands provider has no key.
 tests="$tests the_no_key_card_opens_the_key_box"
@@ -1217,6 +1217,8 @@ say_over_selection() {
 }
 the_selected_text_goes_only_when_the_words_refer_to_it() {
   local why
+  # The morning card may be up at the start.
+  clear_pill
   why=$(say_over_selection "$SELECTED_NONE" 0)
   if [ -z "$why" ] && page_has pill "Selected text not used"; then
     why="'$SELECTED_NONE' has nothing to do with the selected text, and its card speaks of it"

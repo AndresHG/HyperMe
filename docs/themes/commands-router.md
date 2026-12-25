@@ -265,9 +265,19 @@ Not here: the tools a command calls on a connector
   ([#575](https://github.com/AndresHG/hyperme/issues/575)).
 - The selected text goes with a command only when its words refer to it: `commands::refers`, plain
   words, English and Spanish, no model ([#1567](https://github.com/AndresHG/hyperme/issues/1567)).
-  Counted on 320 invented phrases written blind (`crates/hyperme-quality/sets/refers`): none of the
-  160 that do not mean it sends it; of the 80 in the set it was not adjusted to, 66 send it, 13
-  leave it out and the card says so, 1 leaves it out silently. Each new noun goes in one list.
+  Counted with a script copy of the rule on invented phrases
+  (`crates/hyperme-quality/sets/refers`, and a test there holds the numbers):
+
+  | Set | Need the text | Sent | Left out, "unsure" | Left out, "no" | Sent though not meant |
+  | --- | --- | --- | --- | --- | --- |
+  | 1, the rule was adjusted on it | 80 | 46 | 23 | 11 | 0 of 80 |
+  | 2, adjusted on it after the reviews | 80 | 63 | 16 | 1 | 0 of 80 |
+  | 3, blind, commands written to fool it | 80 | 48 | 32 | 0 | 0 of 80 |
+  | 4, the phrases the reviews found | 30 | 20 | 10 | 0 | 0 of 29 |
+
+  "Unsure" shows on the command's card: "Selected text not used. To use it, say “this text”". The
+  commonest unsure ones: words after a pause ("a ticket about this, it fails on Safari") and
+  "this" with a noun that is not text ("this task", "this function").
 - "This" in apps that do not report the selection ([#359](https://github.com/AndresHG/hyperme/issues/359)); a Commands page row for
   edits ([#364](https://github.com/AndresHG/hyperme/issues/364)).
 - The ask box's new placeholder, "Ask a question, or “Hyper, …” for a command", was

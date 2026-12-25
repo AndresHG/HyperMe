@@ -1717,6 +1717,22 @@ else
   fail "the joined-call check needs the words on the scored port once, on no other port, and a joined trace ($verdicts, not ok no no no no no no no)"
 fi
 
+# #1567 (its review): the tests of one start stand together. A start entered twice writes its
+# config twice (`auto`: a table twice, which the app refuses), and the second half is not run.
+starts_in_order() { # the starts of the tests given, or of the run's own, a line each time one is entered
+  (
+    setup starts > /dev/null
+    for t in ${1:-$tests}; do start_of "$t"; done | grep . | uniq
+  )
+}
+entered_again() { starts_in_order "$@" | sort | uniq -d; }
+if [ -z "$(entered_again)" ] && [ "$(starts_in_order | grep -cx selected)" = 1 ] \
+  && [ "$(entered_again "a_spoken_command_reaches_only_the_commands_host the_selected_text_goes_only_when_the_words_refer_to_it the_commands_model_is_set_under_advanced")" = auto ]; then
+  pass "no start is entered twice"
+else
+  fail "no start is entered twice (entered again: $(entered_again | paste -sd' ' -))"
+fi
+
 # #1567: the selected text's check is ok only when the model got the three commands, with the
 # selected text in the last one alone, and only the second's card says it was left out.
 selected_with() { # the selected text sent with each of the three (0 or 1), each card's note (0 or 1) -> line
