@@ -3,6 +3,7 @@
 # tools: rows in both TCC databases. Sourced by rig/probe/run-permissions.sh and
 # scripts/update-test.sh, each behind rig/probe/guard.sh; never on a person's Mac.
 grant() { # bundle-identifier
+  rig_hosted_check "$(id -un)" || { echo "grant runs only on a GitHub-hosted macOS runner" >&2; return 1; }
   local now
   now=$(date +%s)
   for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
