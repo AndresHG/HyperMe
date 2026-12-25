@@ -1,6 +1,6 @@
 // A text area that fits its text (#1050): never under `min` lines, growing with the text up to
 // `max` lines, then it scrolls. A height the user gives it by hand, with its resize handle, stays.
-// macOS 13's web view has no CSS `field-sizing`, so the height is set here. Chat's field grows
+// macOS 14's web view has no CSS `field-sizing`, so the height is set here. Chat's field grows
 // the same way with code of its own (L-5); it can move to this one.
 
 export interface FitText {

@@ -363,7 +363,36 @@ test('settings-privacy-voice-edits', async ({ page }) => {
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('privacy'));
-  await expect(page.locator('#privacy')).toContainText('the selected text when you ask Hyper to edit it go to');
+  await expect(page.locator('#privacy')).toContainText('when Hyper takes your words as an edit, the selected text go to');
+});
+
+// #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
+// command takes any selected text, whatever its words. A question may go to the commands provider
+// first, as a command does; the answer's provider gets no selection, but the chat's earlier
+// messages, and the titles of the day when the chat is about it.
+test('settings-privacy-commands-and-questions', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockSettingsPatch = { destinations: [{ role: 'commands', name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false }] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const privacy = page.locator('#privacy');
+  await expect(privacy).toContainText('Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts, and the text you have selected if your words seem to refer to it or you choose “Include the selected text”, go to Groq');
+  await expect(privacy).not.toContainText('when you say');
+  // The classifier is the cleanup model, and a commands model that fails hands over to another.
+  const others = privacy.locator('.row[data-words^="voice commands cleanup"]');
+  await expect(others).toContainText('The words of a command or a question may also go to your cleanup provider, to tell what you are asking for.');
+  await expect(others).toContainText('If the Voice commands provider fails or has no key, everything meant for it may go to your cleanup fallback or, if you have none, to your cleanup provider.');
+  const questions = privacy.locator('.row[data-words^="chat question"]');
+  await expect(questions).toContainText('HyperMe may first send a question to the Voice commands provider, as it does a command, to tell what you are asking for.');
+  await expect(questions).toContainText('To answer it, HyperMe sends your question, the earlier messages of that chat, the date, time and time zone, and your dictionary to the provider config.toml sets for Chat under [models]: Groq, unless you changed it.');
+  await expect(questions).toContainText('In a chat about your day or week, it also sends the titles and times of your meetings and to-dos, and which to-dos are done or dropped.');
+  await expect(questions).toContainText('A chat about a mail goes to the provider set there for Email instead: also Groq, unless you changed it.');
+  const searches = privacy.locator('.row[data-words^="searches connected"]');
+  await expect(searches).toContainText("When a ticket's card opens, HyperMe searches that GitHub or Linear account for similar issues with the ticket's title, before you press Enter.");
+  await expect(searches).toContainText("When an event's card opens, HyperMe may ask your Google Calendar for that day's events, to find clashes.");
+  await expect(searches).toContainText('If you ask for a mail summary and no mail on this Mac matches, HyperMe searches your Gmail with your words.');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
 // #675 AC-6a: the preview switches are gone. Advanced has no preview row and says "preview"
@@ -4010,6 +4039,21 @@ test('pill-command-cards', async ({ page }) => {
   }));
   await paste.click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
+
+  // #1567: a card that left the selected text out offers it on a row of its own (⇧↵), with the
+  // panel's room for it (pill.rs `Card::size`): the title, one line, the words, that row, the keys.
+  await page.setViewportSize({ width: 360, height: 40 + 24 + 3 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 6, step: 'confirm', title: 'Didn\u2019t understand', main: 'Try again', second: 'Paste as text',
+    lines: ['Selected text not used. To use it, say \u201cthis text\u201d'], note: 'Hyper, add a task to look into that',
+    third: 'Include the selected text',
+  }));
+  const include = page.locator('#card .more-row button');
+  await expect(include).toHaveText('Include the selected text\u21e7\u21b5');
+  expect(await layoutProblems(page)).toEqual([]);
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third'))).toEqual([]);
+  await include.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third').map((c) => c.args.serial))).toEqual([6]);
 });
 
 // #748 AC-1, AC-2, AC-7: a ticket for a tracker that cannot take it says so on a notice card,

@@ -134,6 +134,11 @@ pub struct FakeSpeech {
     pub language: Option<String>,
     /// The fallback named on the transcript, as a fallback session would.
     pub via: Option<hyperme_core::traits::Via>,
+    /// How long the next sends take, in turn (#1481); `Duration::MAX` never returns.
+    pub sends: Arc<Mutex<std::collections::VecDeque<Duration>>>,
+    /// Every other send takes this many times as long as its audio lasts (#1481): 2 is a network
+    /// at half the speed the audio needs.
+    pub slower: u32,
 }
 
 impl FakeSpeech {
@@ -147,6 +152,8 @@ impl FakeSpeech {
             transcript: transcript.to_owned(),
             language: Some("en".to_owned()),
             via: None,
+            sends: Arc::default(),
+            slower: 0,
         }
     }
 }
@@ -180,6 +187,12 @@ impl SpeechProvider for FakeSpeech {
 
 impl LiveSession for FakeSession {
     async fn send_audio(&mut self, pcm: &[i16]) -> Result<(), Error> {
+        let next = self.speech.sends.lock().unwrap().pop_front();
+        match next.unwrap_or(ms(pcm.len() as u64 / 24) * self.speech.slower) {
+            Duration::MAX => std::future::pending().await,
+            Duration::ZERO => {}
+            takes => sleep(takes).await,
+        }
         let first = pcm.first().copied().unwrap_or_default();
         self.speech
             .log
@@ -312,6 +325,8 @@ pub struct FakeInserter {
     pub log: Log,
     /// Spec 151, R-7: what the frontmost app copies on Cmd+C; `None` copies nothing.
     pub copies: Option<String>,
+    /// Every Cmd+C is refused, as once HyperMe is ending (#1498).
+    pub copy_refused: bool,
     /// Every paste fails, as when the paste shortcut cannot be sent.
     pub paste_fails: bool,
     /// Every paste only copies, as when the field it was meant for is gone (issue 561).
@@ -323,12 +338,15 @@ impl Inserter for FakeInserter {
         self.only_copies
     }
 
-    async fn copy_selection(&mut self, wait: Duration) -> Option<String> {
+    async fn copy_selection(&mut self, wait: Duration) -> Result<Option<String>, Error> {
         self.log.push("copy selection");
+        if self.copy_refused {
+            return Err(err(ErrorKind::Device, "HyperMe is ending"));
+        }
         if self.copies.is_none() {
             sleep(wait).await;
         }
-        self.copies.clone()
+        Ok(self.copies.clone())
     }
 
     fn restore_clipboard(&mut self) {
@@ -362,6 +380,8 @@ pub struct FakeHistory {
     next: Arc<Mutex<DictationId>>,
     /// Every write fails, as with a full disk (spec 235, AC-2).
     broken: bool,
+    /// The sound of a cancelled dictation cannot be kept (#1486 AC-6).
+    pub cancel_fails: bool,
 }
 
 impl FakeHistory {
@@ -373,6 +393,7 @@ impl FakeHistory {
             transcripts: Arc::default(),
             next: Arc::default(),
             broken: false,
+            cancel_fails: false,
         }
     }
 
@@ -382,6 +403,12 @@ impl FakeHistory {
             broken: true,
             ..Self::new(log)
         }
+    }
+
+    /// Dictation `id` deleted in History; as in the store, the next one gets its number.
+    pub fn delete_newest(&self, id: DictationId) {
+        self.audio.lock().unwrap().remove(&id);
+        *self.next.lock().unwrap() = id - 1;
     }
 
     pub fn samples(&self, id: DictationId) -> usize {
@@ -462,6 +489,19 @@ impl History for FakeHistory {
 
     fn failed(&mut self, id: DictationId, _message: &str) -> Result<(), Error> {
         self.log.push(format!("history failed {id}"));
+        Ok(())
+    }
+
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        if self.cancel_fails {
+            return Err(err(ErrorKind::Device, "history: disk full"));
+        }
+        self.log.push(format!("history cancelled {id}"));
+        Ok(())
+    }
+
+    fn undo_over(&mut self, id: DictationId) -> Result<(), Error> {
+        self.log.push(format!("history undo over {id}"));
         Ok(())
     }
 
@@ -656,6 +696,8 @@ pub struct FakeEdits {
     pub selection: FakeSelection,
     /// What Cmd+C copies, for the copy fallback.
     pub copies: Option<String>,
+    /// Every Cmd+C is refused (#1498).
+    pub copy_refused: bool,
     /// Every paste fails.
     pub paste_fails: bool,
     /// Every paste only copies (issue 561).
@@ -673,6 +715,7 @@ impl FakeEdits {
         FakeEdits {
             selection,
             copies: None,
+            copy_refused: false,
             paste_fails: false,
             only_copies: false,
             questions: None,
@@ -717,7 +760,7 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
         Box<dyn std::future::Future<Output = hyperme_core::commands::handler::Ran> + Send + '_>,
     > {
         self.log.push(format!(
-            "command: {} | words {} | id {:?} | app {:?}{}",
+            "command: {} | words {} | id {:?} | app {:?}{}{}",
             command.text,
             command.words,
             command.dictation,
@@ -725,7 +768,12 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
             command
                 .selection
                 .map(|s| format!(" | selection {s:?}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            if command.left_out.is_some() {
+                " | selection left out"
+            } else {
+                ""
+            }
         ));
         let ran = self.ran.clone();
         Box::pin(async move {
@@ -997,6 +1045,7 @@ impl Harness {
             inserter: FakeInserter {
                 log: log.clone(),
                 copies: edits.as_ref().and_then(|e| e.copies.clone()),
+                copy_refused: edits.as_ref().is_some_and(|e| e.copy_refused),
                 paste_fails: edits.as_ref().is_some_and(|e| e.paste_fails),
                 only_copies: edits.as_ref().is_some_and(|e| e.only_copies),
             },

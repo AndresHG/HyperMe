@@ -182,6 +182,7 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
         options: choices.iter().map(|c| c.title.clone()).collect(),
         main: None,
         second: None,
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: None,
@@ -542,6 +543,7 @@ mod app {
             trace_key: None,
             retry_of: None,
             account: None,
+            again: None,
         };
         let (step, card) = planned(app, choice(thread), said);
         crate::runtime::command_from_box(app, step, card);
@@ -1145,6 +1147,7 @@ mod tests {
             trace_key: None,
             retry_of: None,
             account: None,
+            again: None,
         }
     }
 
