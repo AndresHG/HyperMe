@@ -108,7 +108,7 @@ impl Config {
         }
     }
 
-    fn endpoint_of(&self, provider: &str, set: Option<&str>) -> String {
+    pub(super) fn endpoint_of(&self, provider: &str, set: Option<&str>) -> String {
         match set.map(str::trim).filter(|e| !e.is_empty()) {
             Some(endpoint) => endpoint.to_owned(),
             None => self

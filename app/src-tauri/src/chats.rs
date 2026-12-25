@@ -209,7 +209,9 @@ impl Threads for AppHandle {
         crate::runtime::with_history(self, |h| h.turns(thread)).map(|t| earlier_of(t, except))
     }
     fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String> {
-        crate::runtime::with_history_mut(self, |h| h.answered(turn, text, Some(model)))
+        crate::runtime::with_history_mut(self, |h| h.answered(turn, text, Some(model)))?;
+        crate::learn_questions::answered();
+        Ok(())
     }
     fn failed(&self, turn: i64, message: &str) -> Result<(), String> {
         crate::runtime::with_history_mut(self, |h| h.turn_failed(turn, message))
@@ -2982,6 +2984,7 @@ pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
     cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))?;
     crate::mail_summary::prune(&app);
+    crate::learn_questions::deleted(&app);
     Ok(())
 }
 
@@ -2992,5 +2995,6 @@ pub fn chat_clear(app: AppHandle) -> Result<(), String> {
     cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.clear_chats())?;
     crate::mail_summary::prune(&app);
+    crate::learn_questions::deleted(&app);
     Ok(())
 }

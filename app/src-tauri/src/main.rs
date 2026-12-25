@@ -45,6 +45,8 @@ mod icon;
 mod insights;
 #[cfg(any(target_os = "macos", test))]
 mod install;
+#[cfg(target_os = "macos")]
+mod learn_questions;
 #[cfg(any(target_os = "macos", test))]
 mod lifecycle;
 #[cfg(any(target_os = "macos", test))]
@@ -363,6 +365,8 @@ fn main() {
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
+            #[cfg(target_os = "macos")]
+            learn_questions::start(app.handle());
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());
