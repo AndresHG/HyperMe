@@ -609,7 +609,7 @@ lists are `LazyVStack`s, not `List`, which builds every row on macOS
 ([kean.github.io](https://kean.github.io/post/not-list)). Answers are rendered from Markdown with
 `AttributedString(markdown:)`. The panel is flat, on the web Draft panel's own background
 (`--color-content-bg`, #1e1e1e in the dark scheme), and its lines, fills and text take that sheet's
-tokens too (`.sheet-frame`, `QuickSheet.svelte`), as the approved mockups have them: a Draft that
+tokens too (`.sheet-frame`, `QuickSheet.svelte`), as the mockups draw them: a Draft that
 takes the panel's place has the same colours, and there is no `NSVisualEffectView` *(default, 25
 December 2026, owner may veto)*. Liquid Glass is not used, since the app supports macOS 13. The
 panel's `canBecomeKey` follows Rust's `focus_box`

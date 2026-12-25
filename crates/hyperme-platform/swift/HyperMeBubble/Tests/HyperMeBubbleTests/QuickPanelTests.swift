@@ -1497,8 +1497,9 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// AC-11 (7.3): the panel is the web sheet's flat frame, with that sheet's colours for the lines,
-    /// the tabs' track and the ask box, so none of them is lost on it; the shown tab's count has
+    /// AC-11 (7.3): the panel is the web sheet's flat frame, with that sheet's colours for the edge,
+    /// the tabs' track and the ask box, so none of them is lost on it. The images do not hold the
+    /// background: their tolerance is wider than the step from the pill's near-black; the shown tab's count has
     /// its tab's colour, another tab's the secondary one.
     func testThePanelHasTheWebSheetsColours() throws {
         let (c, _) = try todoPanel()
