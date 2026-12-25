@@ -12,8 +12,15 @@ All notable changes to HyperMe are recorded here. The format follows
   click brings the dictation back. If you don't click, it stays in History as cancelled, and Retry
   there gives you the words (#1486).
 
+### Changed
+
+- In History's details, Space plays the recording when the player has the focus; ⌥Space now only opens
+  the quick panel (#1493).
+
 ### Fixed
 
+- ⌥Space opens and closes the quick panel without typing a space, or replacing the text you had
+  selected, in the app you are working in; it now opens the panel from a password field too (#1493).
 - Copy on the card of an edited text keeps that text on the clipboard, even while another voice edit
   is starting (#1565).
 - A voice command sends the text you have selected only when your words refer to it, such as "this",
