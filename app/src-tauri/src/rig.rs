@@ -601,6 +601,8 @@ const HOLD_HISTORY_MAX: Duration = Duration::from_secs(60);
 
 /// A page of History was read (`home::window::page_of`): waits here until the test lets it go, when
 /// one asked for that ([`HOLD_HISTORY`]). One page only; the others go through meanwhile.
+/// The quick panel's Dictations and the web sheet read through there too: a test that opens one
+/// while the hold is on may have it take the hold, and the panel would wait with it.
 pub fn hold_history_page() {
     hold_while(&HOLD_HISTORY, HOLD_HISTORY_MAX);
 }
