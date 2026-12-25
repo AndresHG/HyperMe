@@ -950,12 +950,13 @@ panel_esc_back_verdict() {
 
 # panel_shortcut_held_verdict <ask-box folder>: #1493: a real ⌥Space over the fixture opens the panel
 # and a second one closes it, with a caret in its field (held-caret) and with text selected there
-# (held-selection), and closes one a click on Hyper opened, with the fixture key (held-click). The
-# presses left nothing in the ask box either. Each time the field's text and selection are what they were and the fixture
-# received no space bar; then a plain space reaches it. Says each fault with its folder.
+# (held-selection) or the caret in its password field (held-secure), and closes one a click on Hyper
+# opened, with the fixture key (held-click). The presses left nothing in the ask box either. Each time
+# the field's text and selection (of the password field, its length) are what they were and the
+# fixture received no space bar; then a plain space reaches it. Says each fault with its folder.
 panel_shortcut_held_verdict() {
   local way d s bad=0 unread=0 was
-  for way in held-caret held-selection held-click; do
+  for way in held-caret held-selection held-click held-secure; do
     d="$1/$way"
     if ! [ -r "$d/opened.jsonl" ]; then
       echo "$way: not measured: no panel opened (no reader, no Hyper to click, or the shortcut did not open it)"
@@ -963,16 +964,22 @@ panel_shortcut_held_verdict() {
       continue
     fi
     was=$(state_of "$d/before.state" sel)
-    case "$way,$was" in
-      held-caret,3,0 | held-selection,0,2 | held-click,3,0) ;;
-      *) echo "$way: not measured: the field's selection was '$was' before"; unread=1; continue ;;
+    case "$way,$was,$(state_of "$d/before.state" responder),$(state_of "$d/before.state" secure)" in
+      held-caret,3,0,text,* | held-selection,0,2,text,* | held-click,3,0,text,* | held-secure,*,secure,3) ;;
+      *) echo "$way: not measured: the field was not ready before: $(cat "$d/before.state" 2> /dev/null)"; unread=1; continue ;;
     esac
     if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "$way: a second ⌥Space left the panel on screen"; bad=1; fi
     if ! in_front "$d/after.state"; then echo "$way: after it the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
-    for s in before after; do
-      if [ "$(cat "$d/value-$s.txt" 2> /dev/null)" != aaa ]; then echo "$way: the field's text $s is '$(cat "$d/value-$s.txt" 2> /dev/null)', not aaa"; bad=1; fi
-    done
-    if [ "$(state_of "$d/after.state" sel)" != "$was" ]; then echo "$way: the field's selection is $(state_of "$d/after.state" sel), was $was"; bad=1; fi
+    if [ "$way" = held-secure ]; then
+      s=$(state_of "$d/after.state" secure)
+      if [ "$s" != 3 ]; then echo "$way: the password field holds '$s' characters, not 3"; bad=1; fi
+      if [ "$(state_of "$d/after.state" responder)" != secure ]; then echo "$way: the cursor is no longer in the password field"; bad=1; fi
+    else
+      for s in before after; do
+        if [ "$(cat "$d/value-$s.txt" 2> /dev/null)" != aaa ]; then echo "$way: the field's text $s is '$(cat "$d/value-$s.txt" 2> /dev/null)', not aaa"; bad=1; fi
+      done
+      if [ "$(state_of "$d/after.state" sel)" != "$was" ]; then echo "$way: the field's selection is $(state_of "$d/after.state" sel), was $was"; bad=1; fi
+    fi
     if ! [ -r "$d/keys.txt" ]; then
       echo "$way: no log of the fixture's keys (keys.txt)"
       bad=1

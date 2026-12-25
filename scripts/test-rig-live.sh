@@ -1194,6 +1194,7 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys
 # good_folder <check> <folder>: what a passing run 2e keeps for that check; each case breaks one
 # thing in a fresh copy.
 s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
+s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s\n' "$1"; }
 good_folder() {
   local d=$2 n
   rm -rf "$d"
@@ -1226,7 +1227,7 @@ good_folder() {
       printf 'keydown code=0\n' > "$d/keys.txt"
       ;;
     held)
-      for n in held-caret held-selection held-click; do
+      for n in held-caret held-selection held-click held-secure; do
         mkdir -p "$d/$n"
         cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
         echo yes > "$d/$n/gone"
@@ -1237,6 +1238,7 @@ good_folder() {
       s5_state 1 1 3,0 3 | tee "$d/held-caret/before.state" > "$d/held-caret/after.state"
       s5_state 1 1 0,2 3 | tee "$d/held-selection/before.state" > "$d/held-selection/after.state"
       s5_state 1 1 3,0 3 | tee "$d/held-click/before.state" > "$d/held-click/after.state"
+      s5_secure 3 | tee "$d/held-secure/before.state" > "$d/held-secure/after.state"
       ;;
     outside)
       echo yes > "$d/gone"
@@ -1323,6 +1325,10 @@ s5_case 1 "#1493: the fixture not key after it is red" held panel_shortcut_held_
 s5_case 1 "#1493: no log of the fixture's keys is red" held panel_shortcut_held_verdict 'rm held-caret/keys.txt'
 s5_case 1 "#1493: a space bar that reached the fixture as ⌥Space closed the panel is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-click/keys.txt"
 s5_case 1 "#1493: a space left in the ask box is red" held panel_shortcut_held_verdict "echo '{\"id\":\"ask\",\"value\":\" \"}' > held-click/opened.jsonl"
+s5_case 1 "#1493: a space typed into the password is red" held panel_shortcut_held_verdict 's5_secure 4 > held-secure/after.state'
+s5_case 1 "#1493: the cursor gone from the password field is red" held panel_shortcut_held_verdict "sed 's/responder=secure/responder=none/' held-secure/before.state > held-secure/after.state"
+s5_case 3 "#1493: the password field without the cursor before is not measured" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-secure/before.state'
+s5_case 3 "#1493: no panel over the password field is not measured" held panel_shortcut_held_verdict 'rm held-secure/opened.jsonl'
 s5_case 1 "#1493: a plain space held back is red" held panel_shortcut_held_verdict ': > held-selection/plain.txt'
 
 s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict
