@@ -370,12 +370,13 @@ test('settings-privacy-voice-edits', async ({ page }) => {
 test('settings-privacy-providers', async ({ page }) => {
   await page.addInitScript(() => {
     const groq = { name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false };
-    window.__mockSettingsPatch = { destinations: [{ ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
+    const speech = { ...groq, role: 'speech', name: 'Speechmatics', model: 'standard' };
+    window.__mockSettingsPatch = { destinations: [speech, { ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('privacy'));
   const providers = page.locator('#privacy [data-words^="providers speech"]');
-  await expect(providers.locator('.row')).toHaveCount(2);
+  await expect(providers.locator('.row')).toHaveCount(3);
   expect(await layoutProblems(page, '.settings')).toEqual([]);
   await expect(providers).toHaveScreenshot('settings-privacy-providers.png');
 });

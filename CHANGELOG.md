@@ -14,8 +14,8 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ### Changed
 
-- In History's details, Space plays the recording when the player has the focus; ⌥Space now only opens
-  the quick panel (#1493).
+- In History's details, Space plays the recording when the player has the focus; ⌥Space is now
+  only for the quick panel (#1493).
 
 ### Fixed
 
