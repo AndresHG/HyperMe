@@ -282,8 +282,8 @@ scenario() {
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
     # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
-    # `cards`', `historyoff`'s or `size`'s.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != size ]; then
+    # `cards`', `historyoff`'s, `rebuild`'s (a mail would add to-dos to its store) or `size`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != size ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;

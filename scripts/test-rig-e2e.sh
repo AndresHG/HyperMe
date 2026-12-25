@@ -789,10 +789,12 @@ rebuild_says() { # <pressed> <dictated> <words gone> <to-dos left>
   setup rebuild > /dev/null
   [ -z "$(rebuild_verdict "$@")" ]
 }
-verdict_is 0 "#1429: a dictation done while the rebuild holds the stores is ok" rebuild_says 100 104 118 10000
-verdict_is 1 "#1429: a dictation done only after the rebuild is red" rebuild_says 100 119 118 10000
-verdict_is 1 "#1429: a press before the rebuild proves nothing" rebuild_says 100 104 121 10000
-verdict_is 1 "#1429: a to-do lost in the rebuild is red" rebuild_says 100 104 118 9999
+verdict_is 0 "#1429: a dictation done while the rebuild holds the stores is ok" rebuild_says 100 104 135 10000
+verdict_is 1 "#1429: a dictation done only after the rebuild is red" rebuild_says 100 136 135 10000
+verdict_is 1 "#1429: a dictation done just as the stores were free is red" rebuild_says 100 134 135 10000
+verdict_is 1 "#1429: a rebuild that was not held is red" rebuild_says 100 103 104 10000
+verdict_is 1 "#1429: a press before the rebuild proves nothing" rebuild_says 100 104 141 10000
+verdict_is 1 "#1429: a to-do lost in the rebuild is red" rebuild_says 100 104 135 9999
 rebuild_seed() { # a table as the store makes it, then the seed: rows left, and the words, until a rebuild
   local dir="$scratch/rebuildseed"
   setup rebuildseed > /dev/null
