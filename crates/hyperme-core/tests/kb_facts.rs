@@ -7,7 +7,8 @@ use hyperme_core::knowledge::fact::{
     Before, ByHand, Fact, FactKind, Now, Page, fingerprint, may_replace, strike, tell, undo,
 };
 use hyperme_core::knowledge::page::{
-    Applied, Placed, Section, apply, copies as lines_from_others, facts, known, lines_of_facts,
+    Applied, LineEdit, Placed, Section, apply, copies as lines_from_others, facts, known,
+    lines_of_facts,
 };
 use hyperme_core::knowledge::private::is_sensitive;
 
@@ -1355,7 +1356,7 @@ fn old_folder_gains_copies() {
         "- mine\n",
     ]);
     let change = copies::first(&pages(&texts), TODAY);
-    assert_eq!(change.id, copies::FIRST);
+    assert_eq!((&*change.id, &*change.at), (copies::FIRST, TODAY));
     let one = all_after(&texts, &change.edits);
     assert_eq!(lines_with(&one, "f8d1x0m4rt").map(|l| l.len()), [1, 1, 1]);
     assert_eq!(lines_with(&one, "fbbbbbbbbb").map(|l| l.len()), [1, 1, 0]);
@@ -1367,6 +1368,83 @@ fn old_folder_gains_copies() {
     assert!(copies::first(&pages(&one), TODAY).edits.is_empty());
     let back = all_after(&one, &undo(&change, "c2", "").edits);
     assert_eq!(back.map(|t| known(&t)), texts.map(|t| known(&t)));
+}
+
+/// R-14: a page is named as left behind only when a fact the change has at home says something else there,
+/// whatever other facts are on it.
+#[test]
+fn only_what_says_something_else_is_behind() {
+    let sails = "- sails with [[Acme]] · told ^fccccccccc";
+    let helps = "- helps out · told ^feeeeeeeee";
+    let runs = "- runs far · told ^f8d1x0m4rt";
+    let put = |n: usize, section: Section, line: &str| PageEdit {
+        page: IDS[n].0.into(),
+        path: IDS[n].1.into(),
+        edit: LineEdit {
+            fact: line.rsplit('^').next().unwrap().into(),
+            from: None,
+            to: Some(Placed {
+                section,
+                line: line.into(),
+            }),
+        },
+    };
+    let change = Change {
+        id: "c1".into(),
+        edits: vec![
+            put(0, Section::Now, runs),
+            put(2, Section::Now, helps),
+            put(1, Section::Others, sails),
+        ],
+        ..Change::default()
+    };
+    let mut texts = folder([&format!("{sails}\n"), "- mine\n", "- mine\n"]);
+    assert!(copies::behind(&change, &pages(&texts)).is_empty());
+    // Said in other words among the lines from other pages.
+    let other = runs.replace("far", "fast");
+    texts[1] += &format!("\n### From other pages\n{other}\n");
+    assert_eq!(copies::behind(&change, &pages(&texts)), [ACME]);
+}
+
+/// AC-6, R-16: a line whose words were edited and whose id was cut short is the fact on that page whose id
+/// begins so, and no other that went at the same time.
+#[test]
+fn an_id_cut_short_with_other_words() {
+    let works = "- works at [[Acme]] · told ^f8d1x0m4rt";
+    let helps = "- helps [[Acme]] · told ^f9zzzzzzzz";
+    let was = folder([
+        &format!("{works}\n"),
+        &format!("- mine · told ^fddddddddd\n\n### From other pages\n{works}\n{helps}\n"),
+        &format!("{helps}\n"),
+    ]);
+    let one = |line: &str| vec![line.to_owned()];
+    // The page has the only other line of that fact.
+    let mut now = was.clone();
+    now[1] = now[1].replace(works, "- leads [[Acme]] · told ^f8d1");
+    let (done, all) = three(&was, &now);
+    let leads = works.replace("works at", "leads");
+    assert_eq!(
+        lines_with(&all, "f8d1x0m4rt"),
+        [one(&leads), one(&leads), vec![]],
+        "{done:?}"
+    );
+    // The first line is deleted, and the second is edited.
+    let mut now = was.clone();
+    now[1] = now[1].replace(&format!("{works}\n"), "");
+    now[1] = now[1].replace(helps, "- supports [[Acme]] · told ^f9zz");
+    let (done, all) = three(&was, &now);
+    let left = works.replace("[[Acme]]", "Acme");
+    let supports = helps.replace("helps", "supports");
+    assert_eq!(
+        lines_with(&all, "f8d1x0m4rt"),
+        [one(&left), vec![], vec![]],
+        "{done:?}"
+    );
+    assert_eq!(
+        lines_with(&all, "f9zzzzzzzz"),
+        [vec![], one(&supports), one(&supports)],
+        "{done:?}"
+    );
 }
 
 /// AC-6, R-16: what the user does to a line on another page than its home.
