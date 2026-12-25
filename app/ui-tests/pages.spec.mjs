@@ -7703,7 +7703,7 @@ test('pill-event-card', async ({ page }) => {
 // HYPERME_MEETINGS=1 (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
   id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false, not_deleted: false,
-  notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, has_sound: true, worthless: '',
+  notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
   steps: [
     { step: 'read', state: 'done', by: 'Apple', older: false, left_out: 0 },
     { step: 'notes', state: 'done', by: 'Groq', older: false, left_out: 0 },
@@ -8305,6 +8305,19 @@ test('meeting-no-sound-not-kept', async ({ page }) => {
   await expect(page.locator('#not-read')).toContainText('was not ready, so the sound has not been read. Its sound is kept');
   await refreshMeeting(page, { has_sound: false });
   await expect(page.locator('#not-read')).not.toContainText('is kept');
+});
+
+// 1356 AC-1: sound that is due and could not be deleted is not said to be gone. It is read no more.
+test('meeting-sound-left', async ({ page }) => {
+  await openMeetings(page, meeting({ sound_gone: true, sound_left: true, has_sound: false }));
+  const steps = page.locator('#steps');
+  await expect(steps).toContainText('The sound of this meeting could not be deleted yet. HyperMe tries again every day. Its text and notes stay.');
+  await expect(steps).not.toContainText('is gone');
+  await expect(page.locator('#language')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
+  await refreshMeeting(page, { sound_left: false });
+  await expect(steps).toContainText('The sound of this meeting is gone. Its text and notes stay.');
+  await expect(steps).not.toContainText('could not be deleted');
 });
 
 // AC-19 (R-43): with its sound gone the page says so, promises no sound and reads nothing again.
