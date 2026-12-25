@@ -437,6 +437,9 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             // Not an empty reading, which would say that nobody spoke, and offer to delete it. It
             // is one when every side has its file and nothing in it, and the meeting was short.
             Some("a side has no sound, and nobody was heard")
+        } else if self.has_text(&meeting.id)? {
+            // Speech that is quiet passes for silence, and in another language it gives no words.
+            Some("no words were found, and there is a text from before")
         } else {
             None
         };
@@ -445,6 +448,12 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             turns,
             problem,
         })
+    }
+
+    /// Whether the reading shown now has words, which one without any must not hide.
+    fn has_text(&self, id: &MeetingId) -> Result<bool, Error> {
+        let turns = self.store.turns(id)?;
+        Ok(turns.iter().any(|turn| !turn.words().trim().is_empty()))
     }
 
     /// Nobody spoke: the notes end as empty, those of a reading before go, and nobody is asked.

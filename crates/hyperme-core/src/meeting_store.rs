@@ -161,6 +161,8 @@ pub struct Meeting {
     /// What that try found on each side (R-30). Empty when it did not get to know, and apart from
     /// `sides`, which are of the text shown.
     pub tried: Vec<ReadSide>,
+    /// The language of that try, when it heard the sound to its end.
+    pub tried_language: Option<String>,
 }
 
 /// A meeting under this is offered for deletion (R-42).
@@ -376,7 +378,8 @@ pub trait MeetingStore: Send + Sync {
     ) -> Result<Saved, Error>;
     /// Ends a [`Step::Read`] that heard the sound and has no reading to show: it failed, and `why`
     /// and what each side had are kept ([`Meeting::not_read`], [`Meeting::tried`]) until another
-    /// begins. The reading before stays as it is. `why` must hold no words of the meeting.
+    /// begins. The reading before stays as it is, and the meeting has its language again. `why`
+    /// must hold no words of the meeting.
     fn save_not_read(&self, run: &Run, sides: &[ReadSide], why: &str) -> Result<Saved, Error>;
     /// Keeps why its sound could not be read ([`Meeting::not_read`]), until a reading begins, when
     /// nothing is known of the sides: what a try before found is dropped. It changes nothing once

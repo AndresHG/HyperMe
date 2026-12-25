@@ -589,6 +589,43 @@ fn each_side_and_its_gaps_come_back() {
     assert_eq!((after.sides, after.gaps), (none.to_vec(), before.gaps));
 }
 
+/// AC-19 (R-30): what a failed try found in the sound goes with the sound, and the text stays.
+#[test]
+fn what_a_try_found_goes_with_the_sound() {
+    let place = Place::new("tried-gone");
+    let id = place.meeting();
+    place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "words")]);
+    let run = place.begin(&id, Step::Read);
+    let saved = place.store.save_not_read(&run, &SIDES, "no words");
+    assert_eq!(saved, Ok(Saved::Yes));
+    let meeting = || place.store.meeting(&id).unwrap().unwrap();
+    assert_eq!(meeting().tried, SIDES);
+    assert_eq!(meeting().tried_language.as_deref(), Some("es-ES"));
+
+    assert!(place.store.remove_sound(&id).unwrap());
+    assert!(meeting().tried.is_empty());
+    assert_eq!(meeting().tried_language, None);
+    assert_eq!(meeting().sides, SIDES);
+    assert_eq!(place.store.turns(&id).unwrap().len(), 1);
+}
+
+/// AC-19 (R-30): there is sound only when a file of some side has more than its header, so a crash
+/// that left none, or empty files, is told from a sound that is kept.
+#[test]
+fn there_is_sound_when_a_file_has_some() {
+    let place = Place::new("has-sound");
+    let id = place.meeting();
+    let write = |side: &str, bytes: usize| {
+        std::fs::write(place.sound(&id).join(side), vec![0u8; bytes]).unwrap();
+    };
+    write("me.wav", 44);
+    assert!(!place.store.has_sound(&id));
+    write("them.wav", 46);
+    assert!(place.store.has_sound(&id));
+    std::fs::remove_dir_all(place.sound(&id)).unwrap();
+    assert!(!place.store.has_sound(&id));
+}
+
 /// 1356 AC-1, AC-3, and spec 1293's AC-17: after 30 days the sound of a meeting that was read is
 /// gone and nothing else is. One that is recorded, and one whose reading failed, keep theirs.
 #[test]
