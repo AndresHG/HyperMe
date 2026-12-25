@@ -1445,8 +1445,98 @@ pub fn app_restart(app: AppHandle) {
     crate::home::end(&app, crate::home::End::Restart);
 }
 
+/// The file in the app's data folder that holds the quick panel's remembered size (spec 1049,
+/// 5.3; spec 391 R-41): `{"quick_panel_size":{"w":W,"h":H}}`. Window state, like Hyper's places
+/// (`bubble-place.json`), so it is not in `config.toml`.
+pub const QUICK_PANEL_FILE: &str = "quick-panel.json";
+
+#[derive(serde::Deserialize, Serialize)]
+struct QuickPanelFile {
+    quick_panel_size: QuickPanelSize,
+}
+
+#[derive(serde::Deserialize, Serialize)]
+struct QuickPanelSize {
+    w: f64,
+    h: f64,
+}
+
+/// The quick panel's remembered size in the data folder `dir`: 420 by 520 when there is none, or
+/// when it does not read as two finite numbers.
+pub fn quick_panel_size_in(dir: &std::path::Path) -> hyperme_core::geometry::Size {
+    std::fs::read_to_string(dir.join(QUICK_PANEL_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<QuickPanelFile>(&text).ok())
+        .map(|f| f.quick_panel_size)
+        .filter(|s| s.w.is_finite() && s.h.is_finite())
+        .map_or(hyperme_core::geometry::SHEET_DEFAULT, |s| {
+            hyperme_core::geometry::Size {
+                width: s.w,
+                height: s.h,
+            }
+        })
+}
+
+/// Remembers `size` as the quick panel's size in the data folder `dir`, written atomically (a
+/// temporary file renamed over it, as Hyper's places are).
+pub fn save_quick_panel_size_in(
+    dir: &std::path::Path,
+    size: hyperme_core::geometry::Size,
+) -> std::io::Result<()> {
+    let file = QuickPanelFile {
+        quick_panel_size: QuickPanelSize {
+            w: size.width,
+            h: size.height,
+        },
+    };
+    let text = serde_json::to_string(&file).map_err(std::io::Error::other)?;
+    crate::bubble_place::write_atomically(&dir.join(QUICK_PANEL_FILE), &text)
+}
+
+/// The quick panel's remembered size, read when it opens (spec 1049, 5.3).
+pub fn quick_panel_size(app: &AppHandle) -> hyperme_core::geometry::Size {
+    quick_panel_size_in(&crate::runtime::data_dir(app))
+}
+
+/// Remembers the quick panel's size when the grip is let go or reset (spec 1049, 5.3). The
+/// panel keeps it for this opening whether or not the write works.
+pub fn save_quick_panel_size(app: &AppHandle, size: hyperme_core::geometry::Size) {
+    if let Err(error) = save_quick_panel_size_in(&crate::runtime::data_dir(app), size) {
+        tracing::warn!("could not save the quick panel's size: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// Spec 1049 5.3 (spec 391 R-41): the quick panel's size, once remembered, is read back as a
+    /// restart reads it; none saved, or one that is not two finite numbers, is 420 by 520.
+    #[test]
+    fn remembered_size_survives_a_restart() {
+        use hyperme_core::geometry::{SHEET_DEFAULT, Size};
+        let dir = std::env::temp_dir().join(format!("hyperme-1049-size-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            super::quick_panel_size_in(&dir),
+            SHEET_DEFAULT,
+            "none saved"
+        );
+        let size = Size {
+            width: 512.5,
+            height: 444.0,
+        };
+        super::save_quick_panel_size_in(&dir, size).unwrap();
+        assert_eq!(super::quick_panel_size_in(&dir), size);
+        for bad in [
+            r#"{"quick_panel_size":{"w":null,"h":520}}"#,
+            r#"{"quick_panel_size":{"w":1e999,"h":520}}"#,
+            "not json",
+        ] {
+            std::fs::write(dir.join(super::QUICK_PANEL_FILE), bad).unwrap();
+            assert_eq!(super::quick_panel_size_in(&dir), SHEET_DEFAULT, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Issue 1025, AC-3: the speech row offers "I dictate in English and Spanish" when its main
     /// or its fallback provider speaks Speechmatics' protocol, and no other row does.
     #[test]

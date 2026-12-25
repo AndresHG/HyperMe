@@ -135,8 +135,11 @@ struct PanelAsk: Decodable, Equatable {
     /// Moves with each change Rust makes to `text` on its own (dictated words, the box emptied, a
     /// failed question back), never with Swift's edits (#1163).
     var rev: Int
+    /// The number of the last edit of Swift's in `text`: with a new `rev`, what was typed after it
+    /// goes on `text` (#1176).
+    var seen: Int
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case placeholder, text, caret, phase, line, rev }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case placeholder, text, caret, phase, line, rev, seen }
 
     init(from decoder: Decoder) throws {
         try refuseUnknown(decoder, CodingKeys.self)
@@ -147,6 +150,7 @@ struct PanelAsk: Decodable, Equatable {
         phase = try oneOf(c.decode(String.self, forKey: .phase), ["idle", "listening", "writing", "working"], "phase")
         line = try c.decode(String.self, forKey: .line)
         rev = try c.decode(Int.self, forKey: .rev)
+        seen = try c.decode(Int.self, forKey: .seen)
     }
 }
 
