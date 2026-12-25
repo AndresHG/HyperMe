@@ -205,7 +205,7 @@ pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Resu
                 span.record("tokens_out", tokens_out);
             }
             // With no tool round there is nothing to pass back.
-            AnswerEvent::Reasoning(_) => {}
+            AnswerEvent::Reasoning(_) | AnswerEvent::CutOff | AnswerEvent::Cached { .. } => {}
         }
     }
     if text.trim().is_empty() {

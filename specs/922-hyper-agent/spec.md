@@ -131,7 +131,7 @@ its source and its label.
 - **R-8.** Chat's loop becomes the shared one. Where Chat and the agent differ, it is a parameter: rounds, deadline, what a call not offered does,
   and whether text shows before a round is final. Chat keeps its values. There is no second loop.
 - **R-9.** For the agent: at most 6 rounds; reads stop 15 s after it starts; it ends at 20 s. The last round offers no tool and says
-  what was found and what is missing.
+  what was found and what is missing. An answer still being written at 20 s is kept as far as it got, unless it could have led to a change (R-12).
 - **R-10.** Reads asked for in one reply run at the same time. One that fails or is late goes back to the model as an error and
   is named in the answer if it mattered.
 - **R-11.** The same read with the same arguments a third time ends the reads. A call that was cut off, is unknown, or does not fit its schema
@@ -157,7 +157,8 @@ its source and its label.
   (a repository, a page size), a choice from the tool's own fixed list, and an id that same source returned. Everything else the model writes counts, numbers and dates too. The step shows the exact words. A connector the user added gets no call at all after a read of another source. A read that stays on the Mac
   (to-dos, knowledge base) is not checked, but its text counts as read. The check is the comparison inside the deep runs' `Seen` (spec 507 R-14c),
   taken out so both share it, with what differs as options; the deep runs keep their behaviour, and its rule about waiting calls stays there.
-- **R-20.** Text from outside is fenced as data (`sync::Fence`) and cut to a limit for each read.
+- **R-20.** Text from outside is fenced as data (`sync::Fence`) and cut to 16,000 characters for each read. A request makes at most 10 reads, so that
+  its prompt stays under 100,000 tokens, where a model may cost more; the rest go back to the model as not run.
 - **R-21.** The card shows each step by name as it starts ("Looking at your calendar", "Searching mail: Lucía"). The answer
   lists what it used, each opening the item.
 - **R-22.** The answer lives in a Chat thread marked as the agent's. Its follow-ups and Regenerate use the agent's model; Switch
@@ -246,8 +247,8 @@ will own both rules; until it says them, this is the only text, and until the ow
   ceiling and that automatic top-up is off; if they run out, the Claude setups stop.
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
 - **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
-- **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9. The price counts cached and cache-written tokens at their own rates; today those counts
-  stop in the provider layer (`llm/mod.rs`), so the slice that builds this limit carries them up.
+- **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9. The price counts cached and cache-written tokens at their own rates; one the
+  catalogue lacks counts as dearer, never cheaper. A model with no input or output price there cannot run the agent (a default he can veto, section 8).
 - **R-48.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It is off by default until the gate has passed; he turns it on for the gate's week. The agent reads no real account without the privacy line of section 8 in `CLAUDE.md`, which holds it since [PR 1415](https://github.com/AndresHG/hyperme/pull/1415).
 
 ## 6. Acceptance criteria
@@ -391,6 +392,7 @@ The switch stays off until the gate's week (R-48).
 | Any other spoken question | Chat's model is the first one asked | One request to the Commands model comes first, about 1.3 s, only with the switch on (R-2a) |
 | #722 | Typed words with the name that fit no command go to Chat | They go to the agent where the door exists |
 | `docs/VISION.md` V-8 (0.6, not decided by approving this spec) | What he tells Hyper, and Chat, teach the knowledge base without asking | R-49 and R-50 wait for his answers to points A to D of the note's section 10 |
+| A model whose price the catalogue does not have | It can be set for Commands and Chat | It cannot run the agent, because the 25 cent stop cannot work without a price (R-47) |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card. Accepted on 24 December (Q-4) |
 
 ## 9. Prior art and reuse

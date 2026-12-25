@@ -176,7 +176,8 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   every round but the last. OpenAI, Groq and Gemini cache by themselves, so they are sent nothing.
   Cleanup, a command's stages and mail offer one round each and never ask: a write costs more and
   nothing would read it. `Event::Usage` counts the whole prompt as `input` on every protocol, with
-  `cached` and `cache_written` as parts of it; no screen or cost reads those two yet.
+  `cached` and `cache_written` as parts of it; only the agent's cost stop reads those two, at the
+  catalogue's cache prices (R-47).
 - A paid run on the owner's key needs his yes
   ([platform-build-tests.md](platform-build-tests.md), "Rules").
 - Cleanup pastes text only from an answer that reached its end
