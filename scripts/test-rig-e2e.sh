@@ -825,7 +825,7 @@ rebuild_run() { # <stores rebuilt...>
   forbidden_lines() { :; }
   newest_done_text() { echo "$reply"; }
   a_dictation_does_not_wait_for_the_rebuild > /dev/null
-  grep -v 'after the press' "$tap" | tr '\n' ' '
+  grep -v 'after the press' "$tap" | tr -s '\n ' ' '
 }
 rebuild_run_says() { # <case> <what the check prints> <stores rebuilt...>
   local name=$1 want=$2 got
@@ -836,10 +836,10 @@ rebuild_run_says() { # <case> <what the check prints> <stores rebuilt...>
 check=a_dictation_does_not_wait_for_the_rebuild
 rebuild_run_says "#1429: both stores rebuilt is ok" "ok $check" hyperme.sqlite3 dictionary.sqlite
 rebuild_run_says "#1429: the dictionary's rebuild not started is red" \
-  "not ok $check #   the deleted words are still in dictionary.sqlite" hyperme.sqlite3
+  "not ok $check # the deleted words are still in dictionary.sqlite" hyperme.sqlite3
 rebuild_run_says "#1429: the to-dos' rebuild not started is red" \
-  "not ok $check #   the deleted words are still in hyperme.sqlite3" dictionary.sqlite
-rebuild_run_says "#1429: no rebuild started is red" "not ok $check #   the deleted words are still in both files"
+  "not ok $check # the deleted words are still in hyperme.sqlite3" dictionary.sqlite
+rebuild_run_says "#1429: no rebuild started is red" "not ok $check # the deleted words are still in both files"
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
