@@ -1,0 +1,147 @@
+# Spec 922 (slice 1c-3): the stand-in Google connector's seed for the agent's start
+# (scripts/rig-e2e.sh, `agent`; scripts/rig-live.sh, run 2g), invented. Only example.com and example.org
+# addresses. The run moves every date by whole days so the newest inbox message falls in the day
+# before it starts, as for panel.toml: read "today" as 11 December 2026. All that is searched for
+# lies weeks back, outside what the sync keeps, so only a search of the agent's can find it.
+#
+# One event a page. "Lucía Prado" finds two: "Budget planning", the newest, only by its description,
+# and "Lunch with Lucía", by its guest, on the second page (AC-14). The guests, the places, the
+# descriptions and the links reach the app and must reach no model (AC-16). "Morning run" is on
+# more pages than the app reads (AC-19).
+
+events_a_page = 1
+
+[[threads]]
+id = "thread-t1"
+[[threads.messages]]
+id = "message-t1"
+subject = "Lunch on Thursday?"
+sender = "Sam Rivera <sam.rivera@example.com>"
+to = ["rig@example.org"]
+snippet = "Are you free for lunch on Thursday at one?"
+body = "Hi, are you free for lunch on Thursday at one? Sam"
+internal_date = 1796900000000
+labels = ["INBOX", "UNREAD"]
+
+[[events]]
+id = "event-design"
+summary = "Design review"
+start = "2026-12-11T09:30:00Z"
+end = "2026-12-11T09:45:00Z"
+status = "confirmed"
+later_today = true
+
+[[events]]
+id = "event-budget"
+summary = "Budget planning"
+start = "2026-11-19T10:00:00Z"
+end = "2026-11-19T11:00:00Z"
+status = "confirmed"
+html_link = "https://calendar.google.com/calendar/event?eid=rig-budget"
+description = "Use the figures Lucía Prado sent on Monday"
+
+[[events]]
+id = "event-lunch"
+summary = "Lunch with Lucía"
+start = "2026-10-20T13:00:00Z"
+end = "2026-10-20T14:00:00Z"
+status = "confirmed"
+html_link = "https://calendar.google.com/calendar/event?eid=rig-lunch"
+organizer = "rig@example.org"
+description = "Bring the signed drawings"
+location = "Café Norte, 12 Harbour Street"
+attendees = [
+  { email = "lucia.prado@example.com", name = "Lucía Prado" },
+  { email = "marta.soler@example.com", name = "Marta Soler" },
+]
+
+[[events]]
+id = "event-dentist"
+summary = "Dentist"
+start = "2026-09-15T08:00:00Z"
+end = "2026-09-15T08:30:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-03"
+summary = "Morning run"
+start = "2026-08-03T06:00:00Z"
+end = "2026-08-03T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-05"
+summary = "Morning run"
+start = "2026-08-05T06:00:00Z"
+end = "2026-08-05T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-07"
+summary = "Morning run"
+start = "2026-08-07T06:00:00Z"
+end = "2026-08-07T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-10"
+summary = "Morning run"
+start = "2026-08-10T06:00:00Z"
+end = "2026-08-10T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-12"
+summary = "Morning run"
+start = "2026-08-12T06:00:00Z"
+end = "2026-08-12T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-14"
+summary = "Morning run"
+start = "2026-08-14T06:00:00Z"
+end = "2026-08-14T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-17"
+summary = "Morning run"
+start = "2026-08-17T06:00:00Z"
+end = "2026-08-17T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-19"
+summary = "Morning run"
+start = "2026-08-19T06:00:00Z"
+end = "2026-08-19T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-21"
+summary = "Morning run"
+start = "2026-08-21T06:00:00Z"
+end = "2026-08-21T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-24"
+summary = "Morning run"
+start = "2026-08-24T06:00:00Z"
+end = "2026-08-24T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-26"
+summary = "Morning run"
+start = "2026-08-26T06:00:00Z"
+end = "2026-08-26T06:40:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-run-28"
+summary = "Morning run"
+start = "2026-08-28T06:00:00Z"
+end = "2026-08-28T06:40:00Z"
+status = "confirmed"
