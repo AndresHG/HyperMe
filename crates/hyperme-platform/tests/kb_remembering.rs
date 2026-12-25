@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::knowledge::remember::Told;
+use hyperme_platform::forgetting::{forget, look};
+use hyperme_platform::intake_store::IntakeStore;
 use hyperme_platform::knowledge_store::{KnowledgeStore, StoreError};
 use hyperme_platform::learned;
 use hyperme_platform::remembering::{Answer, Asked, Moment, PRIVATE, Pick, Shown, Why};
@@ -369,4 +371,31 @@ fn a_folder_that_is_gone_is_not_made_again() {
     let gone = open(&home.root, &mac, at("2026-12-24T10:00:01.2Z")).unwrap_err();
     assert_eq!(gone, Why::Other(StoreError::NoFolder.to_string()));
     assert!(!home.root.exists());
+}
+
+/// AC-8a, R-18: told, put in the place of another, and forgotten: the log has none of it, and the one it
+/// replaced stays in History.
+#[test]
+fn told_and_forgotten() {
+    let mut home = Home::new("remembering-forget");
+    let now = at("2026-12-24T10:00:00.2Z");
+    let shown = saved(tell(&mut home.store, &prefers(), CALLS, now).unwrap());
+    let shown = replace(&mut home.store, shown, 0, at("2026-12-24T10:00:02.3Z")).unwrap();
+    let mut waits = IntakeStore::open(&home.root.with_file_name("knowledge.sqlite3")).unwrap();
+    let now = at("2026-12-24T10:00:04.4Z");
+    let plan = look(&mut home.store, &mut waits, &shown.fact, now).unwrap();
+    assert_eq!(plan.words, "prefers a call");
+    assert!(plan.stays.is_empty(), "{:?}", plan.stays.len());
+    assert!(
+        forget(&mut home.store, &mut waits, &plan, now)
+            .unwrap()
+            .is_empty()
+    );
+    let log = home.read(".hyperme/log.jsonl");
+    for text in home.all().iter().chain([&log]) {
+        assert!(!text.contains("prefers a call"), "{text}");
+    }
+    let page = home.read(ALEX);
+    let (_, history) = page.split_once("## History").unwrap();
+    assert!(history.contains("likes email"), "{page}");
 }
