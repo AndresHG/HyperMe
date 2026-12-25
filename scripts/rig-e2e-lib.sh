@@ -111,7 +111,8 @@ tests="$tests panel_date_turns"
 tests="$tests panel_opens_on_the_right_tab"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
-# Spec 391 R-14 and R-17 on the web sheet (`websheet`, no native panel): its tab kept, its Waiting.
+# Spec 391 R-14 and R-17 on the web sheet (`websheet`, the way back): its tab kept, its Waiting,
+# and no native panel beside it.
 tests="$tests web_sheet_keeps_its_tab_and_waiting"
 # Spec 1049 AC-7 (7.6): a failed action's red line, Join refused on a plain http:// link (`panel-http`).
 tests="$tests panel_join_refused_says_why"
@@ -121,6 +122,9 @@ tests="$tests panel_todo_empty"
 tests="$tests panel_dictations_empty"
 # Spec 1049 AC-7 (Chat's empty line, slice 5): the same start, with no chat.
 tests="$tests panel_chat_empty"
+# #1333: History with history off lists the failed dictations a page at a time, in a start of its
+# own (`historyoff`) whose config the run turns history off in, over a seeded store.
+tests="$tests history_off_loads_in_pages"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
@@ -136,12 +140,24 @@ tests="$tests a_failed_dictation_offers_retry_in_the_menu"
 # box while a dictation for the app runs.
 tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_chat_retry_reads_again"
 tests="$tests panel_ask_reaches_chat panel_ask_command_card panel_dictation_into_box panel_pop_out"
+# #1329: a click on the box's microphone, and a second one (`chat`).
+tests="$tests panel_microphone_dictates"
 # Spec 1049 AC-10a, Q-8: ⌘↑ with a task, then a dictation selected opens that row (`chat`).
 tests="$tests panel_pop_out_opens_the_row"
+# #1176: a letter typed right after ↵ (`chat`).
+tests="$tests panel_letter_after_return"
 tests="$tests panel_box_waits_for_a_dictation"
 # The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
 # PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
 tests="$tests panel_box_takes_a_dictation panel_idle_close"
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the size the grip left, after the app starts
+# again on the same data folder, in a start of its own (`size`). Added red; slice 6 makes it pass.
+tests="$tests panel_opens_at_the_remembered_size"
+# #1235 (R-41), in the same start: lack of room does not change the size remembered.
+tests="$tests panel_keeps_the_size_short_of_room"
+# Spec 1049 AC-16 (R-17a), in a start of its own (`update`): after an update from 0.3.4 the panel is
+# the native one, and Hyper's place and the panel's size survive the way back and the return.
+tests="$tests panel_after_an_update_from_0_3_4"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -172,6 +188,7 @@ tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_cop
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
 # kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
 reopen_tests="relaunch_opens_hyperme_again a_settings_restart_opens_hyperme_again"
+reopen_tests="$reopen_tests the_old_panel_opens_on_the_installed_app"
 reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -1539,6 +1556,54 @@ a_settings_restart_opens_hyperme_again() {
   fi
   again a_settings_restart_opens_hyperme_again press_restart
 }
+# one_panel <native|web>: a click on Hyper opens that quick panel and not the other; closed after.
+# Prints why and fails otherwise.
+one_panel() {
+  local said=""
+  mkdir -p "$work/panel"
+  rig_post /rig/bubble-click > /dev/null
+  if [ "$1" = web ]; then
+    if ! until_n 10 web_sheet_shown; then said="no web panel 10 s after a click on Hyper"; fi
+    sleep 1
+    if panel_read; then said="${said:+$said; }the native panel shows"; fi
+  else
+    if ! until_n 10 panel_read; then said="no native panel 10 s after a click on Hyper"; fi
+    if ! web_sheet_gone; then said="${said:+$said; }the web panel shows, or the page did not answer"; fi
+  fi
+  rig_post /rig/bubble-click > /dev/null
+  sleep 1
+  [ -z "$said" ] || { echo "$said"; return 1; }
+}
+# Spec 1049 AC-16 (R-17a): the way back as a person takes it, on the installed app: opened with
+# `open --env HYPERME_NATIVE_PANEL=0` it has the old panel, still after it opens itself again, and
+# opened as usual it has the native one.
+the_old_panel_opens_on_the_installed_app() {
+  local t=the_old_panel_opens_on_the_installed_app why="" usual
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
+  usual=(${session_env[@]+"${session_env[@]}"})
+  session_env+=(HYPERME_NATIVE_PANEL=0)
+  if ! start_installed; then
+    why="the installed app did not start with the switch"
+  elif ! why=$(one_panel web); then
+    why="with the switch: $why"
+  elif ! opens_again press_relaunch || ! driver_up; then
+    why="with the switch, relaunched: ${again_why:-no driver}"
+  elif ! why=$(one_panel web); then
+    why="with the switch, relaunched: $why"
+  fi
+  session_env=(${usual[@]+"${usual[@]}"})
+  if [ -z "$why" ]; then
+    if ! start_installed; then
+      why="the installed app did not start without the switch"
+    elif ! why=$(one_panel native); then
+      why="without the switch: $why"
+    fi
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
 # #1318 AC-5: the menu's own check and Install, on an update signed with a key made for this run,
 # whose public half this build has in place of the release's (e2e.yml).
 UPDATE_TO=99.0.0
@@ -2248,6 +2313,12 @@ panel_add_task() {
 panel_point() {
   jq -er --arg id "$2" 'select(.id == $id) | .frame | select(type == "array" and length == 4)
     | "\((.[0] + .[2] / 2) | round) \((.[1] + .[3] / 2) | round)"' "$1" 2> /dev/null | head -1 | grep .
+}
+# panel_window_frame <tree>: the panel window's frame from the reader's lines, "x y w h"; fails
+# when the tree has no window with a frame.
+panel_window_frame() {
+  jq -er 'select(.role == "AXWindow") | .frame | select(type == "array" and length == 4) | map(tostring) | join(" ")' \
+    "$1" 2> /dev/null | head -1 | grep .
 }
 # panel_shown_tab <tree>: the id of the tab shown (value 1 or selected), as panel_tabs_verdict reads it.
 panel_shown_tab() {
@@ -3486,17 +3557,23 @@ web_tab_shown() {
 }
 web_sheet_shown() { [ "$(sheet_drawn)" = true ]; }
 web_sheet_gone() { [ "$(sheet_drawn)" = false ]; }
-# Spec 391 R-14, R-17 (start `websheet`: the panel seed with the web sheet, as the owner uses it
-# until slice 7): a click on Hyper opens the web sheet; Today shown (its new items seen), then
+# Spec 391 R-14, R-17 (start `websheet`: the panel seed with the web sheet, the way back): a click on
+# Hyper opens the web sheet, and no native panel (spec 1049 R-17a); Today shown (its new items seen), then
 # Waiting shown again lists `work`'s calendar OK (home_waiting; read 1.5 s after the click, past
-# the reply that replaces what the opening read); Chat shown, two clicks on Hyper close and open
-# it, and Chat is the tab selected (sheet_closed).
+# the reply that replaces what the opening read); Chat shown, a click on Hyper closes it, ⌥Space
+# (`/rig/shortcut`) opens it again, still with no native panel, and Chat is the tab selected
+# (sheet_closed).
 web_sheet_keeps_its_tab_and_waiting() {
   local t=web_sheet_keeps_its_tab_and_waiting why rows="" shown=""
+  mkdir -p "$work/panel"
   if why=$(panel_seed_ready); then
     rig_post /rig/bubble-click > /dev/null
     if ! until_n 10 web_sheet_shown; then
       why="no web sheet 10 s after a click on Hyper"
+    elif [ -z "${RIG_READER:-}" ]; then
+      why="no accessibility reader (RIG_READER is not set), so a second panel would not be seen"
+    elif panel_read; then
+      why="the native panel shows beside the web sheet"
     elif ! web_tab Today || ! web_tab Waiting; then
       why="the web sheet has no Today or Waiting tab"
     else
@@ -3509,11 +3586,12 @@ web_sheet_keeps_its_tab_and_waiting() {
         sleep 0.5
         rig_post /rig/bubble-click > /dev/null
         until_n 5 web_sheet_gone
-        rig_post /rig/bubble-click > /dev/null
+        rig_post /rig/shortcut > /dev/null
         until_n 10 web_sheet_shown
-        sleep 0.5
+        sleep 1
         shown=$(web_tab_shown)
         why=$(web_sheet_verdict "$rows" "$shown")
+        if panel_read; then why="${why:+$why; }the native panel shows after ⌥Space, beside the web sheet"; fi
       fi
     fi
   fi
@@ -3736,7 +3814,7 @@ tray_open() {
     return 1
   fi
   if ! real_gesture click "${at% *}" "${at#* }"; then
-    echo "no real click on the menu-bar icon (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    echo "no real click on the menu-bar icon ($(gesture_why))"
     return 1
   fi
   until_n 5 tray_opened
@@ -4012,8 +4090,13 @@ PANEL_IDLE_POLL_S=5
 sheet_idle_ms_of() { if [ "$1" = idle ]; then echo $((PANEL_IDLE_S * 1000)); fi; }
 
 # real_gesture <args…>: a real pointer or key event from the gesture helper
-# (rig/fixture/Gesture.swift, built by scripts/rig-e2e.sh as RIG_GESTURE); fails without it.
-real_gesture() { [ -n "${RIG_GESTURE:-}" ] && "$RIG_GESTURE" "$@" > /dev/null 2>&1; }
+# (rig/fixture/Gesture.swift, built by scripts/rig-e2e.sh as RIG_GESTURE); fails without it, and
+# when the system did not take the button's press or release (#1221). gesture_why says which.
+real_gesture() {
+  : > "$work/gesture-said.txt"
+  [ -n "${RIG_GESTURE:-}" ] && "$RIG_GESTURE" "$@" > /dev/null 2> "$work/gesture-said.txt"
+}
+gesture_why() { tail -1 "$work/gesture-said.txt" 2> /dev/null | grep . || echo "RIG_GESTURE: ${RIG_GESTURE:-not set}"; }
 # panel_event <kind> [json]: one event of 7.2 to the open panel (`POST /rig/panel/<kind>`); fails
 # when no panel took it.
 panel_event() { rig_post "/rig/panel/$1" "${2:-}" | jq -e '.delivered == true' > /dev/null 2>&1; }
@@ -4055,6 +4138,8 @@ panel_chat() {
 chat_turn_of() { sql "SELECT max(id) FROM chat_turns WHERE question = '$1'"; }
 chat_turns_now() { sql "SELECT count(*) FROM chat_turns"; }
 turn_answered() { [ "$(sql "SELECT count(*) FROM chat_turns WHERE thread_id = $1 AND question = '$2' AND state = 'answered'")" -ge 1 ] 2> /dev/null; }
+answered_count() { sql "SELECT count(*) FROM chat_turns WHERE question = '$1' AND state = 'answered'"; }
+answered_since() { [ "$(answered_count "$1")" -gt "$2" ] 2> /dev/null; }
 # asked_count <words>: how many model requests, on any of the stand-in's ports, carried those words;
 # empty when the rig gave no JSON answer.
 asked_count() {
@@ -4198,7 +4283,7 @@ panel_chat_click_copies() {
       elif ! at=$(panel_point "$work/panel/tree.jsonl" "turn:$turn:question"); then
         why="no turn:$turn:question with a frame to click"
       elif ! real_gesture click "${at% *}" "${at#* }"; then
-        why="no real click on the question (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+        why="no real click on the question ($(gesture_why))"
       elif sleep 1 && ! clip_is "$marker"; then
         why="a real click on the question copied '$(clip)'"
       fi
@@ -4355,6 +4440,45 @@ panel_ask_command_card() {
   report "$t" "$why"
 }
 
+# panel_letter_verdict <text> <letter> <asked before> <asked after>: #1176: the box holds only the
+# <letter> typed right after ↵, and the question went once. Says each fault.
+panel_letter_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "after ↵ and '$2' at once the box says '${1}'"; bad=1; fi
+  if [ -z "$3" ] || [ "$4" != "$(($3 + 1))" ]; then echo "the question was asked ${3:-?} times before ↵ and ${4:-?} after"; bad=1; fi
+  return "$bad"
+}
+# #1176 (`chat`): a question typed with real keys, then ↵ and a letter posted together, so the
+# letter reaches the box before Rust has emptied it: it stays there alone, without the question,
+# also once the answer is in the store, and the question is asked once. Rust notes the edit it left
+# out (`ask_edit_left_out`); up to three questions, each checked, until one crossed so, else not
+# measured. Each answer is waited for: one still coming would hold the next test's ↵ back.
+panel_letter_after_return() {
+  local t=panel_letter_after_return why at before answered from round crossed=no
+  for round in 1 2 3; do
+    why=$(panel_open) || break
+    before=$(asked_count "$CHAT_STREAM_Q")
+    answered=$(answered_count "$CHAT_STREAM_Q")
+    from=$(perf_lines)
+    if ! at=$(panel_point "$work/panel/tree.jsonl" ask) || ! real_gesture click "${at% *}" "${at#* }" || ! until_n 5 box_focused; then
+      why="a real click on the ask box did not give it the cursor"
+    elif ! real_gesture type "$CHAT_STREAM_Q"$'\nx' hid; then
+      why="no real keys typed into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    else
+      until_n 30 answered_since "$CHAT_STREAM_Q" "${answered:-0}" || why="the question was not answered in the store in 30 s; "
+      panel_read
+      panel_keep "$t-$round"
+      why="$why$(panel_letter_verdict "$(box_text)" x "$before" "$(asked_count "$CHAT_STREAM_Q")")"
+      tail -n +$((from + 1)) "$work/perf.log" 2> /dev/null | grep -q '^ask_edit_left_out' && crossed=yes
+    fi
+    panel_close
+    if [ -n "$why" ] || [ "$crossed" = yes ]; then break; fi
+  done
+  panel_close
+  if [ -z "$why" ] && [ "$crossed" = no ]; then why="not measured: in three questions the letter never reached the box before Rust had emptied it"; fi
+  report "$t" "$why"
+}
+
 # panel_box_dictation_verdict <text> <before> <after> <words> <turns before> <turns after>: AC-10:
 # a dictation with the box's caret between <before> and <after> put <words> there, and the ↵ sent
 # while "Writing…" showed asked nothing (no new turn in Chat's store). Says each fault.
@@ -4367,14 +4491,14 @@ panel_box_dictation_verdict() {
   if [ -z "$5" ] || [ "$5" != "$6" ]; then echo "the ↵ during Writing… asked Chat: ${5:-?} turns before, ${6:-?} after"; bad=1; fi
   return "$bad"
 }
-# panel_box_cancel_verdict <text> <kept> <line> <newest done before> <newest done after>: AC-10:
-# Esc while listening cancelled the dictation: the box still says <kept>, its line is empty again,
-# and no dictation was done. Says each fault.
+# panel_box_cancel_verdict <text> <kept> <line> <newest done before> <newest done after> <phase>:
+# AC-10: Esc while the box was at <phase> (listening, writing) cancelled the dictation: the box
+# still says <kept>, its line is empty again, and no dictation was done. Says each fault.
 panel_box_cancel_verdict() {
   local bad=0
-  if [ "$1" != "$2" ]; then echo "after Esc while listening the box says '${1}', not '$2'"; bad=1; fi
-  if [ -n "$3" ]; then echo "after Esc while listening the box's line still says '$3'"; bad=1; fi
-  if [ "$4" != "$5" ]; then echo "a dictation was done after Esc while listening (newest done ${4:-none}, then ${5:-none})"; bad=1; fi
+  if [ "$1" != "$2" ]; then echo "after Esc while $6 the box says '${1}', not '$2'"; bad=1; fi
+  if [ -n "$3" ]; then echo "after Esc while $6 the box's line still says '$3'"; bad=1; fi
+  if [ "$4" != "$5" ]; then echo "a dictation was done after Esc while $6 (newest done ${4:-none}, then ${5:-none})"; bad=1; fi
   return "$bad"
 }
 # AC-10 (`chat`): a real click on the box gives it the cursor (Swift's `ask_focus`, then Rust's
@@ -4384,20 +4508,22 @@ panel_box_cancel_verdict() {
 # "Listening…" then "Writing…" under the box, a ↵ while "Writing…" shows sends nothing, and the
 # cleaned words land at the caret. Then "Keep this" typed over the whole text (⌘A), a second press
 # and Esc in the box (`ask_escape`) while listening: the dictation is cancelled and nothing lands.
+# The same with a third press and Esc while "Writing…" shows, as the web box did: this copy listens
+# to no global key, whose own Esc would cancel it too.
 panel_dictation_into_box() {
   local t=panel_dictation_into_box why before was at text="Note:  end"
   if why=$(panel_open); then
     if ! at=$(panel_point "$work/panel/tree.jsonl" ask); then
       why="no ask box with a frame to click"
     elif ! real_gesture click "${at% *}" "${at#* }"; then
-      why="no real click on the ask box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+      why="no real click on the ask box ($(gesture_why))"
     elif ! until_n 5 box_focused; then
       panel_keep "$t-clicked"
       rw list > "$work/panel/$t-windows.tsv" 2> /dev/null
       cp "$work/perf.log" "$work/panel/$t-perf.log" 2> /dev/null
       why="a real click on the ask box at $at did not give it the cursor (Rust: $(grep -o -E 'ask_focus_[a-z]*|panel_event_5' "$work/perf.log" 2> /dev/null | tail -1 | grep . || echo 'no ask_focus'); windows on screen at that point, highest layer first: $(awk -F'\t' -v x="${at% *}" -v y="${at#* }" '$5 == 1 && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 { print $4 "\t" $3 " layer " $4 " " $6 "," $7 " " $8 "x" $9 " " $10 }' "$work/panel/$t-windows.tsv" 2> /dev/null | sort -t "$(printf '\t')" -k1,1nr | cut -f2 | paste -sd ';' - | grep . || echo unknown))"
     elif ! box_type "$text" 4; then
-      why="no real keys typed '$text' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+      why="no real keys typed '$text' into the box ($(gesture_why))"
     elif ! until_n 3 box_text_is "$text"; then
       panel_keep "$t-typed"
       why="the box says '$(box_text)', not the typed '$text'"
@@ -4422,7 +4548,7 @@ panel_dictation_into_box() {
       until_n 20 pill_settled
       was=$(newest_done)
       if ! box_retype "Keep this"; then
-        why="no real keys typed 'Keep this' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+        why="no real keys typed 'Keep this' into the box ($(gesture_why))"
       elif ! until_n 3 box_text_is "Keep this"; then
         why="the box says '$(box_text)', not the typed 'Keep this'"
       elif ! press || ! until_fast 15 box_line_is "$BOX_LISTENING"; then
@@ -4433,7 +4559,97 @@ panel_dictation_into_box() {
         sleep 6
         panel_read
         panel_keep "$t-cancelled"
-        why=$(panel_box_cancel_verdict "$(box_text)" "Keep this" "$(panel_text "$work/panel/tree.jsonl" ask-line)" "$was" "$(newest_done)")
+        why=$(panel_box_cancel_verdict "$(box_text)" "Keep this" "$(panel_text "$work/panel/tree.jsonl" ask-line)" "$was" "$(newest_done)" listening)
+      fi
+    fi
+    if [ -z "$why" ]; then
+      until_n 20 pill_settled
+      # Esc let the box go: a click gives it the cursor again.
+      if ! real_gesture click "${at% *}" "${at#* }" || ! until_n 5 box_focused; then
+        why="a second click on the ask box did not give it the cursor"
+      elif ! press || ! until_fast 60 box_line_is "$BOX_WRITING"; then
+        why="the third press never said $BOX_WRITING"
+      elif ! panel_event 12; then
+        why="Esc in the box (ask_escape) reached no panel while it was writing"
+      else
+        sleep 6
+        panel_read
+        panel_keep "$t-cancelled-writing"
+        why=$(panel_box_cancel_verdict "$(box_text)" "Keep this" "$(panel_text "$work/panel/tree.jsonl" ask-line)" "$was" "$(newest_done)" writing)
+      fi
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
+# microphone_says <0|1>: whether the box's microphone says it is off or on.
+microphone_says() { panel_read && [ "$(panel_text "$work/panel/tree.jsonl" ask-microphone)" = "$1" ]; }
+# panel_microphone_verdict <text> <words> <on while listening> <on after> <turns before> <turns
+# after>: #1329, AC-1, AC-2: the two clicks on the microphone put <words> in the box and nothing
+# else, it said it was on (1) while the box listened and off (0) after, and Chat was asked nothing.
+# Says each fault.
+panel_microphone_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "the box says '${1}', not the dictated '$2'"; bad=1; fi
+  if [ "$3" != 1 ]; then echo "the microphone said '${3}', not on, while the box listened"; bad=1; fi
+  if [ "$4" != 0 ]; then echo "the microphone said '${4}', not off, after the dictation"; bad=1; fi
+  if [ -z "$5" ] || [ "$5" != "$6" ]; then echo "the dictation asked Chat: ${5:-?} turns before, ${6:-?} after"; bad=1; fi
+  return "$bad"
+}
+# panel_margin_verdict <text> <expected> <cursor: yes or empty>: a letter typed after a click left
+# of the box's first letter is before the words, none of them lost, and the box has the cursor.
+# Says each fault.
+panel_margin_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "after a click left of its text and a letter the box says '${1}', not '$2'"; bad=1; fi
+  if [ "$3" != yes ]; then echo "a click in the box's margin took its cursor away"; bad=1; fi
+  return "$bad"
+}
+# #1329, AC-1, AC-2 (`chat`): on To do, with the cursor in no box, a real click on the box's
+# microphone gives the box the cursor and starts a dictation into it ("Listening…"); a second one
+# in the same place, as a hand that did not move, ends it ("Writing…"), and its words land in the
+# box, unsent. Then a real click in the box's margin, left of the first letter, puts the caret
+# there: AppKit's own path for a click beside the text, not the editor's.
+panel_microphone_dictates() {
+  local t=panel_microphone_dictates why at before listening x y h
+  if why=$(panel_open); then
+    before=$(chat_turns_now)
+    if ! at=$(panel_point "$work/panel/tree.jsonl" ask-microphone); then
+      why="no microphone with a frame to click"
+    elif ! real_gesture click "${at% *}" "${at#* }"; then
+      why="no real click on the microphone (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    elif ! until_fast 15 box_line_is "$BOX_LISTENING"; then
+      panel_keep "$t-listening"
+      why="a click on the microphone at $at started no dictation into the box: its line says '$(panel_text "$work/panel/tree.jsonl" ask-line)', its note '$(panel_text "$work/panel/tree.jsonl" note)'"
+    else
+      # Rust draws the line, then the phase.
+      until_fast 2 microphone_says 1
+      listening=$(panel_text "$work/panel/tree.jsonl" ask-microphone)
+      if ! box_focused; then
+        why="the box has no cursor while its dictation listens"
+      else
+        # As long as the rig's own press holds the key (PRESS_HOLD).
+        sleep 1.6
+        if ! real_gesture click "${at% *}" "${at#* }" || ! until_n 10 box_line_is "$BOX_WRITING"; then
+          why="the second click never said $BOX_WRITING"
+        else
+          until_n 20 box_has "$BOX_WORDS"
+          until_n 10 microphone_says 0
+          panel_keep "$t-landed"
+          why=$(panel_microphone_verdict "$(box_text)" "$BOX_WORDS" "$listening" "$(panel_text "$work/panel/tree.jsonl" ask-microphone)" "$before" "$(chat_turns_now)")
+          if [ -z "$why" ]; then
+            read -r x y _ h <<< "$(panel_frame "$work/panel/tree.jsonl" ask)"
+            if [ -z "$h" ] || ! real_gesture click $((x + 3)) $((y + h / 2)) || ! real_gesture type x hid; then
+              why="no real click in the box's margin, or no real key after it (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+            else
+              until_n 5 box_text_is "x$BOX_WORDS"
+              panel_keep "$t-margin"
+              why=$(panel_margin_verdict "$(box_text)" "x$BOX_WORDS" "$(box_focused && echo yes)")
+            fi
+          fi
+        fi
       fi
     fi
   fi
@@ -4772,6 +4988,191 @@ panel_idle_close() {
     fi
   fi
   real_gesture move 5 5
+  panel_close
+  report "$t" "$why"
+}
+
+# Spec 1049 slice 6 (R-15, R-40): the size the grip leaves is the one the panel opens at, after
+# the app starts again. <first> is the reader's tree of the first opening in a fresh data folder,
+# <again> the tree after the size <w> <h> was saved and the app started again on the same folder.
+# Green when the first opened at 420 by 520 and the second at <w> by <h>, each within 1 pt. Says
+# each fault.
+panel_size_verdict() { # <first> <again> <w> <h>
+  local first again bad=0
+  if ! first=$(panel_window_frame "$1"); then
+    echo "no window frame in the first opening's tree"
+    bad=1
+  elif ! awk -v f="$first" 'BEGIN { split(f, a, " "); d = a[3] - 420; e = a[4] - 520; exit !(d * d <= 1 && e * e <= 1) }'; then
+    echo "the first opening in a fresh data folder was ${first#* * } (w h), not 420 520"
+    bad=1
+  fi
+  if ! again=$(panel_window_frame "$2"); then
+    echo "no window frame in the tree read after the restart"
+    bad=1
+  elif ! awk -v f="$again" -v w="$3" -v h="$4" 'BEGIN { split(f, a, " "); d = a[3] - w; e = a[4] - h; exit !(d * d <= 1 && e * e <= 1) }'; then
+    echo "after a restart the panel opened at ${again#* * } (w h), not at the remembered $3 $4"
+    bad=1
+  fi
+  return "$bad"
+}
+PANEL_SIZE_W=380
+PANEL_SIZE_H=460
+# R-15, R-40 (`size`): the panel opened by the rig's click on Hyper; the size saved through the
+# grip's own event, `resized` with `done` (7.2, kind 8: Swift's mouse-up, the one Rust saves on);
+# the app stopped and started again on the same data folder (as `auto`'s restart is); the panel
+# opened again, its frame read by the accessibility reader.
+panel_opens_at_the_remembered_size() {
+  local t=panel_opens_at_the_remembered_size why
+  if why=$(panel_open); then
+    panel_keep "$t-first"
+    if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":$PANEL_SIZE_H,\"done\":true}"; then
+      why="the grip's resized event (done) reached no panel"
+    else
+      sleep 1
+      panel_close
+      keep_keychain size
+      stop
+      if ! launch "$work/size/scenario.toml"; then
+        why="the app did not start again on the size start's folder"
+      elif why=$(panel_open); then
+        panel_keep "$t-again"
+        why=$(panel_size_verdict "$work/panel/$t-first.jsonl" "$work/panel/$t-again.jsonl" "$PANEL_SIZE_W" "$PANEL_SIZE_H")
+      fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# #1235 (R-41): panel_room_verdict <tree> <file> <w> <h>: the panel, remembered <h> high, opened
+# shorter for lack of room (<tree>); after the grip changed only its width to <w>, quick-panel.json
+# (<file>) holds <w> by <h>. Says the fault.
+panel_room_verdict() {
+  local shown saved
+  if ! shown=$(panel_window_frame "$1"); then echo "no window frame in the panel's tree"; return 1; fi
+  if ! awk -v f="$shown" -v h="$4" 'BEGIN { split(f, a, " "); exit !(a[4] < h - 1) }'; then
+    echo "the panel opened ${shown##* } high, so it was not short of room"
+    return 1
+  fi
+  saved=$(jq -r '.quick_panel_size | "\(.w | round) \(.h | round)"' "$2" 2> /dev/null)
+  if [ "$saved" != "$3 $4" ]; then echo "the size remembered is ${saved:-unread} (w h), not $3 $4"; return 1; fi
+}
+# (`size`, after the one above): a height no screen has is remembered; the panel opens as high as
+# there is room for; the grip's own event then changes only the width.
+panel_keeps_the_size_short_of_room() {
+  local t=panel_keeps_the_size_short_of_room why shown file="$work/size/data/quick-panel.json"
+  panel_close
+  echo '{"quick_panel_size":{"w":420.0,"h":5000.0}}' > "$file"
+  if why=$(panel_open); then
+    panel_keep "$t"
+    shown=$(panel_window_frame "$work/panel/$t.jsonl")
+    if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":${shown##* },\"done\":true}"; then
+      why="the grip's resized event (done) reached no panel"
+    else
+      sleep 1
+      why=$(panel_room_verdict "$work/panel/$t.jsonl" "$file" "$PANEL_SIZE_W" 5000)
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# hyper_at: Hyper's place on screen, `x y` of the app's square window (panel_hidden_verdict's rule);
+# fails when it is not on screen.
+hyper_at() {
+  rw list 2> /dev/null | awk -F'\t' -v pid="$pid" \
+    '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $6, $7; exit }' | grep .
+}
+# hyper_is_at <x y>: Hyper is there, within 1 pt.
+hyper_is_at() { hyper_at | awk -v at="$1" '{ split(at, a, " "); d = $1 - a[1]; e = $2 - a[2]; exit !(d * d <= 1 && e * e <= 1) }'; }
+# panel_update_verdict <saved x y> <Hyper after the update> <with 0> <again> <web sheet after the
+# update> <web sheet with 0> <native panel with 0>: AC-16: Hyper stays where 0.3.4 left it in all
+# three starts; the update draws no web sheet; with HYPERME_NATIVE_PANEL=0 the web sheet shows, and
+# no native panel. Each place is `x y`, or empty when Hyper was not seen. Says each fault.
+panel_update_verdict() {
+  local bad=0 when at
+  for when in "after the update" "with the web panel" "back on the native panel"; do
+    case "$when" in after*) at=$2 ;; with*) at=$3 ;; *) at=$4 ;; esac
+    if ! echo "$at" | awk -v s="$1" '{ split(s, a, " "); d = $1 - a[1]; e = $2 - a[2]; exit !(NF == 2 && d * d <= 1 && e * e <= 1) }'; then
+      echo "$when Hyper is at '${at}', not at the saved '$1'"
+      bad=1
+    fi
+  done
+  if [ "$5" != false ]; then echo "the pill's page drew a web sheet after the update (${5:-unread})"; bad=1; fi
+  if [ "$6" != true ]; then echo "HYPERME_NATIVE_PANEL=0 showed no web sheet (${6:-unread})"; bad=1; fi
+  if [ "$7" != no ]; then echo "HYPERME_NATIVE_PANEL=0 showed the native panel too"; bad=1; fi
+  return "$bad"
+}
+# AC-16 (R-17a; `update`): the data folder as 0.3.4 leaves it, Hyper's place in its file's format
+# and no panel size (0.3.4 kept none), then the app started with nothing set, as an update starts
+# it: Hyper where it was, the native panel at 420 by 520. The grip saves a size; a start on the web
+# panel and one back on the native panel keep both. Hyper's saved row is where it rests here, so
+# the panel has room.
+panel_after_an_update_from_0_3_4() {
+  # shellcheck disable=SC2034 # web_panel is read by scripts/rig-e2e.sh (launch)
+  local t=panel_after_an_update_from_0_3_4 why="" web_panel="" folder="$work/update/data" file="$work/update/scenario.toml"
+  local screens rest saved after="" back="" again="" drawn="" web="" native=no
+  mkdir -p "$work/panel"
+  until_n 30 hyper_at > /dev/null
+  rest=$(hyper_at)
+  screens=$(rw screens | paste -sd ';' -)
+  saved="150 ${rest#* }"
+  keep_keychain update
+  stop
+  rm -f "$folder/quick-panel.json"
+  printf '{"%s":{"screen":0,"edge":"bottom","x":%s.0,"y":%s.0}}' "$screens" 150 "${rest#* }" > "$folder/bubble-place.json"
+  if [ -z "$rest" ] || [ -z "$screens" ]; then
+    why="Hyper or the screens could not be read before the update"
+  elif ! launch "$file"; then
+    why="the app did not start on 0.3.4's folder"
+  else
+    until_n 30 hyper_is_at "$saved"
+    after=$(hyper_at)
+    if why=$(panel_open); then
+      panel_keep "$t-first"
+      drawn=$(sheet_drawn)
+      if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":$PANEL_SIZE_H,\"done\":true}"; then
+        why="the grip's resized event (done) reached no panel"
+      else
+        sleep 1
+        panel_close
+        keep_keychain update
+        stop
+        web_panel=1
+        if ! launch "$file"; then
+          why="the app did not start with the web panel"
+        else
+          until_n 30 hyper_is_at "$saved"
+          back=$(hyper_at)
+          rig_post /rig/bubble-click > /dev/null
+          until_n 10 web_sheet_shown
+          web=$(sheet_drawn)
+          sleep 1
+          if panel_read; then native=yes; fi
+          shot pill "$t-web"
+          rig_post /rig/bubble-click > /dev/null
+          until_n 5 web_sheet_gone
+          keep_keychain update
+          stop
+          # shellcheck disable=SC2034 # as above
+          web_panel=""
+          if ! launch "$file"; then
+            why="the app did not start again on the native panel"
+          else
+            until_n 30 hyper_is_at "$saved"
+            again=$(hyper_at)
+            if why=$(panel_open); then
+              panel_keep "$t-again"
+              why=$(
+                panel_update_verdict "$saved" "$after" "$back" "$again" "$drawn" "$web" "$native"
+                panel_size_verdict "$work/panel/$t-first.jsonl" "$work/panel/$t-again.jsonl" "$PANEL_SIZE_W" "$PANEL_SIZE_H"
+              )
+            fi
+          fi
+        fi
+      fi
+    fi
+  fi
   panel_close
   report "$t" "$why"
 }
@@ -5707,6 +6108,92 @@ a_sign_in_without_compose_reads_drafts_as_off() {
   report a_sign_in_without_compose_reads_drafts_as_off "$why"
 }
 
+# --- #1333: History with history off, a page at a time -------------------------------------------
+#
+# The `historyoff` start: its first launch writes the config and makes the store; the run then
+# turns history off, seeds FAILED_SEEDED failed dictations with audio and starts the app again
+# (history_off_seeded, start_app), since the app reads the setting once, at its start.
+FAILED_SEEDED=120
+history_store_open() { [ "$(sql 'SELECT count(*) FROM dictations')" = 0 ]; }
+# history_off_config <config>: `enabled = false` in [history] and nowhere else; fails when the
+# section has no such line.
+history_off_config() {
+  awk '
+    /^\[/ { on = ($0 == "[history]") }
+    on && /^enabled = / { print "enabled = false"; done = 1; next }
+    { print }
+    END { exit !done }' "$1" > "$1.new" && mv "$1.new" "$1"
+}
+# history_off_seeded <data folder>, with the app stopped: each failed in the last hour (one a day
+# old is deleted at the start), 15 s apart, dictation 1 the oldest.
+history_off_seeded() {
+  local id now
+  now=$(($(date +%s) * 1000))
+  history_off_config "$1/config.toml" || return 1
+  for id in $(seq 1 "$FAILED_SEEDED"); do
+    head -c 3244 /dev/zero > "$1/history/audio/$id.wav" || return 1
+  done
+  sqlite3 "$1/history/history.sqlite3" ".timeout 5000" "
+    WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < $FAILED_SEEDED)
+    INSERT INTO dictations (id, started_ms, finished_ms, app, state, message, audio_bytes)
+    SELECT id, $now - ($FAILED_SEEDED - id) * 15000, $now - ($FAILED_SEEDED - id) * 15000,
+           'Notes', 'failed', 'The connection dropped.', 3244 FROM n"
+}
+history_row() { [ "$(js home "return !!document.querySelector('#page-history .row[data-id=\"$1\"]')")" = true ]; }
+history_more() { js home "return document.querySelector('#more')?.textContent ?? null" | jq -r '. // "nothing"'; }
+# Scrolls to the end of what is loaded; true once the oldest dictation is listed.
+history_end() {
+  js home "const m = document.querySelector('main'); m.scrollTop = m.scrollHeight; return true" > /dev/null
+  history_row 1
+}
+# The list's height, which holds every row loaded, drawn or not.
+history_height() { js home "return Math.round(document.querySelector('#list')?.offsetHeight ?? 0)"; }
+# Deletes the newest dictation as its keys do: ↓ selects it, ⌘⌫ asks, ↵ confirms.
+history_delete_newest() {
+  js home "for (const [key, metaKey] of [['ArrowDown', false], ['Backspace', true], ['Enter', false]])
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey, bubbles: true, cancelable: true })); return true" > /dev/null
+}
+history_deleted() {
+  [ "$(sql "SELECT count(*) FROM dictations WHERE id = $FAILED_SEEDED")" = 0 ] && ! history_row "$FAILED_SEEDED"
+}
+# history_grew <height>: the list is half as tall again as it was, so another page is in it; fails
+# when the first height was not read.
+history_grew() { [ "$1" -gt 0 ] 2> /dev/null && [ "$(history_height)" -ge $(($1 * 3 / 2)) ] 2> /dev/null; }
+# history_pages_verdict <the line under the first page> <the line under the last>: says each fault.
+history_pages_verdict() {
+  local bad=0
+  if [ "$1" != "Scroll for more" ]; then echo "under the first page it says '$1', not 'Scroll for more': all $FAILED_SEEDED were listed at once"; bad=1; fi
+  if [ -n "$2" ]; then echo "under the last page it says '$2', not nothing"; bad=1; fi
+  return "$bad"
+}
+history_off_loads_in_pages() {
+  local t=history_off_loads_in_pages why="" first last tall
+  open_home history
+  if ! until_n 15 history_row "$FAILED_SEEDED"; then
+    why="the newest failed dictation is not listed: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
+  elif [ "$(js home "return !!document.querySelector('#off')")" != true ]; then
+    why="History does not say that history is off"
+  else
+    first=$(history_more)
+    shot home history-off
+    tall=$(history_height)
+    history_delete_newest
+    # Before any scroll: a delete that leaves less than a page loads the next one by itself.
+    if ! until_n 10 history_deleted; then
+      why="the newest failed dictation was not deleted: $(sql 'SELECT count(*) FROM dictations') in the store"
+    elif [ "$first" = "Scroll for more" ] && ! until_n 10 history_grew "$tall"; then
+      why="a delete that left less than a page loaded no other: the list is $(history_height) tall, $tall before it"
+    elif ! until_n 15 history_end; then
+      why="under the first page: '$first'; scrolled to the end, the oldest of $FAILED_SEEDED is not listed; under the list: '$(history_more)'"
+    else
+      last=$(history_more)
+      why=$(history_pages_verdict "$first" "$last")
+    fi
+  fi
+  gone_home
+  report "$t" "$why"
+}
+
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
 # for a test that runs in whichever is running.
 start_of() {
@@ -5738,13 +6225,16 @@ start_of() {
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
+    history_off_loads_in_pages) echo historyoff ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
-    panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
+    panel_ask_command_card | panel_dictation_into_box | panel_pop_out | panel_microphone_dictates) echo chat ;;
     # Spec 1049 AC-10a, Q-8: ⌘↑ on a selected row, after panel_pop_out.
-    panel_pop_out_opens_the_row) echo chat ;;
+    panel_pop_out_opens_the_row | panel_letter_after_return) echo chat ;;
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
+    panel_opens_at_the_remembered_size | panel_keeps_the_size_short_of_room) echo size ;;
+    panel_after_an_update_from_0_3_4) echo update ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
