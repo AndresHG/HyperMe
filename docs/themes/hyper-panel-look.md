@@ -28,6 +28,13 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   frame (2 to 7 pt). Slice 1 builds the child-window path; whether the hide-and-show fallback is
   needed waits for the owner's run B. Linking SwiftUI costs under 0.1 MB at rest, so 7.3 allows
   it, with AppKit still the default.
+  It is the quick panel for everyone from 0.3.5; `HYPERME_NATIVE_PANEL=0` at launch is the way back
+  to the web one until 0.4 removes both ([#1379](https://github.com/AndresHG/hyperme/issues/1379)).
+  Who owns whether the panel is open: `PANEL` in `quick_panel.rs`, by the view's generation; a
+  close touches only an older opening, and its commands are queued with that state held, so the
+  window follows in order ([#1271](https://github.com/AndresHG/hyperme/issues/1271)). A new way to
+  open or close goes through `open_in` and `close_in`, and what ends a fade early through
+  `make_way_in`, under the same lock.
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;
   [research](../research/2026-12-03-companion-avatar.md)).
 - The mail Draft opens in the panel beside Hyper, not as a card (owner, 6 December 2026: "Spec
@@ -55,11 +62,15 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   tokens. Two named exceptions: the walkthrough's microphone level bars grow by `height`, on the
   tokens, because a scaled bar flattens its round ends and one drawn in parts shows seams while it
   moves (review of #1195; 24 small bars on a screen shown once); and a looping indicator (the busy
-  dot) has no token for its period and stops under Reduce motion. The
+  dot) has no token for its period and stops under Reduce motion. The native quick panel has two
+  more, from spec 1049 (5.1 to 5.3, approved 17 December): it closes in 140 ms, ease-in; and the grip's
+  double-click springs the panel's size over `--duration`, at once with Reduce motion. The
   page checks `motion-*` in `app/ui-tests/pages.spec.mjs` hold the walkthrough, the shared
   controls and Chat's field to it; the pill's motion is rewritten by its own thread.
 - **The big panel beside Hyper is drawn as the quick sheet** (`.sheet-frame`, dark scheme),
-  never as a wider pill card.
+  never as a wider pill card. The native panel too: flat, with the sheet's tokens for the
+  background, lines, fills and text, never the pill's (spec 1049, 7.3; default, 25 December 2026,
+  owner may veto). On the sheet's grey the pill's raised colour is darker than the panel.
 - **Opening the panel**: the frame is cut, then the sheet rises. No size morph between a card
   and the panel.
 - **Every state keeps the same frame, header and bottom bar**; only the middle changes. A

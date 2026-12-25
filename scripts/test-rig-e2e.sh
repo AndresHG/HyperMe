@@ -108,7 +108,7 @@ reached() {
   (
     setup "reached-$RANDOM" > /dev/null
     HOME="$work/home"
-    mkdir -p "$HOME/Downloads" "$work/panel"
+    mkdir -p "$HOME/Downloads" "$work/panel" "$work/logs" "$work/data/history/audio"
     command sleep 60 &
     pid=$!
     printf '[providers.rig-speech]\n' > "$work/data/config.toml"
@@ -142,8 +142,22 @@ reached() {
     restart_offered() { true; }
     next=""
     scenario() { printf "[providers.rig-speech]\n" > "$data_dir/config.toml"; }
-    ends() { command kill "$pid"; wait "$pid" 2> /dev/null; }
-    opens() { command sleep 60 & next=$!; scenario; }
+    ran() { echo "$1 $2" >> "$work/logs/runs.txt"; }
+    ran start "$pid"
+    ends() { ran exit "$pid"; command kill "$pid"; wait "$pid" 2> /dev/null; }
+    opens() { command sleep 60 & next=$!; ran start "$next"; scenario; }
+    # A dictation in progress, number 7, and what the store says of it after the restart.
+    allow_installed() { :; }
+    rig_post() { echo '{"sent":"press"}'; }
+    echo sound > "$work/data/history/audio/7.wav"
+    kept=1
+    sql() {
+      case "$1" in
+        *max*) echo 7 ;;
+        *"id = 7"*) echo "$kept" ;;
+        *) echo 1 ;;
+      esac
+    }
     installed_pids() { echo "$pid"; [ -z "$next" ] || echo "$next"; }
     installed_version() { echo 99.0.0; }
     press_relaunch() { ends; opens; }
@@ -185,6 +199,27 @@ for t in $relaunch $setting $update; do
   reads 0 "$t: the copy that opened ended at once" "$t" 'opens() { command sleep 60 & next=$!; scenario; }; sleep() { [ "$1" != 5 ] || { command kill "$next"; wait "$next"; }; }'
 done
 reads 0 "a restart into the old version is no update" $update 'installed_version() { echo 0.3.4; }'
+# Spec 1049 AC-16: the way back. A start takes the panel its variables ask for, and a click on
+# Hyper shows it or takes it away.
+back=the_old_panel_opens_on_the_installed_app
+panels='RIG_READER=reader; session_env=(A=1); has=""; on=""; driver_up() { :; }
+  start_installed() { case "${session_env[*]}" in *HYPERME_NATIVE_PANEL=0*) has=web ;; *) has=native ;; esac; }
+  rig_post() { if [ -n "$on" ]; then on=""; else on=$has; fi; }
+  panel_read() { [ "$on" = native ] || [ "$on" = both ]; }
+  sheet_drawn() { if [ "$on" = web ] || [ "$on" = both ]; then echo true; else echo false; fi; }'
+reads 1 "the switch opens the old panel, also after a relaunch, and without it the native one" $back "$panels"
+reads 0 "a switch that does nothing is red" $back "$panels; start_installed() { has=native; }"
+reads 0 "the old panel without the switch is red" $back "$panels; start_installed() { has=web; }"
+reads 0 "a switch lost at a relaunch is red" $back "$panels; press_relaunch() { ends; opens; has=native; }"
+reads 0 "both panels at once are red" $back "$panels; start_installed() { has=both; }"
+reads 0 "with the switch, no reader proves nothing" $back "$panels; RIG_READER=''"
+# #1465
+reads 0 "a restart that skips the old copy's Exit is red" $setting 'ends() { command kill "$pid"; wait "$pid"; }'
+reads 0 "a new copy that starts before the old one's Exit is red" $setting 'press_restart() { opens; ends; }'
+reads 0 "a second copy that started and ended is red" $setting 'press_restart() { ends; opens; ran start 1; }'
+reads 0 "a dictation the restart lost is red" $setting 'kept=0'
+reads 0 "a dictation whose sound the restart lost is red" $setting 'press_restart() { rm "$work/data/history/audio/7.wav"; ends; opens; }'
+reads 0 "no dictation in progress at Restart is red" $setting 'in_progress() { false; }'
 }
 
 # A test that reads two things fails when only one of them is there.
@@ -512,13 +547,22 @@ if no_list; then fail "AC-10b: no window list is red"; else pass "AC-10b: no win
 
 # Spec 1049 slice 3: To do's verdicts, each on recorded lines (the reader's, the window list's, the
 # rig's answers), green on what the AC says and red on each way it can be wrong.
-# verdict_is <want 0|1> <case> <command...>: the command's status is the one wanted.
+# verdict_is <want 0|1> <case> <command...>: the command's status is the one wanted. A command that
+# does not exist (127) is never the wanted red: it says nothing about the case (#1333).
 verdict_is() {
-  local want=$1 name=$2 got=0
+  local want=$1 name=$2 got
   shift 2
-  ("$@") > "$scratch/v.out" 2>&1 || got=1
+  ("$@") > "$scratch/v.out" 2>&1
+  got=$?
+  case "$got" in 0 | 127) ;; *) got=1 ;; esac
   if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/v.out"))"; fi
 }
+said=$(verdict_is 1 missing no_such_command_1333)
+if [[ "$said" == "not ok missing"* ]]; then
+  pass "a command that does not exist is not the wanted red"
+else
+  fail "a command that does not exist is not the wanted red"
+fi
 # on_tree <lines> <verdict> [args...]: the verdict on a tree file holding those lines.
 on_tree() {
   local lines=$1
@@ -587,6 +631,15 @@ verdict_is 1 "R-17 (web sheet): Waiting with no row is red (home_waiting gave no
 verdict_is 1 "R-17 (web sheet): a Waiting row of another account is red" web "Google Calendar calendar wants your OK before HyperMe reads it for rig" Chat
 verdict_is 1 "R-14 (web sheet): reopening on Today after closing on Chat is red (sheet_closed kept nothing)" web "$ok_row" Today
 verdict_is 1 "R-14 (web sheet): no tab read on reopening is red" web "$ok_row" ""
+
+update() { setup s3 > /dev/null && panel_update_verdict "$@"; }
+verdict_is 0 "AC-16: Hyper kept in all three starts, one panel in each" update "150 590" "150 590" "150 591" "150 590" false true no
+verdict_is 1 "AC-16: Hyper back at the bottom centre after the update is red" update "150 590" "464 590" "150 590" "150 590" false true no
+verdict_is 1 "AC-16: Hyper moved by the way back is red" update "150 590" "150 590" "464 590" "150 590" false true no
+verdict_is 1 "AC-16: Hyper not seen on the return is red" update "150 590" "150 590" "150 590" "" false true no
+verdict_is 1 "AC-16: a web sheet drawn after the update is red (two panels, or the old one)" update "150 590" "150 590" "150 590" "150 590" true true no
+verdict_is 1 "AC-16: no web sheet on the way back is red (no panel)" update "150 590" "150 590" "150 590" "150 590" false false no
+verdict_is 1 "AC-16: the native panel beside the web sheet is red (two panels)" update "150 590" "150 590" "150 590" "150 590" false true yes
 
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
@@ -730,6 +783,131 @@ verdict_is 1 "AC-7: To do's empty line on Dictations is red" on_tree "$empty_lin
 verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dictations"'{"id":"row:dictation:1"}\n' panel_dictations_empty_verdict 0
 verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
 verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
+# #1333: History with history off (history_off_loads_in_pages, start `historyoff`).
+pages_say() { # <the line under the first page> <the line under the last>
+  setup failedpages > /dev/null
+  history_pages_verdict "$@"
+}
+verdict_is 0 "#1333: a first page with more to scroll to, then the end, is ok" pages_say "Scroll for more" ""
+verdict_is 1 "#1333: every failed dictation listed at once is red" pages_say "" ""
+verdict_is 1 "#1333: a list that never ends is red" pages_say "Scroll for more" "Scroll for more"
+verdict_is 1 "#1333: a page with no line under the list is red" pages_say nothing nothing
+list_is() { # <height now> <height before>: whether another page came in
+  setup failedpages > /dev/null
+  history_height() { echo "$height"; }
+  local height=$1
+  history_grew "$2"
+}
+verdict_is 0 "#1333: a list twice as tall after a delete has another page" list_is 6000 3000
+verdict_is 1 "#1333: a list one row shorter after a delete has no other page" list_is 2940 3000
+verdict_is 1 "#1333: no height read is red" list_is "" 3000
+verdict_is 1 "#1333: no height read before the delete is red" list_is 6000 null
+goes_on() { list_is 6000 null || true; }
+verdict_is 0 "#1333: no height read before the delete does not end the run" goes_on
+history_off_seed() { # the default config's sections, then the seed: what the store and config hold
+  local dir="$scratch/historyoff" db="$scratch/historyoff/history/history.sqlite3"
+  setup failedpages > /dev/null
+  mkdir -p "$dir/history/audio"
+  printf '[dictation]\nenabled = true\n[history]\n# Kept.\nenabled = true\nretention_days = 30\n[other]\nenabled = true\n' > "$dir/config.toml"
+  sqlite3 "$db" "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL, message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0)"
+  history_off_seeded "$dir" || return 1
+  grep -c '^enabled = false' "$dir/config.toml"
+  grep -A2 '^\[history\]' "$dir/config.toml" | tail -1
+  sqlite3 "$db" "SELECT count(*), max(id), count(DISTINCT started_ms), sum(state = 'failed'),
+    (SELECT id FROM dictations ORDER BY started_ms DESC LIMIT 1) FROM dictations WHERE finished_ms > (strftime('%s', 'now') - 3600) * 1000"
+  find "$dir/history/audio" -name '*.wav' -size +44c | grep -c .
+}
+got=$(history_off_seed | tr '\n' ' ')
+if [ "$got" = "1 enabled = false 120|120|120|120|120 120 " ]; then
+  pass "#1333: the start has history off and 120 failed dictations of the last hour, with audio"
+else
+  fail "#1333: the start has history off and 120 failed dictations of the last hour, with audio (got '$got')"
+fi
+if (setup failedpages > /dev/null && printf '[other]\nenabled = true\n' > "$scratch/no-history.toml" && ! history_off_config "$scratch/no-history.toml"); then
+  pass "#1333: a config with no history setting fails the start"
+else
+  fail "#1333: a config with no history setting fails the start"
+fi
+# #1455: a search typed during a slow read, with a stand-in for the page and the rig's hold.
+slow_search() { # <rows while held> <the page reads the search once let go: yes or no>
+  (
+    before=$1 reads=$2
+    setup "slowsearch-$1-$2" > /dev/null
+    in_history_db() { true; }
+    open_home() { echo held > "$work/hold"; }
+    gone_home() { :; }
+    shot() { :; }
+    history_rows() { echo "$before"; }
+    history_search() { echo "$1" > "$work/typed"; }
+    history_found() { [ "$reads" = yes ] && [ "$(cat "$work/hold")" = off ] && [ "$(cat "$work/typed")" = "$1" ]; }
+    rig_get() { [ "$(cat "$work/hold")" = held ] && echo '{"held":true}' || echo '{"held":false}'; }
+    rig_post() {
+      echo "${1##*/}" > "$work/hold"
+      [ "${1##*/}" = on ] && echo '{"hold_history":true}' || echo '{"hold_history":false}'
+    }
+    a_search_typed_during_a_slow_read_is_listed > /dev/null
+    grep -q '^ok a_search_typed_during_a_slow_read_is_listed$' "$tap"
+  )
+}
+verdict_is 0 "#1455: a search typed during a slow read and listed once it ends is ok" slow_search 0 yes
+verdict_is 1 "#1455: a search nothing reads is red" slow_search 0 no
+verdict_is 1 "#1455: rows on the page while one is held are red" slow_search 2 yes
+# #1429: the rebuild nothing waits for (a_dictation_does_not_wait_for_the_rebuild, start `rebuild`).
+rebuild_says() { # <pressed> <dictated> <words gone> <to-dos left>
+  setup rebuild > /dev/null
+  [ -z "$(rebuild_verdict "$@")" ]
+}
+verdict_is 0 "#1429: a dictation done while the rebuild holds the stores is ok" rebuild_says 100 104 135 10000
+verdict_is 1 "#1429: a dictation done only after the rebuild is red" rebuild_says 100 136 135 10000
+verdict_is 1 "#1429: a dictation done just as the stores were free is red" rebuild_says 100 134 135 10000
+verdict_is 1 "#1429: a rebuild that was not held is red" rebuild_says 100 103 104 10000
+verdict_is 1 "#1429: a press before the rebuild proves nothing" rebuild_says 100 104 141 10000
+verdict_is 1 "#1429: a to-do lost in the rebuild is red" rebuild_says 100 104 135 9999
+# The whole check over two old stores as the app makes them, on a clock of its own: the dictation is
+# done at once, and 35 s after the press the named stores are rebuilt, as the app's starts do. A start
+# that is taken out leaves its store as it was, and the check is red.
+rebuild_run() { # <stores rebuilt...>
+  local dir store
+  setup rebuildrun > /dev/null
+  dir="$work/data"
+  reply="Thanks, Thursday at one works."
+  rm -f "$dir"/*.sqlite* "$work/rebuilt"
+  sqlite3 "$dir/hyperme.sqlite3" "PRAGMA journal_mode = WAL; CREATE TABLE task (id INTEGER PRIMARY KEY, title TEXT NOT NULL,
+    notes TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER, arrived_day TEXT NOT NULL)" > /dev/null
+  sqlite3 "$dir/dictionary.sqlite" "CREATE TABLE entry (id INTEGER PRIMARY KEY, written TEXT NOT NULL,
+    position INTEGER NOT NULL, source TEXT NOT NULL, created_ms INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0)"
+  old_stores_seeded "$dir" || { echo "not seeded"; return 1; }
+  echo 0 > "$work/clock"
+  rebuilt=("$@")
+  date() { cat "$work/clock"; }
+  sleep() {
+    local by=$1
+    if [ "$by" != 65 ]; then by=1; fi
+    echo $(($(cat "$work/clock") + by)) > "$work/clock"
+    if [ "$(cat "$work/clock")" -ge 100 ] && [ ! -e "$work/rebuilt" ]; then
+      : > "$work/rebuilt"
+      for store in ${rebuilt[@]+"${rebuilt[@]}"}; do sqlite3 "$work/data/$store" "VACUUM"; done
+    fi
+  }
+  press() { true; }
+  forbidden_lines() { :; }
+  newest_done_text() { echo "$reply"; }
+  a_dictation_does_not_wait_for_the_rebuild > /dev/null
+  grep -v 'after the press' "$tap" | tr -s '\n ' ' '
+}
+rebuild_run_says() { # <case> <what the check prints> <stores rebuilt...>
+  local name=$1 want=$2 got
+  shift 2
+  got=$(rebuild_run "$@")
+  if [ "$got" = "$want " ]; then pass "$name"; else fail "$name (got '$got')"; fi
+}
+check=a_dictation_does_not_wait_for_the_rebuild
+rebuild_run_says "#1429: both stores rebuilt is ok" "ok $check" hyperme.sqlite3 dictionary.sqlite
+rebuild_run_says "#1429: the dictionary's rebuild not started is red" \
+  "not ok $check # the deleted words are still in dictionary.sqlite" hyperme.sqlite3
+rebuild_run_says "#1429: the to-dos' rebuild not started is red" \
+  "not ok $check # the deleted words are still in hyperme.sqlite3" dictionary.sqlite
+rebuild_run_says "#1429: no rebuild started is red" "not ok $check # the deleted words are still in both files"
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
@@ -821,6 +999,59 @@ verdict_is 0 "AC-7: Dictations shown with the new dictation first" on_tree "$dic
 verdict_is 1 "AC-7: the old rows first is red" on_tree "$dict_tab$old_first" panel_first_dictation_verdict 9 now
 verdict_is 1 "AC-7: no rows is red" on_tree "$dict_tab" panel_first_dictation_verdict 9 now
 verdict_is 1 "AC-7: To do shown is red" on_tree "$todo_tab$new_first" panel_first_dictation_verdict 9 now
+# The panel as the app has it: card_dismiss closes it as a click on Hyper does, with a fade during
+# which it still reads as open and a click opens it again (#1271). With <click> `dead` a click on
+# the open panel does nothing. Runs <function...> with the panel open, after dictation 8, then
+# prints the tap's results and the panel's last state.
+fading_panel() { # <click: closes|dead> <function...>
+  (
+    setup "fading-$1-$2" > /dev/null
+    click=$1
+    shift
+    mkdir -p "$work/panel"
+    echo open > "$work/state"
+    echo 8 > "$work/newest"
+    panel_read() {
+      case "$(cat "$work/state")" in
+        open) ;;
+        fading) echo faded > "$work/state" ;;
+        *) echo closed > "$work/state"; return 1 ;;
+      esac
+      printf '%b' "$dict_tab{\"depth\":2,\"id\":\"row:dictation:$(cat "$work/newest")\"}\n" > "$work/panel/tree.jsonl"
+    }
+    invoke() { if [ "$2" = card_dismiss ] && [ "$(cat "$work/state")" = open ]; then echo fading > "$work/state"; fi; }
+    answer() { echo '{"ok":null}'; }
+    rig_post() {
+      [ "$1" = /rig/bubble-click ] || return 0
+      if [ "$(cat "$work/state")" != open ]; then
+        echo open > "$work/state"
+      elif [ "$click" = closes ]; then
+        echo fading > "$work/state"
+      fi
+    }
+    panel_dictations() { panel_read; }
+    newest_done() { cat "$work/newest"; }
+    press() { echo $(($(cat "$work/newest") + 1)) > "$work/newest"; }
+    not_busy() { true; }
+    "$@" > /dev/null 2>&1
+    grep -oE '^(not )?ok ' "$tap"
+    if panel_read && panel_read; then echo open; else echo closed; fi
+  ) | tr -d '\n'
+}
+cleared_and_closed() { clear_panel; panel_close; }
+panel_ends() { # <want> <name> <click> <function>
+  local got
+  got=$(fading_panel "$3" "$4")
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (said: $got)"; fi
+}
+panel_ends closed "clear_panel, then panel_close: no click lands on the fade and opens the panel again" closes cleared_and_closed
+if grep -A1 '^ *clear_pill$' "$root/scripts/rig-e2e-lib.sh" | grep -q '^ *panel_close$'; then
+  fail "no test closes the panel right after clear_pill, which leaves it fading"
+else
+  pass "no test closes the panel right after clear_pill, which leaves it fading"
+fi
+panel_ends "ok closed" "AC-7: a click on Hyper closes the panel right after a dictation: green" closes panel_dictations_follow_new_ones
+panel_ends "not ok closed" "AC-7: a click on Hyper that leaves the panel open after a dictation is red" dead panel_dictations_follow_new_ones
 
 # AC-7 (frames A and C): the header's date and Open in HyperMe.
 day='{"id":"date","role":"AXStaticText","value":"Thursday 17 December"}\n'
@@ -957,11 +1188,30 @@ verdict_is 1 "AC-10: the words at the end, not at the caret, are red" box "Note:
 verdict_is 1 "AC-10: the words replacing the box's text are red" box "The meeting moved to Friday." "Note: " " end" "The meeting moved to Friday." 3 3
 verdict_is 1 "AC-10: ↵ during Writing… that asked Chat is red" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." 3 4
 verdict_is 1 "AC-10: an unread store proves nothing" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." "" ""
+microphone() { setup s5 > /dev/null && panel_microphone_verdict "$@"; }
+verdict_is 0 "#1329: two clicks on the microphone leave the words in the box, unsent" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 3 3
+verdict_is 1 "#1329: a box without the words is red" microphone "" "The meeting moved to Friday." 1 0 3 3
+verdict_is 1 "#1329: a microphone not on while it listens is red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 0 0 3 3
+verdict_is 1 "#1329: a microphone still on after is red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 1 3 3
+verdict_is 1 "#1329: words sent by themselves are red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 3 4
+verdict_is 1 "#1329: an unread store proves nothing" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 "" ""
+margin() { setup s5 > /dev/null && panel_margin_verdict "$@"; }
+verdict_is 0 "#1329: a letter typed after a click left of the box's text goes before it" margin "xThe words." "xThe words." yes
+verdict_is 1 "#1329: a letter that replaced the box's text is red" margin "x" "xThe words." yes
+verdict_is 1 "#1329: a letter that went elsewhere is red" margin "The words." "xThe words." yes
+verdict_is 1 "#1329: a box that lost its cursor is red" margin "xThe words." "xThe words." ""
+letter() { setup s5 > /dev/null && panel_letter_verdict "$@"; }
+verdict_is 0 "#1176: the letter after ↵ alone in the box, the question asked once" letter x x 1 2
+verdict_is 1 "#1176: the sent question back in the box is red" letter "how many daysx" x 1 2
+verdict_is 1 "#1176: the letter lost is red" letter "" x 1 2
+verdict_is 1 "#1176: a question asked twice is red" letter x x 1 3
+verdict_is 1 "#1176: an unread count proves nothing" letter x x "" ""
 cancel() { setup s5 > /dev/null && panel_box_cancel_verdict "$@"; }
-verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7
-verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7
-verdict_is 1 "AC-10: the line still Listening… after Esc is red" cancel "Keep this" "Keep this" "Listening…" 7 7
-verdict_is 1 "AC-10: a dictation done after Esc is red" cancel "Keep this" "Keep this" "" 7 8
+verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7 listening
+verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7 listening
+verdict_is 1 "AC-10: the line still Listening… after Esc is red" cancel "Keep this" "Keep this" "Listening…" 7 7 listening
+verdict_is 1 "AC-10: a dictation done after Esc is red" cancel "Keep this" "Keep this" "" 7 8 listening
+verdict_is 1 "AC-10: words that land after Esc while writing are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 8 writing
 
 # 7.6 (AC-7's Chat part): Chat's read failed, then Retry.
 chat_failed='{"id":"note","role":"AXStaticText","value":"Couldn'"'"'t read your chats."}\n'
@@ -1228,32 +1478,31 @@ else
   fail "the Google run's end check (empty record, forbidden, keychain, empty capture, loopback only, app out, helper out, clean, clean and large under pipefail: $got, not no no no no no no no ok ok)"
 fi
 
-# Spec 975, AC-18 to AC-22: a switch test is ok only when its line shows with the tool switched
-# and goes with it back on Read, and its own check passes.
-switch_with() { # line shown (yes/no), line gone after (yes/no), check's output -> the line
+# Spec 975, AC-18 to AC-22: a switch test is ok only when its line shows beside the tool with the
+# tool switched, the top of the page says so (#1362), both go with it back on Read, and its own
+# check passes.
+switch_with() { # line shown (yes/no), line gone after (yes/no), check's output, page unread (yes/no), top right (yes), always "Works" (works) or never again (late) -> the line
   (
     setup "switch-$1-$2" > /dev/null
-    shown=$1 goes=$2 said=$3 unread=${4:-no}
+    shown=$1 goes=$2 said=$3 unread=${4:-no} top=${5:-yes}
     open_account() { true; }
     set_tool() { echo "$2" > "$work/access"; }
-    page_has() {
-      case "$2" in
-        "Set it to Read under Tools.") [ "$(cat "$work/access")" != read ] ;;
-        *) if [ "$(cat "$work/access")" = read ]; then [ "$goes" = no ]; else [ "$shown" = yes ]; fi ;;
-      esac
-    }
+    is_read() { [ "$(cat "$work/access")" = read ]; }
+    page_has() { if is_read; then [ "$goes" = no ]; else [ "$shown" = yes ]; fi; }
+    tool_says() { if page_has; then echo "Mail is not updating while this is Off."; fi; }
+    account_state() { if [ "$top" = works ] || { is_read && [ "$top" != late ]; }; then echo "Works · not synced yet"; else echo "Mail is not updating"; fi; }
     tool_select() { [ "$unread" != yes ]; }
     a_check() { printf '%s' "$said"; }
     gone_home() { :; }
-    switched mail_tool_off_shows_its_line search_threads off "Mail is not updating: search_threads is Off." a_check > /dev/null 2>&1
+    switched mail_tool_off_shows_its_line search_threads off "Mail is not updating" "Mail is not updating while this is Off." a_check > /dev/null 2>&1
     grep -E '^(not )?ok mail_tool_off_shows_its_line$' "$tap" | cut -c1-2
   )
 }
-got="$(switch_with yes yes "") $(switch_with no yes "") $(switch_with yes no "") $(switch_with yes yes "no list_events call") $(switch_with yes yes "" yes)"
-if [ "$got" = "ok no no no no" ]; then
-  pass "a switch test needs its line shown, then gone on a page it can read, and its own check"
+got="$(switch_with yes yes "") $(switch_with no yes "") $(switch_with yes no "") $(switch_with yes yes "no list_events call") $(switch_with yes yes "" yes) $(switch_with yes yes "" no works) $(switch_with yes yes "" no late)"
+if [ "$got" = "ok no no no no no no" ]; then
+  pass "a switch test needs its line beside the tool, the top saying so, both gone on a page it can read, and its own check"
 else
-  fail "a switch test needs its line shown, then gone on a page it can read, and its own check (all, not shown, not gone, check failed, page unread: $got, not ok no no no no)"
+  fail "a switch test needs its line beside the tool, the top saying so, both gone on a page it can read, and its own check (all, not shown, not gone, check failed, page unread, top still Works, top never Works again: $got, not ok no no no no no no)"
 fi
 
 
@@ -1622,6 +1871,44 @@ for stored in laid block; do
     fail "the paragraphs test says $want for the $stored text (it printed: $(echo "$out" | tr '\n' ' '))"
   fi
 done
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the remembered size. <first> is the tree of
+# the first opening in a fresh data folder, <again> the tree after the size was saved through the
+# grip's own `resized` (`done`) and the app started again on the same folder.
+size_tree() { printf '{"depth":0,"role":"AXWindow","title":"Quick panel","frame":[100,200,%s,%s]}\n' "$2" "$3" > "$1"; }
+size_case() { # <want status> <first w h> <again w h | none>
+  local got=0
+  (
+    setup size > /dev/null
+    size_tree "$work/first.jsonl" "$2" "$3"
+    if [ "$4" = none ]; then : > "$work/again.jsonl"; else size_tree "$work/again.jsonl" "$4" "$5"; fi
+    panel_size_verdict "$work/first.jsonl" "$work/again.jsonl" 380 460
+  ) > /dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+size_expect() { # <case> <size_case args...>
+  local name=$1
+  shift
+  if size_case "$@"; then pass "R-40: $name"; else fail "R-40: $name"; fi
+}
+size_expect "the remembered size after a restart is green" 0 420 520 380 460
+room_case() { # <want status> <shown h> <saved w> <saved h>
+  local got=0
+  (
+    setup size > /dev/null
+    size_tree "$work/opened.jsonl" 420 "$2"
+    echo "{\"quick_panel_size\":{\"w\":$3,\"h\":$4}}" > "$work/size.json"
+    panel_room_verdict "$work/opened.jsonl" "$work/size.json" 380 5000
+  ) > /dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+room_expect() { local name=$1; shift; if room_case "$@"; then pass "#1235: $name"; else fail "#1235: $name"; fi; }
+room_expect "the height kept when only the width changed is green" 0 545 380.0 5000.0
+room_expect "the height shown for lack of room remembered is red" 1 545 380 545
+room_expect "a panel that was not short of room is red" 1 5000 380 5000
+size_expect "the default size after a restart (today's app) is red" 1 420 520 420 520
+size_expect "a size 2 pt off the remembered one is red" 1 420 520 382 458
+size_expect "a first opening at another size than 420 by 520 is red" 1 380 460 380 460
+size_expect "no window read after the restart is red" 1 420 520 none
 # #1233 AC-3: the countdown is ok only complete, in order, without bars and at one width.
 count_looks() { # <jq change to the ten looks> <what follows them>
   jq -nc "[{kind:\"recording\",label:\"\",width:120,bars:true}]
