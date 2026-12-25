@@ -665,6 +665,13 @@ static SPEECH_HELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 /// to the app: the system's buffers fill, and then a send waits.
 static SPEECH_STALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// #1511: how long the speech stand-in rests after each message of audio it reads, in ms
+/// (`POST /rig/speech-pace/<ms>`), as a network that only trickles would; 0 for not at all.
+static SPEECH_PACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The longest rest a test may ask for.
+const SPEECH_PACE_MAX_MS: u64 = 5_000;
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
@@ -699,6 +706,9 @@ static SPEECH_STALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   once sent; 503 before the app listens.
 /// - `POST /rig/speech-stall/<on|off>`: the speech stand-in stops reading its sessions, or reads
 ///   again ([`SPEECH_STALL`], #1481). 202, `{"speech_stalls": …}`.
+/// - `POST /rig/speech-pace/<ms>` (#1511): the speech stand-in rests that long after each message
+///   of audio, until it is 0 again ([`SPEECH_PACE`]). 202, `{"speech_pace_ms": <ms>}`; 400 for no
+///   whole number up to 5000.
 /// - `POST /rig/press/<ms>` (#1481): `/rig/press` with the key held that long, up to a minute.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
@@ -960,6 +970,22 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         SPEECH_STALL.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"speech_stalls": on}).to_string()));
+    }
+    // #1511: the speech stand-in reads slowly, or at full speed again ([`SPEECH_PACE`]).
+    if let Some(ms) = line
+        .strip_prefix("POST /rig/speech-pace/")
+        .and_then(|rest| rest.split(' ').next())
+    {
+        return Some(match ms.parse::<u64>() {
+            Ok(ms) if ms <= SPEECH_PACE_MAX_MS => {
+                SPEECH_PACE.store(ms, std::sync::atomic::Ordering::SeqCst);
+                ("202 Accepted", json!({"speech_pace_ms": ms}).to_string())
+            }
+            _ => (
+                "400 Bad Request",
+                json!({"why": "not a whole number of ms up to 5000"}).to_string(),
+            ),
+        });
     }
     // Spec 1049 AC-8: a new reply on a seeded thread while the app runs (`google::add_reply`),
     // seen at the app's next pull. 202 with how many accounts' seeds took it; 404 when none did.
@@ -1554,8 +1580,26 @@ mod stand_ins {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
     use super::Scenario;
+
+    /// What a speech session reads from its socket at a time (#1511): less than one message of
+    /// audio, so that a paced session takes the sound in small steps. By default it is 128 KB,
+    /// 2.7 s of sound, and a slow session would look stalled between two reads.
+    const SPEECH_READ_BYTES: usize = 4096;
+
+    /// `tcp`, of a session that opens while a pace is set (#1511), with its receive buffer set to the
+    /// size it already has. It looks like nothing, but without it a paced session looks stalled:
+    /// measured on a Mac on 25 December 2026, one send then waited 10 s, also with a size from 64 to
+    /// 256 KB set before the connection opened, and with it 5.5 s at most (the table is in pull
+    /// request 1540; why is not known). A socket's options are its copies' too, so a copy sets it.
+    fn paced(tcp: TcpStream) -> std::io::Result<TcpStream> {
+        let tcp = tcp.into_std()?;
+        let copy = tokio::net::TcpSocket::from_std_stream(tcp.try_clone()?);
+        copy.set_recv_buffer_size(copy.recv_buffer_size()?)?;
+        TcpStream::from_std(tcp)
+    }
 
     /// Serves both stand-ins on the app's async runtime, for as long as the process lives.
     pub fn start(
@@ -1606,14 +1650,23 @@ mod stand_ins {
             let speech = speech.clone();
             let spoken = std::sync::Arc::clone(&spoken);
             tokio::spawn(async move {
+                let tcp = if super::SPEECH_PACE.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                    let Ok(tcp) = paced(tcp) else {
+                        return;
+                    };
+                    tcp
+                } else {
+                    tcp
+                };
                 let mut uri = String::new();
-                let accepted = tokio_tungstenite::accept_hdr_async(
+                let accepted = tokio_tungstenite::accept_hdr_async_with_config(
                     tcp,
                     |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
                      response| {
                         uri = request.uri().to_string();
                         Ok(response)
                     },
+                    Some(WebSocketConfig::default().read_buffer_size(SPEECH_READ_BYTES)),
                 )
                 .await;
                 let Ok(mut socket) = accepted else {
@@ -1628,6 +1681,11 @@ mod stand_ins {
                         // #1481: audio, and the stall is on: nothing more is read until it is off.
                         while super::SPEECH_STALL.load(std::sync::atomic::Ordering::SeqCst) {
                             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
+                        // #1511: a rest after each message of audio, while a pace is set.
+                        let pace = super::SPEECH_PACE.load(std::sync::atomic::Ordering::SeqCst);
+                        if pace > 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(pace)).await;
                         }
                         continue;
                     };
@@ -3183,6 +3241,53 @@ reasoning = ["off"]
         for bad in ["0", "60001", "long"] {
             assert!(panel_request(&post(&format!("/rig/press/{bad}")), None).is_none());
         }
+    }
+
+    /// #1511: `POST /rig/speech-pace/<ms>` takes a whole number of ms up to 5 s; through the app's
+    /// own Speechmatics client, a paced session reads every message with a rest after each, and
+    /// still answers.
+    #[test]
+    fn the_rig_paces_speech_and_it_still_answers() {
+        use hyperme_core::traits::{LiveSession, SpeechProvider};
+        static FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        for bad in ["5001", "-1", "slow", ""] {
+            let (status, _) =
+                panel_request(&post(&format!("/rig/speech-pace/{bad}")), None).unwrap();
+            assert_eq!(status, "400 Bad Request", "{bad}");
+        }
+        let (status, body) = panel_request(&post("/rig/speech-pace/20"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"speech_pace_ms":20}"#)
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let speech = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let text = config_text(speech.local_addr().unwrap().port(), 9).unwrap();
+            let mut scenario = scenario_in("/a".into(), "/b".into());
+            scenario.speech.transcript = "slow words".into();
+            tokio::spawn(stand_ins::serve_speech(
+                speech,
+                scenario.speech.clone(),
+                &FAULT,
+            ));
+            let config =
+                hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+            let mut session = providers.speech.open().await.unwrap();
+            let began = std::time::Instant::now();
+            // 3 s of sound: 30 messages of 100 ms.
+            session.send_audio(&[0; 72_000]).await.unwrap();
+            assert_eq!(session.finish().await.unwrap().text, "slow words");
+            assert!(began.elapsed() >= Duration::from_millis(600));
+        });
+        let (_, body) = panel_request(&post("/rig/speech-pace/0"), None).unwrap();
+        assert_eq!(body, r#"{"speech_pace_ms":0}"#);
     }
 
     /// Spec 1049 AC-7, through the app's own Speechmatics client: the stand-in answers its
