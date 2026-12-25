@@ -416,12 +416,16 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             .ok_or_else(|| failed("the meeting is gone"))?;
         let turns = self.store.turns(id)?;
         let guests = self.store.guests(id)?;
+        let config = self.host.config()?;
         let ask = Ask {
             turns: &turns,
             day: day(&meeting.start)?,
             me: &self.host.me(),
             guests: &guests,
-            reasoning: &self.host.config()?.task_wire(Task::MeetingNotes),
+            reasoning: &config.task_wire(Task::MeetingNotes),
+            form: config
+                .listed_model(&task.provider, &task.model)
+                .is_some_and(|m| m.json_schema),
         };
         let model = Guarded {
             model: self.host.model(task)?,

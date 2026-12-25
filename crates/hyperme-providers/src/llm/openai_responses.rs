@@ -37,17 +37,22 @@
 //!   `error` (`code`, `message`). `response.function_call_arguments.delta` and `.done` are not
 //!   needed: `response.output_item.done` carries the whole call. Others are skipped.
 //! - Not streamed: the same `output` items, `status` (`completed`, `incomplete`, `failed`) and
-//!   `usage`.
+//!   `usage`. With any other status, or none, the answer did not finish.
+//! - An answer held to a form (`Output::Json`), checked 24 December 2026 (the guide "Structured
+//!   Outputs" and the SDK's types): `text.format` as `{type: "json_schema", name, strict: true,
+//!   schema}`. A refusal is a `refusal` part in the message's `content`
+//!   (`response.refusal.delta` streamed) of a response that completes.
 
 use std::fmt;
 
 use hyperme_core::config::ReasoningWire;
-use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Request, ToolChoice};
+use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Output, Request, ToolChoice};
 use hyperme_core::traits::Error;
 use serde_json::{Value, json};
 
 use super::{
-    FILTERED, arguments, read_events, reported, send, stopped, test_request, unsendable, whole,
+    Body, FILTERED, REFUSED, arguments, declined, read_events, reported, send, stopped,
+    test_request, unsendable, whole,
 };
 use crate::chat::ChatHost;
 
@@ -178,6 +183,18 @@ impl OpenAiResponses {
         Ok(body)
     }
 
+    /// `fields` with the form the request asks for, if any.
+    fn formed(&self, request: &Request<'_>, fields: Value) -> Result<Body, Error> {
+        let Output::Json { name, schema } = request.output else {
+            return Ok(Body::plain(fields));
+        };
+        let text = format!(
+            r#"{{"format":{{"type":"json_schema","name":{},"strict":true,"schema":{schema}}}}}"#,
+            json!(name)
+        );
+        Body::with_form(&self.host, fields, "text", text)
+    }
+
     /// The events of one finished output item; whether it was a tool call.
     fn item(item: &Value, on_event: &mut (dyn FnMut(Event) + Send)) -> bool {
         match item["type"].as_str() {
@@ -230,6 +247,17 @@ impl OpenAiResponses {
     }
 }
 
+/// Why a completed answer ended.
+fn finished(called: bool, refused: bool) -> End {
+    if refused {
+        End::Other(REFUSED.to_owned())
+    } else if called {
+        End::ToolUse
+    } else {
+        End::Stop
+    }
+}
+
 fn usage(usage: &Value) -> Event {
     Event::Usage {
         input: usage["input_tokens"].as_u64().unwrap_or(0),
@@ -251,8 +279,9 @@ impl LanguageModel for OpenAiResponses {
         request: &Request<'_>,
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
-        let body = self.body(request)?;
-        let response = send(&self.host, request.role, "responses", &body, &self.model).await?;
+        let body = self.formed(request, self.body(request)?)?;
+        let (host, role, output) = (&self.host, request.role, request.output);
+        let response = send(host, role, "responses", &body, &self.model, output).await?;
         if !request.stream {
             let answer = whole(&self.host, request.role, response).await?;
             if self.filtered_call(request, &answer) {
@@ -263,9 +292,11 @@ impl LanguageModel for OpenAiResponses {
             if let Some(error) = self.unfinished(&answer) {
                 return Err(error);
             }
-            let mut called = false;
+            let (mut called, mut refused) = (false, false);
             for item in answer["output"].as_array().into_iter().flatten() {
                 if item["type"] == "message" {
+                    let mut parts = item["content"].as_array().into_iter().flatten();
+                    refused |= parts.any(|c| declined(request, &c["refusal"]));
                     let text: String = item["content"]
                         .as_array()
                         .into_iter()
@@ -280,10 +311,15 @@ impl LanguageModel for OpenAiResponses {
                 called |= Self::item(item, on_event);
             }
             on_event(usage(&answer["usage"]));
-            on_event(Event::End(if called { End::ToolUse } else { End::Stop }));
+            // Not an error: commands, which read whole answers too, take such an answer as it is.
+            let end = match answer["status"].as_str() {
+                Some("completed") => finished(called, refused),
+                status => End::Other(status.unwrap_or("no status").to_owned()),
+            };
+            on_event(Event::End(end));
             return Ok(());
         }
-        let mut called = false;
+        let (mut called, mut refused) = (false, false);
         let (host, role, model) = (&self.host, request.role, self.model.as_str());
         read_events(host, role, model, true, response, |event| {
             match event["type"].as_str().unwrap_or_default() {
@@ -293,9 +329,10 @@ impl LanguageModel for OpenAiResponses {
                     }
                 }
                 "response.output_item.done" => called |= Self::item(&event["item"], on_event),
+                "response.refusal.delta" => refused |= declined(request, &event["delta"]),
                 "response.completed" => {
                     on_event(usage(&event["response"]["usage"]));
-                    on_event(Event::End(if called { End::ToolUse } else { End::Stop }));
+                    on_event(Event::End(finished(called, refused)));
                     return Ok(true);
                 }
                 "response.incomplete" if self.filtered_call(request, &event["response"]) => {

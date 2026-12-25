@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hyperme_core::config::{Config, DEFAULT_CONFIG, ResolvedTask};
-use hyperme_core::llm::{End, Event, LanguageModel, Message, Request};
+use hyperme_core::config::{Config, DEFAULT_CONFIG, ResolvedTask, Task};
+use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request};
 use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
 use hyperme_core::meeting_steps::{
     Heard, MeetingReader, Pieces, Pressed, Steps, StepsHost, by_themselves,
@@ -25,6 +25,10 @@ use tokio::sync::{Notify, mpsc};
 const REPORT: &str = "I will send the report on Friday";
 const GROQ: &str = "https://api.groq.com/openai/v1";
 const LOCAL: &str = "[models.meeting_notes]\nprovider = \"local\"\nmodel = \"tiny\"\n";
+
+/// A model of the catalogue that is not marked as one that can hold to a form.
+const UNMARKED: &str =
+    "[models.meeting_notes]\nprovider = \"gemini\"\nmodel = \"gemini-3.5-flash-lite\"\n";
 
 /// Notes that quote [`REPORT`].
 const GOOD: &str = r#"{"title": "The report", "summary": [], "decisions": [], "open": [
@@ -104,6 +108,8 @@ struct App {
     answer: Mutex<Result<&'static str, Error>>,
     /// The provider of each request, and all it was sent.
     asked: Mutex<Vec<(String, String)>>,
+    /// Whether each request asked for a form.
+    forms: Mutex<Vec<bool>>,
     meanwhile: Mutex<Option<Meanwhile>>,
     /// Holds each answer back until it is told.
     gate: Mutex<Option<Arc<Notify>>>,
@@ -164,6 +170,8 @@ impl LanguageModel for Model {
         });
         let sent = (self.1.provider.clone(), sent.collect());
         self.0.asked.lock().unwrap().push(sent);
+        let form = matches!(request.output, Output::Json { .. });
+        self.0.forms.lock().unwrap().push(form);
         let gate = self.0.gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             gate.notified().await;
@@ -229,6 +237,7 @@ impl Place {
             ])),
             answer: Mutex::new(Ok(GOOD)),
             asked: Mutex::default(),
+            forms: Mutex::default(),
             meanwhile: Mutex::default(),
             gate: Mutex::default(),
         });
@@ -434,6 +443,24 @@ async fn the_text_goes_only_where_chosen() {
             assert_eq!(place.state(&id, Step::Notes), Some(Done), "row {n}");
         }
         assert_eq!(place.asked(), Vec::from_iter(pressed), "row {n}");
+    }
+}
+
+/// 2-1c: the notes ask for the form only of a model whose entry says that it can hold to one.
+#[tokio::test]
+async fn the_form_is_asked_of_a_model_that_can() {
+    for (name, more, form) in [("can", "", true), ("cannot", UNMARKED, false)] {
+        let place = Place::new(&format!("form-{name}"));
+        place.set(Cloud, more);
+        let config = config(Cloud, more);
+        let task = config.task(Task::MeetingNotes);
+        let listed = config.listed_model(&task.provider, &task.model);
+        assert!(listed.is_some(), "{name}: {}", task.model);
+        let id = place.meeting(Cloud, &[Step::Read]);
+        place.steps.after(&id).await.unwrap();
+        let press = place.steps.make_notes(&id, &place.button(&id)).await;
+        assert_eq!(press, Ok(Pressed::Ran), "{name}");
+        assert_eq!(place.app.forms.lock().unwrap()[..], [form], "{name}");
     }
 }
 

@@ -221,6 +221,10 @@ pub struct ModelEntry {
     /// (specs/27-voice-commands, R-25).
     #[serde(default)]
     pub tools: bool,
+    /// The model can hold an answer to a JSON schema, by its provider's documentation
+    /// (specs/1293-meetings, 2-1c).
+    #[serde(default)]
+    pub json_schema: bool,
     /// How well it understood voice commands, one score per split and level this project
     /// measured (specs/1037-commands-model, R-13). Empty for a model never measured.
     #[serde(default)]

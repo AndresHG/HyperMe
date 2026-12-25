@@ -24,16 +24,23 @@
 //!   `message_stop` (a stream that closes before it was cut off, an error); `ping`; and `error`
 //!   (`error.type`, `error.message`), which may come after the answer started.
 //! - Not streamed: `content` blocks of those types, `stop_reason` and `usage`.
+//! - An answer held to a form (`Output::Json`), checked 24 December 2026 ("Structured outputs", its
+//!   troubleshooting page and "Stop reasons and fallback"): `output_config.format` as
+//!   `{type: "json_schema", schema}`, beside `effort`; it takes no name. The JSON is good only with
+//!   `end_turn`: `refusal`, `schema_enforcement_failed` (models later than Claude 5.5) and any
+//!   other reason go out as they came.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use hyperme_core::config::ReasoningWire;
-use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Request, ToolChoice};
+use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Output, Request, ToolChoice};
 use hyperme_core::traits::Error;
 use serde_json::{Value, json};
 
-use super::{arguments, cut_off, read_events, reported, send, test_request, unsendable, whole};
+use super::{
+    Body, arguments, cut_off, read_events, reported, send, test_request, unsendable, whole,
+};
 use crate::chat::ChatHost;
 
 /// The output cap when a request sets none (the API requires one): room for thinking and a short
@@ -182,6 +189,22 @@ impl AnthropicMessages {
         Ok(body)
     }
 
+    /// `fields` with the form the request asks for, if any, beside the effort already there.
+    fn formed(&self, request: &Request<'_>, mut fields: Value) -> Result<Body, Error> {
+        let Output::Json { schema, .. } = request.output else {
+            return Ok(Body::plain(fields));
+        };
+        let effort = match fields["output_config"].take()["effort"].take() {
+            Value::Null => String::new(),
+            effort => format!(r#""effort":{effort},"#),
+        };
+        if let Some(fields) = fields.as_object_mut() {
+            fields.remove("output_config");
+        }
+        let config = format!(r#"{{{effort}"format":{{"type":"json_schema","schema":{schema}}}}}"#);
+        Body::with_form(&self.host, fields, "output_config", config)
+    }
+
     /// The event of one whole content block.
     fn block(block: &Value, on_event: &mut (dyn FnMut(Event) + Send)) {
         match block["type"].as_str() {
@@ -231,8 +254,9 @@ impl LanguageModel for AnthropicMessages {
         request: &Request<'_>,
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
-        let body = self.body(request)?;
-        let response = send(&self.host, request.role, "messages", &body, &self.model).await?;
+        let body = self.formed(request, self.body(request)?)?;
+        let (host, role, output) = (&self.host, request.role, request.output);
+        let response = send(host, role, "messages", &body, &self.model, output).await?;
         if !request.stream {
             let answer = whole(&self.host, request.role, response).await?;
             for block in answer["content"].as_array().into_iter().flatten() {

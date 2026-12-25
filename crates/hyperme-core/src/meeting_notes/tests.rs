@@ -11,8 +11,11 @@ use super::*;
 struct Script {
     answers: Mutex<Vec<Result<String, Error>>>,
     asked: Mutex<Vec<(String, Vec<Message>)>>,
+    /// The form each request asked for: its name and schema.
+    forms: Mutex<Vec<Option<(String, String)>>>,
     used: Mutex<Vec<(u64, u64)>>,
-    refuses: bool,
+    /// How each answer ends, `None` for one that does not say; past the last, a good end.
+    ends: Vec<Option<End>>,
 }
 
 impl Script {
@@ -20,8 +23,9 @@ impl Script {
         Script {
             answers: Mutex::new(answers),
             asked: Mutex::default(),
+            forms: Mutex::default(),
             used: Mutex::default(),
-            refuses: false,
+            ends: vec![],
         }
     }
 
@@ -45,6 +49,12 @@ impl LanguageModel for Script {
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
         assert!(request.tools.is_empty(), "R-35: no tools");
+        assert!(!request.stream, "Groq streams no form");
+        self.forms.lock().unwrap().push(match request.output {
+            Output::Text => None,
+            Output::Json { name, schema } => Some((name.to_owned(), schema.to_owned())),
+        });
+        let nth = self.times();
         self.asked
             .lock()
             .unwrap()
@@ -55,10 +65,9 @@ impl LanguageModel for Script {
             input: 10,
             output: 2,
         });
-        on_event(Event::End(match self.refuses {
-            true => End::Other("refusal".to_owned()),
-            false => End::Stop,
-        }));
+        if let Some(end) = self.ends.get(nth).cloned().unwrap_or(Some(End::Stop)) {
+            on_event(Event::End(end));
+        }
         Ok(())
     }
 
@@ -133,17 +142,24 @@ fn again(quotes: serde_json::Value) -> Result<String, Error> {
 }
 
 fn run_with(script: &Script, turns: &[Turn], me: &str, guests: &[Guest]) -> Result<Notes, Error> {
-    let ask = Ask {
-        turns,
-        day: DAY,
-        me,
-        guests,
-        reasoning: &ReasoningWire::Omit,
-    };
+    ask(
+        script,
+        &Ask {
+            turns,
+            day: DAY,
+            me,
+            guests,
+            reasoning: &ReasoningWire::Omit,
+            form: false,
+        },
+    )
+}
+
+fn ask(script: &Script, ask: &Ask<'_>) -> Result<Notes, Error> {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
-        .block_on(make(script, &ask, &mut |input, output| {
+        .block_on(make(script, ask, &mut |input, output| {
             script.used.lock().unwrap().push((input, output));
         }))
 }
@@ -308,6 +324,116 @@ fn a_failed_second_request_keeps_what_was_checked() {
     }
 }
 
+/// The endings that are not a good one: refused, waiting for a tool, and none at all, as a chat
+/// server gives that answers 200 with only an error.
+fn bad_ends() -> [Option<End>; 3] {
+    [
+        Some(End::Other("refusal".to_owned())),
+        Some(End::ToolUse),
+        None,
+    ]
+}
+
+/// 2-1c: only an answer that ended well is read, whatever it says. The first makes no notes.
+#[test]
+fn a_first_answer_that_did_not_end_well_is_not_read() {
+    for end in bad_ends() {
+        let mut script = Script::new(vec![answer(vec![])]);
+        script.ends = vec![end.clone()];
+        assert!(run(&script, &meeting()).is_err(), "{end:?}");
+        assert_eq!(script.times(), 1);
+    }
+}
+
+/// 2-1c: the second is held to the same, and what was checked before it stays.
+#[test]
+fn a_second_answer_that_did_not_end_well_is_not_read() {
+    let read = |end: Option<End>| {
+        let mut script = Script::new(vec![
+            answer(vec![
+                open("Real", "me", "mando el presupuesto", "00:05"),
+                open("Altered", "me", "Marta revisará los textos", "00:12"),
+            ]),
+            again(json!([{"n": 1, "quote": "Marta revisa los textos", "at": "00:12"}])),
+        ]);
+        script.ends = vec![Some(End::Stop), end];
+        let notes = run(&script, &meeting()).unwrap();
+        assert_eq!(script.times(), 2);
+        (notes.lines.len(), notes.dropped)
+    };
+    assert_eq!(read(Some(End::Stop)), (2, 0));
+    for end in bad_ends() {
+        assert_eq!(read(end.clone()), (1, 1), "{end:?}");
+    }
+}
+
+/// The names in a JSON text that `after` follows, in the order they are written.
+fn names<'a>(text: &'a str, after: &str) -> Vec<&'a str> {
+    let parts: Vec<&str> = text.split('"').collect();
+    parts
+        .windows(2)
+        .filter(|w| w[1].starts_with(after) && !["properties", "items"].contains(&w[0]))
+        .map(|w| w[0])
+        .collect()
+}
+
+/// What the strict form of OpenAI and Groq asks of a schema: every object closed, with all of its
+/// fields required.
+fn assert_strict(schema: &serde_json::Value) {
+    if let Some(fields) = schema["properties"].as_object() {
+        let required: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r.as_str().unwrap())
+            .collect();
+        assert_eq!(required.len(), fields.len());
+        assert!(required.iter().all(|r| fields.contains_key(*r)));
+        assert_eq!(schema["additionalProperties"], false);
+        fields.values().for_each(assert_strict);
+    }
+    if !schema["items"].is_null() {
+        assert_strict(&schema["items"]);
+    }
+}
+
+/// 2-1c: a model that can hold to a form is sent one with each request, with the fields that the
+/// request's own words ask for, in their order; one that cannot is sent none.
+#[test]
+fn each_request_asks_for_its_form_only_where_the_model_can() {
+    for form in [true, false] {
+        let script = Script::new(vec![
+            answer(vec![open("Altered", "me", "salimos el dieciséis", "00:20")]),
+            again(json!([])),
+        ]);
+        let turns = meeting();
+        ask(
+            &script,
+            &Ask {
+                turns: &turns,
+                day: DAY,
+                me: "Leo Rivas",
+                guests: &[],
+                reasoning: &ReasoningWire::Omit,
+                form,
+            },
+        )
+        .unwrap();
+        let forms = script.forms.lock().unwrap();
+        assert_eq!(forms.len(), 2);
+        if !form {
+            assert_eq!(forms[..], [None, None]);
+            continue;
+        }
+        for (sent, words) in forms.iter().zip([RULES, AGAIN]) {
+            let (_, schema) = sent.as_ref().unwrap();
+            let example = words.lines().last().unwrap();
+            assert_eq!(names(schema, ": {"), names(example, ":"));
+            assert_strict(&serde_json::from_str(schema).unwrap());
+        }
+    }
+}
+
 /// 6.5: a first answer that fails or is not in the form is a failure, never "nothing was found".
 #[test]
 fn a_failed_answer_is_not_an_empty_one() {
@@ -320,9 +446,6 @@ fn a_failed_answer_is_not_an_empty_one() {
         assert!(run(&script, &meeting()).is_err());
         assert_eq!(script.times(), 1);
     }
-    let mut script = Script::new(vec![answer(vec![])]);
-    script.refuses = true;
-    assert!(run(&script, &meeting()).is_err());
     // A fence of code around the object is how some models write JSON.
     let script = Script::new(vec![answer(vec![]).map(|a| format!("```json\n{a}\n```"))]);
     assert_eq!(run(&script, &meeting()).unwrap().dropped, 0);
