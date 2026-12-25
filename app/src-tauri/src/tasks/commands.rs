@@ -198,9 +198,28 @@ async fn closed_at_source(
     .unwrap_or(false)
 }
 
-/// A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
-/// `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
-/// close it there too.
+/// A to-do was put off or brought back: an open native panel shows it moved, its alert goes or
+/// comes, and one rolled over too often no longer waits. The page that asked reads itself again; a
+/// `home://refresh` would redraw it from scratch.
+fn put_off_changed(app: &tauri::AppHandle) {
+    crate::quick_panel::mac::todo_changed(app);
+    plan_nudges(app);
+    crate::waiting_mark::refresh(app);
+}
+
+/// The choices of "Remind me later" now, each with its time (specs/1291-alerts, R-20).
+#[tauri::command]
+#[specta::specta]
+pub fn tasks_remind_choices(app: tauri::AppHandle) -> Result<Vec<RemindChoice>, String> {
+    let (_, rules) = state(&app)?;
+    Ok(remind_choices(AppClock.now(), &AppClock, &rules))
+}
+
+/// A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `keep`, `move` with
+/// `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub
+/// issue returns the offer to close it there too. "Remind me later" (specs/1291-alerts): `remind`
+/// with the digit of a choice, `remind_words` with typed words, `remind_day` with a `YYYY-MM-DD`
+/// day, `bring_back`, and `put_back`, the ⌘Z of any of these.
 #[tauri::command]
 #[specta::specta]
 pub async fn tasks_act(
@@ -237,13 +256,33 @@ pub async fn tasks_act(
         crate::waiting_mark::refresh(&app);
         return Ok(None);
     }
+    let day = |day: &str| parse_day(day).ok_or(format!("{day} is not a day"));
+    if action == "put_back" {
+        put_back_kept(&store, id).await?;
+        put_off_changed(&app);
+        return Ok(None);
+    }
+    let when = match (action.as_str(), value.as_deref()) {
+        ("remind", Some(key)) => Some(When::Choice(
+            key.parse::<u8>()
+                .map_err(|_| format!("{key} is not a choice"))?,
+        )),
+        ("remind_words", Some(words)) => Some(When::Words(words.to_owned())),
+        ("remind_day", Some(text)) => Some(When::Day(day(text)?)),
+        ("bring_back", _) => Some(When::Now),
+        _ => None,
+    };
+    if let Some(when) = when {
+        keep_put_back(id, put_off(&store, id, when, now, &AppClock, &rules).await?);
+        put_off_changed(&app);
+        return Ok(None);
+    }
     let action = match (action.as_str(), value) {
         ("done", _) => Act::Done,
         ("drop", _) => Act::Drop,
-        ("tomorrow", _) => Act::Tomorrow,
         ("keep", _) => Act::Keep,
         ("rename", Some(title)) => Act::Rename(title),
-        ("move", Some(day)) => Act::Move(parse_day(&day).ok_or(format!("{day} is not a day"))?),
+        ("move", Some(text)) => Act::Move(day(&text)?),
         (other, _) => return Err(format!("{other} is not a task action")),
     };
     act(&store, id, action, today, ms(now)).await?;

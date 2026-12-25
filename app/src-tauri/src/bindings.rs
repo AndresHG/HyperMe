@@ -154,6 +154,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::calendar::calendar_leave,
         crate::tasks::home_today,
         crate::tasks::tasks_add,
+        crate::tasks::tasks_remind_choices,
         crate::tasks::tasks_act,
         crate::tasks::tasks_reply,
         crate::tasks::tasks_open_issue,

@@ -508,7 +508,7 @@ fn the_today_block_marks_new_unblocked_and_waiting() {
 }
 
 /// R-4, R-29: Home's field adds a task for today, counted as captured; done, drop and
-/// tomorrow count in the day log; rename changes the title; an empty title or a past day
+/// a later day count in the day log; rename changes the title; an empty title or a past day
 /// is refused.
 #[test]
 fn row_actions_change_the_task_and_count_in_the_day_log() {
@@ -522,7 +522,7 @@ fn row_actions_change_the_task_and_count_in_the_day_log() {
 
     block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
     block_on(act(&store, b, Act::Drop, day(FRI), now_ms)).unwrap();
-    block_on(act(&store, c, Act::Tomorrow, day(FRI), now_ms)).unwrap();
+    block_on(act(&store, c, Act::Move(day(28)), day(FRI), now_ms)).unwrap();
     block_on(act(
         &store,
         d,
@@ -2202,7 +2202,6 @@ fn every_row_carries_its_source() {
     .unwrap();
     let ship = later
         .iter()
-        .flat_map(|d| &d.lines)
         .find(|l| l.title == "Ship the release")
         .unwrap();
     assert_eq!(ship.source.label, "Linear", "Later's rows too");
@@ -2263,7 +2262,6 @@ fn an_issue_row_carries_its_page() {
     .unwrap();
     let row = later
         .iter()
-        .flat_map(|d| &d.lines)
         .find(|l| l.title == "Ship the release")
         .unwrap();
     assert_eq!(row.link.as_deref(), Some(ship), "Later's rows too");
@@ -2314,10 +2312,11 @@ fn dec(d: u8) -> Date {
     Date::from_calendar_date(2026, Month::December, d).unwrap()
 }
 
-/// #531 AC-3: Later's days from Friday 27 November: "Tomorrow", then weekday names for the rest
-/// of the coming week, then short dates; each day's rows are Home's task rows, a due time marked.
+/// #531 AC-3, and specs/1291-alerts AC-15 (R-30, R-31): below the line from Friday 27 November, the
+/// next to come back first, each with when at its end: "Tomorrow", then weekday names for the rest
+/// of the coming week, then short dates; one due that day at a time says so.
 #[test]
-fn later_days_are_labelled_tomorrow_weekdays_then_dates() {
+fn rows_below_the_line_say_when_they_come_back() {
     let store = store("later_labels");
     for (title, planned) in [
         ("A week on", dec(4)),
@@ -2344,29 +2343,21 @@ fn later_days_are_labelled_tomorrow_weekdays_then_dates() {
         &RowLabels::default(),
     ))
     .unwrap();
-    let days: Vec<(&str, &str)> = later
+    let rows: Vec<(&str, &str, String)> = later
         .iter()
-        .map(|d| (d.label.as_str(), d.day.as_str()))
+        .map(|l| {
+            let back = l.back.as_deref().unwrap();
+            (l.title.as_str(), back, l.marks.join(", "))
+        })
         .collect();
     assert_eq!(
-        days,
+        rows,
         [
-            ("Tomorrow", "2026-11-28"),
-            ("Sunday", "2026-11-29"),
-            ("Thursday", "2026-12-03"),
-            ("Fri 4 Dec", "2026-12-04"),
-        ]
-    );
-    let tomorrow: Vec<(&str, &[String])> = later[0]
-        .lines
-        .iter()
-        .map(|l| (l.title.as_str(), l.marks.as_slice()))
-        .collect();
-    assert_eq!(
-        tomorrow,
-        [
-            ("Dentist", &["by 10:00".to_owned()][..]),
-            ("Saturday's", &[][..])
+            ("Dentist", "Tomorrow", "by 10:00".to_owned()),
+            ("Saturday's", "Tomorrow", String::new()),
+            ("Sunday's", "Sunday", String::new()),
+            ("Six days on", "Thursday", String::new()),
+            ("A week on", "Fri 4 Dec", String::new()),
         ]
     );
 }
@@ -2395,9 +2386,9 @@ fn later_marks_deadlines_and_years() {
         &RowLabels::default(),
     ))
     .unwrap();
-    assert_eq!(later[0].lines[0].marks, ["by Fri 4 Dec"]);
-    assert_eq!(later[1].lines[0].marks, ["deadline"]);
-    assert_eq!(later[2].label, "Fri 8 Jan 2027");
+    assert_eq!(later[0].marks, ["by Fri 4 Dec"]);
+    assert_eq!(later[1].marks, ["deadline"]);
+    assert_eq!(later[2].back.as_deref(), Some("Fri 8 Jan 2027"));
 }
 
 /// #531 AC-2, the owner's case: at 00:25 on Saturday 28 the logical day is still Friday (Day
@@ -2419,8 +2410,8 @@ fn later_counts_today_from_day_start() {
     ))
     .unwrap();
     assert_eq!(later.len(), 1);
-    assert_eq!(later[0].label, "Tomorrow");
-    assert_eq!(later[0].lines[0].title, "Call the bank");
+    assert_eq!(later[0].back.as_deref(), Some("Tomorrow"));
+    assert_eq!(later[0].title, "Call the bank");
     let view = block_on(load_today(&store, &FixedClock(night), &rules, night)).unwrap();
     assert!(view.lines.is_empty());
 
@@ -2456,7 +2447,7 @@ fn a_waiting_later_task_is_marked_after_its_blocker() {
         &RowLabels::default(),
     ))
     .unwrap();
-    assert_eq!(later[0].lines[0].marks, ["after Call the insurance"]);
+    assert_eq!(later[0].marks, ["after Call the insurance"]);
 }
 
 /// Spec 1291, AC-16 to AC-18 (R-23, R-33, R-34): put off to 15:30, a to-do leaves Today for Later
@@ -2480,22 +2471,189 @@ fn a_put_off_todo_leaves_today_until_its_time() {
         let later = block_on(load_later(&store, &clock, &rules, now, &labels)).unwrap();
         (
             today.lines.into_iter().map(|l| l.title).collect::<Vec<_>>(),
-            later.into_iter().map(|d| d.day).collect::<Vec<_>>(),
+            later.into_iter().filter_map(|l| l.back).collect::<Vec<_>>(),
         )
     };
     let today = |titles: &[&str]| titles.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
     assert_eq!(
         lists(local(FRI, 15, 29)),
-        (today(&["Pay the bill"]), today(&["2026-11-27"]))
+        (today(&["Pay the bill"]), today(&["15:30"]))
     );
     assert_eq!(
         lists(local(FRI, 15, 30)),
         (today(&["Call the insurance", "Pay the bill"]), vec![])
     );
 
-    block_on(act(&store, id, Act::Tomorrow, day(FRI), ms(morning.0))).unwrap();
+    block_on(act(&store, id, Act::Move(day(28)), day(FRI), ms(morning.0))).unwrap();
     assert_eq!(block_on(store.task(id)).unwrap().unwrap().remind, None);
-    assert_eq!(lists(local(FRI, 15, 30)).1, ["2026-11-28"]);
+    assert_eq!(lists(local(FRI, 15, 30)).1, ["Tomorrow"]);
+}
+
+/// Specs/1291-alerts AC-12 (R-20, R-23, R-26): each choice shows its time and sets that one; ⌘Z puts
+/// the to-do back as it was, with the reminder, the day and the roll-overs it had, and takes the
+/// "moved" count back.
+#[test]
+fn each_choice_puts_off_and_undoes() {
+    let store = store("choices");
+    let rules = DayRules::default();
+    let now = local(THU, 15, 0);
+    let clock = FixedClock(now);
+    let mut rolled = task("Send the numbers", day(25), day(25));
+    rolled.due = Some(hyperme_core::tasks::Due {
+        date: day(THU),
+        time: Some(Time::from_hms(16, 0, 0).unwrap()),
+    });
+    let id = block_on(store.add(rolled)).unwrap();
+    block_on(store.roll_over(day(THU))).unwrap();
+    let read = || block_on(store.task(id)).unwrap().unwrap();
+    let before = read();
+    assert_eq!(before.rolled, 1);
+
+    let choices = remind_choices(now, &clock, &rules);
+    let shown: Vec<(u8, &str, &str)> = choices
+        .iter()
+        .map(|c| (c.key, c.label.as_str(), c.at.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (1, "In 30 minutes", "15:30"),
+            (2, "In 1 hour", "16:00"),
+            (3, "In 3 hours", "18:00"),
+            (4, "Tomorrow", "Fri 27, 09:00"),
+            (5, "Monday", "Mon 30, 09:00"),
+        ]
+    );
+    for (choice, (at, planned, moved)) in choices.iter().zip([
+        (local(THU, 15, 30), THU, 0),
+        (local(THU, 16, 0), THU, 0),
+        (local(THU, 18, 0), THU, 0),
+        (local(FRI, 9, 0), FRI, 1),
+        (local(30, 9, 0), 30, 1),
+    ]) {
+        let when = When::Choice(choice.key);
+        let back = block_on(put_off(&store, id, when, now, &clock, &rules)).unwrap();
+        let task = read();
+        assert_eq!(task.remind.unwrap().at, ms(at), "{}", choice.label);
+        assert_eq!((task.day, task.rolled), (Some(day(planned)), 0));
+        assert_eq!(task.due, before.due, "the due time never moves");
+        assert_eq!(store.day_log(day(THU)).unwrap().moved, moved);
+        block_on(put_back(&store, back)).unwrap();
+        assert_eq!(read(), before, "{}", choice.label);
+        assert_eq!(store.day_log(day(THU)).unwrap().moved, 0);
+    }
+    assert!(block_on(put_off(&store, id, When::Choice(6), now, &clock, &rules)).is_err());
+    assert_eq!(read(), before);
+}
+
+/// Specs/1291-alerts AC-13 (R-21, R-22): the field takes words in English and Spanish and a day of
+/// the calendar; a time already past, and words with no time, are refused with their words and
+/// change nothing.
+#[test]
+fn typed_words_and_a_day_put_off() {
+    let store = store("typed_words");
+    let rules = DayRules::default();
+    let now = local(25, 10, 0);
+    let clock = FixedClock(now);
+    let id = block_on(store.add(task("Send the numbers", day(25), day(25)))).unwrap();
+    let read = || block_on(store.task(id)).unwrap().unwrap();
+    let words = |text: &str| When::Words(text.to_owned());
+    for (when, at) in [
+        (words("thursday"), local(THU, 9, 0)),
+        (words("jueves a las 5"), local(THU, 17, 0)),
+        (When::Day(day(FRI)), local(FRI, 9, 0)),
+    ] {
+        block_on(put_off(&store, id, when.clone(), now, &clock, &rules)).unwrap();
+        assert_eq!(read().remind.unwrap().at, ms(at), "{when:?}");
+    }
+    let kept = read();
+    for (when, why) in [
+        (words("today at 9"), PAST),
+        (When::Day(day(25)), PAST),
+        (words("the blue one"), NOT_A_TIME),
+        (words(""), NOT_A_TIME),
+    ] {
+        let refused = block_on(put_off(&store, id, when.clone(), now, &clock, &rules));
+        assert_eq!(refused, Err(why.to_owned()), "{when:?}");
+    }
+    assert_eq!(read(), kept);
+}
+
+/// Specs/1291-alerts AC-16 (R-31, R-33): Bring back now puts one planned for a later day first in
+/// today's list, with no alert; and it has an undo too, which a later edit refuses.
+#[test]
+fn bring_back_now_puts_it_first_in_today() {
+    let store = store("bring_back");
+    let rules = DayRules::default();
+    let now = local(THU, 15, 0);
+    let clock = FixedClock(now);
+    block_on(store.add(task("Pay the bill", day(THU), day(THU)))).unwrap();
+    let id = block_on(store.add(task("Book the room", day(FRI), day(THU)))).unwrap();
+    let read = || block_on(store.task(id)).unwrap().unwrap();
+    let before = read();
+    let bring = || block_on(put_off(&store, id, When::Now, now, &clock, &rules)).unwrap();
+
+    let back = bring();
+    let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+    let page = today_page(&view, &[], now, &clock, &RowLabels::default());
+    let lines: Vec<(&str, bool)> = page
+        .lines
+        .iter()
+        .map(|l| (l.title.as_str(), l.returned))
+        .collect();
+    assert_eq!(lines, [("Book the room", true), ("Pay the bill", false)]);
+    let rows = store.plan_alerts(&clock).unwrap().rows;
+    assert!(hyperme_core::alerts::next(&rows).is_empty(), "{rows:?}");
+    block_on(put_back(&store, back)).unwrap();
+    assert_eq!(read(), before);
+
+    let back = bring();
+    block_on(act(
+        &store,
+        id,
+        Act::Rename("Book the big room".into()),
+        day(THU),
+        ms(now),
+    ))
+    .unwrap();
+    let edited = read();
+    assert_eq!(
+        block_on(put_back(&store, back)),
+        Err(hyperme_core::commands::task_actions::UndoError::EditedSince)
+    );
+    assert_eq!(read(), edited);
+}
+
+/// Specs/1291-alerts AC-16 (R-33): both lists are read again when a reminder comes, once, also when
+/// its time passed with the Mac asleep and the plan on waking is the first to see it.
+#[test]
+fn the_lists_are_read_again_when_a_todo_comes_back() {
+    for asleep in [false, true] {
+        let store = store(&format!("read_again_{asleep}"));
+        let at = local(FRI, 9, 0);
+        let id = block_on(store.add(task("Send the numbers", day(FRI), day(FRI)))).unwrap();
+        let mut s = setup(store.clone(), at, Feeds::default(), false);
+        let when = When::Choice(2);
+        block_on(put_off(
+            &store,
+            id,
+            when,
+            at,
+            &FixedClock(at),
+            &DayRules::default(),
+        ))
+        .unwrap();
+        block_on(s.runner.plan_alerts());
+        assert_eq!(*s.ui.refreshes.lock().unwrap(), 0, "nothing came back yet");
+        s.runner.clock = FixedClock(local(FRI, 10, 0));
+        if asleep {
+            block_on(s.runner.plan_alerts());
+        } else {
+            block_on(s.runner.run(&job("nudge", JobKind::Nudge))).unwrap();
+        }
+        block_on(s.runner.plan_alerts());
+        assert_eq!(*s.ui.refreshes.lock().unwrap(), 1, "asleep: {asleep}");
+    }
 }
 
 /// #531 AC-6: a Later row's actions are Today's: done counts in today's log and leaves Later,
@@ -2529,10 +2687,7 @@ fn later_rows_act_like_todays() {
         &RowLabels::default(),
     ))
     .unwrap();
-    let titles: Vec<&str> = later
-        .iter()
-        .flat_map(|d| d.lines.iter().map(|l| l.title.as_str()))
-        .collect();
+    let titles: Vec<&str> = later.iter().map(|l| l.title.as_str()).collect();
     assert_eq!(titles, ["Book the offsite room"]);
     let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
     assert_eq!(view.done_today, 1);

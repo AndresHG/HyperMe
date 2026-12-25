@@ -3552,6 +3552,8 @@ pub mod mac {
                 },
                 sender: reply.then(|| "Sam".to_owned()),
                 link: None,
+                returned: false,
+                back: None,
             }
         }
 

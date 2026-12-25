@@ -526,10 +526,14 @@ export const commands = {
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */
 	tasksAdd: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_add", { title }, options),
+	/**  The choices of "Remind me later" now, each with its time (specs/1291-alerts, R-20). */
+	tasksRemindChoices: (options?: InvokeOptions) => __TAURI_INVOKE<RemindChoice[]>("tasks_remind_choices", undefined, options),
 	/**
-	 *  A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
-	 *  `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
-	 *  close it there too.
+	 *  A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `keep`, `move` with
+	 *  `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub
+	 *  issue returns the offer to close it there too. "Remind me later" (specs/1291-alerts): `remind`
+	 *  with the digit of a choice, `remind_words` with typed words, `remind_day` with a `YYYY-MM-DD`
+	 *  day, `bring_back`, and `put_back`, the ⌘Z of any of these.
 	 */
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
 	/**
@@ -2319,35 +2323,6 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
-/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
-export type LaterDay = LaterDay_Serialize | LaterDay_Deserialize;
-
-/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
-export type LaterDay_Deserialize = {
-	/**  `YYYY-MM-DD`. */
-	day: string,
-	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
-	label: string,
-	/**
-	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
-	 *  `after <blocker>` while waiting.
-	 */
-	lines: LineRow_Deserialize[],
-};
-
-/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
-export type LaterDay_Serialize = {
-	/**  `YYYY-MM-DD`. */
-	day: string,
-	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
-	label: string,
-	/**
-	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
-	 *  `after <blocker>` while waiting.
-	 */
-	lines: LineRow_Serialize[],
-};
-
 /**
  *  A learned row, for its mark and Undo: `heard` is empty for a learned word with no
  *  misspelling.
@@ -2386,6 +2361,13 @@ export type LineRow_Deserialize = {
 	 *  Linear's): the row's Open button (#1167, AC-1). Always `https://`.
 	 */
 	link?: string | null,
+	/**  Put off and back today: it is first in the list (specs/1291-alerts, R-33). */
+	returned: boolean,
+	/**
+	 *  Below the thin line, when it comes into today's list: "15:30", "Thu 24, 09:00", or the day
+	 *  it is planned for (specs/1291-alerts, R-31).
+	 */
+	back?: string | null,
 };
 
 /**  One task line in Today. */
@@ -2411,6 +2393,13 @@ export type LineRow_Serialize = {
 	 *  Linear's): the row's Open button (#1167, AC-1). Always `https://`.
 	 */
 	link: string | null,
+	/**  Put off and back today: it is first in the list (specs/1291-alerts, R-33). */
+	returned: boolean,
+	/**
+	 *  Below the thin line, when it comes into today's list: "15:30", "Thu 24, 09:00", or the day
+	 *  it is planned for (specs/1291-alerts, R-31).
+	 */
+	back: string | null,
 };
 
 /**  A server found on this Mac, for the page (R-22). */
@@ -2879,6 +2868,15 @@ export type RangeView_Serialize = {
 	withheld: string[],
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
 	freshness: string,
+};
+
+/**  One choice of "Remind me later" as a menu shows it (R-20). */
+export type RemindChoice = {
+	/**  The digit that picks it, 1 to 5. */
+	key: number,
+	label: string,
+	/**  When that is: "15:30", "Thu 24, 09:00". */
+	at: string,
 };
 
 export type ReportView = {
@@ -3369,10 +3367,10 @@ export type ThisCopy = {
 	listens_to_keys: boolean,
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then what comes later. */
 export type TodayPage = TodayPage_Serialize | TodayPage_Deserialize;
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then what comes later. */
 export type TodayPage_Deserialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -3387,13 +3385,13 @@ export type TodayPage_Deserialize = {
 	 */
 	has_new: boolean,
 	/**
-	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
-	 *  quick sheet leaves it empty for now.
+	 *  The open to-dos that are not for now, put off or planned for a later day, the next to come
+	 *  back first (specs/1291-alerts, R-30). Home and the quick panel fill it ([`later_rows`]).
 	 */
-	later: LaterDay_Deserialize[],
+	later: LineRow_Deserialize[],
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then what comes later. */
 export type TodayPage_Serialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -3408,10 +3406,10 @@ export type TodayPage_Serialize = {
 	 */
 	has_new: boolean,
 	/**
-	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
-	 *  quick sheet leaves it empty for now.
+	 *  The open to-dos that are not for now, put off or planned for a later day, the next to come
+	 *  back first (specs/1291-alerts, R-30). Home and the quick panel fill it ([`later_rows`]).
 	 */
-	later: LaterDay_Serialize[],
+	later: LineRow_Serialize[],
 };
 
 /**  The colour of a state. */
