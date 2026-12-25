@@ -295,7 +295,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 Some(p) if self.board.change_count() == p.ours => p.saved,
                 _ => self.board.save(),
             };
-            let ours = self.board.write_text(text, Reach::Nearby)?;
+            let ours = self.board.write_text(text, Reach::ThisMac)?;
             state.generation += 1;
             state.pending = Some(Pending {
                 saved,
@@ -341,6 +341,6 @@ impl<P: Pasteboard, K: Keystrokes + Send + Sync> Inserter for ClipboardInserter<
 
     /// R-31: the text stays on the clipboard; there is nothing to restore.
     async fn copy(&mut self, text: &str) -> Result<(), Error> {
-        self.copy_with(text, Reach::Nearby)
+        self.copy_with(text, Reach::ThisMac)
     }
 }

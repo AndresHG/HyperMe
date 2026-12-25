@@ -158,6 +158,12 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   Every paste goes through `paste::macos::inserter()`, which shares what is still to be put back:
   an inserter of its own would take a dictation for the user's clipboard. A trace's "pasted" says
   only that the ⌘V was sent.
+- Words HyperMe puts on the clipboard by itself, to paste them or because it could not, are for this
+  Mac only (`Reach::ThisMac`, macOS's own `CurrentHostOnly`), so Universal Clipboard does not offer a
+  dictation to the user's iPhone. A Copy the user presses (`copy_asked`) and the user's own
+  clipboard put back stay as macOS does it ([#1467](https://github.com/AndresHG/hyperme/issues/1467)).
+- An app on Chromium 155 or 156 (Electron 45 too) can read a paste and drop it. How to tell that
+  from a fault of ours: [#1466](https://github.com/AndresHG/hyperme/issues/1466).
 - Clips and transcripts of real speech never enter the repository; the harness's sets are
   synthetic or stay on the owner's Mac.
 - A permission the dictation key needs is read once at launch and never on the key-down path
