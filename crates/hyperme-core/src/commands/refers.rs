@@ -207,6 +207,16 @@ const OPENERS: &[&str] = &[
     "donde", "but", "pero", "while", "mientras",
 ];
 
+/// Words that open a clause anywhere before a "this": it then may mean what was just named ("…for
+/// the login bug and assign this to Ana").
+const CLAUSES: &[&str] = &["since", "as", "before", "saying", "diciendo"];
+
+/// Verbs that make a "this" the subject of a sentence of its own ("call Ana this is urgent").
+const VERBS: &[&str] = &[
+    "mean", "means", "say", "says", "is", "are", "was", "sound", "sounds", "look", "looks", "seem",
+    "seems", "come", "comes", "make", "makes", "work", "works", "happen", "happens",
+];
+
 /// Words that may follow a pause without being what the user dictates.
 const POLITE: &[&str] = &["please", "thanks", "thank", "por", "gracias", "porfa"];
 
@@ -335,6 +345,18 @@ impl Said<'_> {
         self.before(n + 1).is_none_or(|w| OPENERS.contains(&w)) && !(self.at == n && self.asks)
     }
 
+    /// Whether a clause ended or began anywhere before this word, so the command may have named
+    /// something else it speaks of. The first word does not count, nor a pause after "please".
+    fn later_clause(&self) -> bool {
+        !self.asks
+            && self.words[..self.at].iter().skip(1).any(|w| {
+                let word = w.text.as_str();
+                OPENERS.contains(&word)
+                    || CLAUSES.contains(&word)
+                    || (w.pause.is_some() && !POLITE.contains(&word))
+            })
+    }
+
     /// Whether the user goes on after a pause, as in "add this, buy milk": "this" is what comes.
     fn announces(&self) -> bool {
         let rest = &self.words[self.at..];
@@ -370,7 +392,7 @@ impl Said<'_> {
             }
             // "Remind me to call Ana, this is urgent"; "apunta esto, comprar leche".
             "this" | "these" | "este" | "esta" | "estos" | "estas" | "esto"
-                if self.opens_clause(0) || self.announces() =>
+                if self.opens_clause(0) || self.later_clause() || self.announces() =>
             {
                 Refers::Unsure
             }
@@ -383,6 +405,12 @@ impl Said<'_> {
             "this" | "these" | "esto"
                 if has(&["mark", "make", "set", "marca", "pon"], before)
                     && has(&["as", "a", "como"], next) =>
+            {
+                Refers::Unsure
+            }
+            // "Remind me what this means" asks about it.
+            "this" | "these"
+                if !self.asks && has(VERBS, next) && !has(&["what", "does"], before) =>
             {
                 Refers::Unsure
             }
@@ -402,33 +430,51 @@ impl Said<'_> {
             "here" | "aquí" if has(HERE, next) || has(HERE, before) => Refers::Yes,
             "eso" | "significa" | "here" | "above" | "aquí" | "ahí" | "arriba" => Refers::Unsure,
             "the" | "el" | "la" | "los" | "las" if has(TEXT, next) => Refers::Unsure,
+            // "What I selected", "what I've selected", "what is selected".
+            "selected" | "highlighted"
+                if has(&["what's", "what’s"], before)
+                    || (has(&["i", "i've", "i’ve", "is"], before)
+                        && self.before(2) == Some("what"))
+                    || (before == Some("have")
+                        && self.before(2) == Some("i")
+                        && self.before(3) == Some("what")) =>
+            {
+                Refers::Yes
+            }
             "selected" | "highlighted" => match before {
-                Some("i've" | "i’ve" | "what's" | "what’s") => Refers::Yes,
-                Some("i") if has(&["what", "that", "text"], self.before(2)) => Refers::Yes,
-                Some("is") if self.before(2) == Some("what") => Refers::Yes,
-                Some("have") if self.before(2) == Some("i") => Refers::Yes,
+                Some("i've" | "i’ve") => sure(!self.later_clause()),
+                Some("have") if self.before(2) == Some("i") => sure(!self.later_clause()),
+                Some("i") if has(&["that", "text"], self.before(2)) => sure(!self.later_clause()),
                 // "The selected text is lost on paste" is a bug, not the text.
-                Some("the") => {
-                    sure((next.is_none() || is_text || is_near) && !self.opens_clause(1))
-                }
+                Some("the") => sure(
+                    (next.is_none() || is_text || is_near)
+                        && !self.opens_clause(1)
+                        && !self.later_clause(),
+                ),
                 _ => Refers::No,
             },
             "seleccionado" | "seleccionada" | "seleccionados" | "seleccionadas" | "marcado"
             | "resaltado" | "subrayado" => match before {
-                Some("he" | "tengo") => Refers::Yes,
+                // "Lo que he seleccionado", but "ya he marcado la cita".
+                Some("he" | "tengo") => sure(
+                    self.before(2) == Some("que")
+                        && self.before(3).is_some_and(|w| {
+                            w == "lo" || TEXT.contains(&w) || NEAR_TEXT.contains(&w)
+                        }),
+                ),
                 Some("está") if self.before(2) == Some("que") && self.before(3) == Some("lo") => {
                     Refers::Yes
                 }
-                Some("lo") => sure(!self.opens_clause(1)),
+                Some("lo") => sure(!self.opens_clause(1) && !self.later_clause()),
                 Some(w) if TEXT.contains(&w) || NEAR_TEXT.contains(&w) => {
-                    sure(!self.opens_clause(2))
+                    sure(!self.opens_clause(2) && !self.later_clause())
                 }
                 _ => Refers::No,
             },
             "seleccioné" => Refers::Yes,
             "selection" | "selección" if !self.opens_clause(1) => match before {
-                Some("my" | "mi") => Refers::Yes,
-                Some("the") if next.is_none() => Refers::Yes,
+                Some("my" | "mi") => sure(!self.later_clause()),
+                Some("the") if next.is_none() => sure(!self.later_clause()),
                 _ => Refers::No,
             },
             _ if LO.contains(&word) => Refers::Unsure,
