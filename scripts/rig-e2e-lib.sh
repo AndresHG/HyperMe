@@ -6105,12 +6105,18 @@ meet_untouched() {
   [ "$(task_db 'SELECT count(*) FROM meeting')" = "$2" ] \
     || { echo "there are $(task_db 'SELECT count(*) FROM meeting') meetings, not $2"; return 1; }
 }
+# meet_copies <serial>: what Copy message answers: true only for the number of the card that is up.
+meet_copies() { invoke meet_copy meetings_copy_message "{\"serial\":$1}"; answer meet_copy; }
 # AC-2 (R-1, R-4): a card on the screen, one that goes by itself and a yes that comes after it, by
 # the button's own command, open nothing and leave nothing; the yes opens both sides; after the end,
 # another card opens nothing either. The first test of its start: it counts from none.
-# meet_copies <serial>: what Copy message answers: true only for the number of the card that is up.
-meet_copies() { invoke meet_copy meetings_copy_message "{\"serial\":$1}"; answer meet_copy; }
-meeting_needs_a_yes() { meet_report meeting_needs_a_yes "$(meeting_needs_a_yes_fault)"; }
+# AC-11 (R-20): Copy message leaves its text on the clipboard, which is put back after.
+meeting_needs_a_yes() {
+  local was
+  was=$(clip)
+  meet_report meeting_needs_a_yes "$(meeting_needs_a_yes_fault)"
+  printf '%s' "$was" | pbcopy
+}
 meeting_needs_a_yes_fault() {
   local id serial
   meet_untouched 0 0 || return
@@ -6119,7 +6125,9 @@ meeting_needs_a_yes_fault() {
   serial=$(pill_view_now | jq -r '[.. | objects | select(.kind? == "meeting") | .serial][0] // empty' 2> /dev/null)
   is_number "$serial" || { echo "the card has no number to answer it by"; return; }
   meet_says them "$MEET_THEM"
+  printf 'rig clipboard' | pbcopy
   if [ "$(meet_copies "$serial")" != '{"ok":true}' ]; then echo "$serial is not the number of the card"; return; fi
+  case "$(clip)" in *"con HyperMe "* | *"with HyperMe "*) ;; *) echo "Copy message left '$(clip)' on the clipboard"; return ;; esac
   meet_untouched 0 0 || { echo "with the card up"; return; }
   if [ "$(meet_files)" != 0 ]; then echo "there is sound on the disk with no yes"; return; fi
   until_n 25 meet_card_gone || { echo "the card stays with no answer"; return; }
