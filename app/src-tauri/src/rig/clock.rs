@@ -1,10 +1,10 @@
 //! Spec 1291, slice 1a: a clock an end to end test moves, so none waits for real minutes, and a
-//! task store that fails. Only in a rig build; a release reads `MacClock` (`tasks::AppClock`).
+//! task store that fails; slice 2c, who is at the Mac. Only in a rig build; a release reads `MacClock` (`tasks::AppClock`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hyperme_core::schedule::Zone;
-use hyperme_core::scheduler::Clock;
+use hyperme_core::scheduler::{Clock, PresenceEvent};
 use hyperme_platform::presence::MacClock;
 use serde_json::json;
 use time::{Duration, UtcDateTime, UtcOffset};
@@ -16,6 +16,59 @@ pub(super) static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// How far ahead of the Mac's clock [`RigClock`] runs, in milliseconds.
 static AHEAD: AtomicU64 = AtomicU64::new(0);
+
+/// When the pretend user left the Mac and when they last touched a key ([`input`]).
+static HANDS: std::sync::Mutex<Hands> = std::sync::Mutex::new(Hands {
+    left: None,
+    key: None,
+});
+
+#[derive(Clone, Copy)]
+struct Hands {
+    left: Option<std::time::Instant>,
+    key: Option<std::time::Instant>,
+}
+
+/// The input an alert reads in a rig build: somebody is there until `nobody`, and again from
+/// `pointer` or `key` on.
+pub(crate) fn input() -> hyperme_core::alerts::Input {
+    let hands = *HANDS.lock().unwrap_or_else(|p| p.into_inner());
+    let since = |at: std::time::Instant| at.elapsed();
+    // Gone for as long as nobody is there takes, before the alert rises too.
+    let gone = |at| hyperme_core::alerts::NOBODY + since(at);
+    let any = hands.left.map(gone).unwrap_or_default();
+    let key = hands.key.map_or(std::time::Duration::MAX, since);
+    hyperme_core::alerts::Input {
+        any: any.min(key),
+        key,
+    }
+}
+
+/// What `POST /rig/presence/<word>` does: an event of the presence stream, or a pretend hand.
+fn presence(word: &str) -> Option<Result<PresenceEvent, Hands>> {
+    let now = Some(std::time::Instant::now());
+    Some(match word {
+        "asleep" => Ok(PresenceEvent::Asleep),
+        "woke" => Ok(PresenceEvent::Woke),
+        "locked" => Ok(PresenceEvent::Locked),
+        "unlocked" => Ok(PresenceEvent::Unlocked),
+        "displays-off" => Ok(PresenceEvent::DisplaysOff),
+        "displays-on" => Ok(PresenceEvent::DisplaysOn),
+        "nobody" => Err(Hands {
+            left: now,
+            key: None,
+        }),
+        "pointer" => Err(Hands {
+            left: None,
+            key: None,
+        }),
+        "key" => Err(Hands {
+            left: None,
+            key: now,
+        }),
+        _ => return None,
+    })
+}
 
 /// The furthest a test moves the clock: 31 days.
 const MOST: u64 = 31 * 86_400_000;
@@ -46,7 +99,13 @@ impl Clock for RigClock {
     }
 }
 
-/// The two routes of slice 1a; `None` for any other request.
+/// The furthest back a test puts the last touch of a card: ten minutes.
+const LONGEST_UNTOUCHED: u64 = 600;
+
+/// The serial `POST /rig/card-return/keep` read, for the ↵ of `send`.
+static KEPT: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+
+/// The routes of spec 1291's tests; `None` for any other request.
 ///
 /// - `POST /rig/clock/<ms>`: sets [`RigClock`] that many milliseconds ahead of the Mac's clock (0
 ///   sets it back), then posts the wake, which reaches the scheduler and Hyper through the one
@@ -59,6 +118,17 @@ impl Clock for RigClock {
 /// - `POST /rig/task-store-fault/<on|off>`: every read and write of the app's task store fails, or
 ///   works again with what it held. 202, `{"task_store_fails": …}`; 400 for any other state, 503
 ///   while the app has no store.
+/// - `POST /rig/presence/<event>` (slice 2c): `asleep`, `woke`, `locked`, `unlocked`,
+///   `displays-off` and `displays-on` go on the presence stream as if macOS had sent them;
+///   `nobody`, `pointer` and `key` are what [`input`] reads: nobody at the Mac, or the first touch
+///   of somebody. 202, `{"presence": <event>}`; 400 for any other word, 503 before the stream runs.
+/// - `POST /rig/untouched/<s>` (AC-11): the card on screen was last touched that many seconds
+///   longer ago. 202, `{"untouched": <s>}`; 400 when it is no whole number up to 600, 503 before
+///   the app listens.
+/// - `POST /rig/card-return/<keep|send>` (AC-8): `keep` remembers the card on screen, `send` is ↵
+///   pressed for that card, as its keys hand it over, whatever is on screen by then. 202,
+///   `{"card_return": <word>}`; 400 for any other word, 409 with no card, or none kept, 503
+///   before the app listens.
 pub(super) fn request(
     line: &str,
     app: Option<&tauri::AppHandle>,
@@ -87,6 +157,48 @@ pub(super) fn request(
                 Err(_) => not_yet(),
             },
         );
+    }
+    if let Some(event) = word("POST /rig/presence/") {
+        match presence(event) {
+            None => return Some(bad("no such presence event")),
+            Some(Ok(event)) => {
+                if !hyperme_platform::presence::rig_event(event) {
+                    return Some(not_yet());
+                }
+            }
+            Some(Err(hands)) => *HANDS.lock().unwrap_or_else(|p| p.into_inner()) = hands,
+        }
+        return Some(("202 Accepted", json!({"presence": event}).to_string()));
+    }
+    if let Some(by) = word("POST /rig/untouched/") {
+        let by = by.parse::<u64>().ok().filter(|&s| s <= LONGEST_UNTOUCHED);
+        let Some(by) = by else {
+            return Some(bad("not a whole number of seconds up to 600"));
+        };
+        let Some(app) = app else {
+            return Some(not_yet());
+        };
+        crate::runtime::rig_untouched(app, std::time::Duration::from_secs(by));
+        return Some(("202 Accepted", json!({"untouched": by}).to_string()));
+    }
+    if let Some(what) = word("POST /rig/card-return/") {
+        if !matches!(what, "keep" | "send") {
+            return Some(bad("neither keep nor send"));
+        }
+        let Some(app) = app else {
+            return Some(not_yet());
+        };
+        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+        if what == "keep" {
+            *kept = crate::runtime::rig_card_serial(app);
+        }
+        let Some(serial) = *kept else {
+            return Some(("409 Conflict", json!({"why": "no card"}).to_string()));
+        };
+        if what == "send" {
+            crate::runtime::rig_card_return(app, serial);
+        }
+        return Some(("202 Accepted", json!({"card_return": what}).to_string()));
     }
     if let Some(state) = word("POST /rig/task-store-fault/") {
         let on = match state {
@@ -167,6 +279,22 @@ mod tests {
             post("/rig/task-store-fault/on").unwrap().0,
             "503 Service Unavailable"
         );
+        // Slice 2c: `presence.rs`'s stream does not run here.
+        assert_eq!(post("/rig/presence/gone").unwrap().0, "400 Bad Request");
+        assert_eq!(
+            post("/rig/presence/locked").unwrap().0,
+            "503 Service Unavailable"
+        );
+        for bad in [
+            "/rig/untouched/601",
+            "/rig/untouched/-1",
+            "/rig/card-return/esc",
+        ] {
+            assert_eq!(post(bad).unwrap().0, "400 Bad Request", "{bad}");
+        }
+        for early in ["/rig/untouched/130", "/rig/card-return/keep"] {
+            assert_eq!(post(early).unwrap().0, "503 Service Unavailable", "{early}");
+        }
         assert!(post("/rig/clock-ahead/5").is_none());
         assert!(request("GET /rig/clock/5 HTTP/1.1", None).is_none());
     }

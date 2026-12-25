@@ -13,13 +13,15 @@
 
 use std::collections::HashSet;
 
-use crate::quick_panel::{Offer as OfferView, Row};
+use crate::quick_panel::{Offer as OfferView, Remind, RemindItem, Row};
 
 /// A task's id in the task store.
 pub type TaskId = i64;
 
 /// At most this many rows that need doing (5.7): waiting items, tasks and mail threads.
 pub const LIMIT: usize = 10;
+/// At most this many rows below the thin line (specs/1291-alerts, R-32).
+pub const LATER_LIMIT: usize = 3;
 /// ↵ answers the GitHub offer only once it has been on screen this long (5.6, `OFFER_ARM_MS`).
 pub const OFFER_ARM_MS: u64 = 400;
 /// A ticked row stays this long, while ⌘Z can undo it, then folds into "n done" (5.6).
@@ -69,6 +71,22 @@ pub struct Line {
     pub source: String,
     /// A mail thread's sender.
     pub sender: Option<String>,
+    /// It was put off and is back: first in today's list (specs/1291-alerts, R-33).
+    pub returned: bool,
+    /// Below the thin line: when it comes back, as Home's row says it (R-31).
+    pub back: Option<String>,
+}
+
+impl Line {
+    /// What its row is named after and acts on, wherever in the list it is.
+    fn row_id(&self) -> String {
+        let kind = if self.reply && self.back.is_none() {
+            "mail"
+        } else {
+            "task"
+        };
+        format!("{kind}:{}", self.id)
+    }
 }
 
 /// One read of what To do shows (R-9): the next event, what waits, today's lines in Home's
@@ -78,6 +96,8 @@ pub struct Source {
     pub event: Option<Event>,
     pub waiting: Vec<Wait>,
     pub lines: Vec<Line>,
+    /// What is put off or planned for a later day, the next to come back first (R-30).
+    pub later: Vec<Line>,
     pub done_today: usize,
 }
 
@@ -226,6 +246,7 @@ fn row(id: String, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row
         warn: false,
         actions: actions.iter().map(|a| (*a).to_owned()).collect(),
         done: false,
+        back: None,
     }
 }
 
@@ -260,6 +281,11 @@ fn pressing(line: &Line) -> bool {
 /// timed tasks; today's other tasks; mail threads waiting for a reply, less those `hidden` by Not
 /// now. At most [`LIMIT`] rows that need doing, then "n more in HyperMe"; today's done tasks fold
 /// into "n done". The count is every row that needs doing, the event left out.
+///
+/// A to-do that is back from "Remind me later" comes first of the to-dos (specs/1291-alerts, R-33),
+/// and what is put off sits last, at most [`LATER_LIMIT`] rows, each with when it returns (R-30 to
+/// R-32); the count leaves those out (R-34). Not now hides a mail row until a new message, but not
+/// one the user asked to be reminded of.
 pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
     let waiting = src.waiting.iter().map(|w| {
         let icon = match w.from {
@@ -273,38 +299,50 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
         (r, Target::Waiting(w.id.clone()))
     });
     let task = |l: &Line| {
-        let mut r = row(
-            format!("task:{}", l.id),
-            "task",
-            task_icon(&l.source),
-            &l.title,
-            &["done"],
-        );
+        let icon = if l.reply {
+            "mail"
+        } else {
+            task_icon(&l.source)
+        };
+        // A row below the line has its choices on a click (R-31); the others, on their own button.
+        let actions: &[&str] = match l.back {
+            Some(_) => &["done"],
+            None => &["done", "remind"],
+        };
+        let mut r = row(l.row_id(), "task", icon, &l.title, actions);
+        r.sender = l.sender.clone().filter(|_| l.reply);
+        r.back = l.back.clone();
         r.note = task_note(&l.marks);
         // Due today or overdue: Swift draws the note in the warning colour (frames A and C).
         r.warn = pressing(l);
         (r, Target::Task(l.id))
     };
-    let tasks = src.lines.iter().filter(|l| !l.reply);
-    let mail = src
-        .lines
+    let mail = |l: &Line| {
+        let mut r = row(
+            l.row_id(),
+            "mail",
+            "mail",
+            &l.title,
+            &["reply", "draft", "more"],
+        );
+        r.sender = l.sender.clone();
+        (r, Target::Mail(l.id))
+    };
+    let (returned, today): (Vec<&Line>, Vec<&Line>) = src.lines.iter().partition(|l| l.returned);
+    let returned = returned
+        .into_iter()
+        .map(|l| if l.reply { mail(l) } else { task(l) });
+    let tasks = today.iter().copied().filter(|l| !l.reply);
+    let mails = today
         .iter()
+        .copied()
         .filter(|l| l.reply && !hidden.contains(&l.id))
-        .map(|l| {
-            let mut r = row(
-                format!("mail:{}", l.id),
-                "mail",
-                "mail",
-                &l.title,
-                &["reply", "draft", "more"],
-            );
-            r.sender = l.sender.clone();
-            (r, Target::Mail(l.id))
-        });
+        .map(mail);
     let needs: Vec<(Row, Target)> = waiting
+        .chain(returned)
         .chain(tasks.clone().filter(|l| pressing(l)).map(task))
         .chain(tasks.filter(|l| !pressing(l)).map(task))
-        .chain(mail)
+        .chain(mails)
         .collect();
     let total = needs.len();
     let mut rows: Vec<(Row, Target)> = src
@@ -325,9 +363,11 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
         })
         .collect();
     rows.extend(needs.into_iter().take(LIMIT));
+    rows.extend(src.later.iter().take(LATER_LIMIT).map(task));
+    let more = total.saturating_sub(LIMIT) + src.later.len().saturating_sub(LATER_LIMIT);
     List {
         rows,
-        more: (total > LIMIT).then(|| format!("{} more in HyperMe", total - LIMIT)),
+        more: (more > 0).then(|| format!("{more} more in HyperMe")),
         done_line: (src.done_today > 0).then(|| format!("{} done", src.done_today)),
         count: u32::try_from(total).unwrap_or(u32::MAX),
         date: String::new(),
@@ -378,6 +418,30 @@ pub enum Undo {
     Tick(TaskId),
     /// A mail row's Not now: the row shows again.
     NotNow(TaskId),
+    /// "Remind me later" or Bring back now: `tasks_act put_back`.
+    PutOff(TaskId),
+}
+
+/// "6 Pick a day and time" of "Remind me later" (specs/1291-alerts, R-21): the ask box is its field
+/// until the to-do is put off, Esc, a click elsewhere or another tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    /// One, or the several an alert showed, which are put off together (R-25).
+    pub tasks: Vec<TaskId>,
+    pub row_id: String,
+    /// What the box says it asks.
+    pub line: String,
+    /// The box's own text and caret, put back when the field goes.
+    pub kept: (String, u32),
+    /// Why the last words were refused.
+    pub refused: Option<String>,
+    /// The words or the day are on their way: another ↵ waits.
+    sending: bool,
+}
+
+/// What the box says while it asks when one to-do comes back.
+fn when_line(title: &str) -> String {
+    format!("When to remind you of {title}")
 }
 
 /// The line under the rows after ⌘Z took back a tick whose GitHub issue the offer's Yes closed:
@@ -416,7 +480,7 @@ pub enum Key {
     Enter,
     /// ⌘↵: a mail row's Reply.
     CmdEnter,
-    /// ⇧↵: a mail row's ⋯ menu.
+    /// ⇧↵: a mail row's ⋯ menu, a to-do's "Remind me later".
     ShiftEnter,
     /// ⌘Z.
     Undo,
@@ -465,6 +529,17 @@ pub enum Do {
     /// Not now (⋯): the thread is hidden until a new message; the caller answers with
     /// [`Todo::hid`] on success.
     NotNow(TaskId),
+    /// "Remind me later" on a row: `tasks_act` with `remind`, `remind_words`, `remind_day` or
+    /// `bring_back`; the caller answers with [`Todo::put_off`] or [`Todo::not_put_off`].
+    Remind {
+        tasks: Vec<TaskId>,
+        action: &'static str,
+        value: Option<String>,
+    },
+    /// "6 Pick a day and time": the box becomes its field ([`Todo::pick_on`]).
+    Pick(TaskId),
+    /// ⌘Z on a [`Do::Remind`]: `tasks_act put_back`; [`Todo::undone`] or [`Todo::undo_failed`].
+    PutBack(TaskId),
     /// ⌘Z on a Not now: the row shows again; [`Todo::undone`] or [`Todo::undo_failed`].
     Unhide(TaskId),
     /// The offer's answer: `tasks_close_at_source(task, close)`; on a Yes that went through the
@@ -485,6 +560,11 @@ pub struct Todo {
     pub offer: Option<Offer>,
     /// The mail row whose ⋯ Swift shows now.
     pub menu: Option<String>,
+    /// The row whose "Remind me later" choices Swift shows now (specs/1291-alerts, R-20).
+    pub remind: Option<String>,
+    /// Those choices with their times, read by the caller before each key and intent.
+    pub choices: Vec<RemindItem>,
+    pub pick: Option<Pick>,
     pub undo: Vec<Undo>,
     ticked: Vec<Ticked>,
     /// A tick, a Draft or a Reply runs: ↵ waits, and a key now makes a tick's offer click-only.
@@ -580,10 +660,108 @@ impl Todo {
             (_, 0) | (None, _) => None,
             (Some(i), n) => Some(i.min(n - 1)),
         };
-        if let Some(menu) = &self.menu
-            && !rows.iter().any(|(r, _)| &r.id == menu)
-        {
-            self.menu = None;
+        for shown in [&mut self.menu, &mut self.remind] {
+            if shown
+                .as_ref()
+                .is_some_and(|menu| !rows.iter().any(|(r, _)| r.id == *menu))
+            {
+                *shown = None;
+            }
+        }
+    }
+
+    /// A menu of a row shows: the panel keys are the menu's.
+    pub fn menu_shown(&self) -> bool {
+        self.menu.is_some() || self.remind.is_some()
+    }
+
+    /// The choices Swift shows now, for the model.
+    pub fn remind_view(&self, now_ms: u64) -> Option<Remind> {
+        let row_id = self.remind.clone()?;
+        let rows = self.rows(now_ms);
+        let (row, _) = rows.iter().find(|(r, _)| r.id == row_id)?;
+        Some(Remind {
+            bring_back: row.back.is_some(),
+            row_id,
+            choices: self.choices.clone(),
+        })
+    }
+
+    /// The box becomes the field that asks when `task` comes back; `kept` is what it held. A field
+    /// already open passes its own on.
+    pub fn pick_on(&mut self, task: TaskId, kept: (String, u32), now_ms: u64) -> bool {
+        let rows = self.rows(now_ms);
+        let Some((row, _)) = rows
+            .iter()
+            .find(|(_, t)| matches!(t, Target::Task(id) | Target::Mail(id) if *id == task))
+        else {
+            return false;
+        };
+        let kept = self.pick.take().map_or(kept, |p| p.kept);
+        self.pick = Some(Pick {
+            tasks: vec![task],
+            row_id: row.id.clone(),
+            line: when_line(&row.title),
+            kept,
+            refused: None,
+            sending: false,
+        });
+        true
+    }
+
+    /// The panel opens to ask when `about`, the to-dos of an alert, come back (R-25). Their rows
+    /// need not be drawn.
+    pub fn asks_when(&mut self, about: &[(TaskId, String)], now_ms: u64) {
+        let Some((first, title)) = about.first() else {
+            return;
+        };
+        let rows = self.rows(now_ms);
+        let row = (rows.iter())
+            .find(|(_, t)| matches!(t, Target::Task(id) | Target::Mail(id) if id == first));
+        self.pick = Some(Pick {
+            tasks: about.iter().map(|(id, _)| *id).collect(),
+            row_id: row.map_or_else(|| format!("task:{first}"), |(row, _)| row.id.clone()),
+            line: match about.len() {
+                1 => when_line(title),
+                n => format!("Put off {n} to-dos"),
+            },
+            kept: (String::new(), 0),
+            refused: None,
+            sending: false,
+        });
+    }
+
+    /// ↵ in the field: its words, once while they are on their way.
+    pub fn pick_words(&mut self, words: &str) -> Do {
+        match self.pick.as_mut().filter(|p| !p.sending) {
+            Some(p) => {
+                p.sending = true;
+                Do::Remind {
+                    tasks: p.tasks.clone(),
+                    action: "remind_words",
+                    value: Some(words.to_owned()),
+                }
+            }
+            None => Do::Nothing,
+        }
+    }
+
+    /// `task` was put off or brought back: ⌘Z can take it back.
+    pub fn put_off(&mut self, task: TaskId) {
+        self.undo.push(Undo::PutOff(task));
+        self.note = None;
+        self.info = None;
+    }
+
+    /// `tasks` were not put off: their field says why and keeps its words; without one the red line
+    /// does.
+    pub fn not_put_off(&mut self, tasks: &[TaskId], why: String) {
+        match self.pick.as_mut().filter(|p| p.tasks == tasks) {
+            Some(p) => {
+                p.sending = false;
+                p.refused = Some(why);
+            }
+            None => self.failed(why),
         }
     }
 
@@ -603,13 +781,17 @@ impl Todo {
             .map(|(_, t)| t)
     }
 
-    /// A mail row is selected at `now_ms`: only then is ⇧↵ the panel's (its ⋯ menu); otherwise
-    /// it reaches the app in front.
-    pub fn mail_selected(&self, now_ms: u64) -> bool {
+    /// A mail row or an open to-do is selected at `now_ms`: only then is ⇧↵ the panel's (its menu);
+    /// otherwise it reaches the app in front.
+    pub fn menu_selected(&self, now_ms: u64) -> bool {
         let rows = self.rows(now_ms);
         self.selected
             .and_then(|i| rows.get(i))
-            .is_some_and(|(_, t)| matches!(t, Target::Mail(_)))
+            .is_some_and(|(r, t)| match t {
+                Target::Mail(_) => true,
+                Target::Task(_) => !r.done,
+                Target::Event(_) | Target::Waiting(_) => false,
+            })
     }
 
     /// The offer, while its row is among the rows shown: an offer is never answered, by ↵ or
@@ -657,6 +839,7 @@ impl Todo {
         self.selected = None;
         self.offer = None;
         self.menu = None;
+        self.remind = None;
     }
 
     /// ↑ or ↓ (5.4): with nothing selected ↓ selects the first row and ↑ the last; then each
@@ -723,7 +906,7 @@ impl Todo {
         if self.acting.is_some() {
             self.keyed_while_acting = true;
         }
-        if self.menu.is_some() && key != Key::Undo {
+        if self.menu_shown() && key != Key::Undo {
             return Do::Nothing;
         }
         if self.offer.is_some() && self.offer_shown(now_ms).is_none() {
@@ -751,12 +934,21 @@ impl Todo {
             }
             (Key::Undo, _) => self.undo_last(),
             (Key::Enter, Some(_)) if self.acting.is_some() => Do::Nothing,
+            // Below the line ↵ does what a click does (specs/1291-alerts, R-31).
+            (Key::Enter, Some((_, (row, _)))) if row.back.is_some() && !row.done => {
+                self.remind = Some(row.id);
+                Do::Draw
+            }
             (Key::Enter, Some((i, (row, target)))) => self.main_action(i, &row, &target),
             (Key::CmdEnter, Some((_, (_, Target::Mail(id))))) => {
                 self.mail_action(Do::Reply(id), id)
             }
             (Key::ShiftEnter, Some((_, (row, Target::Mail(_))))) => {
                 self.menu = Some(row.id);
+                Do::Draw
+            }
+            (Key::ShiftEnter, Some((_, (row, Target::Task(_))))) if !row.done => {
+                self.remind = Some(row.id);
                 Do::Draw
             }
             _ => Do::Draw,
@@ -775,6 +967,7 @@ impl Todo {
         match last {
             Undo::Tick(id) => Do::Untick(id),
             Undo::NotNow(id) => Do::Unhide(id),
+            Undo::PutOff(id) => Do::PutBack(id),
         }
     }
 
@@ -794,6 +987,7 @@ impl Todo {
             }
             "menu_closed" => {
                 self.menu = None;
+                self.remind = None;
                 return Do::Draw;
             }
             _ => {}
@@ -814,6 +1008,16 @@ impl Todo {
                 Do::Nothing
             };
         }
+        // A day of the calendar is for what the field asks about, its row drawn or not.
+        if let Some(day) = action.strip_prefix("day:")
+            && let Some(pick) = self.pick.as_ref().filter(|p| p.row_id == row_id)
+        {
+            return Do::Remind {
+                tasks: pick.tasks.clone(),
+                action: "remind_day",
+                value: Some(day.to_owned()),
+            };
+        }
         let rows = self.rows(now_ms);
         let Some((index, (row, target))) = rows
             .into_iter()
@@ -824,6 +1028,13 @@ impl Todo {
         };
         self.offer = None;
         self.menu = None;
+        self.remind = None;
+        if let Target::Task(id) | Target::Mail(id) = target
+            && !row.done
+            && let Some(done) = self.remind_intent(id, &row.id, action)
+        {
+            return done;
+        }
         match (action, &target) {
             ("done", Target::Task(_))
             | ("join", Target::Event(_))
@@ -841,6 +1052,32 @@ impl Todo {
             }
             _ => Do::Draw,
         }
+    }
+
+    /// "Remind me later" on the row `row_id` of `task`, if `action` is of it: `remind` shows its
+    /// choices, `remind:1` to `remind:5` picks one, `remind:6` opens the field, `day:YYYY-MM-DD` is
+    /// a day of its calendar, and `bring_back` is Bring back now.
+    fn remind_intent(&mut self, task: TaskId, row_id: &str, action: &str) -> Option<Do> {
+        let remind = |action, value| Do::Remind {
+            tasks: vec![task],
+            action,
+            value,
+        };
+        Some(match action {
+            "remind" => {
+                self.remind = Some(row_id.to_owned());
+                Do::Draw
+            }
+            "remind:6" => Do::Pick(task),
+            "bring_back" => remind("bring_back", None),
+            _ => {
+                if let Some(choice) = action.strip_prefix("remind:") {
+                    remind("remind", Some(choice.to_owned()))
+                } else {
+                    remind("remind_day", Some(action.strip_prefix("day:")?.to_owned()))
+                }
+            }
+        })
     }
 
     /// Tick `n` went through at `now_ms`, with the offer to close it at its source if it has one:
@@ -1009,6 +1246,8 @@ mod tests {
             reply: false,
             source: "you".to_owned(),
             sender: None,
+            returned: false,
+            back: None,
         }
     }
 
@@ -1067,6 +1306,7 @@ mod tests {
                 line(12, &["overdue"]),
                 line(15, &["due 16:00"]),
             ],
+            later: Vec::new(),
             done_today: 3,
         };
         let list = build(&src, &HashSet::new());
@@ -1110,6 +1350,7 @@ mod tests {
                 wait("waiting:proposals", WaitFrom::Proposals),
             ],
             lines: vec![line(12, &["new", "overdue"]), gh, linear, gone, mail(14)],
+            later: Vec::new(),
             done_today: 0,
         };
         let list = build(&src, &HashSet::new());
@@ -1127,7 +1368,7 @@ mod tests {
             })
             .collect();
         let review = || "review".to_owned();
-        let done = || "done".to_owned();
+        let done = || "done,remind".to_owned();
         assert_eq!(
             r,
             [
@@ -1171,6 +1412,7 @@ mod tests {
             event: Some(event(None)),
             waiting: vec![wait("waiting:dictionary", WaitFrom::Dictionary)],
             lines: (1..=11).map(|i| line(i, &[])).collect(),
+            later: Vec::new(),
             done_today: 0,
         };
         let list = build(&src, &HashSet::new());
@@ -1251,13 +1493,14 @@ mod tests {
     }
 
     /// Spec 1049 5.4, 5.6 (Q-5): ↵ does the selected row's main action (Join, Review, the tick,
-    /// Draft); ⌘↵ is a mail row's Reply and ⇧↵ opens its ⋯ menu; neither does anything on a task.
+    /// Draft); ⌘↵ is a mail row's Reply, nothing on a task, and ⇧↵ opens its ⋯ menu.
     #[test]
     fn enter_does_each_rows_main_action() {
         let src = Source {
             event: Some(event(Some("https://meet.example/abc"))),
             waiting: vec![wait("waiting:dictionary", WaitFrom::Dictionary)],
             lines: vec![line(12, &[]), mail(14)],
+            later: Vec::new(),
             done_today: 0,
         };
         let mut todo = Todo::default();
@@ -1282,7 +1525,6 @@ mod tests {
         todo.intent("mail:14", "menu_closed", 0);
         todo.selected = Some(2);
         assert_eq!(todo.key(Key::CmdEnter, 0), Do::Draw);
-        assert_eq!(todo.key(Key::ShiftEnter, 0), Do::Draw);
         assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 12, n: 3 });
         // ↵ again while the tick runs does nothing.
         assert_eq!(todo.key(Key::Enter, 0), Do::Nothing);
@@ -1399,6 +1641,7 @@ mod tests {
             event: Some(event(Some("https://meet.example/abc"))),
             waiting: vec![wait("waiting:dictionary", WaitFrom::Dictionary)],
             lines: vec![line(12, &[]), mail(14)],
+            later: Vec::new(),
             done_today: 0,
         };
         let mut todo = Todo::default();
@@ -1623,15 +1866,15 @@ mod tests {
     }
 
     /// Spec 1049 5.4, 5.6 (coordinator, 19 December 2026): ⇧↵ is the panel's only while a mail
-    /// row is selected.
+    /// row is selected, or a to-do, whose menu is "Remind me later" (specs/1291-alerts, AC-14).
     #[test]
-    fn shift_return_is_wanted_only_on_a_mail_row() {
+    fn shift_return_is_wanted_only_on_a_row_with_a_menu() {
         let mut todo = todo_with(vec![line(1, &[]), mail(14)]);
-        assert!(!todo.mail_selected(0));
+        assert!(!todo.menu_selected(0), "nothing selected");
         todo.selected = Some(0);
-        assert!(!todo.mail_selected(0));
+        assert!(todo.menu_selected(0));
         todo.selected = Some(1);
-        assert!(todo.mail_selected(0));
+        assert!(todo.menu_selected(0));
     }
 
     /// Spec 1049 5.4, 5.6 (coordinator, 19 December 2026): from ⇧↵ (or a click's `menu_opened`)
@@ -1981,5 +2224,225 @@ mod tests {
         todo.ticked(n, Some("Close it in GitHub too?".to_owned()), 100);
         assert_eq!(todo.intent("mail:14", "menu_closed", 200), Do::Draw);
         assert!(todo.offer_view(200).is_some());
+    }
+
+    fn later(id: TaskId, back: &str) -> Line {
+        Line {
+            back: Some(back.to_owned()),
+            ..line(id, &[])
+        }
+    }
+
+    /// Specs/1291-alerts AC-15 (R-30, R-32, R-34): what is put off sits last, in the order given,
+    /// three rows with when each returns; the rest joins "n more in HyperMe", and the count leaves
+    /// them all out. A put-off mail thread is a to-do there, so it can be ticked.
+    #[test]
+    fn put_off_to_dos_sit_last_and_are_not_counted() {
+        let put_off_mail = Line {
+            back: Some("Monday".to_owned()),
+            ..mail(23)
+        };
+        let src = Source {
+            lines: vec![mail(14), line(12, &[])],
+            later: vec![
+                later(21, "15:30"),
+                later(22, "Thu 24, 09:00"),
+                put_off_mail,
+                later(24, "Mon 11 Jan"),
+            ],
+            ..Source::default()
+        };
+        // Not now on a thread does not hide the reminder the user asked for.
+        let list = build(&src, &HashSet::from([23]));
+        assert_eq!(
+            ids(&list),
+            ["task:12", "mail:14", "task:21", "task:22", "task:23"]
+        );
+        let back: Vec<_> = list.rows.iter().map(|(r, _)| r.back.as_deref()).collect();
+        assert_eq!(
+            back,
+            [
+                None,
+                None,
+                Some("15:30"),
+                Some("Thu 24, 09:00"),
+                Some("Monday")
+            ]
+        );
+        assert_eq!(list.rows[4].0.sender.as_deref(), Some("Sam Rivera"));
+        assert_eq!(list.rows[4].1, Target::Task(23));
+        assert_eq!(list.count, 2);
+        assert_eq!(list.more.as_deref(), Some("1 more in HyperMe"));
+        // Both lists cut: one number for what HyperMe has more of.
+        let many = Source {
+            lines: (1..=12).map(|i| line(i, &[])).collect(),
+            ..src
+        };
+        let list = build(&many, &HashSet::new());
+        assert_eq!(list.rows.len(), LIMIT + LATER_LIMIT);
+        assert_eq!(list.more.as_deref(), Some("3 more in HyperMe"));
+    }
+
+    /// Specs/1291-alerts AC-16 (R-33): one that is back is the first to-do, a mail thread too, even
+    /// before an overdue one and after a Not now.
+    #[test]
+    fn a_to_do_that_is_back_is_the_first() {
+        let returned = |l: Line| Line {
+            returned: true,
+            ..l
+        };
+        let src = Source {
+            waiting: vec![wait("waiting:dictionary", WaitFrom::Dictionary)],
+            lines: vec![
+                returned(mail(14)),
+                returned(line(13, &[])),
+                line(12, &["overdue"]),
+            ],
+            ..Source::default()
+        };
+        assert_eq!(
+            ids(&build(&src, &HashSet::from([14]))),
+            ["waiting:dictionary", "mail:14", "task:13", "task:12"]
+        );
+    }
+
+    /// Specs/1291-alerts AC-14 (R-20, R-31): "Remind me later" with the keys alone: ⇧↵ on a to-do,
+    /// ⋯ on a mail thread and ↵ on a row below the line show the choices, with Bring back now only
+    /// there; a choice puts the to-do off and ⌘Z takes it back.
+    #[test]
+    fn the_choices_open_by_key_and_undo() {
+        let src = Source {
+            lines: vec![line(12, &[]), mail(14)],
+            later: vec![later(21, "15:30")],
+            ..Source::default()
+        };
+        let mut todo = Todo::default();
+        todo.read(build(&src, &HashSet::new()), 0);
+        todo.selected = Some(0);
+        assert_eq!(todo.key(Key::ShiftEnter, 0), Do::Draw);
+        assert!(todo.menu_shown());
+        let shown = todo.remind_view(0).unwrap();
+        assert_eq!(
+            (shown.row_id.as_str(), shown.bring_back),
+            ("task:12", false)
+        );
+        // The menu has the keys: ↵ here never ticks the row.
+        assert_eq!(todo.key(Key::Enter, 0), Do::Nothing);
+        let remind = |task, action, value: Option<&str>| Do::Remind {
+            tasks: vec![task],
+            action,
+            value: value.map(str::to_owned),
+        };
+        assert_eq!(
+            todo.intent("task:12", "remind:2", 0),
+            remind(12, "remind", Some("2"))
+        );
+        assert!(!todo.menu_shown());
+        todo.put_off(12);
+        assert_eq!(todo.key(Key::Undo, 0), Do::PutBack(12));
+        todo.undone(Undo::PutOff(12));
+        assert!(todo.undo.is_empty());
+
+        assert_eq!(todo.intent("mail:14", "more", 0), Do::Draw);
+        assert_eq!(todo.intent("mail:14", "remind", 0), Do::Draw);
+        assert_eq!(
+            (todo.menu.as_deref(), todo.remind.as_deref()),
+            (None, Some("mail:14"))
+        );
+        assert_eq!(todo.intent("mail:14", "menu_closed", 0), Do::Draw);
+        assert!(!todo.menu_shown());
+
+        todo.selected = Some(2);
+        assert_eq!(todo.key(Key::Enter, 0), Do::Draw);
+        assert!(todo.remind_view(0).unwrap().bring_back);
+        assert_eq!(
+            todo.intent("task:21", "bring_back", 0),
+            remind(21, "bring_back", None)
+        );
+        // Its circle still ticks it.
+        assert!(matches!(
+            todo.intent("task:21", "done", 0),
+            Do::Tick { task: 21, .. }
+        ));
+    }
+
+    /// Specs/1291-alerts AC-13, AC-14 (R-21): 6 asks for the field; its words go once while they are
+    /// on their way, a refusal is said there and the field stays, and a day of the calendar goes as
+    /// that day. Without the field a failure is the red line.
+    #[test]
+    fn the_field_takes_words_or_a_day() {
+        let mut todo = todo_with(vec![line(12, &[])]);
+        assert_eq!(todo.intent("task:12", "remind:6", 0), Do::Pick(12));
+        assert!(!todo.pick_on(99, (String::new(), 0), 0), "a row that left");
+        assert!(todo.pick_on(12, ("half a question".to_owned(), 4), 0));
+        let Do::Remind { action, value, .. } = todo.pick_words("today at 1") else {
+            panic!("put off");
+        };
+        assert_eq!(
+            (action, value.as_deref()),
+            ("remind_words", Some("today at 1"))
+        );
+        assert_eq!(todo.pick_words("today at 1"), Do::Nothing);
+        todo.not_put_off(&[12], "That time has already passed".to_owned());
+        let pick = todo.pick.clone().unwrap();
+        assert_eq!(
+            pick.refused.as_deref(),
+            Some("That time has already passed")
+        );
+        assert_eq!(pick.kept, ("half a question".to_owned(), 4));
+        assert_eq!(todo.note, None);
+        assert_eq!(
+            todo.intent("task:12", "day:2026-12-24", 0),
+            Do::Remind {
+                tasks: vec![12],
+                action: "remind_day",
+                value: Some("2026-12-24".to_owned())
+            }
+        );
+        todo.pick = None;
+        todo.not_put_off(&[12], "This task is already done or dropped".to_owned());
+        assert!(todo.note.is_some());
+    }
+
+    /// Specs/1291-alerts AC-20, AC-22 (R-25): the panel opened from an alert asks for all its to-dos
+    /// together, a row not drawn among them; the words and a day of the calendar are for all, a
+    /// refusal stays in the field, and a row's own choice is for that row alone.
+    #[test]
+    fn the_field_takes_the_to_dos_of_an_alert() {
+        let mut todo = todo_with(vec![line(12, &[])]);
+        todo.asks_when(&[], 0);
+        assert_eq!(todo.pick, None);
+        todo.asks_when(&[(12, "Call Ana".to_owned())], 0);
+        let pick = todo.pick.clone().unwrap();
+        assert_eq!(pick.line, "When to remind you of Call Ana");
+        assert_eq!((pick.row_id.as_str(), pick.tasks), ("task:12", vec![12]));
+
+        let three = [(31, "One"), (12, "Two"), (32, "Three")].map(|(id, t)| (id, t.to_owned()));
+        todo.asks_when(&three, 0);
+        let pick = todo.pick.clone().unwrap();
+        assert_eq!(
+            (pick.line.as_str(), pick.row_id.as_str()),
+            ("Put off 3 to-dos", "task:31")
+        );
+        let remind = |tasks, action, value: &str| Do::Remind {
+            tasks,
+            action,
+            value: Some(value.to_owned()),
+        };
+        let all = vec![31, 12, 32];
+        assert_eq!(
+            todo.intent("task:31", "day:2026-12-24", 0),
+            remind(all.clone(), "remind_day", "2026-12-24")
+        );
+        assert_eq!(
+            todo.intent("task:12", "remind:2", 0),
+            remind(vec![12], "remind", "2")
+        );
+        assert_eq!(
+            todo.pick_words("jueves"),
+            remind(all.clone(), "remind_words", "jueves")
+        );
+        todo.not_put_off(&all, "That time has already passed".to_owned());
+        assert!(todo.pick.unwrap().refused.is_some());
     }
 }

@@ -79,7 +79,7 @@ What the owner needs to drop Wispr Flow for a week. No cards and no Home yet.
 hold hotkey ──► pill appears, recording, live level ──► release ──► pill "working"
      │                                                                  │
      ├─ released in under 250 ms: nothing happens (R-5)                 ▼
-     └─ Esc at any point: "Cancelled", nothing pasted (R-6)   text pasted at the cursor,
+     └─ Esc at any point: nothing pasted (R-6)                text pasted at the cursor,
                                                               pill flashes "done" and hides
 ```
 
@@ -87,7 +87,9 @@ hold hotkey ──► pill appears, recording, live level ──► release ─�
 - A short **start sound** confirms the mic is live, as Wispr Flow does ("speak after the start
   sound", [Wispr docs](https://docs.wisprflow.ai/articles/6391241694-use-flow-hands-free)).
   Soft start and stop sounds, on by default, with a switch (owner, U-5; spec R-32).
-- **Esc** cancels at any time before paste. A key-down while working shows "Still working".
+- **Esc** cancels at any time before paste. Once the key is released it can be undone: the pill
+  says "Cancelled · Undo" for 3 s ([#1486](https://github.com/AndresHG/hyperme/issues/1486)).
+  A key-down while working shows "Still working".
 
 ### The pill
 
@@ -106,6 +108,7 @@ It is hidden while idle.
 | Raw text | Amber dot | "Raw text" | 2 s; click shows why (cleanup slow or failed, R-20) |
 | Nothing heard | Grey | "Nothing heard" | 1.5 s (R-14) |
 | Microphone moved | As Raw text | "Mac mic silent · used AirPods Pro" in place of "Pasted"; "Nothing heard · Mac mic silent" in place of "Nothing heard". "Display mic" for a display's | 4 s, once on the dictation that moved and once on the first that skips it (#723; the owner's answer on #832) |
+| Cancelled, with Undo | Grey arrow back | "Cancelled · Undo" | 3 s, after an Esc once recording has ended; a click gives the dictation back (R-6, #1486). Not over a card or the quick panel, nor for words meant for the ask box |
 | Notice | Grey lock | "Not available in password fields" | 2 s (R-17) |
 | Error | Red outline | "Speechmatics key rejected · Settings" | 4 s or until clicked; click opens Settings (R-19 to R-21) |
 | Saved, retry | Red outline, retry arrow | "Connection lost · Retry" | Until clicked or dismissed. The audio is kept, so Retry transcribes it again (R-31) |
@@ -378,7 +381,8 @@ opens and focus stays where it was.
   change the project, open in the browser). This rule comes from Raycast's action panel, where ↵
   runs the main action, ⌘↵ a second one, and ⌘K lists the rest
   ([manual](https://manual.raycast.com/action-panel)).
-- **Done card.** After an action, a small card with the result and its link stays for 5 seconds,
+- **Done card.** After an action, a small card with the result and its link stays for 10 seconds,
+  shown by a thin line that fills along its bottom (owner, 24 December 2026, issue 1361; it was 5),
   with ⌘C (copy link) and ⌘O (open). CleanShot X's quick-access overlay after a capture uses the
   same idea, with its own one-key shortcuts ([iMore](https://www.imore.com/cleanshot-x-gains-new-keyboard-shortcuts-quick-access-overlay-more)).
 - **Context, like Things.** "Create a ticket for this" means the page, mail or file in front of
@@ -485,6 +489,11 @@ right ("↵ Review"). ⌘K on a row shows its other actions.
 One queue instead of separate "needs you" and "to do" lists is our choice. It follows from the
 safety rule, where everything outbound waits for a yes.
 
+A to-do put off with **Remind me later**, or planned for another day, stays in the same list, below a
+thin line and with no heading ([spec 1291](../specs/1291-alerts/spec.md), R-20 to R-34). It is quieter,
+says at its end when it comes back, and a click on it offers new times and Bring back now. When it comes
+back it is the first of today's. Home and the quick panel show three of them and say how many more.
+
 ### The command bar
 
 ⌘K anywhere in Home opens one command bar: jump to a view, search history, run an action, or open
@@ -501,12 +510,35 @@ focus and stays in one place. Each kind maps to a roadmap job:
 | Alert | Example | Keys |
 | --- | --- | --- |
 | Meeting now | "Weekly planning in 2 min"; late (the Mac was asleep), "Weekly planning started at 10:30" | ↵ Join and take notes · Esc |
-| To-do due | "Send the numbers", 10 minutes before ("Due at 16:00 · in 10 min") and, if that one got no answer, at its time ("Due at 16:00 · now"); one missed says when it was due ("Due at 16:00", "Due Fri 27, 16:00") | ↵ Open Today · Esc |
+| To-do due | "Send the numbers", 10 minutes before ("Due at 16:00 · in 10 min") and, if that one got no answer, at its time ("Due at 16:00 · now"); one missed says when it was due ("Due at 16:00", "Due Fri 27, 16:00") | ↵ Open Today · ⌘K Later · Esc Close |
 | Waiting for you | "Reply draft ready" | ↵ Review · ⌘K More |
 | Agent done | "Claude Code finished: pull request ready" | ↵ Review |
 | Job failed | "Morning plan could not reach your calendar" | ↵ Fix (opens the setting) |
 | Needs your OK | "Google mail wants your OK before HyperMe reads it for personal" | ↵ Review (opens the account's page, where Review shows the approval card) |
-| Morning card | "Good morning · Friday 27": meetings, top tasks, what waits | ↵ Open Today · Esc |
+| Morning card | "Good morning · Friday 27": meetings, top tasks, what waits | ↵ Open Today · Esc Close |
+
+**Later** ([spec 1291](../specs/1291-alerts/spec.md), R-20 to R-25). On an alert with to-dos, ⌘K or a
+click shows the choices in the alert itself: 1 to 5 are times, 6 is **Pick a day and time**, and 0 is the
+to-do's own time when the alert came before it. Esc goes back. The digits are the alert's only while the
+choices are open: another key or a click elsewhere closes them and reaches the app it was for, and 15
+seconds close them too. A choice puts off all the to-dos the alert shows, never a meeting, which stays up;
+a card says "Put off to 16:50" with ⌘Z for 10 seconds. Pick a day and time opens the quick panel with the
+cursor in its box, and the alert is back if the panel closes without a day.
+
+```
++--------------------------------------------------+
+| Send the numbers                                 |
+| Due at 16:00 · in 10 min                         |
+| 0  At 16:00                                      |
+| 1  In 30 minutes                          16:20  |
+| 2  In 1 hour                              16:50  |
+| 3  In 3 hours                             18:50  |
+| 4  Tomorrow                       Sat 28, 09:00  |
+| 5  Monday                         Mon 30, 09:00  |
+| 6  Pick a day and time                           |
+| Back esc                                         |
++--------------------------------------------------+
+```
 
 **The approval card** ([spec 166](../specs/166-gmail-approvals/spec.md)). When a connector
 server asks before HyperMe reads (Google's form elicitation), the card shows who asks

@@ -3,13 +3,16 @@
   // (docs/UX.md, "Alerts") or an answer (spec 271, R-1 to R-4; docs/ux/chat.svg). Heights match
   // pill.rs (CARD_*), so the panel fits it exactly. It never takes focus, so it is answered with
   // a click; the keys each button names come with the card keys.
-  import { commands, type Card } from '../lib/ipc';
+  import { commands, type Card, type Payload } from '../lib/ipc';
   import DraftPanel from './DraftPanel.svelte';
+  import { touches } from './touches';
 
   // `keys` (card keys, owner 29 November 2026): `held` while the card answers to ↵ and Esc,
   // `click` once the user typed in their app (or the card rose mid-typing), `unavailable` when
   // keys cannot be held. Unknown until Rust says.
-  let { card, keys = null }: { card: Card | null; keys?: string | null } = $props();
+  // `time` (issue 1361): how long a card that leaves by itself still has, for the line it fills.
+  let { card, keys = null, time = null }: { card: Card | null; keys?: string | null; time?: Payload<'card-time'> | null } = $props();
+  const line = $derived(card?.kind === 'command' && time?.serial === card.serial ? time : null);
   const held = $derived(keys === 'held');
   const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
   // Spec 1293, R-3: a meeting's card that may not hold its keys names none.
@@ -29,10 +32,18 @@
   function closeMeeting() {
     if (performance.now() - shownAt >= 500) commands.cardDismiss();
   }
+  // Spec 1291, R-6: a card nobody touched for two minutes gives way to an alert.
+  const touched = touches();
   // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
   const mainKey = (step: string) => (step === 'done' ? '⌘Z' : '↵');
+  const onCard = () => card && touched();
+  // Spec 1291: the to-dos an alert's Later puts off, and its choices while they are open.
+  const later = $derived(card?.kind === 'alert' ? card.later : null);
+  const todos = $derived(later?.todos ?? []);
+  const choices = $derived(later?.choices ?? []);
 </script>
 
+<svelte:window onpointermove={onCard} onpointerdown={onCard} onkeydown={onCard} />
 {#if card?.kind === 'command' && card.sheet_frame}
   <!-- Spec 577 R-1, R-2, D-2: a Draft and its states are the draft panel; every other card stays a card. -->
   <DraftPanel {card} {keys} />
@@ -81,6 +92,12 @@
       {/each}
     {/if}
     {#if card.note}<div class="line">{card.note}</div>{/if}
+    <!-- #1567: runs the command again with the selected text it left out; its result is a card too. -->
+    {#if card.third}
+      <div class="more-row">
+        <button class="more" onclick={() => commands.cardCommandThird(card.serial)}>{card.third}{#if held}<kbd>⇧↵</kbd>{/if}</button>
+      </div>
+    {/if}
     {#each card.options as option, i (i)}
       <button class="task pick" onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
         <kbd>{i + 1}</kbd><span>{option}</span>
@@ -123,11 +140,26 @@
       <div class="text">{card.detail}</div>
     {:else}
       <h1><span class="bad">!</span> {card.title}</h1>
-      <div class="line strong">{card.detail}</div>
+      <!-- Spec 1291, R-10: a second line has the rest, under "Also". -->
+      {#each card.detail.split('\n') as line, i (i)}
+        <div class="line strong">{line}</div>
+      {/each}
     {/if}
+    <!-- Spec 1291, R-24: the choices of Later, in the alert. A click names the to-dos this card
+         showed, so it never puts off another alert's. -->
+    {#each choices as choice (choice.key)}
+      <button class="task pick" onclick={() => commands.cardLaterPick(todos, choice.key)}>
+        <kbd>{choice.key}</kbd><span>{choice.label}</span>{#if choice.at}<em>{choice.at}</em>{/if}
+      </button>
+    {/each}
     <div class="keys">
-      <button class="main" onclick={() => commands.cardAction()}>{card.action}{#if held}<kbd>↵</kbd>{/if}</button>
-      <button onclick={() => commands.cardDismiss()}>{card.copy ? 'Close' : 'Later'}{#if held}<kbd>esc</kbd>{/if}</button>
+      {#if choices.length}
+        <button onclick={() => commands.cardLaterBack()}>Back{#if held}<kbd>esc</kbd>{/if}</button>
+      {:else}
+        <button class="main" onclick={() => commands.cardAction()}>{card.action}{#if held}<kbd>↵</kbd>{/if}</button>
+        {#if card.later}<button onclick={() => commands.cardLater(todos)}>Later{#if held}<kbd>⌘K</kbd>{/if}</button>{/if}
+        <button onclick={() => commands.cardDismiss()}>Close{#if held}<kbd>esc</kbd>{/if}</button>
+      {/if}
       {#if hint}<span class="hint">{hint}</span>{/if}
     </div>
   {:else if card}
@@ -164,16 +196,26 @@
     {#if card.stale}<div class="line">{card.stale}</div>{/if}
     <div class="keys">
       <button class="main" onclick={() => commands.cardOpenToday()}>Open Today{#if held}<kbd>↵</kbd>{/if}</button>
-      <button onclick={() => commands.cardDismiss()}>Later{#if held}<kbd>esc</kbd>{/if}</button>
+      <button onclick={() => commands.cardDismiss()}>Close{#if held}<kbd>esc</kbd>{/if}</button>
       {#if hint}<span class="hint">{hint}</span>{/if}
     </div>
+  {/if}
+  {#if line}
+    <!-- Issue 1361, AC-2: a step a second, by transform alone; Rust says when it stops or goes on.
+         Full half a second early, so the card is never closed before the last step is drawn. -->
+    {#key line}
+      <i
+        class="time-left" class:running={line.running} aria-hidden="true"
+        style:--used={1 - line.left_ms / line.total_ms} style:--left="{Math.max(0, line.left_ms - 500)}ms" style:--steps={Math.max(1, Math.ceil(line.left_ms / 1000))}
+      ></i>
+    {/key}
   {/if}
 </div>
 {/if}
 
 <style>
   .card {
-    width: 100%; height: 100%; padding: var(--space-5); border-radius: var(--radius-sheet);
+    position: relative; width: 100%; height: 100%; padding: var(--space-5); border-radius: var(--radius-sheet);
     background: var(--color-pill-bg); box-shadow: inset 0 0 0 1px var(--color-pill-border-strong); color: var(--color-pill-label);
     font: var(--text-callout) var(--font-system); overflow: hidden;
   }
@@ -224,6 +266,9 @@
   button.more { flex: none; height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
   /* docs/DESIGN.md, "Behaviour", in the pill's dark tokens: a disabled button keeps the card's
      button fill (never the accent) and shows its label in the tertiary colour (issue 525). */
+  .time-left { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--color-pill-accent-text); transform: scaleX(var(--used)); transform-origin: left; }
+  .time-left.running { animation: fill var(--left) steps(var(--steps)) forwards; }
+  @keyframes fill { to { transform: scaleX(1); } }
   button:disabled { color: var(--color-pill-label-tertiary); cursor: default; }
   button.main:disabled { background: var(--color-pill-hover); }
 </style>

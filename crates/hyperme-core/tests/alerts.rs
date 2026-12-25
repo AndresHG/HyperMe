@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
     Airtime, Conditions, Enter, May, Moment, Place, Row, State, View, close, follow_zone, join_key,
-    may_say, meetings_ahead, next, next_change, reconcile, view, wanted,
+    may_say, meetings_ahead, next, next_change, only_ahead, reconcile, view, wanted,
 };
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, Meeting};
@@ -1014,6 +1014,31 @@ fn a_press_answers_what_it_is_about() {
     assert_eq!(alert(&rows, &tasks, &meetings, now), None);
 }
 
+/// AC-21 (R-20): Later offers a to-do's own time only while it is the one to-do shown, and by its
+/// alert ahead alone; a meeting beside it changes nothing. Let go, the alert ahead leaves the one at
+/// its time.
+#[test]
+fn its_own_time_is_offered_on_the_alert_ahead() {
+    let tasks = [due(1, 12, 0), due(2, 12, 1)];
+    let meetings = [meeting("m", at(11, 52))];
+    let rows = plan(&[], &tasks, &meetings, at(9, 0), &Madrid);
+    let offered = |now| {
+        let view = alert(&rows, &tasks, &meetings, now).unwrap();
+        only_ahead(&view).map(|t| t.id)
+    };
+    assert_eq!(offered(at(11, 50)), Some(1));
+    assert_eq!(offered(at(11, 51)), None, "two to-dos");
+    let one = plan(&[], &tasks[..1], &[], at(9, 0), &Madrid);
+    let view = alert(&one, &tasks, &[], at(12, 0)).unwrap();
+    assert_eq!(only_ahead(&view), None, "its time has come");
+
+    let ahead = alert(&one, &tasks, &[], at(11, 50)).unwrap().keys;
+    let closed = close(&one, &ahead[0], State::LetGo, at(11, 50));
+    let closed = plan(&closed, &tasks[..1], &[], at(11, 51), &Madrid);
+    assert_eq!(alert(&closed, &tasks, &[], at(11, 59)), None);
+    assert!(alert(&closed, &tasks, &[], at(12, 0)).is_some());
+}
+
 /// AC-6 (R-15): an hour passed by flying east waits at once; one answered does not wait again after
 /// flying back west.
 #[test]
@@ -1070,6 +1095,13 @@ fn who_may_speak() {
             May::Nothing,
         ),
         (Conditions { busy: true, ..free }, May::WhatIsUp),
+        (
+            Conditions {
+                choosing: true,
+                ..free
+            },
+            May::WhatIsUp,
+        ),
         // Two minutes left alone pass a card, but nothing else that holds.
         (card(119), May::Nothing),
         (card(120), May::Everything),

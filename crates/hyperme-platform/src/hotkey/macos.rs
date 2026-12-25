@@ -4,9 +4,11 @@
 //!
 //! Listen-only means keys still reach the app in front: Esc too, and Fn, so macOS's own Globe
 //! key action (emoji picker or dictation) still runs unless the user sets it to "Do Nothing".
+//! A chord that must not reach it is also registered with macOS ([`HeldChord`], #1493).
 
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
@@ -18,6 +20,7 @@ use foreign_types::ForeignType;
 use hyperme_core::config::Hotkey;
 use hyperme_core::dictation::Event;
 use hyperme_core::traits::{Error, ErrorKind};
+use objc2::MainThreadMarker;
 use tokio::sync::mpsc;
 
 use super::{Kind, Matcher, RawKey};
@@ -140,6 +143,148 @@ impl HotkeyListener {
                 kind: ErrorKind::Device,
                 message: "the hotkey listener stopped".to_owned(),
             }),
+        }
+    }
+}
+
+/// The system calls of a registered hotkey. Carbon is a system framework, and this is the only
+/// call in macOS that keeps one chord from the app in front without an active event tap.
+#[allow(unsafe_code)]
+mod carbon {
+    use std::ffi::c_void;
+
+    /// `EventHotKeyID`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct HotKeyId {
+        pub signature: u32,
+        pub id: u32,
+    }
+
+    /// `EventTypeSpec`.
+    #[repr(C)]
+    pub struct EventType {
+        pub class: u32,
+        pub kind: u32,
+    }
+
+    /// `kEventClassKeyboard`, `kEventHotKeyPressed`.
+    pub const HOT_KEY_PRESSED: EventType = EventType {
+        class: u32::from_be_bytes(*b"keyb"),
+        kind: 5,
+    };
+
+    pub type Handler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        pub fn GetApplicationEventTarget() -> *mut c_void;
+        /// When the event happened and what time it is, in seconds on one clock of Carbon's own.
+        pub fn GetEventTime(event: *mut c_void) -> f64;
+        pub fn GetCurrentEventTime() -> f64;
+        pub fn InstallEventHandler(
+            target: *mut c_void,
+            handler: Handler,
+            count: usize,
+            types: *const EventType,
+            data: *mut c_void,
+            out: *mut *mut c_void,
+        ) -> i32;
+        pub fn RegisterEventHotKey(
+            keycode: u32,
+            modifiers: u32,
+            id: HotKeyId,
+            target: *mut c_void,
+            options: u32,
+            out: *mut *mut c_void,
+        ) -> i32;
+    }
+}
+
+/// What a press of the held chord does. Set once: the registration lasts until the process ends.
+static PRESSED: OnceLock<Box<dyn Fn(Instant) + Send + Sync>> = OnceLock::new();
+
+/// macOS calls this on the main thread at each press of the held chord, once however long it is
+/// held. The listener usually tells of the same press; [`Presses`](super::Presses) counts it once.
+extern "C" fn held_chord_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {
+    // SAFETY: Carbon hands its handler the event it is handling; the calls only read two times.
+    #[allow(unsafe_code)]
+    let ago = unsafe { carbon::GetCurrentEventTime() - carbon::GetEventTime(event) };
+    if let Some(act) = PRESSED.get() {
+        act(super::pressed_ago(ago, Instant::now()));
+    }
+    0
+}
+
+/// A chord registered with macOS so that the app in front does not receive it (#1493). It never
+/// replaces [`HotkeyListener`]: a registration that is refused, or that another app's exclusive one
+/// overrides, never fires. Both report, and [`Presses`](super::Presses) counts each press once.
+#[derive(Debug)]
+pub struct HeldChord {
+    keycode: u32,
+    modifiers: u32,
+}
+
+impl HeldChord {
+    /// `hotkey`, ready to register, from any thread: only with a permit, and `None` where macOS
+    /// cannot hold it ([`super::system_chord`]).
+    pub fn new(_permit: &super::ListenPermit, hotkey: &Hotkey) -> Option<Self> {
+        let (keycode, modifiers) = super::system_chord(hotkey)?;
+        Some(HeldChord { keycode, modifiers })
+    }
+
+    /// Registers it, on the main thread only and once for the life of the process, shared with any
+    /// other app that registers the same chord. `pressed` runs at each press, on the main thread,
+    /// with when the key was pressed.
+    pub fn register(self, pressed: impl Fn(Instant) + Send + Sync + 'static) -> Result<(), Error> {
+        let refused = |message: String| Error {
+            kind: ErrorKind::Device,
+            message,
+        };
+        if MainThreadMarker::new().is_none() {
+            return Err(refused("not on the main thread".to_owned()));
+        }
+        if PRESSED.set(Box::new(pressed)).is_err() {
+            return Err(refused("a chord is held already".to_owned()));
+        }
+        let mut out = std::ptr::null_mut();
+        // SAFETY: on the main thread, as Carbon's event calls ask. The handler is a plain function
+        // that lives as long as the process, the event type is read during the call, and both `out`
+        // pointers are valid for writing. Neither reference is released: both last with the process.
+        #[allow(unsafe_code)]
+        let (handler, registered) = unsafe {
+            let target = carbon::GetApplicationEventTarget();
+            let handler = carbon::InstallEventHandler(
+                target,
+                held_chord_pressed,
+                1,
+                &carbon::HOT_KEY_PRESSED,
+                std::ptr::null_mut(),
+                &mut out,
+            );
+            if handler != 0 {
+                (handler, 0)
+            } else {
+                let id = carbon::HotKeyId {
+                    signature: u32::from_be_bytes(*b"HYPR"),
+                    id: 1,
+                };
+                // Options 0: shared, never exclusive, so another app's same chord still works.
+                let registered = carbon::RegisterEventHotKey(
+                    self.keycode,
+                    self.modifiers,
+                    id,
+                    target,
+                    0,
+                    &mut out,
+                );
+                (0, registered)
+            }
+        };
+        match (handler, registered) {
+            (0, 0) => Ok(()),
+            (0, code) => Err(refused(format!("macOS refused the chord ({code})"))),
+            (code, _) => Err(refused(format!("macOS refused its handler ({code})"))),
         }
     }
 }
@@ -279,6 +424,21 @@ mod tests {
     #[allow(unsafe_code)]
     unsafe extern "C" {
         fn CGEventSetTimestamp(event: *mut core_graphics::sys::CGEvent, stamp: u64);
+    }
+
+    /// #1493: off the main thread nothing is registered, and the caller hears of it. On a thread of
+    /// its own, whatever thread the test runs on, so this never reaches the system.
+    #[test]
+    fn a_chord_registers_on_the_main_thread_only() {
+        let permit = super::super::ListenPermit::check(true, None).unwrap();
+        let chord = Hotkey::Chord {
+            modifiers: vec![hyperme_core::config::Modifier::Option],
+            key: "space".to_owned(),
+        };
+        let held = HeldChord::new(&permit, &chord).unwrap();
+        let refused = std::thread::spawn(move || held.register(|_| {}).is_err());
+        assert!(refused.join().unwrap());
+        assert!(PRESSED.get().is_none());
     }
 
     /// #1224 AC-10: a key event stamped 43 ms ago was pressed 43 ms ago; one without a stamp has

@@ -6,8 +6,8 @@
   //
   // Correct for ground truth edits the text here, beside the audio bar (owner, 30 November 2026;
   // #370, amending spec 267 R-4): the bar keeps working by mouse and by keys that never type,
-  // ⌥Space to play or pause and ⌥⌘← ⌥⌘→ to step 5 s, and the editor keeps its text, caret and
-  // selection.
+  // ⌥⌘← ⌥⌘→ to step 5 s, and the editor keeps its text, caret and selection. Space plays or pauses
+  // while the player has the focus; ⌥Space is the quick panel's alone (#1493).
   import type { Item } from '../lib/ipc';
   import { Button } from '../lib/ui';
   import { dayLabel, timeFormat } from '../lib/format';
@@ -91,10 +91,7 @@
   let root = $state<HTMLDivElement>();
   function onkeydown(e: KeyboardEvent) {
     if (e.ctrlKey || !root || !onTopSheet(root)) return;
-    if (item.has_audio && e.altKey && !e.metaKey && !e.shiftKey && e.code === 'Space') {
-      e.preventDefault();
-      play();
-    } else if (item.has_audio && e.altKey && e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    if (item.has_audio && e.altKey && e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       step(e.key === 'ArrowLeft' ? -STEP : STEP);
     } else if (e.metaKey && !e.altKey && !e.shiftKey && e.key === 'e' && !editing && has('correct')) {
@@ -148,9 +145,13 @@
       <button
         class="play"
         aria-label={mine && player.playing ? 'Pause' : 'Play'}
-        title={player.held ? HELD : mine && player.playing ? 'Pause (⌥Space)' : 'Play (⌥Space)'}
+        title={player.held ? HELD : mine && player.playing ? 'Pause' : 'Play'}
         disabled={player.held}
         onmousedown={(e) => editing && e.preventDefault()}
+        onkeydown={(e) => {
+          // Only Space alone plays: with a modifier it is another shortcut, should it reach the page (#1493).
+          if (e.code === 'Space' && (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey)) e.preventDefault();
+        }}
         onclick={play}
         ><Icon name={mine && player.playing ? 'pause' : 'play'} size={12} /></button
       >
@@ -162,6 +163,12 @@
         value={at}
         aria-label="Position"
         disabled={player.held}
+        onkeydown={(e) => {
+          // On the button beside it Space is the browser's own click.
+          if (e.key !== ' ' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+          e.preventDefault();
+          if (!e.repeat) play();
+        }}
         oninput={(e) => {
           if (!mine) play();
           seek(Number((e.target as HTMLInputElement).value));
@@ -199,7 +206,7 @@
       {#if row.say?.bad}<p class="hint bad" id="correct-error">{row.say.text}</p>{/if}
       <p class="hint">Leave it empty if nothing should have been typed.</p>
       <p class="hint">
-        <kbd>⌥Space</kbd> Play or pause · <kbd>⌥⌘←</kbd><kbd>⌥⌘→</kbd> {STEP} s back or forward · <kbd>⌘↵</kbd> Save · <kbd>Esc</kbd> Cancel
+        <kbd>⌥⌘←</kbd><kbd>⌥⌘→</kbd> {STEP} s back or forward · <kbd>⌘↵</kbd> Save · <kbd>Esc</kbd> Cancel
       </p>
     </div>
   {:else}

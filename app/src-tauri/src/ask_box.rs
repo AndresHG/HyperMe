@@ -92,12 +92,12 @@ impl<I: Inserter + Send> Inserter for FieldInserter<I> {
         self.inner.copy(text).await
     }
 
-    async fn copy_selection(&mut self, wait: std::time::Duration) -> Option<String> {
+    async fn copy_selection(&mut self, wait: std::time::Duration) -> Result<Option<String>, Error> {
         // While a field of the panel holds the keyboard the panel is key, so a copy would read
         // HyperMe's own page, not the app in front (review of PR 461, issue 561): there is no
         // selection to edit.
         if (self.field_has_keyboard)() {
-            return None;
+            return Ok(None);
         }
         self.inner.copy_selection(wait).await
     }
@@ -273,7 +273,7 @@ fn card_of(
 )> {
     use crate::voice_commands::Typed;
     match typed {
-        Typed::Card(step, card) => Some((step, card)),
+        Typed::Card(step, card) => Some((step, card.map(|view| *view))),
         Typed::Chat | Typed::Failed(_) => None,
     }
 }
@@ -452,8 +452,11 @@ mod tests {
         async fn copy(&mut self, _text: &str) -> Result<(), Error> {
             Ok(())
         }
-        async fn copy_selection(&mut self, _wait: std::time::Duration) -> Option<String> {
-            Some("the selection".to_owned())
+        async fn copy_selection(
+            &mut self,
+            _wait: std::time::Duration,
+        ) -> Result<Option<String>, Error> {
+            Ok(Some("the selection".to_owned()))
         }
     }
 
@@ -470,7 +473,7 @@ mod tests {
             Arc::new(|_| {}),
             not_key(),
         );
-        assert_eq!(boxed.copy_selection(wait).await, None);
+        assert_eq!(boxed.copy_selection(wait).await.unwrap(), None);
         let mut free = FieldInserter::new(
             Selected,
             Arc::new(|_: &str, _| Words::Paste),
@@ -479,7 +482,7 @@ mod tests {
             not_key(),
         );
         assert_eq!(
-            free.copy_selection(wait).await.as_deref(),
+            free.copy_selection(wait).await.unwrap().as_deref(),
             Some("the selection")
         );
     }

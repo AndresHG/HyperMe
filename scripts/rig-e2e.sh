@@ -3,16 +3,19 @@
 # the embedded WebDriver server of its two driver plugins (tauri-plugin-wdio-webdriver), with curl
 # over the W3C endpoints as the probe did (rig/probe/run-driver.sh); no Node.
 #
-#   bash scripts/rig-e2e.sh <rig build with the driver> <work folder>
+#   bash scripts/rig-e2e.sh <rig build with the driver> <work folder> [<half>]
+#
+# <half> (1 or 2; issue 1496) runs that half of the tests only (tests_of in scripts/rig-e2e-lib.sh),
+# as e2e.yml's two jobs do; without it, by hand, every test runs.
 #
 # The build is `cargo build -p hyperme-app --features rig,custom-protocol` with
 # TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)". It starts with a scenario (rig.rs): its
 # own folders, speech and cleanup on loopback stand-ins, the Keychain in memory, one scripted key
 # press, and the stand-in Google connector with one account signed in (spec 975); the driver is
 # registered only under that scenario. A packet capture runs for the whole run (AC-32). Writes <work folder>/e2e.tap for
-# scripts/rig-ledger.sh (`# e2e`, one line per test, `# exit N` last), so its tests are named
+# scripts/rig-ledger.sh (`# e2e`, `# part <k> of 2` for a half, one line per test, `# exit N` last), so its tests are named
 # `e2e::<test>`, and prints the same lines. Exits non-zero when any test is not ok, or when a test
-# listed in scripts/rig-e2e-lib.sh did not report exactly once (e2e_verdict). A test on
+# of the run, listed in scripts/rig-e2e-lib.sh, did not report exactly once (e2e_verdict). A test on
 # rig/awaiting-checks.txt was added red before the slice that makes it pass: it must report
 # `not ok` once, and its `ok` is red until that slice takes it off the list. The tests themselves
 # are in that file, which scripts/test-rig-e2e.sh checks offline.
@@ -31,8 +34,8 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-e2e.sh
 
-if [ $# -ne 2 ]; then
-  echo "usage: bash scripts/rig-e2e.sh <rig build with the driver> <work folder>" >&2
+if [ $# -ne 2 ] && [ $# -ne 3 ]; then
+  echo "usage: bash scripts/rig-e2e.sh <rig build with the driver> <work folder> [<half>]" >&2
   exit 2
 fi
 # Absolute, as a restart would start it (current_exe), so the Restart test can look for it.
@@ -71,7 +74,9 @@ session=""
 baseline=0
 # shellcheck source=scripts/rig-e2e-lib.sh
 . "$root/scripts/rig-e2e-lib.sh"
+if [ $# -eq 3 ]; then tests=$(tests_of "$3") || exit 2; fi
 echo "# e2e" > "$tap"
+if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi
 
 trap 'stop; capture_stop' EXIT
 finish() {
@@ -140,7 +145,7 @@ finish() {
 # BOX_SAID 1.5 s after each end of speech, so the box's "Writing…" can be read. `cards`, no press
 # and no Google account: one task due 11 to 12 minutes after the scenario is written (`due_at`),
 # whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
-# two minutes, since its panel stays open about a minute. #1333's `historyoff`, no press and no
+# two minutes, since its panel stays open about a minute. #1333's `historyoff`, no press of its own and no
 # Google account: history is off over a store of failed dictations (start_app). #1429's `rebuild`, no
 # timed press: its second launch is over old stores (start_app). `idle` is `chat`
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
@@ -150,7 +155,7 @@ finish() {
 # streams and recognizer are made up, and the cleanup stand-in answers with notes a request that
 # holds what was said.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -169,6 +174,10 @@ scenario() {
   fi
   # Spec 1037 AC-10: a command stage 1 cannot decide, said with the name.
   if [ "$1" = auto ]; then said="Hyper, pasa lo del seguro del coche al lunes"; fi
+  # Spec 1291 AC-11: an edit of the words selected, whose answer is the start's reply.
+  if [ "$1" = giveway ]; then said="Hyper, make this shorter"; fi
+  # #1567: four commands over the same selected text; the last one's words come after the list.
+  if [ "$1" = selected ]; then said="Hyper, add a task to $SELECTED_THIS"; fi
   if [ "$1" = languages ]; then
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
@@ -202,11 +211,17 @@ scenario() {
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
+    if [ "$1" = giveway ]; then echo 'selection = "Thank you for the kind invitation, Thursday at one works well for me."'; fi
+    if [ "$1" = selected ]; then echo "selection = \"$SELECTED_TEXT\""; fi
     echo "[speech]"
     echo "transcript = \"$said\""
     if [ "$1" = dictations ]; then
       printf 'transcripts = ["the lighthouse keeper waved", "%s"]\n' \
         "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
+    fi
+    if [ "$1" = selected ]; then
+      printf 'transcripts = ["Hyper, add a task to %s", "Hyper, add a task to %s", "Hyper, add a task to %s"]\n' \
+        "$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_LOST"
     fi
     echo "delay_ms = $delay"
     if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
@@ -257,9 +272,35 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Issue 1361: the three done cards.
+    printf "[[commands]]\nwhen = \"feed the cat\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"feed the cat"}]}'
+    printf "[[commands]]\nwhen = \"water the plants\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"water the plants"}]}'
+    printf "[[commands]]\nwhen = \"buy the stamps\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"buy the stamps"}]}'
     # #1345: the first day and due time a task gets, for the undo on the Commands page.
     printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
       '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
+    # Spec 1291 AC-17 (`cards`): a due time given to a put-off to-do, today on whichever whole hour
+    # the test's clock has ahead, or past the Monday it is put off to.
+    if [ "$1" = cards ]; then
+      for hour in $(seq -w 0 23); do
+        printf "[[commands]]\nwhen = \"library card, due today at %s:00\"\ntool = \"update_task\"\narguments = '%s'\n" \
+          "$hour" "{\"task\":\"the library card\",\"due\":\"today at $hour:00\"}"
+      done
+      printf "[[commands]]\nwhen = \"the garden tools\"\ntool = \"update_task\"\narguments = '%s'\n" \
+        '{"task":"the garden tools","due":"in two weeks at 17:00"}'
+    fi
+    # #1567: what the commands stand-in answers to the four commands; the lost one it takes for
+    # dictation, which is the "Didn't understand" card.
+    if [ "$1" = selected ]; then
+      for title in "$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_THIS"; do
+        printf "[[commands]]\nwhen = \"%s\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+          "$title" "{\"tasks\":[{\"title\":\"$title\"}]}"
+      done
+      printf "[[commands]]\nwhen = \"%s\"\ntool = \"just_dictation\"\narguments = '{}'\n" "$SELECTED_LOST"
+    fi
     # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
     if [ "$1" = auto ]; then
       printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"
@@ -304,7 +345,11 @@ scenario() {
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
-    printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
+    # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own.
+    case "$1" in
+      giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
+      *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
+    esac
     if [ "$1" != main ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi

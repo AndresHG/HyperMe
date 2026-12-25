@@ -26,6 +26,7 @@
   import MeetingLine from '../../lib/pieces/MeetingLine.svelte';
   import TaskRow from '../../lib/pieces/TaskRow.svelte';
   import WaitingRow from '../../lib/pieces/WaitingRow.svelte';
+  import { touches } from '../touches';
 
   let { keys, ask = false, onclose }: { keys: string | null; ask?: boolean; onclose: () => void } = $props();
 
@@ -412,15 +413,8 @@
     }
   });
 
-  // A move or press on the sheet keeps it open for two more quiet minutes (R-26); at most one
-  // touch a second reaches Rust.
-  let touchedAt = 0;
-  function touched() {
-    const now = Date.now();
-    if (now - touchedAt < 1000) return;
-    touchedAt = now;
-    commands.sheetTouched();
-  }
+  // A move or press on the sheet keeps it open for two more quiet minutes (R-26).
+  const touched = touches();
 
   onMount(() => {
     const off = on('sheet-key', key);

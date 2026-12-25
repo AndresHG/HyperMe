@@ -133,6 +133,7 @@ pub(super) fn say(title: &str, line: &str) {
         action: "Open".to_owned(),
         link: Some("hyperme://home/meetings".to_owned()),
         copy: None,
+        later: None,
     });
 }
 

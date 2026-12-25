@@ -84,7 +84,7 @@ pub enum CardKey {
     CmdR,
     /// ⌘Z: undo.
     CmdZ,
-    /// 1 to 9: pick a choice.
+    /// 0 to 9: pick a choice.
     Digit(u8),
     /// ↑ and ↓: the quick sheet's rows (spec 391, R-25).
     Up,
@@ -93,6 +93,9 @@ pub enum CardKey {
     CmdUp,
     /// ⌘1 to ⌘9: the quick sheet's tabs (it declares ⌘1 to ⌘4).
     CmdDigit(u8),
+    /// No key: a mouse button went down, on the card or anywhere else. The card is told and the
+    /// click goes where it was going (specs/1291-alerts, R-24).
+    Click,
 }
 
 impl CardKey {
@@ -114,6 +117,7 @@ mod code {
     pub const Z: u16 = 6;
     pub const UP: u16 = 126;
     pub const DOWN: u16 = 125;
+    pub const ZERO: u16 = 29;
     /// 1 to 9 on the main row, in order.
     pub const DIGITS: [u16; 9] = [18, 19, 20, 21, 23, 22, 26, 28, 25];
 }
@@ -142,6 +146,8 @@ pub enum KeyIn {
     },
     /// A key HyperMe posted itself ([`OWN_KEY_TAG`]): it passes and never lets go.
     Ours,
+    /// A mouse button went down: seen only while the card declares [`CardKey::Click`].
+    Click,
 }
 
 /// What to do with one event.
@@ -149,6 +155,8 @@ pub enum KeyIn {
 pub enum Verdict {
     /// Swallow it and run the card's action for this key.
     Take(CardKey),
+    /// Let it through, and run the card's action for it: a click.
+    Tell(CardKey),
     /// Swallow it, no action: the repeat or release of a key the card took.
     Swallow,
     /// Let it through to the app in front.
@@ -180,6 +188,7 @@ fn card_key(code: u16, modifiers: Modifiers) -> Option<CardKey> {
         (code::UP, false) => CardKey::Up,
         (code::DOWN, false) => CardKey::Down,
         (code::UP, true) => CardKey::CmdUp,
+        (code::ZERO, false) => CardKey::Digit(0),
         (code, command) => {
             let n = code::DIGITS.iter().position(|&d| d == code)? as u8 + 1;
             if command {
@@ -232,6 +241,11 @@ impl KeyGate {
                 .is_none_or(|(k, flag)| k != key || flag.load(Ordering::SeqCst))
     }
 
+    /// The card wants to hear of clicks, so the tap must see them.
+    pub fn hears_clicks(&self) -> bool {
+        self.keys.contains(&CardKey::Click)
+    }
+
     pub fn released(&self) -> bool {
         self.released
     }
@@ -259,6 +273,13 @@ impl KeyGate {
     pub fn on(&mut self, event: KeyIn) -> Verdict {
         match event {
             KeyIn::Ours => return Verdict::Pass,
+            KeyIn::Click => {
+                return if !self.released && self.hears_clicks() {
+                    Verdict::Tell(CardKey::Click)
+                } else {
+                    Verdict::Pass
+                };
+            }
             // The release of a key the card took is swallowed whenever it comes.
             KeyIn::Up { code } => {
                 return if self.down.remove(&code) {
@@ -303,7 +324,7 @@ impl KeyGate {
                     }
                 }
             }
-            KeyIn::Up { .. } | KeyIn::Ours => Verdict::Pass,
+            KeyIn::Up { .. } | KeyIn::Ours | KeyIn::Click => Verdict::Pass,
         }
     }
 }
@@ -922,6 +943,36 @@ mod tests {
         assert!(!typing_at(0, 10_000));
         assert!(typing_at(10_000, 10_499));
         assert!(!typing_at(10_000, 10_500));
+    }
+
+    /// Specs/1291-alerts AC-20 (R-24): with the choices of Later open, their digits, 0 among them,
+    /// are the card's; a click anywhere is told and passes, and takes nothing away. A digit it does
+    /// not offer, ⌘0 or a letter reaches the app, lets go, and so does the next digit.
+    #[test]
+    fn the_choices_take_their_digits_and_hear_clicks() {
+        let open = [CardKey::Digit(0), CardKey::Digit(2), CardKey::Click];
+        for other in [
+            down(18, NONE),
+            down(code::ZERO, CMD),
+            down(0, NONE),
+            down(code::RETURN, NONE),
+        ] {
+            let mut gate = KeyGate::new(&open, false);
+            assert!(gate.hears_clicks());
+            assert_eq!(gate.on(KeyIn::Click), Verdict::Tell(CardKey::Click));
+            assert_eq!(
+                gate.on(down(code::ZERO, NONE)),
+                Verdict::Take(CardKey::Digit(0))
+            );
+            assert_eq!(gate.on(down(19, NONE)), Verdict::Take(CardKey::Digit(2)));
+            assert_eq!(gate.on(other), Verdict::Release, "{other:?}");
+            assert_eq!(gate.on(down(19, NONE)), Verdict::Pass);
+            assert_eq!(gate.on(KeyIn::Click), Verdict::Pass);
+        }
+        let mut closed = KeyGate::new(&ANSWER, false);
+        assert!(!closed.hears_clicks());
+        assert_eq!(closed.on(KeyIn::Click), Verdict::Pass);
+        assert_eq!(closed.on(down(code::ZERO, NONE)), Verdict::Release);
     }
 
     /// Digits pick a choice when the card declares them.

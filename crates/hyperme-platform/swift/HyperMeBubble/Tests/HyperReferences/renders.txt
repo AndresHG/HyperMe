@@ -136,6 +136,8 @@ panel-todo-420x520.png
 panel-todo-360x400.png
 panel-todo-empty-420x520.png
 panel-todo-empty-360x400.png
+panel-todo-put-off-420x520.png
+panel-todo-put-off-360x400.png
 panel-todo-mail-grown-420x520.png
 panel-todo-mail-grown-360x400.png
 panel-todo-released-note-420x520.png

@@ -22,6 +22,7 @@ use time::{Date, Duration, PlainDateTime, UtcDateTime};
 
 mod commands;
 mod nudges;
+mod put_off;
 mod runner;
 mod server;
 mod sheet;
@@ -31,6 +32,7 @@ mod today;
 
 pub use commands::*;
 pub use nudges::*;
+pub use put_off::*;
 pub use runner::*;
 pub use server::*;
 pub use sheet::*;
@@ -42,6 +44,13 @@ pub(crate) use crate::rig::clock::RigClock as AppClock;
 /// The app's clock, for everything the daily tasks do and the scheduler waits for: the Mac's own.
 #[cfg(not(feature = "rig"))]
 pub(crate) use hyperme_platform::presence::MacClock as AppClock;
+
+/// In a rig build, somebody is always at the Mac unless a test says otherwise
+/// (`POST /rig/presence/<event>`, spec 1291 slice 2c): a hosted Mac has no hand on it.
+#[cfg(feature = "rig")]
+pub(crate) use crate::rig::clock::input;
+#[cfg(not(feature = "rig"))]
+pub(crate) use hyperme_platform::presence::last_input as input;
 
 /// The scheduler's control channel and the store, kept while the app runs.
 pub struct Tasks {
@@ -230,10 +239,11 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         use tauri_specta::Event as _;
         let app = app.clone();
         crate::events::HomeBlockViewed::listen_any(&app.clone(), move |event| {
-            if event.payload.0 != "today" {
-                return;
+            match page_look(&event.payload.0) {
+                Some(PageLook::Opened) => today_seen(&app),
+                Some(PageLook::Redrawn) => today_shown(&app),
+                None => {}
             }
-            today_seen(&app);
         });
     }
     let app = app.clone();
@@ -252,6 +262,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
                         action: "Fix".to_owned(),
                         link: None,
                         copy: None,
+                        later: None,
                     },
                 };
                 crate::runtime::rise_on_its_own(
@@ -262,6 +273,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
             }
         });
     }
+    tauri::async_runtime::spawn(keep_the_alert(app.clone(), alerts.clone()));
     tauri::async_runtime::spawn(async move {
         let jobs = match job_table(&app, &store).await {
             Ok(jobs) => jobs,
@@ -429,6 +441,43 @@ pub(crate) fn command_rules(
 /// what arrived until now is no longer "new", and Today's part of the mark on Hyper clears;
 /// Home's dot follows the mark, so it stays while a waiting item is unseen (AC-12).
 pub(crate) fn today_seen(app: &tauri::AppHandle) {
+    // An alert that is up is being looked at (specs/1291-alerts, R-9).
+    if let Ok(tasks) = tasks_on(app)
+        && tasks.alerts.looked(AppClock.now())
+    {
+        plan_nudges(app);
+    }
+    today_shown(app);
+}
+
+/// Today opens now for "Pick a day and time" on an alert ([`Alerts::asks_when`]).
+pub(crate) fn asks_when(app: &tauri::AppHandle) {
+    if let Ok(tasks) = tasks_on(app) {
+        tasks.alerts.asks_when();
+    }
+}
+
+/// What Home's Home page says of Today with `HomeBlockViewed`.
+#[derive(Debug, PartialEq, Eq)]
+enum PageLook {
+    /// The user went to the page.
+    Opened,
+    /// HyperMe redrew it where it was, after a sync or a voice command.
+    Redrawn,
+}
+
+fn page_look(payload: &str) -> Option<PageLook> {
+    match payload {
+        "today" => Some(PageLook::Opened),
+        "today-redrawn" => Some(PageLook::Redrawn),
+        _ => None,
+    }
+}
+
+/// Today is on screen, opened or redrawn: what is new there clears. An alert that is up stays: a
+/// Home left open behind another app is redrawn by every sync, and nobody looked (specs/1291-alerts,
+/// R-9).
+fn today_shown(app: &tauri::AppHandle) {
     {
         // A read of Today that began before this look no longer sets the dot (review of PR 538).
         let mut reads = lock_reads();
@@ -508,9 +557,22 @@ impl Reads {
 /// connector's OK may have begun or ended (spec 391, slice 5, R-12).
 pub(crate) fn today_changed(app: &tauri::AppHandle) {
     crate::home::refresh(app, "home");
+    plan_nudges(app);
+    today_follows(app);
+}
+
+/// A to-do was put off, came back or was put back with Home not asking (specs/1291-alerts, R-33):
+/// an open Home reads its list again in place, so what is being typed stays, and the page does not
+/// say it was looked at, which would let go of the alert that has just risen.
+pub(crate) fn today_moved(app: &tauri::AppHandle) {
+    crate::home::refresh(app, "today");
+    today_follows(app);
+}
+
+/// What follows a change in Today outside Home's page: the quick panel and the mark.
+fn today_follows(app: &tauri::AppHandle) {
     // Spec 1049 (#1107): the native panel's To do follows a task added or changed elsewhere.
     crate::quick_panel::mac::todo_changed(app);
-    plan_nudges(app);
     let began = lock_reads().begin();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -541,26 +603,22 @@ impl Ui for AppUi {
     fn refresh(&self) {
         today_changed(&self.0);
     }
-    fn morning(&self, card: &MorningCard, update: bool) {
-        let view = crate::pill::Card::Morning(crate::pill::morning_view_in(
-            card,
-            crate::runtime::card_room(&self.0),
-        ));
+    fn came_back(&self) {
+        today_moved(&self.0);
+    }
+    fn morning(&self, card: &MorningCard, update: bool, moments: Vec<String>) {
+        let view = crate::pill::morning_view_in(card, crate::runtime::card_room(&self.0));
+        let shown = crate::pill::moments_shown(card, &view, moments);
+        let own = crate::pill::OwnCard::morning(shown);
+        let view = crate::pill::Card::Morning(view);
         if update {
-            crate::runtime::show_card(&self.0, view, true);
+            crate::runtime::redraw_morning(&self.0, view, own);
         } else {
-            crate::runtime::rise_on_its_own(&self.0, view, crate::pill::OwnCard::morning());
+            crate::runtime::rise_on_its_own(&self.0, view, own);
         }
     }
-    fn nudge(&self, id: &str, card: &crate::pill::AlertView) {
-        crate::runtime::rise_on_its_own(
-            &self.0,
-            crate::pill::Card::Alert(card.clone()),
-            crate::pill::OwnCard::nudge(id),
-        );
-    }
-    fn gone(&self, id: &str) {
-        crate::runtime::withdraw_alert(&self.0, id);
+    fn alerts(&self) {
+        alerts_changed();
     }
     fn day_began(&self) {
         crate::meetings::tidy(&self.0);
@@ -581,29 +639,59 @@ pub(crate) fn plan_nudges(app: &tauri::AppHandle) {
     }
 }
 
-/// The card of the alert `key` in the words of now, for one that was held; `None` when it has
-/// nothing left to say.
-pub(crate) fn alert_card(app: &tauri::AppHandle, key: &str) -> Option<crate::pill::AlertView> {
-    tasks_on(app).ok()?.alerts.card(key, &AppClock)
+/// Whether today's morning card is still to rise and its time has come (specs/1291-alerts, R-12):
+/// the to-dos wait for it. Not while its job builds it: an alert of to-dos that rises in that moment
+/// gives its place to the card.
+pub(crate) fn morning_due(app: &tauri::AppHandle) -> bool {
+    let (Ok(tasks), Ok(config)) = (tasks_on(app), config(app)) else {
+        return false;
+    };
+    let now = AppClock.now();
+    let (today, _) = today_of(&AppClock, &tasks.rules, now);
+    hyperme_core::schedule::on_presence(&config.tasks.morning(), now, &AppClock)
+        && tasks.store.morning_at(today) == Ok(None)
 }
 
-/// An alert left the screen, answered or let go (specs/1291-alerts, R-7): it never speaks again,
-/// and answered before its task was due, neither does the one at its time. An answer is written
-/// before this returns, so a quit cannot lose it. One let go is written aside: a dictation may be
-/// what took its place, and must not wait for the store.
-pub(crate) fn alert_left(app: &tauri::AppHandle, key: &str, state: hyperme_core::alerts::State) {
+/// Something the alert depends on changed: the plan, who is there, what is on the panel, a
+/// dictation (specs/1291-alerts, section 5). Any thread, any lock held; many at once are one.
+pub(crate) fn alerts_changed() {
+    ALERTS_CHANGED.notify_one();
+}
+
+static ALERTS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The one place that decides what alert is up, for the life of the app: asked by
+/// [`alerts_changed`], and by its own wait only while an alert is up, or one waits for a work of
+/// Hyper's, for a panel that refused it, or for a card left alone or late to rise (R-70).
+async fn keep_the_alert(app: tauri::AppHandle, alerts: Arc<Alerts>) {
+    let mut again: Option<std::time::Duration> = None;
+    loop {
+        match again {
+            Some(wait) => {
+                let _ = tokio::time::timeout(wait, ALERTS_CHANGED.notified()).await;
+            }
+            None => ALERTS_CHANGED.notified().await,
+        }
+        again = crate::runtime::say_alert(&app, &alerts);
+    }
+}
+
+/// The moments `keys` left, answered or let go (specs/1291-alerts, R-7, R-9): they never speak
+/// again, and a to-do answered before it was due is silent at its time. Written before this
+/// returns, so a quit cannot lose an answer.
+pub(crate) fn alert_left(
+    app: &tauri::AppHandle,
+    keys: &[String],
+    state: hyperme_core::alerts::State,
+) {
     let Ok(tasks) = tasks_on(app) else {
         return;
     };
-    let now = AppClock.now();
+    tasks.alerts.left(keys, state, AppClock.now());
     if state == hyperme_core::alerts::State::Answered {
-        tasks.alerts.left(key, state, now);
-        plan_nudges(app);
-        return;
+        for key in keys {
+            crate::waiting_mark::answered(app, &crate::pill::alert_mark(key).0);
+        }
     }
-    let (alerts, app, key) = (tasks.alerts.clone(), app.clone(), key.to_owned());
-    tauri::async_runtime::spawn_blocking(move || {
-        alerts.left(&key, state, now);
-        plan_nudges(&app);
-    });
+    plan_nudges(app);
 }

@@ -138,6 +138,7 @@ pub fn card(missing: Missing) -> Option<AlertView> {
         action: "Fix".to_owned(),
         link: Some(SETUP_LINK.to_owned()),
         copy: None,
+        later: None,
     })
 }
 

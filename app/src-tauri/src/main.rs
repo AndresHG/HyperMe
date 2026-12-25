@@ -450,6 +450,8 @@ fn main() {
                 hyperme_platform::paste::macos::put_back_now();
                 updater::quits(_app);
                 meetings::quit(_app);
+                #[cfg(feature = "rig")]
+                rig::hold_exit();
                 runtime::flush_exports();
                 // #1465: last, so its line says that all of the above ran.
                 #[cfg(feature = "rig")]
@@ -1342,6 +1344,9 @@ mod tests {
             "card_open_today(",
             "card_action(",
             "card_dismiss(",
+            "card_later(",
+            "card_later_back(",
+            "card_later_pick(",
             "answer_copy(",
             "answer_paste(",
             "answer_open(",
@@ -1572,10 +1577,8 @@ mod tests {
         for path in ["fn show_when(", "fn show_card_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
-            // Spec 1291: and the alerts among them are let go.
             assert!(
-                body.contains("std::mem::take(&mut shared.held)")
-                    && body.contains("held_dropped(app, &held)"),
+                body.contains("shared.held.clear()"),
                 "{path} drops held cards"
             );
             assert!(!body.contains("rise_held("), "{path} does not rise them");
@@ -1681,17 +1684,12 @@ mod tests {
 
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
     /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
-    /// named site: the done card's timer (serial-checked) and a second Draft asked for (the open
-    /// one shown again). A new raw take elsewhere fails here.
+    /// named site: a second Draft asked for (the open one shown again). A new raw take elsewhere fails here.
     #[test]
     fn ac7_577_the_command_step_is_taken_only_where_it_cannot_drop_a_draft() {
         let squash = |text: &str| text.split_whitespace().collect::<String>();
         let runtime = include_str!("runtime.rs");
-        let allowed = [
-            ("fn take_step(", 1),
-            ("fn arm_command_card(", 1),
-            ("pub fn draft_asked(", 1),
-        ];
+        let allowed = [("fn take_step(", 1), ("pub fn draft_asked(", 1)];
         let total = squash(runtime).matches("command.take()").count();
         let mut named = 0;
         for (head, count) in allowed {
@@ -1763,5 +1761,36 @@ mod tests {
         let close = body(runtime, "pub fn card_draft_close(");
         assert!(close.contains("dismiss_card_when("));
         assert!(close.contains("pill::shows_command(shared.card.card(), serial)"));
+    }
+
+    /// Spec 1291 R-23 (review of slice 4): once a put-off or its undo is written, nothing that fails
+    /// after it says it was not.
+    #[test]
+    fn a_written_put_off_is_never_called_not_put_off() {
+        let source = include_str!("tasks/put_off.rs");
+        for (head, write) in [
+            (
+                "pub async fn put_off(",
+                "store.revert(steps, false).await.map_err(e)?;",
+            ),
+            (
+                "pub async fn put_back(",
+                "undo_all(back.undo, store).await?;",
+            ),
+        ] {
+            let (_, after) = body(source, head).split_once(write).expect(write);
+            for leaves in [".await?", "map_err(", "n)?;", "return Err"] {
+                assert!(!after.contains(leaves), "{head} {leaves}");
+            }
+        }
+    }
+
+    /// #1361 AC-6: the done card's clock closes only the card it saw, under the lock that changes
+    /// the panel, so never an alert or another command's card.
+    #[test]
+    fn ac6_1361_the_clock_closes_only_what_it_saw() {
+        let watch = body(include_str!("runtime.rs"), "fn watch_done_card(");
+        assert!(watch.contains("settle_when(app, |shared| !shared.busy && card(shared) =="));
+        assert!(!watch.contains("settle(&app)") && !watch.contains("settle(app)"));
     }
 }
