@@ -27,6 +27,8 @@ Shipped with no step here, and why:
   the first two anyway.
 - The checks and the rig themselves (#1221, #1241, #1279, #810, #1277, #1331) and
   what CI runs when (PRs 1242, 1253 and 1423): nothing a person sees.
+- #1360, no Claude or OpenAI model through OpenRouter in the project's own tests and tools: the app
+  never calls that code.
 - #1390's AC-4 and AC-5, a second paste or a voice edit within the 2 seconds: unit tests
   (`pastes_of_two_inserters_restore_the_users_clipboard`,
   `a_restore_due_during_the_copy_is_no_selection`,
@@ -64,7 +66,8 @@ all three, on the candidate's own commit (a new candidate needs new numbers):
   `docs/results/<date>-quick-panel-native-memory.md`. If the script is not on the candidate, the run
   may be of a branch that adds only the script to it. It measures a rig build, not the released app:
   Hyper alone, the web panel and the native panel all come from that one build.
-- `idle-check.yml` against 0.3.4 is green, on normal builds: the record's `idle-compare` line.
+- `idle-check.yml` against 0.3.4 is green, on normal builds: the record's `idle-compare` line. Its
+  memory difference is also read against 1 MB, because a noisy run can be green above that.
 - The coordinator's reading on the owner's Mac is in the same file, and does not disagree with the
   hosted numbers in a way that matters.
 
@@ -126,10 +129,10 @@ The first four run the command behind the button, not the button.
 
 ## The owner's sitting
 
-Two steps, on the installed candidate, once every machine step above but N-4 has passed. N-6 comes
-first.
+Two steps, on the installed candidate, once every machine step above but N-4 and N-35 has passed.
+N-6 comes first. The coordinator takes N-35's reading on the owner's Mac during this sitting.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-6 | [#1441](https://github.com/AndresHG/hyperme/issues/1441): the hop, and [#1243](https://github.com/AndresHG/hyperme/issues/1243): the shadow (spec 1049, 5.2) | On the Mac's own screen, not an external one; Reduce motion off, the quick panel open, N-5 passed | **Open.** "Drag Hyper slowly across the whole screen until the panel changes side, then back, a few times. Then make the panel as tall as it goes and drag it to a place with less room." | The panel is on its new side at once and fades in, in about a tenth of a second. Its shadow comes back a moment later, as after opening. Say if you see a blink, a faint leftover on the old side, or a shadow that comes too late. On GitHub's virtual Mac a leftover showed for one frame, about 17 ms, in 18 of 32 recordings of a hop to a smaller size, never on both sides at once | Taste; N-5 has already checked that the panel changes side [person: P3] | — |
+| N-6 | [#1441](https://github.com/AndresHG/hyperme/issues/1441): the hop, and [#1243](https://github.com/AndresHG/hyperme/issues/1243): the shadow (spec 1049, 5.2) | On the Mac's own screen, not an external one; Reduce motion off, the quick panel open, N-5 passed | **Open.** "Drag Hyper slowly across the whole screen until the panel changes side, then back, a few times. Then make the panel as tall as it goes, by dragging its corner farthest from Hyper, and drag Hyper slowly up and down the screen." | The panel is on its new side at once and fades in, in about a tenth of a second. Its shadow comes back a moment later, as after opening. The tall panel gets shorter as its side runs out of room, then changes side and may be taller there: that is meant. Say if you see a blink, a faint leftover on the old side, or a shadow that comes too late. In about half of the recordings on GitHub's virtual Mac one faint frame, about 17 ms, showed on the old side | Taste; N-5 has already checked that the panel changes side [person: P3] | — |
 | N-29 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-17 | N-6 done | "Use the quick panel as you do every day: open it, change tab, rest the pointer on a mail row, change its size, close it." | It opens and closes softly, the row grows under the pointer, and nothing feels slow or jumps | Taste; the steps above have already checked that each works [person: P3] | — |
