@@ -1823,6 +1823,7 @@ if HYPERME_NO_WALKTHROUGH=1 start_app ending "$ending_scenario"; then
   stop
   if HYPERME_NO_WALKTHROUGH=1 start_app ending-again "$ending_scenario"; then
     # Its sound counts when it holds more than the WAV's header: with that, History offers Retry.
+    # shellcheck disable=SC2329 # called through until_n
     ended_row() {
       sql "SELECT state || CASE WHEN audio_bytes > 44 THEN ' with sound' ELSE ' without sound' END FROM dictations ORDER BY id DESC LIMIT 1" > "$ending/state.txt"
       grep -q '^failed' "$ending/state.txt"
