@@ -41,6 +41,9 @@ pub enum PresenceEvent {
     Asleep,
     Unlocked,
     Locked,
+    /// The displays went dark or came back; the Mac may stay awake and unlocked.
+    DisplaysOff,
+    DisplaysOn,
     /// HyperMe started.
     Launched,
     ClockChanged,
@@ -459,6 +462,8 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
                 self.on_presence(now).await;
             }
             PresenceEvent::Locked => self.unlocked = false,
+            // Only Hyper needs these (`hyper_signals`): a job may run with the displays off.
+            PresenceEvent::DisplaysOff | PresenceEvent::DisplaysOn => {}
             PresenceEvent::ClockChanged | PresenceEvent::ZoneChanged => {
                 self.recompute(now);
                 self.catch_up_all(now).await;

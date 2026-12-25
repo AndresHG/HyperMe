@@ -1388,6 +1388,9 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
     if activity != Activity::HandsFree {
         BUBBLE_SHOWS.store(u8::MAX, Ordering::SeqCst);
     }
+    if activity.listens() {
+        crate::native_bubble::mac::somebody_there(app);
+    }
     // A dictation takes the hover label away (R-7).
     if activity != Activity::Idle {
         crate::bubble::mac::dismiss(app);
