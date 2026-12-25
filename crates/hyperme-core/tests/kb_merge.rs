@@ -680,13 +680,14 @@ fn a_fact_on_both_pages() {
         let (keep, gone) = (of("k", keep), of("g", gone));
         let keep = page("k", "people/K.md", &keep);
         let change = merge(keep, page("g", "people/G.md", &gone), "c1", "")?;
-        Some(known(&after(keep.text, &change)))
+        Some((change.edits.len(), known(&after(keep.text, &change))))
     };
     let home = Placed {
         section: Section::Now,
         line: line.to_owned(),
     };
-    let home = Some(vec![("faaaaaaaaa".to_owned(), home)]);
+    // And no line of it is written again.
+    let home = Some((0, vec![("faaaaaaaaa".to_owned(), home)]));
     assert_eq!(merged(&now, &copy), home);
     assert_eq!(merged(&now, &now), home);
     assert_eq!(merged(&copy.replace("chess", "go"), &now), None);
