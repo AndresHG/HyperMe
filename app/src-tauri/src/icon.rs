@@ -66,7 +66,7 @@ pub fn speed_pill() -> Vec<u8> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn recording() -> Vec<u8> {
     let mut rgba = speed_pill();
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel[..3].copy_from_slice(&[0xff, 0x4d, 0x4f]);
     }
     rgba
