@@ -1096,9 +1096,10 @@ final class QuickPanelTests: XCTestCase {
         let line = try XCTUnwrap(view.noteLabel.font).boundingRectForFont.height
         XCTAssertLessThan(view.noteLabel.frame.height, line * 1.6, "one line")
         XCTAssertLessThan(view.noteLabel.frame.width, view.noteLabel.intrinsicContentSize.width, "cut")
-        // Under the rows, above the ask box.
+        // Under the rows, above the ask box; all in the panel's own coordinates, since the rows and
+        // the lines sit in a stack of their own.
         let note = view.noteLabel.convert(view.noteLabel.bounds, to: view)
-        XCTAssertLessThan(note.maxY, view.rowList.frame.minY + 1)
+        XCTAssertLessThan(note.maxY, view.rowList.convert(view.rowList.bounds, to: view).minY + 1)
         XCTAssertGreaterThan(note.minY, view.askField.frame.maxY - 1)
         // A read that failed with no rows: the red line, never the empty line.
         c.apply(.update(todo {
@@ -1130,7 +1131,7 @@ final class QuickPanelTests: XCTestCase {
         }))
         layout(c)
         let under = view.noteLabel.convert(view.noteLabel.bounds, to: view)
-        XCTAssertLessThan(under.maxY, view.rowList.frame.minY + 1)
+        XCTAssertLessThan(under.maxY, view.rowList.convert(view.rowList.bounds, to: view).minY + 1)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.noteLabel.isHidden)
         c.apply(.close(cause: 0))
@@ -1235,8 +1236,9 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.infoLabel.stringValue, "The GitHub issue is still closed.")
         XCTAssertEqual(view.infoLabel.accessibilityIdentifier(), "info")
         XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.pillLabelSecondary)
-        XCTAssertLessThan(view.infoLabel.frame.maxY, view.rowList.frame.minY + 1)
-        XCTAssertGreaterThan(view.infoLabel.frame.minY, view.askField.frame.maxY - 1)
+        let info = view.infoLabel.convert(view.infoLabel.bounds, to: view)
+        XCTAssertLessThan(info.maxY, view.rowList.convert(view.rowList.bounds, to: view).minY + 1)
+        XCTAssertGreaterThan(info.minY, view.askField.frame.maxY - 1)
         // The design pass (PR #1143): the quiet line starts on the rows' text edge, as the empty
         // line does (DESIGN.md check 2).
         c.apply(.update(todo { $0["rows"] = NSArray(); $0["info"] = "Copied" }))
