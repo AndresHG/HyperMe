@@ -38,6 +38,11 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **O-11 was answered yes on 24 December 2026** (a project's own tool servers): slice 7b, after 7, whose card it uses, and before 8, which
   attacks it. Slices 1 to 7 go on as they are. It changes files the contract check covers, so that runs once more.
 
+**Gate before any version ships deep tasks (25 December):** no version that lets anyone start a deep task ships before the contract check
+has passed on the real Claude Code with slice 7b's final code, the code that ships. A pass on earlier code does not count.
+Slice 4's own pass (41 of 41, 25 December) was on `eec0d41`, before its merge with 0.4's group 2, which changed a covered file
+(`registry.rs`). Open beside it: #1546 (the address rule is outside the covered files), #1547 (Restart with a task running).
+
 ## Hosted checks, now that 0.3.4 is out
 
 Nothing here has run yet: each starts a hosted Mac. In this order, a red one fixed before the next slice merges.
