@@ -139,7 +139,7 @@ finish() {
 # BOX_SAID 1.5 s after each end of speech, so the box's "Writing…" can be read. `cards`, no press
 # and no Google account: one task due 11 to 12 minutes after the scenario is written (`due_at`),
 # whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
-# two minutes, since its panel stays open about a minute. #1333's `historyoff`, no press and no
+# two minutes, since its panel stays open about a minute. #1333's `historyoff`, no press of its own and no
 # Google account: history is off over a store of failed dictations (start_app). `idle` is `chat`
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the

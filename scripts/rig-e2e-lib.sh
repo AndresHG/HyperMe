@@ -134,8 +134,8 @@ tests="$tests panel_dictation_actions"
 # Spec 1049 AC-7 (5.7, R-9; slice 4's mutants): Dictations follows a dictation that ends while it
 # shows, and an opening on Dictations reads first; the same start, after the test above.
 tests="$tests panel_dictations_follow_new_ones"
-# Issue 1261: "Retry last dictation" in the menu-bar menu, last in the same start, since it ends on
-# a dictation of its own.
+# Issue 1261: "Retry last dictation" in the menu-bar menu, in the same start after the panel's,
+# since it ends on a dictation of its own.
 tests="$tests a_failed_dictation_offers_retry_in_the_menu"
 # #1486: Esc once the key is released, then Undo; and with no Undo. The same start, last.
 tests="$tests esc_after_the_release_can_be_undone"
