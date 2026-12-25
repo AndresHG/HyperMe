@@ -1659,6 +1659,62 @@ meet_says_of 1 "a deleted meeting that is sent is seen" 'requests="{\"rig\":3}"'
 meet_says_of 1 "requests that cannot be read prove nothing" 'requests=""' meet_left m1 4 "$left"
 meet_says_of 1 "words left in the store are seen" 'echo "x $MEET_DELETED x" > "$work/data/hyperme.sqlite3"' meet_left m1 4 "$left"
 }
+# #1502: the test of the meetings' settings, with a stand-in for the app and its page. `app` is what
+# it does wrong, if anything.
+meet_choices() { # <app>
+  (
+    app=$1
+    setup "choices-$1" > /dev/null
+    mkdir -p "$(meet_folder m1)"
+    echo x > "$(meet_folder m1)/me.wav"
+    echo 0 > "$work/sent"
+    printf 'cleanup = "off"\nkeep_sound = "30-days"\n' > "$work/data/config.toml"
+    saves() { sed "s/^$1 = .*/$1 = \"$2\"/" "$work/data/config.toml" > "$work/toml" && mv "$work/toml" "$work/data/config.toml"; }
+    meet_settings() { true; }
+    shot() { :; }
+    invoke() { :; }
+    answer() { echo '{"ok":null}'; }
+    rig_get() { echo '{}'; }
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    page_has() { true; }
+    meet_open() { true; }
+    meet_text() { cat "$work/text"; }
+    echo "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" > "$work/text"
+    meet_step() { if grep -q '^cleanup = "cloud"' "$work/data/config.toml"; then echo done; fi; }
+    meet_sent() { cat "$work/sent"; }
+    meet_traffic() { cat "$work/sent"; }
+    meet_quiet() { [ "$(meet_traffic)" = "$1" ]; }
+    meet_whole() {
+      if grep -q '^cleanup = "cloud"' "$work/data/config.toml" || [ "$app" = sends ]; then echo $(($(cat "$work/sent") + 1)) > "$work/sent"; fi
+      echo m1
+    }
+    deletes() { rm -f "$(meet_folder m1)/me.wav"; }
+    meet_pick() {
+      if [ "$1" = "$MEET_WRITES" ]; then
+        [ "$app" = forgets ] || saves cleanup "$2"
+      elif [ "$app" = eager ]; then deletes; touch "$work/asks"
+      elif [ "$app" = early ]; then saves keep_sound "$2"; touch "$work/asks"
+      elif [ "$app" != silent ]; then touch "$work/asks"
+      fi
+    }
+    meet_asks() { [ -e "$work/asks" ]; }
+    meet_press() {
+      saves keep_sound until-notes
+      if [ "$app" != keeps ]; then deletes; fi
+      if [ "$app" = text ]; then : > "$work/text"; fi
+    }
+    meet_report() { if [ -z "$2" ]; then echo ok; else echo "$2"; fi; }
+    the_meeting_settings_are_followed
+  )
+}
+for case in "well|ok" "forgets|Cloud was not saved" "silent|a limit that is met already does not ask" \
+  "eager|sound was deleted before the yes" "early|the limit was saved before the yes" \
+  "keeps|1 files of its sound are left" "text|its text went with the sound: ''" \
+  "sends|with Off something was sent: 1, then 2"; do
+  said=$(meet_choices "${case%%|*}")
+  if [ "$said" = "${case#*|}" ]; then pass "#1502: meeting settings, app '${case%%|*}'"; else fail "#1502: meeting settings, app '${case%%|*}' (it said: '$said')"; fi
+done
 # PR 1091's run 50417365391: after automatic_config the config names the cleanup stand-in's port
 # twice, and the end check read `auto`'s Keychain count as none. The rig's reads still reach it.
 auto_url=$(

@@ -177,6 +177,8 @@ tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
 # AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
 # last, since its card and its row are nobody else's.
 tests="$tests a_whole_meeting close_on_the_card_is_a_no no_sign_no_recording dictated_words_stay_out"
+# #1502: the choices in Settings, each with its effect; it deletes sound, so after those that keep it.
+tests="$tests the_meeting_settings_are_followed"
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
 # System Settings and a save panel come to the front.
 tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
@@ -6563,6 +6565,75 @@ dictated_words_stay_out_fault() {
   until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || echo "the page shows as said: '$(meet_text)'"
 }
 
+# #1502 AC-1, AC-2 (spec 1293, R-27, R-40): the choices in Settings, picked on the page. With Cloud
+# the notes of a meeting are made by themselves. A limit that is met already asks first: until the
+# press nothing is saved and no sound goes; after it the sound goes and the text stays. With Off
+# nothing of the next meeting is sent. Each choice is in config.toml, which the next launch reads.
+MEET_KEEP="Keep the sound"
+MEET_WRITES="Who writes the notes"
+meet_settings() { { home_is_open || open_home home; } && until_n 10 settings_place meetings "!!document.querySelector('#meetings select')"; }
+meet_pick() { # <the choice's name> <value>
+  [ "$(js home "const e = document.querySelector('#meetings select[aria-label=\"$1\"]');
+    if (e) { e.value = '$2'; e.dispatchEvent(new Event('change', { bubbles: true })); } return !!e")" = true ]
+}
+meet_in_config() { grep -Eq "^$1 = \"$2\"" "${data_dir:-$work/data}/config.toml" 2> /dev/null; } # <key> <value>
+meet_asks() { [ "$(js home "return !!document.querySelector('#meetings-ask')")" = "$1" ]; } # <true|false>
+meet_no_sound() { [ -d "$(meet_folder)" ] && [ "$(meet_files "$1")" = 0 ]; } # <id>
+meet_whole() { # a meeting with words of both, read and with its steps over. Prints its id, or fails.
+  local id
+  id=$(meet_begin)
+  [ -n "$id" ] || return 1
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_stop "$id" && until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" && until_n 20 meet_steps_over && echo "$id"
+}
+the_meeting_settings_are_followed() {
+  local why
+  why=$(the_meeting_settings_are_followed_fault)
+  # As the scenario had them, for the tests after it.
+  invoke meet_back settings_set '{"section":"meetings","key":"cleanup","value":"off"}'
+  [ "$(answer meet_back)" = '{"ok":null}' ] || why="${why:-the notes could not be put back}"
+  invoke meet_back settings_set '{"section":"meetings","key":"keep_sound","value":"30-days"}'
+  [ "$(answer meet_back)" = '{"ok":null}' ] || why="${why:-the limit could not be put back}"
+  meet_report the_meeting_settings_are_followed "$why"
+}
+the_meeting_settings_are_followed_fault() {
+  local id sent files traffic
+  meet_settings || { echo "Settings does not show the meetings' choices"; return; }
+  shot home meeting-settings > /dev/null
+  if ! meet_pick "$MEET_WRITES" cloud || ! until_n 10 meet_in_config cleanup cloud; then echo "Cloud was not saved"; return; fi
+  until_n 10 page_has home "After the call, the full text goes to" || { echo "the page does not say who gets the text"; return; }
+  sent=$(meet_sent "$MEET_THEM")
+  id=$(meet_whole) || { echo "no whole meeting with Cloud: $(rig_get /rig/meeting)"; return; }
+  if [ "$(meet_step "$id" notes)" != "done" ]; then echo "with Cloud its notes are '$(meet_step "$id" notes)'"; return; fi
+  if [ "$(meet_sent "$MEET_THEM")" != $((sent + 1)) ]; then echo "with Cloud its text is in $(meet_sent "$MEET_THEM") requests, $sent before"; return; fi
+
+  files=$(meet_files "$id")
+  if [ -z "$files" ] || [ "$files" = 0 ]; then echo "it has no sound to delete"; return; fi
+  meet_settings || { echo "Settings does not open again"; return; }
+  meet_pick "$MEET_KEEP" until-notes || { echo "no choice for the sound"; return; }
+  until_n 10 meet_asks true || { echo "a limit that is met already does not ask"; return; }
+  sleep 2
+  if [ "$(meet_files "$id")" != "$files" ]; then echo "sound was deleted before the yes"; return; fi
+  if meet_in_config keep_sound until-notes; then echo "the limit was saved before the yes"; return; fi
+  meet_press '#meetings-ask' "Delete sound" || { echo "no Delete sound"; return; }
+  until_n 10 meet_in_config keep_sound until-notes || { echo "the limit was not saved after the yes"; return; }
+  until_n 15 meet_no_sound "$id" || { echo "$(meet_files "$id") files of its sound are left"; return; }
+  if ! meet_open "$id" || ! until_n 10 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME"; then
+    echo "its text went with the sound: '$(meet_text)'"
+    return
+  fi
+
+  if ! meet_settings || ! meet_pick "$MEET_WRITES" off || ! until_n 10 meet_in_config cleanup off; then
+    echo "Off was not saved"
+    return
+  fi
+  traffic=$(meet_traffic)
+  meet_whole > /dev/null || { echo "no whole meeting with Off: $(rig_get /rig/meeting)"; return; }
+  sleep 3
+  meet_quiet "$traffic" || echo "with Off something was sent: $traffic, then $(meet_traffic)"
+}
+
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
 # for a test that runs in whichever is running.
 start_of() {
@@ -6612,6 +6683,7 @@ start_of() {
     meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
     a_deleted_meeting_is_neither_read_nor_sent) echo meetings ;;
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
+    the_meeting_settings_are_followed) echo meetings ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
