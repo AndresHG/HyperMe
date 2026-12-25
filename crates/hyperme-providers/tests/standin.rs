@@ -20,11 +20,11 @@ use hyperme_core::sync::{self, EventStore, MailStore, MemoryEvents, MemoryMail, 
 use hyperme_providers::mcp::{AccountAuth, ConnectorError, McpCaller, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT};
 use hyperme_providers::setup::{self, ClientCredentials};
-use hyperme_standin::google::{Message, Seed, Thread};
+use hyperme_standin::google::{Attendee, Event, Message, Seed, Thread};
 use hyperme_standin::{Account, Failure, Script, StandIn};
 use no_tasks::NoTasks;
 use serde_json::{Value, json};
-use time::{Date, Month, Time, UtcDateTime, UtcOffset};
+use time::{Date, Duration as Span, Month, OffsetDateTime, Time, UtcDateTime, UtcOffset};
 
 const TOKEN: &str = "invented-token-rig";
 const OTHER_TOKEN: &str = "invented-token-other";
@@ -210,6 +210,139 @@ async fn the_preset_pulls_store_the_seed() {
         2
     );
     assert_eq!(recorded_tools(&standin), ["search_threads", "list_events"]);
+}
+
+/// Spec 922 AC-14, AC-16 and AC-19, the stand-in's part: the app's own search gets the events of
+/// its days that hold every word wherever Google looks for them, in the order it asked for, one
+/// page after another; with more pages than it reads it knows the list is partial. The guests,
+/// the description and the place do come from the server, so a test that finds none of them in a
+/// model's request proves that the app left them out.
+#[tokio::test]
+async fn list_events_searches_orders_and_pages_as_the_app_asks() {
+    let event = |id: &str, summary: &str, day: Date| Event {
+        id: id.to_owned(),
+        summary: summary.to_owned(),
+        start: format!("{day}T13:00:00Z"),
+        end: format!("{day}T14:00:00Z"),
+        status: "confirmed".to_owned(),
+        ..Event::default()
+    };
+    let today = now().date();
+    let mut events = vec![
+        event("too-old", "Lunch with Ana Ruiz", today - Span::days(90)),
+        event("by-title", "Lunch with Ana Ruiz", today - Span::days(20)),
+        Event {
+            attendees: vec![Attendee {
+                email: "ana.ruiz@example.com".to_owned(),
+                name: Some("Ana Ruiz".to_owned()),
+            }],
+            description: Some("Bring the drawings".to_owned()),
+            location: Some("Room 4".to_owned()),
+            ..event("by-guest", "Design review", today - Span::days(9))
+        },
+        event("one-word", "Ana's birthday", today - Span::days(5)),
+        event("to-come", "Ruiz, Ana: planning", today + Span::days(3)),
+    ];
+    events
+        .extend((1..=12).map(|n| event(&format!("run-{n}"), "Morning run", today - Span::days(n))));
+    let seed = Seed {
+        events,
+        events_a_page: Some(1),
+        ..Seed::default()
+    };
+    let standin = StandIn::google(vec![account("rig", TOKEN, seed)], None).await;
+    let preset = preset();
+    let caller = caller(&standin, &preset);
+    let pull = preset
+        .pulls
+        .iter()
+        .find(|p| p.tool == "list_events")
+        .unwrap();
+    let search = async |words: &str, days: i64| {
+        let from = today - Span::days(60);
+        let to = OffsetDateTime::from(now()) + Span::days(days);
+        sync::search_events(
+            &caller,
+            "google:rig",
+            pull,
+            Some(words),
+            (from, to),
+            now(),
+            &Utc,
+        )
+        .await
+        .unwrap()
+    };
+
+    let found = search("ana ruiz", 7).await;
+    assert!(found.whole);
+    assert_eq!(found.events.len(), 3, "{found:?}");
+    let titles: Vec<&str> = found
+        .events
+        .iter()
+        .map(|f| f.event.title.as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Ruiz, Ana: planning",
+            "Design review",
+            "Lunch with Ana Ruiz"
+        ]
+    );
+    // One page an event, each after the first asked by the token of the one before it.
+    assert_eq!(recorded_tools(&standin).len(), 3);
+    // Up to now, what is to come is not there.
+    assert_eq!(search("ana ruiz", 0).await.events.len(), 2);
+
+    let partial = search("run", 0).await;
+    assert!(!partial.whole);
+    assert_eq!(partial.events.len(), 10, "{partial:?}");
+
+    // The guest is in the answer itself.
+    let calendar = server("calendar", &standin.calendar_url(), TOKEN);
+    let raw = calendar
+        .call_tool(
+            "list_events",
+            args(json!({"fullText": "drawings"})),
+            &["list_events".to_owned()],
+        )
+        .await
+        .unwrap();
+    let raw = &raw.content[0].as_text().unwrap().text;
+    for held in ["ana.ruiz@example.com", "Bring the drawings", "Room 4"] {
+        assert!(raw.contains(held), "{held} is not in {raw}");
+    }
+}
+
+/// Spec 922 AC-18, the stand-in's part: a hold keeps only the calls whose arguments hold its text,
+/// until the test lets go; the calendar's other reads are answered at once.
+#[tokio::test]
+async fn a_search_is_held_until_it_is_let_go() {
+    let standin = standin().await;
+    standin.add_script(Script::Hold {
+        tool: "list_events".to_owned(),
+        holding: "fullText".to_owned(),
+    });
+    let calendar = server("calendar", &standin.calendar_url(), TOKEN);
+    let allow = ["list_events".to_owned()];
+    calendar
+        .call_tool("list_events", args(json!({"pageSize": 1})), &allow)
+        .await
+        .unwrap();
+    let search = calendar.call_tool("list_events", args(json!({"fullText": "review"})), &allow);
+    let mut search = std::pin::pin!(search);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut search)
+            .await
+            .is_err()
+    );
+    standin.release();
+    search.await.unwrap();
+    assert_eq!(
+        lines_of(&standin, "list_events"),
+        [(200, false), (200, true)]
+    );
 }
 
 /// AC-4: `create_draft` adds one draft that `list_drafts` then lists; nothing sends.

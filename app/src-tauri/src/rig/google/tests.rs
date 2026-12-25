@@ -422,7 +422,7 @@ fn an_event_is_placed_later_today() {
 }
 
 /// Spec 1049 AC-7 (Join on the event to come), issue #1154: at any hour a run starts, in any zone,
-/// each panel seed's event with the meeting link is the next one to come: no other event is under
+/// each seed's event of the day (the panel's holds the meeting link) is the next one to come: no other event is under
 /// way or starts before it. The seed's other event, dated to the run, landed at 15:00 UTC on the
 /// run's day, so from 14:00 to 16:00 UTC Join opened nothing.
 #[test]
@@ -430,16 +430,19 @@ fn the_event_with_the_link_is_always_the_next() {
     use time::macros::{datetime, offset};
     let at =
         |s: &str| OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap();
-    for (name, offset) in ["panel.toml", "panel-http.toml"].into_iter().flat_map(|n| {
-        [
-            offset!(-10),
-            offset!(-2),
-            offset!(UTC),
-            offset!(+1),
-            offset!(+9),
-        ]
-        .map(|o| (n, o))
-    }) {
+    for (name, offset) in ["panel.toml", "panel-http.toml", "agent.toml"]
+        .into_iter()
+        .flat_map(|n| {
+            [
+                offset!(-10),
+                offset!(-2),
+                offset!(UTC),
+                offset!(+1),
+                offset!(+9),
+            ]
+            .map(|o| (n, o))
+        })
+    {
         for minutes in (0..24 * 60).step_by(10) {
             let now = datetime!(2027-01-15 00:00 UTC) + time::Duration::minutes(minutes);
             let seed = later_today(dated_to(rig_seed(name), now).unwrap(), now, offset).unwrap();

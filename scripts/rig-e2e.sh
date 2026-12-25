@@ -139,10 +139,13 @@ finish() {
 # and no Google account: one task due 11 to 12 minutes after the scenario is written (`due_at`),
 # whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
 # two minutes, since its panel stays open about a minute. `idle` is `chat` with no thread and a
-# quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Every start scripts the two add_tasks
-# calls of #1027.
+# quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Spec 922's `agent`, no timed press: its
+# config gets a model that may run the agent after its first launch (agent_config); its tests press
+# in the order of AGENT_SPOKEN, one transcript a press; the models' calls and words are the lib's
+# (agent_script), and its calendar is rig/google/agent.toml; a test that reads a step holds the
+# calendar or the model until it has (hold, let_go). Every start scripts the two add_tasks calls of #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead label
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -191,13 +194,14 @@ scenario() {
       echo "day_start = \"$(python3 -c 'import sys, time; print(time.strftime("%H:%M", time.localtime(int(sys.argv[1]))))' "$turn")\""
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
-    if [ "$1" = auto ]; then echo 'selection = ""'; fi
+    if [ "$1" = auto ] || [ "$1" = agent ]; then echo 'selection = ""'; fi
     echo "[speech]"
     echo "transcript = \"$said\""
     if [ "$1" = dictations ]; then
       printf 'transcripts = ["the lighthouse keeper waved", "%s"]\n' \
         "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
     fi
+    if [ "$1" = agent ]; then echo "transcripts = $AGENT_SPOKEN"; fi
     echo "delay_ms = $delay"
     if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
     echo "[cleanup]"
@@ -227,6 +231,7 @@ scenario() {
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
     fi
+    if [ "$1" = agent ]; then agent_script; fi
     if [ "$1" = languages ]; then
       printf '[[keys]]\nat_ms = 110000\nhold_ms = 1600\n'
     fi
@@ -285,12 +290,15 @@ scenario() {
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
+      agent) echo "seed = \"$root/rig/google/agent.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
-    printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
+    # Spec 922 AC-16: `agent`'s account has a name of its own, which no model may get.
+    if [ "$1" = agent ]; then label=$AGENT_LABEL; else label=rig; fi
+    printf '[[google.accounts]]\nlabel = "%s"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' "$label"
     if [ "$1" != main ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi
@@ -335,6 +343,14 @@ start_app() {
     keep_keychain "$1"
     stop
     automatic_config "$data_dir/config.toml" || { say "#   no cleanup stand-in in $data_dir/config.toml"; return 1; }
+    launch "$file" || return 1
+  fi
+  # Spec 922 (slice 1c-3): `agent`, the same way, gets a model that may run the agent.
+  if [ "$1" = agent ]; then
+    keep_keychain "$1"
+    stop
+    agent_config "$data_dir/config.toml" || { say "#   no commands model of the rig's in $data_dir/config.toml"; return 1; }
+    date +%s > "$work/agent/dated.at"
     launch "$file" || return 1
   fi
 }

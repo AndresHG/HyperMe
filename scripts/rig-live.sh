@@ -25,6 +25,9 @@
 #   2c. Automatic with a Commands model on a host of its own: a real press of the dictation key
 #      does not warm that host, a real press of the command key warms it before its command
 #      (spec 1037, R-9);
+#   2g. Hyper as an agent (spec 922, AC-22): its card rises with the step it is on, grows with the
+#      answer and goes with a real Escape, over the fixture; a real Escape while it reads the
+#      calendar stops it (AC-18);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -1510,6 +1513,122 @@ else
 fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
 report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
+data_dir=""
+
+# --- Run 2g: the agent's card (spec 922, AC-22) -------------------------------------------------
+
+# The end-to-end run's calendar, words and model (agent_script, agent_config), "Let Hyper work
+# things out" on in the config. The calendar is held while the step is looked at (hold, let_go).
+# Then the same question again, and a real Escape while the calendar is held (AC-18). The fixture's
+# log is judged from this run's start on: an earlier run's fault is not this one's.
+agent_live="$work/run2g"
+data_dir="$agent_live/data"
+mkdir -p "$agent_live"
+agent_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$agent_live/logs\"
+selection = \"\"
+[speech]
+transcript = \"$AGENT_ASK\"
+delay_ms = 120
+[cleanup]
+text = \"$answer\"
+$(agent_script)
+[google]
+seed = \"$root/rig/google/agent.toml\"
+[[google.accounts]]
+label = \"$AGENT_LABEL\"
+features = [\"calendar\"]"
+card_height() { js pill "const c = document.getElementById('card'); return c && !c.hidden ? Math.round(c.getBoundingClientRect().height) : 0"; }
+agent_up=0
+esc_turn=""
+esc_before=""
+esc_after=""
+if HYPERME_NO_WALKTHROUGH=1 start_app run2g "$agent_scenario"; then
+  stop
+  if agent_config "$data_dir/config.toml" \
+    && awk '{ print } $0 == "[commands]" { print "work_it_out = true" }' "$data_dir/config.toml" > "$data_dir/config.toml.new" \
+    && mv "$data_dir/config.toml.new" "$data_dir/config.toml"; then
+    agent_up=1
+  else
+    say "#   run 2g: its config could not be given a model for the agent"
+  fi
+else
+  stop
+  say "#   run 2g: the rig build's driver did not answer in 60 s"
+fi
+front
+held=$(sel_of "$last_front")
+expect_before=$expect
+expect="$agent_live/expect.txt"
+: > "$expect"
+agent_from=$(wc -l < "$flog")
+fx "mark watch"
+if [ "$agent_up" = 1 ] && HYPERME_NO_WALKTHROUGH=1 start_app run2g-agent "$agent_scenario"; then
+  # The morning card first, so the agent's rises by itself.
+  if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+  hold searches || say "#   run 2g: the calendar could not be held"
+  rig_post /rig/press > "$agent_live/press.json"
+  step_height=0
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    moment agent_card_rose "$held"
+    step_height=$(card_height)
+  else
+    echo "agent_card_rose $held" >> "$expect"
+    say "#   run 2g: no step on the card in 40 s: $(pill_text)"
+  fi
+  let_go
+  if until_n 30 page_has pill "What Hyper used"; then
+    sleep 1
+    moment agent_card_grew "$held"
+    answer_height=$(card_height)
+    if ! is_count "$step_height" || ! is_count "$answer_height" || [ "$answer_height" -le "$step_height" ]; then
+      echo "agent_card_taller $held" >> "$expect"
+      say "#   run 2g: the card did not grow: $step_height points at the step, $answer_height at the answer"
+    fi
+    "$gesture" key escape hid
+    if until_n 10 card_gone; then
+      moment agent_card_left "$held"
+    else
+      echo "agent_card_left $held" >> "$expect"
+      say "#   run 2g: the card still shown 10 s after Escape"
+    fi
+  else
+    printf 'agent_card_grew %s\nagent_card_left %s\n' "$held" "$held" >> "$expect"
+    say "#   run 2g: no answer on the card in 30 s: $(pill_text)"
+  fi
+  # AC-18: the real Escape while the calendar is read, then what a request still going would do.
+  clear_pill
+  hold searches || say "#   run 2g: the calendar could not be held again"
+  rig_post /rig/press > "$agent_live/press2.json"
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    # The card says its keys once it holds them.
+    # shellcheck disable=SC2329 # called through until_n
+    keys_shown() { [ "$(js pill "return !!document.querySelector('#card kbd')")" = true ]; }
+    until_n 3 keys_shown || say "#   run 2g: the step's card does not say its keys"
+    esc_before=$(asked_of rig-agent)
+    "$gesture" key escape hid
+    until_n 5 turn_is "Lucía Prado" 1 "failed:Cancelled" || say "#   run 2g: the turn 5 s after Escape: $(turn_of "Lucía Prado")"
+    let_go
+    # shellcheck disable=SC2329 # called through until_n
+    asked_more() { [ "$(asked_of rig-agent)" != "$esc_before" ]; }
+    until_n 3 asked_more || true
+    esc_after=$(asked_of rig-agent)
+    esc_turn=$(turn_of "Lucía Prado")
+  else
+    let_go
+    say "#   run 2g: no step on the card the second time in 40 s: $(pill_text)"
+  fi
+else
+  printf 'agent_card_rose -\nagent_card_grew -\nagent_card_left -\n' >> "$expect"
+  if [ "$agent_up" = 1 ]; then say "#   run 2g: the rig build's driver did not answer in 60 s after the restart"; fi
+fi
+fx "mark unwatch"
+stop
+sleep 0.5
+tail -n +$((agent_from + 1)) "$flog" > "$agent_live/fixture.log"
+report_check agent_card_keeps_focus focus_verdict "$agent_live/fixture.log" "$agent_live/expect.txt" "$fixture_pid_logged"
+report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc_after"
+expect=$expect_before
 data_dir=""
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------

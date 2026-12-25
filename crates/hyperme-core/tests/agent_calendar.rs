@@ -489,6 +489,33 @@ async fn an_account_whose_read_was_cut_is_named() {
     assert_eq!(calendar.seen.failed(), ["studio"]);
 }
 
+/// R-9, R-14, AC-19: each account has 8 s of its own. One that never answers is given up then and
+/// named, well before the reads of a request end, and what the others found is in the answer.
+#[tokio::test(start_paused = true)]
+async fn agent_slow_account_is_named() {
+    let slow = PagedCalendar {
+        hangs: true,
+        ..PagedCalendar::default()
+    };
+    let quick = PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-03-02")]]);
+    let accounts = vec![
+        account("studio", Some(slow)),
+        account("personal", Some(quick)),
+    ];
+    let model = Scripted::new(vec![last_time(), say("In March [e1].")]);
+    let began = tokio::time::Instant::now();
+    let went = go(&model, accounts, ASKED, &[], true).await;
+    assert_eq!(began.elapsed().as_secs(), 8);
+    let (text, used) = answered(&went.reply);
+    assert_eq!(text, "In March.");
+    assert_eq!(used[0].title, "Lunch with Alex");
+    assert_eq!(
+        note(&went.reply),
+        Some("I could not read this calendar: studio.")
+    );
+    assert!(model.sent()[1].contains("Another calendar of the user's could not be read."));
+}
+
 /// R-14 (review of PR 1413): "the last time" is asked for, and listed, newest first though its
 /// days end today or later, so what is cut off is the oldest; days to come are soonest first.
 #[tokio::test]

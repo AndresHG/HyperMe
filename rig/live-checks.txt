@@ -15,6 +15,13 @@ live::dictations_traced
 # AC-30: the fixture app in front, key and holding its selection after the bubble shown, a click
 # on it, the quick sheet opened and closed, each dictation, a card shown and dismissed.
 live::focus_stays
+# Spec 922 AC-22 (slice 1c-3): Hyper's agent answers a spoken question over the fixture: the card
+# rises with "Looking at your calendar: …", grows with the answer and what it used, and goes with a
+# real Esc; the fixture stays in front, key and with its selection at each, and never lost it.
+live::agent_card_keeps_focus
+# Spec 922 AC-18: a real Esc while the agent reads the calendar keeps the turn as cancelled, and the
+# agent's model gets no further request once the calendar answers.
+live::agent_esc_cancels
 # AC-30: each dictation's text in the fixture's field once, and the clipboard as it was.
 live::paste_lands
 # AC-30: a dictation into the fixture's secure field records nothing.
