@@ -591,7 +591,7 @@ fn clock(token: &str, after_marker: bool) -> Option<(u8, u8, Option<Half>)> {
 
 /// An hour said as a word, after "at" or "a las" (events only): "one" to "twelve", "una" to
 /// "doce".
-fn hour_word(token: &str) -> Option<u8> {
+pub(super) fn hour_word(token: &str) -> Option<u8> {
     Some(match token {
         "one" | "una" => 1,
         "two" | "dos" => 2,
