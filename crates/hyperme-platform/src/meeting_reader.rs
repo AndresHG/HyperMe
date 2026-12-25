@@ -478,7 +478,8 @@ mod tests {
             words(None, " "),
             words(at(950, 1_400), "report"),
             words(at(1_400 + PAUSE_MS, 4_000), " is ready"),
-            Event::StretchEnd { at: at(500, 4_000) },
+            words(at(4_500, 4_800), " now"),
+            Event::StretchEnd { at: at(500, 4_800) },
             words(None, "Thank you"),
             Event::StretchEnd {
                 at: at(6_000, 7_000),
@@ -496,7 +497,7 @@ mod tests {
             heard,
             [
                 turn(500, 1_400, "The report"),
-                turn(1_400 + PAUSE_MS, 4_000, "is ready"),
+                turn(1_400 + PAUSE_MS, 4_800, "is ready now"),
                 turn(6_000, 7_000, "Thank you"),
                 turn(9_500, 9_900, "Bye"),
             ]
@@ -595,7 +596,13 @@ mod tests {
         assert_eq!(all(&path).await, Ok(samples.clone()));
         wav_file::close(&mut file, RATE).unwrap();
         assert_eq!(all(&path).await, Ok(samples));
+        // A path that cannot be opened is not a sound that is missing.
+        assert!(sound(&path.join("x")).is_err());
 
+        // One sample less than its header says.
+        let len = file.metadata().unwrap().len();
+        file.set_len(len - 2).unwrap();
+        assert!(all(&path).await.is_err());
         file.set_len(1_000).unwrap();
         assert!(all(&path).await.is_err());
         wav_file::create(&path, 48_000).unwrap();
