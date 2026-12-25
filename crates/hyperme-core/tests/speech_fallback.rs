@@ -29,6 +29,8 @@ struct Rec {
     /// The second send takes this long (#1481).
     second_takes: std::time::Duration,
     finish_takes: std::time::Duration,
+    /// Every send takes this long (#1481).
+    each_takes: std::time::Duration,
     got: Arc<Mutex<Vec<i16>>>,
     opened: Arc<Mutex<usize>>,
     terms: Arc<Mutex<Vec<String>>>,
@@ -64,6 +66,7 @@ impl LiveSession for RecSession {
         if self.frames == 1 {
             tokio::time::sleep(self.rec.second_takes).await;
         }
+        tokio::time::sleep(self.rec.each_takes).await;
         self.frames += 1;
         self.rec.got.lock().unwrap().extend_from_slice(pcm);
         Ok(())
@@ -187,6 +190,32 @@ async fn a_stalled_send_is_a_drop_and_a_slow_one_is_not() {
                 assert!(error.message.contains("the connection dropped"));
             }
         }
+    }
+}
+
+/// #1481 AC-2: resending to the fallback ends by itself too, after 45 s and twice the audio's
+/// length; a network at half the speed the audio needs still gets through.
+#[tokio::test(start_paused = true)]
+async fn a_resend_that_only_trickles_ends_by_itself() {
+    // 10 s of audio, 100 pieces: 20 s at half speed, and 100 s where the limit is 65 s.
+    for (each, answers, took) in [(ms(200), true, 20_000), (ms(1000), false, 65_000)] {
+        let main = Rec {
+            name: "main",
+            drop_after: Some(0),
+            ..Rec::default()
+        };
+        let spare = Rec {
+            name: "spare",
+            each_takes: each,
+            ..Rec::default()
+        };
+        let both = Fallback::new(Arc::new(main), Some((Arc::new(spare.clone()), via())));
+        let mut session = both.open().await.unwrap();
+        session.send_audio(&vec![1; 10 * 24_000]).await.unwrap();
+        let began = tokio::time::Instant::now();
+        let ended = session.finish().await;
+        assert_eq!(ended.is_ok(), answers, "{ended:?}");
+        assert!(began.elapsed() >= ms(took) && began.elapsed() < ms(took + 500));
     }
 }
 
