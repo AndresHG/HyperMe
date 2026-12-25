@@ -1,0 +1,387 @@
+//! Forget in all the places that hold a fact's words (spec 12, R-19, AC-8i and `forget.md`): what was
+//! not chosen is untouched, and what was leaves no byte. All invented.
+
+mod kb_home;
+
+use hyperme_core::config::Retention;
+use hyperme_core::knowledge::remember::Told;
+use hyperme_core::samples::{SampleFacts, Samples};
+use hyperme_core::tasks::{NewTask, Source, TaskStore};
+use hyperme_core::traits::History;
+use hyperme_platform::forgetting::everywhere::{Item, Places, Shown, forget, look};
+use hyperme_platform::history::{
+    ChatSettings, CommandOutcome, HistorySettings, NewCommand, SqliteHistory,
+};
+use hyperme_platform::remembering::{Answer, Moment, Why, tell};
+use hyperme_platform::sample_store::SampleStore;
+use hyperme_platform::task_store::SqliteTaskStore;
+use kb_home::{Home, files, home, no_byte_of};
+use serde_json::json;
+use time::macros::{date, datetime};
+
+const HEARD: &str = "remember that Ana Ruiz chose the red bicycle";
+const FACT: &str = "chose the red bicycle";
+const PAGE: &str = "people/Ana Ruiz.md";
+
+fn at(at: &str) -> Moment<'_> {
+    Moment {
+        at,
+        today: "2026-03-05",
+    }
+}
+
+const NOW: &str = "2026-03-05T10:00:00.5Z";
+
+/// The folder and, beside it, all the other places.
+struct All {
+    home: Home,
+    history: SqliteHistory,
+    samples: SampleStore,
+    tasks: SqliteTaskStore,
+}
+
+impl All {
+    fn new() -> Self {
+        let home = home();
+        let keep = Retention::Unlimited;
+        let settings = HistorySettings {
+            enabled: true,
+            retention: keep,
+            size_limit_bytes: 1 << 30,
+        };
+        let chat = ChatSettings {
+            keep: true,
+            retention: keep,
+        };
+        let history = SqliteHistory::open(&home.0.join("history"), settings, chat).unwrap();
+        let samples = SampleStore::open(&home.0.join("samples")).unwrap();
+        let tasks = SqliteTaskStore::open(&home.0.join("hyperme.sqlite3")).unwrap();
+        Self {
+            home,
+            history,
+            samples,
+            tasks,
+        }
+    }
+
+    /// "Hyper, remember …" as the app does it: the dictation, the fact and the command's row.
+    fn remembers(&mut self, heard: &str, sentence: &str) -> (String, i64, i64) {
+        let name = if heard.contains("Ana Ruiz") {
+            "Ana Ruiz"
+        } else {
+            "Ana"
+        };
+        let answer = json!({"sentence": sentence, "sensitive": false,
+            "about": {"said": name, "whole": name, "other": ""}});
+        let told = Told::read(&answer, heard, datetime!(2026-03-05 0:00)).unwrap();
+        let mut folder = self.home.folder();
+        let saved = tell(&mut folder, &told, heard, at("2026-03-05T09:00:00.5Z")).unwrap();
+        let Answer::Saved(saved) = saved else {
+            panic!("it asked whose it is");
+        };
+        let spoken = self.dictated(&format!("Hyper, {heard}"));
+        let command = self.command("remember", heard, sentence, Some(spoken));
+        (saved.fact, spoken, command)
+    }
+
+    fn dictated(&mut self, text: &str) -> i64 {
+        let id = self.history.begin(Some("Notes")).unwrap();
+        self.history.append(id, &[7; 160]).unwrap();
+        self.history.done(id, text, text, Some("en")).unwrap();
+        id
+    }
+
+    fn command(&mut self, tool: &str, said: &str, field: &str, spoken: Option<i64>) -> i64 {
+        let command = NewCommand {
+            history_id: spoken,
+            said: Some(said.to_owned()),
+            tool: tool.to_owned(),
+            label: "Label".to_owned(),
+            field: Some(field.to_owned()),
+            fields: Some(json!({ "title": field }).to_string()),
+            steps: Some(json!([format!("Did {field}")]).to_string()),
+            class: "local".to_owned(),
+            outcome: CommandOutcome::Done,
+            link: Some(format!("https://example.com/{}", field.replace(' ', "-"))),
+            undo: Some(json!({ "was": field }).to_string()),
+            trace_key: None,
+            retry_of: None,
+            account: None,
+        };
+        self.history.log_command(command).unwrap()
+    }
+
+    fn asks(&mut self, question: &str, answer: &str) -> i64 {
+        let spoken = self.dictated(question);
+        let asked = self
+            .history
+            .ask_answered(None, question, Some(spoken), answer);
+        asked.unwrap().1
+    }
+
+    async fn todo(&self, title: &str, source: Source) -> i64 {
+        let task = NewTask {
+            title: title.to_owned(),
+            notes: None,
+            day: None,
+            due: None,
+            source,
+            blocked_by: Vec::new(),
+            created_at: 5,
+            arrived_day: date!(2026 - 03 - 05),
+            check_date: false,
+        };
+        self.tasks.add(task).await.unwrap()
+    }
+
+    fn sample(&mut self, id: i64, text: &str) {
+        let facts = SampleFacts {
+            history_id: id,
+            dictated_ms: 5,
+            language: Some("en".to_owned()),
+            transcript: Some(text.to_owned()),
+            first_text: Some(text.to_owned()),
+            ..SampleFacts::default()
+        };
+        self.samples.save(&facts, b"RIFF sound", text).unwrap();
+    }
+
+    fn look(&mut self, fact: &str) -> Shown {
+        let places = Places {
+            history: &mut self.history,
+            samples: &mut self.samples,
+            tasks: &self.tasks,
+        };
+        let (folder, waits) = (&mut self.home.folder(), &mut self.home.store());
+        look(folder, waits, &places, fact, at(NOW)).unwrap()
+    }
+
+    fn forget(&mut self, shown: &Shown, chosen: &[Item]) -> Result<Vec<String>, Why> {
+        let mut places = Places {
+            history: &mut self.history,
+            samples: &mut self.samples,
+            tasks: &self.tasks,
+        };
+        let (folder, waits) = (&mut self.home.folder(), &mut self.home.store());
+        forget(folder, waits, &mut places, shown, chosen, at(NOW))
+    }
+
+    fn command_row(&self, id: i64) -> hyperme_platform::history::CommandRow {
+        self.history.command(id, 0).unwrap().unwrap()
+    }
+}
+
+fn items(shown: &Shown) -> Vec<Item> {
+    shown.may_go.iter().map(|copy| copy.item.clone()).collect()
+}
+
+fn elsewhere(name: &str) -> Source {
+    Source::Mirror {
+        name: name.to_owned(),
+        account: Some("work".to_owned()),
+        reference: "7".to_owned(),
+        url: None,
+        untrusted: true,
+    }
+}
+
+/// AC-8i: every place that has the words is offered with its date and words, and with all of it chosen
+/// no file has a byte of them. What had other words is as it was.
+#[tokio::test]
+async fn all_of_it_chosen() {
+    let mut all = All::new();
+    let (fact, spoken, command) = all.remembers(HEARD, FACT);
+    let note = all.dictated("As agreed, Ana chose the red bicycle.");
+    let added = all.command("add_tasks", "pay for it", "Ana chose the red bicycle", None);
+    let asked = all.asks("What did Ana pick?", "Ana chose the red bicycle.");
+    let todo = all
+        .todo("Pay: Ana chose the red bicycle", Source::HyperMe)
+        .await;
+    all.sample(note, "Ana chose the red bicycle");
+    let other = all.dictated("Lee paints the fence green");
+    let other_command = all.command("add_tasks", "add oat milk", "Buy oat milk", None);
+    let other_question = all.asks("Is it raining?", "Not today.");
+    let other_todo = all.todo("Buy oat milk", Source::HyperMe).await;
+    all.sample(other, "Lee paints the fence green");
+
+    let shown = all.look(&fact);
+    let told: Vec<_> = shown.told.iter().map(|c| (&c.item, &c.words)).collect();
+    assert_eq!(told, [(&Item::Command(command), &vec![HEARD.to_owned()])]);
+    let sample = format!("en-h{note}");
+    assert_eq!(
+        items(&shown),
+        [
+            Item::Dictation(spoken),
+            Item::Question(asked),
+            Item::Command(added),
+            Item::Dictation(note),
+            Item::Todo(todo),
+            Item::Sample(sample.clone()),
+        ]
+    );
+    assert!(shown.may_go.iter().all(|c| c.at_ms.is_some()));
+    assert_eq!(
+        shown.may_go[1].words,
+        ["Ana chose the red bicycle."],
+        "only the line that has them"
+    );
+    assert!(shown.stays.is_empty() && shown.plan.stays.is_empty());
+
+    assert!(all.forget(&shown, &items(&shown)).unwrap().is_empty());
+    for words in ["red bicycle", "red-bicycle"] {
+        no_byte_of(&all.home, words);
+    }
+    for gone in [
+        format!("history/audio/{spoken}.wav"),
+        format!("history/audio/{note}.wav"),
+        format!("history/audio/q-{asked}.wav"),
+        format!("samples/{sample}.wav"),
+    ] {
+        assert!(!all.home.0.join(&gone).exists(), "{gone}");
+    }
+    let row = all.command_row(command);
+    assert_eq!(
+        (&*row.label, row.outcome),
+        ("Label", Some(CommandOutcome::Done))
+    );
+    assert!(row.said.is_none() && row.link.is_none() && !row.can_undo);
+
+    assert!(all.history.item(other).unwrap().unwrap().has_audio);
+    let row = all.command_row(other_command);
+    assert_eq!(row.field.as_deref(), Some("Buy oat milk"));
+    assert!(all.tasks.task(other_todo).await.unwrap().is_some());
+    assert!(all.samples.has(other) && !all.samples.has(note));
+    let kept = format!("history/audio/q-{other_question}.wav");
+    assert!(all.home.0.join(kept).exists());
+}
+
+/// AC-8i: with nothing chosen, only the fact and the row of the command that told it go. The rest keeps
+/// every byte.
+#[tokio::test]
+async fn none_of_it_chosen() {
+    let mut all = All::new();
+    let (fact, spoken, command) = all.remembers(HEARD, FACT);
+    let asked = all.asks("What did Ana pick?", "Ana chose the red bicycle.");
+    let todo = all.todo("Ana chose the red bicycle", Source::HyperMe).await;
+    all.sample(spoken, "Ana chose the red bicycle");
+    let kept = |all: &All| {
+        let mut files = files(&all.home.0);
+        files.retain(|path, _| path.contains("/samples/") || path.ends_with(".wav"));
+        files
+    };
+    let before = kept(&all);
+
+    let shown = all.look(&fact);
+    all.forget(&shown, &[]).unwrap();
+    assert!(!all.home.page(PAGE).contains(FACT));
+    assert!(all.command_row(command).said.is_none());
+    assert_eq!(kept(&all), before);
+    let text = all.history.item(spoken).unwrap().unwrap().text;
+    assert_eq!(text, Some(format!("Hyper, {HEARD}")));
+    let question = all.history.search_threads(FACT, None, 10);
+    assert_eq!(question.unwrap().len(), 1, "{asked}");
+    let task = all.tasks.task(todo).await.unwrap().unwrap();
+    assert_eq!(task.title, "Ana chose the red bicycle");
+}
+
+/// AC-8c for these places: anything that changed since the card, or something never shown, and
+/// nothing goes.
+#[tokio::test]
+async fn nothing_goes_that_was_not_shown() {
+    let mut all = All::new();
+    let (fact, spoken, command) = all.remembers(HEARD, FACT);
+    let other = all.dictated("Lee paints the fence green");
+    let shown = all.look(&fact);
+    all.forget(&shown, &[Item::Dictation(other)]).unwrap_err();
+
+    // The same dictation with one more line, which was not on the card.
+    let more = format!("Hyper, {HEARD}\nLee pays on Friday");
+    all.history.replace_text(spoken, &more, Some("en")).unwrap();
+    all.forget(&shown, &[Item::Dictation(spoken)]).unwrap_err();
+    // A new place with the words.
+    let shown = all.look(&fact);
+    all.dictated("so Ana chose the red bicycle");
+    all.forget(&shown, &[]).unwrap_err();
+
+    assert!(all.home.page(PAGE).contains(FACT));
+    assert_eq!(all.command_row(command).said.as_deref(), Some(HEARD));
+    let text = all.history.item(spoken).unwrap().unwrap().text;
+    assert_eq!(text, Some(more));
+    assert!(all.history.item(other).unwrap().is_some());
+}
+
+/// R-19: what comes back with the next sync is named and not offered.
+#[tokio::test]
+async fn a_to_do_from_elsewhere_is_named() {
+    let mut all = All::new();
+    let (fact, ..) = all.remembers(HEARD, FACT);
+    let issue = all
+        .todo("Ana chose the red bicycle", elsewhere("issues"))
+        .await;
+    let shown = all.look(&fact);
+    assert!(!items(&shown).contains(&Item::Todo(issue)));
+    let stays: Vec<_> = shown.stays.iter().map(|s| (&*s.place, &*s.words)).collect();
+    let place = "A to-do that comes from GitHub, Linear or mail";
+    assert_eq!(stays, [(place, "Ana chose the red bicycle")]);
+}
+
+/// AC-8h for these places: words too few to look for are found only where the fact was told, and a
+/// dictation that took the id of a deleted one is not taken for it.
+#[tokio::test]
+async fn short_words() {
+    let mut all = All::new();
+    let (fact, spoken, command) = all.remembers("Ana paints", "paints");
+    let other = all.dictated("Lee paints too");
+    let shown = all.look(&fact);
+    assert!(shown.plan.short);
+    assert_eq!(items(&shown), [Item::Dictation(spoken)]);
+    assert_eq!(shown.told[0].item, Item::Command(command));
+
+    all.history.delete_item(other).unwrap();
+    all.history.delete_item(spoken).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(all.dictated("Lee sings"), spoken);
+    let shown = all.look(&fact);
+    assert_eq!(items(&shown), []);
+    all.forget(&shown, &[]).unwrap();
+    assert!(all.command_row(command).said.is_none());
+}
+
+/// A sample that a stop deleted in part is still offered, and goes.
+#[tokio::test]
+async fn half_a_sample() {
+    let mut all = All::new();
+    let (fact, spoken, _) = all.remembers(HEARD, FACT);
+    all.sample(spoken, "Ana chose the red bicycle");
+    std::fs::write(all.home.0.join("samples/samples.json"), "{}\n").unwrap();
+    all.samples = SampleStore::open(&all.home.0.join("samples")).unwrap();
+    let shown = all.look(&fact);
+    assert!(items(&shown).contains(&Item::Sample(format!("en-h{spoken}"))));
+    all.forget(&shown, &items(&shown)).unwrap();
+    no_byte_of(&all.home, "red bicycle");
+}
+
+/// Something that cannot be deleted stops it before the fact goes: the same card can be made again, and
+/// then it ends.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_cannot_be_deleted_keeps_the_fact() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut all = All::new();
+    let (fact, spoken, command) = all.remembers(HEARD, FACT);
+    let audio = all.home.0.join("history/audio");
+    let mode = |mode| {
+        std::fs::set_permissions(&audio, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let shown = all.look(&fact);
+    mode(0o500);
+    let done = all.forget(&shown, &[Item::Dictation(spoken)]);
+    mode(0o700);
+    done.unwrap_err();
+    assert!(all.home.page(PAGE).contains(FACT));
+    assert_eq!(all.command_row(command).said.as_deref(), Some(HEARD));
+
+    let shown = all.look(&fact);
+    all.forget(&shown, &items(&shown)).unwrap();
+    no_byte_of(&all.home, "red bicycle");
+}

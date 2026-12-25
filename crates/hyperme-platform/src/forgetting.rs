@@ -1,6 +1,8 @@
 //! Forget (spec 12, R-18 and R-19, and `forget.md`): what the card shows, and the erasing of exactly
-//! that. This is the knowledge's own part: its folder, its log and what waits. Nothing in the app
-//! calls it until the other places that hold the words are in too.
+//! that. This is the knowledge's own part: its folder, its log and what waits. The other places are in
+//! [`everywhere`], which is what the app is to call.
+
+pub mod everywhere;
 
 use std::collections::HashSet;
 
@@ -36,6 +38,10 @@ pub struct Plan {
     pub missing: Vec<String>,
     /// Some of its words are too few to be looked for elsewhere.
     pub short: bool,
+    /// What is looked for in the other places.
+    seek: Words,
+    /// What the user said when they told it.
+    heard: Vec<String>,
     forgot: Forgot,
     struck: Vec<Struck>,
     refused: Vec<String>,
@@ -73,6 +79,8 @@ const WAITING: &str = "Waiting for your yes";
 struct Known {
     versions: Vec<Fact>,
     said: Vec<String>,
+    /// Those of `said` that the user told.
+    heard: Vec<String>,
     sources: Vec<From>,
 }
 
@@ -89,6 +97,9 @@ impl Known {
             }
             for detail in change.details.iter().filter(|d| is(&d.fact)) {
                 known.said.push(detail.said.clone());
+                if detail.source.is_none() && !detail.said.is_empty() {
+                    known.heard.push(detail.said.clone());
+                }
                 known.sources.extend(detail.source.clone());
             }
         }
@@ -207,6 +218,7 @@ pub fn look<D: Disk>(
     let before = Known::read(&changes, |id| forgot.before.iter().any(|b| b == id));
     known.versions.extend(before.versions);
     known.said.extend(before.said);
+    known.heard.extend(before.heard);
     known.sources.extend(before.sources);
     let words = known.words();
 
@@ -304,6 +316,8 @@ pub fn look<D: Disk>(
         stays,
         missing,
         short: words.short,
+        seek: words,
+        heard: known.heard,
         forgot,
         struck,
         refused,
@@ -320,13 +334,33 @@ pub fn forget<D: Disk>(
     plan: &Plan,
     now: Moment<'_>,
 ) -> Result<Vec<String>, Why> {
-    if !store.writable()? {
-        return Err(StoreError::ReadOnly.into());
-    }
+    ready(store)?;
     if look(store, waits, &plan.forgot.fact, now)? != *plan {
-        let why = "Something changed since this was shown, so nothing was forgotten";
-        return Err(Why::Other(why.to_owned()));
+        return Err(changed());
     }
+    erase(store, waits, plan, now)
+}
+
+fn ready<D: Disk>(store: &KnowledgeStore<D>) -> Result<(), Why> {
+    if store.writable()? {
+        Ok(())
+    } else {
+        Err(StoreError::ReadOnly.into())
+    }
+}
+
+fn changed() -> Why {
+    let why = "Something changed since this was shown, so nothing was forgotten";
+    Why::Other(why.to_owned())
+}
+
+/// Erases what `plan` has, which was compared just before.
+fn erase<D: Disk>(
+    store: &mut KnowledgeStore<D>,
+    waits: &mut IntakeStore,
+    plan: &Plan,
+    now: Moment<'_>,
+) -> Result<Vec<String>, Why> {
     // First: the fact itself is still there, so after a stop here the same card can be made again.
     waits.forget(&plan.refused, &plan.cut)?;
     let change = Change {

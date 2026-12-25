@@ -29,6 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, Weekday};
 
 use crate::deleted_words::{self, empty_log_after};
+use crate::holding;
 
 /// One entry per schema version: entry n takes `user_version` from n to n + 1.
 const MIGRATIONS: &[&str] = &[
@@ -974,7 +975,13 @@ impl SqliteTaskStore {
         Ok(tasks)
     }
 
-    fn remove_now(&self, id: TaskId) -> Result<(), TaskError> {
+    /// Every row, of any table, that holds `words`: what the user is shown before they forget a fact
+    /// (spec 12, R-19).
+    pub(crate) fn rows_with(&self, words: &Words) -> Result<Vec<holding::Row>, TaskError> {
+        sql(holding::rows(&self.db(), words))
+    }
+
+    pub(crate) fn remove_now(&self, id: TaskId) -> Result<(), TaskError> {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         sql(tx.execute(

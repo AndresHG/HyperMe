@@ -16,10 +16,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use hyperme_core::knowledge::forget::Words;
 use hyperme_core::safe_write;
 use hyperme_core::samples::{SampleFacts, Samples, sample_name};
 use hyperme_core::traits::{DictationId, Error, ErrorKind};
 use serde_json::{Map, Value, json};
+
+use crate::holding;
 
 pub const GOLD: &str = "gold.json";
 pub const RAW: &str = "raw.json";
@@ -35,6 +38,15 @@ fn error(what: impl std::fmt::Display) -> Error {
         kind: ErrorKind::Device,
         message: format!("samples: {what}"),
     }
+}
+
+/// A sample that holds the words of a fact. No `Debug`: they are the user's.
+pub(crate) struct Held {
+    pub name: String,
+    pub dictated_ms: Option<i64>,
+    pub lines: Vec<String>,
+    /// All its texts, to tell whether it is still as it was.
+    pub whole: String,
 }
 
 /// The samples in one folder.
@@ -107,6 +119,60 @@ impl SampleStore {
         }
         let text = serde_json::to_string_pretty(&map).map_err(error)? + "\n";
         self.replace(file, text.as_bytes())
+    }
+
+    /// The samples whose texts hold `words`, and the lines of what a stop left half written, which is
+    /// no sample (spec 12, R-19).
+    pub(crate) fn with(&self, words: &Words) -> Result<(Vec<Held>, Vec<String>), Error> {
+        // By name in every file, so that one a stop deleted in part is found.
+        let mut samples: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+        for file in JSON_FILES {
+            for (name, value) in self.read(file)? {
+                let sample = samples.entry(name).or_default();
+                sample.insert(file.to_owned(), value);
+            }
+        }
+        let mut held = Vec::new();
+        for (name, sample) in samples {
+            let dictated_ms = sample
+                .get(FACTS)
+                .and_then(|facts| facts.get("dictated_ms")?.as_i64());
+            let sample = Value::Object(sample);
+            let lines = holding::once(words.lines_of(&sample));
+            if !lines.is_empty() {
+                held.push(Held {
+                    name,
+                    dictated_ms,
+                    lines,
+                    whole: sample.to_string(),
+                });
+            }
+        }
+        let mut left = Vec::new();
+        for path in self.own_files() {
+            let file = path
+                .file_name()
+                .and_then(|f| f.to_str())
+                .unwrap_or_default();
+            if file.ends_with(".tmp") && !file.contains(".wav.") {
+                let text =
+                    std::fs::read(&path).map_err(|e| error(format!("{}: {e}", path.display())))?;
+                left.extend(words.lines(&String::from_utf8_lossy(&text)));
+            }
+        }
+        Ok((held, left))
+    }
+
+    /// Deletes what there is of the sample with this name.
+    pub(crate) fn delete_named(&mut self, name: &str) -> Result<(), Error> {
+        // The record goes first: a crash after it leaves files no sample points to, which
+        // the next save of the same dictation overwrites.
+        for file in [FACTS, GOLD, RAW, APPS] {
+            self.update(file, name, None)?;
+        }
+        self.remove_wav(name)?;
+        self.names.retain(|_, own| own != name);
+        Ok(())
     }
 
     fn remove_wav(&self, name: &str) -> Result<(), Error> {
@@ -189,14 +255,7 @@ impl Samples for SampleStore {
         let Some(name) = self.name_of(history_id) else {
             return Ok(());
         };
-        // The record goes first: a crash after it leaves files no sample points to, which
-        // the next save of the same dictation overwrites.
-        for file in [FACTS, GOLD, RAW, APPS] {
-            self.update(file, &name, None)?;
-        }
-        self.remove_wav(&name)?;
-        self.names.remove(&history_id);
-        Ok(())
+        self.delete_named(&name)
     }
 
     fn delete_all(&mut self) -> Result<(), Error> {

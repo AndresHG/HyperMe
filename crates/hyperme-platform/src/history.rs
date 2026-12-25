@@ -15,6 +15,7 @@
 
 mod chats;
 mod commands;
+mod holding;
 mod usage;
 
 pub use chats::{ChatSettings, MAIL_KEPT_MS, MailRef, Thread, ThreadId, Turn, TurnId, TurnState};

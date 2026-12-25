@@ -13,6 +13,7 @@ pub mod dictionary_store;
 pub mod field_watcher;
 pub mod forgetting;
 pub mod history;
+mod holding;
 pub mod hotkey;
 pub mod intake_store;
 #[cfg(target_os = "macos")]

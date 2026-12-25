@@ -13,7 +13,7 @@ use hyperme_platform::forgetting::{Plan, forget, look};
 use hyperme_platform::knowledge_store::{Disk, KnowledgeStore, OnDisk};
 use hyperme_platform::learned;
 use hyperme_platform::remembering::{Moment, Why};
-use kb_home::{AT, Home, MIXED, Stops, TEXT, home};
+use kb_home::{AT, Home, MIXED, Stops, TEXT, files, home, no_byte_of};
 
 const ANA: &str = "people/Ana Ruiz.md";
 const ACME: &str = "organisations/Acme.md";
@@ -46,28 +46,6 @@ fn plan(home: &Home, fact: &str) -> Plan {
 
 fn forgets(home: &Home, plan: &Plan) -> Result<Vec<String>, Why> {
     forget(&mut home.folder(), &mut home.store(), plan, at(NOW))
-}
-
-/// Every file there is, the log and the database included.
-fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut all = BTreeMap::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            all.extend(files(&path));
-        } else {
-            all.insert(path.display().to_string(), std::fs::read(&path).unwrap());
-        }
-    }
-    all
-}
-
-#[track_caller]
-fn no_byte_of(home: &Home, words: &str) {
-    for (path, bytes) in files(&home.0) {
-        let text = String::from_utf8_lossy(&bytes);
-        assert!(!text.contains(words), "{words} is in {path}");
-    }
 }
 
 fn stays(plan: &Plan) -> Vec<(&str, &str)> {

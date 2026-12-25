@@ -168,3 +168,25 @@ impl Disk for Stops {
         self.at(|| OnDisk.remove(path, still))
     }
 }
+
+/// Every file there is, the log and the database included.
+pub fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut all = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            all.extend(files(&path));
+        } else {
+            all.insert(path.display().to_string(), std::fs::read(&path).unwrap());
+        }
+    }
+    all
+}
+
+#[track_caller]
+pub fn no_byte_of(home: &Home, words: &str) {
+    for (path, bytes) in files(&home.0) {
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(words), "{words} is in {path}");
+    }
+}
