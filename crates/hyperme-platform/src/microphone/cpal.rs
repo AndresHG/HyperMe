@@ -200,7 +200,8 @@ where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let mut block = Vec::new();
+    // Room for any block a device gives, so that the audio thread does not allocate.
+    let mut block = Vec::with_capacity(8192);
     device.build_input_stream(
         *config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
