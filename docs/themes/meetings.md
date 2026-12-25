@@ -48,6 +48,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - Memory in the hour: the recognizers' part alone grows about 9 MB, at 8 times real speed, against the rule's 10 for everything. A night's run at real speed comes next; the rule itself is judged in slice 1, with capture and the window.
 - Who writes the notes: a full choice, planned in the spec's section 7. Its free part is done. He said yes to the paid part on 24 December, up to USD 10, and starts it himself (7.1).
 - Real meetings for the second reading (7.2): everybody on them has agreed, and none is of his day job. None is known yet; where they come from is the owner's.
+- The words of the menu while an update waits: "The update waits until the meeting ends" is proposed ([#1489](https://github.com/AndresHG/hyperme/issues/1489)). The owner's.
 
 ## Budgets
 
@@ -87,6 +88,9 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - A question of Stop and delete belongs to the place where it was asked, the sign or the page (`Place` in `meetings.rs`): closing Home does not answer one
   asked on the sign, and each meeting keeps its own. On the sign no press on it counts in its first 500 ms, since it comes up where Stop and delete was.
 - The Mac and its screen are kept awake while anything is recorded (R-17): `Awake` in `meeting_loop.rs` holds `KeepAwake` (`power.rs`).
+- An update waits for the meeting (R-17). `update.rs` decides, `updater.rs` installs and restarts as two steps, and each looks at
+  `meetings::holds_update` just before: a card "Transcribe?", anything recorded, or a question of Stop and delete that is on a
+  screen, or not written down yet, which the next launch would not know of. One left by the last run holds only while its page is open. `meetings::changed` tells the updater, so nothing is polled. Settings' own Restart does not wait.
 - `app/src-tauri/src/meetings/ask.rs`: "Start meeting" in the menu and "Transcribe?" on the pill's panel. It alone gives a yes, once, for the card that was
   shown and as it was painted (`Asking` in `meeting_sign.rs`), and none in the card's first 500 ms; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
 - Permissions: the microphone's state is asked of macOS before the card and after a start that was refused, and the alert of

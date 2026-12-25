@@ -508,10 +508,12 @@ pub fn to_do(item: &Item, title: &str, today: Date, now_ms: i64) -> Result<NewTa
 enum Wait {
     /// The question of Stop and delete has no answer yet, where it was asked: on the page, on the
     /// red sign or on both. On neither when the last run left it open, or when its answer could not
-    /// be written down. Whether it is `written` for the next launch.
+    /// be written down; then its page asks `again` while it is open, and leaving it is no answer.
+    /// Whether it is `written` for the next launch.
     Question {
         page: bool,
         sign: bool,
+        again: bool,
         written: bool,
     },
     /// Delete was pressed, and it is not deleted yet. Whether that is `written` for the next launch.
@@ -550,6 +552,7 @@ impl Asked {
         let question = Wait::Question {
             page: false,
             sign: false,
+            again: false,
             written: true,
         };
         let all = open.into_iter().map(|id| (id, question)).collect();
@@ -573,6 +576,7 @@ impl Asked {
         let wait = all.entry(id.clone()).or_insert(Wait::Question {
             page: false,
             sign: false,
+            again: false,
             written: false,
         });
         if let Wait::Question { page, sign, .. } = wait {
@@ -605,9 +609,15 @@ impl Asked {
         let _writing = self.writing();
         let mut over = Vec::new();
         for (id, wait) in self.all().iter_mut() {
-            let Wait::Question { page, sign, .. } = wait else {
+            let Wait::Question {
+                page, sign, again, ..
+            } = wait
+            else {
                 continue;
             };
+            if place == Place::Page && which(id) {
+                *again = false;
+            }
             let here = match place {
                 Place::Page => &mut *page,
                 Place::Sign => &mut *sign,
@@ -626,6 +636,7 @@ impl Asked {
                 page,
                 sign,
                 written,
+                ..
             }) = all.get_mut(id)
                 && (*page || *sign)
             {
@@ -653,6 +664,13 @@ impl Asked {
     /// and delete.
     pub fn asks_again(&self, id: &MeetingId, recorded: bool) -> bool {
         !recorded && self.on_no_screen(id)
+    }
+
+    /// The page asks it again, until that page is left or Home closes.
+    pub fn shown_again(&self, id: &MeetingId) {
+        if let Some(Wait::Question { again, .. }) = self.all().get_mut(id) {
+            *again = true;
+        }
     }
 
     /// Nothing holds this meeting any more, a Delete neither. Whether something did. When `take_back`
@@ -721,6 +739,20 @@ impl Asked {
         open || self.not_deleted(id, recorded)
     }
 
+    /// Whether a question of Stop and delete is on a screen, or is one that the next launch would not
+    /// know of. Not one that is written down and that nobody is looking at.
+    pub fn question_holds_update(&self) -> bool {
+        self.all().values().any(|wait| match *wait {
+            Wait::Question {
+                page,
+                sign,
+                again,
+                written,
+            } => page || sign || again || !written,
+            Wait::Delete { .. } => false,
+        })
+    }
+
     /// Those to be deleted that are not deleted yet.
     pub fn deletes(&self) -> Vec<MeetingId> {
         let all = self.all();
@@ -735,15 +767,17 @@ impl Asked {
     /// objected, so the recording never waits for that more than [`WRITTEN_WITHIN`], and stops too
     /// when `write` fails: the meeting waits in this run all the same. The question stays open when
     /// `stop` fails: a recorder that did not answer in time may still close the meeting, and nothing
-    /// is done with it before the user answers.
+    /// is done with it before the user answers. `wrote` is called when the write is over, however late,
+    /// on a thread of its own.
     pub fn stop(
         &self,
         id: &MeetingId,
         asks: Option<Place>,
         write: impl FnOnce() -> Result<(), Error> + Send + 'static,
+        wrote: impl FnOnce() + Send + 'static,
         stop: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.stop_within(WRITTEN_WITHIN, id, asks, write, stop)
+        self.stop_within(WRITTEN_WITHIN, id, asks, write, wrote, stop)
     }
 
     fn stop_within(
@@ -752,6 +786,7 @@ impl Asked {
         id: &MeetingId,
         asks: Option<Place>,
         write: impl FnOnce() -> Result<(), Error> + Send + 'static,
+        wrote: impl FnOnce() + Send + 'static,
         stop: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
         if let Some(place) = asks {
@@ -765,6 +800,7 @@ impl Asked {
                 .spawn(move || {
                     asked.write_question(&id, write);
                     let _ = done.send(());
+                    wrote();
                 });
             let _ = written.recv_timeout(limit);
         }
@@ -1108,9 +1144,23 @@ mod mac {
         app.try_state::<Meetings>().map(|m| m.store.clone())
     }
 
-    /// An open list or page reads again: something changed.
+    /// An open list or page reads again: something changed. An update that waits looks again too.
     pub fn changed<R: Runtime>(app: &AppHandle<R>) {
         crate::home::refresh(app, "meetings");
+        if let Some(app) = super::sign::app() {
+            crate::updater::meeting_changed(app);
+        }
+    }
+
+    /// Whether an update must neither replace the app nor restart it now (R-17). Also while a question
+    /// of Stop and delete is on a screen, since a restart would take it away from whoever asked for it,
+    /// and while one is not written down: the next launch would send the text of a meeting that
+    /// somebody may have objected to. Any other is asked again there.
+    pub fn holds_update<R: Runtime>(app: &AppHandle<R>) -> bool {
+        app.try_state::<Meetings>().is_some_and(|meetings| {
+            crate::update::meeting_open(meetings.inbox.shown().as_ref())
+                || meetings.asked.question_holds_update()
+        })
     }
 
     fn open(app: &AppHandle) -> Result<Arc<SqliteMeetingStore>, String> {
@@ -1129,7 +1179,7 @@ mod mac {
     }
 
     /// While this meeting is recorded, what the red sign says: empty when all is well.
-    fn sign(app: &AppHandle, id: &MeetingId) -> Option<String> {
+    fn sign<R: Runtime>(app: &AppHandle<R>, id: &MeetingId) -> Option<String> {
         let shown = app.try_state::<Meetings>()?.inbox.shown()?;
         let recorded = shown.meeting.filter(|meeting| meeting.id == *id)?;
         Some(cannot_hear(&recorded.sides, macos_asks()))
@@ -1164,13 +1214,15 @@ mod mac {
 
     /// Home's window is gone: a question left open deletes nothing, and the steps go on. On a thread
     /// that does not draw, since it is written down.
-    pub fn home_closed(app: &AppHandle) {
+    pub fn home_closed<R: Runtime>(app: &AppHandle<R>) {
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let Some(meetings) = app.try_state::<Meetings>() else {
                 return;
             };
-            for id in meetings.asked.left(|id| meetings.take_back(id)) {
+            let over = meetings.asked.left(|id| meetings.take_back(id));
+            changed(&app);
+            for id in over {
                 run_after(&app, id);
             }
         });
@@ -1192,11 +1244,16 @@ mod mac {
             // Whoever presses this keeps the meeting: a question left with no answer has one, and a
             // Delete that failed is taken back. Make notes says yes to what its button named, so
             // before that the notes stop being made by themselves, whatever comes of the press.
-            if matches!(what, Press::Notes(_)) && meetings.asked.waits(&id) {
+            let waited = meetings.asked.waits(&id);
+            if matches!(what, Press::Notes(_)) && waited {
                 let off = meetings.store.set_by_itself(&id, Step::Notes, false);
                 off.map_err(words)?;
             }
-            meetings.free(&id)?;
+            let freed = meetings.free(&id);
+            if waited {
+                changed(app);
+            }
+            freed?;
         }
         let run = tauri::async_runtime::spawn(async move {
             match what {
@@ -1235,8 +1292,15 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_page(app: AppHandle, id: String) -> Result<MeetingPage, String> {
+        page_of(&app, MeetingId(id))
+    }
+
+    pub(super) fn page_of<R: Runtime>(
+        app: &AppHandle<R>,
+        id: MeetingId,
+    ) -> Result<MeetingPage, String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
-        let (store, id) = (&meetings.store, MeetingId(id));
+        let store = &meetings.store;
         let kept = Kept {
             meeting: store.meeting(&id).map_err(words)?.ok_or(GONE)?,
             steps: meetings.steps(&id).map_err(words)?,
@@ -1245,12 +1309,17 @@ mod mac {
             guests: store.guests(&id).map_err(words)?,
             has_sound: store.has_sound(&id),
         };
-        let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-        let sign = sign(&app, &id);
+        let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+        let sign = sign(app, &id);
+        let asks_again = meetings.asked.asks_again(&id, sign.is_some());
+        if asks_again {
+            // The page says when it is left, `meetings_go_on`.
+            meetings.asked.shown_again(&id);
+        }
         Ok(MeetingPage {
             to_delete: meetings.asked.to_delete(&id),
             not_deleted: meetings.asked.not_deleted(&id, sign.is_some()),
-            asks_again: meetings.asked.asks_again(&id, sign.is_some()),
+            asks_again,
             ..page(&kept, &config, sign.as_deref())
         })
     }
@@ -1263,12 +1332,19 @@ mod mac {
         stop(&app, MeetingId(id), asks.then_some(Place::Page))
     }
 
-    pub(super) fn stop(app: &AppHandle, id: MeetingId, asks: Option<Place>) -> Result<(), String> {
+    pub(super) fn stop<R: Runtime>(
+        app: &AppHandle<R>,
+        id: MeetingId,
+        asks: Option<Place>,
+    ) -> Result<(), String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
+        // An update may have waited for this alone.
+        let late = app.clone();
+        let wrote = move || changed(&late);
+        let close = || meetings.inbox.give_and_wait(Input::Stop(id.clone()));
         // The steps of one that closes with no question open begin as the recorder tells of it.
-        let stopped = meetings.asked.stop(&id, asks, meetings.question(&id), || {
-            meetings.inbox.give_and_wait(Input::Stop(id.clone()))
-        });
+        let write = meetings.question(&id);
+        let stopped = meetings.asked.stop(&id, asks, write, wrote, close);
         changed(app);
         stopped.map_err(words)
     }
@@ -1283,8 +1359,10 @@ mod mac {
 
     pub(super) fn keep<R: Runtime>(app: &AppHandle<R>, id: MeetingId) -> Result<(), String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
+        let freed = meetings.free(&id);
+        changed(app);
         // Keep on a meeting that nothing held starts no step.
-        if meetings.free(&id)? {
+        if freed? {
             run_after(app, id);
         }
         Ok(())
@@ -1298,11 +1376,12 @@ mod mac {
     }
 
     /// The question was left in this place. The steps still wait while it is open in the other.
-    pub(super) fn go_on(app: &AppHandle, id: MeetingId, place: Place) {
+    pub(super) fn go_on<R: Runtime>(app: &AppHandle<R>, id: MeetingId, place: Place) {
         if let Some(meetings) = app.try_state::<Meetings>() {
             let take_back = |id: &MeetingId| meetings.take_back(id);
             meetings.asked.kept(&id, place, take_back);
         }
+        changed(app);
         run_after(app, id);
     }
 
@@ -1695,6 +1774,73 @@ mod tests {
         assert!(asked.asks(&id, false));
     }
 
+    /// AC-8 (R-17), AC-17: a question holds an update while it is on a screen, or not written down.
+    /// One of the last run does only while its page is open, or it would for ever, and leaving that
+    /// page is no answer. One that was answered does not, nor a Delete.
+    #[test]
+    fn a_question_on_a_screen_or_not_written_down_holds_an_update() {
+        let [last, both, not, deleted] = ["m0", "m1", "m2", "m3"].map(|id| MeetingId(id.into()));
+        let no = Error {
+            kind: ErrorKind::Device,
+            message: "no".into(),
+        };
+        let asked = Asked::again(vec![last.clone()]);
+        assert!(!asked.question_holds_update(), "nobody is looking at it");
+        for closed in [true, false] {
+            asked.shown_again(&last);
+            assert!(asked.question_holds_update());
+            if closed {
+                assert!(asked.left(|_| panic!("nobody answered")).is_empty());
+            } else {
+                asked.kept(&both, Place::Page, |_| panic!("nobody answered"));
+                assert!(asked.question_holds_update(), "another page was left");
+                asked.kept(&last, Place::Page, |_| panic!("nobody answered"));
+            }
+            assert!(asked.asks_again(&last, false) && !asked.question_holds_update());
+        }
+
+        asked.ask(&both, Place::Page);
+        asked.ask(&both, Place::Sign);
+        asked.write_question(&both, || Ok(()));
+        assert!(asked.question_holds_update(), "it is on the page");
+        asked.kept(&both, Place::Page, |_| panic!("the sign still asks"));
+        assert!(asked.question_holds_update(), "it is on the sign");
+        asked.kept(&both, Place::Sign, |_| Err(no.clone()));
+        assert!(asked.waits(&both) && !asked.question_holds_update());
+
+        asked.ask(&deleted, Place::Sign);
+        assert!(asked.question_holds_update());
+        let held = asked.delete(&deleted, || Err(no.clone()), || true, || Ok(()));
+        assert!(held.is_err() && asked.to_delete(&deleted));
+        assert!(!asked.question_holds_update());
+
+        asked.ask(&not, Place::Page);
+        assert!(asked.left(|_| Err(no.clone())).is_empty());
+        assert!(asked.question_holds_update(), "it is not written down");
+        assert_eq!(asked.free(&not, || Ok(())), Ok(true));
+        assert!(!asked.question_holds_update());
+    }
+
+    /// AC-8 (R-17), AC-17: the question is written late, after the Stop came back. Whoever waited for
+    /// that is told, and only once it is written.
+    #[test]
+    fn a_late_write_is_told_once_it_is_done() {
+        let id = MeetingId("m1".into());
+        let asked = Asked::default();
+        let deleting = asked.writing();
+        let (tells, told) = mpsc::channel();
+        let seen = asked.clone();
+        let wrote = move || tells.send(seen.not_written().len()).unwrap();
+        let place = Some(Place::Page);
+        let stopped = asked.stop(&id, place, || Ok(()), wrote, || Ok(()));
+        assert_eq!(stopped, Ok(()));
+        assert_eq!(asked.not_written().len(), 1);
+        assert!(told.try_recv().is_err());
+
+        drop(deleting);
+        assert_eq!(told.recv_timeout(LONG), Ok(0));
+    }
+
     /// AC-38 (R-21): somebody objected, and Stop and delete was pressed on the sign. Home closes, or
     /// that meeting's page is left, and the question is still open: no step may send the text. Asked
     /// in both places it is open until it was left in both, and one answer is enough for the two.
@@ -1729,7 +1875,13 @@ mod tests {
             kind: ErrorKind::Device,
             message: "late".into(),
         };
-        let stopped = asked.stop(&id, Some(Place::Sign), || Ok(()), || Err(late.clone()));
+        let stopped = asked.stop(
+            &id,
+            Some(Place::Sign),
+            || Ok(()),
+            || {},
+            || Err(late.clone()),
+        );
         assert_eq!(stopped, Err(late));
         let closed = Told::Closed(Ended {
             meeting: Some(id.clone()),
@@ -1755,7 +1907,7 @@ mod tests {
                 closed.send("closed").unwrap();
                 Ok(())
             };
-            let stopped = asked.stop_within(LONG, &id, place, write, close);
+            let stopped = asked.stop_within(LONG, &id, place, write, || {}, close);
             assert_eq!(stopped, Ok(()));
         }
         let did: Vec<_> = order.try_iter().collect();
@@ -1784,7 +1936,7 @@ mod tests {
                 closes.send(()).unwrap();
                 Ok(())
             };
-            stopper.stop(&of, Some(Place::Page), write, close)
+            stopper.stop(&of, Some(Place::Page), write, || {}, close)
         });
         let closed = closed.recv_timeout(LONG);
         assert_eq!(closed, Ok(()), "it is still recorded");
@@ -1819,7 +1971,8 @@ mod tests {
             assert!(!*mark.lock().unwrap(), "it waited for the disk");
             Ok(())
         };
-        assert_eq!(asked.stop(&id, Some(Place::Page), write, close), Ok(()));
+        let stopped = asked.stop(&id, Some(Place::Page), write, || {}, close);
+        assert_eq!(stopped, Ok(()));
         assert_eq!(begun.recv_timeout(LONG), Ok(()));
         std::thread::scope(|scope| {
             let keep = scope.spawn(|| {
@@ -1899,11 +2052,11 @@ mod tests {
         };
         let place = Some(Place::Page);
         assert_eq!(
-            asked.stop_within(LONG, &written, place, || Ok(()), || Ok(())),
+            asked.stop_within(LONG, &written, place, || Ok(()), || {}, || Ok(())),
             Ok(())
         );
         assert_eq!(
-            asked.stop_within(LONG, &not, place, || Err(error), close),
+            asked.stop_within(LONG, &not, place, || Err(error), || {}, close),
             Ok(())
         );
         assert!(closed.get() && asked.waits(&not));

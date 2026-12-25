@@ -25,6 +25,7 @@
 #       #1318 AC-4, AC-5: installs the rig build as /Applications/HyperMe.app and drives it under a
 #       scenario: "Relaunch HyperMe", a setting's "Restart HyperMe", and the menu's "Check for
 #       updates…" and Install, each of which must end with HyperMe running again in a new process.
+#       Spec 1293 AC-8: an Install pressed during a meeting does so only once the meeting has ended.
 #       The build trusts --key's public half and asks the loopback address of
 #       app/src-tauri/rig/tauri.rig.json for updates (e2e.yml builds it so). The tests are
 #       scripts/rig-e2e-lib.sh's $reopen_tests; the report is <work>/reopen.tap.
@@ -266,13 +267,19 @@ run_test() {
 # Called by scripts/rig-e2e-lib.sh's $reopen_tests.
 # shellcheck disable=SC2329
 installed_version() { bundle_version "$INSTALLED"; }
-# start_installed: stops the copy of the test before and starts the installed one as a user does,
-# with `open`, under the scenario; sets pid and session.
+# reinstall_old: the installed app is the one before the update again, whatever a test installed.
+# shellcheck disable=SC2329
+reinstall_old() {
+  stop
+  install_bundle "$work/installed.app.tar.gz"
+}
+# start_installed [NAME=value…]: stops the copy of the test before and starts the installed one as a
+# user does, with `open`, under the scenario and with these variables; sets pid and session.
 # shellcheck disable=SC2329
 start_installed() {
   stop
   _envs=()
-  for _set in "${session_env[@]}"; do _envs+=(--env "$_set"); done
+  for _set in "${session_env[@]}" "$@"; do _envs+=(--env "$_set"); done
   open -n --stdout "$work/app.out" --stderr "$work/app.out" "${_envs[@]}" /Applications/HyperMe.app
   for _ in $(seq 1 40); do
     pid=$(installed_pid)
@@ -332,6 +339,7 @@ reopen() {
   cat > "$work/scenario.toml" <<TOML
 data_dir = "$work/data"
 logs_dir = "$work/logs"
+meetings = true
 [speech]
 transcript = "water the plants"
 delay_ms = 120
@@ -345,7 +353,7 @@ TOML
   install_bundle "$work/installed.app.tar.gz"
   HYPERME_BUNDLE_VERSION=$UPDATE_TO "$root/scripts/bundle-macos.sh" --binary "$binary" --dest "$work/bundle" >> "$work/bundle.txt"
   COPYFILE_DISABLE=1 tar -czf "$work/served/update.app.tar.gz" -C "$work/bundle" HyperMe.app
-  rm -rf "$work/bundle" "$work/installed.app.tar.gz"
+  rm -rf "$work/bundle"
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" "$signer" signer sign -f "$key" --app-version "$UPDATE_TO" "$work/served/update.app.tar.gz" > /dev/null
   endpoint=$(jq -r '.plugins.updater.endpoints[0]' "$root/app/src-tauri/rig/tauri.rig.json")
   jq -n --arg v "$UPDATE_TO" --arg s "$(cat "$work/served/update.app.tar.gz.sig")" --arg u "${endpoint%/*}/update.app.tar.gz" \
