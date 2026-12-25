@@ -121,6 +121,11 @@ live::enter_after_a_dictation_goes_to_the_app
 # fixture; after a real ⌘K a letter closes the choices and reaches it, and so does the next 2, which puts
 # nothing off; on another alert ⌘K, Esc, ⌘K and 2 put the to-do off an hour and none reaches the fixture.
 live::digits_reach_the_app
+# The same with a real mouse (R-24): after ⌘K a click on "In 1 hour" puts the to-do off and leaves the
+# fixture in front.
+live::click_on_a_choice_puts_off
+# After ⌘K a click in the fixture's field closes the choices and puts its caret there; nothing is put off.
+live::click_elsewhere_closes_the_choices
 # Spec 1049 AC-10, #1107 (slice 5): a real click in the ask box gives it the cursor; real letters
 # land in it, not in the fixture; ⌘2 shows Chat with the text and cursor kept; Tab and ⌘4 do
 # nothing; Esc lets the box go with its text kept; a second Esc closes; after three closes and

@@ -1233,6 +1233,14 @@ good_folder() {
       : > "$d/taken-keys.txt"
       echo 3608 > "$d/moved"
       ;;
+    pick | elsewhere)
+      echo yes | tee "$d/started" > "$d/kept"
+      echo '"Task 3 Back now 1 In 30 minutes 2 In 1 hour Back"' > "$d/opened.txt"
+      echo '"Task 4 Back now Open Today Later Close Click to confirm"' > "$d/after.txt"
+      s5_state 1 1 0,0 4 > "$d/before.state"
+      s5_state 1 1 4,0 4 > "$d/after.state"
+      echo 3612 > "$d/moved"
+      ;;
     remind)
       printf '{"id":"row:task:3"}\n' | tee -a "$d/opened.jsonl" "$d/undone.jsonl" > "$d/restored.jsonl"
       printf '{"role":"AXMenuItem","title":"In 1 hour · 11:30"}\n' | tee "$d/menu.jsonl" > "$d/menu2.jsonl"
@@ -1343,6 +1351,19 @@ s5_case 1 "1291 AC-20: a to-do put off after the letter is red" digits later_dig
 s5_case 1 "1291 AC-20: the alert's digit in the fixture is red" digits later_digits_verdict "echo 'keydown code=19' > taken-keys.txt"
 s5_case 1 "1291 AC-20: a to-do not put off is red" digits later_digits_verdict 'echo 0 > moved'
 s5_case 1 "1291 AC-20: no log of the fixture's keys is red" digits later_digits_verdict 'rm taken-keys.txt'
+s5_case 0 "1291 AC-20: a click on a choice puts the to-do off" pick later_pick_verdict
+s5_case 3 "1291 AC-20: a click on a choice in an app that did not start is not measured" pick later_pick_verdict 'rm started'
+s5_case 1 "1291 AC-20: a click on choices that never opened is red" pick later_pick_verdict 'cp after.txt opened.txt'
+s5_case 1 "1291 AC-20: a click that puts nothing off is red" pick later_pick_verdict 'rm moved'
+s5_case 1 "1291 AC-20: a click on a choice that takes the focus is red" pick later_pick_verdict 's5_state 0 0 4,0 4 > after.state'
+s5_case 0 "1291 AC-20: a click elsewhere closes the choices and reaches the fixture" elsewhere later_elsewhere_verdict
+s5_case 3 "1291 AC-20: a click elsewhere in an app that did not start is not measured" elsewhere later_elsewhere_verdict 'rm started'
+s5_case 1 "1291 AC-20: choices that never opened before the click elsewhere are red" elsewhere later_elsewhere_verdict 'cp after.txt opened.txt'
+s5_case 1 "1291 AC-20: choices open after the click elsewhere are red" elsewhere later_elsewhere_verdict 'cat opened.txt >> after.txt'
+s5_case 1 "1291 AC-20: an alert that keeps its keys after the click elsewhere is red" elsewhere later_elsewhere_verdict 'echo Task 4 > after.txt'
+s5_case 1 "1291 AC-20: a to-do put off by the click elsewhere is red" elsewhere later_elsewhere_verdict 'rm kept'
+s5_case 1 "1291 AC-20: a click that does not reach the fixture is red" elsewhere later_elsewhere_verdict 'cp before.state after.state'
+s5_case 1 "1291 AC-20: a caret already away from the start proves nothing" elsewhere later_elsewhere_verdict 'cp after.state before.state'
 s5_case 0 "1291: ⇧↵ 2 and ⇧↵ 6 thursday ↵ put a to-do off, ⌘Z brings it back, none in the fixture" remind panel_remind_keys_verdict
 s5_case 3 "1291: no panel opened is not measured" remind panel_remind_keys_verdict 'rm opened.jsonl'
 s5_case 1 "1291: no choices after ⇧↵ is red" remind panel_remind_keys_verdict ': > menu2.jsonl'
@@ -1691,6 +1712,8 @@ verdict_for() {
     first_key_goes_to_the_app) echo first_key_verdict ;;
     enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
     digits_reach_the_app) echo later_digits_verdict ;;
+    click_on_a_choice_puts_off) echo later_pick_verdict ;;
+    click_elsewhere_closes_the_choices) echo later_elsewhere_verdict ;;
     panel_remind_keys) echo panel_remind_keys_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;

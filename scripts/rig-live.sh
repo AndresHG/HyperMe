@@ -1774,8 +1774,10 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 #   later/      Later on the alert of a to-do (AC-20, R-24): a digit before ⌘K reaches the fixture
 #               (before); ⌘K is the alert's (opened), then a letter and a digit are the fixture's
 #               (letter); on another alert ⌘K, Esc, ⌘K and 2 are the alert's (taken)
+#   pick/       the same with the mouse: ⌘K, then a click on a choice puts the to-do off
+#   elsewhere/  ⌘K, then a click in the fixture's field closes the choices and reaches the field
 alert_keys="$work/alert-keys"
-mkdir -p "$alert_keys"/{first,dictation,later}
+mkdir -p "$alert_keys"/{first,dictation,later,pick,elsewhere}
 data_dir="$work/alert-keys/data"
 # alert_press <folder> <moment> <key…>: those real keys, the fixture's log of them and the alert's
 # words after them. 3 s first and last: a card that rises as somebody types holds no keys.
@@ -1791,6 +1793,16 @@ alert_press() {
   up_now "$title" > "$d/$n.txt"
   tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
   sleep 3
+}
+# choice_point <words>: the global point at the middle of that choice of Later. The pill's page fills
+# its window, which has no title strip.
+choice_point() {
+  local list="$work/choice-windows.tsv" number at
+  rw list > "$list" 2> /dev/null
+  number=$(panel_window "$list" "$pid") || return 1
+  at=$(js pill "const b = [...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))?.getBoundingClientRect(); return b ? [b.left + b.width / 2, b.top + b.height / 2].join(' ') : ''" | jq -r '. // empty')
+  [ -n "$at" ] || return 1
+  awk -F'\t' -v n="$number" -v at="$at" '$1 == n { split(at, p, " "); printf "%d %d\n", $6 + p[1], $7 + p[2] }' "$list"
 }
 if HYPERME_NO_WALKTHROUGH=1 start_app alert-keys "data_dir = \"$data_dir\"
 logs_dir = \"$work/alert-keys/logs\"
@@ -1852,12 +1864,16 @@ text = \"$cleaned\""; then
   links_opened "$title" > "$d/joined"
   clear_pill
 
-  # AC-20: Later on the alert, and its digits.
+  # AC-20: Later on the alert, and its digits; then a click on a choice, and one elsewhere.
   d="$alert_keys/later"
   front
   at=$(alert_due 3)
-  said=$(for n in 0 1 2; do alert_put_off "Task $n" $((at + n * 300)); done)
-  if [ -n "$said" ]; then say "#   run 2i: $said"; else echo yes > "$d/started"; fi
+  said=$(for n in 0 1 2 3 4; do alert_put_off "Task $n" $((at + n * 300)); done)
+  if [ -n "$said" ]; then
+    say "#   run 2i: $said"
+  else
+    echo yes | tee "$d/started" "$alert_keys/pick/started" > "$alert_keys/elsewhere/started"
+  fi
   title="Task 0"
   alert_at $((at + 2)) "$title"
   alert_press "$d" before 2
@@ -1876,6 +1892,42 @@ text = \"$cleaned\""; then
   moved=$(remind_at "$title")
   if is_number "$moved"; then echo $((moved - from)) > "$d/moved"; fi
   clear_pill
+  d="$alert_keys/pick"
+  title="Task 3"
+  alert_at $((at + 902)) "$title"
+  from=$(alert_now)
+  alert_press "$d" opened cmd_k
+  if point=$(choice_point "In 1 hour"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+  else
+    say "#   run 2i: no point for the choice In 1 hour"
+  fi
+  until_n 10 remind_is_not "$title" $((at + 900)) || say "#   run 2i: $title not put off 10 s after the click"
+  fixture_state "$d" after
+  moved=$(remind_at "$title")
+  if is_number "$moved"; then echo $((moved - from)) > "$d/moved"; fi
+  clear_pill
+  # The field has at least the letter and the digits of above: a click in its middle moves the caret.
+  d="$alert_keys/elsewhere"
+  title="Task 4"
+  fx "select 0 0"
+  alert_at $((at + 1202)) "$title"
+  alert_press "$d" opened cmd_k
+  fixture_state "$d" before
+  point=$(field_centre)
+  # shellcheck disable=SC2086 # the point's "x y"
+  if fixture_under $point; then
+    "$gesture" click $point
+  else
+    say "#   run 2i: under the fixture's field at $point is $(window_at "$work/front-windows.tsv" $point), not the fixture's window"
+  fi
+  # Well before the 15 s that close the choices by themselves, which leave the alert its keys.
+  sleep 1
+  up_now "$title" > "$d/after.txt"
+  fixture_state "$d" after
+  if remind_is "$title" $((at + 1200)); then echo yes > "$d/kept"; fi
+  clear_pill
   stop
 else
   stop
@@ -1886,6 +1938,8 @@ fx "clear"
 report_check first_key_goes_to_the_app first_key_verdict "$alert_keys/first"
 report_check enter_after_a_dictation_goes_to_the_app enter_after_dictation_verdict "$alert_keys/dictation"
 report_check digits_reach_the_app later_digits_verdict "$alert_keys/later"
+report_check click_on_a_choice_puts_off later_pick_verdict "$alert_keys/pick"
+report_check click_elsewhere_closes_the_choices later_elsewhere_verdict "$alert_keys/elsewhere"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 

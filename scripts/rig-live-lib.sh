@@ -984,7 +984,7 @@ enter_after_dictation_verdict() {
 # off (kept). On a third, ⌘K, Esc, ⌘K and 2 are all the alert's (taken) and put the to-do off an hour
 # (moved, in seconds). Says each fault.
 later_digits_verdict() {
-  local d=$1 bad=0 k moved
+  local d=$1 bad=0 k
   [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
   alert_keys_kept "$d" before 19 || bad=1
   if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
@@ -1000,9 +1000,42 @@ later_digits_verdict() {
       bad=1
     fi
   done
-  moved=$(cat "$d/moved" 2> /dev/null)
+  moved_an_hour "$d" "⌘K and 2" || bad=1
+  return "$bad"
+}
+# moved_an_hour <folder> <what did it>: the to-do was put off an hour (moved, in seconds).
+moved_an_hour() {
+  local moved
+  moved=$(cat "$1/moved" 2> /dev/null)
   case "$moved" in "" | *[!0-9]*) moved=0 ;; esac
-  if [ "$moved" -lt 3500 ] || [ "$moved" -gt 3700 ]; then echo "⌘K and 2 put the to-do off by '$(cat "$d/moved" 2> /dev/null)' s, not an hour"; bad=1; fi
+  [ "$moved" -lt 3500 ] || [ "$moved" -gt 3700 ] || return 0
+  echo "$2 put the to-do off by '$(cat "$1/moved" 2> /dev/null)' s, not an hour"
+  return 1
+}
+# later_pick_verdict <folder>: spec 1291 AC-20 (R-24): with the choices open (opened), a real click on
+# "In 1 hour" puts the to-do off an hour (moved) and leaves the fixture in front (after). Says each fault.
+later_pick_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  moved_an_hour "$d" "a real click on In 1 hour" || bad=1
+  if ! in_front "$d/after.state"; then echo "the fixture lost the focus: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+  return "$bad"
+}
+# later_elsewhere_verdict <folder>: spec 1291 AC-20 (R-24): with the choices open (opened), a real click in
+# the fixture's field closes them and leaves the alert up, taking clicks only (after), puts nothing off
+# (kept), and reaches the fixture: its caret leaves the start of its text. Says each fault.
+later_elsewhere_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  if grep -q "In 1 hour" "$d/after.txt" 2> /dev/null; then echo "the choices are still open after the click"; bad=1; fi
+  alert_keys_kept "$d" after || bad=1
+  if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "the click put the to-do off"; bad=1; fi
+  if [ "$(state_of "$d/before.state" sel)" != 0,0 ]; then echo "the caret was not at the start before the click: $(cat "$d/before.state" 2> /dev/null)"; bad=1; fi
+  case "$(state_of "$d/after.state" sel)" in
+    "" | 0,0) echo "the click did not reach the fixture's field: $(cat "$d/after.state" 2> /dev/null)"; bad=1 ;;
+  esac
   return "$bad"
 }
 

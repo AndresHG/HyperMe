@@ -351,7 +351,9 @@ formatted by `cargo fmt` or run yet.
   `panel_todo.rs`, `quick_panel.rs`, `tasks/tests.rs`, the page `pill-alert-later`; in the start `cards`:
   `later_on_an_alert`, `pick_a_day_from_an_alert`, `later_at_its_time`, `later_on_several`, `later_done_card`,
   by clicks, since that run holds no keys. **Open until a night run is green:** `live::digits_reach_the_app`,
-  the real ⌘K, digits, letter and Esc.
+  the real ⌘K, digits, letter and Esc, and with a real mouse `live::click_on_a_choice_puts_off` and
+  `live::click_elsewhere_closes_the_choices`. A runner has one screen: two of different scales are checked
+  by `the_pointer_and_the_window_compare_in_points` in `sheet_panel.rs` only.
 - AC-6's "Later then puts off the to-dos and the running meeting stays" is in `later_on_several` and
   `later_done_card`, not in `a_mixed_alert`: its to-dos would alert again inside the tests after it.
 
@@ -374,14 +376,21 @@ Readings taken where the spec left a choice open:
 - In the panel opened by 6, going to another tab and back to To do is a look at it, and lets the alert go (R-9).
 - With several to-dos the Done card names them in one line, as the alert does.
 - Every alert's Esc button says Close, also on those with no to-do. The morning card's still says Later.
-- With the choices open, a dictation leaves them on screen, by clicks only.
+- With the choices open, a dictation leaves them on screen, by clicks only. A choice clicked then puts the
+  to-dos off, and its card shows after the dictation, as information, with no Undo.
+- ⌘Z after a to-do's first time has passed brings it back as it was, with no alert (R-14).
+- A click on a choice in the first half second after the choices open does nothing: it is the second of a
+  double click on Later. A key counts at once.
+- If the day's count or the read for the undo fails after the to-dos were written, the card still says they
+  were put off, and Diagnostics has the failure.
 
 Known and left, each rare:
 
-- A double click on Later can land on the choice that is drawn there.
 - An alert that holds no keys does not hear a click elsewhere: its choices close after the 15 seconds.
 - ⌘K or a digit held down past the change of card can reach the app in front.
 - The times shown beside the choices are those of when they opened; the to-do is put off from the press.
+- When the alert takes clicks only, the digits still show on the choices.
+- To a screen reader an alert's card is named "Morning card".
 - To do: the four approved images `pill-permission-card-*` change with the word Close, and
   need approving again, made on a hosted Mac.
 
