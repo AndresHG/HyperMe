@@ -48,10 +48,13 @@ objc2 = "0.6.5"
 security-framework = "3.7.0"
 # Notification blocks for presence.rs; already in the tree through Tauri, MIT.
 block2 = "0.6.2"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSNotification", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSTimeZone"] }
-# Core Audio's mute switch on the default output (output_mute.rs, #221). Already in the tree
-# through cpal, with the same features, MIT.
-objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-foundation"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSNotification", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSTimeZone", "NSUUID", "NSValue"] }
+# Core Audio's mute switch on the default output (output_mute.rs, #221), and system sound
+# (meeting_capture/macos.rs, #1293). Already in the tree through cpal, with the same features, MIT.
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types", "objc2-foundation"] }
+# The buffers and the format of system sound (meeting_capture/macos.rs, #1293): types of the crate
+# above. Already in the tree at this version, through it and cpal; Zlib OR Apache-2.0 OR MIT.
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
 # The queue on which Core Audio's notices about other apps arrive (call_sense/macos.rs, #1293).
 # Already in the tree at this version, through the app and cpal; MIT OR Apache-2.0 OR Zlib.
 dispatch2 = "0.3.1"

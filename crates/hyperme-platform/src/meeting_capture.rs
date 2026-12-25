@@ -11,6 +11,8 @@
 //!
 //! The system's calls sit behind [`Devices`], so tests run on a script; macOS's are in `macos`.
 
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(test)]
 mod tests;
 
