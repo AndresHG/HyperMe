@@ -199,6 +199,9 @@ tests="$tests the_keyboard_claims_follow_the_panel"
 tests="$tests the_ask_box_waits_out_a_paste"
 # #1233 AC-7: in the same start, whose first config has the length limit as 0.3.2 wrote it.
 tests="$tests an_old_length_limit_is_raised"
+# #1511: in the same start, whose limit is five minutes, and last, since it takes five: a Retry of
+# a minute of sound whose network only trickles ends by itself.
+tests="$tests a_trickling_retry_ends_at_its_limit"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
@@ -795,6 +798,93 @@ a_held_loop_keeps_the_release() {
   local why
   why=$(held_loop 25000 25000 25)
   report a_held_loop_keeps_the_release "$why"
+}
+
+# --- Issue 1511: a Retry on a network that only trickles ----------------------------------------
+# Speech reads 100 ms of sound, then rests 1 s. Measured on a Mac on 25 December 2026, the two ends
+# hold some 21 s of a Retry's sound not read yet, and a waiting piece goes out in 5.5 s at most,
+# under the 10 s that make a connection stalled (rig.rs `paced`). So the other 39 of a dictation of
+# 60 s need about 390 s, while the Retry has 75 s and twice its length: 195.
+
+# speech_pace <ms>: speech rests that long after each 100 ms of sound (rig.rs `SPEECH_PACE`).
+speech_pace() {
+  [ "$(rig_post "/rig/speech-pace/$1" | jq -r '.speech_pace_ms | tostring' 2> /dev/null)" = "$1" ]
+}
+# hear_retries: the pill's page keeps what Home is told of its Retries from now on. A Retry that
+# fails leaves its row in History as it was, so the event alone says how it ended.
+hear_retries() {
+  js pill "window.__rigRetries = []; window.__TAURI__.event.listen('home://retry', (e) => window.__rigRetries.push(e.payload)); return true" > /dev/null
+  sleep 0.5
+}
+# retry_failure <id>: why the last failed Retry of that dictation failed; empty when none did.
+retry_failure() {
+  js pill "return window.__rigRetries || []" \
+    | jq -r --argjson id "$1" '[.[] | select(.id == $id and .state == "failed")] | last | .message // empty' 2> /dev/null
+}
+# retry_taken <id>: Home's Retry of that dictation was accepted; it is refused while the pill of
+# the last one is still up.
+retry_taken() {
+  invoke retry_taken home_retry "{\"id\":$1}"
+  answer retry_taken | jq -e 'has("ok")' > /dev/null 2>&1
+}
+# trickled_verdict <audio bytes before> <after> <seconds the Retry took> <message>: it ended for
+# being slow, at 75 s and twice its sound (48000 bytes a second), with all of it kept. Says each
+# fault.
+trickled_verdict() {
+  local bad=0 limit=$((75 + 2 * ${1:-0} / 48000))
+  if [ "${1:-0}" -lt $((58 * 48000)) ]; then echo "$((${1:-0} / 48000)) s of sound to retry, not 60"; bad=1; fi
+  if [ "${2:-0}" != "${1:-0}" ]; then echo "${2:-0} bytes of sound kept, not ${1:-0}"; bad=1; fi
+  if [ "$3" -lt $((limit - 2)) ] || [ "$3" -gt $((limit + 10)) ]; then
+    echo "the Retry ended after $3 s, not $limit"
+    bad=1
+  fi
+  case "$4" in *"too slow for the audio"*) ;; *) echo "it failed with '$4', not as too slow"; bad=1 ;; esac
+  return "$bad"
+}
+# A dictation of 60 s fails with its sound kept; its Retry trickles and ends by
+# itself; the next Retry, with speech at full speed, writes it.
+a_trickling_retry_ends_at_its_limit() {
+  local t=a_trickling_retry_ends_at_its_limit why="" was id kept began took said=""
+  clear_pill
+  was=$(newest_failed)
+  if ! speech_fault on; then
+    why="the rig took no speech fault"
+  elif ! hold 60000; then
+    why="the rig sent no press"
+  elif ! until_n 90 newer_failed "${was:-0}"; then
+    why="no failed dictation was kept"
+  fi
+  speech_fault off > /dev/null
+  if [ -z "$why" ]; then
+    id=$(newest_failed)
+    kept=$(sql "SELECT audio_bytes FROM dictations WHERE id = $id")
+    hear_retries
+    if ! speech_pace 1000; then
+      why="the rig took no pace"
+    elif ! until_n 20 retry_taken "$id"; then
+      why="Home's Retry was refused"
+    else
+      began=$(date +%s)
+      # Past the limit, and before all the sound could be through.
+      while [ -z "$said" ] && [ $(($(date +%s) - began)) -lt 230 ]; do
+        sleep 1
+        said=$(retry_failure "$id")
+      done
+      took=$(($(date +%s) - began))
+      why=$(trickled_verdict "$kept" "$(sql "SELECT audio_bytes FROM dictations WHERE id = $id")" \
+        "$took" "$said") || true
+    fi
+  fi
+  speech_pace 0 > /dev/null
+  if [ -z "$why" ]; then
+    if ! until_n 20 retry_taken "$id"; then
+      why="the second Retry was refused"
+    elif ! until_n 60 dictation_done "$id"; then
+      why="after the second Retry dictation $id is '$(dictation_state "$id")', not done"
+    fi
+  fi
+  until_n 20 pill_over
+  report "$t" "$why"
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -7184,7 +7274,7 @@ start_of() {
     closed_todo_takes_its_alert | alert_without_the_store) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
-    the_ask_box_waits_out_a_paste) echo hidden ;;
+    the_ask_box_waits_out_a_paste | a_trickling_retry_ends_at_its_limit) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
     esc_ends_a_stalled_dictation | a_held_loop_keeps_the_sound_at_the_limit) echo stall ;;
