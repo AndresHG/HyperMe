@@ -843,6 +843,25 @@ call_rest_not_measured() { local got=0; call_rest_verdict "$@" || got=$?; [ "$go
 expect 0 "AC-33: sounds it never heard are not measured" call_rest_not_measured 0.00 0.00 2 "9000 9900 9900"
 expect 0 "AC-33: a sensor that left is not measured" call_rest_not_measured 0.00 "" 300 "9000 9900 9900"
 expect 0 "AC-33: a footprint that was not read is not measured" call_rest_not_measured 0.00 1.20 300 "9000 9900"
+# Spec 1291: a dictation's start without and with the sensor. <launches> <listed> <first, later and
+# slowest later in ms, without> <the same, with>
+sense_starts() {
+  local i k
+  for ((i = 1; i <= $1; i++)); do
+    printf 'without\t%d\tfirst\t%d000\nwith\t%d\tfirst\t%d000\n' "$i" "$3" "$i" "$6"
+    for k in 1 2 3 4; do printf 'without\t%d\tlater\t%d000\nwith\t%d\tlater\t%d000\n' "$i" "$4" "$i" "$7"; done
+    printf 'without\t%d\tlater\t%d000\nwith\t%d\tlater\t%d000\n' "$i" "$5" "$i" "$8"
+  done > "$scratch/sense.tsv"
+  sense_starts_verdict "$scratch/sense.tsv" "$2"
+}
+sense_not_measured() { local got=0; sense_starts "$@" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "spec 1291: a dictation that starts as fast beside the sensor is green" sense_starts 4 30 60 40 50 62 41 52
+expect 0 "spec 1291: exactly at each limit is green" sense_starts 4 30 60 40 50 70 45 60
+expect 1 "spec 1291: a median 6 ms longer is red" sense_starts 4 30 60 40 50 60 46 50
+expect 1 "spec 1291: a tail 11 ms longer is red" sense_starts 4 30 60 40 50 60 40 61
+expect 1 "spec 1291: a first dictation 11 ms longer is red" sense_starts 4 30 60 40 50 71 40 50
+expect 0 "spec 1291: too few launches are not measured" sense_not_measured 2 30 60 40 50 60 40 50
+expect 0 "spec 1291: too few sound processes are not measured" sense_not_measured 4 6 60 40 50 60 40 50
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
@@ -1820,6 +1839,7 @@ verdict_for() {
     closing_keys_lose_no_click) echo key_filter_verdict ;;
     call_is_noticed) echo call_noticed_verdict ;;
     call_sense_at_rest) echo call_rest_verdict ;;
+    call_sense_delays_no_dictation) echo sense_starts_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;

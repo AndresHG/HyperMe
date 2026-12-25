@@ -615,3 +615,18 @@ Readings taken where the spec leaves a choice open:
 - The morning card is not held (R-12), and neither is any other card.
 - When HyperMe starts in the middle of a call it knows it 30 seconds later: the sensor cannot say how long the
   app had the microphone, only since when it looks.
+
+**Not to be merged before this is measured: does the sensor delay a dictation?** HyperMe enters macOS's list of sound
+processes, or starts to run in it, as a dictation starts. The sensor then reads every process (12 ms for 30, by hand) on
+its own thread, in the sound service that is opening the microphone. The budget is 50 ms from key-down to recording.
+
+- `live::call_sense_delays_no_dictation` starts the app 8 times on a hosted Mac, by turns without and with the Mac's own
+  sensor, with 25 silent sound programs beside it. Each start has 6 dictations, the first after a launch counted
+  apart. The measure is the budget report's own, the length of `mic_start`.
+- The rule, written before the first run: with the sensor, at most 5 ms more at the median, 10 ms at the 90th
+  percentile, and 10 ms for the first after a launch at the median.
+- A hosted Mac records from a virtual input, which starts faster than a real microphone. So the difference counts there,
+  not the total, and it says nothing about how a real device shares the sound service.
+- **If it costs too much:** the alerts subscribe only while an alert of to-dos is near or up. An app that already has the
+  microphone at that first reading (`seen: false`) then counts as in a call, with no 30 seconds, since nobody watched
+  before. The sensor itself must then stop when its last reader goes, which it does not do today.

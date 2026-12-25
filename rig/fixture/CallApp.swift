@@ -3,6 +3,8 @@
 //
 //   call-app <log.tsv> mic <seconds>     holds the default input that long, then lets it go and
 //                                        stays 3 s more: letting go is not the end of the program
+//   call-app <log.tsv> client <seconds>  is in macOS's list of sound processes that long, silent, and
+//                                        logs how many are in it after 5 s
 //   call-app <log.tsv> sound <seconds>   starts and stops silence on the default output, 0.1 s each
 //
 // The log has one line for each thing done: its name, a tab, and when, in milliseconds of the clock
@@ -11,6 +13,7 @@
 // It opens the microphone, so it refuses to run anywhere but a GitHub-hosted macOS runner (AC-27),
 // with the checks of rig/probe/guard.sh. It is not part of any product.
 import AVFoundation
+import CoreAudio
 
 let env = ProcessInfo.processInfo.environment
 guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
@@ -24,7 +27,7 @@ func fail(_ why: String) -> Never {
     exit(1)
 }
 let args = CommandLine.arguments
-guard args.count == 4, let seconds = Double(args[3]) else { fail("usage: call-app LOG.TSV mic|sound SECONDS") }
+guard args.count == 4, let seconds = Double(args[3]) else { fail("usage: call-app LOG.TSV mic|client|sound SECONDS") }
 guard FileManager.default.createFile(atPath: args[1], contents: nil),
       let out = FileHandle(forWritingAtPath: args[1]) else { fail("cannot write \(args[1])") }
 func log(_ what: String) {
@@ -49,6 +52,18 @@ case "mic":
     engine.stop()
     log("closed")
     Thread.sleep(forTimeInterval: 3)
+case "client":
+    // Asking for the device is what lists a program; the engine's output is opened and never runs.
+    engine.connect(engine.mainMixerNode, to: engine.outputNode, format: nil)
+    engine.prepare()
+    Thread.sleep(forTimeInterval: 5)
+    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    let status = AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size)
+    if status != noErr { fail("the list of sound processes could not be read: \(status)") }
+    log("processes \(Int(size) / MemoryLayout<AudioObjectID>.size)")
+    Thread.sleep(forTimeInterval: seconds)
 case "sound":
     let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
     let silence = AVAudioSourceNode(format: format) { isSilence, _, _, list in

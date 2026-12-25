@@ -2432,6 +2432,72 @@ report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" 
 report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
 data_dir=""
 
+# --- A dictation's start beside the sensor (spec 1291) ---------------------------------------------
+
+# The app started 8 times, by turns with the scripted sensor and the Mac's own, each time with the
+# same 6 dictations: the first after a launch, and 5 more. Meanwhile 25 silent programs are in
+# macOS's list of sound processes, since the sensor reads each one. A start that has not the sensor
+# asked for, or one that cannot read, gives no row, and the verdict says not measured.
+sense_starts="$work/sense-starts.tsv"
+: > "$sense_starts"
+sense_clients=""
+sense_listed=""
+SENSE_DICTATIONS=6
+if [ -x "$work/call-app" ]; then
+  for i in $(seq 1 25); do
+    "$work/call-app" "$work/sound-client.$i" client 1800 2> /dev/null &
+    sense_clients="$sense_clients $!"
+  done
+  sleep 10
+  sense_listed=$(cat "$work"/sound-client.* | sed -n 's/^processes \([0-9]*\).*/\1/p' | sort -n | tail -1)
+fi
+sense_keys=""
+for i in $(seq 0 $((SENSE_DICTATIONS - 1))); do
+  sense_keys="$sense_keys
+[[keys]]
+at_ms = $((20000 + 4000 * i))
+hold_ms = 1000"
+done
+# shellcheck disable=SC2329 # called through until_n
+sense_traced() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'mic_start'")" -ge "$SENSE_DICTATIONS" ] 2> /dev/null; }
+n=0
+for sense in without with with without without with with without; do
+  n=$((n + 1))
+  real=false
+  [ "$sense" = with ] && real=true
+  front
+  data_dir="$work/sense-$n/data"
+  if start_app "sense-$n" "data_dir = \"$data_dir\"
+logs_dir = \"$work/sense-$n/logs\"
+real_call_sense = $real
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+$sense_keys"; then
+    until_n 90 sense_traced || say "#   start $n, $sense the sensor: fewer than $SENSE_DICTATIONS dictations traced"
+    if rig_get /rig/call/sensor | jq -e --argjson r "$real" '.real == $r and .reads' > /dev/null 2>&1; then
+      # The same measure as the budget report's key-down: the length of `mic_start`.
+      sql "SELECT s.duration_us FROM span s JOIN trace t ON t.id = s.trace_id WHERE s.name = 'mic_start' AND t.kind = 'dictation' AND coalesce(json_extract(s.fields, '\$.no_audio'), 0) = 0 ORDER BY t.started_ms" > "$work/sense-$n/starts.txt"
+      if [ "$(grep -c . "$work/sense-$n/starts.txt")" = "$SENSE_DICTATIONS" ]; then
+        awk -v s="$sense" -v n="$n" '{ print s "\t" n "\t" (NR == 1 ? "first" : "later") "\t" $1 }' "$work/sense-$n/starts.txt" >> "$sense_starts"
+      else
+        say "#   start $n, $sense the sensor: not $SENSE_DICTATIONS dictations with sound; left out"
+      fi
+    else
+      say "#   start $n: the app did not have a working sensor as asked ($sense the Mac's own); left out"
+    fi
+  else
+    say "#   start $n, $sense the sensor: the rig build's driver did not answer in 60 s"
+  fi
+  stop
+done
+# shellcheck disable=SC2086 # one argument per pid
+[ -z "$sense_clients" ] || kill $sense_clients 2> /dev/null
+data_dir=""
+report_check call_sense_delays_no_dictation sense_starts_verdict "$sense_starts" "$sense_listed"
+
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------
 
 traced_soak=""

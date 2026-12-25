@@ -103,6 +103,10 @@ pub struct Scenario {
     /// #1233 AC-7: the first config has the length limit as HyperMe wrote it up to 0.3.2.
     #[serde(default)]
     pub old_max_length: bool,
+    /// Spec 1291: the app has the Mac's own sensor of who uses the microphone, not the scripted one
+    /// (`rig/call.rs`), so the live job can time a dictation's start beside it.
+    #[serde(default)]
+    pub real_call_sense: bool,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -2134,6 +2138,7 @@ mod tests {
             day_start: None,
             max_length_s: None,
             old_max_length: false,
+            real_call_sense: false,
         }
     }
 

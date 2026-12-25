@@ -861,6 +861,36 @@ call_rest_verdict() {
   fi
   return "$bad"
 }
+# sense_starts_verdict <rows> <sound processes listed>: spec 1291, whether the Mac's sensor of who uses
+# the microphone delays a dictation. A row: `with` or `without` it, the start of the app, `first` after
+# that launch or `later`, and key-down to recording in microseconds. Written before the first run: with
+# it, the median may be 5 ms longer and the 90th percentile 10 ms, and the first after a launch 10 ms at
+# the median. At least 3 starts of each kind and 20 processes listed (30 took 12 ms to read by hand), or
+# it proves nothing.
+SENSE_LATER_MS=5
+SENSE_TAIL_MS=10
+SENSE_FIRST_MS=10
+sense_starts_verdict() {
+  local rows
+  rows=$(sort -t "$(printf '\t')" -k1,1 -k3,3 -k4,4n "$1" 2> /dev/null | awk -F'\t' '
+    $4 ~ /^[0-9]+$/ { k = $1 " " $3; v[k, ++n[k]] = $4 / 1000 }
+    function at(k, p,  i) { i = int(n[k] * p); if (i < n[k] * p) i++; return v[k, i] }
+    END {
+      if (n["with first"] < 3 || n["without first"] < 3 || n["with later"] < 15 || n["without later"] < 15) exit
+      printf "%.1f %.1f %.1f %.1f %.1f %.1f %d %d\n", at("without later", 0.5), at("with later", 0.5), at("without later", 0.9), at("with later", 0.9), at("without first", 0.5), at("with first", 0.5), n["without first"], n["with first"]
+    }')
+  if [ -z "$rows" ] || ! is_count "${2:-}" || [ "$2" -lt 20 ]; then
+    echo "not measured: '${2:-}' sound processes listed, $(grep -c '^with[^o]' "$1" 2> /dev/null) dictations with the sensor and $(grep -c '^without' "$1" 2> /dev/null) without"
+    return 3
+  fi
+  echo "$rows" | awk -v listed="$2" -v later="$SENSE_LATER_MS" -v tail="$SENSE_TAIL_MS" -v first="$SENSE_FIRST_MS" '{
+    printf "key-down to recording without and with the sensor, %d sound processes, %d and %d launches: median %s and %s ms, 90th percentile %s and %s ms, first after a launch %s and %s ms\n", listed, $7, $8, $1, $2, $3, $4, $5, $6
+    if ($2 - $1 > later) bad = bad sprintf("; the median is over %d ms longer", later)
+    if ($4 - $3 > tail) bad = bad sprintf("; the 90th percentile is over %d ms longer", tail)
+    if ($6 - $5 > first) bad = bad sprintf("; the first after a launch is over %d ms longer", first)
+    if (bad != "") { print "the sensor delays the dictation: " substr(bad, 3); exit 1 }
+  }'
+}
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
 # the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each
 # under 5 s: a stamp on another clock would read as days, or as none.

@@ -1,11 +1,13 @@
 //! The scripted sensor of a rig build (specs/1291-alerts, slice 8): nobody uses the microphone
-//! until a test says so. The app has it in place of the Mac's (`call_sense::make`).
+//! until a test says so. The app has it in place of the Mac's (`call_sense::make`), but for a
+//! scenario that asks for the Mac's.
 
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use hyperme_core::call_sense::{AppKey, AppUse, At, CallSense, Reading, Since};
 use serde_json::json;
+use tauri::Manager;
 use tokio::sync::watch;
 
 static READINGS: LazyLock<watch::Sender<Arc<Reading>>> =
@@ -13,6 +15,12 @@ static READINGS: LazyLock<watch::Sender<Arc<Reading>>> =
 
 /// The longest ago a call may have started: a day.
 const LONGEST: u64 = 86_400;
+
+/// Whether the scenario asks for the Mac's own sensor. [`super::begin`] accepts one only on a
+/// hosted runner.
+pub(crate) fn is_real() -> bool {
+    super::scenario().is_some_and(|s| s.real_call_sense)
+}
 
 pub(crate) struct ScriptedCalls;
 
@@ -53,6 +61,11 @@ pub(super) fn send(app: AppKey, since: Option<At>) {
     });
 }
 
+fn not_yet() -> (&'static str, String) {
+    let why = json!({"error": "the app does not listen yet"});
+    ("503 Service Unavailable", why.to_string())
+}
+
 /// The routes of a call; `None` for any other request.
 ///
 /// - `POST /rig/call/start/<bundle id>/<s>`: that app has used the microphone for that many
@@ -62,10 +75,21 @@ pub(super) fn send(app: AppKey, since: Option<At>) {
 /// - `POST /rig/call/meeting/<s|off>`: HyperMe has recorded a meeting for that many seconds, or
 ///   records none now, as the recorder tells the alerts. 202, `{"meeting": <s|off>}`; 400 for
 ///   anything else, 503 before the app listens.
+/// - `GET /rig/call/sensor`: 200, `{"real": <bool>, "reads": <bool>}`: whether the app has the Mac's
+///   sensor, and whether it can say who uses the microphone. 503 before the app listens.
 pub(super) fn request(
     line: &str,
     app: Option<&tauri::AppHandle>,
 ) -> Option<(&'static str, String)> {
+    if line.starts_with("GET /rig/call/sensor ") {
+        let Some(app) = app else {
+            return Some(not_yet());
+        };
+        let readings = app.state::<Arc<dyn CallSense>>().subscribe();
+        let reads = matches!(**readings.borrow(), Reading::Apps(_));
+        let answer = json!({"real": is_real(), "reads": reads});
+        return Some(("200 OK", answer.to_string()));
+    }
     let path = line.strip_prefix("POST /rig/call/")?.split(' ').next()?;
     let (what, rest) = path.split_once('/')?;
     match what {
@@ -98,8 +122,7 @@ pub(super) fn request(
                 return Some(("400 Bad Request", json!({"error": why}).to_string()));
             }
             let Some(app) = app else {
-                let why = "the app does not listen yet";
-                return Some(("503 Service Unavailable", json!({"error": why}).to_string()));
+                return Some(not_yet());
             };
             let since = ago.map(|s| now().saturating_sub(Duration::from_secs(s)));
             crate::tasks::meeting_recorded(app, since);
@@ -141,6 +164,8 @@ mod tests {
             let answer = post(&format!("/rig/call/meeting/{what}")).unwrap();
             assert_eq!(answer.0, status, "{what}");
         }
+        let sensor = request("GET /rig/call/sensor HTTP/1.1", None).unwrap();
+        assert_eq!(sensor.0, "503 Service Unavailable");
         assert!(!readings.has_changed().unwrap());
 
         let start = post("/rig/call/start/com.example.Talk/90").unwrap();
