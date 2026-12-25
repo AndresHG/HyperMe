@@ -8,14 +8,15 @@ use hyperme_core::knowledge::remember::Told;
 use hyperme_core::samples::{SampleFacts, Samples};
 use hyperme_core::tasks::{NewTask, Source, TaskStore, TaskUpdate};
 use hyperme_core::traits::History;
-use hyperme_platform::forgetting::everywhere::{Item, Places, Shown, forget, look};
+use hyperme_platform::forgetting::everywhere::{Found, Item, Places, Shown, forget, look};
 use hyperme_platform::history::{
     ChatSettings, CommandOutcome, HistorySettings, MailRef, NewCommand, SqliteHistory,
 };
+use hyperme_platform::knowledge_store::KnowledgeStore;
 use hyperme_platform::remembering::{Answer, Moment, Why, tell, undo};
 use hyperme_platform::sample_store::SampleStore;
 use hyperme_platform::task_store::SqliteTaskStore;
-use kb_home::{Home, files, home, no_byte_of};
+use kb_home::{AT, Home, MIXED, TEXT, files, home, no_byte_of};
 use serde_json::json;
 use time::macros::{date, datetime};
 
@@ -376,6 +377,60 @@ async fn told_twice() {
     no_byte_of(&all.home, "red bicycle");
 }
 
+/// AC-8i: a fact of a mail was told by no command. One that has that mail's words is offered, not taken.
+#[tokio::test]
+async fn a_command_with_the_words_of_a_mail() {
+    let mut all = All::new();
+    let (asked, facts) = all.home.read(TEXT, &MIXED[..1]);
+    let mut waits = all.home.store();
+    waits.keep(&asked, &facts, "c1", AT).unwrap();
+    waits.finish(&mut all.home.folder(), AT).unwrap();
+    let command = all.command("remember", TEXT, "signs it", None);
+    let shown = all.look("m100000000");
+    assert!(shown.told.is_empty());
+    assert_eq!(items(&shown), [Item::Command(command)]);
+}
+
+/// The card has every line of an item that holds the words, each once and as it was written.
+#[tokio::test]
+async fn all_the_lines_of_an_item() {
+    let mut all = All::new();
+    let (fact, ..) = all.remembers(HEARD, FACT);
+    let (said, field) = (
+        "Is it Ana chose the red bicycle?",
+        "Ana chose the red bicycle",
+    );
+    let command = all.command("add_tasks", said, field, None);
+    let shown = all.look(&fact);
+    let found = |c: &&Found| c.item == Item::Command(command);
+    let words = &shown.may_go.iter().find(found).unwrap().words;
+    for line in [said, field] {
+        assert_eq!(words.iter().filter(|w| *w == line).count(), 1, "{words:?}");
+    }
+    // Not the copy that a command is searched by, which has no capitals.
+    assert!(words.iter().all(|w| w.contains("Ana")), "{words:?}");
+}
+
+/// R-6: a folder that another Mac writes is only read here, so nothing goes, in the other places either.
+#[tokio::test]
+async fn a_folder_of_another_mac() {
+    let mut all = All::new();
+    let (fact, spoken, command) = all.remembers(HEARD, FACT);
+    let shown = all.look(&fact);
+    let mut folder = KnowledgeStore::new(all.home.0.join("kb"), "other-mac");
+    let mut places = Places {
+        history: &mut all.history,
+        samples: &mut all.samples,
+        tasks: &all.tasks,
+    };
+    let chosen = [Item::Dictation(spoken)];
+    let waits = &mut all.home.store();
+    forget(&mut folder, waits, &mut places, &shown, &chosen, at(NOW)).unwrap_err();
+    assert!(all.home.page(PAGE).contains(FACT));
+    assert_eq!(all.command_row(command).said.as_deref(), Some(HEARD));
+    assert!(all.history.item(spoken).unwrap().is_some());
+}
+
 /// AC-8h for these places: mail, calendar and a table that nobody listed are named, and not offered.
 #[tokio::test]
 async fn any_other_table_is_named() {
@@ -487,6 +542,29 @@ async fn what_cannot_be_deleted_keeps_the_fact() {
     no_byte_of(&all.home, "red bicycle");
 }
 
+/// A place that cannot be read may hold the words, so nothing goes and the user is told which one it is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_that_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut all = All::new();
+    let (fact, spoken, command) = all.remembers(HEARD, FACT);
+    all.sample(spoken, "Ana chose the red bicycle");
+    let shown = all.look(&fact);
+    let dir = all.home.0.join("samples");
+    let mode = |mode| {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // Its files still open by name, but it does not say which there are.
+    mode(0o300);
+    let done = all.forget(&shown, &items(&shown));
+    mode(0o700);
+    let why = "Not forgotten: the ground truth folder cannot be read";
+    assert_eq!(done, Err(Why::Other(why.to_owned())));
+    assert!(all.home.page(PAGE).contains(FACT));
+    assert_eq!(all.command_row(command).said.as_deref(), Some(HEARD));
+}
+
 /// A sample whose sound could not be deleted is offered again, though the text that had the words is
 /// gone, and so is a sound that a stop left with no text at all. A file of the user's is not.
 #[tokio::test]
@@ -511,7 +589,8 @@ async fn a_sound_left_without_its_text() {
 
     std::fs::remove_dir(&sound).unwrap();
     let (alone, theirs) = (dir.join("es-h900.wav"), dir.join("holiday.wav"));
-    for path in [&sound, &alone, &theirs] {
+    let like_ours = dir.join("talk-h7.wav");
+    for path in [&sound, &alone, &theirs, &like_ours] {
         std::fs::write(path, "RIFF sound").unwrap();
     }
     all.samples = SampleStore::open(&dir).unwrap();
@@ -523,7 +602,8 @@ async fn a_sound_left_without_its_text() {
     let left: Vec<_> = left.map(|found| found.item.clone()).collect();
     assert_eq!(left, [sample, Item::Sample("es-h900".to_owned())]);
     all.forget(&shown, &items(&shown)).unwrap();
-    assert!(!sound.exists() && !alone.exists() && theirs.exists());
+    assert!(!sound.exists() && !alone.exists());
+    assert!(theirs.exists() && like_ours.exists());
 }
 
 /// What a stop left half written in the samples' folder is named, also when the words begin a line.
@@ -568,7 +648,9 @@ async fn one_question_of_a_chat() {
     let title = "Robin: Ana chose the red bicycle";
     history.tie_mail(thread, &mail, title).unwrap();
     let shown = all.look(&fact);
-    assert!(shown.stays.iter().any(|s| s.words == title));
+    let named = shown.stays.iter().find(|s| s.words == title).unwrap();
+    let place = "The title of a chat, as long as the chat is there";
+    assert_eq!(named.place, place);
     all.forget(&shown, &[Item::Question(second)]).unwrap();
     let turns = all.history.turns(thread).unwrap();
     let turns: Vec<_> = turns.iter().map(|turn| turn.id).collect();
