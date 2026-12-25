@@ -343,10 +343,8 @@ impl Outgoing {
 }
 
 /// Every run of [`LEAST`] to [`MOST`] characters, to look up.
-fn runs(sent: &[char]) -> HashSet<&[char]> {
-    (LEAST..=MOST)
-        .flat_map(|length| sent.windows(length))
-        .collect()
+fn runs(sent: &[char]) -> impl Iterator<Item = &[char]> {
+    (LEAST..=MOST).flat_map(move |length| sent.windows(length))
 }
 
 /// Letters of a key or token.
