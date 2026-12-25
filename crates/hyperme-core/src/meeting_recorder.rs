@@ -44,6 +44,15 @@ const ZEROS: Duration = Duration::from_secs(10);
 /// side was never lost.
 const HOLE: Duration = Duration::from_secs(1);
 
+/// A yes opens nothing unless the sign was seen on the screen this short a time before (R-7).
+pub const SIGN_FRESH: Duration = Duration::from_secs(2);
+/// How long a recording goes on with no answer about the sign (R-7). A busy main thread leaves the
+/// sign on the screen, drawn by the system, so no answer is not "neither shows".
+pub const NO_ANSWER: Duration = Duration::from_secs(15);
+/// So many answers in a row that neither shows end the recording. One may come while macOS moves
+/// between two Spaces.
+const NEITHER: u32 = 2;
+
 /// How many samples a time holds.
 pub fn samples_in(time: Duration) -> u64 {
     u64::try_from(time.as_nanos() * u128::from(RATE) / 1_000_000_000).unwrap_or(u64::MAX)
@@ -160,6 +169,15 @@ pub trait MeetingFiles {
     fn close(&mut self, cut_from: Option<Duration>) -> Result<(), Error>;
 }
 
+/// What somebody who looked at the screen saw of the red sign and the red icon (R-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignSeen {
+    /// When they looked, not when it is told.
+    pub at: At,
+    pub sign: bool,
+    pub icon: bool,
+}
+
 /// What happens outside.
 #[derive(Debug)]
 pub enum Input {
@@ -185,8 +203,8 @@ pub enum Input {
         left: Left,
         at: At,
     },
-    /// Neither the sign nor the red icon of this meeting can be shown (R-7).
-    NoSign(MeetingId),
+    /// To be given before a yes, and every second while anything is recorded (R-7).
+    Sign(SignSeen),
     Capture(News),
     /// The time [`Recorder::next_at`] gave has come.
     Tick,
@@ -322,6 +340,9 @@ pub struct Recorder<C, F> {
     open: Option<Open>,
     /// The last meeting that was written down.
     last: Option<MeetingId>,
+    /// The last answer about the sign, and how many in a row said that neither shows.
+    sign: Option<SignSeen>,
+    neither: u32,
 }
 
 impl<C, F> fmt::Debug for Recorder<C, F> {
@@ -354,6 +375,8 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             left: None,
             open: None,
             last: None,
+            sign: None,
+            neither: 0,
         }
     }
 
@@ -413,12 +436,15 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                 self.left = Some(at);
                 Event::MacLeft(left)
             }
-            Input::NoSign(id) if self.is_open(&id) => Event::MustStop(Fault::NoSign),
+            Input::Sign(seen) => {
+                self.sign_seen(seen, &mut told);
+                return told;
+            }
             Input::Capture(news) => {
                 self.news(news, &mut told);
                 return told;
             }
-            Input::Stop(_) | Input::MacLeft { .. } | Input::NoSign(_) | Input::Tick => return told,
+            Input::Stop(_) | Input::MacLeft { .. } | Input::Tick => return told,
         };
         self.rule(event, &mut told);
         self.yes = None;
@@ -493,10 +519,31 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         self.files.free().is_some_and(|free| free < bytes)
     }
 
-    /// The row and the files come first: a stream never opens with nowhere to write.
+    /// Either of the two is enough to go on (R-7).
+    fn sign_seen(&mut self, seen: SignSeen, told: &mut Vec<Told>) {
+        let at = seen.at.min(self.now);
+        if self.sign.is_some_and(|last| at < last.at) {
+            return;
+        }
+        self.sign = Some(SignSeen { at, ..seen });
+        self.neither = match seen.sign || seen.icon {
+            true => 0,
+            false => self.neither + 1,
+        };
+        if self.open.is_some() && self.neither >= NEITHER {
+            self.rule(Event::MustStop(Fault::NoSign), told);
+        }
+    }
+
+    /// The sign first: with none on the screen nothing opens. Then the row and the files: a stream
+    /// never opens with nowhere to write.
     fn open(&mut self, consent: Consent) -> Result<(), Fault> {
         self.last = None;
         let (start, steps) = self.yes.take().ok_or(Fault::NotWritten)?;
+        let fresh = |seen: SignSeen| seen.sign && self.now <= seen.at + SIGN_FRESH;
+        if !self.sign.is_some_and(fresh) {
+            return Err(Fault::NoSign);
+        }
         if self.less_than(TO_START) {
             return Err(Fault::DiskFull);
         }
@@ -596,7 +643,8 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
     }
 
     /// Once a second: says that it is alive, asks again for a side that is lost, and looks at the
-    /// disk. With no meeting it says nothing, so a stream left open closes at its deadline.
+    /// disk and at when the sign was last seen. With no meeting it says nothing, so a stream left
+    /// open closes at its deadline.
     fn look(&mut self, told: &mut Vec<Told>) {
         if self.now < self.beat {
             return;
@@ -608,6 +656,8 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         if late {
             open.awake = self.now;
         }
+        // From when the recorder came back, if it was away: an answer may wait behind this.
+        let answered = self.sign.map_or(open.start, |seen| seen.at).max(open.awake);
         let before = open.lost();
         for track in &mut open.tracks {
             if self.now > track.until.max(track.asked).max(open.awake) + NO_FRAMES {
@@ -621,6 +671,9 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         }
         if self.less_than(TO_GO_ON) {
             self.rule(Event::MustStop(Fault::DiskFull), told);
+        }
+        if self.now > answered + NO_ANSWER {
+            self.rule(Event::MustStop(Fault::NoSign), told);
         }
     }
 
