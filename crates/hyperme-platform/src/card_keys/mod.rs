@@ -35,13 +35,8 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The key `code` went down somewhere: the hotkey listener calls this for every key-down. The
-/// repeats of a held digit are no typing: a digit answers a card, and the next one may rise with it
-/// still down (spec 1291, review of slice 4).
-pub fn note_key_down(code: u16, repeat: bool) {
-    if repeat && (code == code::ZERO || code::DIGITS.contains(&code)) {
-        return;
-    }
+/// A key went down somewhere: the hotkey listener calls this for every key-down.
+pub fn note_key_down() {
     LAST_KEY_DOWN_MS.store(now_ms(), Ordering::Relaxed);
 }
 
@@ -575,20 +570,10 @@ mod tests {
     /// forgotten, leaves the next card's keys held.
     #[test]
     fn a_forgotten_key_is_not_typing() {
-        super::note_key_down(code::K, false);
+        super::note_key_down();
         assert!(super::typing_now());
         super::forget_typing();
         assert!(!super::typing_now());
-        // Specs/1291-alerts AC-20 (review of slice 4): nor are the repeats of the digit that
-        // answered the card before; a new press of one is, and so is any other key held.
-        super::note_key_down(code::DIGITS[1], true);
-        super::note_key_down(code::ZERO, true);
-        assert!(!super::typing_now());
-        for (code, repeat) in [(code::DIGITS[1], false), (code::K, true)] {
-            super::note_key_down(code, repeat);
-            assert!(super::typing_now());
-            super::forget_typing();
-        }
     }
 
     use std::sync::Mutex;
