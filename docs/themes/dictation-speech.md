@@ -133,6 +133,12 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   (`core::fallback::send_within`) is a dropped connection, for every provider: the recording goes
   on until the release, and then the fallback answers or the dictation fails with Retry. The wait
   after the release always ends: sending has 75 s and the length recorded, finishing 45 s and it.
+- Sound and keys wait in one queue and are taken in their order
+  ([#1485](https://github.com/AndresHG/HyperMe/issues/1485)). It holds twice the longest length a user
+  can set, and sound never takes its last places, so a key always gets in. The longest length and a
+  failed session stop the microphone as soon as the loop runs and end the recording only when nothing
+  waits. The
+  level meter gets a copy from the engine and never stands between the microphone and the queue.
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
   the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at

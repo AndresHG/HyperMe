@@ -2155,6 +2155,17 @@ if [ "$stalls" = ynnnnn ]; then
 else
   fail "#1481: a stalled dictation passes only ended on time, all its audio kept, as a stall ($stalls, not ynnnnn)"
 fi
+# #1485: a dictation whose loop was held is right only written, with the sound up to its end.
+held=""
+for got in "23 done 1104000" "23 done 1440000" "23 done 48000" "23 failed 1104000" "23 done 0"; do
+  # shellcheck disable=SC2086 # three arguments
+  if (setup held > /dev/null; held_loop_verdict $got > /dev/null); then held="${held}y"; else held="${held}n"; fi
+done
+if [ "$held" = ynnnn ]; then
+  pass "#1485: a held loop passes only with the dictation written and the sound up to its end"
+else
+  fail "#1485: a held loop passes only with the dictation written and the sound up to its end ($held, not ynnnn)"
+fi
 # #1481: over means the app answered and the pill neither records nor works; at rest it has no view.
 overs=""
 for view in '{"ok":null}' '{"ok":{"kind":"retry"}}' '{"ok":{"kind":"recording"}}' '{"ok":{"kind":"locked"}}' '{"ok":{"kind":"working"}}' '{"pending":true}' ''; do
