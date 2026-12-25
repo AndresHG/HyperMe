@@ -752,6 +752,26 @@ fn sound_that_stays_is_tried_again() {
     }
 }
 
+/// 1356 AC-1: before the first meeting there is no folder of sound, and nothing to say. One that
+/// cannot be looked into is an error, not "nothing left".
+#[cfg(unix)]
+#[test]
+fn a_folder_of_sound_that_cannot_be_read_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new("sound-root");
+    assert!(place.store.finish_deletions().unwrap().is_empty());
+
+    place.meeting();
+    let root = place.dir.join("meetings");
+    let lock = |mode| {
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    lock(0o000);
+    let looked = place.store.finish_deletions();
+    lock(0o700);
+    assert!(looked.is_err());
+}
+
 /// 1356 AC-3: a reading that began after somebody looked still keeps its sound.
 #[test]
 fn the_sound_stays_while_it_is_recorded_or_read() {
