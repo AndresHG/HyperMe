@@ -124,8 +124,26 @@ minutes of 30 such clips, and the clips alone would hide it.
 | --- | --- | --- | --- |
 | `earshot` 1.2.2 | crates.io | 56 KB | MIT or Apache-2.0 |
 | Spanish voices, `es_ar_male.zip` and `es_weather_messages.zip` | [OpenSLR 61](https://www.openslr.org/61/) | 526 and 32.4 MiB | CC BY-SA 4.0 |
-| English voices: 4 [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) meetings, 3 to judge and 1 to tune; of each, one table microphone and the mix of the close ones; and its notes of who speaks when | [AMI](https://groups.inf.ed.ac.uk/ami/download/) | Some 400 MB (estimate: 1.9 MB a minute for each file; its server did not give the sizes on 25 December) and 22 MB | CC BY 4.0 |
-| 10 songs, most with a singer | To be named, with size and licence, before the run | Some 50 MB (estimate) | CC0 or CC BY only |
+| English voices: 4 [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) meetings, 3 to judge and 1 to tune; of each, one table microphone and the mix of the close ones; and its notes of who speaks when | [AMI](https://groups.inf.ed.ac.uk/ami/download/) | 288.5 MB (ES2004a, IS1009a and TS3003a to judge, ES2011a to tune) and 22.9 MB | CC BY 4.0 |
+| 10 songs, most with a singer | Named below | 50.6 MB | CC BY |
+
+In all, 948 MB. Every file with its address, size and fingerprint: [`sources.json`](../../spikes/who-hears/sources.json).
+
+**The 10 songs**, all on Wikimedia Commons, which gives the fingerprint of each. The first 7 judge, the last 3 tune. Nobody
+has listened to them: "sung" is what their pages say, or that a version without the voice exists (the first).
+
+| Song | Author | Style | Sung | Size | Licence |
+| --- | --- | --- | --- | --- | --- |
+| [My Favorite Regret](https://commons.wikimedia.org/wiki/File:Josh_Woodward_-_07_-_My_Favorite_Regret.ogg) | Josh Woodward | acoustic pop | yes, English | 5.0 MB | CC BY 4.0 |
+| [Diavolska shterka](https://commons.wikimedia.org/wiki/File:Balkandji_-_Diavolska_shterka.ogg) | Balkandji | folk metal | yes, Bulgarian | 5.4 MB | CC BY 2.0 |
+| [Teresica hermana](https://commons.wikimedia.org/wiki/File:Mateo_Flecha_--_Teresica_hermana.opus) | Mateo Flecha, by Collegium Vocale Bydgoszcz | choir | yes, Spanish | 2.3 MB | CC BY 3.0 |
+| [Ellens dritter Gesang](https://commons.wikimedia.org/wiki/File:Franz_Schubert_-_Ellens_dritter_Gesang.oga) | Schubert, by D. Fayne and U. Streibel | classical, one voice and piano | yes | 11.8 MB | CC BY 3.0 |
+| [People Posture Play Pretend](https://commons.wikimedia.org/wiki/File:People_Posture_Play_Pretend_%28feat._ANRI%29_-_official_audio.ogg) | Jamie Paige | electronic pop | yes, English | 6.0 MB | CC BY 3.0 |
+| [Don't You Know](https://commons.wikimedia.org/wiki/File:John_Hoopie_-_Don%27t_You_Know.ogg) | John Hoopie | rock | yes, English | 1.5 MB | CC BY 3.0 |
+| [Hard Boiled](https://commons.wikimedia.org/wiki/File:Hard_Boiled_%28ISRC_USUAN1700076%29.mp3) | Kevin MacLeod | jazz | no | 5.8 MB | CC BY 3.0 |
+| [Got Your Copy Right Here](https://commons.wikimedia.org/wiki/File:Gotyourcopy.ogg) | Andrew Gray | voice and piano | yes, English | 2.8 MB | CC BY 3.0 |
+| [Just Give It Time](https://commons.wikimedia.org/wiki/File:Pierce_Murphy_-_02_-_Just_Give_It_Time.ogg) | Pierce Murphy | soul and blues | believed so | 4.3 MB | CC BY 4.0 |
+| [Blueshift](https://commons.wikimedia.org/wiki/File:Airglow_-_04_-_Blueshift.ogg) | Airglow | synth-pop | no | 5.5 MB | CC BY 4.0 |
 
 The sound stays out of the repository; only the numbers come in. Left out: OpenSLR 83 (its two
 Midlands files hold 5 people), MUSAN (10.3 GiB, too big) and
@@ -218,7 +236,7 @@ R-53 does (spec 12.1). This writing down is not built yet.
   Then 15 minutes at real speed for the three costs. A second round adds some 25 minutes. Not on GitHub's
   Macs: they have no recognizer, and the cost has to be his Mac's.
 - No microphone, no permission, no window.
-- A small tool beside `rig/probe/meet/`, and the downloads of section 4 with a yes.
+- The tool, [`spikes/who-hears`](../../spikes/who-hears/README.md) (written, not built or run yet), and the downloads of section 4 with a yes.
 - After it: numbers in `docs/results/`, the critic, then the owner.
 
 ## 9. What is built already, whatever wins
