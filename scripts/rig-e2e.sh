@@ -205,6 +205,8 @@ scenario() {
     fi
     echo "delay_ms = $delay"
     if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
+    # #1511: so that a Retry's sound waits for speech to read it, and is not all taken in at once.
+    if [ "$1" = countdown ]; then echo "receive_bytes = 65536"; fi
     echo "[cleanup]"
     echo "text = \"$text\""
     case "$1" in

@@ -16,6 +16,7 @@
 //! transcripts = ["first words", "second words"] # spec 1049 AC-7: the first sessions', in turn
 //! delay_ms = 120
 //! protocol = "speechmatics"       # or "assemblyai" (#1043): the stand-in's protocol
+//! receive_bytes = 65536           # #1511: how little it takes in before it reads
 //! [cleanup]
 //! text = "Add a task to call the bank."
 //! [[cleanup.replies]]              # #971: another answer when the rules hold these words
@@ -254,6 +255,11 @@ pub struct Speech {
     /// The protocol the stand-in speaks and the rig's speech provider is written with (#1043).
     #[serde(default)]
     pub protocol: SpeechProtocol,
+    /// #1511: the receive buffer of the stand-in's connections, for a test that reads slowly.
+    /// Without it macOS chooses, and took 1 MB of a Retry's sound at once (measured on
+    /// 25 December 2026).
+    #[serde(default)]
+    pub receive_bytes: Option<u32>,
 }
 
 /// The speech protocols the stand-in speaks.
@@ -1485,16 +1491,13 @@ mod stand_ins {
     /// 2.7 s of sound, and a slow session would look stalled between two reads.
     const SPEECH_READ_BYTES: usize = 4096;
 
-    /// `tcp`, of a session that opens while a pace is set (#1511), with its receive buffer fixed at
-    /// the size it has: macOS lets one that is read slowly grow to megabytes, and the sound would
-    /// then all be through. Never less: the other end was already told of that much room, and would
-    /// hear of no more until the sound over the new size was read, longer than a send may wait. A
+    /// Gives `listener` that receive buffer. Its connections start with it, so the other end is
+    /// never told of more room; one set on an open connection would come too late for that. A
     /// socket's options are its copies' too, so a copy sets it.
-    fn paced(tcp: TcpStream) -> std::io::Result<TcpStream> {
-        let tcp = tcp.into_std()?;
-        let copy = tokio::net::TcpSocket::from_std_stream(tcp.try_clone()?);
-        copy.set_recv_buffer_size(copy.recv_buffer_size()?)?;
-        TcpStream::from_std(tcp)
+    fn receive_at_most(listener: &TcpListener, bytes: u32) -> std::io::Result<()> {
+        use std::os::fd::AsFd;
+        let copy = listener.as_fd().try_clone_to_owned()?;
+        tokio::net::TcpSocket::from_std_stream(copy.into()).set_recv_buffer_size(bytes)
     }
 
     /// Serves both stand-ins on the app's async runtime, for as long as the process lives.
@@ -1541,19 +1544,17 @@ mod stand_ins {
         speech: super::Speech,
         fault: &'static std::sync::atomic::AtomicBool,
     ) {
+        if let Some(bytes) = speech.receive_bytes
+            && let Err(error) = receive_at_most(&listener, bytes)
+        {
+            tracing::warn!("rig: speech has no receive buffer of {bytes}: {error}");
+            return;
+        }
         let spoken = std::sync::Arc::new(Spoken::default());
         while let Ok((tcp, _)) = listener.accept().await {
             let speech = speech.clone();
             let spoken = std::sync::Arc::clone(&spoken);
             tokio::spawn(async move {
-                let tcp = if super::SPEECH_PACE.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-                    let Ok(tcp) = paced(tcp) else {
-                        return;
-                    };
-                    tcp
-                } else {
-                    tcp
-                };
                 let mut uri = String::new();
                 let accepted = tokio_tungstenite::accept_hdr_async_with_config(
                     tcp,
@@ -2107,6 +2108,7 @@ mod tests {
                 transcripts: Vec::new(),
                 delay_ms: 0,
                 protocol: SpeechProtocol::Speechmatics,
+                receive_bytes: None,
             },
             cleanup: Cleanup {
                 text: "Add a task to call the bank.".to_owned(),
@@ -3136,6 +3138,7 @@ reasoning = ["off"]
             let text = config_text(speech.local_addr().unwrap().port(), 9).unwrap();
             let mut scenario = scenario_in("/a".into(), "/b".into());
             scenario.speech.transcript = "slow words".into();
+            scenario.speech.receive_bytes = Some(65_536);
             tokio::spawn(stand_ins::serve_speech(
                 speech,
                 scenario.speech.clone(),
