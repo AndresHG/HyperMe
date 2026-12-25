@@ -27,7 +27,7 @@ use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use hyperme_core::config;
 use hyperme_core::traits::{Error, ErrorKind, LiveSession, SpeechProvider, Transcript};
 use reqwest::Url;
@@ -282,7 +282,7 @@ impl AssemblyAiSession {
         let Some(sink) = self.sink.0.as_mut() else {
             return Err(self.ended());
         };
-        sink.send(message).await.map_err(|e| dropped(&provider, e))
+        ws::send(&provider, sink, message).await
     }
 
     async fn send_pcm(&mut self, pcm: &[i16]) -> Result<(), Error> {

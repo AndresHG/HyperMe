@@ -155,6 +155,10 @@ impl fmt::Debug for OpenAiSession {
 }
 
 impl OpenAiSession {
+    async fn send(&mut self, message: Message) -> Result<(), Error> {
+        ws::send(&self.provider, &mut self.sink, message).await
+    }
+
     fn ended(&self) -> Error {
         provider_error(
             &self.provider,
@@ -196,7 +200,7 @@ impl LiveSession for OpenAiSession {
             // stream into a dead session.
             if self.reader.as_ref().is_none_or(JoinHandle::is_finished) {
                 let result = self.reader_result().await;
-                let _ = self.sink.send(Message::Close(None)).await;
+                let _ = self.send(Message::Close(None)).await;
                 return Err(match result {
                     Ok(_) => {
                         provider_error(&self.provider, ErrorKind::Other, "the session ended early")
@@ -209,10 +213,7 @@ impl LiveSession for OpenAiSession {
                 "type": "input_audio_buffer.append",
                 "audio": STANDARD.encode(bytes),
             });
-            self.sink
-                .send(Message::text(event.to_string()))
-                .await
-                .map_err(|e| dropped(&self.provider, e))?;
+            self.send(Message::text(event.to_string())).await?;
             self.samples += chunk.len() as u64;
         }
         Ok(())
@@ -224,14 +225,14 @@ impl LiveSession for OpenAiSession {
             return Err(self.ended());
         }
         let commit = json!({"type": "input_audio_buffer.commit"}).to_string();
-        if let Err(e) = self.sink.send(Message::text(commit)).await {
+        if let Err(error) = self.send(Message::text(commit)).await {
             // If the provider said why it hung up, the reader has the useful message.
             if !self.reader.as_ref().is_some_and(JoinHandle::is_finished) {
-                return Err(dropped(&self.provider, e));
+                return Err(error);
             }
         }
         let result = self.reader_result().await;
-        let _ = self.sink.send(Message::Close(None)).await;
+        let _ = self.send(Message::Close(None)).await;
         result
     }
 }
