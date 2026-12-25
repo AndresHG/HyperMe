@@ -1190,6 +1190,11 @@ impl Panel {
                 Then::Touch
             }
             Do::PopOut => Then::PopOut,
+            Do::Remind { .. } => {
+                // The choices are gone from the model at once, so Swift opens them again when asked.
+                renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
+                Then::Todo(done)
+            }
             other => Then::Todo(other),
         }
     }
@@ -4419,6 +4424,26 @@ mod tests {
         send(&pick, true, &mut todo, &mut chat);
         send(&PanelEvent::Tab(Tab { n: 1 }), true, &mut todo, &mut chat);
         assert_eq!((todo.pick, chat.ask.text.as_str()), (None, "What is left"));
+    }
+
+    /// Specs/1291-alerts AC-14 (R-20): a choice is drawn at once, without its menu, so ⇧↵ straight
+    /// after it asks Swift for the choices anew.
+    #[test]
+    fn a_choice_takes_its_menu_off_the_model() {
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let (mut todo, mut dictations, mut chat) =
+            (todo_put_off(), Dictations::default(), Chat::default());
+        todo.remind = Some("task:12".to_owned());
+        let choice = PanelEvent::Intent(Intent {
+            row_id: "task:12".to_owned(),
+            action: "remind:2".to_owned(),
+        });
+        let state = (&mut todo, &mut dictations, &mut chat, 0);
+        let then = panel.on_event(&choice, FLIP, || true, state, &fake);
+        assert!(matches!(then, Then::Todo(Do::Remind { task: 12, .. })));
+        assert_eq!(*fake.calls.borrow(), ["update tab 0"]);
+        assert_eq!(todo.remind_view(0), None);
     }
 
     /// Specs/1291-alerts AC-13 (R-21; spec 1049 5.5): a question that fails while the box asks for a
