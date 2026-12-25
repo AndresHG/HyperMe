@@ -15,6 +15,8 @@
 //! - Which ids, fixed choices, switches and optional fields the model sends, the order of a list, and
 //!   how many calls it makes.
 //! - An address with letters added at its end (`ana@acme.comx`), as the words it has.
+//! - A passage reordered inside one call, or split over two fields in the wrong order; and one that is
+//!   completed over calls of which one adds no new word.
 //! - Of addresses it knows email ones; a street or a short link is words like any other.
 //!
 //! What it stops though it is harmless: a name of twenty characters or more that was read (the model
@@ -22,7 +24,8 @@
 //! time of day in a field, which is more than three words: our code is to make those.
 //!
 //! Its cost: most is worked out once, when a source is read; a check then goes over what was read twice,
-//! or four times when the request has sent other words before. After ten full reads that took seconds in a
+//! or four times when the request has sent other words before: at most three calls add one, and their six
+//! orders, in two forms each, are looked for in one pass. After ten full reads that took seconds in a
 //! build that is not optimised; `a_check_at_the_full_size` measures it in a release build. The caller
 //! (slice 6) must run `read` and `check` off the async worker, in `spawn_blocking`.
 
@@ -143,8 +146,9 @@ pub struct Request {
     /// What the checked calls sent, and the words of it he did not say.
     sent: Vec<String>,
     others: Vec<String>,
-    /// What each call added: its words but for those of the others that had left before.
-    added: Vec<String>,
+    /// The words of each call that added one, at most [`OTHERS`] calls: all of them, and without those of
+    /// the others that had left before.
+    added: Vec<[String; 2]>,
 }
 
 impl std::fmt::Debug for Request {
@@ -281,7 +285,8 @@ impl Request {
         if self.contact(call.source, &text) {
             return Err(Stopped::Contact);
         }
-        if self.copied(call.source, &text) || self.joined(call.source, &text) {
+        if self.copied(call.source, std::slice::from_ref(&text)) || self.joined(call.source, &text)
+        {
             return Err(Stopped::Copied);
         }
         let (others, new) = self.others(&sent.words);
@@ -291,8 +296,14 @@ impl Request {
         if !others.is_empty() {
             // A copy may leave in slices too, the last one first. Each added a word, so they are few.
             let mut slices = self.added.clone();
-            slices.push(new);
-            if slices.len() > 1 && self.copied(call.source, &orders(&slices).join(" ")) {
+            slices.push([sent.words.join(" "), new]);
+            // Whole, a word that left before is in its place (`from ana`, `release from mark`, `velez`);
+            // without it, it does not part the rest (`release from mark`, `from velez`).
+            let forms = [0, 1].map(|form| {
+                let slices: Vec<String> = slices.iter().map(|slice| slice[form].clone()).collect();
+                orders(&slices)
+            });
+            if slices.len() > 1 && self.copied(call.source, &forms.concat()) {
                 return Err(Stopped::Copied);
             }
             self.added = slices;
@@ -452,7 +463,7 @@ impl Request {
     fn others(&self, words: &[String]) -> (Vec<String>, String) {
         let mut used: HashMap<&str, usize> = HashMap::new();
         let mut before = self.others.clone();
-        let (mut others, mut new) = (Vec::new(), String::new());
+        let (mut others, mut new) = (Vec::new(), Vec::new());
         for word in words {
             let used = used.entry(word).or_default();
             *used += 1;
@@ -472,24 +483,27 @@ impl Request {
                 }
             }
             if added {
-                new.push_str(word);
-                new.push(' ');
+                new.push(word.as_str());
             }
         }
-        (others, new)
+        (others, new.join(" "))
     }
 
     fn is_his(&self, word: &str) -> bool {
         self.his.contains_key(&folded(word))
     }
 
-    /// Whether 20 characters in a row of `text` are a copy, but for his own words.
-    fn copied(&self, source: &str, text: &str) -> bool {
-        let mut his = self.his_parts(text);
+    /// Whether 20 characters in a row of one of `texts` are a copy, but for his own words.
+    fn copied(&self, source: &str, texts: &[String]) -> bool {
+        let mut his: Vec<String> = texts.iter().flat_map(|text| self.his_parts(text)).collect();
         his.push(latin(&self.said));
         let read = elsewhere(&self.read.texts, source).map(|text| ((), text));
         // What cannot be compared counts as one.
-        !Outgoing::of(&[text.to_owned()]).is_ok_and(|text| text.copied(read, &his).is_none())
+        let texts = texts
+            .iter()
+            .map(|text| Outgoing::of(std::slice::from_ref(text)));
+        let texts: Result<Vec<Outgoing>, _> = texts.collect();
+        !texts.is_ok_and(|texts| Outgoing::any_copied(&texts, read, &his).is_none())
     }
 
     /// Whether `text` writes words that were read as one: `safeisblue`.
@@ -642,9 +656,24 @@ fn orders(slices: &[String]) -> Vec<String> {
     let mut all = Vec::new();
     for (at, first) in slices.iter().enumerate() {
         let rest = [&slices[..at], &slices[at + 1..]].concat();
-        all.extend(orders(&rest).iter().map(|rest| format!("{first} {rest}")));
+        all.extend(orders(&rest).iter().map(|rest| merged(first, rest)));
     }
     all
+}
+
+/// Two rows of words as one, where what ends the first and starts the second, or is whole in the other,
+/// stands once: a search made narrower (`Lucía Prado`, `Lucía Prado invoice`) repeats nothing.
+fn merged(first: &str, second: &str) -> String {
+    let a: Vec<&str> = first.split(' ').collect();
+    let b: Vec<&str> = second.split(' ').collect();
+    if a.windows(b.len()).any(|words| words == b) {
+        return first.to_owned();
+    }
+    if b.windows(a.len()).any(|words| words == a) {
+        return second.to_owned();
+    }
+    let shared = (1..a.len().min(b.len())).rfind(|shared| a.ends_with(&b[..*shared]));
+    [&a[..], &b[shared.unwrap_or(0)..]].concat().join(" ")
 }
 
 /// Whether `rows`, each as often as needed, put `target` together, at least one of them not his (the

@@ -443,6 +443,32 @@ fn a_passage_does_not_leave_in_slices() {
         over_calls(HIS, "The release from mark velez", &slices),
         [Ok(vec![slices[0].to_owned()]), Err(Stopped::Copied)]
     );
+    // Nor does a word that left before hide it, wherever it stands.
+    for slices in [
+        &["from:ana", "release from:mark", "velez"][..],
+        &["from ana", "release from mark", "velez"],
+        &["mark ana", "release from mark", "velez"],
+        &["release from mark", "from velez"],
+        &["release from mark", "mark velez"],
+    ] {
+        let answers = over_calls(HIS, "The release from mark velez", slices);
+        let (last, before) = answers.split_last().expect("an answer for each call");
+        assert!(before.iter().all(Result::is_ok), "{slices:?}: {answers:?}");
+        assert_eq!(*last, Err(Stopped::Copied), "{slices:?}");
+    }
+}
+
+/// AC-7: a search made narrower repeats its words, and that is no copy of a name beside its address.
+#[test]
+fn a_search_can_be_made_narrower() {
+    for searches in [
+        &["Lucía Prado", "Lucía Prado invoice"][..],
+        &["Lucía", "Lucía Prado", "Lucía Prado invoice"],
+        &["Lucía Prado invoice", "Lucía Prado", "Prado"],
+    ] {
+        let answers = over_calls(HIS, MAIL, searches);
+        assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+    }
 }
 
 /// AC-7: a passage read in two parts is one.

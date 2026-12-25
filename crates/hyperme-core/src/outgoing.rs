@@ -273,15 +273,27 @@ impl Outgoing {
         texts: impl Iterator<Item = (K, &'t String)> + Clone,
         excused: &[String],
     ) -> Option<K> {
+        Self::any_copied(std::slice::from_ref(self), texts, excused)
+    }
+
+    /// The same for any of `all`, each by itself, in one pass over `texts`.
+    pub(crate) fn any_copied<'t, K>(
+        all: &[Outgoing],
+        texts: impl Iterator<Item = (K, &'t String)> + Clone,
+        excused: &[String],
+    ) -> Option<K> {
         // Twice: as written, since a table or a password has few letters, and by letters and digits
         // alone, since any mark may stand between words in an address (`the-first-words`).
         let written: fn(char) -> bool = |c| !spacing(c);
         [written, char::is_alphanumeric]
             .into_iter()
             .find_map(|compared| {
-                let sent = self.plain.iter().copied();
-                let sent: Vec<char> = sent.filter(|c| compared(*c)).collect();
-                let mut runs = runs(&sent);
+                let compared_of = |sent: &Outgoing| -> Vec<char> {
+                    let sent = sent.plain.iter().copied();
+                    sent.filter(|c| compared(*c)).collect()
+                };
+                let all: Vec<Vec<char>> = all.iter().map(compared_of).collect();
+                let mut runs: HashSet<&[char]> = all.iter().flat_map(|sent| runs(sent)).collect();
                 for text in excused {
                     let text: Vec<char> = decoded(text).0.chars().flat_map(plain).collect();
                     let text: Vec<char> = text.into_iter().filter(|c| compared(*c)).collect();
