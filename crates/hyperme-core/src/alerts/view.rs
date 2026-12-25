@@ -43,8 +43,10 @@ pub struct Conditions {
     pub panel_open: bool,
     /// Hyper works on something the user asked for.
     pub working: bool,
-    /// The user dictates, or drags Hyper.
+    /// The user dictates.
     pub busy: bool,
+    /// The user drags Hyper: held as while dictating, but its end leaves an alert its keys (R-13).
+    pub dragging: bool,
     /// The morning card is about to rise, or waits under an alert that took its place.
     pub morning_due: bool,
     /// A Draft is parked, whatever stands in its place now, the alert itself too.
@@ -95,7 +97,7 @@ pub fn may_say(now: &Conditions) -> May {
     if now.away || now.paused || now.panel_open || now.working {
         return May::Nothing;
     }
-    if now.busy {
+    if now.busy || now.dragging {
         return May::WhatIsUp;
     }
     let draft = now.draft_parked || matches!(now.place, Place::Draft { .. });

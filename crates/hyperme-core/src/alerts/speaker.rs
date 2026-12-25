@@ -138,7 +138,8 @@ impl Speaker {
                 runs_from = now.instant - now.input.any;
             }
         }
-        let runs = !conditions.away && !conditions.busy && self.alone_since.is_none();
+        let held = conditions.away || conditions.busy || conditions.dragging;
+        let runs = !held && self.alone_since.is_none();
         self.air.run(if runs { up } else { &[] }, runs_from);
         let let_go = self.air.used_up(now.instant);
         let mut rows = rows.to_vec();
@@ -238,7 +239,8 @@ impl Speaker {
         let c = &now.conditions;
         if !c.morning_due || c.away || c.paused {
             self.card_due = None;
-        } else if up.is_empty() && !c.busy && !c.panel_open && c.place == Place::Free {
+        } else if up.is_empty() && !c.busy && !c.dragging && !c.panel_open && c.place == Place::Free
+        {
             self.card_due.get_or_insert(now.instant);
         }
         let waited = now.instant.saturating_duration_since(self.card_due?);

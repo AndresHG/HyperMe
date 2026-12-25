@@ -1753,6 +1753,7 @@ fn alert_conditions(shared: &Shared, morning_due: bool) -> hyperme_core::alerts:
         panel_open: kind == Some(crate::sheet_panel::KIND),
         working: on_its_way && !up,
         busy: shared.busy,
+        dragging: crate::native_bubble::mac::dragging(),
         morning_due: morning_due || held.any(|(card, _)| matches!(card, pill::Card::Morning(_))),
         draft_parked: parked,
         place,

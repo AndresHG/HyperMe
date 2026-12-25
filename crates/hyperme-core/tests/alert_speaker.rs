@@ -372,8 +372,9 @@ fn what_no_longer_applies_is_not_named() {
 /// shows; when it is over, one alert with all that waits.
 #[test]
 fn everything_held_rises_as_one() {
-    let holds: [fn(&mut Conditions, bool); 3] = [
+    let holds: [fn(&mut Conditions, bool); 4] = [
         |c, on| c.busy = on,
+        |c, on| c.dragging = on,
         |c, on| c.panel_open = on,
         |c, on| {
             let untouched = Duration::ZERO;
@@ -418,6 +419,27 @@ fn a_dictation_stops_the_time_of_an_alert_that_is_up() {
     assert_eq!(mac.names(), ["Call Ana", "Send the budget"]);
     mac.wait(40);
     assert_eq!(mac.names(), ["Send the budget"]);
+}
+
+/// AC-11 (R-6, R-13): so does dragging Hyper; but no key went to an app, so the alert that rises
+/// after it has its keys, as one that was up keeps them.
+#[test]
+fn a_drag_stops_the_time_and_leaves_the_keys() {
+    let mut mac = Mac::new(three(), Vec::new(), at(8, 59));
+    mac.set(|c| c.dragging = true);
+    mac.wait(120);
+    assert!(mac.up.is_empty());
+    mac.set(|c| c.dragging = false);
+    assert_eq!((mac.names().len(), mac.clicks), (1, false));
+    mac.wait(20);
+    mac.set(|c| c.dragging = true);
+    mac.wait(300);
+    assert_eq!((mac.names().len(), mac.clicks), (1, false));
+    mac.set(|c| c.dragging = false);
+    mac.wait(39);
+    assert!(!mac.up.is_empty());
+    mac.wait(1);
+    assert!(mac.up.is_empty());
 }
 
 /// AC-7 (R-13): with nobody there the alert stays, whatever joins it, and its minute starts with
