@@ -337,6 +337,13 @@ fn main() {
                     }
                 });
             }
+            // Spec 1293, R-5: "Start meeting", only with Meetings on.
+            #[cfg(target_os = "macos")]
+            if meetings::on()
+                && let Err(e) = meetings::ask::add_item(app.handle(), &menu.menu)
+            {
+                tracing::warn!("could not add Start meeting: {e}");
+            }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             // After start, which installs the log.
@@ -366,7 +373,10 @@ fn main() {
             tasks::start(app.handle());
             // Spec 1293: Meetings, behind its switch; it keeps its rows beside the to-dos.
             #[cfg(target_os = "macos")]
-            meetings::init(app.handle(), meetings::on());
+            {
+                meetings::sign::install(app.handle(), meetings::on());
+                meetings::init(app.handle(), meetings::on());
+            }
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());

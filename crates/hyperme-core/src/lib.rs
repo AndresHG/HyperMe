@@ -35,6 +35,7 @@ pub mod meeting_keep;
 pub mod meeting_notes;
 pub mod meeting_reader;
 pub mod meeting_recorder;
+pub mod meeting_sign;
 pub mod meeting_steps;
 pub mod meeting_store;
 pub mod microphones;

@@ -185,6 +185,9 @@ fn record<R: Runtime>(
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();
     let started = waiting.start(recorder, dictating, now, move |shown, told| {
+        super::sign::refresh();
+        super::ask::refresh();
+        super::sign::told(&told);
         heard(&app, &told, shown.is_none());
     });
     if let Err(e) = started {

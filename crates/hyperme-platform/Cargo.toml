@@ -48,7 +48,7 @@ objc2 = "0.6.5"
 security-framework = "3.7.0"
 # Notification blocks for presence.rs; already in the tree through Tauri, MIT.
 block2 = "0.6.2"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSNotification", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSTimeZone", "NSUUID", "NSValue"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSLocale", "NSNotification", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSTimeZone", "NSUUID", "NSValue"] }
 # Core Audio's mute switch on the default output (output_mute.rs, #221), and system sound
 # (meeting_capture/macos.rs, #1293). Already in the tree through cpal, with the same features, MIT.
 objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "HostTime", "block2", "dispatch2", "objc2", "objc2-core-audio-types", "objc2-foundation"] }
@@ -66,8 +66,9 @@ dispatch2 = "0.3.1"
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "ps", "libc", "pwr_mgt"] }
 # CFNotificationCenter: the input-source change on the distributed center, delivered at once
 # while HyperMe is in the background (ax.rs, #480); a feature of the same crate.
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFPreferences", "CFRunLoop", "CFString"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSEvent", "NSGraphicsContext", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSView", "NSWindow", "NSWorkspace"] }
+# `block2`: what the red sign of a meeting runs on the main run loop (meeting_sign.rs, #1293).
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "CFArray", "CFBase", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFPreferences", "CFRunLoop", "CFString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
 
 # Builds and links the native bubble's Swift package on macOS (build.rs; spec 391, D-8): runs
 # `swift build` and links the Swift runtime and compatibility libraries. MIT OR Apache-2.0,

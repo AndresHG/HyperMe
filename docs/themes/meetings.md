@@ -71,7 +71,16 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
   A Delete is written down (`to_delete_ms`) when it is pressed. While the recorder hangs it waits until the recorder closes the meeting or dies,
   and the meeting stays in sight; after a crash or a quit the next launch does it first. The page says when one failed, and
-  Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not. The card, the red sign and the icon are not there yet.
+  Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not.
+- `crates/hyperme-core/src/meeting_sign.rs`: what the red sign shows, its buttons and its words. `app/src-tauri/src/meetings/sign.rs` draws it each
+  second, with the menu-bar icon in red, and tells the recorder whether macOS says that they can be seen. The window is
+  `MeetingSign.swift`, a panel that never takes the keyboard. The recorder refuses a yes until the sign can be seen. The recording goes on while the sign or the red icon shows.
+- `app/src-tauri/src/meetings/ask.rs`: "Start meeting" in the menu and "Transcribe?" on the pill's panel. It alone gives a yes, once, for the card that was
+  shown; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
+- Permissions: the microphone's state is asked of macOS before the card and after a start that was refused, and the alert of
+  `permission_notice.rs` says so, with a button to its page. For the Mac's sound macOS says nothing, so the sign offers its page until the others are heard.
+- **Not proven yet.** The sign, the card and the icon were written with nothing built or run.
+  The sign over full-screen apps and Spaces, the focus and a stray ↵ need a live check on a Mac.
 - `app/src-tauri/src/rig/meeting.rs`: whole meetings without a microphone, in `rig` builds with `meetings = true` in the scenario. Its routes
   (`/rig/meeting/...`) give the yes, the voices, the hang-up and the recognizer's faults, on `fake_capture.rs` and `fake_reader.rs`. The e2e
   checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. A rig build has no other streams, so slice 1's real ones must stay behind

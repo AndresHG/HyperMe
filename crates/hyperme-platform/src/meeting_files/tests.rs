@@ -12,7 +12,8 @@ use hyperme_core::meeting::{CardId, Fault, Hearing, Left, Session, State, Why};
 use hyperme_core::meeting_card::TranscribeCard;
 use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::meeting_recorder::{
-    Ended, Hears, Input, MeetingCapture, News, Recorder, Shown, TO_GO_ON, TO_START, Told, What,
+    Ended, Hears, Input, MeetingCapture, NO_ANSWER, News, Recorder, SIGN_FRESH, Shown, SignSeen,
+    TO_GO_ON, TO_START, Told, What,
 };
 use hyperme_core::meeting_steps::{Heard, MeetingReader, Pieces, Steps, StepsHost};
 use hyperme_core::meeting_store::{
@@ -106,6 +107,8 @@ struct Rig {
     /// In milliseconds.
     now: u64,
     told: Vec<Told>,
+    /// Whether the sign and the icon show, told every second; `None`: nobody answers.
+    sign: Option<(bool, bool)>,
 }
 
 impl Drop for Rig {
@@ -167,10 +170,12 @@ impl Rig {
             calls: vec![],
             now: 0,
             told: vec![],
+            sign: None,
         };
         rig.read(Cause::ListChanged);
         rig.calls(&[CHROME]);
         rig.run(10_000);
+        rig.sign = Some((true, true));
         rig
     }
 
@@ -187,6 +192,14 @@ impl Rig {
         if self.shown().recording {
             let next = self.recorder.next_at().unwrap();
             assert!(next <= now + ms(1_000), "the deadline is renewed in time");
+        }
+    }
+
+    /// Somebody looks at the screen now, if anybody answers.
+    fn look(&mut self) {
+        if let Some((sign, icon)) = self.sign {
+            let at = ms(self.now);
+            self.send(Input::Sign(SignSeen { at, sign, icon }));
         }
     }
 
@@ -228,6 +241,9 @@ impl Rig {
                 self.send(Input::Capture(news));
             }
             self.send(Input::Tick);
+            if self.now.is_multiple_of(1_000) {
+                self.look();
+            }
             if self.now.is_multiple_of(2_000) {
                 self.read(Cause::Check);
             }
@@ -251,6 +267,7 @@ impl Rig {
     }
 
     fn yes_to(&mut self, card: CardId) -> Option<MeetingId> {
+        self.look();
         self.send(Input::Yes {
             card,
             start: NewMeeting {
@@ -508,17 +525,87 @@ fn leaving_the_mac_closes() {
     rig.run(60_000);
     assert_eq!(rig.capture.asked(), asked);
 
-    let next = rig.yes().unwrap();
+    rig.yes().unwrap();
     rig.run(1_000);
     rig.send(Input::MacLeft {
         left: Left::Asleep,
         at: slept,
     });
-    rig.send(Input::Stop(id.clone()));
-    rig.send(Input::NoSign(id));
+    rig.send(Input::Stop(id));
     assert_eq!(rig.shown().state, State::Recording);
-    rig.send(Input::NoSign(next));
+}
+
+/// AC-5, R-7: a yes opens nothing unless the sign itself was just seen on the screen, and it leaves
+/// no file and no row. The red icon alone is not enough to begin.
+#[test]
+fn no_sign_no_start() {
+    let looked = |at, sign| SignSeen {
+        at: ms(at),
+        sign,
+        icon: true,
+    };
+    let old = 10_000 - SIGN_FRESH.as_millis() as u64 - 1;
+    for seen in [None, Some(looked(10_000, false)), Some(looked(old, true))] {
+        let mut rig = Rig::new("no-sign");
+        rig.sign = None;
+        if let Some(seen) = seen {
+            rig.send(Input::Sign(seen));
+        }
+        assert_eq!(rig.yes(), None, "{seen:?}");
+        rig.assert_closed(Why::Fault(Fault::NoSign));
+        assert_eq!(rig.last_ended().meeting, None);
+        assert_eq!((rig.capture.asked(), rig.folders()), (0, 0));
+        assert!(rig.store.all().unwrap().is_empty());
+    }
+}
+
+/// AC-5, R-7: either the sign or the red icon keeps it going, and so does one answer that sees
+/// neither. Two in a row close it at once, with its sound.
+#[test]
+fn neither_twice_ends_it() {
+    let (mut rig, id) = Rig::recording("neither");
+    for one in [(true, false), (false, true), (false, false), (false, true)] {
+        rig.sign = Some(one);
+        rig.run(1_000);
+        assert_eq!(rig.shown().state, State::Recording, "{one:?}");
+    }
+    rig.sign = Some((false, false));
+    rig.run(2_000);
     rig.assert_closed(Why::Fault(Fault::NoSign));
+    rig.assert_kept(&id, 10_000, 16_000);
+}
+
+/// AC-5, R-7: with nobody to answer it goes on for a while, since the sign stays on the screen, and
+/// then closes with its sound. A late answer that comes before that counts from when they looked.
+#[test]
+fn no_answer_ends_it_later() {
+    let wait = NO_ANSWER.as_millis() as u64;
+    let (mut rig, id) = Rig::recording("no-answer");
+    rig.sign = None;
+    rig.run(wait - 5_000);
+    rig.send(Input::Sign(SignSeen {
+        at: ms(12_000),
+        sign: true,
+        icon: true,
+    }));
+    rig.run(7_000);
+    assert_eq!(rig.shown().state, State::Recording);
+    rig.run(1_000);
+    rig.assert_closed(Why::Fault(Fault::NoSign));
+    assert_eq!(rig.files(&id), ["me.wav", "them.wav"]);
+    assert_eq!(rig.ended(&id), Some(wait as i64 + 3_000));
+}
+
+/// R-7, R-16: the recorder was away longer than that, with the answers waiting for it. It goes on.
+#[test]
+fn a_recorder_that_was_away_reads_its_answers_first() {
+    let (mut rig, _) = Rig::recording("away");
+    rig.run(1_000);
+    rig.blocked(NO_ANSWER.as_millis() as u64 + 2_000);
+    rig.send(Input::Tick);
+    assert_eq!(rig.shown().state, State::Recording);
+    rig.run(3_000);
+    assert_eq!(rig.shown().state, State::Recording);
 }
 
 /// AC-9, AC-16: killed in the middle, the next launch finds the meeting closed at its last sound,

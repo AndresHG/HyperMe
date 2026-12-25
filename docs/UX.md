@@ -61,6 +61,10 @@ The values and rules for building any of this are in [DESIGN.md](DESIGN.md) and
 | Type | SF Pro (the system font) everywhere, macOS text styles: 13 px body, 15 px titles, 11 px meta | Native, no font download; no rounded font ([DESIGN.md](DESIGN.md), 27 November 2026) |
 | Motion | One 180 ms spring from the dot's centre for every size change; level meter at 30 fps | With "Reduce motion", cross-fade only |
 
+While a meeting is recorded a red sign stays beside Hyper, on every Space, and the menu-bar icon is
+red. It takes no key: its buttons are for clicks only ([spec 1293](../specs/1293-meetings/spec.md),
+R-7, R-8). Off for users while Meetings is.
+
 Colour is never the only signal: each state also has an icon and a word. Contrast of text on the
 surfaces meets WCAG AA. Everything in the cards and Home is reachable by keyboard: Tab between controls,
 Enter to confirm a preview, Esc to close.

@@ -69,6 +69,13 @@ pub struct MeetingNo(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CardId(u64);
 
+#[cfg(test)]
+impl CardId {
+    pub(crate) fn for_tests(id: u64) -> CardId {
+        CardId(id)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Call,

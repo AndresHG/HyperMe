@@ -380,6 +380,48 @@ pub fn grow_from(place: Place, area: Rect, size: Size, growth: Growth) -> Rect {
     }
 }
 
+/// Where macOS puts its own questions, such as the one about the sound of the system: the middle
+/// of the screen, wide and tall enough for the largest.
+fn macos_question(area: Rect) -> Rect {
+    let (width, height) = (500.0, area.height * 0.6);
+    Rect {
+        x: area.centre().x - width / 2.0,
+        y: area.centre().y - height / 2.0,
+        width,
+        height,
+    }
+}
+
+/// Where the red sign of a meeting goes (spec 1293, R-7): above the bubble's `cell`, or below it
+/// near the top of `area`, else to its right or its left. Never over the bubble, nor over `taken`
+/// (the pill or a card), nor over a question of macOS. With no room beside the bubble it goes to a
+/// top corner: it always has a place, all of it on the screen.
+pub fn sign_place(cell: Rect, area: Rect, size: Size, taken: &[Rect]) -> Rect {
+    let at = |x: f64, y: f64| Rect {
+        x,
+        y,
+        width: size.width,
+        height: size.height,
+    };
+    let across = slide(cell.centre().x, size.width, area.x, area.right());
+    let along = slide(cell.centre().y, size.height, area.y, area.bottom());
+    let (top, right) = (area.y + MARGIN, area.right() - MARGIN - size.width);
+    let places = [
+        at(across, cell.y - GAP - size.height),
+        at(across, cell.bottom() + GAP),
+        at(cell.right() + GAP, along),
+        at(cell.x - GAP - size.width, along),
+        at(right, top),
+        at(area.x + MARGIN, top),
+    ];
+    let question = macos_question(area);
+    let free = |place: &&Rect| {
+        let clear = |other: &Rect| !place.overlaps(other);
+        area.holds(place, MARGIN) && clear(&cell) && clear(&question) && taken.iter().all(clear)
+    };
+    *places.iter().find(free).unwrap_or(&places[4])
+}
+
 /// Where the quick sheet lies from the bubble (R-10, owner's rule of 4 December 2026): it opens
 /// diagonally toward the screen's middle, beside Hyper's head. Sent to the native bubble so Hyper
 /// can look at it; the names match the bubble's `HyperPanel`.
@@ -2654,5 +2696,51 @@ mod tests {
                 height: 450.0,
             })
         );
+    }
+
+    /// Spec 1293, AC-5 (R-7): the sign goes above Hyper, or below it near the top, and moves aside
+    /// for a card. Wherever Hyper is, all of the sign is on the screen, over neither Hyper, nor the
+    /// card, nor a question of macOS.
+    #[test]
+    fn the_sign_of_a_meeting_covers_nothing() {
+        let small = Size {
+            width: 220.0,
+            height: 28.0,
+        };
+        let open = Size {
+            width: 340.0,
+            height: 120.0,
+        };
+        let rest = Place::bottom_centre(LAPTOP).cell();
+        let above = sign_place(rest, LAPTOP, small, &[]);
+        assert_eq!(above.bottom(), rest.y - GAP);
+        assert_eq!(above.centre().x, rest.centre().x);
+        let top = Rect { y: 37.0, ..rest };
+        assert_eq!(sign_place(top, LAPTOP, small, &[]).y, top.bottom() + GAP);
+
+        for area in [LAPTOP, DESK, UPPER_LEFT] {
+            for size in [small, open] {
+                for (across, down) in (0..=10).flat_map(|a| (0..=10).map(move |d| (a, d))) {
+                    let room = |length: f64| length - 2.0 * MARGIN - CELL;
+                    let centre = Point {
+                        x: area.x + MARGIN + CELL / 2.0 + room(area.width) * across as f64 / 10.0,
+                        y: area.y + MARGIN + CELL / 2.0 + room(area.height) * down as f64 / 10.0,
+                    };
+                    let (_, place) = drop_at(centre, &[area]).unwrap();
+                    let card = Size {
+                        width: 420.0,
+                        height: 200.0,
+                    };
+                    let card = grow_from(place, area, card, Growth::Beside);
+                    for taken in [&[][..], &[card][..]] {
+                        let sign = sign_place(place.cell(), area, size, taken);
+                        assert!(area.holds(&sign, MARGIN), "{sign:?} in {area:?}");
+                        assert!(!sign.overlaps(&place.cell()), "{sign:?}");
+                        assert!(!sign.overlaps(&macos_question(area)), "{sign:?}");
+                        assert!(taken.iter().all(|card| !sign.overlaps(card)), "{sign:?}");
+                    }
+                }
+            }
+        }
     }
 }
