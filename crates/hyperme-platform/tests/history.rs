@@ -335,12 +335,40 @@ fn failed_with_audio_lists_retryable_items() {
     std::fs::remove_file(dir.join("audio").join(format!("{no_audio}.wav"))).unwrap();
 
     let ids: Vec<_> = store
-        .failed_with_audio()
+        .failed_with_audio(None, 50)
         .unwrap()
         .iter()
         .map(|i| i.id)
         .collect();
     assert_eq!(ids, [newer, older]);
+}
+
+/// #1333: with history off the failed dictations come a page at a time, each once. One whose audio
+/// is gone takes no place in a page: a short page tells History that nothing is left.
+#[test]
+fn failed_with_audio_comes_in_pages() {
+    let dir = temp_dir("failed-pages");
+    let (mut store, clock) = open_store(&dir, off());
+    let ids: Vec<i64> = (0..7)
+        .map(|_| {
+            clock.fetch_add(1000, Ordering::SeqCst);
+            fail(&mut store, "dropped", 100)
+        })
+        .collect();
+    std::fs::remove_file(dir.join("audio").join(format!("{}.wav", ids[5]))).unwrap();
+
+    let mut pages = Vec::new();
+    let mut before = None;
+    loop {
+        let page = store.failed_with_audio(before, 3).unwrap();
+        let Some(last) = page.last() else { break };
+        before = Some((last.started_ms, last.id));
+        pages.push(page.iter().map(|i| i.id).collect::<Vec<_>>());
+    }
+    assert_eq!(
+        pages,
+        [vec![ids[6], ids[4], ids[3]], vec![ids[2], ids[1], ids[0]]]
+    );
 }
 
 /// Fills a store with `n` done items straight in the index, one second apart from `start_ms`,

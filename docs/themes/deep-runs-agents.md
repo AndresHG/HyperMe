@@ -35,8 +35,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - Handing over from "Hyper, …" (owner, 24 December 2026; for 0.5): when a task is too big Hyper proposes it ("¿se lo paso a Claude
   Code?") and Enter accepts; asked for directly, it goes without asking. Forms and anything complicated on the web are a reason to
   hand over; Hyper itself only looks things up there. One step of his before Claude Code starts is fine
-  (the same day): he presses send there, and a deep run shows its start card. The rules sit in one place and can grow. Draft, not approved:
-  [spec 922](../../specs/922-hyper-agent/spec.md).
+  (the same day): he presses send there, and a deep run shows its start card. The rules sit in one place and can grow. Being built since
+  the owner's go-ahead (24 December 2026), off for everyone; he reviews it later: [spec 922](../../specs/922-hyper-agent/spec.md).
 - No agent framework runtime; a small in-process tool-calling loop is enough.
 - HyperMe stays standalone: it never indexes or searches the user's files; a separate app with
   an MCP server is an ordinary connector (owner, 27 November 2026).

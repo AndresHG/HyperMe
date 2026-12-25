@@ -120,6 +120,19 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   or his dictated text. From `~/Library/Logs/HyperMe/warnings.log` it may read only the
   calendar lines and the `mail recheck` line, both of which carry counts and codes only. A
   diagnosis is done from the code. Any count from his data needs his yes each time.
+- **An account whose sync a tool stops never says "Works"** (#1362, design gate of 24 December
+  2026): its state is "Mail is not updating", in the list, on its page and in Setup check, which
+  does not count it as needing the user (`account_rows` in `connector_settings.rs`). Rust sends
+  one entry per tool that stops or narrows a sync (`SyncOff::lines`), and the page shows it in
+  that tool's own row. A sync that is only narrowed keeps "Works".
+- **The calendar's events are solid in their account's colour** (#1363, design gate of 24 December
+  2026): violet for the first connected account, blue for the second, in turns; Rust says which
+  (`EventRow::colour`), by the accounts' order in Settings. Today's past ones are pale. The colours
+  are set once, in `Calendar.svelte` (`.event`), for the grid and both strips.
+- **An all-day event of several days is one bar in Week** (#1378): cut at the week's edges, in the same
+  row every day, one stop for ↑ and ↓. A bar shows on all its days or on none, so a day short of room
+  hides it all week, behind "+N more" on each. Its details say the event's own first and last day, in
+  Week and in Day.
 - **The calendar's hour grid never scrolls, yet a scroll is smooth**
   ([#1191](https://github.com/AndresHG/hyperme/issues/1191), spec 232 R-3c, D-10): a trackpad
   scroll moves the drawn window by the point (`drag` in `CalendarGrid.svelte`), shifting `start`

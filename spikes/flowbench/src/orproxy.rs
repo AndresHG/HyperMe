@@ -15,8 +15,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt;
+use hyperme_core::own_runs::check_openrouter_model;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -37,10 +38,12 @@ struct Shared {
     spent: Mutex<f64>,
 }
 
-/// `MODEL=HOST`, for example `openai/gpt-oss-20b=groq`.
+/// `MODEL=HOST`, for example `openai/gpt-oss-20b=groq`. A closed model is refused, so the relay
+/// never has a route for one.
 pub fn parse_route(spec: &str) -> Result<(String, String)> {
     match spec.split_once('=') {
         Some((model, host)) if !model.is_empty() && !host.is_empty() => {
+            check_openrouter_model(model).map_err(|e| anyhow!(e))?;
             Ok((model.to_owned(), host.to_owned()))
         }
         _ => bail!("{spec}: expected MODEL=HOST, for example openai/gpt-oss-20b=groq"),
@@ -329,6 +332,15 @@ async fn write(stream: &mut TcpStream, status: u16, content_type: &str, body: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Owner's rule of 24 December 2026: the relay takes no route for a closed model, so none
+    /// passes through it, from flowbench or from another tool with `--relay-only`.
+    #[test]
+    fn a_route_for_a_closed_model_is_refused() {
+        assert!(parse_route("openai/gpt-oss-20b=groq").is_ok());
+        let error = parse_route("anthropic/claude-haiku-5.5=anthropic").unwrap_err();
+        assert!(error.to_string().contains("Anthropic's own API"), "{error}");
+    }
 
     #[test]
     fn pins_the_one_host_and_no_fallback() {

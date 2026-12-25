@@ -573,8 +573,12 @@ impl SqliteHistory {
         })
     }
 
+    fn audio_exists(&self, item: &Item) -> bool {
+        item.audio_bytes > HEADER_BYTES && self.audio_path(item.id).exists()
+    }
+
     fn with_audio(&self, mut item: Item) -> Item {
-        item.has_audio = item.audio_bytes > HEADER_BYTES && self.audio_path(item.id).exists();
+        item.has_audio = self.audio_exists(&item);
         item
     }
 
@@ -623,16 +627,16 @@ impl SqliteHistory {
         self.delete(id)
     }
 
-    /// The failed dictations that still have their audio, newest first: all History lists
-    /// while history is off (#98 R-19, AC-13).
-    pub fn failed_with_audio(&self) -> Result<Vec<Item>, Error> {
-        let sql = format!(
-            "SELECT {ITEM_COLUMNS} FROM dictations WHERE state = 'failed'
-             ORDER BY started_ms DESC, id DESC"
-        );
-        let mut items = self.query_items(&sql, [])?;
-        items.retain(|i| i.has_audio);
-        Ok(items)
+    /// As [`page`](Self::page), only the failed dictations that still have their audio: all
+    /// History lists while history is off (#98 R-19, AC-13; #1333).
+    pub fn failed_with_audio(
+        &self,
+        before: Option<(i64, DictationId)>,
+        limit: usize,
+    ) -> Result<Vec<Item>, Error> {
+        self.scan(before, limit, |item| {
+            item.state == "failed" && self.audio_exists(item)
+        })
     }
 }
 
