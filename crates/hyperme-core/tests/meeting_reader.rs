@@ -17,6 +17,8 @@ const WORDS: &str = "the blue report";
 enum Way {
     /// Takes all the sound, says [`WORDS`] and ends.
     Whole,
+    /// Takes all the sound, and this long after it, and then does as [`Way::Whole`].
+    Slow(Duration),
     /// Hears nobody.
     Nobody,
     /// Ends well after this many pieces.
@@ -104,6 +106,9 @@ impl MeetingReader for Script {
             piece?;
             taken += 1;
         }
+        if let Way::Slow(time) = self.way {
+            tokio::time::sleep(time).await;
+        }
         match self.way {
             Way::Nobody => {}
             Way::NeverEnds => std::future::pending().await,
@@ -169,19 +174,25 @@ async fn a_sound_that_breaks_off_is_an_error() {
     assert_eq!(read(Way::Whole, pieces).await.0, Err(broken));
 }
 
-/// AC-16: a long silence is a whole reading with nobody in it, and a side with no sound at all
-/// does not even need a reader. Sound with no words says that it is not silence.
+/// AC-16: a long silence, a quiet room's hiss too, is a whole reading with nobody in it, and a side
+/// with no sound at all, or only empty pieces, does not even need a reader. Sound with no words says
+/// that it is not silence.
 #[tokio::test(start_paused = true)]
 async fn silence_is_not_a_failure() {
     let silence = Side {
         any: true,
         ..Side::default()
     };
-    assert_eq!(read(Way::Nobody, sound(600, 20)).await.0, Ok(silence));
+    assert_eq!(read(Way::Nobody, sound(600, 200)).await.0, Ok(silence));
     assert_eq!(
         read(Way::NeverEnds, sound(0, 0)).await.0,
         Ok(Side::default())
     );
+    let (to, empty) = mpsc::channel(2);
+    to.try_send(Ok(vec![])).unwrap();
+    to.try_send(Ok(vec![])).unwrap();
+    drop(to);
+    assert_eq!(read(Way::NeverEnds, empty).await.0, Ok(Side::default()));
     let noise = Side {
         any: true,
         words: false,
@@ -205,6 +216,13 @@ async fn a_reader_that_hangs_is_given_up() {
     }
     assert!(ready(&script(Way::NeverEnds), "en-US").await.is_err());
     assert_eq!(ready(&script(Way::Whole), "en-US").await, Ok(true));
+}
+
+/// AC-16: a long call gives its reader more time than a short one, so a slow Mac still reads it.
+#[tokio::test(start_paused = true)]
+async fn a_long_call_may_take_longer() {
+    let slow = Way::Slow(Duration::from_secs(6 * 60));
+    assert!(read(slow, sound(20 * 60, 0)).await.0.is_ok());
 }
 
 /// AC-16: the time that a call takes to give its sound does not count for the limit, and a reading
