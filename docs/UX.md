@@ -508,7 +508,7 @@ focus and stays in one place. Each kind maps to a roadmap job:
 | Agent done | "Claude Code finished: pull request ready" | ↵ Review |
 | Job failed | "Morning plan could not reach your calendar" | ↵ Fix (opens the setting) |
 | Needs your OK | "Google mail wants your OK before HyperMe reads it for personal" | ↵ Review (opens the account's page, where Review shows the approval card) |
-| Morning card | "Good morning · Friday 27": meetings, top tasks, what waits | ↵ Open Today · Esc |
+| Morning card | "Good morning · Friday 27": meetings, top tasks, what waits | ↵ Open Today · Esc Close |
 
 **Later** ([spec 1291](../specs/1291-alerts/spec.md), R-20 to R-25). On an alert with to-dos, ⌘K or a
 click shows the choices in the alert itself: 1 to 5 are times, 6 is **Pick a day and time**, and 0 is the

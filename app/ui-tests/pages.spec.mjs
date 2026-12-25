@@ -4255,6 +4255,8 @@ test('pill-card-keys', async ({ page }) => {
   await expect(main).toHaveText('Open Today');
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(main).toHaveText('Open Today↵');
+  // It only closes: the card does not come back that day (#1291).
+  await expect(page.locator('#card .keys button').last()).toHaveText('Closeesc');
   await expect(page.locator('#card .hint')).toHaveCount(0);
   await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
   await expect(main).toHaveText('Open Today');

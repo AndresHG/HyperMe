@@ -375,7 +375,9 @@ Readings taken where the spec left a choice open:
   With a dictation just begun, or every to-do finished, it does nothing.
 - In the panel opened by 6, going to another tab and back to To do is a look at it, and lets the alert go (R-9).
 - With several to-dos the Done card names them in one line, as the alert does.
-- Every alert's Esc button says Close, also on those with no to-do. The morning card's still says Later.
+- Every alert's Esc button says Close, also on those with no to-do, and so does the morning card's: it only
+  closes, and the card does not come back that day. The day's answer ("Today") is that same card. By default;
+  the owner may veto it.
 - With the choices open, a dictation leaves them on screen, by clicks only. A choice clicked then puts the
   to-dos off, and its card shows after the dictation, as information, with no Undo.
 - ⌘Z after a to-do's first time has passed brings it back as it was, with no alert (R-14).
@@ -391,8 +393,9 @@ Known and left, each rare:
 - The times shown beside the choices are those of when they opened; the to-do is put off from the press.
 - When the alert takes clicks only, the digits still show on the choices.
 - To a screen reader an alert's card is named "Morning card".
-- To do: the four approved images `pill-permission-card-*` change with the word Close, and
-  need approving again, made on a hosted Mac.
+- To do: approved images that change with the word Close, and need approving again, made on a hosted Mac:
+  `pill-permission-card-*`, `pill-card`, `pill-card-mail`, `pill-card-mail-off` and `pill-day-mail-off`, light
+  and dark.
 
 ## Slice 6: meetings with Google's reminders
 

@@ -224,7 +224,7 @@ export const commands = {
 	pillCard: (options?: InvokeOptions) => __TAURI_INVOKE<PillCard_Serialize | null>("pill_card", undefined, options),
 	/**  "Open Today" on the card: Home at Today, and the card goes back into the dot (R-19). */
 	cardOpenToday: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_open_today", undefined, options),
-	/**  "Later" on the morning card, "Close" on an alert. */
+	/**  "Close" on the morning card and on an alert. */
 	cardDismiss: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_dismiss", undefined, options),
 	/**  "Later" on an alert (spec 1291 R-24): its choices open. `todos`: those of the card clicked. */
 	cardLater: (todos: number[], options?: InvokeOptions) => __TAURI_INVOKE<void>("card_later", { todos }, options),

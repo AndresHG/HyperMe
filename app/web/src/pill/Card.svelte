@@ -156,7 +156,7 @@
     {#if card.stale}<div class="line">{card.stale}</div>{/if}
     <div class="keys">
       <button class="main" onclick={() => commands.cardOpenToday()}>Open Today{#if held}<kbd>↵</kbd>{/if}</button>
-      <button onclick={() => commands.cardDismiss()}>Later{#if held}<kbd>esc</kbd>{/if}</button>
+      <button onclick={() => commands.cardDismiss()}>Close{#if held}<kbd>esc</kbd>{/if}</button>
       {#if hint}<span class="hint">{hint}</span>{/if}
     </div>
   {/if}

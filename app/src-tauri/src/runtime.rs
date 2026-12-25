@@ -3217,14 +3217,14 @@ pub fn card_later_back(app: AppHandle) {
     later_choices(&app, None, None, false);
 }
 
-/// "Later" on the morning card, "Close" on an alert.
+/// "Close" on the morning card and on an alert.
 #[tauri::command]
 #[specta::specta]
 pub fn card_dismiss(app: AppHandle) {
     let _ = dismiss_card(&app, None);
 }
 
-/// "Later" or Esc on the card `serial` (a key), or on the one on screen (`None`, a click).
+/// "Close" or Esc on the card `serial` (a key), or on the one on screen (`None`, a click).
 /// Returns whether it acted: `false` when the key's card is no longer on screen (#545).
 pub(crate) fn dismiss_card(app: &AppHandle, serial: Option<u64>) -> bool {
     dismiss_card_when(app, serial, |_| true)
@@ -3240,7 +3240,7 @@ fn dismiss_card_when(
     if !shown(&lock(app)) {
         return false;
     }
-    // "Later" answers a card that rose on its own: it leaves no mark (spec 391, R-31).
+    // "Close" answers a card that rose on its own: it leaves no mark (spec 391, R-31).
     if !own_answered(app, serial) {
         return false;
     }

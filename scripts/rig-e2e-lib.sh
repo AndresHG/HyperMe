@@ -473,7 +473,7 @@ raw_pasted() {
   [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND lower(text) LIKE '%$limit_said%'")" -ge 1 ] 2> /dev/null
 }
 # limit_card <detail>: the limit notice is on the pill. A notice never opens over a card (issue
-# 561), and the scenario's Google seed brings the morning card at start; "Later" on it, as a user
+# 561), and the scenario's Google seed brings the morning card at start; "Close" on it, as a user
 # would, frees the panel and the waiting notice rises.
 limit_card() {
   if page_has pill "Good morning"; then clear_pill; fi

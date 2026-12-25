@@ -1649,7 +1649,7 @@ impl<S> CommandSlot<S> {
     }
 }
 
-/// The command "Later" or Esc drops: the one held, but none when the key's card (`serial`) is no
+/// The command "Close" or Esc drops: the one held, but none when the key's card (`serial`) is no
 /// longer on screen, so a newer command card keeps its command (#545). `None`: a click, which
 /// answers the card on screen.
 #[cfg(target_os = "macos")]
