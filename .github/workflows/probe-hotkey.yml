@@ -1,0 +1,30 @@
+name: Probe hotkey
+
+# #1493, a throwaway branch: what macOS does with a registered ⌥Space (rig/probe/run-hotkey.sh).
+# Never merged.
+
+on:
+  push:
+    branches: [probe/1493-hotkey]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-hotkey
+  cancel-in-progress: false
+
+jobs:
+  hotkey:
+    name: Registered hotkey (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash rig/probe/run-hotkey.sh "$RUNNER_TEMP/hotkey"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-hotkey
+          path: ${{ runner.temp }}/hotkey
+          retention-days: 14
