@@ -424,6 +424,25 @@ pub fn inside(pointer: (f64, f64), frame: Rect) -> bool {
         && pointer.1 < frame.bottom()
 }
 
+/// Where `pointer` is, in points, while it is over `window`; both as Tauri gives them, in pixels.
+/// It scales the pointer by the main screen's `main_scale` wherever the pointer is, and a window by
+/// its own screen's `scale`, so the two only compare in points (review of slice 4, #1291).
+pub fn pointer_over(
+    pointer: (f64, f64),
+    main_scale: f64,
+    window: Rect,
+    scale: f64,
+) -> Option<(f64, f64)> {
+    let pointer = (pointer.0 / main_scale, pointer.1 / main_scale);
+    let frame = Rect {
+        x: window.x / scale,
+        y: window.y / scale,
+        width: window.width / scale,
+        height: window.height / scale,
+    };
+    inside(pointer, frame).then_some(pointer)
+}
+
 /// The sheet's panel for a bubble at `place` in `area`, in top-left logical points: the size
 /// fitted into the room beside the bubble, 8 pt away from it (R-10, R-15, R-41). Slice 3b saves
 /// the size the grip leaves; until then the sheet opens at the default 420 × 520 pt.
@@ -615,6 +634,35 @@ mod tests {
         assert!(inside((519.0, 619.0), sheet));
         assert!(!inside((520.0, 300.0), sheet));
         assert!(!inside((300.0, 99.0), sheet));
+    }
+
+    /// Spec 1291 R-24 (review of slice 4): with the main screen at 2x and the window on another at
+    /// 1x, a click on the window is on it, and one on the main screen is not.
+    #[test]
+    fn the_pointer_and_the_window_compare_in_points() {
+        let window = Rect {
+            x: 1700.0,
+            y: 100.0,
+            width: 400.0,
+            height: 200.0,
+        };
+        // At (1800, 150) in points, over the window.
+        assert_eq!(
+            pointer_over((3600.0, 300.0), 2.0, window, 1.0),
+            Some((1800.0, 150.0))
+        );
+        // At (875, 75), on the main screen: its pixels are numbers inside the window.
+        assert_eq!(pointer_over((1750.0, 150.0), 2.0, window, 1.0), None);
+        // The window on the main screen too: both at 2x.
+        let window = Rect {
+            x: 200.0,
+            y: 100.0,
+            ..window
+        };
+        assert_eq!(
+            pointer_over((300.0, 200.0), 2.0, window, 2.0),
+            Some((150.0, 100.0))
+        );
     }
 
     /// R-10, R-15, R-43: the sheet opens at 420 × 520 pt, 8 pt above a bottom-edge bubble and

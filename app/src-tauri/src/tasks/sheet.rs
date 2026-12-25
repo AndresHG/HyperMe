@@ -110,9 +110,11 @@ pub(crate) async fn sheet_tasks_now(
     } else {
         RowLabels::default()
     };
-    Ok(sheet_tasks(
-        &snapshot, &at, &meetings, now, &AppClock, limit, &labels,
-    ))
+    let mut tasks = sheet_tasks(&snapshot, &at, &meetings, now, &AppClock, limit, &labels);
+    if limit > 0 {
+        tasks.today.page.later = load_later(&store, &AppClock, &rules, now, &labels).await?;
+    }
+    Ok(tasks)
 }
 
 /// The servers saved as "Needs your OK" (spec 166, R-8), for the servers this version reads;

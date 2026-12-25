@@ -2,6 +2,8 @@
 //! Rust must learn for it"): presence events in, and what to tell the bubble out, only when it
 //! changes; and the relay that lets Hyper and the scheduler share one stream of them.
 
+use std::time::Duration;
+
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::scheduler::{Presence, PresenceEvent};
@@ -64,6 +66,14 @@ impl Awake {
     pub fn somebody_there(&mut self) -> Option<bool> {
         self.event(PresenceEvent::Unlocked)
     }
+}
+
+/// Whether an [`Awake`] that thinks the user away missed the notification that said otherwise
+/// (specs/1291-alerts: it would silence every alert). `quiet`: since the last presence event. A
+/// fresh one is never doubted: a sleep is told before the displays go dark, and a lock may be told
+/// before the Mac's own state says so.
+pub fn missed_the_return(quiet: Duration, locked: bool, displays_asleep: bool) -> bool {
+    quiet >= Duration::from_secs(10) && !locked && !displays_asleep
 }
 
 /// Shows `saw` each presence event and passes it on to `next`, all of them and in order, until they
@@ -137,6 +147,17 @@ mod tests {
             assert_eq!(awake.somebody_there(), Some(true), "{lost:?}");
             assert_eq!(awake.somebody_there(), None, "{lost:?}");
         }
+    }
+
+    /// Spec 1291 (review of #1527): a lost return is made up for, and a lock or a sleep that has
+    /// just been told stands, whatever the Mac says of itself at that moment.
+    #[test]
+    fn only_an_old_absence_is_doubted() {
+        let missed = |s, locked, dark| missed_the_return(Duration::from_secs(s), locked, dark);
+        assert!(missed(10, false, false));
+        assert!(!missed(9, false, false));
+        assert!(!missed(3_600, true, false));
+        assert!(!missed(3_600, false, true));
     }
 
     struct Events(std::vec::IntoIter<PresenceEvent>);

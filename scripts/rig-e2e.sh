@@ -152,7 +152,7 @@ finish() {
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
 # app again on the same folder. Every start scripts the two add_tasks calls of #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -171,6 +171,8 @@ scenario() {
   fi
   # Spec 1037 AC-10: a command stage 1 cannot decide, said with the name.
   if [ "$1" = auto ]; then said="Hyper, pasa lo del seguro del coche al lunes"; fi
+  # Spec 1291 AC-11: an edit of the words selected, whose answer is the start's reply.
+  if [ "$1" = giveway ]; then said="Hyper, make this shorter"; fi
   # #1567: four commands over the same selected text; the last one's words come after the list.
   if [ "$1" = selected ]; then said="Hyper, add a task to $SELECTED_THIS"; fi
   if [ "$1" = languages ]; then
@@ -205,6 +207,7 @@ scenario() {
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
+    if [ "$1" = giveway ]; then echo 'selection = "Thank you for the kind invitation, Thursday at one works well for me."'; fi
     if [ "$1" = selected ]; then echo "selection = \"$SELECTED_TEXT\""; fi
     echo "[speech]"
     echo "transcript = \"$said\""
@@ -262,9 +265,26 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Issue 1361: the three done cards.
+    printf "[[commands]]\nwhen = \"feed the cat\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"feed the cat"}]}'
+    printf "[[commands]]\nwhen = \"water the plants\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"water the plants"}]}'
+    printf "[[commands]]\nwhen = \"buy the stamps\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"buy the stamps"}]}'
     # #1345: the first day and due time a task gets, for the undo on the Commands page.
     printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
       '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
+    # Spec 1291 AC-17 (`cards`): a due time given to a put-off to-do, today on whichever whole hour
+    # the test's clock has ahead, or past the Monday it is put off to.
+    if [ "$1" = cards ]; then
+      for hour in $(seq -w 0 23); do
+        printf "[[commands]]\nwhen = \"library card, due today at %s:00\"\ntool = \"update_task\"\narguments = '%s'\n" \
+          "$hour" "{\"task\":\"the library card\",\"due\":\"today at $hour:00\"}"
+      done
+      printf "[[commands]]\nwhen = \"the garden tools\"\ntool = \"update_task\"\narguments = '%s'\n" \
+        '{"task":"the garden tools","due":"in two weeks at 17:00"}'
+    fi
     # #1567: what the commands stand-in answers to the four commands; the lost one it takes for
     # dictation, which is the "Didn't understand" card.
     if [ "$1" = selected ]; then
@@ -318,7 +338,11 @@ scenario() {
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
-    printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
+    # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own.
+    case "$1" in
+      giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
+      *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
+    esac
     if [ "$1" != main ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi

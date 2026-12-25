@@ -65,6 +65,7 @@ impl Clock for FakeClock {
 struct FakePresence {
     events: mpsc::UnboundedReceiver<PresenceEvent>,
     idle_s: Arc<AtomicU64>,
+    input_reads: Arc<AtomicUsize>,
 }
 
 impl Presence for FakePresence {
@@ -73,6 +74,7 @@ impl Presence for FakePresence {
     }
 
     fn seconds_since_input(&self) -> u64 {
+        self.input_reads.fetch_add(1, Ordering::SeqCst);
         self.idle_s.load(Ordering::SeqCst)
     }
 }
@@ -191,8 +193,9 @@ struct Harness {
     saved: MemoryJobs,
     alerts: Alerts,
     syncs: Syncs,
-    /// How long ago the last key or click was.
+    /// How long ago the last key or click was, and how many times that was read.
     idle_s: Arc<AtomicU64>,
+    input_reads: Arc<AtomicUsize>,
 }
 
 impl Harness {
@@ -207,11 +210,13 @@ impl Harness {
         let alerts = Alerts::default();
         let syncs = Syncs::default();
         let idle_s = Arc::new(AtomicU64::new(0));
+        let input_reads = Arc::new(AtomicUsize::new(0));
         tokio::spawn(run(Parts {
             clock: clock.clone(),
             presence: FakePresence {
                 events: events_rx,
                 idle_s: idle_s.clone(),
+                input_reads: input_reads.clone(),
             },
             runner: FakeRunner {
                 clock: clock.clone(),
@@ -236,6 +241,7 @@ impl Harness {
             alerts,
             syncs,
             idle_s,
+            input_reads,
         }
     }
 
@@ -323,6 +329,25 @@ fn names(runs: &[(String, UtcDateTime)]) -> Vec<&str> {
 }
 
 // --- Timer ---------------------------------------------------------------------------------
+
+/// Spec 1291 AC-34 (R-70): with 200 to-dos and no moment due, hours pass on the one timer, which
+/// does not fire, and nobody asks when the last key or click was. The first due makes one wake-up.
+#[tokio::test(start_paused = true)]
+async fn idle_reads_nothing() {
+    let h = Harness::start(local(THU, 9, 0), Vec::new());
+    h.send(PresenceEvent::Unlocked).await;
+    let moments = (0..200).map(|i| Nudge {
+        id: format!("task:{i}"),
+        at: local(THU, 14, 0) + SignedDuration::minutes(i),
+    });
+    h.plan(moments.collect()).await;
+    h.input_reads.store(0, Ordering::SeqCst);
+    let count = |n: &AtomicUsize| n.load(Ordering::SeqCst);
+    h.pass(SignedDuration::minutes(299)).await;
+    assert_eq!((count(&h.wakeups), count(&h.input_reads)), (0, 0));
+    h.pass(SignedDuration::minutes(1)).await;
+    assert_eq!(count(&h.wakeups), 1);
+}
 
 /// AC-14, R-33: three jobs at 08:00, 12:00 and 18:30 make exactly three wake-ups in a day and
 /// none in between; each run is saved with its time.

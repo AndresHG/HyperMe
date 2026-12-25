@@ -10,6 +10,7 @@
   // the page is visible (R-5, R-22).
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type EventRow, type GridItem, type RangeView, type TaskAction } from '../lib/ipc';
+  import { rowAct, saysWhy, toPutBack, typing } from '../lib/remind';
   import { Menu, Segmented, type MenuItem } from '../lib/ui';
   import { addDays, baseStart, blankDays, iso, minuteNow, mondayOf, selOf, shiftedStart, startShowing, stripOf, WINDOW_HOURS } from './calendar';
   import CalendarDay from './CalendarDay.svelte';
@@ -141,8 +142,11 @@
   }
 
   async function act(id: number, action: TaskAction, value: string | null = null) {
-    await commands.tasksAct(id, action, value).catch((e) => (error = String(e)));
+    let refused = '';
+    await rowAct(id, action, value).catch((e) => (refused = String(e)));
+    if (!saysWhy(action)) error = refused || error;
     await load();
+    return refused;
   }
 
   async function openEvent(event: EventRow) {
@@ -222,14 +226,6 @@
     menu = { open: true, x: Math.min(window.innerWidth - 232, Math.max(12, box.left)), y: Math.min(window.innerHeight - 40 * menuItems.length - 12, box.bottom + 4) };
   }
 
-  /** A field that takes typing. A radio of the view control does not: the letters still work. */
-  function typing(target: EventTarget | null): boolean {
-    const el = target as HTMLElement | null;
-    if (!el) return false;
-    if (el instanceof HTMLInputElement) return !['radio', 'checkbox', 'button'].includes(el.type);
-    return el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
-  }
-
   const onRadio = (target: EventTarget | null) => target instanceof HTMLInputElement && target.type === 'radio';
 
   function onkeydown(e: KeyboardEvent) {
@@ -242,6 +238,12 @@
       return;
     }
     if (typing(e.target)) return;
+    // ⌘Z after "Remind me later" on a task's row (specs/1291-alerts, R-23).
+    const back = toPutBack(e);
+    if (back !== undefined) {
+      act(back, 'put_back');
+      return;
+    }
     if (e.metaKey && !e.altKey && !e.ctrlKey) {
       const key = e.key.toLowerCase();
       if (key === 'k') openMenu();

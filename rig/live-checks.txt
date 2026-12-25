@@ -88,7 +88,7 @@ live::click_at_start_lets_go
 # Draft and ⋯; leaving collapses it.
 live::panel_mail_row_hover
 # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): with the fixture in front, real ↓ selects
-# the mail row, ⇧↵ opens ⋯, ↓ ↓ ↓ ↵ choose Not now, ⌘Z brings the row back, and Esc on a second
+# the mail row, ⇧↵ opens ⋯, ↓ ↓ ↓ ↓ ↵ choose Not now, ⌘Z brings the row back, and Esc on a second
 # opening closes only the menu, none of these keys reaching the fixture; with nothing selected a
 # real ⇧↵ reaches the fixture's field.
 live::panel_menu_keys
@@ -105,6 +105,27 @@ live::panel_focus_stays
 # Spec 1049 5.4 (slice 5): a real letter typed with the panel open reaches the fixture and lets the
 # panel's keys go ("Click to choose"); a real ↓ after it reaches the fixture too.
 live::panel_keys_release
+# Spec 1291 AC-13, AC-14 (slice 3b): with the fixture in front, real ↓ to a to-do, ⇧↵ and 2 put it
+# below the line and ⌘Z brings it back; ⇧↵ and 6 give the ask box the cursor, a typed "thursday" and
+# ↵ put it off to that day at 9:00, and ⌘Z brings it back; none of these keys reach the fixture.
+live::panel_remind_keys
+# Spec 1291 AC-7 (slice 2c, R-13): with nobody there and the fixture in front, a real ↵ and Esc reach
+# the fixture and leave the alert up, taking clicks only, and so does ↵ once a key was the first
+# touch; with the pointer first, a real ↵ joins the alert's meeting and does not reach the fixture.
+live::first_key_goes_to_the_app
+# Spec 1291 AC-35 (slice 2c, R-13): a meeting's time to join comes during a dictation: its words are
+# pasted into the fixture, the alert is up taking clicks only, and a real ↵ reaches the fixture; 40 s
+# later a real ↵ joins the next alert's meeting.
+live::enter_after_a_dictation_goes_to_the_app
+# Spec 1291 AC-20 (slice 4, R-24): with a to-do's alert holding its keys, a real 2 before ⌘K reaches the
+# fixture; after a real ⌘K a letter closes the choices and reaches it, and so does the next 2, which puts
+# nothing off; on another alert ⌘K, Esc, ⌘K and 2 put the to-do off an hour and none reaches the fixture.
+live::digits_reach_the_app
+# The same with a real mouse (R-24): after ⌘K a click on "In 1 hour" puts the to-do off and leaves the
+# fixture in front.
+live::click_on_a_choice_puts_off
+# After ⌘K a click in the fixture's field closes the choices and puts its caret there; nothing is put off.
+live::click_elsewhere_closes_the_choices
 # Spec 1049 AC-10, #1107 (slice 5): a real click in the ask box gives it the cursor; real letters
 # land in it, not in the fixture; ⌘2 shows Chat with the text and cursor kept; Tab and ⌘4 do
 # nothing; Esc lets the box go with its text kept; a second Esc closes; after three closes and

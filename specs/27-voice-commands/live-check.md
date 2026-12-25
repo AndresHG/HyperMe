@@ -12,7 +12,7 @@
 4. **For the ticket:** GitHub connected in Settings → Connectors, with a default repository you can make a test issue in.
 5. **Accessibility:** if System Settings asks again after the new build, allow HyperMe.
 
-How a command works: hold fn, say **"Hyper, …"**, and let go. The pill says **Action**, then a card shows what was understood. A task saves at once and its card offers **⌘Z** for five seconds; a ticket waits for **↵**. Every card also works by click.
+How a command works: hold fn, say **"Hyper, …"**, and let go. The pill says **Action**, then a card shows what was understood. A task saves at once and its card offers **⌘Z** for ten seconds; a ticket waits for **↵**. Every card also works by click.
 
 ## Part A: each command once (AC-7, AC-8, AC-10, AC-11)
 
@@ -21,7 +21,7 @@ Do each line in TextEdit with nothing selected unless it says so. Write what hap
 | # | Say | You should see | What happened |
 | --- | --- | --- | --- |
 | 1 | "Hyper, remind me to call the dentist tomorrow at 10" | **Added**: Call the dentist · tomorrow's date · 10:00. It is in Home → Today. | |
-| 2 | The same again, then **⌘Z** within five seconds | **Undone**; the task is gone. Press **↵**: the words are pasted into TextEdit. | |
+| 2 | The same again, then **⌘Z** within ten seconds | **Undone**; the task is gone. Press **↵**: the words are pasted into TextEdit. | |
 | 3 | "Hyper, first book the room, then send the invite" | Two tasks, the second waiting for the first. | |
 | 4 | Make two tasks with "report" in them, then "Hyper, done with the report" | A card asking which, keyed **1** and **2**. Nothing changes until you press one. | |
 | 5 | "Hyper, move the dentist to Friday" | **Changed**, with Friday's date. | |

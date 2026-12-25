@@ -611,6 +611,23 @@ verdict_is 1 "#1345: a command that gave nothing is red (nothing measured)" undo
 verdict_is 1 "#1345: a command not undone is red" undo_page "$given" "done" "none none none"
 verdict_is 1 "#1345: a task not read is red" undo_page "" "" ""
 
+done_card() { setup s3 > /dev/null && done_card_verdict "$@"; }
+verdict_is 0 "#1361: a done card there at 7 s, with its line, gone by 15 s, its task kept, is green" done_card yes true yes yes "done" open
+verdict_is 1 "#1361: a done card gone before 7 s is red" done_card yes true no yes "done" open
+verdict_is 1 "#1361: a done card with no line is red" done_card yes false yes yes "done" open
+verdict_is 1 "#1361: a done card that never leaves is red" done_card yes true yes no "" open
+verdict_is 1 "#1361: no done card is red (nothing measured)" done_card no "" no no "" ""
+after_dictation() { setup s3 > /dev/null && after_dictation_verdict "$@"; }
+verdict_is 0 "#1361: a card that starts again after a dictation, its keys gone and Undo working, is green" after_dictation true yes yes false true undone
+verdict_is 1 "#1361: a card that never showed its keys is red (nothing measured)" after_dictation false yes yes false true undone
+verdict_is 1 "#1361: a line that ran on during the dictation is red" after_dictation true no yes false true undone
+verdict_is 1 "#1361: a card gone too soon after the dictation is red" after_dictation true yes no "" "" "done"
+verdict_is 1 "#1361: keys taken again after the dictation are red" after_dictation true yes yes true true undone
+undo_late() { setup s3 > /dev/null && undo_late_verdict "$@"; }
+verdict_is 0 "#1361: Undo pressed at 7 s that took the task away is green" undo_late true undone dropped
+verdict_is 1 "#1361: no Undo at 7 s is red" undo_late false "done" open
+verdict_is 1 "#1361: a task still open after Undo is red" undo_late true undone open
+
 yesclick() { setup s3 > /dev/null && panel_yes_click_verdict "$@"; }
 verdict_is 0 "AC-8: a click on the offer's Yes that closed the issue once more is green" yesclick 1 2
 verdict_is 1 "AC-8: the Yes click sent but no close recorded is red" yesclick 1 1
@@ -683,8 +700,8 @@ verdict_is 1 "AC-8: a mail row without ⋯ is red" on_tree '{"id":"reply:mail:14
 verdict_is 1 "AC-8: another row's buttons are red" on_tree '{"id":"reply:mail:15"}\n{"id":"draft:mail:15"}\n{"id":"more:mail:15"}\n' panel_mail_buttons_verdict mail:14
 
 item() { printf '{"depth":1,"role":"AXMenuItem","title":"%s"}\\n' "$1"; }
-menu='{"depth":0,"role":"AXMenu"}\n'"$(item 'Summarise in Chat')$(item 'Open in HyperMe')$(item 'Not now')"
-verdict_is 0 "AC-8: ⋯ holds Summarise in Chat, Open in HyperMe and Not now, in order" on_tree "$menu" panel_menu_verdict
+menu='{"depth":0,"role":"AXMenu"}\n'"$(item 'Summarise in Chat')$(item 'Open in HyperMe')$(item 'Remind me later')$(item 'Not now')"
+verdict_is 0 "AC-8: ⋯ holds its four items, in order" on_tree "$menu" panel_menu_verdict
 verdict_is 1 "AC-8: ⋯ in another order is red" on_tree '{"role":"AXMenu"}\n'"$(item 'Not now')$(item 'Open in HyperMe')$(item 'Summarise in Chat')" panel_menu_verdict
 verdict_is 1 "AC-8: no menu read is red" on_tree '{"error":"no menu is open"}\n' panel_menu_verdict
 
@@ -1406,6 +1423,37 @@ verdict_is 1 "1291: no card where one is due is red" alerts_were ahead "in 10 mi
 verdict_is 1 "1291: a card without the words is red" alerts_were ahead "in 10 min" "Pay · now"
 verdict_is 1 "1291: a card again after an answer is red" alerts_were ahead "in 10 min" "Pay · in 10 min" later nothing "Pay · now"
 verdict_is 1 "1291: a clock that did not move does not pass for nothing" alerts_were later nothing "the clock did not move"
+
+# Spec 1291 slice 2c-ii: what the checks read in an alert's words, and the order on the morning card.
+reads_as() { # <want> <helper> <args…>: what that helper of the lib says
+  local want=$1
+  shift
+  [ "$(setup s5 > /dev/null && "$@")" = "$want" ]
+}
+verdict_is 0 "1291: an alert with no keys says so" reads_as yes says "Pay rent Back now Click to confirm" "Click to confirm"
+verdict_is 0 "1291: an alert with its keys does not" reads_as no says "Pay rent Back now" "Click to confirm"
+verdict_is 0 "1291: no alert is neither" reads_as "no card" says nothing "Click to confirm"
+verdict_is 0 "1291: a clock that did not move is neither" reads_as "no card" says "the clock did not move" "Click to confirm"
+verdict_is 0 "1291: a to-do named twice is counted twice" reads_as 2 times_in "Ring Ana, Ring Ana, Pay rent" "Ring Ana"
+verdict_is 0 "1291: a to-do not named is counted none" reads_as 0 times_in nothing "Ring Ana"
+verdict_is 0 "1291: the missed one first on the card" reads_as yes listed_before "Good morning Water palm Tidy shelf" "Water palm" "Tidy shelf"
+verdict_is 0 "1291: the missed one second on the card" reads_as no listed_before "Good morning Tidy shelf Water palm" "Water palm" "Tidy shelf"
+verdict_is 0 "1291: the missed one not on the card" reads_as no listed_before "Good morning Tidy shelf" "Water palm" "Tidy shelf"
+
+# Spec 1291 slice 3b: what each list holds, and when each to-do comes back.
+lists_were() { setup s5 > /dev/null && state_verdict "$@"; }
+verdict_is 0 "1291: lists as wanted" lists_were today "a|b" "a|b" later "" ""
+verdict_is 1 "1291: a to-do in neither list is red" lists_were today "a|b" "a" later "" ""
+verdict_is 1 "1291: a list that was not read is red" lists_were today "a|b" ""
+comes_back() { setup s5 > /dev/null && TZ=UTC remind_verdict "$@"; }
+# Asked on Thursday 26 November 2026 at 14:00 UTC.
+verdict_is 0 "1291: an hour, tomorrow, Monday and a date are the times wanted" comes_back \
+  hour +3600 1795701600 1795705210 next "tomorrow 09:00" 1795701600 1795770000 \
+  week "monday 09:00" 1795701600 1796029200 date "2026-12-08 09:00" 1795701600 1796720400
+verdict_is 1 "1291: an hour that is two is red" comes_back hour +3600 1795701600 1795708800
+verdict_is 1 "1291: Monday at another hour is red" comes_back week "monday 09:00" 1795701600 1796032800
+verdict_is 1 "1291: the Monday after is red" comes_back week "monday 09:00" 1795701600 1796634000
+verdict_is 1 "1291: a to-do not put off is red" comes_back hour +3600 1795701600 none
 
 parked() { setup s5 > /dev/null && panel_parked_verdict "$@"; }
 verdict_is 0 "AC-10a: the Draft parked by the click comes back when the panel closes" parked yes yes yes yes
