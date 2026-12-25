@@ -16,7 +16,7 @@ use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::call_sense::macos::{MacCallSense, now};
 use hyperme_platform::meeting_capture::Dictating;
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
-use hyperme_platform::meeting_loop::{self, Awake, Inbox, Waiting};
+use hyperme_platform::meeting_loop::{self, Awake, Waiting};
 use hyperme_platform::meeting_reader;
 #[cfg(not(feature = "rig"))]
 use hyperme_platform::meeting_reader::macos::AppleReader;
@@ -36,7 +36,7 @@ type Capture = Box<dyn MeetingCapture + Send>;
 /// The real streams, which say what they hear to `news`; none before macOS 26, nor in a test, which
 /// never opens the microphone. This opens nothing: a yes does.
 #[cfg(not(feature = "rig"))]
-fn capture(dictating: Dictating, news: &Inbox) -> Option<Capture> {
+fn capture(dictating: Dictating, news: &meeting_loop::Inbox) -> Option<Capture> {
     if cfg!(test) {
         return None;
     }
@@ -77,7 +77,7 @@ impl<R: Runtime> StepsHost for AppHost<R> {
 
     fn model(&self, task: &ResolvedTask) -> Result<AnyModel, Error> {
         let keys = crate::settings::provider_keychain();
-        hyperme_providers::any::own_task_model(&self.config()?, task, &keys)
+        hyperme_providers::any::own_task_model(&*self.config()?, task, &keys)
     }
 
     fn me(&self) -> String {
