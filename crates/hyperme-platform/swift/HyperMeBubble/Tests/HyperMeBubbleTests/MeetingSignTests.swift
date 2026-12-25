@@ -15,8 +15,28 @@ final class MeetingSignTests: XCTestCase {
         return kept(SignController(emit: { [unowned self] in self.clicks.append([UInt32($0), $1]) }))
     }
 
-    private func model(_ line: String, _ acts: [String], _ serial: UInt32) -> SignModel {
-        SignModel(red: true, line: line, text: "", acts: acts, serial: serial)
+    private func model(
+        _ line: String, _ acts: [String], _ serial: UInt32, above: Bool = true
+    ) -> SignModel {
+        SignModel(red: true, above: above, line: line, text: "", acts: acts, serial: serial)
+    }
+
+    /// A click in the middle of `view`, as macOS sends it: through the panel, which finds what is
+    /// under the pointer.
+    private func click(_ view: NSView, of sign: SignController) throws {
+        let middle = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: middle, modifierFlags: [], timestamp: 0,
+                windowNumber: sign.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: 1))
+        }
+        let up = try mouse(.leftMouseUp)
+        let hit = sign.view.hitTest(middle)
+        // A button waits for the mouse-up inside its mouse-down; the sign gets it from the panel.
+        if hit is NSButton { NSApp.postEvent(up, atStart: true) }
+        sign.panel.sendEvent(try mouse(.leftMouseDown))
+        if !(hit is NSButton) { sign.panel.sendEvent(up) }
     }
 
     func testItNeverTakesTheKeyboardAndIsOnEverySpace() {
@@ -28,11 +48,47 @@ final class MeetingSignTests: XCTestCase {
         XCTAssertTrue(sign.panel.collectionBehavior.contains(.canJoinAllSpaces))
         XCTAssertTrue(sign.panel.collectionBehavior.contains(.fullScreenAuxiliary))
         XCTAssertGreaterThan(sign.panel.level.rawValue, bubbleLevel.rawValue)
-        XCTAssertLessThan(sign.panel.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+        XCTAssertFalse(sign.panel.canHide, "⌘H leaves it")
         XCTAssertFalse(sign.panel.isVisible)
         XCTAssertFalse(sign.shows)
         // scripts/rig-e2e-lib.sh looks for it by this name.
         XCTAssertEqual(sign.panel.title, "Meeting sign")
+    }
+
+    /// AC-5: while Rust says so it is above full-screen windows and slide shows, and under the menus of
+    /// the menu bar; otherwise it is as low as beside Hyper, under what macOS asks.
+    func testItIsAboveFullScreenAndUnderTheMenus() {
+        let sign = makeSign()
+        _ = sign.draw(model("0:07", [], 1))
+        XCTAssertGreaterThan(sign.panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
+        XCTAssertLessThan(sign.panel.level.rawValue, NSWindow.Level.popUpMenu.rawValue)
+        _ = sign.draw(model("0:08", [], 1, above: false))
+        XCTAssertGreaterThan(sign.panel.level.rawValue, bubbleLevel.rawValue)
+        XCTAssertLessThan(sign.panel.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+    }
+
+    /// AC-5, R-8: real clicks on the time, on the text and on a button arrive, though the time and the
+    /// text are views of their own over the sign.
+    func testARealClickArrives() throws {
+        let sign = makeSign()
+        var asked = model("0:07", ["Keep going", "Stop now"], 4)
+        asked.text = "Call ended. Stopping in 29 s"
+        let size = sign.draw(asked)
+        // On the screen, so that its events carry its number.
+        sign.place(NSRect(origin: .zero, size: size))
+        defer { sign.hide() }
+        sign.view.layoutSubtreeIfNeeded()
+        let labels = fields(sign.view).filter { !$0.stringValue.isEmpty }
+        XCTAssertEqual(labels.count, 2)
+        for label in labels { try click(label, of: sign) }
+        XCTAssertEqual(clicks, [[255, 4], [255, 4]])
+        try click(sign.buttons[1], of: sign)
+        XCTAssertEqual(clicks.last, [1, 4])
+        XCTAssertEqual(clicks.count, 3)
+    }
+
+    private func fields(_ view: NSView) -> [NSTextField] {
+        view.subviews.filter { !($0 is NSButton) }.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields($0) }
     }
 
     /// The time goes on while a button is pressed: it is the same button, and the click tells the

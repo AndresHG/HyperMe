@@ -253,9 +253,10 @@ fn microphone(flow: &Flow) -> Result<(Stream, Ear), NoStream> {
             let (feed, its_ear) = queue(format.rate, flow);
             ear = Some(its_ear);
             let channels = usize::from(format.channels);
-            move |data: &[f32], ago: Duration| {
+            move |data: &[f32], ago: Option<Duration>| {
                 let now = crate::call_sense::macos::now();
-                feed.put(now, now.checked_sub(ago), data, channels);
+                let captured = ago.and_then(|ago| now.checked_sub(ago));
+                feed.put(now, captured, data, channels);
             }
         },
         on_error,

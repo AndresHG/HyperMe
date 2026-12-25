@@ -16,11 +16,12 @@ use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::call_sense::macos::{MacCallSense, now};
 use hyperme_platform::meeting_capture::Dictating;
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
-use hyperme_platform::meeting_loop::{self, Inbox, Waiting};
+use hyperme_platform::meeting_loop::{self, Awake, Inbox, Waiting};
 use hyperme_platform::meeting_reader;
 #[cfg(not(feature = "rig"))]
 use hyperme_platform::meeting_reader::macos::AppleReader;
 use hyperme_platform::meeting_store::SqliteMeetingStore;
+use hyperme_platform::power::KeepAwake;
 use hyperme_platform::presence::{user_name, watch_leaving};
 use hyperme_platform::task_store::SqliteTaskStore;
 use hyperme_providers::llm::AnyModel;
@@ -184,7 +185,9 @@ fn record<R: Runtime>(
     let sense = Arc::new(MacCallSense::of_this_mac());
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();
+    let mut awake = Awake::new(KeepAwake::take);
     let started = waiting.start(recorder, dictating, now, move |shown, told| {
+        awake.seen(shown);
         super::sign::refresh();
         super::ask::refresh();
         super::sign::told(&told);

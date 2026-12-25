@@ -103,13 +103,18 @@ impl Fake {
     ) {
         for block in blocks {
             self.say(stream, ms(block * apart), ms(100), 0.5);
-            wait("it is taken", || {
-                let script = self.script();
-                let ring = &script.feeds[&stream].0.0;
-                ring.blocks_in.load(Ordering::SeqCst) == ring.blocks_out.load(Ordering::SeqCst)
-            });
+            self.is_taken(stream);
         }
         drop(capture.0.state());
+    }
+
+    /// Waits until nothing is left in a stream's queue.
+    fn is_taken(&self, stream: usize) {
+        wait("it is taken", || {
+            let script = self.script();
+            let ring = &script.feeds[&stream].0.0;
+            ring.blocks_in.load(Ordering::SeqCst) == ring.blocks_out.load(Ordering::SeqCst)
+        });
     }
 
     fn is_over(&self) -> IsOver {
@@ -607,7 +612,10 @@ fn a_no_to_the_question_is_a_refused_microphone() {
     rig.mac.says(Side::Me, Access::Asked);
     rig.capture.open(&rig.session, Side::Me);
     wait("it is asked", || rig.mac.script().feeds.contains_key(&0));
-    rig.mac.say_all(&rig.capture, 0, 1..=30, 100);
+    for block in 1..=30 {
+        rig.mac.say(0, ms(block * 100), ms(100), 0.0);
+        rig.mac.is_taken(0);
+    }
     assert!(rig.capture.is_open());
     assert!(rig.heard.lock().unwrap().is_empty());
 
@@ -633,6 +641,28 @@ fn a_yes_to_the_question_opens_the_microphone_again() {
     rig.open(Side::Me, 1);
     rig.mac.say(1, ms(9_700), ms(100), 0.5);
     wait("it is heard", || rig.samples(Side::Me) == 1600);
+}
+
+/// 6.5: the system goes on saying that it asks, after a yes. Real sound shows that there was one:
+/// the stream is heard from then on.
+#[test]
+fn real_sound_is_a_yes_to_the_question() {
+    let mut rig = Rig::new();
+    rig.mac.says(Side::Me, Access::Asked);
+    rig.capture.open(&rig.session, Side::Me);
+    wait("it is asked", || rig.mac.script().feeds.contains_key(&0));
+    rig.mac.say(0, ms(9_500), ms(100), 0.0);
+    rig.mac.is_taken(0);
+    rig.mac.say(0, ms(9_600), ms(100), 0.5);
+    wait("it is listened to", || {
+        let state = rig.capture.0.state();
+        let mut calls = state.calls.values();
+        calls.any(|call| call.sides[&Side::Me].listening.is_some())
+    });
+    rig.mac.say(0, ms(9_700), ms(100), 0.5);
+    wait("it is heard", || rig.samples(Side::Me) == 1600);
+    assert_eq!(rig.loud(Side::Me), (None, 1600));
+    assert_eq!(rig.count(Side::Me, &What::Lost), 0);
 }
 
 /// AC-9, R-16: the meeting closes with that question still on the screen, and the stream with it.
@@ -787,7 +817,8 @@ fn dictated_words_that_come_late_are_silent() {
 /// the end of the dictation.
 #[test]
 fn with_no_moment_of_capture_more_is_silent() {
-    for captured in [None, Some(At::ZERO)] {
+    // The last one is 2.1 seconds before the first block comes.
+    for captured in [None, Some(At::ZERO), Some(ms(17_900))] {
         let mut rig = Rig::new();
         rig.mac.at(ms(20_000));
         rig.open(Side::Me, 0);

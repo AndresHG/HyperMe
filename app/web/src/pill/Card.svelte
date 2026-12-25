@@ -19,6 +19,16 @@
   async function copyMessage(serial: number) {
     if (await commands.meetingsCopyMessage(serial)) copied = serial;
   }
+  // Spec 1293: no click counts in the first 500 ms of a meeting's card, so the second one of a
+  // double-click does not answer it. Rust refuses the others; Close is the page's.
+  const meeting = $derived(card?.kind === 'meeting' ? card.serial : 0);
+  let shownAt = 0;
+  $effect(() => {
+    if (meeting) shownAt = performance.now();
+  });
+  function closeMeeting() {
+    if (performance.now() - shownAt >= 500) commands.cardDismiss();
+  }
   // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
   const mainKey = (step: string) => (step === 'done' ? '⌘Z' : '↵');
 </script>
@@ -102,7 +112,7 @@
     </div>
     <div class="keys">
       <button class="main" onclick={() => commands.meetingsTranscribe(card.serial)}>Transcribe{#if meetingKeys}<kbd>↵</kbd>{/if}</button>
-      <button onclick={() => commands.cardDismiss()}>Close{#if meetingKeys}<kbd>esc</kbd>{/if}</button>
+      <button onclick={closeMeeting}>Close{#if meetingKeys}<kbd>esc</kbd>{/if}</button>
       {#if !meetingKeys}<span class="hint">{hint || 'Click to confirm'}</span>{/if}
     </div>
   {:else if card?.kind === 'alert'}

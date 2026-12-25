@@ -74,9 +74,15 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not.
 - `crates/hyperme-core/src/meeting_sign.rs`: what the red sign shows, its buttons and its words. `app/src-tauri/src/meetings/sign.rs` draws it each
   second, with the menu-bar icon in red, and tells the recorder whether macOS says that they can be seen. The window is
-  `MeetingSign.swift`, a panel that never takes the keyboard. The recorder refuses a yes until the sign can be seen. The recording goes on while the sign or the red icon shows.
+  `MeetingSign.swift`, a panel that never takes the keyboard. The recorder refuses a yes until the sign can be seen. The recording goes on while the sign or the red icon shows,
+  and stops after 5 seconds of answers that neither does, or 15 with no answer. Screens that sleep do not stop it; a lock does.
+  While red it is just under the level of the menus, so above full-screen windows and slide shows; while macOS asks about the microphone it goes back beside Hyper.
+  macOS does not say whether its question about the Mac's sound is open, so the sign may be over that one.
+- A question of Stop and delete belongs to the place where it was asked, the sign or the page (`Place` in `meetings.rs`): closing Home does not answer one
+  asked on the sign, and each meeting keeps its own.
+- The Mac and its screen are kept awake while anything is recorded (R-17): `Awake` in `meeting_loop.rs` holds `KeepAwake` (`power.rs`).
 - `app/src-tauri/src/meetings/ask.rs`: "Start meeting" in the menu and "Transcribe?" on the pill's panel. It alone gives a yes, once, for the card that was
-  shown; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
+  shown and as it was painted (`Asking` in `meeting_sign.rs`), and none in the card's first 500 ms; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
 - Permissions: the microphone's state is asked of macOS before the card and after a start that was refused, and the alert of
   `permission_notice.rs` says so, with a button to its page. For the Mac's sound macOS says nothing, so the sign offers its page until the others are heard.
 - **Not proven yet.** The sign, the card and the icon were written with nothing built or run, and so were their

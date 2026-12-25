@@ -49,9 +49,9 @@ pub const SIGN_FRESH: Duration = Duration::from_secs(2);
 /// How long a recording goes on with no answer about the sign (R-7). A busy main thread leaves the
 /// sign on the screen, drawn by the system, so no answer is not "neither shows".
 pub const NO_ANSWER: Duration = Duration::from_secs(15);
-/// So many answers in a row that neither shows end the recording. One may come while macOS moves
-/// between two Spaces.
-const NEITHER: u32 = 2;
+/// Every answer for this long saying that neither shows ends the recording. Mission Control or a
+/// slow change of Space may hide both for longer than a second.
+pub const NEITHER: Duration = Duration::from_secs(5);
 
 /// How many samples a time holds.
 pub fn samples_in(time: Duration) -> u64 {
@@ -176,6 +176,9 @@ pub struct SignSeen {
     pub at: At,
     pub sign: bool,
     pub icon: bool,
+    /// The screens are asleep, so nothing can show on them and nobody looks. It is not a reason to
+    /// stop, and never one to start.
+    pub dark: bool,
 }
 
 /// What happens outside.
@@ -313,6 +316,9 @@ struct Open {
     /// The recorder was not called for a while and came back now: until then a missing piece says
     /// nothing of its side.
     awake: At,
+    /// Until when the answers that waited for a recorder that was away may still come. Given once,
+    /// until one comes in time: a recorder that is late again and again does not go on for ever.
+    grace: Option<At>,
     /// The sensor looks every 2 seconds while this is kept (R-11).
     _often: Box<dyn Send + Sync>,
 }
@@ -342,9 +348,9 @@ pub struct Recorder<C, F> {
     open: Option<Open>,
     /// The last meeting that was written down.
     last: Option<MeetingId>,
-    /// The last answer about the sign, and how many in a row said that neither shows.
+    /// The last answer about the sign, and since when all of them say that neither shows.
     sign: Option<SignSeen>,
-    neither: u32,
+    neither: Option<At>,
 }
 
 impl<C, F> fmt::Debug for Recorder<C, F> {
@@ -378,7 +384,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             open: None,
             last: None,
             sign: None,
-            neither: 0,
+            neither: None,
         }
     }
 
@@ -521,18 +527,18 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         self.files.free().is_some_and(|free| free < bytes)
     }
 
-    /// Either of the two is enough to go on (R-7).
+    /// Either of the two is enough to go on (R-7), and so is a dark screen.
     fn sign_seen(&mut self, seen: SignSeen, told: &mut Vec<Told>) {
         let at = seen.at.min(self.now);
         if self.sign.is_some_and(|last| at < last.at) {
             return;
         }
         self.sign = Some(SignSeen { at, ..seen });
-        self.neither = match seen.sign || seen.icon {
-            true => 0,
-            false => self.neither + 1,
+        self.neither = match seen.sign || seen.icon || seen.dark {
+            true => None,
+            false => self.neither.or(Some(at)),
         };
-        if self.open.is_some() && self.neither >= NEITHER {
+        if self.open.is_some() && self.neither.is_some_and(|since| at >= since + NEITHER) {
             self.rule(Event::MustStop(Fault::NoSign), told);
         }
     }
@@ -588,6 +594,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             gaps: Vec::new(),
             any_sound: false,
             awake: self.now,
+            grace: None,
             _often: self.sense.check_often(),
         });
         Ok(())
@@ -659,8 +666,15 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         if late {
             open.awake = self.now;
         }
-        // From when the recorder came back, if it was away: an answer may wait behind this.
-        let answered = self.sign.map_or(open.start, |seen| seen.at).max(open.awake);
+        let answered = self.sign.map_or(open.start, |seen| seen.at);
+        let mut unseen = self.now > answered + NO_ANSWER;
+        if !unseen {
+            open.grace = None;
+        } else if late || open.grace.is_some() {
+            // It was away, and an answer may wait behind this.
+            let until = *open.grace.get_or_insert(self.now + SIGN_FRESH);
+            unseen = self.now > until;
+        }
         let before = open.lost();
         for track in &mut open.tracks {
             if self.now > track.until.max(track.asked).max(open.awake) + NO_FRAMES {
@@ -675,7 +689,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         if self.less_than(TO_GO_ON) {
             self.rule(Event::MustStop(Fault::DiskFull), told);
         }
-        if self.now > answered + NO_ANSWER {
+        if unseen {
             self.rule(Event::MustStop(Fault::NoSign), told);
         }
     }

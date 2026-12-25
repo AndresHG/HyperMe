@@ -179,7 +179,7 @@ fn now() -> u64 {
 }
 
 /// Opens a device as [`InputBackend::open`] does, for a meeting (#1293): each block comes with how
-/// long ago the device captured its first frame.
+/// long ago the device captured its first frame, if that can be.
 #[cfg(target_os = "macos")]
 pub(crate) fn open_timed<A>(
     device: &cpal::Device,
@@ -187,21 +187,24 @@ pub(crate) fn open_timed<A>(
     on_error: OnError,
 ) -> Result<(CpalStream, Format), String>
 where
-    A: FnMut(&[f32], Duration) + Send + 'static,
+    A: FnMut(&[f32], Option<Duration>) + Send + 'static,
 {
     let on_audio = |format| {
         let mut on_audio = on_audio(format);
         move |data: &[f32], info: &cpal::InputCallbackInfo| {
             // cpal's instants are on the clock of `now`.
             let captured = info.timestamp().capture.as_nanos();
-            let ago = u128::from(now()).saturating_sub(captured);
-            on_audio(
-                data,
-                Duration::from_nanos(u64::try_from(ago).unwrap_or(u64::MAX)),
-            );
+            on_audio(data, ago(now(), captured));
         }
     };
     build(device, on_audio, on_error)
+}
+
+/// How long before `now` that was, both in nanoseconds; `None` for a moment still to come.
+#[cfg(any(test, target_os = "macos"))]
+fn ago(now: u64, captured: u128) -> Option<Duration> {
+    let captured = u64::try_from(captured).ok()?;
+    now.checked_sub(captured).map(Duration::from_nanos)
 }
 
 fn build<A>(
@@ -600,5 +603,13 @@ mod tests {
             transport::translate("hyperme-no-such-device"),
             (0, kAudioObjectUnknown)
         );
+    }
+
+    /// #1293, AC-14: a moment of capture that is still to come is no moment.
+    #[test]
+    fn a_capture_still_to_come_has_no_time() {
+        assert_eq!(ago(500, 200), Some(Duration::from_nanos(300)));
+        assert_eq!(ago(500, 501), None);
+        assert_eq!(ago(500, u128::MAX), None);
     }
 }

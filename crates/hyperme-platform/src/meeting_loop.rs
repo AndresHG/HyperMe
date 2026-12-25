@@ -10,6 +10,7 @@
 //! is nothing for a sign to show.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -53,6 +54,41 @@ pub fn inbox() -> (Inbox, Waiting) {
         seen: seen.clone(),
     };
     (inbox, Waiting { messages, seen })
+}
+
+/// Holds something for as long as anything is recorded: what keeps the Mac and its screen awake
+/// (R-17). Dropped with the recorder's thread, however that ends.
+pub struct Awake<T> {
+    take: Box<dyn FnMut() -> Option<T> + Send>,
+    held: Option<T>,
+}
+
+impl<T> fmt::Debug for Awake<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Awake")
+            .field("held", &self.held.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T> Awake<T> {
+    /// `take` gives what is held, which lets go when it is dropped; `None` when it cannot, and it
+    /// is asked again at the next change.
+    pub fn new(take: impl FnMut() -> Option<T> + Send + 'static) -> Self {
+        Awake {
+            take: Box::new(take),
+            held: None,
+        }
+    }
+
+    /// What the recorder shows changed; `None` when it is gone.
+    pub fn seen(&mut self, shown: Option<&Shown>) {
+        if !shown.is_some_and(|shown| shown.recording) {
+            self.held = None;
+        } else if self.held.is_none() {
+            self.held = (self.take)();
+        }
+    }
 }
 
 fn failed(message: &str) -> Error {
