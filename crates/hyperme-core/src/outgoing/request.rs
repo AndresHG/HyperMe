@@ -16,7 +16,7 @@
 //!   how many calls it makes.
 //! - An address with letters added at its end (`ana@acme.comx`), as the words it has.
 //! - A passage reordered inside one call, or split over two fields in the wrong order; and one that is
-//!   completed over calls of which one adds no new word.
+//!   completed over calls of which one adds no new word, or over three that repeat a word which left before.
 //! - Of addresses it knows email ones; a street or a short link is words like any other.
 //!
 //! What it stops though it is harmless: a name of twenty characters or more that was read (the model
