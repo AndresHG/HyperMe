@@ -125,12 +125,14 @@
   // ---- While it records ----
   async function stop(thenAsk: boolean) {
     if (stopping) return;
+    // Kept here: once the page is left, `id` is gone, and the steps would wait for good.
+    const meeting = id;
     stopping = true;
     notice = '';
     try {
       // The recording is closed before the question shows (R-21).
-      await commands.meetingsStop(id, thenAsk);
-      if (thenAsk && left) return void goOn();
+      await commands.meetingsStop(meeting, thenAsk);
+      if (thenAsk && left) return void goOn(meeting);
       if (thenAsk) asking = 'stopped';
     } catch (e) {
       notice = String(e);
@@ -175,7 +177,7 @@
     await load();
   }
 
-  const goOn = () => commands.meetingsGoOn(id).catch((e) => (notice = String(e)));
+  const goOn = (meeting = id) => commands.meetingsGoOn(meeting).catch((e) => (notice = String(e)));
 
   // ---- The steps ----
   async function run(step: 'read' | 'notes', press: () => Promise<string>) {
