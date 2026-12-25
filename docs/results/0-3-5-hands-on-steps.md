@@ -1,7 +1,7 @@
 # 0.3.5: every hands-on step, in one place
 
-No candidate yet. 0.3.5 ships what was merged since v0.3.4 (`CHANGELOG.md`, 0.3.5). Of its 38 steps,
-a machine runs 35 (N-35 also needs a reading by the coordinator on the owner's Mac), the owner two,
+No candidate yet. 0.3.5 ships what was merged since v0.3.4 (`CHANGELOG.md`, 0.3.5). Of its 39 steps,
+a machine runs 36 (N-35 also needs a reading by the coordinator on the owner's Mac), the owner two,
 and one (N-4) is a stop that stays red on purpose until the owner has done N-6.
 
 How to read it: the format, columns and tags are those of
@@ -125,6 +125,7 @@ it. When the row goes, one line here names the three results.
 | N-36 | [#1481](https://github.com/AndresHG/hyperme/issues/1481) AC-1, AC-2 (PR 1484) | Hyper hidden; the network stuck from the start of the dictation | "Hold the key for 16 seconds and let go. When the network is back, press Retry." | The recording ends when you let go, the dictation fails as a lost connection with all its sound, and Retry ends as done | MACHINE: E2E; speech is a stand-in that stops reading. Retry is asked through the app's own command, not a click, and its words are not compared. The test allows 3 seconds and the longest length is 18 seconds, so the exact moment of the release is proved by a unit test (`a_release_stops_the_microphone_while_a_send_hangs`) [run: e2e::a_stalled_dictation_ends_at_the_release] | — |
 | N-37 | #1481 AC-1 (PR 1484) | As N-36, with a longest length of 18 seconds | "Hold the key past the longest length." | The recording ends at the longest length, with all its sound kept | MACHINE: E2E, as N-36 [run: e2e::a_stalled_dictation_ends_at_its_limit] | — |
 | N-38 | #1481 AC-1, AC-2 (PR 1484) | As N-36 | "Press Esc while you still hold the key." | The dictation is gone within 3 seconds and nothing is kept | MACHINE: E2E, through the pill's own cancel command, not a real key [run: e2e::esc_ends_a_stalled_dictation] | — |
+| N-39 | [#1559](https://github.com/AndresHG/hyperme/issues/1559) (PR 1564) | HyperMe's own key filter on, as when a card is open, run without the app | "Press Esc, and click or type at once." | macOS passes on the click and the key whole, and no mouse button stays pressed | MACHINE: live check, with clicks and keys sent by a program, not a real mouse [run: live::closing_keys_lose_no_click] | — |
 
 ## Links, folders and restarts (#1301, checked for #1318, PR 1320)
 

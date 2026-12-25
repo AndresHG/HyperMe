@@ -39,6 +39,8 @@ has 2 seconds to take a dictation, and History no longer jumps when you scroll u
   hours if history is off) (#1481).
 - With Hyper hidden, the first dictation after a start often ended as "Copied" instead of being
   pasted (#1266).
+- A click or a key right after a key that closed a card or the quick panel, such as Esc, could get
+  lost, and the mouse button could stay pressed (#1559).
 - A fast flick up through History no longer makes the rows jump and come back (#1273).
 - With history turned off, History loads the failed dictations 50 at a time as you scroll, not all
   of them at once (#1333).
