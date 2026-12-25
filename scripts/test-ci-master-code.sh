@@ -69,6 +69,14 @@ commit specs/1/spec.md one > /dev/null
 commit CLAUDE.md one > /dev/null
 expect false "AC-1 three documents since the green run, deeper than the checkout"
 
+# Run by hand in a worktree of a whole repository, it leaves the shared history whole (on
+# 25 December 2026 its fetch cut the history of every worktree on a Mac).
+git clone -q --branch master "file://$origin" "$work/whole"
+git -C "$work/whole" worktree add -q --detach "$work/tree"
+got=$(cd "$work/tree" && FAKE_RUNS="$work/runs" GH="$work/gh" REPO=owner/name sh "$script" 2> /dev/null) || got="exit $?"
+[ "$got" = false ] || fail "a worktree of a whole repository: expected 'false', got '$got'"
+[ "$(git -C "$work/whole" rev-parse --is-shallow-repository)" = false ] || fail "the fetch cut the history of a whole repository"
+
 # AC-2: a code push whose own run was replaced, failed or lost its Mac is still in the diff, though
 # the newest push is a document.
 code=$(commit crates/a.rs two)

@@ -34,8 +34,11 @@ green=$(printf '%s' "$list" | jq -r --arg repo "$repo" '[.workflow_runs[]
         and .path == ".github/workflows/ci.yml" and .head_repository.full_name == $repo)]
     | max_by(.id) | .head_sha // empty' 2> /dev/null) || run_all "the list of runs is not what was expected"
 case "$green" in "" | *[!0-9a-f]*) run_all "no green run on master, or its head is not a hash ('$green')" ;; esac
-# The checkout is two commits deep; only the green commit's files are needed.
-git fetch --quiet --no-tags --depth=1 origin "$green" 2> /dev/null || run_all "$green cannot be fetched"
+# CI's checkout is two commits deep; only the green commit's files are needed. A whole repository is
+# fetched without a depth: a depth would cut its history, and that of every worktree that shares it.
+depth=--depth=1
+[ "$(git rev-parse --is-shallow-repository)" = true ] || depth=
+git fetch --quiet --no-tags ${depth:+"$depth"} origin "$green" 2> /dev/null || run_all "$green cannot be fetched"
 changed=$(git diff --name-only --no-renames "$green" HEAD) || run_all "the difference with $green cannot be read"
 code=$(printf '%s\n' "$changed" | sh "$here/ci-docs-only.sh") || run_all "scripts/ci-docs-only.sh failed"
 {
