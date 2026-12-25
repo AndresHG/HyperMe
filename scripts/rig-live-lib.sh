@@ -801,6 +801,22 @@ press_wait_verdict() { # <waits>
   [ "$n" -eq 2 ] || { echo "$n dictations traced of the two real presses"; return 1; }
 }
 
+# #1567: a real ⇧↵ on the card that offers it sends the selected text. <seen> is three counts:
+# requests with the text before the key, the same after it, and the ↵ presses the app in front got.
+include_key_verdict() { # <seen>
+  local before after leaked extra n
+  read -r before after leaked extra <<< "$1"
+  for n in "$before" "$after" "$leaked"; do
+    if ! is_count "$n" || [ -n "$extra" ]; then
+      echo "the requests or the keys were not read: '${1:-nothing}'"
+      return 1
+    fi
+  done
+  [ "$before" -eq 0 ] || { echo "the selected text was sent $before time(s) before the key"; return 1; }
+  [ "$after" -ge 1 ] || { echo "a real shift-return did not send the selected text"; return 1; }
+  [ "$leaked" -eq 0 ] || { echo "the app in front got the key too"; return 1; }
+}
+
 # #1061: Home opened from a saved place off the display lies wholly on it, moved the least: its
 # saved <kept> `y width height` unchanged. <frame> is the gesture helper's `frame` line: Home's
 # window then the main display, `x y width height` each.

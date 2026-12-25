@@ -780,6 +780,12 @@ expect 1 "#1224: a real press with no press time is red" press_wait_verdict "170
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
 expect 1 "#1224: one press traced of two is red" press_wait_verdict "1700"
 expect 1 "#1224: waits not read are red" press_wait_verdict ""
+expect 0 "#1567: the selected text sent by a real shift-return is green" include_key_verdict "0 1 0"
+expect 1 "#1567: the selected text sent before the key is red" include_key_verdict "1 2 0"
+expect 1 "#1567: a key that sends nothing is red" include_key_verdict "0 0 0"
+expect 1 "#1567: a key the app in front gets too is red" include_key_verdict "0 1 1"
+expect 1 "#1567: requests not read are red" include_key_verdict " 0"
+expect 1 "#1567: no card is red" include_key_verdict ""
 
 expect 0 "#1061: Home fitted onto the display is green" home_on_screen_verdict "304 40 720 480 0 0 1024 768" "40 720 480"
 expect 1 "#1061: Home centred instead of moved the least is red" home_on_screen_verdict "152 144 720 480 0 0 1024 768" "40 720 480"
@@ -1660,6 +1666,7 @@ verdict_for() {
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     a_real_key_press_is_timed) echo press_wait_verdict ;;
+    shift_return_includes_the_selected_text) echo include_key_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;

@@ -25,6 +25,7 @@
 #   2c. Automatic with a Commands model on a host of its own: a real press of the dictation key
 #      does not warm that host, a real press of the command key warms it before its command
 #      (spec 1037, R-9);
+#   2i. a card that left the selected text out: a real ⇧↵ includes it (#1567);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -2154,6 +2155,52 @@ else
 fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
 report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
+data_dir=""
+
+# --- Run 2i: a real ⇧↵ includes the selected text (#1567) ---------------------------------------
+
+# A command that may mean the selected text ("that") is not understood, so its card offers "Include
+# the selected text" and holds ⇧↵ with the fixture in front. A real ⇧↵ sends the text; before it no
+# request had it, and the fixture never gets the key.
+data_dir="$work/run2i/data"
+mkdir -p "$work/run2i"
+include_sent=""
+returns_seen() { grep -c '^keydown code=36$' "$flog" || true; }
+if HYPERME_NO_WALKTHROUGH=1 start_app run2i "data_dir = \"$data_dir\"
+logs_dir = \"$work/run2i/logs\"
+selection = \"$SELECTED_TEXT\"
+[speech]
+transcript = \"hyper add a task to $SELECTED_LOST\"
+delay_ms = 120
+[cleanup]
+text = \"Add a task to $SELECTED_LOST.\"
+[[commands]]
+when = \"$SELECTED_LOST\"
+tool = \"just_dictation\"
+arguments = '{}'"; then
+  sleep "$SETTLED_S" # #1221
+  clear_pill
+  front
+  rig_post /rig/press > "$work/run2i/press.json" 2>&1
+  # shellcheck disable=SC2329 # called through until_n
+  include_offered() { page_has pill "$INCLUDE_SELECTED"; }
+  if until_n 60 include_offered; then
+    # A card that rises within half a second of typing starts with its keys let go.
+    sleep 1
+    pill_text > "$work/run2i/card.txt" 2>&1
+    include_sent=$(asked_with "$SELECTED_LOST" selection)
+    before=$(returns_seen)
+    "$gesture" key shift_return hid > "$work/run2i/key.txt" 2>&1 || true
+    until_n 20 was_asked_with_it "$SELECTED_LOST" || say "#   run 2i: no request with the selected text 20 s after ⇧↵: $(pill_text)"
+    include_sent="$include_sent $(asked_with "$SELECTED_LOST" selection) $(($(returns_seen) - before))"
+  else
+    say "#   run 2i: no card offering the selected text in 60 s: $(pill_text)"
+  fi
+else
+  say "#   run 2i: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check shift_return_includes_the_selected_text include_key_verdict "$include_sent"
 data_dir=""
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------
