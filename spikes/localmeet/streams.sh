@@ -49,18 +49,23 @@ said="$out/$2.txt"
 : > "$said"
 tail -f "$said" & shown=$!
 running() { pgrep -f "^$app/Contents/MacOS/meeting_capture"; }
+opener=
 end() {
-  kill "$shown" 2> /dev/null || true
-  for how in TERM KILL; do
+  kill "$shown" $opener 2> /dev/null || true
+  # For 2 s even when it is not there: macOS may still be about to start an app that it was asked for.
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    how=TERM; [ "$try" -lt 6 ] || how=KILL
     for pid in $(running); do kill -s "$how" "$pid" 2> /dev/null || true; done
-    for _ in 1 2 3 4 5; do running > /dev/null || return 0; sleep 0.2; done
+    sleep 0.2
   done
-  echo "IT STILL RUNS"
+  if running; then echo "IT STILL RUNS"; fi
 }
 trap end EXIT
 trap 'exit 130' INT TERM
 # In the background, since bash would hear a signal only after it.
-open -n -g -W --stdout "$said" --stderr "$said" "$app" --args "${flags[@]}" & wait $!
+open -n -g -W --stdout "$said" --stderr "$said" "$app" --args "${flags[@]}" & opener=$!
+wait "$opener"
+opener=
 sleep 1
 # "Me: sound 1000 ms in 100 pieces, peak 6553, level 4633"
 python3 -B - "$2" "$said" <<'PY'
@@ -71,9 +76,10 @@ for side, ms, level in re.findall(r"^(Me|Them): sound (\d+) ms .* level (\d+)$",
     heard[side].append((int(ms), int(level)))
 loud = {side: [level for _, level in lines if level > 0] for side, lines in heard.items()}
 wrong = []
+if "no answer" in text: wrong.append("no answer to macOS's question in time")
 if not re.search(r"^closed after \d+ ms, open: false$", text, re.M): wrong.append("it did not close")
 if mode == "dry":
-    if re.search("lost|refuses|no answer", text): wrong.append("a side was lost or refused")
+    if re.search("lost|refuses", text): wrong.append("a side was lost or refused")
     for side, tone in (("Me", 4633), ("Them", 2317)):
         good = [1 for ms, level in heard[side] if 900 <= ms <= 1100 and abs(level - tone) < tone * 0.05]
         if len(good) < 15: wrong.append(f"{side}: {len(good)} good seconds, not 15")
