@@ -616,15 +616,25 @@ Readings taken where the spec leaves a choice open:
 - When HyperMe starts in the middle of a call it knows it 30 seconds later: the sensor cannot say how long the
   app had the microphone, only since when it looks.
 
-**Not to be merged before this is measured: does the sensor delay a dictation?** HyperMe enters macOS's list of sound
-processes, or starts to run in it, as a dictation starts. The sensor then reads every process (12 ms for 30, by hand) on
-its own thread, in the sound service that is opening the microphone. The budget is 50 ms from key-down to recording.
+**Not to be merged before this is measured: does the sensor delay a dictation?** When the sensor reads, it reads every
+process (12 ms for 30, by hand) on its own thread, in the sound service that is opening the microphone. The budget is 50 ms
+from key-down to recording.
 
-- `live::call_sense_delays_no_dictation` starts the app 8 times on a hosted Mac, by turns without and with the Mac's own
-  sensor, with 25 silent sound programs beside it. Each start has 6 dictations, the first after a launch counted
-  apart. The measure is the budget report's own, the length of `mic_start`.
+Read in the code, a dictation should not wake it: the sensor does not listen to HyperMe's own process, and HyperMe
+is in macOS's list of sound processes since its launch (`microphone::warm_up`, and the sensor's own first question), so
+the list does not change as it starts to record. Not proven: whether macOS says something of another process, or
+of the list, at that moment. Another program's sound can also start just then.
+
+- `live::call_sense_delays_no_dictation` runs by hand only (`sense_starts` in `live.yml`): 16 starts of the app on a hosted
+  Mac, by turns without and with the Mac's own sensor, with 25 silent sound programs beside it. Each start has 6
+  dictations, the first after a launch counted apart. The measure is the budget report's own, the length of `mic_start`.
+- It also watches the running time of the sensor's thread (`scripts/rig-thread-time.py`), so it knows at which starts the
+  sensor read. Every value is printed, with how many pass 50 ms on each side.
 - The rule, written before the first run: with the sensor, at most 5 ms more at the median, 10 ms at the 90th
-  percentile, and 10 ms for the first after a launch at the median.
+  percentile of 40, and 10 ms for the first after a launch at the median (the upper middle value of 8).
+- **If the sensor read at fewer than half of the starts, the answer is "not measured", in words, not green:** then a
+  dictation does not wake it by itself, and what a reading costs is still open. Whether that is enough to merge is
+  decided then, with the numbers.
 - A hosted Mac records from a virtual input, which starts faster than a real microphone. So the difference counts there,
   not the total, and it says nothing about how a real device shares the sound service.
 - **If it costs too much:** the alerts subscribe only while an alert of to-dos is near or up. An app that already has the

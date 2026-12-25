@@ -848,25 +848,62 @@ call_rest_not_measured() { local got=0; call_rest_verdict "$@" || got=$?; [ "$go
 expect 0 "AC-33: sounds it never heard are not measured" call_rest_not_measured 0.00 0.00 2 "9000 9900 9900"
 expect 0 "AC-33: a sensor that left is not measured" call_rest_not_measured 0.00 "" 300 "9000 9900 9900"
 expect 0 "AC-33: a footprint that was not read is not measured" call_rest_not_measured 0.00 1.20 300 "9000 9900"
-# Spec 1291: a dictation's start without and with the sensor. <launches> <listed> <first, later and
-# slowest later in ms, without> <the same, with>
+# Spec 1291: when the sensor read, from its thread's running time. Key-down at 10000, recording 40 ms later.
+sense_read() { # <when the thread was found> <the ms it ran at>...: "<reads before the recording> <after>"
+  local at
+  { printf 'thread\t%s\n' "$1"; shift; for at in "$@"; do printf '%s\t900\n' "$at"; done; } > "$scratch/thread.tsv"
+  printf '40000\t10000\n' > "$scratch/start.tsv"
+  sense_reads "$scratch/thread.tsv" "$scratch/start.tsv" | cut -f2,3 | tr '\t' ' '
+}
+sense_read_is() { local want=$1; shift; [ "$(sense_read "$@")" = "$want" ]; }
+expect 0 "spec 1291: growths close together are one reading" sense_read_is "1 0" 5000 10005 10010 10015
+expect 0 "spec 1291: two readings, one after the recording was there" sense_read_is "1 1" 5000 10005 10200
+expect 0 "spec 1291: a reading long before or after the dictation is not its own" sense_read_is "0 0" 5000 9900 12500
+expect 0 "spec 1291: a thread found too late says nothing of the start" sense_read_is "- -" 10010 10015
+sense_no_thread() { : > "$scratch/thread.tsv"; [ "$(sense_reads "$scratch/thread.tsv" "$scratch/start.tsv")" = "$(printf '40000\t-\t-')" ]; }
+expect 0 "spec 1291: with no such thread the reads are not known" sense_no_thread
+# A dictation's start without and with the sensor. <launches> <listed> <starts of each launch the sensor
+# read at, of 6> <first, later and slowest later in ms, without> <the same, with>
 sense_starts() {
   local i k
   for ((i = 1; i <= $1; i++)); do
-    printf 'without\t%d\tfirst\t%d000\nwith\t%d\tfirst\t%d000\n' "$i" "$3" "$i" "$6"
-    for k in 1 2 3 4; do printf 'without\t%d\tlater\t%d000\nwith\t%d\tlater\t%d000\n' "$i" "$4" "$i" "$7"; done
-    printf 'without\t%d\tlater\t%d000\nwith\t%d\tlater\t%d000\n' "$i" "$5" "$i" "$8"
+    printf 'without\t%d\tfirst\t%d000\t-\t-\nwith\t%d\tfirst\t%d000\t%d\t0\n' "$i" "$4" "$i" "$7" $(($3 > 0))
+    for k in 1 2 3 4; do
+      printf 'without\t%d\tlater\t%d000\t-\t-\nwith\t%d\tlater\t%d000\t%d\t1\n' "$i" "$5" "$i" "$8" $(($3 > k))
+    done
+    printf 'without\t%d\tlater\t%d000\t-\t-\nwith\t%d\tlater\t%d000\t%d\t0\n' "$i" "$6" "$i" "$9" $(($3 > 5))
   done > "$scratch/sense.tsv"
   sense_starts_verdict "$scratch/sense.tsv" "$2"
 }
 sense_not_measured() { local got=0; sense_starts "$@" || got=$?; [ "$got" -eq 3 ]; }
-expect 0 "spec 1291: a dictation that starts as fast beside the sensor is green" sense_starts 4 30 60 40 50 62 41 52
-expect 0 "spec 1291: exactly at each limit is green" sense_starts 4 30 60 40 50 70 45 60
-expect 1 "spec 1291: a median 6 ms longer is red" sense_starts 4 30 60 40 50 60 46 50
-expect 1 "spec 1291: a tail 11 ms longer is red" sense_starts 4 30 60 40 50 60 40 61
-expect 1 "spec 1291: a first dictation 11 ms longer is red" sense_starts 4 30 60 40 50 71 40 50
-expect 0 "spec 1291: too few launches are not measured" sense_not_measured 2 30 60 40 50 60 40 50
-expect 0 "spec 1291: too few sound processes are not measured" sense_not_measured 4 6 60 40 50 60 40 50
+expect 0 "spec 1291: a dictation that starts as fast beside the sensor is green" sense_starts 8 30 6 60 40 50 62 41 52
+expect 0 "spec 1291: exactly at each limit is green" sense_starts 8 30 6 60 40 50 70 45 60
+expect 1 "spec 1291: a median 6 ms longer is red" sense_starts 8 30 6 60 40 50 60 46 50
+expect 1 "spec 1291: a tail 11 ms longer is red" sense_starts 8 30 6 60 40 50 60 40 61
+expect 1 "spec 1291: a first dictation 11 ms longer is red" sense_starts 8 30 6 60 40 50 71 40 50
+sense_half_slow() { # 4 of 8 firsts 30 ms longer: the upper middle value is one of them
+  sense_starts 8 30 6 60 40 50 60 40 50 > /dev/null
+  awk -F'\t' -v OFS='\t' '$1 == "with" && $3 == "first" && $2 > 4 { $4 = 90000 } { print }' "$scratch/sense.tsv" > "$scratch/sense-half.tsv"
+  sense_starts_verdict "$scratch/sense-half.tsv" 30
+}
+expect 1 "spec 1291: half of the first dictations longer is red" sense_half_slow
+expect 0 "spec 1291: 7 launches are not measured" sense_not_measured 7 30 6 60 40 50 60 40 50
+expect 0 "spec 1291: too few sound processes are not measured" sense_not_measured 8 6 6 60 40 50 60 40 50
+expect 0 "spec 1291: a sensor that read at no start is not measured" sense_not_measured 8 30 0 60 40 50 60 40 50
+expect 0 "spec 1291: a sensor that read at fewer than half of the starts is not measured" sense_not_measured 8 30 2 60 40 50 60 40 50
+expect 1 "spec 1291: a delay is red even when no reading was seen" sense_starts 8 30 0 60 40 50 60 46 50
+sense_says() { sense_starts 8 30 0 60 40 50 60 40 51 | grep -qF "$1"; }
+expect 0 "spec 1291: the verdict says in words that the sensor did not read" sense_says "the sensor read at 0 of 48 starts"
+expect 0 "spec 1291: the verdict prints every value" sense_says "with the sensor: first after a launch 60.0 60.0 60.0 60.0 60.0 60.0 60.0 60.0; later 40.0"
+expect 0 "spec 1291: 8 firsts and 8 slowest of 48 are over 50 ms" sense_says "16 of 48 over 50 ms"
+# It runs by hand only: on no night's list, and its run gives the live job no verdict.
+sense_by_hand() {
+  ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
+    && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 3 ]
+}
+expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
@@ -1844,7 +1881,6 @@ verdict_for() {
     closing_keys_lose_no_click) echo key_filter_verdict ;;
     call_is_noticed) echo call_noticed_verdict ;;
     call_sense_at_rest) echo call_rest_verdict ;;
-    call_sense_delays_no_dictation) echo sense_starts_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;

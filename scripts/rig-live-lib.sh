@@ -861,35 +861,76 @@ call_rest_verdict() {
   fi
   return "$bad"
 }
+# sense_reads <samples of the sensor's thread> <starts>: spec 1291. The samples are scripts/rig-thread-time.py's.
+# A start is key-down to recording in microseconds, and key-down in milliseconds since 1970. Prints each start's
+# microseconds, how many times the sensor read before the recording was there, and how many in the 2 s after
+# key-down but later; `-` when its thread was not watched by then. Growths up to 20 ms apart are one
+# reading. A start's moment is worked out from its end, so 20 ms are allowed on either side.
+sense_reads() {
+  awk -F'\t' '
+    FILENAME == ARGV[1] { if ($1 == "thread") { if (!watched) watched = $2 } else t[++n] = $1; next }
+    {
+      from = $2 - 20
+      ready = $2 + $1 / 1000 + 20
+      during = later = last = 0
+      for (i = 1; i <= n; i++) {
+        if (t[i] < from || t[i] > $2 + 2000) continue
+        if (!last || t[i] - last > 20) { if (t[i] <= ready) during++; else later++ }
+        last = t[i]
+      }
+      if (watched && watched <= from) print $1 "\t" during "\t" later
+      else print $1 "\t-\t-"
+    }' "$1" "$2"
+}
 # sense_starts_verdict <rows> <sound processes listed>: spec 1291, whether the Mac's sensor of who uses
 # the microphone delays a dictation. A row: `with` or `without` it, the start of the app, `first` after
-# that launch or `later`, and key-down to recording in microseconds. Written before the first run: with
-# it, the median may be 5 ms longer and the 90th percentile 10 ms, and the first after a launch 10 ms at
-# the median. At least 3 starts of each kind and 20 processes listed (30 took 12 ms to read by hand), or
-# it proves nothing.
+# that launch or `later`, then the three of sense_reads. Written before the first run: with it, the median
+# may be 5 ms longer and the 90th percentile 10 ms, and the first after a launch 10 ms at the median, which is
+# the upper middle value. It needs 8 launches of each kind, 40 later dictations of each (fewer say
+# nothing of a 90th percentile) and 20 processes listed (30 took 12 ms to read by hand). And the sensor
+# must have been reading at half of the starts beside it: a delay it did not have the chance to make
+# is not one it does not make.
 SENSE_LATER_MS=5
 SENSE_TAIL_MS=10
 SENSE_FIRST_MS=10
+SENSE_LAUNCHES=8
+SENSE_LATER_COUNT=40
 sense_starts_verdict() {
-  local rows
-  rows=$(sort -t "$(printf '\t')" -k1,1 -k3,3 -k4,4n "$1" 2> /dev/null | awk -F'\t' '
-    $4 ~ /^[0-9]+$/ { k = $1 " " $3; v[k, ++n[k]] = $4 / 1000 }
-    function at(k, p,  i) { i = int(n[k] * p); if (i < n[k] * p) i++; return v[k, i] }
+  sort -t "$(printf '\t')" -k4,4n "$1" 2> /dev/null | awk -F'\t' -v listed="${2:-}" -v later="$SENSE_LATER_MS" \
+    -v tail="$SENSE_TAIL_MS" -v first="$SENSE_FIRST_MS" -v launches="$SENSE_LAUNCHES" -v rows="$SENSE_LATER_COUNT" '
+    function middle(k) { return v[k, int(n[k] / 2) + 1] }
+    function ninetieth(k,  i) { i = int(n[k] * 0.9); if (i < n[k] * 0.9) i++; return v[k, i] }
+    function longer(what, without, with, limit) {
+      printf "%s: %.1f ms without, %.1f with\n", what, without / 1000, with / 1000
+      if (with - without > limit * 1000) bad = bad sprintf("; %s is over %d ms longer", what, limit)
+    }
+    $4 ~ /^[0-9]+$/ {
+      k = $1 " " $3
+      v[k, ++n[k]] = $4
+      said[k] = said[k] sprintf(" %.1f", $4 / 1000)
+      all[$1]++
+      if ($4 > 50000) slow[$1]++
+      if ($1 == "with" && $5 ~ /^[0-9]+$/) { watched++; if ($5 > 0) during++; if ($6 > 0) after++ }
+    }
     END {
-      if (n["with first"] < 3 || n["without first"] < 3 || n["with later"] < 15 || n["without later"] < 15) exit
-      printf "%.1f %.1f %.1f %.1f %.1f %.1f %d %d\n", at("without later", 0.5), at("with later", 0.5), at("without later", 0.9), at("with later", 0.9), at("without first", 0.5), at("with first", 0.5), n["without first"], n["with first"]
-    }')
-  if [ -z "$rows" ] || ! is_count "${2:-}" || [ "$2" -lt 20 ]; then
-    echo "not measured: '${2:-}' sound processes listed, $(grep -c '^with[^o]' "$1" 2> /dev/null) dictations with the sensor and $(grep -c '^without' "$1" 2> /dev/null) without"
-    return 3
-  fi
-  echo "$rows" | awk -v listed="$2" -v later="$SENSE_LATER_MS" -v tail="$SENSE_TAIL_MS" -v first="$SENSE_FIRST_MS" '{
-    printf "key-down to recording without and with the sensor, %d sound processes, %d and %d launches: median %s and %s ms, 90th percentile %s and %s ms, first after a launch %s and %s ms\n", listed, $7, $8, $1, $2, $3, $4, $5, $6
-    if ($2 - $1 > later) bad = bad sprintf("; the median is over %d ms longer", later)
-    if ($4 - $3 > tail) bad = bad sprintf("; the 90th percentile is over %d ms longer", tail)
-    if ($6 - $5 > first) bad = bad sprintf("; the first after a launch is over %d ms longer", first)
-    if (bad != "") { print "the sensor delays the dictation: " substr(bad, 3); exit 1 }
-  }'
+      print "key-down to recording in ms, " (listed == "" ? "no" : listed) " sound processes listed"
+      split("without with", kinds, " ")
+      for (i = 1; i <= 2; i++) {
+        k = kinds[i]
+        printf "%s the sensor: first after a launch%s; later%s; %d of %d over 50 ms\n", k, said[k " first"], said[k " later"], slow[k], all[k]
+      }
+      printf "the sensor was reading before the recording was there in %d of %d starts, and after it in %d\n", during, watched, after
+      if (n["with first"] < launches || n["without first"] < launches || n["with later"] < rows || n["without later"] < rows || listed + 0 < 20) {
+        printf "not measured: it needs %d launches and %d later dictations of each kind, and 20 sound processes\n", launches, rows
+        exit 3
+      }
+      longer("the median", middle("without later"), middle("with later"), later)
+      longer("the 90th percentile", ninetieth("without later"), ninetieth("with later"), tail)
+      longer("the first after a launch", middle("without first"), middle("with first"), first)
+      if (bad != "") { print "a dictation starts later beside the sensor: " substr(bad, 3); exit 1 }
+      if (watched < all["with"]) { printf "not measured: the thread of the sensor was watched in %d of %d starts\n", watched, all["with"]; exit 3 }
+      if (during * 2 < watched) { printf "not measured: the sensor read at %d of %d starts, so a dictation does not wake it by itself, and these times do not say what a reading costs\n", during, watched; exit 3 }
+    }'
 }
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
 # the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each

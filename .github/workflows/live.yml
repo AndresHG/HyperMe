@@ -15,8 +15,8 @@ name: Live rig
 # It never runs on a pull request: macOS runners are scarce (issue 953), so its own scripts are
 # tested offline by live-tools.yml on Linux, and its guards by rig-build.yml.
 #
-# The night: the checks once (about 45 minutes with the soak). When that is red, once more without
-# the soak (about 10 minutes), and the night is judged on the two merged (scripts/rig-live-lib.sh,
+# The night: the checks once (about an hour with the soak). When that is red, once more without
+# the soak (about 32 minutes, runs 51804200372 and 51783205598), and the night is judged on the two merged (scripts/rig-live-lib.sh,
 # merge_reports): a check red first and ok on the retry makes the night "unreliable", which is a
 # green run that still lists the check in the tracking issue; a check red twice makes it red.
 #
@@ -32,10 +32,16 @@ on:
   workflow_dispatch:
     inputs:
       soak:
-        # Off: the checks of runs 1 and 2 in about 10 minutes, to try a change; a night always soaks.
+        # Off: every other check, in about 32 minutes, to try a change; a night always soaks.
         description: Run the soak, idle and the budget report (about 35 minutes more)
         type: boolean
         default: true
+      sense_starts:
+        # Spec 1291: 16 starts of the app and nothing else, so it has no place in a night. No verdict of
+        # the live job comes from such a run.
+        description: Only compare a dictation's start with and without the microphone sensor (about 20 minutes)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -128,7 +134,17 @@ jobs:
           cargo build -p hyperme-quality --locked
           echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: A dictation's start beside the sensor (spec 1291), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --sense-starts || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
+        if: ${{ !inputs.sense_starts }}
         env:
           # A hand start may leave the soak out; a scheduled night never does.
           NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
@@ -178,7 +194,7 @@ jobs:
       # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
       # numbers only.
       - name: Keep the night's verdict
-        if: always()
+        if: always() && !inputs.sense_starts
         uses: actions/upload-artifact@v4
         with:
           name: live-verdict
@@ -265,7 +281,7 @@ jobs:
 
       # Also on a red run: the ledger reads a failed check as failed, never as missing.
       - name: Keep the report for the ledger
-        if: always()
+        if: always() && !inputs.sense_starts
         uses: actions/upload-artifact@v4
         with:
           name: rig-reports-live

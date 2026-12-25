@@ -652,7 +652,8 @@ live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/K
 live job runs the app's own one by itself (`crates/hyperme-platform/examples/call_watch.rs`) while
 `rig/fixture/CallApp.swift` takes the microphone, or starts and stops sound: `live::call_is_noticed` and
 `live::call_sense_at_rest`, before the app starts, in about 2 minutes. `live::call_sense_delays_no_dictation`
-starts the rig build 8 times, by turns with that sensor (`real_call_sense` in the scenario), in 7 to 8.
+runs by hand only (`sense_starts` in `live.yml`, about 20 minutes): it starts the rig build 16 times, by turns with
+that sensor (`real_call_sense` in the scenario), and says at how many starts the sensor read.
 
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
