@@ -885,7 +885,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   posted event. The same for today's web panel in slice 0. No pointer or key event is posted in
   this slot. *(the coordinator, 25 December 2026)* This holds the release of 0.3.5, not the merge of
   the switch: it is measured on the candidate, on his Mac only for what a hosted one cannot tell
-  (step N-7 of 0.3.5, #1458). A number over its limit is not released before the coordinator has seen it.
+  (step N-35 of 0.3.5, #1458). A number over its limit is not released before the coordinator has seen it.
   [needs his Mac: M] [record: docs/results/<date>-quick-panel-native-memory.md]
 - AC-14a (R-18, R-19 on the owner's 120 Hz display): 20 opens and a 10 s drag recorded at 120 Hz,
   with the offset of R-19 measured, run only in a screen slot the coordinator hands out from the
