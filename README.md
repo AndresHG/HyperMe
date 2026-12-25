@@ -136,7 +136,7 @@ Wispr Flow on the same key presses.
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 13 or later (the build's minimum; it is used on
+You need a Mac with Apple silicon and macOS 14.2 or later (the build's minimum; it is used on
 macOS 26), and API keys for the providers you
 choose. The walkthrough suggests [Speechmatics](https://www.speechmatics.com/) for speech and
 [Groq](https://groq.com/) for cleanup; others are in Settings.
@@ -145,8 +145,7 @@ choose. The walkthrough suggests [Speechmatics](https://www.speechmatics.com/) f
    [latest release](https://github.com/AndresHG/hyperme/releases/latest) and drag HyperMe to
    Applications.
 2. The build is not notarised by Apple, so macOS blocks its first open. Open it once from
-   System Settings > Privacy & Security > **Open Anyway**, or run
-   `xattr -dr com.apple.quarantine /Applications/HyperMe.app`.
+   System Settings > Privacy & Security > **Open Anyway**.
 3. The walkthrough asks for the microphone, Accessibility and Input Monitoring, then for your
    keys, and tests each step.
 

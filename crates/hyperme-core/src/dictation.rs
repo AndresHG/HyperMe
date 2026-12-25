@@ -83,6 +83,10 @@ const COUNTDOWN_S: u64 = 10;
 /// A shorter limit has no countdown: it would run through most of the dictation.
 const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
 
+/// How long the audio that waits may take to go out after the release, on top of the length
+/// recorded (#1481). It covers opening the session too: up to 35 s, and as much for the fallback.
+const SENDING: Duration = Duration::from_secs(75);
+
 /// R-12, #1233 AC-8 (owner, 22 December 2026): what a long dictation's cleanup may take past the
 /// configured deadline: this much for each whole 100 words, and never more than the most, whatever
 /// the maximum length. With the default 1500 ms the longest wait is 3250 ms.
@@ -669,16 +673,30 @@ where
                 let _ = history.discard(id);
             }
         };
-        let mut open = pin!(speech.open());
-        let mut opening = true;
+        // #1481: the session opens and takes the audio beside the loop below, which only hands
+        // each block over. So a network that stalls, or is slower than the audio, never holds back
+        // the key release, Esc or the longest length. What came before it opened goes out as one.
+        // What waits is bounded by the longest length: 14 MB at five minutes, 29 MB at ten.
+        let (blocks, mut waiting) = mpsc::unbounded_channel::<Vec<i16>>();
+        let mut speaking = pin!(async {
+            let mut live = speech.open().await?;
+            let mut early = Vec::new();
+            while let Ok(pcm) = waiting.try_recv() {
+                early.extend(pcm);
+            }
+            if !early.is_empty() {
+                live.send_audio(&early).await?;
+            }
+            while let Some(pcm) = waiting.recv().await {
+                live.send_audio(&pcm).await?;
+            }
+            Ok::<_, Error>(live)
+        });
         let mut warm = pin!(async {
             // A failed warm-up shows up again, with its message, in the cleanup call.
             let _ = cleanup.warm().await;
         });
         let mut warming = true;
-        let mut session: Option<S::Session> = None;
-        // Audio captured before the session opens, sent when it does.
-        let mut buffer: Vec<i16> = Vec::new();
         let mut max_length = pin!(sleep_until(start + settings.max_length));
         // The next second the countdown shows; 0 once it is over, or when there is none.
         let mut left_s = if settings.max_length < SHORTEST_COUNTED {
@@ -719,16 +737,8 @@ where
                         if let Some(id) = id {
                             let _ = history.append(id, &pcm);
                         }
-                        match session.as_mut() {
-                            Some(live) => {
-                                if let Err(error) = live.send_audio(&pcm).await {
-                                    stop_mic(mic);
-                                    fail_speech(history, failed, &mut trace, &error);
-                                    return Flow::Ended;
-                                }
-                            }
-                            None => buffer.extend_from_slice(&pcm),
-                        }
+                        // Taken by `speaking`, which ends the loop below when it fails.
+                        let _ = blocks.send(pcm);
                     }
                     // R-5: a tap waits for a second key-down that locks recording (#167
                     // AC-1); without one it is cancelled when the window ends (AC-2).
@@ -773,27 +783,12 @@ where
                     emit(Status::Cancelled);
                     return Flow::Ended;
                 }
-                result = &mut open, if opening => {
-                    opening = false;
-                    match result {
-                        Ok(mut live) => {
-                            if !buffer.is_empty() {
-                                if let Err(error) = live.send_audio(&buffer).await {
-                                    stop_mic(mic);
-                                    fail_speech(history, failed, &mut trace, &error);
-                                    return Flow::Ended;
-                                }
-                                buffer.clear();
-                            }
-                            session = Some(live);
-                        }
-                        // R-19, R-31: the audio so far is kept for a retry.
-                        Err(error) => {
-                            stop_mic(mic);
-                            fail_speech(history, failed, &mut trace, &error);
-                            return Flow::Ended;
-                        }
-                    }
+                // R-19, R-31: the audio so far is kept for a retry. It ends well only once `blocks`
+                // is dropped, after this loop.
+                Err(error) = &mut speaking => {
+                    stop_mic(mic);
+                    fail_speech(history, failed, &mut trace, &error);
+                    return Flow::Ended;
                 }
                 () = &mut warm, if warming => warming = false,
                 () = sleep_until(start + settings.max_length - Duration::from_secs(left_s)),
@@ -826,25 +821,34 @@ where
         trace.released();
         stop_mic(mic);
         emit(Status::Transcribing);
-        let live = match session {
-            Some(live) => live,
-            None => match wait(open.as_mut(), events, warm.as_mut(), &mut warming, &emit).await {
-                Waited::Done(Ok(live)) => live,
-                Waited::Done(Err(error)) => {
-                    fail_speech(history, failed, &mut trace, &error);
-                    return Flow::Ended;
-                }
-                Waited::Cancelled => {
-                    discard(history);
-                    emit(Status::Cancelled);
-                    return Flow::Ended;
-                }
-                Waited::Closed => return Flow::Closed,
-            },
+        // The blocks still waiting go out; with none, the session is there at once. A network at
+        // half the speed the audio needs takes as long again as was recorded; slower fails here.
+        drop(blocks);
+        let sending = pin!(timeout(SENDING + start.elapsed(), speaking));
+        let sending = pin!(async {
+            sending.await.unwrap_or_else(|_| {
+                Err(Error {
+                    kind: ErrorKind::Network,
+                    message: "the connection dropped: too slow for the audio".to_owned(),
+                })
+            })
+        });
+        let live = match wait(sending, events, warm.as_mut(), &mut warming, &emit).await {
+            Waited::Done(Ok(live)) => live,
+            Waited::Done(Err(error)) => {
+                fail_speech(history, failed, &mut trace, &error);
+                return Flow::Ended;
+            }
+            Waited::Cancelled => {
+                discard(history);
+                emit(Status::Cancelled);
+                return Flow::Ended;
+            }
+            Waited::Closed => return Flow::Closed,
         };
         let heard = transcribe(
             live,
-            &buffer,
+            &[],
             settings,
             events,
             warm.as_mut(),
@@ -1505,10 +1509,13 @@ async fn transcribe<L: LiveSession>(
     emit: &impl Fn(Status),
     trace: &mut DictationTrace,
 ) -> Result<Heard, NoText> {
-    if !unsent.is_empty() {
-        live.send_audio(unsent).await.map_err(NoText::Speech)?;
-    }
-    let finish = pin!(live.finish());
+    // Both inside the wait, so Esc ends a send that is stuck too (#1481).
+    let finish = pin!(async {
+        if !unsent.is_empty() {
+            live.send_audio(unsent).await?;
+        }
+        live.finish().await
+    });
     let transcript = match wait(finish, events, warm.as_mut(), warming, emit).await {
         Waited::Done(Ok(transcript)) => transcript,
         Waited::Done(Err(error)) => return Err(NoText::Speech(error)),

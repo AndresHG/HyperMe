@@ -321,8 +321,8 @@ which is fine for a trial but never published.
 
 macOS blocks the first open of an app that is not notarised. The user opens it once from
 System Settings > Privacy & Security > **Open Anyway** (on recent macOS, right-click > Open no
-longer offers this), or runs `xattr -dr com.apple.quarantine /Applications/HyperMe.app`. Later
-updates from the menu install without this step.
+longer offers this). We don't offer the Terminal command that takes macOS's quarantine mark off: it
+skips a check of macOS (25 December 2026). Later updates from the menu install without this step.
 
 Without a Team ID, each update also asks once for the login password, so the new build may read
 HyperMe's provider keys: all of a service's keys share one keychain item (one prompt, not one per
