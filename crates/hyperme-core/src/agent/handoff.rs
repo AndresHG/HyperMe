@@ -28,8 +28,8 @@ const AGENTS: &[(&str, Agent)] = &[
 /// The phrases that are an order when they open the request, right after the name Hyper (R-36);
 /// `{}` is the agent's name. They ship with the app and are never in the saved config (#575).
 ///
-/// `true`: the phrase is a whole sentence ("que lo haga Codex"), so the task is a sentence of its
-/// own after it. Otherwise the task goes on from the phrase ("tell Codex to …").
+/// `true`: the phrase is a whole sentence ("que lo haga Codex"), so the task comes after a colon or
+/// a semicolon. Otherwise it goes on from the phrase ("tell Codex to …").
 const PHRASES: &[(&str, bool)] = &[
     ("que lo haga {}", true),
     ("pásaselo a {}", true),
@@ -49,6 +49,36 @@ const PHRASES: &[(&str, bool)] = &[
 const NO_TASK: &[&str] = &[
     "do", "it", "this", "that", "at", "into", "please", "lo", "haga", "mire", "a", "esto", "eso",
     "por", "favor",
+];
+
+/// Words that point at something said elsewhere. With one among the first [`POINTS_WITHIN`] words
+/// ("tell Codex to do it tomorrow"), what follows is not the task.
+const POINTING: &[&str] = &[
+    "it", "this", "that", "these", "those", "them", "lo", "esto", "eso",
+];
+const POINTS_WITHIN: usize = 5;
+
+/// Words that take an order back or put it off with no pause before them ("… or not"). Only a
+/// second net: what follows a pause never needs to be known ([`one_sentence`]).
+const TAKEN_BACK: &[&str] = &[
+    "or not",
+    "better not",
+    "never mind",
+    "forget it",
+    "wait",
+    "maybe",
+    "later",
+    "tomorrow",
+    "o no",
+    "mejor no",
+    "olvídalo",
+    "espera",
+    "quizá",
+    "quizás",
+    "a lo mejor",
+    "luego",
+    "más tarde",
+    "mañana",
 ];
 
 /// What a task needs and Hyper cannot do itself.
@@ -160,12 +190,22 @@ pub fn decide(signals: &Signals<'_>) -> Handoff {
 }
 
 /// The project a hand-over is for (R-39): the one of `projects` he named, or the only one there
-/// is. `None`: the card asks, also after [`Handoff::Go`].
+/// is. Of "Faro" and "Faro Web", the longer when he says it. `None`: the card asks, also after
+/// [`Handoff::Go`].
 pub fn project<'a>(said: &str, projects: &[&'a str]) -> Option<&'a str> {
     let named: Vec<&str> = projects
         .iter()
         .copied()
         .filter(|name| keywords::holds(said, name))
+        .collect();
+    let part_of_another = |name: &str| {
+        let mut others = named.iter().filter(|other| other.len() > name.len());
+        others.any(|other| keywords::holds(other, name))
+    };
+    let named: Vec<&str> = named
+        .iter()
+        .copied()
+        .filter(|name| !part_of_another(name))
         .collect();
     match (named.as_slice(), projects) {
         ([one], _) | ([], [one]) => Some(*one),
@@ -183,7 +223,7 @@ fn his_words(signals: &Signals<'_>) -> Option<Handoff> {
     if let Some((agent, task)) = opening(&text) {
         return Some(match task {
             Task::None => Handoff::Ask(Question::WhatToHandOver(agent)),
-            Task::Clear if named && !text.ends_with('?') => Handoff::Go(agent),
+            Task::Clear if named && !signals.said.contains(['?', '¿']) => Handoff::Go(agent),
             _ => Handoff::Propose(Reason::HeSaid(agent)),
         });
     }
@@ -232,22 +272,80 @@ fn model_asks(signals: &Signals<'_>) -> Option<Handoff> {
 enum Task {
     None,
     Clear,
-    /// "Que lo haga Codex mañana", "let Codex do it, maybe": words, but no sentence of their own.
+    /// Words that may not be a task, or may take the order back.
     Unclear,
 }
 
 /// The agent and the task when one of [`PHRASES`] opens `text`.
 fn opening(text: &str) -> Option<(Agent, Task)> {
     phrases().find_map(|(phrase, whole, agent)| {
-        let rest = after(text, &phrase)?;
-        let task = if no_task(rest) {
-            Task::None
-        } else if !whole || rest.trim_start().starts_with([':', '.', ';']) {
-            Task::Clear
-        } else {
-            Task::Unclear
-        };
+        let task = task(after(text, &phrase)?, whole);
         Some((agent, task))
+    })
+}
+
+/// The task in `rest`. It is clear only as one sentence with no pause in it, so whatever he adds
+/// after one to take the order back or put it off makes Hyper ask, without knowing the words. One
+/// word ("no") is no clear task, and neither is one that names an agent ("… or Codex").
+fn task(rest: &str, whole: bool) -> Task {
+    if no_task(rest) {
+        return Task::None;
+    }
+    let pointed = if whole {
+        Some(rest)
+    } else {
+        after_pointing(rest)
+    };
+    if let Some(rest) = pointed {
+        return match rest.trim_start().strip_prefix([':', ';']) {
+            Some(rest) => task(rest, false),
+            None => Task::Unclear,
+        };
+    }
+    let taken_back = TAKEN_BACK.iter().any(|words| keywords::holds(rest, words));
+    let names_agent = AGENTS.iter().any(|(name, _)| keywords::holds(rest, name));
+    let one_word = !rest.trim().contains(char::is_whitespace);
+    if one_sentence(rest) && !(taken_back || names_agent || one_word) {
+        Task::Clear
+    } else {
+        Task::Unclear
+    }
+}
+
+/// What follows the first pointing word, when one is near the start.
+fn after_pointing(rest: &str) -> Option<&str> {
+    let mut rest = rest;
+    for _ in 0..POINTS_WITHIN {
+        rest = &rest[rest.find(char::is_alphanumeric)?..];
+        let end = rest
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(rest.len());
+        let word = key(&rest[..end]);
+        rest = &rest[end..];
+        if POINTING.contains(&word.as_str()) {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+/// Whether `text` has no mark but one at its end: no comma, full stop, question, quotation or new
+/// line. One inside a word or a number ("don't", "2.3") is no pause.
+fn one_sentence(text: &str) -> bool {
+    let text = text.trim();
+    let text = text.strip_suffix(['.', '!']).unwrap_or(text);
+    text.char_indices().all(|(at, c)| {
+        if c.is_alphanumeric() || (c.is_whitespace() && c != '\n') {
+            return true;
+        }
+        let before = text[..at].chars().next_back();
+        let after = text[at + c.len_utf8()..].chars().next();
+        let between = |is: fn(char) -> bool| before.is_some_and(is) && after.is_some_and(is);
+        match c {
+            '\'' | '’' | '-' | '/' | '_' => between(char::is_alphanumeric),
+            '.' => between(|c| c.is_ascii_digit()),
+            _ => false,
+        }
     })
 }
 

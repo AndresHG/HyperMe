@@ -157,7 +157,8 @@ Not here: the tools a command calls on a connector
   neither the web nor an added connector yet; `Access::open_to`, which does, cannot be called without the thread's stored mark. A second connector of
   HyperMe's own is refused too, until slice 6 connects the check of R-19.
 - Whether a request goes to Claude Code or Codex is `hyperme_core::agent::handoff::decide` (spec 922, R-36 to R-39, R-44): signals in, an ordered list of small rules.
-  Only his own words, opening the request right after the name with a phrase of `PHRASES` and followed by a task, open it without asking; everything else proposes. The
+  Only his own words, opening the request right after the name with a phrase of `PHRASES` and followed by one task with no pause in it, open it without asking. Everything else proposes, asks
+  him something or stays with Hyper; an order in doubt never opens. A command that fits keeps its request (spec 922, R-36). The
   phrases ship with the app, never in the saved config. Nothing in the app calls it before slice 9.
 - The door to the agent is `work_it_out` (spec 922, R-2 to R-7). The app adds it to the tools only with the switch on (`[commands] work_it_out`, off by default)
   and a fit model in `[models.agent]`; `commands::stages` then offers it to a Commands model with a measured score alone, after a keyword hit or in the joined call.

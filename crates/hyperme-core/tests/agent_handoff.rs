@@ -36,7 +36,7 @@ fn an_order_that_opens_the_request_goes() {
             CODEX,
         ),
         (
-            "Hyper, pásaselo a Claude Code. Actualiza las librerías",
+            "Hyper, pásaselo a Claude Code: actualiza las librerías",
             CLAUDE,
         ),
         (
@@ -55,6 +55,11 @@ fn an_order_that_opens_the_request_goes() {
         ),
         ("Hyper, have Claude do it: update the dependencies", CLAUDE),
         ("Hyper, pass it to Codex; update the dependencies", CODEX),
+        ("Hyper, tell Codex to do it: update the dependencies", CODEX),
+        (
+            "Hyper, tell Claude to test the 2.3 build and don't touch the docs.",
+            CLAUDE,
+        ),
         // As speech or a keyboard may write it.
         (
             "hey hyper please TELL CLAUDE CODE TO fix the installer",
@@ -141,6 +146,43 @@ fn rule(line: &str) -> Result<Rule, toml::de::Error> {
     toml::from_str(line)
 }
 
+/// AC-8 (R-36): an order he takes back, puts off or gives without a task never goes. Most rows hold
+/// no word the code knows: a pause, or a word that points elsewhere, is enough.
+#[test]
+fn an_order_in_doubt_proposes() {
+    for text in [
+        "Hyper, pásaselo a Claude Code. No, mejor no.",
+        "Hyper, pásaselo a Claude Code. Actualiza las librerías",
+        "Hyper, que lo haga Codex. Mañana.",
+        "Hyper, let Codex do it... maybe",
+        "Hyper, let Codex do it: maybe",
+        "Hyper, que lo haga Codex: no",
+        "Hyper, que lo haga Codex: mejor Claude",
+        "Hyper, tell Claude to update the libraries or Codex",
+        "Hyper, tell Codex to do it tomorrow",
+        "Hyper, dile a Codex que lo haga mañana",
+        "Hyper, tell Claude to look at it on Friday",
+        "Hyper, tell Claude to take a look at this on Friday",
+        "Hyper, ask Codex to fix that when it can",
+        "Hyper, dile a Claude que mire eso el viernes",
+        "Hyper, tell Claude to update the libraries? Or Codex",
+        "Hyper, let Codex do it: update the libraries? Or Claude",
+        "Hyper, tell Claude to update the libraries, scratch that",
+        "Hyper, tell Claude to update the libraries. Actually no",
+        "Hyper, tell Claude to update the libraries - hold on",
+        "Hyper, tell Claude to update the libraries\nno",
+        "Hyper, tell Claude to update the libraries...",
+        "Hyper, que lo haga Codex: actualiza las librerías, bueno, no",
+        "Hyper, tell Claude to update the libraries or not",
+        "Hyper, tell Claude to update the libraries later",
+        "Hyper, pásale a Claude Code que mire la prueba mejor no",
+        "Hyper, dile a Claude que mire la prueba espera",
+    ] {
+        let proposed = matches!(said(text), Propose(Reason::HeSaid(_)));
+        assert!(proposed, "{text}: {:?}", said(text));
+    }
+}
+
 /// AC-8 (R-37, R-38, R-44): each signal gives its row, and of two the first in the list decides.
 #[test]
 fn table() {
@@ -151,7 +193,7 @@ fn table() {
     };
     type Row<'a> = (fn(&mut Signals<'a>, &'a [Rule]), Handoff);
     // In order. Signals of one field are never on together, so they share a group.
-    let rows: [(u8, Row<'_>); 15] = [
+    let rows: [(u8, Row<'_>); 16] = [
         (
             0,
             (
@@ -208,6 +250,13 @@ fn table() {
         ),
         (
             3,
+            (
+                3,
+                (
+                    |s, _| s.stopped = Some(Stop::Reads),
+                    Propose(Reason::UsedUp),
+                ),
+            ),
             (
                 |s, _| s.stopped = Some(Stop::Rounds),
                 Propose(Reason::UsedUp),
@@ -291,6 +340,9 @@ fn the_project_is_found_by_code() {
     assert_eq!(project("fix the tests", &two), None);
     assert_eq!(project("fix Faro and Bird House", &two), None);
     assert_eq!(project("fix the farolillo", &two), None);
+    let longer = ["Faro", "Faro Web"];
+    assert_eq!(project("fix faro web", &longer), Some("Faro Web"));
+    assert_eq!(project("fix faro", &longer), Some("Faro"));
     assert_eq!(project("fix the tests", &["Faro"]), Some("Faro"));
     assert_eq!(project("fix the tests", &[]), None);
 }

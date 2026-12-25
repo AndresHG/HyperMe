@@ -208,6 +208,7 @@ its source and its label.
   what to hand over; taking the request whose card is on screen comes later ([#1358](https://github.com/AndresHG/hyperme/issues/1358)). The phrases ship with the app, beside the keyword
   table and not in the saved list, which never gets new words (#575). The name alone ("what did
   Marco say about Claude Code?") is not one. They are no command row: no model is offered them, and they do not count in what a keyword hit is. No model and no text that was read can give `Go`.
+  A request whose command fits ("remind me to … and pass it to Codex") is the command's, and a proposal never replaces it.
 - **R-37.** Everything else can only `Propose`, first match first: his own rules; what the task needs (a form, a shell, code, files, many items); time
   or rounds used up; a repeated or missing tool; the model's own `hand_over(reason)`.
 - **R-38.** What only he knows is a question to him. What a project or its files could hold is a `Propose`.
@@ -359,11 +360,11 @@ Each is one pull request that leaves the app working, behind the switch, except 
 | 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
 | 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 24, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
-| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5a; AC-5, 6, 7, 17, 21, 24, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today |
+| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5a; AC-5, 6, 7, 17, 21, 24, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today; before any thread can hold `both`, `agent/request.rs` gives `agent::access` the thread's stored mark |
 | P | Settings: providers in one place, and a map of who does each job, the agent's box included ([#1365](https://github.com/AndresHG/hyperme/issues/1365)) | its own spec, a prototype first | 1, for the agent's model; beside the others |
-| 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6 |
+| 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6; a test that a request whose command fits stays the command's (R-36) |
 | 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
-| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8b; the choice of service (full) |
+| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8b; the choice of service (full); before any thread can hold `web`, `agent/request.rs` gives `agent::access` the thread's stored mark |
 | 12 | One card with several changes, each selectable, one Enter | its own criteria, added first | 7, and his use of single tasks |
 | 13 | The knowledge base as one more source (R-49, R-50) | its own criteria, in the knowledge base's spec | **0.6**, and its reader "Hyper's own agent" approved |
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
@@ -417,7 +418,8 @@ Until `CLAUDE.md` holds the first row, the switch stays off, also for the gate's
 | The question before Disconnect (slice 1c-2) | Says that access and what was cached go | On a Google account, the only kind Hyper reads for now, it adds that chats about its mail or calendar are deleted too, with the switch on or off: mail chats always were |
 | An answer cut by a limit (slice 1c-2) | Not covered | That it is cut short, and why, is one of HyperMe's own lines under the answer, so the card's four lines never hide it |
 | The phrases that are an order (slice 2) | The kinds in R-36, with four examples | Right after "Hyper", with `…` for Claude Code, Claude or Codex: "pásale a … que", "dile a … que", "pídele a … que", "que lo haga …", "pásaselo a …"; "have … look", "have … do", "tell … to", "ask … to", "let … do it", "have … do it", "pass it to …" |
-| An order that is not clear (slice 2) | Not covered | Hyper asks first when the request ends in a question mark; when "que lo haga …", "pásaselo a …", "let … do it", "have … do it" or "pass it to …" is followed by words with no colon, semicolon or full stop before them ("que lo haga Codex mañana"); and when the name was not said, as with the command key |
+| An order that is not clear (slice 2) | Not covered | It opens only when the task is one sentence with no pause in it. After a phrase that is whole by itself, the task comes after a colon or semicolon ("que lo haga Codex: actualiza …"). Hyper asks first when: a comma, full stop, new line or any other mark comes inside it ("…, no, wait"); there is a question mark anywhere; one of its first five words only points elsewhere ("tell Codex to do it tomorrow", "fix this"); it holds one of a short list of words such as "or not", "later", "mañana"; it is a single word or names an agent again ("… or Codex"); or the name was not said, as with the command key. So a task with a list in it asks too: one more Enter |
+| What such an order can still get wrong (slice 2) | Not covered | A colleague called Claude: "dile a Claude que llego tarde" opens Claude Code with the text written and not sent. A quotation spoken with no marks cannot be told from an order, nor can words that take it back with no pause and are not in the list |
 | Several connectors in one request (slice 2) | R-19 lets a second one be read after its check | Until that check is connected (slice 6), a request and its follow-ups read from one connector only |
 | The cost limit (slice 2) | R-37 names the time and the rounds | A request that ends at its cost limit is not a reason to propose handing it over; the limits on time, rounds and number of reads are |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card. Accepted on 24 December (Q-4) |

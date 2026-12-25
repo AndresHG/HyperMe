@@ -87,11 +87,11 @@ impl Held {
             .sources
             .as_ref()
             .map(|sources| sources.iter().map(id).collect());
-        // Clean only when it is also known that nothing was read.
+        // Clean, or only the web's, when it is also known that no connector was read.
         let read_nothing = connectors.as_ref().is_some_and(Vec::is_empty);
         Held {
             label: match mark.label {
-                Label::Clean if !read_nothing => Label::Private,
+                Label::Clean | Label::Web if !read_nothing => Label::Private,
                 label => label,
             },
             connectors,

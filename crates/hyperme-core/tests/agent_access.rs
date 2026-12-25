@@ -179,23 +179,34 @@ async fn label_table() {
     }
 }
 
-/// AC-6 (R-24): of the calls of one reply, in any order, only those of one source run: the private
-/// ones before an added connector's, and either before the web's.
+/// AC-6 (R-24, R-26): of three calls of one reply, in every order, only those of one source run: the
+/// private ones, else those of the added connector named first, else the web's.
 #[tokio::test(start_paused = true)]
 async fn of_one_reply_the_private_reads_run() {
-    for (reply, runs) in [
-        (vec![WEB_SEARCH, PRIVATE], PRIVATE),
-        (vec![PRIVATE, WEB_SEARCH], PRIVATE),
-        (vec![PAGES, PRIVATE], PRIVATE),
-        (vec![WEB_SEARCH, PAGES, PRIVATE], PRIVATE),
-        (vec![WEB_SEARCH, PAGES], PAGES),
-        (vec![PAGES, WIKI], PAGES),
-        (vec![WIKI, WEB_SEARCH, PAGES], WIKI),
-        (vec![WEB_SEARCH], WEB_SEARCH),
-    ] {
-        let (offered, ran) = go(vec![reply.clone()]).await;
-        assert_eq!(ran, [runs], "{reply:?}");
-        assert_eq!(offered[1], [runs], "{reply:?}");
+    for first in ALL {
+        for second in ALL {
+            for third in ALL {
+                let reply = [first, second, third];
+                let named = |wanted: &[&str]| reply.into_iter().find(|name| wanted.contains(name));
+                let runs = named(&[PRIVATE])
+                    .or_else(|| named(&[PAGES, WIKI]))
+                    .unwrap_or(WEB_SEARCH);
+                let same: Vec<&str> = reply.into_iter().filter(|name| *name == runs).collect();
+                let (offered, ran) = go(vec![reply.to_vec()]).await;
+                assert_eq!(ran, same, "{reply:?}");
+                assert_eq!(offered[1], [runs], "{reply:?}");
+            }
+        }
+    }
+}
+
+/// AC-6 (R-24): the last round names only the tools still open. Its calls do not run.
+#[tokio::test(start_paused = true)]
+async fn the_last_round_names_only_what_is_open() {
+    for name in ALL {
+        let (offered, ran) = go(vec![vec![name]; 6]).await;
+        assert_eq!((offered.len(), ran.len()), (6, 5), "{name}");
+        assert_eq!(offered[5], [name]);
     }
 }
 
@@ -209,7 +220,7 @@ async fn a_follow_up_keeps_the_label() {
         connector: registry.get(id).unwrap(),
         only_looks: &["find"],
     });
-    let rows: [(Mark, &[&str]); 10] = [
+    let rows: [(Mark, &[&str]); 13] = [
         (clean(), &ALL),
         (
             mark(Label::Private, Some(&["google:personal", "google:studio"])),
@@ -227,6 +238,9 @@ async fn a_follow_up_keeps_the_label() {
         (mark(Label::stored(None), None), &[]),
         // Marks that do not hold together are read the strict way.
         (mark(Label::Clean, None), &[]),
+        (mark(Label::Web, None), &[]),
+        (mark(Label::Web, Some(&["google:personal"])), &[PRIVATE]),
+        (mark(Label::Web, Some(&["pages:main"])), &[]),
         (mark(Label::Both, Some(&["pages:main", "wiki:main"])), &[]),
     ];
     for (thread, open) in rows {
@@ -254,7 +268,7 @@ async fn a_follow_up_keeps_the_label() {
 /// R-17: a tool of an added connector is a read only with his mark, whatever its server's list
 /// says; his "off" wins over the mark, and a preset's change passed as an added tool stays one.
 #[tokio::test]
-async fn an_added_tool_needs_his_mark() {
+async fn added_tool_needs_his_mark() {
     let registry = registry();
     let tools = [
         "pages__find",
