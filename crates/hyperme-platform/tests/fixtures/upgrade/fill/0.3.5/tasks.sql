@@ -1,5 +1,5 @@
 -- db: hyperme.sqlite3
--- Invented rows for the update test (T-8, #930), as in 0.3.3's fill: 0.3.4 has the same schema
+-- Invented rows for the update test (T-8, #930), as in 0.3.4's fill: 0.3.5 has the same schema
 -- (task.closed_by_source since 0.3.1, mail_not_now since 0.3.3). Times are Unix ms in November 2026.
 INSERT INTO task (id, title, notes, status, day, due_date, due_time, source, created_at,
                   arrived_day, rolled, finished_at, check_date)
@@ -49,7 +49,7 @@ VALUES
    1795336800000, 'ok', 0, NULL);
 -- A mail thread hidden with the quick panel's Not now (mail_not_now, added in 0.3.3): an update
 -- must keep it hidden until a newer message arrives, whatever the account's features. Its mark is
--- sender, newline, snippet, as 0.3.3 and 0.3.4 write it. Time in Unix seconds, November 2026.
+-- sender, newline, snippet, as 0.3.3 to 0.3.5 write it. Time in Unix seconds, November 2026.
 INSERT INTO mail_not_now (account, thread, received_at, mark)
 VALUES
   ('google:work', 'thread-invented-1', 1795455000, 'sam@example.com' || char(10) || 'Notes from the workshop');
