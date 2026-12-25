@@ -365,6 +365,18 @@ playing=0
 kill -0 "$tone_pid" 2> /dev/null && playing=1
 report_check virtual_input input_verdict "$input" "$output" "$playing"
 
+# --- The key filter (#1559) ----------------------------------------------------------------------
+
+# HyperMe's own filter without the app, before the fixture is there: nothing here needs the front.
+key_filter="$work/key-filter.tsv"
+if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
+  "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
+    || say "#   the key filter helper ended early"
+else
+  say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+fi
+report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
+
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
 # #1221: in the first seconds of a start macOS can handle a click's release up to 661 ms late (run

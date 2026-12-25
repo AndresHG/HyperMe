@@ -775,6 +775,28 @@ expect 1 "R-9: a warm-up of cleanup's host alone is red" \
 expect 1 "R-9: a command key press that never landed is red" \
   warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4399,"hit":"models"}]'
 expect 1 "R-9: the rig's requests unread is red" warm_verdict 4399 rig-scored "" ""
+# #1559: the rounds of rig/fixture/KeyFilter.swift: <taken> <lost> <left out> <clean of each Escape round> [<one more Escape round> <its result>]
+key_filter_rounds() {
+  local i
+  {
+    printf 'kind\tgap us\tresult\tsaid\twait ms\n'
+    for ((i = 0; i < $1; i++)); do printf 'press\t0\ttaken\t\t3\n'; done
+    for ((i = 0; i < $2; i++)); do printf 'release\t150\tlost\tlet go by 1 more\t-\n'; done
+    for ((i = 0; i < $3; i++)); do printf 'typed\t0\tleft out: refused\t\t-\n'; done
+    for ((i = 0; i < $4; i++)); do printf 'after\t-\tclean\t2 down, 2 up\t-\nagain\t-\tclean\tevent Key(Escape)\t-\n'; done
+    [ -z "${5:-}" ] || printf '%s\t-\t%s\t1 up, 2 down, 2 up\t-\n' "$5" "$6"
+  } > "$scratch/key-filter.tsv"
+  key_filter_verdict "$scratch/key-filter.tsv"
+}
+expect 0 "#1559: no click or key lost behind the closing key is green" key_filter_rounds 48 0 0 8
+expect 0 "#1559: a few rounds left out are still green" key_filter_rounds 40 0 8 6
+expect 1 "#1559: one release lost is red" key_filter_rounds 47 1 0 8
+expect 1 "#1559: an Escape that leaks to another app is red" key_filter_rounds 48 0 0 7 after leaked
+expect 1 "#1559: an Escape swallowed after the close is red" key_filter_rounds 48 0 0 7 after swallowed
+expect 1 "#1559: an Escape the next filter did not take is red" key_filter_rounds 48 0 0 7 again 'not taken'
+expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
+expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
+expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
@@ -1604,6 +1626,7 @@ verdict_for() {
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     a_real_key_press_is_timed) echo press_wait_verdict ;;
+    closing_keys_lose_no_click) echo key_filter_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
