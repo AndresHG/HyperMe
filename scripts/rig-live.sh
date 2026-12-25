@@ -109,7 +109,7 @@ front_app() { lsappinfo info -only name "$(lsappinfo front 2> /dev/null)" 2> /de
 logged_gesture() {
   local status=0 out x y at end before after front
   case "${1:-}" in
-    click | doubleclick | drag | title | dock | minimise) ;;
+    click | doubleclick | twice | drag | title | dock | minimise) ;;
     *)
       "$gesture_bin" "$@"
       return
@@ -274,7 +274,8 @@ finish() {
   fi
   exit 0
 }
-trap 'stop; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null' EXIT
+reduced_motion=""
+trap 'stop; [ -n "$reduced_motion" ] && defaults write com.apple.universalaccess reduceMotion -bool false 2> /dev/null; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null' EXIT
 
 # start_app <name> <scenario text>: starts the rig build with its scenario and the driver's
 # session; fails when the driver did not answer in 60 s.
@@ -740,10 +741,13 @@ report_check native_look look_verdict "$look_results"
 
 # --- Run 2d: a dictation at its limit (#1233) -----------------------------------------------------
 
-# One press held past a limit of 30 s: Hyper's own window captured for 65 s, from before the press
-# to after the end, then the words in each capture read by macOS's recogniser. Read afterwards, in
-# one process: the recogniser is slow to start, and would leave seconds out.
+# One press held past a limit of 30 s: the window that draws the dictation captured for 65 s, from
+# before the press to after the end, then the words in each capture read by macOS's recogniser. Read
+# afterwards, in one process: the recogniser is slow to start, and would leave seconds out. By the
+# look the app says at start (spec 1364, section 8) that window is Hyper's own or the black pill's,
+# which is gone when nothing records: those moments are kept too, as `-`.
 countdown="$work/countdown"
+look=""
 mkdir -p "$countdown"
 : > "$countdown/readings.tsv"
 front
@@ -758,14 +762,19 @@ text = \"$cleaned\"
 [[keys]]
 at_ms = 20000
 hold_ms = 40000"; then
+  look=$(dictation_look "$work/app-countdown.out")
+  # shellcheck disable=SC2209 # a function's name
+  dictation_drawn=bubble_window
+  if [ "$look" = black ]; then dictation_drawn=dictation_window; fi
   ends=$(($(now_ms) + 65000))
   i=1000
   shots=()
   while [ "$(now_ms)" -lt "$ends" ]; do
     i=$((i + 1))
     rw list > "$countdown/windows.tsv" 2> /dev/null
-    if n=$(bubble_window "$countdown/windows.tsv" "$pid") \
-      && screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
+    if ! n=$("$dictation_drawn" "$countdown/windows.tsv" "$pid"); then
+      if [ "$look" = black ]; then printf '%s\t-\t-\t\n' "$(now_ms)" >> "$countdown/captures.tsv"; fi
+    elif screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
       size=$(awk -F'\t' -v n="$n" '$1 == n { print $8 "\t" $9 }' "$countdown/windows.tsv")
       printf '%s\t%s\n' "$(now_ms)" "$size" >> "$countdown/captures.tsv"
       shots+=("$countdown/$i.png")
@@ -773,13 +782,15 @@ hold_ms = 40000"; then
     sleep 0.25
   done
   if [ "${#shots[@]}" -gt 0 ] && rw words "${shots[@]}" > "$countdown/words.txt" 2> /dev/null; then
-    paste "$countdown/captures.tsv" "$countdown/words.txt" > "$countdown/readings.tsv"
+    # The words go to the captures in order; a moment without the window took none.
+    awk -F'\t' -v words="$countdown/words.txt" '$2 == "-" { print; next } { if ((getline line < words) < 1) line = ""; print $0 "\t" line }' \
+      "$countdown/captures.tsv" > "$countdown/readings.tsv"
   fi
 else
   say "#   run 2d: the rig build's driver did not answer in 60 s"
 fi
 stop
-report_check bubble_countdown bubble_countdown_verdict "$countdown/readings.tsv"
+report_check bubble_countdown bubble_countdown_verdict "$countdown/readings.tsv" "$look"
 
 # --- Run 2b: a Dock click (#1028) ------------------------------------------------------------------
 
@@ -1985,6 +1996,343 @@ report_check panel_hops_when_unusable hop_verdict "$panel6/hop"
 report_check panel_fades_out fade_verdict "$panel6/fade"
 report_check panel_follows_reset_position reset_verdict "$panel6/reset"
 report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle" $((PANEL6_IDLE_S * 1000))
+
+# --- Run 2i: the black dictation pill (spec 1364) -------------------------------------------------
+
+# Two starts, the second with Reduce motion on, for AC-5. The dictation key is a real one (Fn, HID):
+# held, or pressed twice for hands-free. The fixture's text field lies under Hyper and his pill, so a
+# press that came through would show in its log and move its caret. Each step keeps what its verdict
+# reads in a folder under look/black-pill, which the workflow keeps on both tries, with a picture of
+# the pill (pill.png). The app says its look at start and each verdict asserts that one (section 8):
+#   held/      AC-2     one held dictation, and Hyper's own window during it and after
+#   buttons/   AC-3     hands-free twice: a click between the buttons, then ✓ (finish) or ✕ (cancel)
+#   second/    AC-5     full/ and reduced/: two quick clicks on ✓ and on ✕, and one a second later
+#   beside/    AC-8     Hyper at the right edge, the panel open, the cursor in its box: a dictation
+#                       whose pill is clicked (click), then one into the box (box)
+#   dragged/   AC-9     the key held while Hyper is being dragged
+#   focus/     AC-11    a click on the held pill's outer part, and hands-free
+#   space/     AC-15    the fixture in full screen, which it leaves during the dictation
+pills="$work/look/black-pill"
+look=""
+pill_pid=""
+pill_said="remind me to water the plants on friday"
+holding=""
+# speak <ms> [times]: the dictation key held that long, in the background (wait "$holding").
+speak() {
+  "$gesture" hold fn "$1" hid "${2:-1}" >> "$pills/hold.txt" 2>&1 &
+  holding=$!
+}
+# pill_on <list>, pill_free <list>, pill_off <list>: the list now; the pill is on screen, is 140 pt
+# wide, is gone.
+# shellcheck disable=SC2329 # called through until_n
+pill_on() { rw list > "$1" 2> /dev/null; dictation_window "$1" "$pid" > /dev/null; }
+# shellcheck disable=SC2329 # called through until_n
+pill_free() { pill_on "$1" && [ "$(frame_of "$1" "$pid" "Dictation pill" | cut -d' ' -f3)" = 140 ]; }
+# shellcheck disable=SC2329 # called through until_n
+pill_off() { ! pill_on "$1"; }
+# hands_free <list>: a hands-free dictation, its pill in that list; ended by Escape without one.
+hands_free() {
+  speak 80 2
+  wait "$holding"
+  until_n 3 pill_free "$1" && return
+  "$gesture" key escape hid
+  return 1
+}
+# pill_ended <list>: the pill gone, in that list; one that stays is ended by Escape.
+pill_ended() {
+  until_n 5 pill_off "$1" && return
+  "$gesture" key escape hid
+  until_n 5 pill_off "$work/windows.tsv" || say "#   run 2i: the pill still on screen after Escape"
+}
+# shellcheck disable=SC2329 # called through until_n
+done_over() { [ "$(done_count)" -gt "${1:-0}" ] 2> /dev/null; }
+# shellcheck disable=SC2329 # called through until_n
+field_says() { fx "value $1/value.txt"; sleep 0.3; [ "$(cat "$1/value.txt" 2> /dev/null)" = "$cleaned" ]; }
+# presses_since <line of the fixture's log>
+presses_since() { tail -n +$(($1 + 1)) "$flog" | grep '^mousedown ' || true; }
+# hyper_colours <folder> <held|after>: how many colours Hyper's own window shows now.
+hyper_colours() {
+  local n
+  n=$(bubble_window "$1/$2.tsv" "$pid") && screencapture -x -o -l "$n" "$1/hyper-$2.png" 2> /dev/null \
+    && rw colours "$1/hyper-$2.png" > "$1/hyper-$2.txt" 2> /dev/null
+}
+# pill_picture <list> <folder>: the screen around Hyper, for the design pass.
+pill_picture() {
+  local at
+  at=$(bubble_centre "$1" "$pid") || return 0
+  screencapture -x -R "$((${at%% *} - 90)),$((${at#* } - 70)),180,140" "$2/pill.png" 2> /dev/null || true
+}
+# field_under_hyper: the fixture in front, its text field under Hyper where he rests.
+field_under_hyper() {
+  if ! until_n 5 hyper_rests; then say "#   run 2i: Hyper not at rest"; return 1; fi
+  hyper_at=$rest
+  fx "home"
+  sleep 0.3
+  front
+  fx "under $hyper_at"
+  sleep 0.5
+}
+# second_clicks <full|reduced>: AC-5's two buttons with that motion.
+second_clicks() {
+  local d step at from
+  mkdir -p "$pills/second/$1"/{finish,cancel}
+  rw motion > "$pills/second/$1/motion.txt" 2> /dev/null
+  for step in finish cancel; do
+    d="$pills/second/$1/$step"
+    # ✓ first: its words are the text whose caret ✕ must leave alone.
+    if [ "$step" = finish ]; then fx "clear"; else fx "select 3 2"; fi
+    fixture_state "$d" before
+    if hands_free "$d/free.tsv" && at=$(pill_point "$d/free.tsv" "$pid" "$step"); then
+      from=$(wc -l < "$flog")
+      # shellcheck disable=SC2086 # the button's "x y"
+      "$gesture" twice $at "$PILL_GAP_MS" > "$d/gap.txt" || true
+      if [ "$step" = finish ]; then until_n 30 field_says "$d" || say "#   run 2i: the words of ✓ not in the fixture's field"; fi
+      fixture_state "$d" after
+      presses_since "$from" > "$d/presses.txt"
+      from=$(wc -l < "$flog")
+      # shellcheck disable=SC2086 # the button's "x y"
+      "$gesture" click $at
+      sleep 0.5
+      presses_since "$from" > "$d/later.txt"
+    fi
+    pill_ended "$work/windows.tsv"
+  done
+}
+mkdir -p "$pills"
+display_wide=$(rw screens 2> /dev/null | sed -nE '1s/.*,([0-9]+)x[0-9]+$/\1/p')
+data_dir="$work/black-pill/data"
+pill_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$work/black-pill/logs\"
+[speech]
+transcript = \"$pill_said\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""
+if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 bubble_up; then
+  look=$(dictation_look "$work/app-black-pill.out")
+  pill_pid=$pid
+  sleep "$SETTLED_S" # #1221
+  # A card of the start would make the pill 96 pt (R-7).
+  clear_pill
+  mkdir -p "$pills"/{held,buttons/finish,buttons/cancel,beside/box,beside/click,dragged,focus,space} "$work/panel"
+
+  # AC-2.
+  d="$pills/held"
+  front
+  rw list > "$d/before.tsv" 2> /dev/null
+  was=$(done_count)
+  speak 4000
+  if until_n 2 pill_on "$d/held.tsv"; then
+    # The fade is over.
+    sleep 0.5
+    rw list > "$d/held.tsv" 2> /dev/null
+    hyper_colours "$d" held
+    pill_picture "$d/held.tsv" "$d"
+  fi
+  wait "$holding"
+  until_n 30 done_over "$was" || say "#   run 2i: the held dictation not done in 30 s"
+  pill_ended "$d/after.tsv"
+  sleep 1
+  hyper_colours "$d" after
+
+  # AC-3.
+  if field_under_hyper; then
+    for step in finish cancel; do
+      d="$pills/buttons/$step"
+      fx "clear"
+      sleep 0.5
+      was=$(done_count)
+      from=$(wc -l < "$flog")
+      if hands_free "$d/free.tsv"; then
+        pill_picture "$d/free.tsv" "$d"
+        # shellcheck disable=SC2046 # two numbers
+        "$gesture" click $(pill_point "$d/free.tsv" "$pid" middle)
+        sleep 1
+        rw list > "$d/middle.tsv" 2> /dev/null
+        if at=$(pill_point "$d/middle.tsv" "$pid" "$step"); then
+          # shellcheck disable=SC2086 # the button's "x y"
+          "$gesture" click $at
+          echo yes > "$d/clicked"
+        fi
+        if [ "$step" = finish ]; then until_n 30 field_says "$d" || true; fi
+        # Time for a second paste, or for ✕'s words, to land.
+        sleep 4
+      fi
+      pill_ended "$d/after.tsv"
+      presses_since "$from" > "$d/presses.txt"
+      fx "value $d/value.txt"
+      sleep 0.5
+      now=$(done_count)
+      if is_count "$was" && is_count "$now"; then echo $((now - was)) > "$d/done.txt"; fi
+    done
+
+    # AC-5, as macOS is.
+    second_clicks full
+
+    # AC-11.
+    d="$pills/focus"
+    fx "select 3 2"
+    fixture_state "$d" before
+    was=$(done_count)
+    from=$(wc -l < "$flog")
+    speak 9000
+    if until_n 2 pill_on "$d/held.tsv"; then
+      fixture_state "$d" held
+      if at=$(pill_point "$d/held.tsv" "$pid" outer); then
+        # shellcheck disable=SC2086 # the point's "x y"
+        "$gesture" click $at
+        echo yes > "$d/clicked"
+      fi
+      fixture_state "$d" clicked
+      rw list > "$d/clicked.tsv" 2> /dev/null
+    fi
+    wait "$holding"
+    until_n 30 done_over "$was" || say "#   run 2i: the clicked dictation not done in 30 s"
+    # Its words land and move the caret; from there again, hands-free.
+    sleep 2
+    fx "select 5 0"
+    fixture_state "$d" rest
+    if hands_free "$d/free.tsv"; then
+      fixture_state "$d" free
+      # shellcheck disable=SC2046 # two numbers
+      "$gesture" click $(pill_point "$d/free.tsv" "$pid" cancel)
+    fi
+    pill_ended "$work/windows.tsv"
+    presses_since "$from" > "$d/presses.txt"
+  fi
+  fx "home"
+  sleep 0.5
+
+  # AC-9: along the bottom, so the pill's place on Hyper is the same at both ends.
+  d="$pills/dragged"
+  front
+  if until_n 5 hyper_rests; then
+    hyper_at=$rest
+    was=$(done_count)
+    rw frames "$pid" 7 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
+    sampler=$!
+    (
+      sleep 1.5
+      "$gesture" hold fn 2500 hid &
+      sleep 1.5
+      rw list > "$d/during.tsv" 2> /dev/null
+      wait
+    ) > "$d/hold.txt" 2>&1 &
+    holding=$!
+    # shellcheck disable=SC2086 # Hyper's "x y"
+    "$gesture" drag $hyper_at $((${hyper_at%% *} - 200)) "${hyper_at#* }" 4 > "$d/drag.txt" 2>&1 || true
+    wait "$holding" "$sampler"
+    until_n 30 done_over "$was" || say "#   run 2i: the dragged dictation not done in 30 s"
+  fi
+  pill_ended "$work/windows.tsv"
+  invoke reset bubble_reset_position '{}'
+  answer reset > /dev/null
+  sleep 2
+
+  # AC-15. Entering and leaving full screen each change the Space.
+  d="$pills/space"
+  front
+  # shellcheck disable=SC2329 # called through until_n
+  fixture_is() { [ "$(grep -xE 'fullscreen|windowed' "$flog" | tail -1)" = "$1" ]; }
+  was=$(done_count)
+  fx "fullscreen on"
+  if until_n 10 fixture_is fullscreen; then
+    sleep 1
+    speak 12000
+    if until_n 2 pill_on "$d/full.tsv"; then
+      sleep 0.5
+      rw list > "$d/full.tsv" 2> /dev/null
+      pill_picture "$d/full.tsv" "$d"
+    fi
+    fx "fullscreen off"
+    until_n 6 fixture_is windowed || say "#   run 2i: the fixture did not leave full screen in 6 s"
+    sleep 0.5
+    rw list > "$d/space.tsv" 2> /dev/null
+    wait "$holding"
+    until_n 30 done_over "$was" || say "#   run 2i: the full-screen dictation not done in 30 s"
+  else
+    say "#   run 2i: the fixture did not fill the screen in 10 s"
+    # One asked for while it still changes can be lost.
+    fx "fullscreen off"
+    until_n 6 fixture_is windowed || { fx "fullscreen off"; until_n 6 fixture_is windowed || true; }
+  fi
+  pill_ended "$work/windows.tsv"
+
+  # AC-8.
+  d="$pills/beside"
+  if [ -n "${RIG_READER:-}" ] && until_n 5 hyper_rests; then
+    # shellcheck disable=SC2086 # Hyper's "x y"
+    "$gesture" drag $rest 960 330 2 > "$d/drag.txt" 2>&1 || true
+    front
+    fx "clear"
+    click_hyper "run 2i"
+    if until_n 10 panel_read && at=$(panel_point "$work/panel/tree.jsonl" ask); then
+      # shellcheck disable=SC2086 # the box's "x y"
+      "$gesture" click $at
+      sleep 1
+      printf 'before the pill' | pbcopy
+      was=$(done_count)
+      speak 6000
+      if until_n 2 pill_on "$d/click/held.tsv" && at=$(pill_point "$d/click/held.tsv" "$pid" middle); then
+        # shellcheck disable=SC2086 # the pill's "x y"
+        "$gesture" click $at
+        sleep 1
+      fi
+      rw list > "$d/click/clicked.tsv" 2> /dev/null
+      wait "$holding"
+      until_n 30 done_over "$was" || say "#   run 2i: the dictation whose pill was clicked not done in 30 s"
+      sleep 2
+      pbpaste > "$d/click/clip.txt" 2> /dev/null
+      fx "value $d/click/value.txt"
+      if panel_gone; then click_hyper "run 2i"; fi
+      if until_n 10 panel_read; then box_value "$work/panel/tree.jsonl" > "$d/click/said.txt"; fi
+    fi
+    # The box is empty again, so the words of the next one are all it holds.
+    if at=$(panel_point "$work/panel/tree.jsonl" ask); then
+      # shellcheck disable=SC2086 # the box's "x y"
+      "$gesture" click $at
+      sleep 1
+      if panel_read && box_has_cursor "$work/panel/tree.jsonl"; then rw list > "$d/box/before.tsv" 2> /dev/null; fi
+      was=$(done_count)
+      speak 3000
+      if until_n 2 pill_on "$d/box/held.tsv"; then pill_picture "$d/box/held.tsv" "$d/box"; fi
+      wait "$holding"
+      until_n 30 done_over "$was" || say "#   run 2i: the dictation into the box not done in 30 s"
+      sleep 1
+      if panel_read; then box_value "$work/panel/tree.jsonl" > "$d/box/said.txt"; fi
+      fx "value $d/box/value.txt"
+      sleep 0.5
+    fi
+  fi
+else
+  say "#   run 2i: the rig build's driver did not answer in 60 s, or no Hyper on screen 30 s later"
+fi
+stop
+# AC-5 again with Reduce motion on, which the app reads as it starts; the exit trap puts it back too.
+# Hyper from his own place again: AC-8 left him at the right edge, where the pill slides over him.
+rm -f "$data_dir/bubble-place.json"
+reduced_motion=yes
+defaults write com.apple.universalaccess reduceMotion -bool true 2> "$pills/reduce.txt" \
+  || say "#   run 2i: Reduce motion could not be turned on: $(head -1 "$pills/reduce.txt")"
+if HYPERME_NO_WALKTHROUGH=1 start_app black-pill-reduced "$pill_scenario" && until_n 30 bubble_up; then
+  sleep "$SETTLED_S" # #1221
+  clear_pill
+  if field_under_hyper; then second_clicks reduced; fi
+  fx "home"
+else
+  say "#   run 2i: with Reduce motion, the rig build's driver did not answer in 60 s, or no Hyper on screen 30 s later"
+fi
+stop
+defaults write com.apple.universalaccess reduceMotion -bool false 2> /dev/null || true
+reduced_motion=""
+data_dir=""
+report_check black_pill_held black_pill_verdict held "$look" "$pill_pid" "$pills/held"
+report_check black_pill_buttons black_pill_verdict buttons "$look" "$pill_pid" "$pills/buttons" "$cleaned"
+report_check black_pill_second_click black_pill_verdict second_click "$look" "$pill_pid" "$pills/second"
+report_check black_pill_beside_panel black_pill_verdict beside_panel "$look" "$pill_pid" "$pills/beside" "$cleaned"
+report_check black_pill_dragged black_pill_verdict dragged "$look" "$pill_pid" "$pills/dragged"
+report_check black_pill_keeps_focus black_pill_verdict keeps_focus "$look" "$pill_pid" "$pills/focus"
+report_check black_pill_full_screen black_pill_verdict full_screen "$look" "$pill_pid" "$pills/space" "$display_wide"
 
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 

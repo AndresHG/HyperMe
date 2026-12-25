@@ -24,6 +24,8 @@ three picks after his hands-on checks of that day (D-18 to D-20: one pill, the �
 and when slice 5 agreed the waiting command (R-12, R-47).
 Amended on 6 December 2026 for R-50's first frame, measured on the frame that shows the
 dictation, Hyper's while Hyper draws it (D-21).
+Amended by spec 1364 (the black dictation pill, a try the owner asked for on 24 December 2026): R-7,
+R-46 to R-48, R-50 to R-52, D-11, D-12, D-14, D-21 and AC-20.
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -156,7 +158,8 @@ question (2 December 2026).
   R-48). *Amended 5 December 2026 (owner: "when I do the double FN. It only works on the old pill. The new pill doesn't work. We should. You can also ask the style coordinator to create the style for this or create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix this."):* the one exception is
   hands-free (the Locked status): the ✕ and ✓ on Hyper's pill (R-51) take hover (their hover
   colours, no movement) and clicks; the rest of the bubble still ignores them, and it is never
-  dragged.
+  dragged. *Amended by spec 1364:* the ✕ and ✓ are on the black pill, in its window over Hyper, which takes
+  every press on it; with the panel open, one beside the buttons closes the panel (its R-12).
 
 ### Moving the bubble *(QS-3)*
 
@@ -424,7 +427,8 @@ its answers.
   replaces "still at rest" above; with Reduce motion it holds a still pose. While the bubble is
   hidden nothing runs: no animation attached, no timer armed. Hyper's layers are built on the
   bubble's first show, so a bubble that is never shown never builds them. The cell is 96 pt since
-  PR 504 (D-15, R-9).
+  PR 504 (D-15, R-9). *Amended by spec 1364:* the cell stays 96 pt while a dictation records; the
+  black pill is a window of its own over it, which may be wider than the cell.
 - R-47. The native bubble shall decide nothing about what HyperMe does. It reports events to Rust
   (pointer entered, pointer left, click, right-click with its point, drag started, drag ended with
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
@@ -442,7 +446,9 @@ its answers.
   (a screen change's) applied after it would pull the bubble back (#518). *Approved by the owner,
   4 December 2026 ("Yes, those timings", asked by the 0.2 coordinator):* the activity also has done (briefly after a pasted or copied dictation, held
   900 ms) and error (after a failed one, held 1500 ms), each followed by idle; and the voice
-  level of R-51 is a command, sent only while the bubble shows listening.
+  level of R-51 is a command, sent only while the bubble shows listening. *Amended by spec 1364:*
+  the activity command also carries the black pill's rectangle, which Rust computes
+  (`hyperme_core::geometry`).
 - R-48. While the native bubble is shown, the bubble shall stay on screen when the pill's panel
   shows a pill state or a card (a dictation's pill, its done, error or retry states, or any card,
   including those that rise on their own, R-30). The pill or card opens beside the bubble, 8 pt
@@ -466,7 +472,10 @@ its answers.
   working", "Editing…", "Question", "Action") and for cards. With Hyper hidden ("Show while idle"
   off), and on Linux and Windows, the pill is as in 0.1. *Hands-free decided by the owner,
   5 December 2026 (quoted in R-7):* Hyper's own pill has the ✕ and ✓ (R-51), so while Hyper shows
-  the pill's panel shows no hands-free pill either and the page gets no voice level.
+  the pill's panel shows no hands-free pill either and the page gets no voice level. *Amended by
+  spec 1364 (its R-6 and R-7):* the black pill is not beside Hyper but centred on his cell, slid
+  sideways only as far as needed to stay 12 pt inside the usable area; where something is open it is
+  96 pt wide, as the cell, so it never covers what is open.
 - R-51. While a dictation records, the native bubble shall show that it is listening: with look B,
   its two trails come out, its violet dot glows and a thin violet line runs round the capsule;
   while the dictation works, the dot breathes slowly; at the end it settles back to rest. These
@@ -504,10 +513,14 @@ its answers.
   VoiceOver finds the two as buttons with the web pill's labels ("Cancel dictation", "Done,
   paste") and tooltips ("Cancel (Esc)", "Done, paste") while they show. The buttons and the dot change within the existing transaction (0.18 s
   between held and hands-free); with Reduce motion at once; nothing runs while hidden.
+  *Amended by spec 1364:* while a dictation records, the black pill, in a window of its own over
+  Hyper, replaces the pill in Hyper's glass, held and hands-free, and Hyper is not drawn under it.
+  The recording red stays, and so do working, done and error, on Hyper as above.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started
   (`show_statuses`, `runtime.rs:708`), and the pill's frame is computed in Rust from the bubble's
-  saved place, with no round trip to Swift.
+  saved place, with no round trip to Swift. *Amended by spec 1364:* so is the black pill's; the
+  limit stays.
 - R-49. On Linux and Windows the bubble shall be today's fixed bead at the bottom centre of the main
   screen, and a click opens the Home window, whatever the preview switch (the owner's suggestion
   for Windows, "you just open the Tauri UI", 2 December 2026, applied to Linux too); on the Mac
@@ -527,7 +540,8 @@ its answers.
   2026, where the web pill draws nothing, R-48), or the pill's first frame where the pill draws
   it; either way key-down to that frame is no slower than the 0.1 pill's first frame, 87.0 ms
   median as measured on 4 December 2026 (`docs/results/2026-12-04-hyper-gate-3.md`) (owner,
-  6 December 2026). They are measured on the owner's Mac before the native bubble
+  6 December 2026). *Amended by spec 1364:* the first listening frame is the black pill's, drawn at
+  its own size; the limits stay. They are measured on the owner's Mac before the native bubble
   merges (owner, 2 December 2026). The Swift part is built by `cargo build` on macOS, also in CI's
   macOS job, and needs no Apple Developer account: it is linked into the same binary and signed as
   today (`docs/RELEASING.md`).
@@ -740,7 +754,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   buttons show only while hands-free on the pill, sit at its ends with seven bars between, are hit
   where they are drawn, take the hover colours, change at once with Reduce motion, and that a click
   on each reports cancel or finish (bytes 9 and 10; hands-free is activity byte 5), which the Rust
-  side turns into `pill_hands_free(false)` and `pill_hands_free(true)`.
+  side turns into `pill_hands_free(false)` and `pill_hands_free(true)`. *Amended by spec 1364:* the
+  listening and hands-free looks a user sees are the black pill's, rendered at its own size
+  (`DictationPillRenderTests.swift`, `Tests/HyperReferences/pill-*`).
 - AC-21 *(fake)*: With a fake bubble, the Rust side turns each event into the right action (a click
   opens or closes the sheet, a right-click shows the menu at the reported point, a drag end is
   placed through `hyperme_core::geometry` (R-9) and sends one place command with the glide, a screen change
@@ -840,16 +856,16 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-6 | The sheet starts at 420 by 520 pt and the user resizes it freely from a corner grip; the size is remembered (QS-2) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
 | D-8 | On the Mac the bubble is a native Swift piece: an `NSPanel` of its own in HyperMe's process, floating, draggable, a little bigger, the HyperMe logo with effects. Everything else stays in Rust and the current interface: the pill, cards and the sheet (built from Home's pieces, D-7), every decision, and the geometry in `hyperme-core`. Linux and Windows keep today's fixed bubble, which opens the full app. Memory and smoothness are measured before it merges. Replaces D-2 and QS-8's earlier outcome | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "Whenever it's built on Swift, it's super nice... The majority of the users and myself, for a while, will be just macOS... I like that it's floating, that it's slightly bigger, maybe with a HyperMe logo or something, doing some effect... it's just a component, right, just a visual component. Ideally, everything else will remain in Rust and Tauri... Maybe in Windows, in the future, the first version is what we currently have right now: just the small static bubble below the middle of the screen, and you just open the Tauri UI." His choice: "Native Swift bubble (Recommended)" |
 | D-9 | *Replaced by D-12 for the look (Hyper replaces the logo pill); the rest stands.* The native bubble is the logo pill (look B). It stays on screen while you dictate and shows it is listening; the pill and its cards open beside it on the side with more room, not in its place (QS-11, QS-12) | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "B: the logo pill (Recommended)"; "I think the floating bubble should stay and we add the pill or something similar with a good look por positioning in the side" |
-| D-11 | While waiting, Hyper makes a small movement now and then (a shake, a lean left or right, a hop), every 20 to 60 s at random, none with Reduce motion (R-35, R-46); dictating shows rounded bars beside the violet dot, which pulses with the voice, instead of the three waves (R-51) | Owner, 4 December 2026: "on waiting, I would like to include some Hyper small movement from time to time (small move and only from time to time), but some shake or small movement to left or right, or like moving the feet or something like that. Just to show that it is alive" (relayed by the 0.2 coordinator); of four options on the Hyper page, "B. Bars" (said directly in the avatar session); after seeing both in a test copy, "Good as they are" (same day, relayed) |
+| D-11 | While waiting, Hyper makes a small movement now and then (a shake, a lean left or right, a hop), every 20 to 60 s at random, none with Reduce motion (R-35, R-46); dictating shows rounded bars beside the violet dot, which pulses with the voice, instead of the three waves (R-51). *Amended by spec 1364:* dictating shows the black pill instead; the small movements stay | Owner, 4 December 2026: "on waiting, I would like to include some Hyper small movement from time to time (small move and only from time to time), but some shake or small movement to left or right, or like moving the feet or something like that. Just to show that it is alive" (relayed by the 0.2 coordinator); of four options on the Hyper page, "B. Bars" (said directly in the avatar session); after seeing both in a test copy, "Good as they are" (same day, relayed) |
 | D-10 | Hyper merges with the numbers of its gate (`docs/results/2026-12-04-hyper-gate.md`): alive costs 0.062% CPU instead of 0.0% (R-35), and key-down to recording is about 60 ms against 50 ms (R-50, R-52), a miss that was there before Hyper (66.8 ms on 3 December 2026); a separate task works on getting recording under 50 ms. Still stays at near 0% | Owner, 4 December 2026, relayed by the 0.2 coordinator: "Accept both (Recommended)" |
 | D-7 | The sheet and Home stay two surfaces, but the sheet is built from Home's own pieces (rows, thread, history rows) and data, so it looks exactly like the app; one click opens the full app at the same place (shape C). Tabs, sizes, focus rules and resizing are unchanged | Owner, 2 December 2026, relayed by the 0.2 coordinator: "Small panel, app's pieces (Recommended)" |
-| D-12 | Hyper's look is round five's: more volume, no feet, dictating keeps the bars, when the sheet opens Hyper looks at it and presents it with a hand, and while working the dot circles its head (R-46, R-51, R-54) | Owner, 4 December 2026, said directly to the style coordinator; his words are in the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 4 December 2026 (round five)" |
+| D-12 | Hyper's look is round five's: more volume, no feet, dictating keeps the bars, when the sheet opens Hyper looks at it and presents it with a hand, and while working the dot circles its head (R-46, R-51, R-54). *Amended by spec 1364:* dictating shows the black pill; the rest of the look stays | Owner, 4 December 2026, said directly to the style coordinator; his words are in the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 4 December 2026 (round five)" |
 | D-13 | Hyper waits alive (breath and blink) with the small movement every 20 to 60 s (R-35, R-46) | Owner, 4 December 2026, said directly to the style coordinator: offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or "Still, small movements only", he first chose "Decide in the test copy (Recommended)"; after the test copy, asked which he preferred, "Breathe and blink" |
-| D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51) | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
+| D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51). *Amended by spec 1364:* the red dot is the black pill's | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
 | D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
 | D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring on the native bubble (R-12). Rust tells the bubble what waits with `hm_bubble_set_waiting(kind)`, agreed by the behaviour and style sides on 5 December 2026 (R-12, R-47; slice 5, PR 535). The owner's pick reached this spec through the style coordinator, who asked him on the round six page; the behaviour side built on it without asking him again. Which amber was left open ([round six](../../docs/ux/hyper-round-6.html), section 1). *Amended 5 December 2026:* the owner left the style for later ("On style used red or amber or whatever, I don't care now. Things should work and I will provide more feedback when I start using it.", relayed by the General Coordinator, not said to the style coordinator directly), so the style coordinator's defaults apply, open to his feedback after daily use: the deep amber #d97706, one fixed colour in both appearances, and 1b A, the dot's orbit while working passes behind the mark, which stays shown. The style coordinator's reading, confirmed by PR 535: on Hyper the mark's moment is the three breaths of R-12 and R-35; it replaces the ring's breaths and does not add to them. The style coordinator's defaults from the reviews of PR 534: while the mark shows, done's spark plays mirrored on the left of the head; the mark sits at (89, 22) in the 120-unit drawing, 3 higher than the page drew it, so the right hand raised for a sheet straight above clears it by at least 3 units (the flourish may pass behind it). Hand-over, done: PR 534 (the drawing) merged first; PR 535 (the behaviour side) wires it, calls `playWaitingMoment()` in `draw` beside the ring's breaths and not inside `breathe()` (which returns early with Reduce motion, so the mark's fade would never play), stops drawing the ring placeholder on Hyper (removing its colours if unused, and updating the "with the ring" bubble references and AC-20's wording), and resolves the R-12 and D-16 conflicts keeping its agreed command and these amendments | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)". The defaults: his words relayed by the General Coordinator, not said to the style coordinator directly, in the research note's "[Defaults taken by the style coordinator, 5 December 2026](../../docs/research/2026-12-03-companion-avatar.md#defaults-taken-by-the-style-coordinator-5-december-2026)" |
 | D-17 | The quick sheet's look, from the polish page (`docs/ux/quick-sheet-polish.html`, PR 509): 1A the tabs as one segmented control, counts plain; 2A every text on the date's edge, in the sheet only (Home's pieces unchanged, AC-19); 3A a 28 pt ask box with a readable placeholder, "Writing…" in the box, and the note line above it only when it has something (an error in red on up to two lines, the GitHub offer in the same line; the rows' area then shrinks by 24 pt, 28 for a two-line error); 4A "New" a small button and "Click to choose" readable; 5A a quiet grip (`--color-label-secondary`), the sheet's colour and edge as today. The microphone in the box comes only once it works, and the grip is drawn with resizing (slice 3b) | Owner, 5 December 2026, said directly to the style coordinator: the owner picked 1A, 2A, 3A and 4A; on 5: "I'm happy to go towards your recommendation, the one you lean to." and, asked whether the five stand for the small panel, "whatever you recommend"; on the microphone the owner picked "Only once it works" |
-| D-18 | One pill while dictating: with Hyper shown, only Hyper's pill shows; the pill's panel shows no recording, hands-free or plain working pill (R-48, AC-22) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Yes, one pill" |
-| D-19 | Hands-free on Hyper shows the ✕ in place of the red dot, the ✓ mirroring it (R-51) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Keep ✕" |
+| D-18 | One pill while dictating: with Hyper shown, only Hyper's pill shows; the pill's panel shows no recording, hands-free or plain working pill (R-48, AC-22). *Amended by spec 1364:* the one pill while recording is the black one, over Hyper | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Yes, one pill" |
+| D-19 | Hands-free on Hyper shows the ✕ in place of the red dot, the ✓ mirroring it (R-51). *Amended by spec 1364:* on the black pill, ✕ at its left end and ✓ at its right | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Keep ✕" |
 | D-20 | At the exact bottom centre the sheet and the pill's cards open straight up, centred above Hyper, instead of leaning left; every other edge place keeps leaning, always fully on screen (R-10, R-38, R-48, AC-4, AC-18) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Straight up" |
-| D-21 | R-50's first-frame criterion is measured on the first frame that shows the dictation: Hyper's first listening frame while Hyper draws the dictation, or the pill's first frame where the pill draws it, no slower than the 0.1 pill's first frame (87.0 ms median, 4 December 2026). Since PR 506 the web pill draws nothing while Hyper shows, so the rule as first written could not be measured (`docs/results/2026-12-05-hyper-gate-96.md`). The dictation look is under review by the owner (relayed, not decided), and the rule is written to hold either way (R-50) | Owner, 6 December 2026, said directly to the style coordinator by picking an option: asked whether the rule should now be about Hyper's first frame, he picked "Yes, measure Hyper" (the other options were a tighter 60 ms figure and dropping the rule) |
+| D-21 | R-50's first-frame criterion is measured on the first frame that shows the dictation: Hyper's first listening frame while Hyper draws the dictation, or the pill's first frame where the pill draws it, no slower than the 0.1 pill's first frame (87.0 ms median, 4 December 2026). Since PR 506 the web pill draws nothing while Hyper shows, so the rule as first written could not be measured (`docs/results/2026-12-05-hyper-gate-96.md`). The dictation look is under review by the owner (relayed, not decided), and the rule is written to hold either way (R-50). *Amended by spec 1364:* the first listening frame is the black pill's, drawn at its own size; the limit stays | Owner, 6 December 2026, said directly to the style coordinator by picking an option: asked whether the rule should now be about Hyper's first frame, he picked "Yes, measure Hyper" (the other options were a tighter 60 ms figure and dropping the rule) |

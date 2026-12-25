@@ -23,9 +23,10 @@
 # `--only hyper` is the owner's gate for Hyper in the native bubble (Hyper.swift, the gate plan of
 # `HyperSpike`): one copy, the bubble in the middle of the main screen, about 6 minutes measured
 # with nothing to do (20 taps, then 100 s of Hyper still, 80 s alive, 80 s listening with a
-# made-up voice level), then the owner's gestures with the live count, stopping once all are done
-# (6 minutes at most). It reports idle memory and CPU per mode, key-down to recording, to Hyper's
-# first listening frame and to the pill's first frame, and the focus and drag tables. Hyper's
+# made-up voice level, as a held dictation: the black pill since spec 1364), then the owner's
+# gestures with the live count, stopping once all are done (6 minutes at most). It reports idle
+# memory and CPU per mode, key-down to recording and to the black pill's first frame (`drawn pill`),
+# and the focus and drag tables. Hyper's
 # small movements while waiting are on (one every 20 to 60 s), and the report counts those that
 # fell in each window. With `--watch` the copy stops after the listening window, with no gestures
 # to do (about 6 minutes, nothing to do but look).
@@ -343,7 +344,7 @@ sheet() {
   echo "All done, thank you. The test copy is gone." >&2
 }
 
-# Press to "recording" and to "drawn recording", in ms, per run: median, 90th, slowest, timed.
+# Press to "recording" and to "drawn pill", in ms, per run: median, 90th, slowest, timed.
 presses() {
   [ -f "$work/$1.marks" ] || { echo "- | - | - | 0"; return; }
   sort -t "$(printf '\t')" -k2,2n "$work/$1.marks" | awk -F '\t' -v want="$2" '
@@ -448,8 +449,7 @@ $hyper_rows
 | Hotkey tap to | Median | 90th | Slowest | Timed |
 | --- | --- | --- | --- | --- |
 | Recording | $(presses native recording) |
-| Hyper's first listening frame | $(presses native 'hyper listening') |
-| Pill's first frame | $(presses native 'drawn recording') |
+| The black pill's first frame | $(presses native 'drawn pill') |
 
 $analysis
 
@@ -460,7 +460,7 @@ $procs_table
 
 Budgets: idle within 2 MB of the 0.1 bead (the copy 26.0 MB, with its new WebKit helpers
 66.4 MB, per process, docs/results/2026-12-04-hyper-gate-3.md) and 0.0% CPU (R-34, R-35); key-down to recording
-under 50 ms and the first listening frame no slower than 0.1's pill (87.0 ms median, same file)
+under 50 ms and the black pill's first frame no slower than 0.1's pill (87.0 ms median, same file)
 (R-50, R-52); never active or key (R-2).
 "
   emit
@@ -528,7 +528,7 @@ report="# Native bubble gate (spec 391, slice 1a), $(date +%Y-%m-%d)
 | Recording, 0.1 bead (recorded) | 60.3 | - | - | - |
 | Recording, $native_label | $(presses native recording) |
 | Pill's first frame, 0.1 bead (recorded) | 87.0 | - | - | - |
-| Pill's first frame, $native_label | $(presses native 'drawn recording') |
+| The black pill's first frame, $native_label | $(presses native 'drawn pill') |
 
 $analysis
 

@@ -632,6 +632,12 @@ yet. Run 2d clicks the fixture once at that moment: `live::click_at_start_lets_g
 red when the button stays down or the system never took the click. Runs 2b to 2h still wait 20 s
 before their first click of a check. A check that is not green after a click that left the button
 down says `#1221`; the click is not sent again.
+**The black dictation pill** (spec 1364) has a run of its own, 2i, in two starts, the second with
+Reduce motion on: seven checks, `live::black_pill_*`, with real keys and clicks. The fixture's field
+is put under the pill, and the fixture logs each press it gets, so a click that comes through shows.
+Each verdict takes the look the app says at start; without that line it is not measured. The clicks
+of `live::black_pill_second_click` must be at most 350 ms apart and Reduce motion must have taken, or
+it is not measured. `live::bubble_countdown` reads whichever window draws the dictation.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).

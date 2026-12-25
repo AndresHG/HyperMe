@@ -343,6 +343,9 @@ fn main() {
                 if limit_raised {
                     tracing::info!("config.toml: dictation.max_length_s raised from 120 to 300");
                 }
+                // Spec 1364, section 8: the live checks read this line and assert that look.
+                let black = hyperme_platform::native_bubble::macos::black_pill();
+                tracing::info!("dictation look: {}", if black { "black" } else { "glass" });
             }
             #[cfg(target_os = "macos")]
             if native_bubble::mac::waiting() {

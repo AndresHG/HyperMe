@@ -1287,16 +1287,24 @@ start_click_verdict() {
   esac
 }
 
-# #1233 AC-3: <readings>, one line a capture of Hyper's window while a dictation nears its limit:
-# milliseconds, the window's width and height, the words read in it. Hyper counts down: at least
+# #1233 AC-3, spec 1364 AC-4: <readings>, one line a capture of the window that draws the dictation
+# while it nears its limit: milliseconds, the window's width and height, the words read in it. By
+# <look> (dictation_look) that is Hyper's own, square, or the black pill's, 120 by 32, which is only
+# there while it records: a moment without it is a line with `-` for its size, and ends the count.
+# It counts down: at least
 # four different seconds of the last ten are read, each later one smaller, in a window of one size.
 # The recogniser may miss a capture, so not every second is asked for. No second stays for 3 s, and
 # the last two captures have none: the countdown does not outlive the dictation. No capture at all
 # is not measured.
-bubble_countdown_verdict() { # <readings>
-  [ -s "$1" ] || { echo "Hyper's window was never captured"; return 3; }
-  awk -F'\t' '
-    { size[$2 "x" $3] = 1 }
+bubble_countdown_verdict() { # <readings> <look>
+  case "${2:-}" in black | glass) ;; *) echo "not measured: the app did not say its dictation look"; return 3 ;; esac
+  awk -F'\t' '$2 != "-" { found = 1 } END { exit !found }' "$1" 2> /dev/null \
+    || { echo "the window with the dictation was never captured"; return 3; }
+  awk -F'\t' -v look="$2" '
+    $2 != "-" {
+      size[$2 "x" $3] = 1
+      if (look == "black" ? $2 "x" $3 != "120x32" : $2 != $3) wrong = $2 "x" $3
+    }
     match($4, /0:(10|0[1-9])/) {
       left = substr($4, RSTART + 2, 2) + 0
       if (seen && left > last) { print "the countdown went up, from " last " to " left; bad = 1 }
@@ -1307,11 +1315,257 @@ bubble_countdown_verdict() { # <readings>
     }
     END {
       for (s in size) sizes++
-      if (sizes != 1) { print "Hyper\047s window changed size"; bad = 1 }
+      if (sizes != 1) { print "the window changed size"; bad = 1 }
+      if (wrong != "") { print "a window of " wrong " is not the " look " look\047s"; bad = 1 }
       if (seen && NR - at < 2) { print "the countdown is still there at the last capture"; bad = 1 }
-      if (seen < 4) { print "only " seen + 0 " of the last ten seconds read in Hyper\047s pill"; bad = 1 }
+      if (seen < 4) { print "only " seen + 0 " of the last ten seconds read in the pill"; bad = 1 }
       exit bad
     }' "$1"
+}
+
+# --- Spec 1364: the black dictation pill (run 2i) -------------------------------------------------
+# Each step keeps a folder: window lists (*.tsv, from `rig-windows list`), the fixture's states
+# (*.state) and what else its verdict reads. rig-live.sh reports each check as
+# `black_pill_verdict <step> <look> <pid> <folder> …`.
+
+# dictation_look <the app's output>: `black` or `glass`, as the app says once at start.
+dictation_look() { sed -nE 's/^HyperMe: dictation look: (black|glass)$/\1/p' "$1" 2> /dev/null | head -1; }
+# dictation_window <windows> <pid>: the black pill's window on screen, by its name.
+dictation_window() {
+  local found
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill" { print $1 }' "$1" 2> /dev/null)
+  [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
+  echo "$found"
+}
+# frame_of <windows> <pid> <name>: that window's "x y w h" on screen; fails without it.
+frame_of() { awk -F'\t' -v pid="$2" -v name="$3" '$2 == pid && $5 == 1 && $10 == name { print $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$1" 2> /dev/null; }
+# pill_point <windows> <pid> cancel|finish|middle|outer: the point to click, "x y". ✕ and ✓ are 20 pt
+# across, 8 pt from the ends of the 140 pt pill; their points, and `outer` of the held one, are in
+# the part of the pill that lies outside Hyper's cell. Fails when the pill has no such point.
+pill_point() {
+  local x y w h hyper from
+  read -r x y w h <<< "$(frame_of "$1" "$2" "Dictation pill")"
+  hyper=$(bubble_centre "$1" "$2") || return 1
+  case "$3:$w" in
+    cancel:140) from=12 ;;
+    finish:140) from=128 ;;
+    outer:120) from=6 ;;
+    middle:*) echo "$((x + w / 2)) $((y + h / 2))"; return ;;
+    *) return 1 ;;
+  esac
+  awk -v at="$((x + from))" -v hyper="${hyper%% *}" 'BEGIN { d = at - hyper; exit !(d < -48 || d > 48) }' || return 1
+  echo "$((x + from)) $((y + h / 2))"
+}
+# pill_over <windows> <pid> <width>: the one pill, that wide and 32 pt high, in front of Hyper and
+# across his middle. Says each fault.
+pill_over() {
+  local x y w h hyper n
+  n=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill"' "$1" 2> /dev/null | grep -c .)
+  if [ "$n" != 1 ]; then echo "$(basename "$1"): $n dictation pills on screen, not one"; return 1; fi
+  read -r x y w h <<< "$(frame_of "$1" "$2" "Dictation pill")"
+  if [ "$w $h" != "$3 32" ]; then echo "$(basename "$1"): the pill is $w by $h, not $3 by 32"; return 1; fi
+  hyper=$(bubble_centre "$1" "$2") || { echo "$(basename "$1"): no Hyper on screen"; return 1; }
+  if ! near "$((y + 16))" "${hyper#* }"; then echo "$(basename "$1"): the pill is not across Hyper's middle"; return 1; fi
+  if ! awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill" { pill = NR } $2 == pid && $5 == 1 && $8 == $9 && $4 > 0 { hyper = NR } END { exit !(pill < hyper) }' "$1"; then
+    echo "$(basename "$1"): Hyper is in front of the pill"
+    return 1
+  fi
+}
+# no_pill <windows> <pid>: the pill is gone and Hyper is there.
+no_pill() {
+  if [ -n "$(frame_of "$1" "$2" "Dictation pill")" ]; then echo "$(basename "$1"): the pill is still on screen"; return 1; fi
+  bubble_centre "$1" "$2" > /dev/null || { echo "$(basename "$1"): no Hyper on screen"; return 1; }
+}
+# no_press <folder>: the fixture's presses were kept, and there were none.
+no_press() {
+  [ -r "$1/presses.txt" ] || { echo "no log of the fixture's presses"; return 1; }
+  if [ -s "$1/presses.txt" ]; then echo "a press came through to the fixture: $(tr '\n' ' ' < "$1/presses.txt")"; return 1; fi
+}
+# same_focus <folder> <state> <before>: the fixture in front, its selection as before.
+same_focus() {
+  if ! in_front "$1/$2.state"; then echo "the fixture lost the keyboard ($2): $(cat "$1/$2.state" 2> /dev/null)"; return 1; fi
+  if [ -z "$(state_of "$1/$3.state" sel)" ] || [ "$(state_of "$1/$2.state" sel)" != "$(state_of "$1/$3.state" sel)" ]; then
+    echo "the fixture's selection changed ($2): $(state_of "$1/$2.state" sel), was $(state_of "$1/$3.state" sel)"
+    return 1
+  fi
+}
+
+# black_pill_verdict <step> <look> <pid> <folder> …: the step's own verdict when the app says its
+# look is black. With the glass one, that no list of the step, taken during a dictation, has the
+# pill's window. Not measured without the app's line or without a list.
+black_pill_verdict() {
+  local step=$1 look=$2 pid=$3 d=$4 lists found
+  shift 4
+  lists=$(find "$d" -name '*.tsv' -size +0 2> /dev/null | grep -c .)
+  [ "$lists" -gt 0 ] || { echo "not measured: no window list at '$d'"; return 3; }
+  case "$look" in
+    black) "pill_${step}_verdict" "$pid" "$d" "$@" ;;
+    glass)
+      found=$(find "$d" -name '*.tsv' -exec grep -l "Dictation pill" {} +)
+      if [ -n "$found" ]; then echo "a dictation pill's window with the glass look: $found"; return 1; fi
+      echo "the look is glass: no pill's window in $lists lists"
+      ;;
+    *) echo "not measured: the app did not say its dictation look"; return 3 ;;
+  esac
+}
+
+# AC-2: held.tsv has the pill, 120 pt and in the middle of Hyper, and no words pill that before.tsv
+# had not; after.tsv has Hyper alone. hyper-held.txt and hyper-after.txt count the colours of
+# Hyper's own window: he is not drawn under the pill, and is again after it.
+pill_held_verdict() {
+  local pid=$1 d=$2 bad=0 x y w h hyper n
+  if pill_over "$d/held.tsv" "$pid" 120; then
+    read -r x y w h <<< "$(frame_of "$d/held.tsv" "$pid" "Dictation pill")"
+    hyper=$(bubble_centre "$d/held.tsv" "$pid")
+    if ! near "$((x + 60))" "${hyper%% *}"; then echo "the pill is at $x $y, not centred on Hyper at $hyper"; bad=1; fi
+  else
+    bad=1
+  fi
+  if [ "$(panel_windows "$d/held.tsv" "$pid" | grep -c .)" -gt "$(panel_windows "$d/before.tsv" "$pid" 2> /dev/null | grep -c .)" ]; then
+    echo "another window of HyperMe's came with the pill"
+    bad=1
+  fi
+  no_pill "$d/after.tsv" "$pid" || bad=1
+  for n in held after; do is_count "$(cat "$d/hyper-$n.txt" 2> /dev/null)" || { echo "not measured: Hyper's window was not captured ($n)"; [ "$bad" = 1 ] || return 3; return 1; }; done
+  if [ "$(cat "$d/hyper-held.txt")" -gt 2 ]; then echo "Hyper is drawn under the pill"; bad=1; fi
+  if [ "$(cat "$d/hyper-after.txt")" -le 2 ]; then echo "Hyper is not back after the pill"; bad=1; fi
+  return "$bad"
+}
+
+# AC-3: <text>: in finish/ and cancel/ the pill is 140 pt (free.tsv) and still there after a click
+# between its buttons (middle.tsv), which opened nothing; one click on ✓ left exactly <text> in the
+# fixture's emptied field and one done dictation more (done.txt), one on ✕ nothing and none.
+pill_buttons_verdict() {
+  local pid=$1 d=$2 bad=0 step want n
+  for step in finish cancel; do
+    pill_over "$d/$step/free.tsv" "$pid" 140 || bad=1
+    pill_over "$d/$step/middle.tsv" "$pid" 140 || { echo "$step: a click between the buttons did something"; bad=1; }
+    if [ -n "$(frame_of "$d/$step/middle.tsv" "$pid" "Quick panel")" ]; then echo "$step: a click between the buttons opened the panel"; bad=1; fi
+    if [ "$(cat "$d/$step/clicked" 2> /dev/null)" != yes ]; then echo "$step: its button was not clicked: no point of it outside Hyper's cell"; bad=1; continue; fi
+    no_pill "$d/$step/after.tsv" "$pid" || bad=1
+    no_press "$d/$step" || bad=1
+    if [ "$step" = finish ]; then want=$3 n=1; else want="" n=0; fi
+    if ! [ -r "$d/$step/value.txt" ] || [ "$(cat "$d/$step/value.txt")" != "$want" ]; then echo "$step: the fixture's field holds '$(cat "$d/$step/value.txt" 2> /dev/null)', not '$want'"; bad=1; fi
+    if [ "$(cat "$d/$step/done.txt" 2> /dev/null)" != "$n" ]; then echo "$step: '$(cat "$d/$step/done.txt" 2> /dev/null)' dictations done, not $n"; bad=1; fi
+  done
+  return "$bad"
+}
+
+# AC-5: in full/ and reduced/ (motion.txt says what macOS asked for), finish/ and cancel/: two
+# clicks on the button PILL_GAP_MS apart (gap.txt). None reached the fixture (presses.txt); after ✕
+# its selection is as it was, after ✓ the caret is at the end of the pasted words. One more click at
+# the same point, a second or more later, does reach it (later.txt). A gap longer than PILL_GAP_MOST
+# (a release the system took late, #1221) proves nothing: not measured.
+# shellcheck disable=SC2034 # read by rig-live.sh
+PILL_GAP_MS=250
+PILL_GAP_MOST=350
+pill_second_click_verdict() {
+  local d bad=0 unread=0 motion step gap n
+  for motion in full reduced; do
+    if [ "$(cat "$2/$motion/motion.txt" 2> /dev/null)" != "$motion" ]; then echo "not measured: motion is not $motion"; unread=1; continue; fi
+    for step in finish cancel; do
+      d="$2/$motion/$step"
+      gap=$(cat "$d/gap.txt" 2> /dev/null)
+      if ! is_count "$gap"; then echo "not measured: $motion, $step: not clicked twice"; unread=1; continue; fi
+      if [ "$gap" -gt "$PILL_GAP_MOST" ]; then echo "not measured: $motion, $step: the clicks were $gap ms apart"; unread=1; continue; fi
+      no_press "$d" || { echo "($motion, $step)"; bad=1; }
+      if [ "$step" = cancel ]; then
+        same_focus "$d" after before || { echo "($motion, $step)"; bad=1; }
+      else
+        n=$(state_of "$d/after.state" text)
+        if ! in_front "$d/after.state" || ! [ "${n:-0}" -gt 0 ] || [ "$(state_of "$d/after.state" sel)" != "$n,0" ]; then
+          echo "$motion, $step: the caret is not at the end of the pasted words: $(cat "$d/after.state" 2> /dev/null)"
+          bad=1
+        fi
+      fi
+      n=$(grep -c . "$d/later.txt" 2> /dev/null)
+      if [ "$n" != 1 ]; then echo "$motion, $step: a click a second later reached the fixture ${n:-0} times, not once"; bad=1; fi
+    done
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$unread" = 0 ] || return 3
+}
+
+# AC-8: <text>: Hyper at a side edge with the panel open and the cursor in its box. box/: during a
+# held dictation the pill is 96 pt, clear of the panel (held.tsv), which stays where before.tsv had
+# it; the box then holds <text> (said.txt), the fixture's field nothing. click/: a click on the pill
+# of a second one closes the panel and leaves the pill (clicked.tsv); <text> ends on the clipboard
+# (clip.txt), and neither in the fixture's field nor in the box when it opens again (said.txt).
+pill_beside_panel_verdict() {
+  local pid=$1 d=$2 text=$3 bad=0 pill panel step
+  [ -s "$d/box/before.tsv" ] || { echo "not measured: the panel's box never had the cursor"; return 3; }
+  pill_over "$d/box/held.tsv" "$pid" 96 || bad=1
+  pill=$(frame_of "$d/box/held.tsv" "$pid" "Dictation pill")
+  panel=$(frame_of "$d/box/held.tsv" "$pid" "Quick panel")
+  if [ -z "$panel" ] || [ "$panel" != "$(frame_of "$d/box/before.tsv" "$pid" "Quick panel")" ]; then echo "the panel moved or went: '$panel', was '$(frame_of "$d/box/before.tsv" "$pid" "Quick panel")'"; bad=1; fi
+  if [ -n "$pill" ] && [ -n "$panel" ] && echo "$pill $panel" | awk '{ exit !($1 < $5 + $7 && $5 < $1 + $3 && $2 < $6 + $8 && $6 < $2 + $4) }'; then echo "the pill ($pill) and the panel ($panel) overlap"; bad=1; fi
+  if [ "$(cat "$d/box/said.txt" 2> /dev/null)" != "$text" ]; then echo "the box holds '$(cat "$d/box/said.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
+  pill_over "$d/click/clicked.tsv" "$pid" 96 || { echo "the dictation did not go on after a click on its pill"; bad=1; }
+  if [ -n "$(frame_of "$d/click/clicked.tsv" "$pid" "Quick panel")" ]; then echo "a click on the pill left the panel open"; bad=1; fi
+  if [ "$(cat "$d/click/clip.txt" 2> /dev/null)" != "$text" ]; then echo "the clipboard holds '$(cat "$d/click/clip.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
+  if ! [ -r "$d/click/said.txt" ] || [ -n "$(cat "$d/click/said.txt")" ]; then echo "the box, open again, does not read empty: '$(cat "$d/click/said.txt" 2> /dev/null)'"; bad=1; fi
+  for step in box click; do
+    if ! [ -r "$d/$step/value.txt" ] || [ -n "$(cat "$d/$step/value.txt")" ]; then echo "$step: the fixture's field does not read empty: '$(cat "$d/$step/value.txt" 2> /dev/null)'"; bad=1; fi
+  done
+  return "$bad"
+}
+
+# AC-9: frames.tsv (`rig-windows frames … "Dictation pill"`): the pill came up while Hyper was being
+# dragged, moved with him PILL_DRAG_MOST pt or more, and kept its offset within 1 pt in every sample.
+PILL_DRAG_MOST=50
+pill_dragged_verdict() {
+  awk -F'\t' -v most="$PILL_DRAG_MOST" '
+    function abs(v) { return v < 0 ? -v : v }
+    /^#/ || NF < 9 || $2 == "-" { next }
+    { if (!start++) x0 = $2 }
+    $6 == "-" { if (!n) before = abs($2 - x0); next }
+    {
+      if (!n++) { fx = $2; dx = $6 - $2; dy = $7 - $3 }
+      off = abs($6 - $2 - dx) > abs($7 - $3 - dy) ? abs($6 - $2 - dx) : abs($7 - $3 - dy)
+      if (off > worst) worst = off
+      if (abs($2 - fx) > moved) moved = abs($2 - fx)
+    }
+    END {
+      if (!start) { print "not measured: no sample of Hyper"; exit 3 }
+      if (!n) { print "no pill in " start " samples"; exit 1 }
+      if (before < 2 || moved < most) { printf "not measured: Hyper moved %.0f pt before the pill and %.0f pt with it\n", before, moved; exit 3 }
+      printf "%d samples with the pill over %.0f pt; its offset held within %.1f pt\n", n, moved, worst
+      exit worst > 1
+    }' "$2/frames.tsv" 2> /dev/null || return $?
+}
+
+# AC-11: with the pill over the fixture's field: held (held.tsv), a click on its outer part changes
+# nothing (clicked.tsv, clicked.state) and does not reach the fixture; the fixture keeps the
+# keyboard and its selection then (against before.state) and hands-free (free.state against
+# rest.state).
+pill_keeps_focus_verdict() {
+  local pid=$1 d=$2 bad=0
+  pill_over "$d/held.tsv" "$pid" 120 || bad=1
+  if [ "$(cat "$d/clicked" 2> /dev/null)" != yes ]; then echo "the pill was not clicked: no point of it outside Hyper's cell"; bad=1; fi
+  pill_over "$d/clicked.tsv" "$pid" 120 || bad=1
+  if [ -n "$(frame_of "$d/clicked.tsv" "$pid" "Quick panel")" ]; then echo "a click on the pill opened the panel"; bad=1; fi
+  pill_over "$d/free.tsv" "$pid" 140 || bad=1
+  no_press "$d" || bad=1
+  same_focus "$d" held before || bad=1
+  same_focus "$d" clicked before || bad=1
+  same_focus "$d" free rest || bad=1
+  return "$bad"
+}
+
+# AC-15: <width>, the display's: the pill in front of Hyper and of the fixture's window that fills
+# the screen (full.tsv), and still there, in front of Hyper, once the fixture left full screen, which
+# is a change of Space (space.tsv). Not measured when the fixture did not fill the screen or leave.
+pill_full_screen_verdict() {
+  local pid=$1 d=$2 width=$3 bad=0 full
+  full=$(fixture_frame "$d/full.tsv")
+  case "$full" in *" ${width:-none}x"*) ;; *) echo "not measured: the fixture did not fill the screen: $full"; return 3 ;; esac
+  pill_over "$d/full.tsv" "$pid" 120 || bad=1
+  if ! awk -F'\t' -v pid="$pid" '$5 == 1 && $2 == pid && $10 == "Dictation pill" { pill = NR } $5 == 1 && $10 == "Rig live fixture" { fixture = NR } END { exit !(pill && fixture && pill < fixture) }' "$d/full.tsv"; then
+    echo "the pill is not in front of the full-screen window"
+    bad=1
+  fi
+  case "$(fixture_frame "$d/space.tsv")" in none | *" ${width}x"*) echo "not measured: the fixture did not leave full screen"; [ "$bad" = 1 ] || return 3 ;; *) pill_over "$d/space.tsv" "$pid" 120 || bad=1 ;; esac
+  return "$bad"
 }
 
 # The tone plays into the virtual input: <input> and <output> devices, and whether the tone is
@@ -1465,16 +1719,17 @@ bubble_still() {
 
 # AC-31: the window numbers to capture, from the same list: the bubble's (the rule above), and the
 # pill's panel, which holds the pill and the cards (the app's one other window on screen above
-# normal windows). Each prints nothing, and fails, unless exactly one window matches.
+# normal windows, the black dictation pill of spec 1364 apart). Each prints nothing, and fails, unless exactly one window matches.
 bubble_window() {
   local found
   found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $1 }' "$1")
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
+panel_windows() { awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 != $9 && $10 != "Dictation pill" { print $1 }' "$1"; }
 panel_window() {
   local found
-  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 != $9 { print $1 }' "$1")
+  found=$(panel_windows "$1" "$2")
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }

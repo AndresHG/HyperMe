@@ -22,8 +22,9 @@ live::secure_field_is_silent
 # AC-31: window captures of the bubble, the pill and the answer card match their approved images
 # in rig/look/.
 live::native_look
-# #1233 AC-3: a dictation held to its limit counts its last seconds down in Hyper's own pill, read
-# from captures of its window, which keeps its size.
+# #1233 AC-3, spec 1364 AC-4: a dictation held to its limit counts its last seconds down in the pill
+# that draws it (Hyper's own, or the black one, by the look the app says), read from captures of that
+# window, which keeps its size.
 live::bubble_countdown
 # #1028: a real click on the app's Dock tile, a real ⌘Tab and a real click on Home keep Home's open
 # correction; a Dock click brings a minimised Home
@@ -139,6 +140,29 @@ live::panel_dictation_pastes_while_busy
 # Issue 561, spec 1049 AC-10 (slice 5): with the rig saying the native panel is key, a dictation
 # for the fixture is only copied: its field stays empty.
 live::panel_key_holds_the_paste
+# Spec 1364, the black dictation pill. Each reads the look the app says at start ("dictation look:
+# black|glass") and asserts that one: with glass, that no pill's window shows during its dictations.
+# AC-2: a real held dictation shows one "Dictation pill" window, 120 by 32, over Hyper, who is not
+# drawn under it, and no words pill; after it the window is gone and Hyper is back.
+live::black_pill_held
+# AC-3: hands-free the pill is 140 pt; a real click between its buttons does nothing, one on ✓
+# pastes once, one on ✕ pastes nothing, each at a point outside Hyper's cell.
+live::black_pill_buttons
+# AC-5: two real clicks 250 ms apart on ✓ and on ✕: none reaches the fixture's field under the pill,
+# a click a second later does; the same with Reduce motion on.
+live::black_pill_second_click
+# AC-8: Hyper at the right edge with the panel open: a click on the pill closes the panel and the
+# words go to the clipboard only; a second dictation lands in the ask box, the pill clear of the
+# panel, which does not move.
+live::black_pill_beside_panel
+# AC-9: a dictation that starts while Hyper is really being dragged: the pill keeps its place on him
+# within 1 pt.
+live::black_pill_dragged
+# AC-11: a real click on the held pill, outside Hyper's cell, changes nothing; the fixture keeps the
+# keyboard and its selection, held and hands-free.
+live::black_pill_keeps_focus
+# AC-15: the pill in front of Hyper and of a full-screen window, and after a change of Space.
+live::black_pill_full_screen
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).
