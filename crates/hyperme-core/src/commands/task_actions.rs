@@ -60,6 +60,13 @@ pub struct Heard<'a> {
     pub it: &'a [TaskId],
 }
 
+/// By hand: `Zone` has no `Debug`, and what was said stays out of any log.
+impl std::fmt::Debug for Heard<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Heard").finish_non_exhaustive()
+    }
+}
+
 /// What a task command changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
