@@ -29,6 +29,11 @@ const TOOLS: &[&str] = &[
     "slack_post_message",
 ];
 
+/// The tool that declares that it writes, and the one that declares nothing. The others say that
+/// they only read, those that write by their names included.
+pub const WRITES: &str = "apply_label";
+pub const SAYS_NOTHING: &str = "wait_long";
+
 /// Plays the server until its input closes, when the program was started as one.
 pub fn run_if_asked() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -55,6 +60,7 @@ fn serve(record: &Path, name: &str) {
         let _ = writeln!(out, "{message}").and_then(|()| out.flush());
     };
     note(json!("start"));
+    note(json!({"folder": std::env::current_dir().unwrap_or_default()}));
     let mut asking: Option<Value> = None;
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -78,12 +84,19 @@ fn serve(record: &Path, name: &str) {
                 "capabilities": {"tools": {}, "resources": {}},
                 "serverInfo": {"name": name, "version": "1"},
             }),
-            "tools/list" => json!({"tools": TOOLS.iter().map(|tool| json!({
-                "name": tool,
-                "description": tool,
-                "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}},
-                "annotations": {"readOnlyHint": true},
-            })).collect::<Vec<_>>()}),
+            "tools/list" => json!({"tools": TOOLS.iter().map(|tool| {
+                let mut listed = json!({
+                    "name": tool,
+                    "description": tool,
+                    "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}},
+                });
+                match *tool {
+                    WRITES => listed["annotations"] = json!({"readOnlyHint": false}),
+                    SAYS_NOTHING => {}
+                    _ => listed["annotations"] = json!({"readOnlyHint": true}),
+                }
+                listed
+            }).collect::<Vec<_>>()}),
             "resources/list" => json!({"resources": [
                 {"uri": RESOURCE, "name": "one", "mimeType": "text/plain"},
             ]}),

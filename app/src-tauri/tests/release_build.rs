@@ -347,13 +347,10 @@ fn a_deep_task_has_no_way_round_the_record() {
     // `look` is asked for the start card and by `as_checked`, which looks again after the read.
     assert_eq!(run.matches("look(").count(), 3);
     assert_eq!(run.matches("as_checked(").count(), 1);
-    // A quit drops nothing, so it ends the run itself.
+    // A quit drops nothing, so it ends the run itself. A restart goes through Exit too (#1465).
     let main = read("app/src-tauri/src/main.rs");
     let exit = main.split_once("RunEvent::Exit =>").unwrap().1;
     assert!(exit[..120].contains("deep_draft::quit("));
-    let home = read("app/src-tauri/src/home.rs");
-    let (before, _) = home.split_once("AppHandle::restart(self)").unwrap();
-    assert!(before[before.len() - 120..].contains("deep_draft::quit("));
     assert!(!run.contains("feature =") && !run.contains("cfg!("));
     for (at, _) in run.match_indices("env::var(") {
         let rest = &run[at..];

@@ -178,7 +178,9 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   can change them and each push to master. The approved images and the bubble's references are
   made on that runner by "Approve images" (`approve-images.yml`, by hand or by the label
   "approve images"), never on a developer's Mac, and committed by the thread; it has read
-  permission only. Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
+  permission only. Its choice `motions` (#1243) makes no approved image: it records the native quick
+  panel opening, hopping, switching tab and closing from the runner's own screen, the window's shadow
+  included, for the design gate (`QuickPanelMotionFrames.swift`; artifact `quick-panel-motions`). Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
   package). The page comparison is Playwright's `ssim-cie94` at 0 differing pixels: pixelmatch
   at 0.2% let a 2-point change of a card's corner radius through on every image (it skips
   anti-aliased pixels), while one machine renders byte for byte the same run to run
@@ -625,10 +627,16 @@ measured, the report ends with an exit other than 0 and every step tagged `live`
 the only red one there is no second try either, and a step on the quarantined check itself is "not
 run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
-In the first seconds of a start the left button can stay down after a posted click (#1221, cause
-not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
-runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
-a click that left the button down says `#1221`; the click is not sent again.
+**A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
+ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
+to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it
+late is not known, and no real mouse was tested. The gesture helper now stays until the button reads
+as posted (2 s at most, then status 3). Keys, moves and scrolls are not waited for: in
+the first 20 s of a start, wait before posting one or check that it arrived; not every check does
+yet. Run 2d clicks the fixture once at that moment: `live::click_at_start_lets_go` is
+red when the button stays down or the system never took the click. Runs 2b to 2h still wait 20 s
+before their first click of a check. A check that is not green after a click that left the button
+down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
@@ -645,7 +653,9 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   `scripts/update-test.sh reopen`, the end to end job's last step, installs the same build at
   /Applications on the runner and runs the command behind "Relaunch HyperMe", clicks a setting's
   "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
-  process. The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
+  process. The setting's restart must also run the old copy's `RunEvent::Exit` before the new one
+  starts, read from `runs.txt` (`rig::note_run`), and keep a dictation in progress with its sound
+  (#1465); for that the step gives the installed copy its permissions (`rig/probe/grant.sh`). The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
   made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
   release's, and the job puts that key's public half in place of the release's.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
@@ -797,7 +807,8 @@ lean on a key Google no longer sends.
 cent for the built-in catalogue, unmeasured) and the most it can cost, with each cleanup answer
 capped at 2000 tokens. `--run --yes-cost <cents>`, at or above that bound, makes one short real
 call per speech and cleanup provider in the owner's terminal, with the dev copy's keys
-(`HyperMe Dev`, read-only), never in CI. Results go to `docs/results/<date>-provider-check.md`
+(`HyperMe Dev`, read-only), never in CI. OpenRouter is checked with an open-weight model, never
+the closed ones the catalogue lists there (`crates/hyperme-core/src/own_runs.rs`). Results go to `docs/results/<date>-provider-check.md`
 and the candidate record. `scripts/provider-files.txt` says which files under
 `crates/hyperme-providers/src/` are provider code for R-4; a new file there must be added to it
 (a test fails otherwise). The logic is a Rust example so nextest runs its tests; shell tests run
@@ -1032,6 +1043,10 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1; built, see [dictation-speech.md](dictation-speech.md)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
+- More Mac capacity ([research](../research/2026-12-24-mac-capacity.md), 24 December 2026; nothing
+  decided). macOS may not run on a computer that is not Apple's, and a Windows or Linux one takes
+  nothing off the Mac queue. While Mac jobs waited, 22 to 24 December, GitHub ran five of ours at
+  once 1% of the time and none 23%, which points to its supply and not to the limit of five.
 
 ## Budgets
 

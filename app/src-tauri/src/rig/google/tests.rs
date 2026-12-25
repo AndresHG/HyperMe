@@ -368,8 +368,18 @@ fn the_seed_is_dated_to_the_run() {
         let date = |t: &hyperme_standin::google::Thread| t.messages[0].internal_date.unwrap();
         assert_eq!(date(moved) - date(was), shift, "{}", moved.id);
     }
+    // The seed has an all-day event of several days, as bare dates; it covers the run's own day.
+    let trip = dated.events.iter().find(|e| e.id == "event-trip").unwrap();
+    assert_eq!(
+        (trip.start.as_str(), trip.end.as_str()),
+        ("2027-01-13", "2027-01-17")
+    );
     for (moved, was) in dated.events.iter().zip(&file.events) {
-        let at = |s: &str| OffsetDateTime::parse(s, &Rfc3339).unwrap();
+        let at = |s: &str| {
+            OffsetDateTime::parse(s, &Rfc3339)
+                .or_else(|_| OffsetDateTime::parse(&format!("{s}T00:00:00Z"), &Rfc3339))
+                .unwrap()
+        };
         assert_eq!(
             ms(at(&moved.start)) - ms(at(&was.start)),
             shift,
