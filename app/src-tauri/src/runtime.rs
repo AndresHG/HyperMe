@@ -3118,7 +3118,7 @@ fn later_choices(app: &AppHandle, serial: Option<u64>, named: Option<&[i64]>, op
 
 /// A choice of Later (spec 1291 R-20, R-23, R-25): it puts off the to-dos of the alert, as the Done
 /// card then says, and no meeting. One that came just after the choices closed still counts. A
-/// second one before the card changed does nothing.
+/// second one before the card changed does nothing, nor does the second of a double click on Later.
 fn put_off_alert(app: &AppHandle, serial: Option<u64>, named: Option<&[i64]>, choice: u8) {
     use crate::tasks::{AT_ITS_TIME, PICK_A_TIME, When};
     let (todos, ahead) = {
@@ -3128,6 +3128,9 @@ fn put_off_alert(app: &AppHandle, serial: Option<u64>, named: Option<&[i64]>, ch
         };
         let todos = up.later(named);
         if todos.is_empty() || (choice == AT_ITS_TIME && up.ahead.is_none()) {
+            return;
+        }
+        if named.is_some() && up.just_opened(Instant::now()) {
             return;
         }
         if choice != PICK_A_TIME {

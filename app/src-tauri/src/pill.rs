@@ -1896,6 +1896,10 @@ pub struct AlertUp {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const CHOOSING_FOR: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// The longest between the two presses of a double click, as macOS has it by default.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+
 impl AlertUp {
     /// The to-dos a press of Later is about: those it shows now and, for a click, only those the
     /// card that was clicked `named` (R-7).
@@ -1904,6 +1908,14 @@ impl AlertUp {
         let mut todos = self.todos.clone();
         todos.retain(|id| named.is_none_or(|named| named.contains(id)));
         todos
+    }
+
+    /// The choices of Later opened so short ago that a click on one is the second of a double click
+    /// on Later. A key means what it says at once.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn just_opened(&self, now: std::time::Instant) -> bool {
+        self.choosing
+            .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_CLICK)
     }
 
     /// How much longer the choices of Later stay open; `None` when they are closed.
@@ -5115,6 +5127,9 @@ mod own_card_tests {
         assert_eq!(left(5_000), Some(std::time::Duration::from_secs(10)));
         assert_eq!((left(15_000), left(60_000)), (None, None));
         assert_eq!(super::AlertUp::default().choosing_left(now), None);
+        let just = |ms| up.just_opened(now + std::time::Duration::from_millis(ms));
+        assert!(just(0) && just(499) && !just(500), "a double click");
+        assert!(!super::AlertUp::default().just_opened(now), "closed");
     }
 
     /// Spec 1291 AC-20 (R-9, R-24): the keys are held anew when ↵ would do something else and when

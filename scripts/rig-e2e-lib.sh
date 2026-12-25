@@ -6744,10 +6744,12 @@ later_click() {
 # later_items: the choices open in the alert, joined with `|`, less each one's time; empty when closed.
 later_items() { js pill "return [...document.querySelectorAll('.task.pick span')].map((s) => s.textContent.trim()).join('|')" | jq -r '. // empty' 2> /dev/null; }
 later_shows() { [ "$(later_items)" = "$1" ]; }
-# later_open <choices>: Later clicked, and those choices are there. Prints why not.
+# later_open <choices>: Later clicked, and those choices are there, past the half second in which a
+# click on one is taken for a double click on Later. Prints why not.
 later_open() {
   until_n 5 later_click "Later" || { echo "no Later on the alert: $(pill_text | tr '\n' ' ')"; return 1; }
   until_n 5 later_shows "$1" || { echo "Later shows '$(later_items)', not '$1'"; return 1; }
+  sleep 1
 }
 later_done() { page_has pill "Put off to"; }
 # AC-20 (R-7, R-20, R-24): Back leaves the alert as it was, and Close ends it: it does not return.
@@ -6919,7 +6921,7 @@ later_on_several() {
     until_n 5 later_done
     done_says=$(pill_text | tr '\n' ' ')
     shot pill "$t"
-    until_n 15 alert_up "Budget call"
+    until_n 25 alert_up "Budget call"
     began=$(date +%s)
     back=$(up_now "Budget call")
     until_n 75 alert_down "Budget call"
