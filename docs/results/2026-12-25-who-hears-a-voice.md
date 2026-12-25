@@ -53,6 +53,9 @@ them sung.
   should be an empty start on purpose.
 - The promise changes: not "if nobody has been heard" but "if nothing has been heard over the noise of the room" (R-53).
 - Calls only at first, not meetings in a room.
+- Closing for real also waits for two other answers of his: "Keep going" on the notice (#1536) and another side with no sound at all (#1537).
+
+The question is on its card, #1560.
 
 If the choice is opened again, the plan's second round comes first (the recognizer and Silero).
 
@@ -64,8 +67,7 @@ If the choice is opened again, the plan's second round comes first (the recogniz
 3. **The classifier's cost was taken on a busy Mac.** One-minute load: careful level 3.4 to 5.7, `earshot` 2.4 to 5.0, classifier 2.3
    to 15.4 (a browser and builds of other sessions).
 4. **Its repeat, before the judging, was discarded**: it was to count only if the load stayed under 8, and it went from 3.3 to 11.0. It
-   gave 1.1% of a core and 126 MB
-   at most, but **99 MB ten seconds after it was let go, against 48 before**; the first try gave 12 against 54. The limit
+   gave 1.1% of a core, 126 MB at most and a worst first load of 242 ms, but **99 MB ten seconds after it was let go, against 48 before**; the first try gave 12 against 54. The limit
    is 10 MB more than before. So whether the classifier gives its memory back is not known. It is out in any
    case; this has to be measured again on a quiet Mac if it ever comes back.
 5. **New lines and size added to the app were not measured**, though the plan promised them: no option is built into the app. New

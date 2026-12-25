@@ -47,7 +47,8 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - With cleanup on this Mac there may be no notes: the model tried cannot write them, and R-27 promises them. The owner's, after the paid part.
 - Memory in the hour: the recognizers' part alone grows about 9 MB, at 8 times real speed, against the rule's 10 for everything. A night's run at real speed comes next; the rule itself is judged in slice 1, with capture and the window.
 - Who writes the notes: a full choice, planned in the spec's section 7. Its free part is done. He said yes to the paid part on 24 December, up to USD 10, and starts it himself (7.1).
-- What hears that somebody speaks, for the start with nobody: planned, not run ([who hears a voice](../research/2026-12-25-who-hears-a-voice.md), #1384).
+- What hears that somebody speaks, for the start with nobody: [run on 25 December](../results/2026-12-25-who-hears-a-voice.md) (#1384). By the rule only the careful level passes, and in a room with
+  somebody in it it may hardly ever close: whether to try it on his first 10 calls, closing nothing, is his (#1560).
   With it, two answers of the owner's: "Keep going" on the notice (OPEN 3) and a call whose other side gives only zeros (OPEN 5, spec 6.2). The code holds
   a proposal for each, not the approved text, and is not turned on before he answers. Then it first only writes down what it would have done, on his first calls.
 - Real meetings for the second reading (7.2): everybody on them has agreed, and none is of his day job. None is known yet; where they come from is the owner's.
