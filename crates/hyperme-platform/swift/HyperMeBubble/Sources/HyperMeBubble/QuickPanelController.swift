@@ -591,7 +591,7 @@ final class QuickPanelController {
 
     // MARK: Events
 
-    /// Where Swift put the panel, or is putting it (a hop, a spring), and on which side.
+    /// Where Swift put the panel, or is putting it (a spring), and on which side.
     private func emitPlaced(_ f: NSRect, _ side: UInt8) {
         emit(.placed, PlacedEvent(
             frame: PlacedFrame(f), side: panelSideNames[Int(side) - 1],
