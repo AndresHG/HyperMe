@@ -98,6 +98,8 @@ fn reads_reminders_in_spanish() {
             ("pasado mañana", "28 09:00"),
             ("el viernes", "27 09:00"),
             ("viernes a las 5", "27 17:00"),
+            ("jueves a las 8", "03 08:00"),
+            ("jueves a las 8 de la tarde", "03 20:00"),
             ("viernes a las 8", "27 08:00"),
             ("viernes a las 8 de la tarde", "27 20:00"),
             ("dentro de 3 días", "29 09:00"),
