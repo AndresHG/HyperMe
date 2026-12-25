@@ -43,6 +43,12 @@ jsonschema = { version = "0.63", default-features = false }
 # card's Open may follow it (spec 232 R-29; security review of PR 517). Already in the tree
 # through reqwest and jsonschema; MIT OR Apache-2.0.
 url = "2.5"
+# Undoes percent-encoding before what a deep run sends is compared with what it read (spec 507,
+# R-14a). By url's authors and already in the tree through it; MIT OR Apache-2.0.
+percent-encoding = "2.3"
+# One form for `ñ` and full-width letters before the same comparison, and for file names, as the
+# Mac's disk does. By the unicode-rs team and already in the tree through rmcp; MIT OR Apache-2.0.
+unicode-normalization = "0.1"
 # The Unicode general category of a character, so the untrusted-text wrapper drops every format
 # character (Cf), the tag block included (#416). Already in the tree through jsonschema and rmcp;
 # Apache-2.0.
@@ -52,6 +58,8 @@ unicode-general-category = "1.1.0"
 specta = ["dep:specta"]
 
 [dev-dependencies]
+# Makes the odd spellings that no one writes by hand in the tests of what a deep run may do.
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 time = { workspace = true, features = ["macros"] }
 # Tests run the state machine on a runtime with a paused, manually advanced clock.
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
