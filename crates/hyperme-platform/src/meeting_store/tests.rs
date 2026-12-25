@@ -2,9 +2,27 @@
 
 use std::path::Path;
 
+use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::tasks::Source;
 
 use super::*;
+
+/// What every meeting here lost, and what every reading found.
+const LOST: Gap = Gap {
+    side: TurnSide::Them,
+    from_ms: 3_000,
+    to_ms: 5_500,
+};
+const SIDES: [ReadSide; 2] = [
+    ReadSide {
+        side: TurnSide::Me,
+        had: Had::Words,
+    },
+    ReadSide {
+        side: TurnSide::Them,
+        had: Had::SoundNoWords,
+    },
+];
 
 struct Place {
     dir: PathBuf,
@@ -33,7 +51,7 @@ impl Place {
     /// One that has ended, with every step running by itself.
     fn meeting(&self) -> MeetingId {
         let id = self.recorded(&[Step::Read, Step::Clean, Step::Notes]);
-        self.store.end(&id, 8_000).unwrap();
+        self.store.end(&id, 8_000, &[LOST]).unwrap();
         id
     }
 
@@ -70,7 +88,9 @@ impl Place {
     fn read(&self, id: &MeetingId, turns: &[NewTurn]) -> Vec<Turn> {
         let run = self.begin(id, Step::Read);
         assert_eq!(
-            self.store.save_reading(&run, "es-ES", turns).unwrap(),
+            self.store
+                .save_reading(&run, "es-ES", &SIDES, turns)
+                .unwrap(),
             Saved::Yes
         );
         self.store.turns(id).unwrap()
@@ -233,7 +253,7 @@ fn readings_and_fixes() {
     place.relaunch();
     assert_eq!(place.step(&id, Step::Read).state, StepState::CutOff);
     assert_eq!(
-        place.store.save_reading(&cut, "es-ES", &[]).unwrap(),
+        place.store.save_reading(&cut, "es-ES", &[], &[]).unwrap(),
         Saved::No
     );
 
@@ -248,9 +268,12 @@ fn readings_and_fixes() {
     place.store.delete(&id, 9_000).unwrap();
     std::fs::create_dir_all(&sound).unwrap();
     std::fs::write(sound.join("me.wav"), "left").unwrap();
-    let saved = place
-        .store
-        .save_reading(&running, "es-ES", &[turn(TurnSide::Me, 0, 1, "late")]);
+    let saved = place.store.save_reading(
+        &running,
+        "es-ES",
+        &SIDES,
+        &[turn(TurnSide::Me, 0, 1, "late")],
+    );
     assert_eq!(saved.unwrap(), Saved::No);
     assert_eq!(
         place.store.begin(&id, Step::Read, "", "", true, 0).unwrap(),
@@ -360,7 +383,10 @@ fn erase_reaches_every_reading() {
         turn(TurnSide::Them, 0, 10_000, "charlie-three"),
     ];
     assert_eq!(
-        place.store.save_reading(&run, "es-ES", &again).unwrap(),
+        place
+            .store
+            .save_reading(&run, "es-ES", &SIDES, &again)
+            .unwrap(),
         Saved::WaitsAgain
     );
     let third = place.read(&id, &again);
@@ -443,6 +469,7 @@ fn nothing_left() {
                 &format!("secret{m}x note {n}"),
             );
         }
+        assert!(place.count("meeting_side") > 0 && place.count("meeting_gap") > 0);
         let db = place.store.tasks.db();
         db.execute(
             "UPDATE meeting SET title = ?2, event_title = ?2 WHERE id = ?1",
@@ -474,6 +501,8 @@ fn nothing_left() {
         "meeting_item",
         "meeting_quote",
         "meeting_step",
+        "meeting_side",
+        "meeting_gap",
     ] {
         assert_eq!(place.count(table), 0, "{table}");
     }
@@ -493,7 +522,7 @@ fn the_sound_goes_alone() {
     let mut place = Place::new("sound");
     let id = place.meeting();
     place.read(&id, &[turn(TurnSide::Room, 0, 1_000, "words")]);
-    place.store.end(&id, 70_000).unwrap();
+    place.store.end(&id, 70_000, &[]).unwrap();
     let before = place.store.meeting(&id).unwrap().unwrap();
     assert_eq!(
         (before.ended_ms, before.sound, before.reading),
@@ -506,7 +535,7 @@ fn the_sound_goes_alone() {
     place.relaunch();
     assert!(place.sound(&id).exists());
 
-    place.store.remove_sound(&id).unwrap();
+    assert!(place.store.remove_sound(&id).unwrap());
     assert!(!place.sound(&id).exists());
     std::fs::create_dir_all(place.sound(&id)).unwrap();
     place.relaunch();
@@ -519,6 +548,108 @@ fn the_sound_goes_alone() {
         }
     );
     assert_eq!(place.store.turns(&id).unwrap()[0].words(), "words");
+}
+
+/// AC-16 and AC-36: what each side had comes back with the reading that is shown, also when its
+/// words were forgotten; the gaps are those of the first close; and why a reading could not be made
+/// stays until another begins.
+#[test]
+fn each_side_and_its_gaps_come_back() {
+    let mut place = Place::new("each-side");
+    let id = place.recorded(&[Step::Read]);
+    let early = Gap {
+        side: TurnSide::Me,
+        from_ms: 0,
+        to_ms: 400,
+    };
+    place.store.end(&id, 8_000, &[LOST, early]).unwrap();
+    place.store.end(&id, 9_000, &[LOST]).unwrap();
+    place.store.say_not_read(&id, "no recognizer").unwrap();
+    place.relaunch();
+    let meeting = |place: &Place| place.store.meeting(&id).unwrap().unwrap();
+    let before = meeting(&place);
+    assert_eq!(before.gaps, [early, LOST]);
+    assert!(before.sides.is_empty());
+    assert_eq!(before.not_read.as_deref(), Some("no recognizer"));
+
+    let read = place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "words")]);
+    assert_eq!(meeting(&place).sides, SIDES);
+    assert_eq!(meeting(&place).not_read, None);
+    place.store.erase(&[read[0].id]).unwrap();
+    assert_eq!(meeting(&place).sides, SIDES);
+
+    let none = [TurnSide::Me, TurnSide::Them].map(|side| ReadSide {
+        side,
+        had: Had::NoFile,
+    });
+    let run = place.begin(&id, Step::Read);
+    let saved = place.store.save_reading(&run, "es-ES", &none, &[]);
+    assert_eq!(saved.unwrap(), Saved::Yes);
+    let after = meeting(&place);
+    assert_eq!((after.sides, after.gaps), (none.to_vec(), before.gaps));
+}
+
+/// 1356 AC-1, AC-3, and spec 1293's AC-17: after 30 days the sound of a meeting that was read is
+/// gone and nothing else is. One that is recorded, and one whose reading failed, keep theirs.
+#[test]
+fn old_sound_is_deleted_and_nothing_else() {
+    const DAYS_30: i64 = 30 * 24 * 60 * 60 * 1000;
+    let mut place = Place::new("old-sound");
+    let old = place.meeting();
+    let turns = place.read(&old, &[turn(TurnSide::Me, 0, 1_000, "words")]);
+    let task = todo(&place.store, "a to-do");
+    place.item(&old, "accepted", Some(task), &[turns[0].id], "words");
+    let recorded = place.recorded(&[Step::Read]);
+    let unread = place.meeting();
+    let run = place.begin(&unread, Step::Read);
+    assert_eq!(
+        place.store.end_step(&run, StepState::Failed).unwrap(),
+        Saved::Yes
+    );
+    let kept = |place: &Place| {
+        let meeting = place.store.meeting(&old).unwrap().unwrap();
+        let (turns, items) = (place.store.turns(&old), place.store.items(&old));
+        (meeting, turns.unwrap(), items.unwrap(), place.count("task"))
+    };
+    let before = kept(&place);
+
+    let sweep = |place: &Place, now_ms| {
+        delete_old_sound(&place.store, KeepSound::ThirtyDays, now_ms).unwrap()
+    };
+    assert!(sweep(&place, 8_000 + DAYS_30 - 1).is_empty());
+    assert_eq!(sweep(&place, 8_000 + DAYS_30), [old.clone()]);
+    assert!(!place.sound(&old).exists());
+    let mut after = kept(&place);
+    assert_eq!(after.0.sound, Sound::Gone, "what the page reads");
+    after.0.sound = Sound::Kept;
+    assert_eq!(after, before);
+
+    // A second time there is nothing to do, and the others stay, however long it takes.
+    assert!(sweep(&place, i64::MAX).is_empty());
+    place.relaunch();
+    for id in [&recorded, &unread] {
+        assert!(place.sound(id).join("me.wav").exists());
+    }
+}
+
+/// 1356 AC-3: a reading that began after somebody looked still keeps its sound.
+#[test]
+fn the_sound_stays_while_it_is_recorded_or_read() {
+    let place = Place::new("in-use");
+    let id = place.recorded(&[Step::Read]);
+    assert!(!place.store.remove_sound(&id).unwrap());
+    place.store.end(&id, 8_000, &[]).unwrap();
+    let run = place.begin(&id, Step::Read);
+    assert!(!place.store.remove_sound(&id).unwrap());
+    assert!(place.sound(&id).join("me.wav").exists());
+    assert_eq!(
+        place.store.end_step(&run, StepState::Failed).unwrap(),
+        Saved::Yes
+    );
+    assert!(place.store.remove_sound(&id).unwrap());
+    assert!(!place.sound(&id).exists());
+    let late = place.store.begin(&id, Step::Read, "s", "m", true, 9_000);
+    assert_eq!(late.unwrap(), None, "half of it could still be there");
 }
 
 /// The to-dos' own work goes on beside it: one that goes away takes nothing of the notes with it.
@@ -959,6 +1090,11 @@ fn notes_made_again_keep_his_answers() {
     place.note(&id, lines(&read, " 2"));
     assert_eq!(place.texts(&id), of(&again));
     assert_eq!(place.count("task"), 1);
+    assert_eq!(
+        place.count("task WHERE title = 'Mandar el informe a Ana'"),
+        1,
+        "with the title he gave it"
+    );
     assert!(task.is_some());
 }
 
@@ -1383,7 +1519,7 @@ fn only_what_was_asked_for_runs_by_itself() {
     assert!(set(&place, &id, Step::Notes, false).unwrap());
     assert!(!set(&place, &id, Step::Notes, false).unwrap());
     assert_eq!(steps(&place, &id), [read]);
-    place.store.end(&id, 9_000).unwrap();
+    place.store.end(&id, 9_000, &[]).unwrap();
     assert!(!set(&place, &id, Step::Notes, true).unwrap());
     assert_eq!(begin(&place, &id, Step::Notes, true), None, "turned off");
     let words = place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "alpha")]);

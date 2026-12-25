@@ -87,6 +87,16 @@ pub enum StartedBy {
     Room,
 }
 
+impl StartedBy {
+    /// The sides whose sound it should have.
+    pub fn sides(self) -> &'static [TurnSide] {
+        match self {
+            StartedBy::Card | StartedBy::Hand => &[TurnSide::Me, TurnSide::Them],
+            StartedBy::Room => &[TurnSide::Room],
+        }
+    }
+}
+
 /// Who cleans the text of a meeting and writes its notes (R-27), the strictest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -141,10 +151,43 @@ pub struct Meeting {
     pub sound: Sound,
     /// The number of the reading shown now.
     pub reading: Option<u32>,
+    /// What that reading found on each side it should have, before anything was forgotten. Empty
+    /// with no reading.
+    pub sides: Vec<ReadSide>,
+    /// When a side was lost while it was recorded (R-30), in order of time.
+    pub gaps: Vec<Gap>,
+    /// Why the last try to read its sound gave no reading. It never holds words of the meeting.
+    pub not_read: Option<String>,
+}
+
+/// One side of a reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadSide {
+    pub side: TurnSide,
+    pub had: Had,
+}
+
+/// What a reading found on one side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Had {
+    Words,
+    Silence,
+    /// Sound that is not silence, and nobody heard: noise, music or another language.
+    SoundNoWords,
+    /// Its sound is not there: no file, or one where nothing was recorded.
+    NoFile,
+}
+
+/// A stretch with no sound of one side, from the start of the meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gap {
+    pub side: TurnSide,
+    pub from_ms: i64,
+    pub to_ms: i64,
 }
 
 /// Whose sound a turn comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TurnSide {
     Me,
     Them,
@@ -268,12 +311,14 @@ pub trait MeetingStore: Send + Sync {
     /// Writes the meeting down, with the steps that run by themselves when it ends as waiting.
     /// [`Step::Clean`] is one only beside [`Step::Notes`], since its text goes to the same place.
     fn create(&self, meeting: &NewMeeting, by_themselves: &[Step]) -> Result<MeetingId, Error>;
-    /// Writes down when it ended. A second call changes nothing.
-    fn end(&self, id: &MeetingId, ended_ms: i64) -> Result<(), Error>;
+    /// Writes down when it ended, and when a side was lost. A second call changes nothing.
+    fn end(&self, id: &MeetingId, ended_ms: i64, gaps: &[Gap]) -> Result<(), Error>;
     /// `None` when there is none or it was deleted.
     fn meeting(&self, id: &MeetingId) -> Result<Option<Meeting>, Error>;
     /// Every meeting, the newest first.
     fn all(&self) -> Result<Vec<MeetingId>, Error>;
+    /// The meetings with no end: the one that is recorded, and those a crash cut.
+    fn left_open(&self) -> Result<Vec<MeetingId>, Error>;
     /// The closed meetings with a step that runs by itself and has not ended, the newest first. One
     /// that is running counts, since its run may have been dropped: who runs it knows.
     fn left_to_do(&self) -> Result<Vec<MeetingId>, Error>;
@@ -287,7 +332,8 @@ pub trait MeetingStore: Send + Sync {
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error>;
     /// Begins a step with the service and model that do it. With `by_itself` it begins only if the
     /// step still runs by itself; without it, it comes from a press, and is one from then on.
-    /// `None` when it may not begin, or the meeting is still recorded or gone.
+    /// `None` when it may not begin, the meeting is still recorded or gone, or it is a
+    /// [`Step::Read`] and the sound is gone.
     fn begin(
         &self,
         id: &MeetingId,
@@ -301,7 +347,16 @@ pub trait MeetingStore: Send + Sync {
     fn steps(&self, id: &MeetingId) -> Result<Vec<StepLine>, Error>;
     /// Ends a [`Step::Read`] with a new reading, which becomes the one shown. What was forgotten
     /// before is blank in it too. The turns of the readings before stay, unseen.
-    fn save_reading(&self, run: &Run, language: &str, turns: &[NewTurn]) -> Result<Saved, Error>;
+    fn save_reading(
+        &self,
+        run: &Run,
+        language: &str,
+        sides: &[ReadSide],
+        turns: &[NewTurn],
+    ) -> Result<Saved, Error>;
+    /// Keeps why its sound could not be read ([`Meeting::not_read`]), until a reading begins. It
+    /// changes nothing once the sound is gone. `why` must hold no words of the meeting.
+    fn say_not_read(&self, id: &MeetingId, why: &str) -> Result<(), Error>;
     /// Ends a [`Step::Clean`] with the cleaned words of the turns that changed.
     fn save_cleaned(&self, run: &Run, words: &[(TurnId, String)]) -> Result<Saved, Error>;
     /// Ends a step with nothing to save.
@@ -342,8 +397,13 @@ pub trait MeetingStore: Send + Sync {
     /// Makes an open item that waits the user's own (R-38). `false` when it does not wait.
     fn make_mine(&self, item: ItemId) -> Result<bool, Error>;
 
-    /// Deletes the sound; everything else stays (R-43).
-    fn remove_sound(&self, id: &MeetingId) -> Result<(), Error>;
+    /// Every meeting whose sound is kept, the oldest first.
+    fn with_sound(&self) -> Result<Vec<MeetingId>, Error>;
+    /// Deletes the sound; everything else stays (R-43). `false`, and nothing is deleted, while the
+    /// meeting is recorded or read, or when it is gone. A reading that waited has failed, which
+    /// [`Meeting::not_read`] says, and so has every step that waited for it when there is no other
+    /// reading.
+    fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error>;
     /// Deletes everything of a meeting but its id and the date (R-42). Accepted to-dos stay.
     /// Running it twice does no harm.
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error>;

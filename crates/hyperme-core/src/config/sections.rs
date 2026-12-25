@@ -235,13 +235,20 @@ pub struct Preview {
 pub struct Meetings {
     /// Who cleans a meeting's text and writes its notes (R-27).
     pub cleanup: MeetingCleanup,
+    /// When a meeting's sound is deleted (R-40): `until-notes`, `7-days` or `30-days`.
+    pub keep_sound: KeepSound,
+    /// "Make the notes when a meeting ends" (R-55): where the switch of a new meeting starts.
+    pub make_notes: bool,
 }
 
 impl Default for Meetings {
-    /// Off until the card names the service that reads (R-20, slice 2-6), whatever comes after.
+    /// Cleanup is off until the card names the service that reads (R-20, slice 2-6), whatever
+    /// comes after.
     fn default() -> Self {
         Meetings {
             cleanup: MeetingCleanup::Off,
+            keep_sound: KeepSound::default(),
+            make_notes: true,
         }
     }
 }

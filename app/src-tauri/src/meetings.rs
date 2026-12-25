@@ -17,7 +17,7 @@ use hyperme_core::meeting_card::name_of;
 use hyperme_core::meeting_notes::{Guest, Kind, Owner, raw_matters, shown};
 use hyperme_core::meeting_steps::{MeetingReader, Pressed, Steps, StepsHost};
 use hyperme_core::meeting_store::{
-    Item, ItemState, Meeting, MeetingId, MeetingStore, NewMeeting, Sound, StartedBy, Step,
+    Gap, Had, Item, ItemState, Meeting, MeetingId, MeetingStore, NewMeeting, ReadSide, Sound, Step,
     StepLine, StepState, Turn, TurnSide,
 };
 use hyperme_core::tasks::{Due, NewTask, Source};
@@ -254,55 +254,6 @@ pub struct Kept {
     pub guests: Vec<Guest>,
 }
 
-/// What is missing from a meeting's text. **[`Heard::of`] is the one place where the store's values
-/// go in.** [`ReadSide`], [`Had`] and [`Gap`] are those of `meeting_store` on the reader's branch:
-/// when it is joined, they are imported from there instead.
-struct Heard {
-    sides: Vec<ReadSide>,
-    gaps: Vec<Gap>,
-    /// Why the last try gave no reading, in technical words that the page never shows.
-    not_read: Option<String>,
-}
-
-struct ReadSide {
-    side: TurnSide,
-    had: Had,
-}
-
-#[allow(dead_code, reason = "the store does not say it before the join")]
-enum Had {
-    Words,
-    Silence,
-    SoundNoWords,
-    NoFile,
-}
-
-#[allow(dead_code, reason = "the store does not say it before the join")]
-struct Gap {
-    side: TurnSide,
-    from_ms: i64,
-    to_ms: i64,
-}
-
-impl Heard {
-    /// Until the join every side counts as heard, so the page warns of nothing.
-    fn of(meeting: &Meeting) -> Self {
-        let sides: &[TurnSide] = match meeting.start.started_by {
-            StartedBy::Room => &[TurnSide::Room],
-            StartedBy::Card | StartedBy::Hand => &[TurnSide::Me, TurnSide::Them],
-        };
-        let heard = |side: &TurnSide| ReadSide {
-            side: *side,
-            had: Had::Words,
-        };
-        Heard {
-            sides: sides.iter().map(heard).collect(),
-            gaps: vec![],
-            not_read: None,
-        }
-    }
-}
-
 fn side(read: &ReadSide) -> MeetingSide {
     MeetingSide {
         side: side_key(read.side),
@@ -363,7 +314,7 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         }
     }
     let silent = line_of(&kept.steps, Step::Read).is_some_and(|l| l.state == StepState::Empty);
-    let (lines, heard) = (kept.items.iter(), Heard::of(meeting));
+    let lines = kept.items.iter();
     MeetingPage {
         sign: sign.unwrap_or_default().to_owned(),
         notes_by_themselves: line_of(&kept.steps, Step::Notes).is_some_and(|line| line.by_itself),
@@ -378,9 +329,9 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
             _ => "",
         },
         lines: lines.filter_map(|item| line(item, &kept.guests)).collect(),
-        sides: heard.sides.iter().map(side).collect(),
-        gaps: heard.gaps.iter().map(gap).collect(),
-        not_read: heard.not_read.is_some(),
+        sides: meeting.sides.iter().map(side).collect(),
+        gaps: meeting.gaps.iter().map(gap).collect(),
+        not_read: meeting.not_read.is_some(),
         turns: kept.turns.iter().filter(|t| !t.erased).map(turn).collect(),
         id: listed.id,
         title: listed.title,
@@ -883,7 +834,7 @@ mod tests {
     use hyperme_core::config::DEFAULT_CONFIG;
     use hyperme_core::meeting_notes::{Line, Quote};
     use hyperme_core::meeting_store::{
-        ItemId, MeetingCleanup, PersonId, Service, TurnId, WordsFrom,
+        ItemId, MeetingCleanup, PersonId, Service, StartedBy, TurnId, WordsFrom,
     };
     use time::macros::date;
 
@@ -916,6 +867,9 @@ mod tests {
             title: None,
             sound: Sound::Kept,
             reading: Some(1),
+            sides: vec![],
+            gaps: vec![],
+            not_read: None,
         }
     }
 
