@@ -5,6 +5,7 @@
 mod ax;
 #[cfg(target_os = "macos")]
 pub mod bubble;
+pub mod call_sense;
 pub mod card_keys;
 pub mod crash;
 pub mod dictionary_store;
