@@ -126,6 +126,13 @@ else
   not_ok "the gesture helper and the live fixture refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/swiftc.out" 2> /dev/null))"
 fi
 
+# #1221: how the gesture helper waits for the button, with a made-up button and clock.
+if bash "$root/rig/fixture/test-button-wait.sh" > "$scratch/wait.out" 2>&1; then
+  ok "#1221: the gesture helper waits for a late press and release, and says when one is never taken"
+else
+  not_ok "#1221: the gesture helper waits for a late press and release, and says when one is never taken ($(head -c 200 "$scratch/wait.out"))"
+fi
+
 # Spec 1049, slice 0: the quick panel spike's job script (it starts a rig build and runs the
 # gesture helper), the spike (it posts a drag and keys) and its idle programs (they open a window).
 # Called with no arguments, and the spike with none either: past a broken guard each stops at its
