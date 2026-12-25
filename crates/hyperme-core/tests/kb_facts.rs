@@ -1404,6 +1404,11 @@ fn a_line_from_another_page_by_hand() {
     assert!(done.struck.is_empty() && done.differ.is_empty(), "{done:?}");
     assert!(copies::first(&pages(&all), "").edits.is_empty());
 
+    // The link taken off at home instead: that page's line goes, and the other says the new words.
+    let (done, unlinked) = three(&was, &edit(0, "[[Acme]]", "Acme"));
+    assert_eq!(unlinked, all);
+    assert!(done.struck.is_empty() && done.differ.is_empty(), "{done:?}");
+
     // Deleted at home: from everywhere, and not learned again.
     let (done, all) = three(&was, &edit(0, &gone, ""));
     assert_eq!(
@@ -1938,6 +1943,55 @@ fn an_unsure_link_asks() {
                 usize::from(sure),
                 "{other} {was_deleted} {done:?}"
             );
+        }
+    }
+}
+
+/// R-10, R-16: only a link that is gone and may have been to that page asks. One still in the words, or one
+/// to a page that never was, does not, also while a page's header cannot be read.
+#[test]
+fn a_link_that_stays_or_leads_nowhere_does_not_ask() {
+    let names = "aliases: [Acme Inc]\n";
+    let texts = |home: &str, copy: &str| {
+        [
+            format!("---\nid: alex\ntype: person\n---\n## Now\n{home}\n"),
+            format!(
+                "---\nid: acme\ntype: organisation\n{names}---\n## Now\n### From other pages\n{copy}\n"
+            ),
+        ]
+    };
+    for (was, now) in [
+        ("works at [[Acme Inc]]", "leads [[Acme Inc]]"),
+        ("works with [[Nobody]]", "works with Nobody"),
+    ] {
+        let [was, now] = [was, now].map(|words| format!("- {words} · told ^f8d1x0m4rt"));
+        for other in ["my ideas\n", "---\nid: [\n---\n"] {
+            let known = texts(&was, &was).map(|text| known(&text));
+            let edited = texts(&now, &was);
+            let at = |n: usize| Page {
+                id: IDS[n].0,
+                path: IDS[n].1,
+                text: &edited[n],
+            };
+            let ideas = Page {
+                id: "",
+                path: "people/ideas.md",
+                text: other,
+            };
+            let all = [at(0), at(1), ideas];
+            let before = [0, 1].map(|n| Before {
+                page: IDS[n].0,
+                path: IDS[n].1,
+                facts: &known[n],
+                now: Now::Read,
+            });
+            let done = copies::by_hand(&before, &all[..2], &Names::of(&all), || unreachable!());
+            assert!(done.differ.is_empty(), "{now} {other} {done:?}");
+            let to: Vec<_> = done.edits.iter().map(|e| (&*e.page, &e.edit.to)).collect();
+            let [("acme", Some(line))] = to[..] else {
+                panic!("{now} {other} {done:?}");
+            };
+            assert_eq!((line.section, &line.line), (Section::Others, &now));
         }
     }
 }
