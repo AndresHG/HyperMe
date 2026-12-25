@@ -125,6 +125,9 @@ tests="$tests panel_chat_empty"
 # #1333: History with history off lists the failed dictations a page at a time, in a start of its
 # own (`historyoff`) whose config the run turns history off in, over a seeded store.
 tests="$tests history_off_loads_in_pages"
+# #1486, #1539: with history off, nothing of a cancelled dictation is left once Undo is over. The
+# same start, last.
+tests="$tests a_cancelled_dictation_leaves_nothing_with_history_off"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
@@ -3908,8 +3911,9 @@ cancelled_verdict() {
 }
 cancelled_row() { sql "SELECT state || '|' || coalesce(message, '') || '|' || (audio_bytes > 44) || '|' || (text IS NOT NULL) FROM dictations WHERE id = $1"; }
 # AC-1, AC-2: Esc while the words are on their way: the pill offers Undo, and a click on it brings
-# that dictation back, pasted with its words (the start says the same words each time). AC-3: with no click the offer goes, and the dictation stays in the
-# history as cancelled, with its sound, also once the words would have come.
+# that dictation back, pasted with its words (the start says the same words each time). AC-3,
+# #1539: with no click the offer goes, and the dictation stays in the history as cancelled, with
+# its sound, also once the words would have come; History shows it, with Retry.
 esc_after_the_release_can_be_undone() {
   local t=esc_after_the_release_can_be_undone why="" was id words nth
   clear_pill
@@ -3950,10 +3954,57 @@ esc_after_the_release_can_be_undone() {
             elif [ "$(sql "SELECT max(id) FROM dictations")" -le "$id" ]; then
               why="the second cancelled dictation left no row"
             else
-              why=$(cancelled_verdict "$(cancelled_row "$(sql "SELECT max(id) FROM dictations")")")
+              id=$(sql "SELECT max(id) FROM dictations")
+              if why=$(cancelled_verdict "$(cancelled_row "$id")"); then
+                open_home history
+                if ! until_n 15 cancelled_on_page "$id"; then
+                  why="History does not show the cancelled dictation with Retry: $(js home 'return document.body.innerText.slice(0, 300)')"
+                fi
+                shot home history-cancelled
+                gone_home
+              fi
             fi
           fi
         fi
+      fi
+    fi
+  fi
+  speech_hold off
+  clear_pill
+  report "$t" "$why"
+}
+
+# cancelled_on_page <id>: History lists that dictation as cancelled, with Retry.
+cancelled_on_page() {
+  [ "$(js home "const row = document.querySelector('#page-history .row[data-id=\"$1\"]');
+    return !!row && row.innerText.includes('Cancelled') && row.querySelector('.retry')?.textContent === 'Retry'")" = true ]
+}
+# left_of <id>: what the store holds of a dictation: `<rows>|<sound files>`.
+left_of() {
+  local files=0
+  if [ -e "$data_dir/history/audio/$1.wav" ]; then files=1; fi
+  echo "$(sql "SELECT count(*) FROM dictations WHERE id = $1")|$files"
+}
+left_is() { [ "$(left_of "$1")" = "$2" ]; }
+# AC-3, #1539: with history off, a cancelled dictation is kept only while Undo is offered: then
+# its row and its sound file are gone, and stay gone once the words would have come.
+a_cancelled_dictation_leaves_nothing_with_history_off() {
+  local t=a_cancelled_dictation_leaves_nothing_with_history_off why="" was id
+  clear_pill
+  was=$(sql "SELECT coalesce(max(id), 0) FROM dictations")
+  if why=$(cancel_after_release); then
+    if ! until_n 3 undo_shown; then
+      why="after Esc the pill did not offer '$UNDO_LABEL': $(pill_view_now)"
+    else
+      id=$(sql "SELECT max(id) FROM dictations")
+      if [ "${id:-0}" -le "${was:-0}" ] || ! left_is "$id" "1|1"; then
+        why="while Undo is offered the store holds '$(left_of "${id:-0}")' (rows, sound files) of dictation ${id:-none}, not 1|1"
+      elif ! until_n 8 left_is "$id" "0|0"; then
+        why="8 s after Esc the store still holds '$(left_of "$id")' (rows, sound files) of the cancelled dictation"
+      else
+        speech_hold off
+        sleep 3
+        if ! left_is "$id" "0|0"; then why="once its words came the store holds '$(left_of "$id")' (rows, sound files) of the cancelled dictation"; fi
       fi
     fi
   fi
@@ -6321,7 +6372,7 @@ start_of() {
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
-    history_off_loads_in_pages) echo historyoff ;;
+    history_off_loads_in_pages | a_cancelled_dictation_leaves_nothing_with_history_off) echo historyoff ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     esc_after_the_release_can_be_undone) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;

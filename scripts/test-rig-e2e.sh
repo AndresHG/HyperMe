@@ -813,6 +813,22 @@ verdict_is 0 "#1486 AC-3: cancelled, with its sound and no words, is green" canc
 verdict_is 1 "#1486 AC-3: cancelled without its sound is red" cancelled_is "failed|Cancelled|0|0"
 verdict_is 1 "#1486 AC-3: words that came by themselves are red" cancelled_is "done||1|1"
 verdict_is 1 "#1486 AC-3: no row is red" cancelled_is ""
+# #1539: what is left of a dictation with history off (left_of), over the store seeded above.
+left_reads() { # <id> <want>
+  (
+    setup leftof > /dev/null
+    data_dir="$scratch/leftof-data"
+    mkdir -p "$data_dir"
+    cp -R "$scratch/historyoff/history" "$data_dir/"
+    sqlite3 "$data_dir/history/history.sqlite3" "DELETE FROM dictations WHERE id IN (2, 3)"
+    rm "$data_dir/history/audio/3.wav"
+    left_is "$1" "$2"
+  )
+}
+verdict_is 0 "#1539: a dictation with its row and its sound is seen" left_reads 1 "1|1"
+verdict_is 0 "#1539: a sound file left without its row is seen" left_reads 2 "0|1"
+verdict_is 0 "#1539: a dictation wholly gone is seen" left_reads 3 "0|0"
+verdict_is 1 "#1539: a sound file left is not gone" left_reads 2 "0|0"
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
