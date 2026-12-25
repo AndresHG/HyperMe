@@ -1171,6 +1171,36 @@ mod tests {
         }
     }
 
+    /// #1213, #1256: one global mouse monitor in the whole app, Hyper's (`Bubble.swift`). Two go
+    /// deaf once both were removed and added again after a click on a window of ours (macOS 26);
+    /// `testOnlyOneGlobalMonitor` counts them in Swift, this in Rust, where there is none.
+    #[test]
+    fn rust_adds_no_global_mouse_monitor() {
+        fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if !path.ends_with("target") {
+                        rust_files(&path, found);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_files(&here.join("src"), &mut files);
+        rust_files(&here.join("../../crates"), &mut files);
+        assert!(files.iter().any(|f| f.ends_with("bubble.rs")));
+        let call = concat!("addGlobalMonitor", "ForEvents");
+        let adds: Vec<_> = files
+            .iter()
+            .filter(|f| std::fs::read_to_string(f).unwrap().contains(call))
+            .collect();
+        assert!(adds.is_empty(), "{adds:?}");
+    }
+
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
     /// activates the app, and the bubble only clears its Resizable bit
     /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an
@@ -1200,10 +1230,78 @@ mod tests {
                 "{path} gives the keyboard back"
             );
         }
+        // #1243, spec 1049 R-14b: what takes the native panel's place ends it at once, a panel
+        // still fading out too; an emptied slot lets it fade.
+        for (path, calls) in [
+            (
+                "fn show_when(",
+                ["close(app, generation, true)", "make_way(app)"].as_slice(),
+            ),
+            (
+                "fn show_card_as(",
+                &["close(app, generation, true)", "make_way(app)"],
+            ),
+            ("fn hide_as(", &["close(app, generation, false)"]),
+        ] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            for call in calls {
+                let call = format!("quick_panel::mac::{call}");
+                assert!(body.contains(&call), "{path} calls {call}");
+            }
+        }
+        // The sheet shown again is not what takes its place: it takes over from its own fade (5.1).
+        let show = &runtime[runtime.find("fn show_when(").expect("show_when")..];
+        let way = show.find("make_way(app)").expect("make_way");
+        assert!(show[..way].trim_end().ends_with(
+            "} else if view.kind != crate::sheet_panel::KIND {\n        crate::quick_panel::mac::"
+        ));
+        // #1271: an opening ends the panel before it, and the runtime's word on the ask box counts
+        // only while it is still true on the main thread.
+        let native = include_str!("quick_panel.rs");
+        let native = &native[native.find("pub mod mac {").expect("the panel's Mac side")..];
+        let body = |head: &str| {
+            let from = &native[native.find(head).expect(head)..];
+            &from[..from.find("\n    }\n").expect("end of fn")]
+        };
+        assert!(body("pub fn open(app").contains("|| close(app, opening, false)"));
+        assert!(body("pub fn focus_box(app").contains("runtime::ask_box_is(on)"));
+        // A held-up opening draws and sets nothing: both places ask whether it is still open.
+        assert!(body("pub fn open(app").contains("still_open(guard.as_ref(), opening)"));
+        assert!(body("fn open(&self, opening").contains("still_open(panel().as_ref(), opening)"));
+        // #1176: a model is queued with the panel's state it was made from still held, so an older
+        // one never reaches Swift after a newer one.
+        for (head, queued) in [
+            ("fn draw(app", ".update(&bytes)"),
+            ("pub fn open(app", "main.open("),
+        ] {
+            let body = body(head);
+            let held = body.find("guard = panel();").expect("the panel held");
+            let sent = body.find(queued).expect("the model queued");
+            let let_go = body.find("drop(guard)").expect("let go");
+            assert!(held < sent && sent < let_go, "{head}");
+        }
+        let back = &runtime[runtime
+            .find("fn native_key_back()")
+            .expect("native_key_back")..];
+        assert!(
+            back[..back.find("\n}\n").unwrap()].contains("pill::native_key_back(key_holder(),")
+        );
+        // #1243: the close asks on the main thread whether something shows in the panel's place,
+        // without the runtime's lock, which the main thread must not wait for (#1250).
+        let close = &native[native
+            .find("fn close(&self, cause: u8)")
+            .expect("the close")..];
+        let close = &close[..close.find("\n        }\n").expect("end of fn")];
+        assert_eq!(close.matches("crate::runtime::").count(), 1);
+        assert!(close.contains("crate::runtime::place_taken()"));
+        // A close that fades says so for the card that may come next, in close_in's one step.
+        assert!(native.contains("FADING.store(hides == Some(CLOSE_FADES)"));
         // Only those three change the view, through `set_view`, which ends an Edit form's leave
         // at every change (security review of PR 470).
         assert_eq!(runtime.matches(" = set_view(").count(), 3);
         let set_view = &runtime[runtime.find("fn set_view(").expect("set_view")..];
+        assert!(set_view[..set_view.find("\n}\n").unwrap()].contains("PLACE_TAKEN.store("));
         assert!(
             set_view[..set_view.find("\n}\n").unwrap()]
                 .contains("update_key_holder(|holder| holder.after_view_change())")

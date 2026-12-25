@@ -4,13 +4,13 @@ The contract between Rust and Swift for the native quick panel (section 7.2 of `
 exact). Slices 3 to 6 extend it; a change here changes both sides and the golden files in the same
 pull request.
 
-## The switch until slice 7
+## The switch
 
-The native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1` on macOS with the
-native bubble active (`quick_panel::enabled()`, read once). Otherwise everything is as before slice
-2: a click on Hyper and ⌥Space open the web sheet, and a drag closes it. The rig, the end to end
-job and the live job set the variable. Slice 7 makes the native panel the default and removes the
-web sheet and the variable (R-17).
+The native panel is the quick panel on macOS whenever the native bubble is active, unless the app
+starts with `HYPERME_NATIVE_PANEL=0` (`quick_panel::enabled()`, read once). Then, or with no native
+bubble, everything is as before slice 2: a click on Hyper and ⌥Space open the web sheet, and a drag
+closes it. The end to end and live jobs set nothing, but where they check the web sheet. 0.4
+removes the web sheet and the variable (R-17).
 
 ## Coordinates and sides
 
@@ -36,9 +36,9 @@ All on the main thread (`MainActor.assumeIsolated`), like `hm_bubble_*`. Every n
 | `hm_panel_open` | `model: *const u8`, `len: usize`, `x, y, w, h: f64`, `side: u8`, `parented: bool` | Builds the panel on the first open, shows it at the frame with the model drawn in its first frame, as a child of Hyper's panel when `parented` (R-14c: not when Hyper is hidden). Emits `placed`. |
 | `hm_panel_update` | `model: *const u8`, `len: usize` | Draws a new model in the next frame. |
 | `hm_panel_place` | `x, y, w, h: f64`, `side: u8`, `hop: bool` | Moves it. Dropped when it arrives during a drag (AC-6a). Emits `placed`. |
-| `hm_panel_close` | `cause: u8` | Hides it (ordered out, kept built), removes it as a child. Nothing runs while hidden (R-5). |
+| `hm_panel_close` | `cause: u8` | Closes it: removed as a child, its screen observer, key and pointer gone at once, then hidden (ordered out, kept built). `cause` 0: nothing takes its place, so it fades out over 140 ms first (spec 5.1), taking no press meanwhile (one on it is lost), and an open in that time takes over from the fade. `cause` 1: something shows in its place (R-14b, a Draft, R-11), so it is hidden at once; sent again during a fade, it ends it. Nothing runs while hidden (R-5). |
 | `hm_panel_focus_box` | `on: bool` | `canBecomeKey` follows it; on: the panel becomes key and the ask field takes the cursor; off: the field lets go and the panel resigns key. |
-| `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now, or becomes it at the drop because a `hm_panel_focus_box(true)` waits for a drag to end (#1266); false while closed. A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
+| `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now, or becomes it at the drop because a `hm_panel_focus_box(true)` waits for a drag to end (#1266); false while closed, but not while it fades out still key, when a paste would go to it. A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
 
 While Hyper is dragged (`BubbleController.dragging`), every command except `hm_panel_place`
 (and the query `hm_panel_is_key`) waits and runs, in order, after the drop; a place that came during the drag is dropped, and
@@ -53,8 +53,8 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | --- | --- | --- | --- |
 | 1 | `intent` | `{"row_id":"<row id>","action":"<action>"}` | no (slice 3: see "Intents") |
 | 2 | `tab` | `{"n":0}` 0 To do, 1 Chat, 2 Dictations | yes, on a tab click |
-| 3 | `ask_edited` | `{"caret":0,"text":"…"}` (caret: a UTF-16 offset, at most the text's length) | slice 5: on every edit and caret move, never for text Rust put in the box |
-| 4 | `ask_submit` | `{"repeat":false,"text":"…"}` (`repeat`: NSEvent `isARepeat`) | slice 5: on every ↵ in the box; ⇧↵ is a new line in Swift and never sent. Rust owns the ↵ phases (`quick_panel::ask_enter`) and empties the box itself after a send. Only a send takes `text`: a ↵ that waits or ends a dictation changes neither Rust's text nor its caret |
+| 3 | `ask_edited` | `{"caret":0,"n":1,"rev":0,"text":"…"}` (caret: a UTF-16 offset, at most the text's length; `n` counts Swift's edits; `rev`: the `ask.rev` it was typed on) | slice 5: on every edit and caret move, never for text Rust put in the box |
+| 4 | `ask_submit` | `{"repeat":false,"rev":0,"text":"…"}` (`repeat`: NSEvent `isARepeat`; `rev`: the `ask.rev` it was pressed on) | slice 5: on every ↵ in the box; ⇧↵ is a new line in Swift and never sent. Rust owns the ↵ phases (`quick_panel::ask_enter`) and empties the box itself after a send. Only a send takes `text`: a ↵ that waits or ends a dictation changes neither Rust's text nor its caret |
 | 5 | `ask_focus` | no bytes (length 0) | yes, a click in the ask field (a request: Rust answers with `hm_panel_focus_box`) |
 | 6 | `ask_release` | no bytes (length 0) | yes, when the field loses the cursor any other way than Esc (⌘Tab): a release that is not Esc, so the typing guard stays |
 | 7 | `pointer_over` | `{"over":true}` | yes, on entering and leaving the panel |
@@ -126,7 +126,7 @@ Still `"v": 1`; nothing of this has shipped.
   until the panel closes), and restarts the idle clock from the drop. One exception: let go inside
   the 400 ms hold (a flick) with less than `SHEET_MIN` on its side, the panel makes the hop the
   drag had already forced once the glide is over, when the other side has room for the remembered
-  size.
+  size or at least `SHEET_MIN`, and is 24 pt better (spec 5.2).
 - The remembered size lives in the data folder's `quick-panel.json`,
   `{"quick_panel_size":{"w":W,"h":H}}` (window state, like Hyper's `bubble-place.json`, not in
   `config.toml`). A rig run seeds it there before the app starts.
@@ -180,7 +180,7 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   "retry": false,
   "info": null,
   "chat": null,
-  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": "", "rev": 0}
+  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": "", "rev": 0, "seen": 0}
 }
 ```
 
@@ -276,23 +276,34 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   - `note` and `retry` on Chat: "Couldn't read your chats." with Retry, or a failed question's
     reason with Retry (the box gets its words back when it is empty); a failed copy or link has no
     Retry. `info`: "Copied".
-- `ask`: `{"placeholder", "text", "caret", "phase", "line", "rev"}`. `caret` is a UTF-16 offset.
+- `ask`: `{"placeholder", "text", "caret", "phase", "line", "rev", "seen"}`. `caret` is a UTF-16 offset.
   `rev` counts the changes Rust makes to `text` on its own (dictated words, the box emptied, a
-  failed question's words back), never Swift's edits (#1163).
+  failed question's words back), never Swift's edits (#1163). `seen` is the `n` of Swift's last
+  edit in `text` (#1176).
   `phase` is `idle`, `listening`, `writing` or `working` (`sheet_panel::BoxPhase` of a dictation
   into the box); `line` is the web sheet's line under the box (`sheet_panel::sheet_line`, spec 391
   R-26, Q-1 "Keep it open"), in the secondary label colour as the web sheet draws it: "",
   "Listening…", "Writing…", or a dictation's state with words ("Nothing heard", "Copied …", an
   edit's message). A dictation's failure is not in `line`: it is the red `note` (no Retry) on every
-  tab, under a tab's own note, until the next dictation's status or the next opening.
+  tab, under a tab's own note, until the next dictation's status, a
+  question sent or the next opening.
   Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
-  and caret; it empties the box after a send and when the panel closes. Swift keeps the texts it has
-  sent in `ask_edited` and not yet seen come back. A model with a new `rev` is drawn. With the same
-  `rev`, a model whose `text` is one of them, or Rust's text as last drawn while any are unseen (a
-  frame of a streaming answer from before Rust read an edit), is late and is not drawn, so a
-  model drawn while an edit is on its way never undoes typing. Any other `text` is drawn with the
-  caret at `caret`. On `focus_box(true)` the
+  and caret; it empties the box after a send and when the panel closes. Swift gets
+  the models in the order Rust made them, and leaves out one with an older `rev`. Once an edit was
+  sent, a model with the `rev` Swift already has changes nothing in the box: its `text` is what Swift sent, or was before
+  Rust read what was typed since. A new `rev` is a change of Rust's own and is drawn, with each edit
+  after `seen` put on it where it was typed and the whole sent back as an edit on the new `rev`. Rust
+  leaves out an edit made on an older `rev`, and a ↵ on one sends nothing (its words were not on
+  screen). So a letter typed just after ↵ stays alone in the box, and dictated words and a letter on
+  its way both stay (#1176). A change
+  waits while an accent or an input method's text is unfinished in the box. An opening's first
+  model is drawn as it is. On `focus_box(true)` the
   box takes the cursor at `caret` and reports nothing for that change.
+
+The box's microphone, on every tab (kind 1): `{"row_id": "ask", "action": "dictate"}`. Rust runs
+`ask_mic`, the web box's command (spec 391 R-16): the box takes the cursor and a dictation starts
+into it, or the one it listens to ends; refused while another runs, with the reason on the red
+line. The microphone is in the recording colour while `phase` is `listening`.
 
 Intents on Chat (kind 1):
 
@@ -364,4 +375,4 @@ An `NSPanel` subclass titled "Quick panel": non-activating, never main, `canBeco
 level as its child. Inside: three tab buttons (accessibility ids `tab:todo`, `tab:chat`,
 `tab:dictations`, title the tab's name, the shown one selected), To do's count (`count:todo`), the
 empty line, and the ask field. Colours, sizes, spacing and radii from the generated `Tokens.swift`
-(R-3). No animation yet beyond what AppKit gives (slice 6 and 7 add section 5's motion).
+(R-3). Section 5's motions came later (slices 5 and 6, #1243).

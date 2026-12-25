@@ -736,9 +736,21 @@ test('history-scroll-no-relabel', async ({ page }) => {
 // be drawn and measured: end to end, from 600 px above it (the list's OVERSCAN); no
 // longer, as a list that lost its rows gets them back when it takes the scroll as stopped. A step
 // whose rows are not there by then says which part lacked them (`missing`: the view, the 600 px
-// above it or below), after how many frames, and whether the page had been told of the scroll
-// at all (`told`); so does one that drew something above
-// the list's own start (`above`). So a blank that lasts under 8 frames is not reported. A write
+// above it or below), after how many frames and milliseconds, and whether the page had been told of
+// the scroll at all (`told`); so does one that drew something above
+// the list's own start (`above`). So a blank that lasts under 8 frames is not reported.
+//
+// Rows missing only above the view are not a gap anyone sees yet, and a busy machine is late with
+// them (#1424). So a step may lack some, 300 px or more above the view (`near`), if the next step,
+// made at once, has them all. That is 18 frames, 300 ms at 60 a second, in which a normal scroll
+// (1,000 px a second) goes 300 px; what comes into view is held to its own 8 frames. Nearer ones,
+// two late steps in a row or a late last one are reported. Measured: no late step in 6,799 on a
+// hosted Mac; on a machine kept busy on purpose, 14 in about 10,500, never two in a row and never
+// nearer than 496 px. The scroll never stops to wait for them, as a list that lost its rows would
+// get them back. An allowed step is told of in the log. Each says what the list had written to the
+// scroll by then (`wrote`).
+//
+// A write
 // also says whether a scroll had been made that the page had not heard yet (`unheard`).
 //
 // The list estimates a row's height from its characters. Words of wide letters make the rows
@@ -746,6 +758,7 @@ test('history-scroll-no-relabel', async ({ page }) => {
 const WIDE = 'women summon common warm mammoth gamma commando wigwam swimming mammal';
 const NARROW = 'till it is ill still lift little fifty tilt list jill fill';
 async function historyScroller(page, words = WIDE) {
+  page.on('console', (m) => { if (m.text().startsWith('history-scroll-up')) console.log(m.text()); });
   await openLongHistory(page, open, words);
   await page.evaluate(() => {
     const main = document.querySelector('main');
@@ -754,7 +767,7 @@ async function historyScroller(page, words = WIDE) {
     window.__heard = [];
     window.__asked = -Infinity;
     main.addEventListener('scroll', () => window.__heard.push(performance.now()), { passive: true });
-    Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(to) { window.__writes.push({ to, quiet: performance.now() - (window.__heard.at(-1) ?? -Infinity), unheard: window.__asked > (window.__heard.at(-1) ?? -Infinity) }); d.set.call(this, to); } });
+    Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(to) { window.__writes.push({ to, when: performance.now(), quiet: performance.now() - (window.__heard.at(-1) ?? -Infinity), unheard: window.__asked > (window.__heard.at(-1) ?? -Infinity) }); d.set.call(this, to); } });
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
     const top = () => main.getBoundingClientRect().top;
     const entries = () => [...document.querySelectorAll('#list .day, #list .row')].map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
@@ -768,20 +781,32 @@ async function historyScroller(page, words = WIDE) {
       if (!all.length || all[0].top > from + 1 || all.at(-1).bottom < to - 1) return 'view';
       const gaps = all.slice(1).map((r, i) => [r.top, all[i].bottom].sort((a, b) => a - b)).filter(([a, b]) => b - a > 1);
       if (gaps.some(([a, b]) => b > from && a < to)) return 'view';
-      if (all[0].top > Math.max(list.top, view.top - 600) + 1 || gaps.some(([, b]) => b <= from)) return 'above the view';
-      return gaps.length ? 'below the view' : '';
+      if (gaps.some(([a]) => a >= to)) return 'below the view';
+      return near() < Infinity ? 'above the view' : '';
+    };
+    // How far above the view the nearest place without its row is, of the 600 px kept there.
+    const near = () => {
+      const all = entries();
+      const [list, view] = [document.getElementById('list').getBoundingClientRect().top, main.getBoundingClientRect().top];
+      const lost = all.slice(1).map((r, i) => [r.top, all[i].bottom].sort((a, b) => a - b)).filter(([a, b]) => b - a > 1 && b <= Math.max(list, view)).map(([, b]) => b);
+      if (all[0].top > Math.max(list, view - 600) + 1) lost.push(all[0].top);
+      return Math.round(view - Math.max(-Infinity, ...lost));
     };
     const ready = async (heard) => {
       for (let i = 0; i < 60 && window.__heard.length === heard; i++) await frame();
       let frames = 0;
+      const start = performance.now();
       for (; frames < 8 && lacking(); frames++) await frame();
-      return { missing: lacking(), frames, told: window.__heard.length > heard };
+      const missing = lacking();
+      return { missing, near: missing === 'above the view' ? near() : undefined, frames, ms: Math.round(performance.now() - start), told: window.__heard.length > heard };
     };
     const scroll = (y) => { const from = d.get.call(main); d.set.call(main, y); if (d.get.call(main) !== from) window.__asked = performance.now(); };
     window.__scrollBy = (by) => scroll(d.get.call(main) + by);
     window.__scrollTo = async (y) => { const heard = window.__heard.length; scroll(y); await ready(heard); };
     window.__scrollUp = async (by, until) => {
       const seen = [];
+      // The step before, if it was late with rows far above the view only, and nothing moved.
+      let late = null;
       while (d.get.call(main) > until) {
         const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().bottom > top());
         const was = row.getBoundingClientRect().top;
@@ -789,14 +814,24 @@ async function historyScroller(page, words = WIDE) {
         const heard = window.__heard.length;
         scroll(from - by);
         const asked = from - d.get.call(main);
-        const { missing, frames, told } = await ready(heard);
-        // Read once the rows this step drew are measured: they move the row, not the scroll.
-        await frame();
-        await frame();
+        const { missing, near, frames, ms, told } = await ready(heard);
+        const wrote = window.__writes.length ? `${window.__writes.length} writes, the last ${Math.round(performance.now() - window.__writes.at(-1).when)} ms ago` : 'none';
+        // Read once the rows this step drew are measured: they move the row, not the scroll. Late
+        // rows had 8 frames for it, and the next step comes at once.
+        if (missing !== 'above the view') {
+          await frame();
+          await frame();
+        }
         const off = row.isConnected ? row.getBoundingClientRect().top - was - asked : 0;
         const above = entries()[0].top < document.getElementById('list').getBoundingClientRect().top - 1;
-        if (Math.abs(off) > 1 || above || missing) seen.push({ at: from, off, above, missing, frames, told });
+        const step = { at: from, off, above, missing, near, frames, ms, told, wrote };
+        if (late && missing) seen.push(late);
+        else if (late) console.log('history-scroll-up, a late step allowed (#1424): ' + JSON.stringify(late));
+        late = null;
+        if (missing === 'above the view' && near >= 300 && Math.abs(off) <= 1 && !above && !seen.length) late = step;
+        else if (Math.abs(off) > 1 || above || missing) seen.push(step);
       }
+      if (late) seen.push(late);
       return seen;
     };
     // The list's first heading against its own place, and the rows in view with no hole over them.
@@ -824,7 +859,27 @@ for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`hist
     row.style.translate = '';
     return { gap, mended: await window.__scrollUp(100, until - 100) };
   }, from);
-  expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, frames: 8, told: true }], mended: [] });
+  expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, near: part === 'view' ? undefined : expect.any(Number), frames: 8, ms: expect.any(Number), told: true, wrote: expect.any(String) }], mended: [] });
+});
+
+// #1424: rows far above the view may lack in one step of a scroll, not in the next one too, and near
+// it in none: a row that never comes is told of at each step, before its place is in view.
+for (const [name, from, late, told] of [['late once', 590, [1], 0], ['late twice, not in a row', 590, [1, 3], 0], ['late twice in a row', 590, [1, 2], 2], ['late once, near the view', 250, [1], 1], ['never there', 590, Array.from({ length: 30 }, (_, i) => i + 1), null]]) test(`history-scroll-up-rows-above-the-view ${name}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const seen = await page.evaluate(async ([from, late]) => {
+    await window.__scrollTo(9000);
+    await new Promise((r) => setTimeout(r, 500));
+    const main = document.querySelector('main');
+    const top = main.getBoundingClientRect().top;
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > top - from);
+    // By the test's own scrolls: the list may write one too, on a slow machine.
+    const made = new Set();
+    main.addEventListener('scroll', () => { row.style.translate = late.includes(made.add(window.__asked).size) ? '0 5px' : ''; });
+    return window.__scrollUp(25, main.scrollTop - 250);
+  }, [from, late]);
+  if (told === null) expect(seen.length).toBeGreaterThan(1);
+  const step = { at: expect.any(Number), off: expect.any(Number), above: false, missing: 'above the view', near: expect.any(Number), frames: 8, ms: expect.any(Number), told: true, wrote: expect.any(String) };
+  expect(seen).toEqual(Array(told ?? seen.length).fill(step));
 });
 
 // #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from

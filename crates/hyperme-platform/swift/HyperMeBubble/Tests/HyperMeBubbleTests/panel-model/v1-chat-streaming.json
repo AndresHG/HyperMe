@@ -5,6 +5,7 @@
     "phase": "writing",
     "placeholder": "Ask Hyper",
     "rev": 1,
+    "seen": 0,
     "text": ""
   },
   "chat": {
