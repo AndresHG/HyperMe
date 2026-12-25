@@ -606,6 +606,11 @@ static SPEECH_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// How many of them wait now: the key is up and the app waits for its words.
 static SPEECH_HELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// #1481: while on, the speech stand-in reads nothing more of a session once its first audio came,
+/// and keeps the connection open (`POST /rig/speech-stall/on`, `/off`), as a stalled network looks
+/// to the app: the system's buffers fill, and then a send waits.
+static SPEECH_STALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
@@ -632,6 +637,9 @@ static SPEECH_HELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 ///   /rig/speech-hold` says the same, 200.
 /// - `POST /rig/esc` (#1486): an Esc for the dictation, sent where the key listener sends it. 202
 ///   once sent; 503 before the app listens.
+/// - `POST /rig/speech-stall/<on|off>`: the speech stand-in stops reading its sessions, or reads
+///   again ([`SPEECH_STALL`], #1481). 202, `{"speech_stalls": …}`.
+/// - `POST /rig/press/<ms>` (#1481): `/rig/press` with the key held that long, up to a minute.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
@@ -666,8 +674,15 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     let line = request.lines().next().unwrap_or("");
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
     // presses are sent (`runtime::rig_press`): 202 once sent, 503 before the app listens.
-    if line.starts_with("POST /rig/press ") {
-        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, PRESS_HOLD));
+    // `/rig/press/<ms>` holds it that long.
+    let hold = line
+        .strip_prefix("POST /rig/press/")
+        .and_then(|rest| rest.split(' ').next()?.parse().ok())
+        .filter(|ms| (1..=60_000).contains(ms))
+        .map(Duration::from_millis)
+        .or_else(|| line.starts_with("POST /rig/press ").then_some(PRESS_HOLD));
+    if let Some(hold) = hold {
+        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, hold));
         return Some(if sent {
             ("202 Accepted", json!({"sent": "press"}).to_string())
         } else {
@@ -831,6 +846,19 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         SPEECH_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"speech_fails": on}).to_string()));
+    }
+    // #1481: the speech stand-in stops reading, or reads again ([`SPEECH_STALL`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/speech-stall/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        SPEECH_STALL.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"speech_stalls": on}).to_string()));
     }
     // Spec 1049 AC-8: a new reply on a seeded thread while the app runs (`google::add_reply`),
     // seen at the app's next pull. 202 with how many accounts' seeds took it; 404 when none did.
@@ -1501,6 +1529,10 @@ mod stand_ins {
                 }
                 while let Some(Ok(message)) = socket.next().await {
                     let Message::Text(text) = message else {
+                        // #1481: audio, and the stall is on: nothing more is read until it is off.
+                        while super::SPEECH_STALL.load(std::sync::atomic::Ordering::SeqCst) {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
                         continue;
                     };
                     let Ok(got) = serde_json::from_str::<Value>(text.as_str()) else {
@@ -3031,6 +3063,28 @@ reasoning = ["off"]
         assert_eq!(ask("GET /rig/speech-hold").unwrap().0, "200 OK");
         assert!(ask("POST /rig/speech-hold/maybe").is_none());
         assert_eq!(ask("POST /rig/esc").unwrap().0, "503 Service Unavailable");
+    }
+
+    /// #1481: `POST /rig/speech-stall/on` stops the speech stand-in's reading and `/off` lets it
+    /// read again; a press takes a hold of 1 ms to a minute, and nothing else.
+    #[test]
+    fn the_rig_stalls_speech_and_holds_a_press() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/speech-stall/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"speech_stalls":true}"#)
+        );
+        let (_, body) = panel_request(&post("/rig/speech-stall/off"), None).unwrap();
+        assert_eq!(body, r#"{"speech_stalls":false}"#);
+        assert!(!SPEECH_STALL.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(panel_request(&post("/rig/speech-stall/maybe"), None).is_none());
+        // With no app there is nothing to press: the request is still the press's.
+        let (status, _) = panel_request(&post("/rig/press/9000"), None).unwrap();
+        assert_eq!(status, "503 Service Unavailable");
+        for bad in ["0", "60001", "long"] {
+            assert!(panel_request(&post(&format!("/rig/press/{bad}")), None).is_none());
+        }
     }
 
     /// Spec 1049 AC-7, through the app's own Speechmatics client: the stand-in answers its

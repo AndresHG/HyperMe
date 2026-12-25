@@ -221,6 +221,8 @@ app="$stage/HyperMe.app"
 # checked before notarisation, the DMG, the updater signature and any upload; a failure stops here.
 say "Release guard: no replay or rig code in the binary"
 sh scripts/release-symbols.sh "$app/Contents/MacOS/hyperme"
+say "Release guard: nothing it needs at launch is newer than the macOS it says it runs on (#1477)"
+sh scripts/macos-minimum.sh "$app/Contents/MacOS/hyperme"
 if [ -z "$identity" ] && [ "$as_published" = 1 ]; then
   codesign -dvv "$app" 2>&1 | grep -qx 'Authority=HyperMe Local Signing' \
     || { echo "HyperMe.app is not signed with \"HyperMe Local Signing\"; refusing to publish." >&2; exit 1; }
@@ -296,7 +298,7 @@ elif [ "$publish" = 1 ]; then
   if [ "$unsigned" = 1 ]; then
     release_notes="$notes
 
-This build is not notarised by Apple, so macOS blocks it the first time. Open it once from System Settings > Privacy & Security > Open Anyway, or run \`xattr -dr com.apple.quarantine /Applications/HyperMe.app\`. Updates from the app menu install without this step."
+This build is not notarised by Apple, so macOS blocks it the first time. Open it once from System Settings > Privacy & Security > Open Anyway. Updates from the app menu install without this step."
   fi
   gh release create "$tag" --draft --title "HyperMe $version" --notes "$release_notes" \
     --target "$(git rev-parse HEAD)" \

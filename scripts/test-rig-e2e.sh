@@ -1852,6 +1852,33 @@ if [ "$counted" = ynnnnnnny ]; then
 else
   fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnny)"
 fi
+# #1481: a stalled dictation is right only ended on time, with its audio, by the stall itself.
+gone="the connection dropped: nothing more went through"
+stalls=""
+for got in "9 10 432000 $gone" "9 13 432000 $gone" "9 10 96000 $gone" "9 10 900000 $gone" "9 10 432000 busy" "9 10 0 $gone"; do
+  # shellcheck disable=SC2086 # the first three words are arguments of their own
+  set -- $got
+  if (setup stalls > /dev/null; stalled_verdict "$1" "$2" "$3" "${got#* * * }" > /dev/null); then stalls="${stalls}y"; else stalls="${stalls}n"; fi
+done
+if [ "$stalls" = ynnnnn ]; then
+  pass "#1481: a stalled dictation passes only ended on time, all its audio kept, as a stall"
+else
+  fail "#1481: a stalled dictation passes only ended on time, all its audio kept, as a stall ($stalls, not ynnnnn)"
+fi
+# #1481: over means the app answered and the pill neither records nor works; at rest it has no view.
+overs=""
+for view in '{"ok":null}' '{"ok":{"kind":"retry"}}' '{"ok":{"kind":"recording"}}' '{"ok":{"kind":"locked"}}' '{"ok":{"kind":"working"}}' '{"pending":true}' ''; do
+  if (setup over > /dev/null; pill_view_now() { echo "$view"; }; pill_over); then overs="${overs}y"; else overs="${overs}n"; fi
+done
+# The pill has left recording at any other answer, and not while there is none.
+for view in '{"ok":null}' '{"ok":{"kind":"working"}}' '{"ok":{"kind":"recording"}}' '{"pending":true}'; do
+  if (setup over > /dev/null; pill_view_now() { echo "$view"; }; pill_left_recording); then overs="${overs}y"; else overs="${overs}n"; fi
+done
+if [ "$overs" = yynnnnnyynn ]; then
+  pass "#1481: a pill with no view is over; one that records or works, or no answer, is not"
+else
+  fail "#1481: a pill with no view is over; one that records or works, or no answer, is not ($overs, not yynnnnnyynn)"
+fi
 # What the countdown tests keep of each dictation: how it ended and how long the insert took.
 inserts=$(
   setup inserts > /dev/null
