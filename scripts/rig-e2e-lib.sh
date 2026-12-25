@@ -742,7 +742,7 @@ held_loop() {
   was=$(newest_dictation)
   if ! hold "$2"; then echo "the rig sent no press"; return 1; fi
   if ! until_n 5 pill_kind_is recording; then echo "the pill never said recording: $(pill_view_now)"; return 1; fi
-  sleep 1
+  sleep 1.5
   id=$(newest_dictation)
   if [ "$id" = "$was" ]; then echo "no dictation was begun"; return 1; fi
   if [ "$(rig_post "/rig/hold-loop/$1" | jq -r '.hold_loop_ms // empty' 2> /dev/null)" != "$1" ]; then
