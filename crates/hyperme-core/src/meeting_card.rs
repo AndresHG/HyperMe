@@ -24,8 +24,6 @@ use crate::meeting_store::{MeetingCleanup, NewMeeting, Service, StartedBy};
 pub const TRANSCRIBE: &str = "Transcribe";
 pub const CLOSE: &str = "Close";
 pub const COPY_MESSAGE: &str = "Copy message";
-/// The reminder (R-20).
-pub const TELL_THE_OTHERS: &str = "Tell the others that you are transcribing.";
 /// On the sign, until the first sound of the other side arrives (6.5).
 pub const CANNOT_HEAR_THEM: &str = "I can't hear the others yet";
 
