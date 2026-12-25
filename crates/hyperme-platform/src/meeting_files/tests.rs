@@ -748,7 +748,7 @@ fn a_gap_ends_with_the_meeting() {
     }));
     rig.send(Input::Stop(id.clone()));
     assert_eq!(rig.ended(&id), Some(2_000));
-    assert_eq!(rig.gaps(&id), []);
+    assert!(rig.gaps(&id).is_empty());
 }
 
 /// AC-37, R-53, 6.5: with nobody heard the notice comes at 2 minutes and the end at 5. A side that
