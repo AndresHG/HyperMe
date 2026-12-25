@@ -60,10 +60,14 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   A deletion writes the id in `meeting_gone` first; from then on the meeting is not read, shown or worked on, and a launch finishes what failed.
 - `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
   Off for users: it shows only with `HYPERME_MEETINGS=1`, and without it nothing opens, starts or is deleted.
-- `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` is where the real streams go; until
-  then it gives none, so every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
+- `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` gives the real streams, and
+  none before macOS 26, in a test or in a `rig` build: then every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
   begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
   A Delete pressed while the recorder hangs is kept in memory, and done when the recorder closes the meeting or dies;
   a quit writes it down for the next launch. The card, the red sign and the icon are not there yet.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
+- `crates/hyperme-platform/src/meeting_capture.rs` (macOS in `meeting_capture/macos.rs`): the real streams. One thread owns each stream and
+  is the only one to call macOS about it; another keeps the 5-second deadline and empties the queues; the audio thread only fills them. A
+  full queue ends the stream, so lost sound is always a gap. `Dictating` is the switch for R-23, and nothing sets it yet. By hand, on a Mac:
+  `cargo run --release -p hyperme-platform --example meeting_capture`, which opens nothing without its flag.
