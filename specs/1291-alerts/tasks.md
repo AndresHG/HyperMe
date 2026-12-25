@@ -389,7 +389,8 @@ Readings taken where the spec left a choice open:
 Known and left, each rare:
 
 - An alert that holds no keys does not hear a click elsewhere: its choices close after the 15 seconds.
-- ⌘K or a digit held down past the change of card can reach the app in front.
+- ⌘K or a digit held down past the change of card can reach the app in front, and a digit held so leaves the
+  Done card on clicks only. Counting its repeats as no typing would let a card take the user's next ↵.
 - The times shown beside the choices are those of when they opened; the to-do is put off from the press.
 - When the alert takes clicks only, the digits still show on the choices.
 - To a screen reader an alert's card is named "Morning card".

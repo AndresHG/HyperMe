@@ -1488,7 +1488,8 @@ pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bo
 /// What holds the alert's place (spec 1291 R-6), last touched `untouched` ago. `parked`: a Draft is
 /// parked already. `own`: how the card rose on its own, if it did; a morning card that did not is
 /// the answer to a question. A card that goes back into the dot by itself has not to give way: the
-/// alert rises when it goes. `text_waits`: an edit's text gave way already.
+/// alert rises when it goes. So does a done card, by its own clock (issue 1361): a dictation of two
+/// minutes over it must not cost its Undo. `text_waits`: an edit's text gave way already.
 #[cfg(target_os = "macos")]
 pub fn alert_place(
     card: Option<&Card>,
@@ -1498,6 +1499,7 @@ pub fn alert_place(
     untouched: std::time::Duration,
 ) -> hyperme_core::alerts::Place {
     use hyperme_core::alerts::Place;
+    let done = matches!(card, Some(Card::Command(view)) if view.step == CommandStep::Done);
     match card {
         None => Place::Free,
         Some(_) if own.is_some_and(OwnCard::is_alert) => Place::Free,
@@ -1509,7 +1511,7 @@ pub fn alert_place(
         },
         Some(card) => Place::Card {
             // Nor a second text: only one is kept.
-            untouched: if card.lingers() || (text_waits && card.is_text()) {
+            untouched: if card.lingers() || done || (text_waits && card.is_text()) {
                 std::time::Duration::ZERO
             } else {
                 untouched
@@ -4923,6 +4925,9 @@ mod draft_card_tests {
             untouched: std::time::Duration::ZERO,
         };
         assert_eq!(place(&ticket(), false), lingers);
+        let mut done = view_of(ticket());
+        done.step = CommandStep::Done;
+        assert_eq!(place(&Card::Command(done), false), lingers);
         // A second text while the first waits under the alert: it would take its place there.
         assert_eq!(
             alert_place(Some(&text), None, false, true, untouched),
