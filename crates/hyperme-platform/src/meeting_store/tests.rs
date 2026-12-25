@@ -1021,6 +1021,11 @@ fn notes_made_again_keep_his_answers() {
     place.note(&id, lines(&read, " 2"));
     assert_eq!(place.texts(&id), of(&again));
     assert_eq!(place.count("task"), 1);
+    assert_eq!(
+        place.count("task WHERE title = 'Mandar el informe a Ana'"),
+        1,
+        "with the title he gave it"
+    );
     assert!(task.is_some());
 }
 
