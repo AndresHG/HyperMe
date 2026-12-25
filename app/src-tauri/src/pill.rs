@@ -1986,6 +1986,7 @@ impl Card {
     }
 
     /// Whether the card holds an edit's text ([`edited_card`]).
+    #[cfg(target_os = "macos")]
     pub fn is_text(&self) -> bool {
         matches!(self, Card::Alert(alert) if alert.copy.is_some())
     }
