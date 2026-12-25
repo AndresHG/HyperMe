@@ -354,6 +354,11 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             return Ok(Pressed::NothingToRead);
         };
         self.host.changed(id);
+        // The language may have changed while the recognizer answered; from here on it cannot.
+        let Some(meeting) = self.store.meeting(id)? else {
+            return Ok(Pressed::NothingToRead);
+        };
+        let language = &meeting.start.language;
         let heard = self.hear(&meeting).await;
         let why = heard.as_ref().err().map(|e| e.message.clone());
         let saved = heard

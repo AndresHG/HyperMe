@@ -8,8 +8,10 @@
 //! It is off for users until the rest of the piece is there: [`SWITCH`].
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hyperme_core::config::{Config, on_this_mac};
 use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
@@ -469,6 +471,54 @@ pub fn to_do(item: &Item, title: &str, today: Date, now_ms: i64) -> Result<NewTa
     })
 }
 
+/// The meetings closed by Stop and delete whose question has no answer yet. Their steps wait.
+#[derive(Debug, Default)]
+pub struct Asked(Mutex<HashSet<MeetingId>>);
+
+impl Asked {
+    fn all(&self) -> MutexGuard<'_, HashSet<MeetingId>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn ask(&self, id: &MeetingId) {
+        self.all().insert(id.clone());
+    }
+
+    pub fn answered(&self, id: &MeetingId) {
+        self.all().remove(id);
+    }
+
+    pub fn waits(&self, id: &MeetingId) -> bool {
+        self.all().contains(id)
+    }
+
+    /// Those left without an answer, which wait no more.
+    pub fn left(&self) -> HashSet<MeetingId> {
+        std::mem::take(&mut *self.all())
+    }
+
+    /// Delete was pressed. That is the answer, also when `delete` fails: closing Home then must
+    /// not send the text of a meeting the user wanted gone.
+    pub fn delete(
+        &self,
+        id: &MeetingId,
+        delete: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.answered(id);
+        delete()
+    }
+}
+
+/// The steps of this meeting were just started, so a reading that still waits is about to begin:
+/// it shows as running, and nobody is offered to start it.
+fn as_begun(steps: &mut [StepLine]) {
+    for line in steps {
+        if line.step == Step::Read && line.state == StepState::Waiting {
+            line.state = StepState::Running;
+        }
+    }
+}
+
 /// A press's end as the page's key for it.
 fn said(pressed: Pressed) -> &'static str {
     match pressed {
@@ -536,14 +586,13 @@ pub use mac::*;
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::collections::HashSet;
-    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
     use hyperme_core::lang::Lang;
     use hyperme_core::meeting_access::Button;
     use hyperme_core::meeting_card::tag;
     use hyperme_core::meeting_steps::Pressed;
-    use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step};
+    use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step, StepLine};
     use hyperme_core::traits::Error;
     use hyperme_platform::meeting_store::SqliteMeetingStore;
     use hyperme_platform::presence::MacClock;
@@ -552,15 +601,33 @@ mod mac {
     use time::UtcDateTime;
 
     use super::{
-        Kept, MeetingListed, MeetingPage, NotesButton, Recorder, Runner, SWITCH, blocked, listed,
-        page, said, same_button, to_do, why,
+        Asked, Kept, MeetingListed, MeetingPage, NotesButton, Recorder, Runner, SWITCH, as_begun,
+        blocked, listed, page, said, same_button, to_do, why,
     };
 
     struct Meetings {
         store: Arc<SqliteMeetingStore>,
-        /// Those closed by Stop and delete whose question has no answer yet.
-        asked: Mutex<HashSet<MeetingId>>,
+        asked: Asked,
+        /// The meetings whose steps are running, once for each run.
+        after: Mutex<Vec<MeetingId>>,
         parts: OnceLock<Parts>,
+    }
+
+    impl Meetings {
+        fn after(&self) -> MutexGuard<'_, Vec<MeetingId>> {
+            self.after.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// The steps of a meeting as the page shows them.
+        fn steps(&self, id: &MeetingId) -> Result<Vec<StepLine>, Error> {
+            // Asked first: a run that ends in between has written its steps down by then.
+            let begun = self.after().contains(id);
+            let mut steps = self.store.steps(id)?;
+            if begun {
+                as_begun(&mut steps);
+            }
+            Ok(steps)
+        }
     }
 
     struct Parts {
@@ -593,7 +660,8 @@ mod mac {
             Ok(store) => {
                 app.manage(Meetings {
                     store: Arc::new(store),
-                    asked: Mutex::default(),
+                    asked: Asked::default(),
+                    after: Mutex::default(),
                     parts: OnceLock::new(),
                 });
             }
@@ -646,40 +714,24 @@ mod mac {
 
     /// Runs what is left of a closed meeting, apart from the page.
     fn run_after(app: &AppHandle, id: MeetingId) {
-        let Some(runner) = runner(app) else { return };
+        let (Some(meetings), Some(runner)) = (app.try_state::<Meetings>(), runner(app)) else {
+            return;
+        };
+        meetings.after().push(id.clone());
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(e) = runner.after(&id).await {
                 tracing::warn!("a step of a meeting failed: {:?}", e.kind);
             }
+            if let Some(meetings) = app.try_state::<Meetings>() {
+                let mut after = meetings.after();
+                let run = after.iter().position(|other| *other == id);
+                if let Some(run) = run {
+                    after.swap_remove(run);
+                }
+            }
             changed(&app);
         });
-    }
-
-    /// Notes that the question about this meeting is open, or that it got its answer.
-    fn ask(app: &AppHandle, id: &MeetingId, open: bool) {
-        let Some(meetings) = app.try_state::<Meetings>() else {
-            return;
-        };
-        let mut asked = meetings
-            .asked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if open {
-            asked.insert(id.clone());
-        } else {
-            asked.remove(id);
-        }
-    }
-
-    fn waits(app: &AppHandle, id: &MeetingId) -> bool {
-        app.try_state::<Meetings>().is_some_and(|meetings| {
-            let asked = meetings
-                .asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            asked.contains(id)
-        })
     }
 
     /// Home's window is gone: a question left open deletes nothing, and the steps go on.
@@ -687,13 +739,7 @@ mod mac {
         let Some(meetings) = app.try_state::<Meetings>() else {
             return;
         };
-        let left = std::mem::take(
-            &mut *meetings
-                .asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        for id in left {
+        for id in meetings.asked.left() {
             run_after(app, id);
         }
     }
@@ -725,12 +771,13 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_list(app: AppHandle) -> Result<Vec<MeetingListed>, String> {
-        let store = open(&app)?;
+        let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
+        let store = &meetings.store;
         let mut list = Vec::new();
         for id in store.all().map_err(words)? {
             // One deleted since is passed over.
             if let Some(meeting) = store.meeting(&id).map_err(words)? {
-                let steps = store.steps(&id).map_err(words)?;
+                let steps = meetings.steps(&id).map_err(words)?;
                 list.push(listed(&meeting, &steps, sign(&app, &id).is_some()));
             }
         }
@@ -741,10 +788,11 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_page(app: AppHandle, id: String) -> Result<MeetingPage, String> {
-        let (store, id) = (open(&app)?, MeetingId(id));
+        let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
+        let (store, id) = (&meetings.store, MeetingId(id));
         let kept = Kept {
             meeting: store.meeting(&id).map_err(words)?.ok_or(GONE)?,
-            steps: store.steps(&id).map_err(words)?,
+            steps: meetings.steps(&id).map_err(words)?,
             turns: store.turns(&id).map_err(words)?,
             items: store.items(&id).map_err(words)?,
             guests: store.guests(&id).map_err(words)?,
@@ -758,21 +806,23 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_stop(app: AppHandle, id: String, asks: bool) -> Result<(), String> {
+        let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
         let id = MeetingId(id);
         let recorder = recorder(&app).ok_or(NOT_CONNECTED)?;
         if asks {
-            ask(&app, &id, true);
+            meetings.asked.ask(&id);
         }
         let stopped = recorder.stop(&id);
-        changed(&app);
         if let Err(e) = stopped {
-            ask(&app, &id, false);
+            meetings.asked.answered(&id);
+            changed(&app);
             return Err(words(e));
         }
         // Without its question, or when the window went while it stopped.
-        if !asks || !waits(&app, &id) {
+        if !meetings.asked.waits(&id) {
             run_after(&app, id);
         }
+        changed(&app);
         Ok(())
     }
 
@@ -781,7 +831,9 @@ mod mac {
     #[specta::specta]
     pub fn meetings_go_on(app: AppHandle, id: String) {
         let id = MeetingId(id);
-        ask(&app, &id, false);
+        if let Some(meetings) = app.try_state::<Meetings>() {
+            meetings.asked.answered(&id);
+        }
         run_after(&app, id);
     }
 
@@ -902,15 +954,16 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_delete(app: AppHandle, id: String) -> Result<(), String> {
-        let (store, id) = (open(&app)?, MeetingId(id));
+        let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
+        let id = MeetingId(id);
         if sign(&app, &id).is_some() {
             return Err("Stop the recording first.".to_owned());
         }
         let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
-        let deleted = store.delete(&id, now.whole_milliseconds() as i64);
-        if deleted.is_ok() {
-            ask(&app, &id, false);
-        }
+        let now_ms = now.whole_milliseconds() as i64;
+        let deleted = meetings
+            .asked
+            .delete(&id, || meetings.store.delete(&id, now_ms));
         changed(&app);
         deleted.map_err(words)
     }
@@ -959,6 +1012,39 @@ mod tests {
             sides: vec![],
             gaps: vec![],
             not_read: None,
+        }
+    }
+
+    /// AC-38 (R-21): Delete was pressed and failed. Home then closes, and no step runs, so the text
+    /// goes nowhere; a question left without an answer still lets them run.
+    #[test]
+    fn a_delete_that_fails_runs_no_step() {
+        let (pressed, left) = (MeetingId("m1".into()), MeetingId("m2".into()));
+        let asked = Asked::default();
+        asked.ask(&pressed);
+        asked.ask(&left);
+        let error = Error {
+            kind: ErrorKind::Device,
+            message: "no".into(),
+        };
+        let failed = asked.delete(&pressed, || Err(error.clone()));
+        assert_eq!(failed, Err(error));
+        assert_eq!(asked.left(), HashSet::from([left]));
+    }
+
+    /// AC-19: between Stop and the start of the reading the page shows it as being read, so it is
+    /// not offered; one that failed or ended stays as it is.
+    #[test]
+    fn a_reading_about_to_begin_shows_as_running() {
+        for (before, shows) in [
+            (StepState::Waiting, StepState::Running),
+            (StepState::Failed, StepState::Failed),
+            (StepState::Done, StepState::Done),
+        ] {
+            let waiting = step_line(Step::Notes, StepState::Waiting, true);
+            let mut steps = vec![step_line(Step::Read, before, true), waiting.clone()];
+            as_begun(&mut steps);
+            assert_eq!(steps, [step_line(Step::Read, shows, true), waiting]);
         }
     }
 

@@ -8047,6 +8047,20 @@ test('meeting-side-missing', async ({ page }) => {
   await expect(missing).toHaveText(["The others' side was not recorded from 2:05 to 3:10."]);
 });
 
+// AC-19 (R-6): the same sentences for a room, which has one side and no other to keep.
+test('meeting-room-missing', async ({ page }) => {
+  await openMeetings(page);
+  const missing = page.locator('#steps .missing');
+  for (const [over, said] of [
+    [{ sides: [{ side: 'room', had: 'no_file' }] }, 'The room is missing from the text, because its sound file is not there.'],
+    [{ sides: [{ side: 'room', had: 'sound_no_words' }] }, 'The room had sound, but no words were found in it. Its sound is kept.'],
+    [{ sides: [{ side: 'room', had: 'words' }], gaps: [{ side: 'room', from_ms: 125000, to_ms: 190000 }] }, 'The room was not recorded from 2:05 to 3:10.'],
+  ]) {
+    await refreshMeeting(page, over);
+    await expect(missing).toHaveText([said]);
+  }
+});
+
 // AC-19 (R-43): with its sound gone the page says so, promises no sound and reads nothing again.
 test('meeting-sound-gone', async ({ page }) => {
   await openMeetings(page, meeting({ sound_gone: true, sides: [{ side: 'me', had: 'sound_no_words' }, { side: 'them', had: 'words' }] }));

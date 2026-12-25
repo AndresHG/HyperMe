@@ -71,6 +71,8 @@ struct Reader {
     hangs: AtomicBool,
     /// The language of each side it was given.
     languages: Mutex<Vec<String>>,
+    /// Runs while it is asked whether it is ready.
+    asked: Mutex<Option<Meanwhile>>,
 }
 
 impl MeetingReader for Reader {
@@ -83,6 +85,10 @@ impl MeetingReader for Reader {
     }
 
     async fn ready(&self, _: &str) -> Result<bool, Error> {
+        let meanwhile = self.asked.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         if self.broken.load(Ordering::SeqCst) {
             return Err(broken());
         }
@@ -455,6 +461,22 @@ async fn another_language_reads_and_notes_again() {
     assert_eq!(languages, ["en-US", "en-US", "es-ES", "es-ES"]);
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
     assert_eq!(place.asked().len(), 2);
+}
+
+/// AC-12 (R-19): a language changed while the recognizer says if it is ready is the one read, and
+/// the one the reading is kept with.
+#[tokio::test]
+async fn a_language_changed_as_the_reading_begins() {
+    let place = Place::new("language-late");
+    let id = place.whole();
+    let (store, changed) = (place.store.clone(), id.clone());
+    *place.reader.asked.lock().unwrap() = Some(Box::new(move || {
+        assert!(store.set_language(&changed, "es-ES").unwrap());
+    }));
+    place.steps.after(&id).await.unwrap();
+    let languages = place.reader.languages.lock().unwrap().clone();
+    assert_eq!(languages, ["es-ES", "es-ES"]);
+    assert_eq!(place.state(&id, Step::Read), Some(Done));
 }
 
 /// AC-16: with no language model the sound waits, and is read when the model arrives. The same when
