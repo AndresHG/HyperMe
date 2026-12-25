@@ -327,6 +327,8 @@ fn a_day_stands_unless_its_words_say_another() {
         ("el primer trimestre de 2027", "2027-01-01", ""),
         ("quarter 1 of 2027", "2027-01-01", ""),
         ("in the first half of January", "2027-01-01", "2027-01"),
+        ("in the first half of March", "2027-03-01", "2027-03"),
+        ("once March ends", "2027-03-01", "2027-03"),
         ("el primer fin de semana de enero", "2027-01-01", "2027-01"),
         ("en enero, a la 1", "2027-01-01", "2027-01"),
         // A day that was put right is not sure, whichever of the two it is.
