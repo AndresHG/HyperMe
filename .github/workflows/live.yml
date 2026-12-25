@@ -233,6 +233,8 @@ jobs:
             ${{ runner.temp }}/live/*.out
             ${{ runner.temp }}/live/logs
             ${{ runner.temp }}/live/run2/logs
+            # Each start of a dictation's start beside the sensor (spec 1291): why one was left out.
+            ${{ runner.temp }}/live/sense-*/logs
             ${{ runner.temp }}/live/tab-click
             ${{ runner.temp }}/live/hover/*.jsonl
             ${{ runner.temp }}/live/menu-keys

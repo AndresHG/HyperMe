@@ -864,11 +864,11 @@ call_rest_verdict() {
 # sense_reads <samples of the sensor's thread> <starts>: spec 1291. The samples are scripts/rig-thread-time.py's.
 # A start is key-down to recording in microseconds, and key-down in milliseconds since 1970. Prints each start's
 # microseconds, how many times the sensor read before the recording was there, and how many in the 2 s after
-# key-down but later; `-` when its thread was not watched by then. Growths up to 20 ms apart are one
-# reading. A start's moment is worked out from its end, so 20 ms are allowed on either side.
+# key-down but later; `-` when its thread was not watched by then, or the main thread was (`main`).
+# Growths up to 20 ms apart are one reading. A start's moment is worked out from its end, so 20 ms are allowed on either side.
 sense_reads() {
   awk -F'\t' '
-    FILENAME == ARGV[1] { if ($1 == "thread") { if (!watched) watched = $2 } else t[++n] = $1; next }
+    FILENAME == ARGV[1] { if ($1 == "thread") { if (!watched) watched = $2 } else if ($1 != "main") t[++n] = $1; next }
     {
       from = $2 - 20
       ready = $2 + $1 / 1000 + 20
@@ -888,8 +888,8 @@ sense_reads() {
 # may be 5 ms longer and the 90th percentile 10 ms, and the first after a launch 10 ms at the median, which is
 # the upper middle value. It needs 8 launches of each kind, 40 later dictations of each (fewer say
 # nothing of a 90th percentile) and 20 processes listed (30 took 12 ms to read by hand). And the sensor
-# must have been reading at half of the starts beside it, or the run is at fault: its quick sounds are
-# there to make it read.
+# must have been reading at half of the starts beside it, and at half of the first ones after a launch,
+# or the run is at fault: its quick sounds are there to make it read.
 SENSE_LATER_MS=5
 SENSE_TAIL_MS=10
 SENSE_FIRST_MS=10
@@ -910,7 +910,12 @@ sense_starts_verdict() {
       said[k] = said[k] sprintf(" %.1f", $4 / 1000)
       all[$1]++
       if ($4 > 50000) slow[$1]++
-      if ($1 == "with" && $5 ~ /^[0-9]+$/) { watched++; if ($5 > 0) during++; if ($6 > 0) after++ }
+      if ($1 == "with" && $5 ~ /^[0-9]+$/) {
+        watched++
+        if ($5 > 0) during++
+        if ($6 > 0) after++
+        if ($3 == "first") { firsts++; if ($5 > 0) atfirst++ }
+      }
     }
     END {
       print "key-down to recording in ms, " (listed == "" ? "no" : listed) " sound processes listed"
@@ -919,7 +924,7 @@ sense_starts_verdict() {
         k = kinds[i]
         printf "%s the sensor: first after a launch%s; later%s; %d of %d over 50 ms\n", k, said[k " first"], said[k " later"], slow[k], all[k]
       }
-      printf "the sensor was reading before the recording was there in %d of %d starts, and after it in %d\n", during, watched, after
+      printf "the sensor was reading before the recording was there in %d of %d starts, %d of %d of the first after a launch, and after it in %d\n", during, watched, atfirst, firsts, after
       if (n["with first"] < launches || n["without first"] < launches || n["with later"] < rows || n["without later"] < rows || listed + 0 < 20) {
         printf "not measured: it needs %d launches and %d later dictations of each kind, and 20 sound processes\n", launches, rows
         exit 3
@@ -929,7 +934,10 @@ sense_starts_verdict() {
       longer("the first after a launch", middle("without first"), middle("with first"), first)
       if (bad != "") { print "a dictation starts later beside the sensor: " substr(bad, 3); exit 1 }
       if (watched < all["with"]) { printf "not measured: the thread of the sensor was watched in %d of %d starts\n", watched, all["with"]; exit 3 }
-      if (during * 2 < watched) { printf "not measured: the sensor read at %d of %d starts, fewer than half: the quick sounds of this run did not make it read, and these times say nothing of what a reading costs\n", during, watched; exit 3 }
+      if (during * 2 < watched || atfirst * 2 < firsts) {
+        printf "not measured: the sensor read at %d of %d starts and at %d of %d of the first after a launch, and it takes half of each: the quick sounds of this run did not make it read, and these times say nothing of what a reading costs\n", during, watched, atfirst, firsts
+        exit 3
+      }
     }'
 }
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for

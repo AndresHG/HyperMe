@@ -647,12 +647,13 @@ of the list, at that moment. Another program's sound can also start just then.
   Mac, by turns without and with the Mac's own sensor, with 28 sound programs beside it. Each start has 6
   dictations, the first after a launch counted apart. The measure is the budget report's own, the length of `mic_start`.
 - It also watches the running time of the sensor's thread (`scripts/rig-thread-time.py`), so it knows at which starts the
-  sensor read. Every value is printed, with how many pass 50 ms on each side.
+  sensor read. Without the sensor it watches the app's main thread at the same pace, so the load is the same. Every value
+  is printed, with how many pass 50 ms on each side, and the app's logs of each start are kept with the evidence.
 - The rule, written before the first run: with the sensor, at most 5 ms more at the median, 10 ms at the 90th
   percentile of 40, and 10 ms for the first after a launch at the median (the upper middle value of 8).
 - **It is measured at its worst.** Three of the sound programs start and stop sound five times a second each, on both sides
   alike, so the sensor reads again and again while the microphone opens. If it still read at fewer than half of the starts,
-  the run is at fault and says "not measured".
+  or of the first dictations after a launch, the run is at fault and says "not measured".
 - A hosted Mac records from a virtual input, which starts faster than a real microphone. So the difference counts there,
   not the total, and it says nothing about how a real device shares the sound service.
 - **If it costs too much:** the alerts subscribe only while an alert of to-dos is near or up. An app that already has the

@@ -399,8 +399,9 @@ start_fixture() {
 # more. Meanwhile 25 silent programs are in macOS's list of sound processes, since the sensor reads each
 # one, and 3 more start and stop sound five times a second each, on both sides alike: the sensor hears of
 # each change, so it reads again and again while the microphone opens. That is its worst, not a usual
-# day. Its own thread is watched, to know when it read. A start that has not the sensor
-# asked for, or whose sensor cannot read, gives no row; up to 4 more make up for those.
+# day. Its own thread is watched, to know when it read; without it the app's main thread is, at the
+# same pace, so that watching costs both sides the same. A start that has not the sensor asked for,
+# or whose sensor cannot read, gives no row; up to 4 more make up for those.
 SENSE_DICTATIONS=6
 # shellcheck disable=SC2329 # called through until_n
 sense_traced() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'mic_start'")" -ge "$SENSE_DICTATIONS" ] 2> /dev/null; }
@@ -408,8 +409,8 @@ sense_traced() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'mic_start'")"
 sense_launches() { grep -c "^$1$(printf '\t')[0-9]*$(printf '\t')first" "$sense_starts"; }
 # sense_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
 sense_start() {
-  local n=$1 sense=$2 real=false samples="$work/sense-$1-thread.tsv" starts="$work/sense-$1-starts.tsv"
-  [ "$sense" = with ] && real=true
+  local n=$1 sense=$2 real=false thread=--main samples="$work/sense-$1-thread.tsv" starts="$work/sense-$1-starts.tsv"
+  if [ "$sense" = with ]; then real=true thread=call-sense; fi
   front
   data_dir="$work/sense-$n/data"
   if ! start_app "sense-$n" "data_dir = \"$data_dir\"
@@ -425,7 +426,7 @@ $sense_keys"; then
     stop
     return
   fi
-  python3 "$root/scripts/rig-thread-time.py" "$pid" call-sense > "$samples" 2> "$work/sense-$n-thread.txt" &
+  python3 "$root/scripts/rig-thread-time.py" "$pid" "$thread" > "$samples" 2> "$work/sense-$n-thread.txt" &
   sampler_pid=$!
   until_n 90 sense_traced || say "#   start $n, $sense the sensor: fewer than $SENSE_DICTATIONS dictations traced"
   # The same measure as the budget report's key-down: the length of `mic_start`.

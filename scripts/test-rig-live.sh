@@ -862,6 +862,8 @@ expect 0 "spec 1291: a reading long before or after the dictation is not its own
 expect 0 "spec 1291: a thread found too late says nothing of the start" sense_read_is "- -" 10010 10015
 sense_no_thread() { : > "$scratch/thread.tsv"; [ "$(sense_reads "$scratch/thread.tsv" "$scratch/start.tsv")" = "$(printf '40000\t-\t-')" ]; }
 expect 0 "spec 1291: with no such thread the reads are not known" sense_no_thread
+sense_main_thread() { printf 'main\t5000\n10005\t900\n' > "$scratch/thread.tsv"; [ "$(sense_reads "$scratch/thread.tsv" "$scratch/start.tsv")" = "$(printf '40000\t-\t-')" ]; }
+expect 0 "spec 1291: the work of the main thread is no reading" sense_main_thread
 # A dictation's start without and with the sensor. <launches> <listed> <starts of each launch the sensor
 # read at, of 6> <first, later and slowest later in ms, without> <the same, with>
 sense_starts() {
@@ -891,6 +893,14 @@ expect 0 "spec 1291: 7 launches are not measured" sense_not_measured 7 30 6 60 4
 expect 0 "spec 1291: too few sound processes are not measured" sense_not_measured 8 6 6 60 40 50 60 40 50
 expect 0 "spec 1291: a sensor that read at no start is not measured" sense_not_measured 8 30 0 60 40 50 60 40 50
 expect 0 "spec 1291: a sensor that read at fewer than half of the starts is not measured" sense_not_measured 8 30 2 60 40 50 60 40 50
+sense_firsts_read() { # <of the 8 firsts, how many the sensor read at>; it read at every later start
+  sense_starts 8 30 6 60 40 50 60 40 50 > /dev/null
+  awk -F'\t' -v OFS='\t' -v read="$1" '$1 == "with" && $3 == "first" { $5 = ($2 <= read) } { print }' "$scratch/sense.tsv" > "$scratch/sense-firsts.tsv"
+  sense_starts_verdict "$scratch/sense-firsts.tsv" 30
+}
+expect 0 "spec 1291: a sensor that read at half of the first dictations is measured" sense_firsts_read 4
+sense_firsts_unread() { local got=0 said; said=$(sense_firsts_read 3) || got=$?; [ "$got" -eq 3 ] && grep -qF "at 3 of 8 of the first after a launch" <<< "$said"; }
+expect 0 "spec 1291: a sensor that read at 3 of the 8 first dictations is not measured" sense_firsts_unread
 expect 1 "spec 1291: a delay is red even when no reading was seen" sense_starts 8 30 0 60 40 50 60 46 50
 sense_says() { sense_starts 8 30 0 60 40 50 60 40 51 | grep -qF "$1"; }
 expect 0 "spec 1291: the verdict says in words that the sensor did not read" sense_says "the sensor read at 0 of 48 starts"
@@ -904,6 +914,9 @@ sense_by_hand() {
     && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 3 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
+# shellcheck disable=SC2016 # a workflow's expression, written as is
+expect 0 "spec 1291: the app's logs of each start of the comparison are kept" \
+  grep -qxF '            ${{ runner.temp }}/live/sense-*/logs' "$wf"
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
