@@ -121,9 +121,16 @@ impl Restores {
     }
 }
 
-/// Gives the user back what they had copied.
+/// Gives the user back what they had copied. macOS does not say whether their app kept it on this
+/// Mac, so a password, known by its mark, goes back for this Mac only (#1473).
 fn give_back(items: &[Item], board: &impl Pasteboard) {
-    let _ = board.restore(items, Reach::Nearby);
+    let concealed = items.iter().flatten().any(|(kind, _)| kind == CONCEALED);
+    let reach = if concealed {
+        Reach::ThisMac
+    } else {
+        Reach::Nearby
+    };
+    let _ = board.restore(items, reach);
 }
 
 /// AC-13: if anything else wrote to the clipboard, it is left alone.

@@ -164,6 +164,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   are ordinary copies: with contents for one Mac only, another project saw a paste on the iPhone
   wait 18 s and come back empty. Not tried with HyperMe on two devices yet
   ([#1467](https://github.com/AndresHG/hyperme/issues/1467)).
+- What the user had copied goes back with every type, and for this Mac only if it carries
+  `org.nspasteboard.ConcealedType`, the mark password managers set. An app that keeps a copy on this
+  Mac without that mark cannot be told apart: macOS does not say
+  ([#1473](https://github.com/AndresHG/hyperme/issues/1473)).
 - An app on Chromium 155 or 156 (Electron 45 too) can read a paste and drop it. How to tell that
   from a fault of ours: [#1466](https://github.com/AndresHG/hyperme/issues/1466).
 - Clips and transcripts of real speech never enter the repository; the harness's sets are
