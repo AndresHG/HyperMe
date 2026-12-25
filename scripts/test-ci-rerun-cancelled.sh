@@ -391,6 +391,9 @@ else
   # shellcheck disable=SC2034 # read by the conditions need evaluates
   want_perms="  actions: write
   contents: read"
+  # Issue 1456 AC-1, AC-2: the job's one condition, word for word; no step has one.
+  # shellcheck disable=SC2034 # read by the conditions need evaluates
+  job_if="    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'"
   # shellcheck disable=SC2016 # each condition is evaluated by need, against this shell's variables
   {
     need "holds actions: write and contents: read, nothing else" '[ "$perms" = "$want_perms" ]'
@@ -404,7 +407,8 @@ else
     need "can be started by hand" 'grep -q "workflow_dispatch:" "$workflow"'
     need "acts once per CI run at a time" 'grep -q "^concurrency:" "$workflow"'
     need "hands the run id through the environment" 'grep -qF "sh scripts/ci-rerun-cancelled.sh \"\$RUN_ID\"" "$workflow"'
-    need "skips or excuses no step" '! grep -q "continue-on-error\|^ *if:" "$workflow"'
+    need "takes a machine only for a failed run or a start by hand" '[ "$(grep "^ *if:" "$workflow")" = "$job_if" ]'
+    need "excuses no step" '! grep -q "continue-on-error" "$workflow"'
   }
 fi
 

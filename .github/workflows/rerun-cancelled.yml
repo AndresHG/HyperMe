@@ -30,6 +30,9 @@ concurrency:
 jobs:
   rerun:
     name: Re-run a Mac job cancelled before a runner took it
+    # Only a run that ended `failure` can be re-run (scripts/ci-rerun-cancelled.sh); any other is
+    # skipped here, before it takes a machine (issue 1456).
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
