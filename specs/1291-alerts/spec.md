@@ -96,7 +96,8 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
   - the user asked Hyper for something and it is working on it, or its answer, preview or question is up;
   - the quick panel is open, a Draft or any other card holds the place (R-12 for the morning card), or R-25's field is open. Two limits win over every hold by a card in this list:
     - a card other than a Draft, a preview or an edited text among them, that has stood 2 minutes untouched shall give its place to the alert and come back after it as it was;
-    - a Draft that has stood 2 minutes untouched with its Edit form closed, or that is parked, shall give its place to a meeting's *join* only, and come back after it as spec 577 restores one (R-8a to R-8c). To-dos and calendar reminders keep waiting. Text the user typed
+    - a Draft that has stood 2 minutes untouched with its Edit form closed, or that is parked, shall give its place to a meeting's *join* only, and come back after it as spec 577 restores one (R-8a to R-8c). The card of a deep draft that runs
+      (spec 507 R-45) is such a Draft, unless its question has the keyboard: the run goes on, and its card comes back as it does after a dictation. To-dos and calendar reminders keep waiting. Text the user typed
       shall never be lost or changed by this.
 
     Untouched is no key, no click and no pointer on the card. A card or a Draft that comes back holds no keys.

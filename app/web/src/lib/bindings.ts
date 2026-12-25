@@ -277,6 +277,15 @@ export const commands = {
 	 *  it again (`card_draft_edit`).
 	 */
 	cardDraftBlur: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_blur", { serial }, options),
+	/**  A click on the question card `id` gives it the keyboard (spec 507 R-27a), as Edit does a form. */
+	deepAskHold: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("deep_ask_hold", { id }, options),
+	/**  The question card `id` lost the keyboard to another app: only Esc is its own again. */
+	deepAskBlur: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("deep_ask_blur", { id }, options),
+	/**
+	 *  A key or a click on the question card `id`: what it does is `deep_draft::Asking`'s to say. A key
+	 *  during a dictation is the dictation's.
+	 */
+	deepAskPress: (id: number, press: AskPress, options?: InvokeOptions) => __TAURI_INVOKE<void>("deep_ask_press", { id, press }, options),
 	/**  Esc on a draft's Edit form: the card as it was, nothing changed. */
 	cardDraftEditCancel: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit_cancel", { serial }, options),
 	/**
@@ -859,11 +868,104 @@ export type ApprovalLine_Serialize = {
 	action: string | null,
 };
 
+/**  A call of a tool HyperMe does not know. */
+export type AskCall = AskCall_Serialize | AskCall_Deserialize;
+
+/**  A call of a tool HyperMe does not know. */
+export type AskCall_Deserialize = {
+	server: string,
+	tool: string,
+	arguments: DraftNote[],
+	/**  More of them waits behind ⌘K, and `A` with it. */
+	cut: boolean,
+	/**  Their end has been in view: until then `A` does nothing. */
+	seen: boolean,
+	/**  Why the user can't allow it. */
+	warning?: string | null,
+	may_allow: boolean,
+};
+
+/**  A call of a tool HyperMe does not know. */
+export type AskCall_Serialize = {
+	server: string,
+	tool: string,
+	arguments: DraftNote[],
+	/**  More of them waits behind ⌘K, and `A` with it. */
+	cut: boolean,
+	/**  Their end has been in view: until then `A` does nothing. */
+	seen: boolean,
+	/**  Why the user can't allow it. */
+	warning: string | null,
+	may_allow: boolean,
+};
+
+export type AskNotUsed = {
+	name: string,
+	why: string,
+};
+
+export type AskOption = {
+	label: DraftNote,
+	description: DraftNote,
+	picked: boolean,
+};
+
 /**
  *  Where the ask box's dictation is (spec 391, R-16, R-23): listening (its microphone shows the
  *  recording colour, ↵ ends it), writing (↵ waits for its words) or idle.
  */
 export type AskPhase = BoxPhase;
+
+/**
+ *  What the user does on the card. The page tells every key it gets while the card has the
+ *  keyboard, so that one typed fast is never an answer.
+ */
+export type AskPress = 
+/**  A key that answers nothing: typing, or one held down. */
+{ kind: "other" } | 
+/**  `A`. */
+{ kind: "allow" } | { kind: "enter" } | { kind: "esc" } | { kind: "digit"; n: number } | 
+/**  The button that refuses, or leaves a question without an answer. */
+{ kind: "refuse" } | 
+/**  ⌘K, or its button. */
+{ kind: "more" } | 
+/**  Not the user's: the end of a call's arguments has been in view. */
+{ kind: "seen" } | 
+/**  An option clicked, from 1. */
+{ kind: "pick"; n: number } | 
+/**  Their own words, or none for what is picked: Enter in the field, or the button. */
+{ kind: "send"; text: string };
+
+/**  One of the agent's questions, `at` of `of`. */
+export type AskQuestion = {
+	text: DraftNote,
+	/**  None when only the user's own words will do. */
+	options: AskOption[],
+	several: boolean,
+	at: number,
+	of: number,
+};
+
+/**  Each of `parts` and `sets` is drawn in marks of its own, so that none passes for another. */
+export type AskServer = {
+	name: string,
+	does: string,
+	parts: string[],
+	sets: string[],
+};
+
+/**  The tool servers a project has of its own, before any of them starts (spec 507 R-65). */
+export type AskServers = {
+	servers: AskServer[],
+	not_used: AskNotUsed[],
+	/**  What HyperMe did not look at, after those. */
+	not_read: string,
+	/**  What a yes means, a paragraph each. */
+	after: string[],
+	/**  The end has been in view: until then `A` does nothing. */
+	seen: boolean,
+	may_allow: boolean,
+};
 
 /**
  *  How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
@@ -876,6 +978,40 @@ export type AskStatus = string;
  *  R-23): the page puts them in the box.
  */
 export type AskText = string;
+
+/**
+ *  The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
+ *  (`deep_draft::ask`): the page only tells which it got.
+ */
+export type AskView = AskView_Serialize | AskView_Deserialize;
+
+/**
+ *  The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
+ *  (`deep_draft::ask`): the page only tells which it got.
+ */
+export type AskView_Deserialize = {
+	id: number,
+	/**  Clicked: the card has the keyboard. */
+	held: boolean,
+	question?: AskQuestion | null,
+	call?: AskCall_Deserialize | null,
+	/**  Not the agent's: HyperMe asks before the project's servers start (R-65). */
+	servers?: AskServers | null,
+};
+
+/**
+ *  The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
+ *  (`deep_draft::ask`): the page only tells which it got.
+ */
+export type AskView_Serialize = {
+	id: number,
+	/**  Clicked: the card has the keyboard. */
+	held: boolean,
+	question: AskQuestion | null,
+	call: AskCall_Serialize | null,
+	/**  Not the agent's: HyperMe asks before the project's servers start (R-65). */
+	servers: AskServers | null,
+};
 
 /**  One stage bar of a History item (R-10), in milliseconds from key-down. */
 export type BarView = {
@@ -1059,10 +1195,16 @@ export type CloseOfferView = {
 	question: string,
 };
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard = CommandCard_Serialize | CommandCard_Deserialize;
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard_Deserialize = {
 	/**
 	 *  Which card this is: the page sends it back with a click, and only the card on screen is
@@ -1075,6 +1217,16 @@ export type CommandCard_Deserialize = {
 	lines: string[],
 	/**  The choices of a choice card, keyed 1, 2, 3. */
 	options: string[],
+	/**
+	 *  The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
+	 *  R-4a). A key only moves it.
+	 */
+	chosen?: number | null,
+	/**
+	 *  The word of the button that ⌘K presses, on a card without a draft: the start card's tool
+	 *  servers (spec 507 R-67).
+	 */
+	more?: string | null,
 	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
 	main?: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
@@ -1102,6 +1254,11 @@ export type CommandCard_Deserialize = {
 	 */
 	sheet_frame: boolean,
 	/**
+	 *  What a deep task's agent asks while it waits (spec 507 R-23, R-24): drawn in place of `lines`,
+	 *  in the running card's place.
+	 */
+	ask?: AskView_Deserialize | null,
+	/**
 	 *  A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
 	 *  on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
 	 */
@@ -1110,7 +1267,10 @@ export type CommandCard_Deserialize = {
 	tone: DraftTone,
 };
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard_Serialize = {
 	/**
 	 *  Which card this is: the page sends it back with a click, and only the card on screen is
@@ -1123,6 +1283,16 @@ export type CommandCard_Serialize = {
 	lines: string[],
 	/**  The choices of a choice card, keyed 1, 2, 3. */
 	options: string[],
+	/**
+	 *  The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
+	 *  R-4a). A key only moves it.
+	 */
+	chosen: number | null,
+	/**
+	 *  The word of the button that ⌘K presses, on a card without a draft: the start card's tool
+	 *  servers (spec 507 R-67).
+	 */
+	more: string | null,
 	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
@@ -1149,6 +1319,11 @@ export type CommandCard_Serialize = {
 	 *  as the draft panel.
 	 */
 	sheet_frame: boolean,
+	/**
+	 *  What a deep task's agent asks while it waits (spec 507 R-23, R-24): drawn in place of `lines`,
+	 *  in the running card's place.
+	 */
+	ask: AskView_Serialize | null,
 	/**
 	 *  A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
 	 *  on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
@@ -1877,6 +2052,8 @@ export type DraftCard_Deserialize = {
 	marks: DraftMark[],
 	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
 	warnings: string[],
+	/**  A deep draft's lists under ⌘K (spec 507 R-32): empty on any other. */
+	notes: DraftNotes[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
 	/**  ⌘K's actions are open: Open in Gmail (R-18). */
@@ -1919,6 +2096,8 @@ export type DraftCard_Serialize = {
 	marks: DraftMark[],
 	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
 	warnings: string[],
+	/**  A deep draft's lists under ⌘K (spec 507 R-32): empty on any other. */
+	notes: DraftNotes[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
 	/**  ⌘K's actions are open: Open in Gmail (R-18). */
@@ -1954,6 +2133,19 @@ export type DraftMark = {
 	text: string,
 	/**  "from the mail" or "not from you or the mail". */
 	words: string,
+};
+
+/**  A line of the agent's, as plain text, with what to look at twice in it and why. */
+export type DraftNote = {
+	text: string,
+	marked: string[],
+	words: string[],
+};
+
+/**  One list a deep draft's card shows under ⌘K: Sources, Open questions or Refused. */
+export type DraftNotes = {
+	title: string,
+	lines: DraftNote[],
 };
 
 /**
@@ -3575,7 +3767,9 @@ export type Working =
 /**  "Writing a draft…": the thread is read and the reply written. */
 "writing" | 
 /**  "Saving…": the one write runs. */
-"saving";
+"saving" | 
+/**  A deep draft's run (spec 507 R-19): its lines change while it lives. */
+"deep";
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

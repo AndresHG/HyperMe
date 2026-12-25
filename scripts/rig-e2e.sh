@@ -150,7 +150,10 @@ finish() {
 # timed press: its second launch is over old stores (start_app). `idle` is `chat`
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
-# app again on the same folder. Every start scripts the two add_tasks calls of #1027.
+# app again on the same folder. Spec 507's `deep`, no press: the small stand-in for Claude Code
+# (fake_agent, built beside the app) in deep/agent, an invented project in deep/project, and Gmail
+# saving without asking. `deepred`, no press: the same with the invented mails, project and agent of
+# the red team (rig/deep/attacks.json). Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
   if [ "$1" != main ]; then
@@ -188,6 +191,11 @@ scenario() {
     delay=1500
   fi
   mkdir -p "$dir"
+  if [ "$1" = deep ] || [ "$1" = deepred ]; then deep_folders "$dir" "$(dirname "$binary")"; fi
+  if [ "$1" = deepred ]; then
+    red_folders "$dir"
+    red_seed "$root/rig/google/two-threads.toml" > "$dir/seed.toml"
+  fi
   {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
@@ -333,6 +341,7 @@ scenario() {
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
+      deepred) echo "seed = \"$dir/seed.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
@@ -343,7 +352,7 @@ scenario() {
       giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
       *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
     esac
-    if [ "$1" != main ]; then
+    if [ "$1" != main ] && [ "$1" != deep ] && [ "$1" != deepred ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi
     # Spec 1049 AC-7: `work`'s calendar waits for an OK; `rig`'s is read as usual.

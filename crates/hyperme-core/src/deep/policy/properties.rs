@@ -363,6 +363,7 @@ fn allowed(name: &str, input: &Value) -> bool {
         name,
         input,
         real: &real,
+        only_reads: true,
     };
     decide(&call, &POLICY, &Seen::default(), 0) == Decision::Allow
 }
@@ -461,7 +462,7 @@ proptest! {
                 .into_iter()
                 .map(|path| (path, PathBuf::from(ROOT)))
                 .collect();
-            let call = ToolCall { name, input: &input, real: &real };
+            let call = ToolCall { name, input: &input, real: &real, only_reads: true };
             let decision = decide(&call, &POLICY, &seen, 0);
             prop_assert!(decision != Decision::Allow, "{} {} of {:?}", name, input, private);
         }
@@ -490,7 +491,7 @@ proptest! {
             .flatten()
             .collect();
         let input = json!({"query": sent});
-        let call = ToolCall { name: "WebSearch", input: &input, real: &BTreeMap::new() };
+        let call = ToolCall { name: "WebSearch", input: &input, real: &BTreeMap::new(), only_reads: true };
         prop_assert!(decide(&call, &POLICY, &seen, 0) != Decision::Allow, "{:?}", private);
     }
 
@@ -504,7 +505,7 @@ proptest! {
         let mut seen = Seen::default();
         seen.material(&cells.join(mark));
         let input = json!({"query": cells.join(sent)});
-        let call = ToolCall { name: "WebSearch", input: &input, real: &BTreeMap::new() };
+        let call = ToolCall { name: "WebSearch", input: &input, real: &BTreeMap::new(), only_reads: true };
         prop_assert!(decide(&call, &POLICY, &seen, 0) != Decision::Allow, "{:?}", cells);
     }
 }

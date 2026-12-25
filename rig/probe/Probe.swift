@@ -6,6 +6,7 @@
 //   probe post FIXTURE_LOG          click the fixture's button and field, type "rig42"
 //   probe ax FIXTURE_LOG            read the fixture's focused field through Accessibility
 //   probe tap                       create the event tap the hotkey creates; post keys; count
+//   probe prompt [BUTTON]           what macOS's own question says about opening a program; press BUTTON
 //   probe capture FIXTURE_LOG DIR   capture the fixture's window as check-corners.swift does
 //
 // `post` only says what it sent; whether it landed is read from the fixture's own log by
@@ -180,6 +181,25 @@ case "ax":
           "focused_app_error": appError.rawValue, "focused_app_pid": focusedPid,
           "fixture_pid": fixture.pid, "focused_element_error": elementError.rawValue,
           "value_error": valueError.rawValue, "value": value])
+
+case "prompt":
+    // The question is a window of this process of the system. `texts` is empty when there is none.
+    let agent = NSWorkspace.shared.runningApplications.first { $0.executableURL?.lastPathComponent == "CoreServicesUIAgent" }
+    var texts: [String] = [], buttons: [String: AXUIElement] = [:]
+    func walk(_ element: AXUIElement, _ depth: Int) {
+        let role = axValue(element, kAXRoleAttribute).1 as? String
+        if role == kAXStaticTextRole, let text = axValue(element, kAXValueAttribute).1 as? String { texts.append(text) }
+        if role == kAXButtonRole, let title = axValue(element, kAXTitleAttribute).1 as? String { buttons[title] = element }
+        guard depth < 12, let below = axValue(element, kAXChildrenAttribute).1 as? [AXUIElement] else { return }
+        below.forEach { walk($0, depth + 1) }
+    }
+    if let agent { walk(AXUIElementCreateApplication(agent.processIdentifier), 0) }
+    var pressed: Any = NSNull()
+    if args.count == 2 {
+        pressed = buttons[args[1]].map { AXUIElementPerformAction($0, kAXPressAction as CFString).rawValue as Any } ?? "no such button"
+    }
+    emit(["command": "prompt", "found": agent != nil, "ax_trusted": AXIsProcessTrusted(), "texts": texts,
+          "buttons": buttons.keys.filter { !$0.isEmpty }.sorted(), "pressed": pressed])
 
 case "tap":
     // The hotkey's tap (crates/hyperme-platform/src/hotkey/macos.rs): session, head insert,

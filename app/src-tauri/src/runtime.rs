@@ -1814,7 +1814,8 @@ fn alert_conditions(shared: &Shared, morning_due: bool) -> hyperme_core::alerts:
         dragging: crate::native_bubble::mac::dragging(),
         choosing: choosing.is_some(),
         morning_due: morning_due || held.any(|(card, _)| matches!(card, pill::Card::Morning(_))),
-        draft_parked: parked,
+        // A deep draft that runs waits below as a parked Draft does (spec 507 R-45).
+        draft_parked: parked || shared.draft_writes.run_view().is_some(),
         place,
         ..Default::default()
     }
@@ -2275,7 +2276,7 @@ fn show_card_as(
         #[cfg(target_os = "macos")]
         if update
             && let pill::Card::Command(view) = &card
-            && shared.command.current() != Some(view.serial)
+            && !may_update(&shared, view)
         {
             return CardFate::Refused;
         }
@@ -2349,6 +2350,11 @@ fn show_card_as(
             take_step(app, &mut shared, Some(called))
         };
         shared.card.show(card.clone(), update);
+        // Spec 507 R-27: its keys wait from the moment it is there, each time it comes.
+        if let Some(ask) = pill::ask_on(Some(&card)) {
+            let now = std::time::Instant::now();
+            shared.draft_writes.ask_shows(ask.id, now);
+        }
         shown(shared.generation);
         // Spec 271, R-23: an answer still streaming for the answer card this one replaced stops
         // under this lock, so it can never stop an answer whose card shows after it (#596).
@@ -2404,7 +2410,7 @@ fn show_card_as(
     #[cfg(target_os = "macos")]
     if update
         && let pill::Card::Command(view) = &card
-        && lock(app).command.current() != Some(view.serial)
+        && !may_update(&lock(app), view)
     {
         return CardFate::Refused;
     }
@@ -2470,6 +2476,19 @@ fn show_card_as(
     CardFate::Shown
 }
 
+/// Whether an update of a command card may be drawn: its card still holds its step, or is a deep
+/// draft's running card (spec 507 R-19), which holds none.
+#[cfg(target_os = "macos")]
+fn may_update(shared: &Shared, view: &pill::CommandView) -> bool {
+    let deep = Some(pill::Working::Deep);
+    shared.command.current() == Some(view.serial)
+        || (view.working == deep
+            && matches!(
+                shared.card.card(),
+                Some(pill::Card::Command(on)) if on.working == deep && on.serial == view.serial
+            ))
+}
+
 /// How often a card's linger looks whether the dictation it waits for is over (issue 561).
 const BUSY_POLL: Duration = Duration::from_millis(250);
 
@@ -2477,6 +2496,12 @@ const BUSY_POLL: Duration = Duration::from_millis(250);
 /// tap cannot be made; the page shows which (card keys, owner, 29 November 2026). The keys are
 /// the card's on screen when the tap is made, read under that lock (#581), never a copy's.
 fn hold_card_keys(app: &AppHandle) {
+    hold_card_keys_if(app, |_| true);
+}
+
+/// [`hold_card_keys`] when `may` holds, checked under the lock that takes them. Whether the page
+/// was told of the card's keys.
+fn hold_card_keys_if(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
     // Spec 1291: an alert that takes clicks only (R-13), a card back after an alert (R-6).
     let clicks = {
         let shared = lock(app);
@@ -2484,7 +2509,7 @@ fn hold_card_keys(app: &AppHandle) {
     };
     if clicks {
         let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
-        return;
+        return true;
     }
     use hyperme_platform::card_keys::{
         self,
@@ -2510,6 +2535,9 @@ fn hold_card_keys(app: &AppHandle) {
     };
     let state = {
         let mut shared = lock(app);
+        if !may(&shared) {
+            return false;
+        }
         // Spec 577 R-10, R-12a: a draft panel state's 60 s starts when it first holds keys.
         let now = unix_ms();
         let started = match shared.card.card() {
@@ -2579,6 +2607,7 @@ fn hold_card_keys(app: &AppHandle) {
     if let Some(state) = state {
         let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
     }
+    state.is_some()
 }
 
 /// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a),
@@ -2711,6 +2740,9 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 Some(pill::CardAnswer::Later) => later_choices(app, Some(serial), None, true),
                 Some(pill::CardAnswer::LaterBack) => later_choices(app, Some(serial), None, false),
                 Some(pill::CardAnswer::PutOff(n)) => put_off_alert(app, Some(serial), None, n),
+                Some(pill::CardAnswer::AskEsc(id)) => {
+                    deep_ask_press(app.clone(), id, crate::deep_draft::AskPress::Esc);
+                }
                 None if stray => {
                     let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
                 }
@@ -2970,7 +3002,281 @@ pub fn draft_asked(
             parked_changed(app, &shared, false);
             Err(back)
         }
-        Err(crate::mail_draft::OpenDraft::Writing) => Err(None),
+        Err(crate::mail_draft::OpenDraft::Writing) => {
+            // A deep draft's run comes back as it is now (spec 507 R-45).
+            let run = shared.draft_writes.run_view();
+            Err(run.map(|view| Box::new((crate::voice_commands::Step::Notice(None), view))))
+        }
+    }
+}
+
+/// The state of the write in flight, to show again: a deep draft's run as it is now, or
+/// "Writing a draft…".
+pub fn writing_view(app: &AppHandle) -> pill::CommandView {
+    let run = lock(app).draft_writes.run_view();
+    run.unwrap_or_else(crate::mail_draft::writing)
+}
+
+/// The write `id` is a deep draft's run (spec 507): its card shows, and `say` is held until the
+/// run is over or stopped. Nothing when it was stopped already: then `say` goes.
+pub fn deep_run_begins(
+    app: &AppHandle,
+    id: u64,
+    say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
+    view: pill::CommandView,
+    quick: (crate::deep_draft::Quick, crate::voice_commands::Said),
+) {
+    let began = lock(app)
+        .draft_writes
+        .runs(id, say, view.clone(), Box::new(quick));
+    match began {
+        Ok(()) => {
+            show_command_notice(app, view);
+        }
+        Err(quick) => {
+            let (quick, said) = *quick;
+            crate::voice_commands::dropped(app, quick.back(said).0);
+        }
+    }
+}
+
+/// Claude Code is looked at for a deep draft's start card (spec 507 R-4): its write's id. None
+/// while another Draft is written: the quick draft then only comes back.
+pub fn deep_look_begins(
+    app: &AppHandle,
+    quick: crate::deep_draft::Quick,
+    said: crate::voice_commands::Said,
+) -> Option<u64> {
+    let refused = {
+        let writes = &mut lock(app).draft_writes;
+        let quick = Box::new((quick, said));
+        match writes.begin(quick.0.account()) {
+            Some(id) => match writes.looks(id, quick) {
+                Ok(()) => return Some(id),
+                Err(quick) => quick,
+            },
+            None => quick,
+        }
+    };
+    let (quick, said) = *refused;
+    let (step, view) = quick.back(said);
+    parked_back(app, step, view);
+    None
+}
+
+/// The write `id` was a look at Claude Code that came to no start card (spec 507 R-45): the quick
+/// draft comes back, unless its account may no longer draft.
+pub fn quick_draft_back(
+    app: &AppHandle,
+    id: u64,
+    (step, view): (crate::voice_commands::Step, pill::CommandView),
+) {
+    let wanted = lock(app).draft_writes.delivered(id);
+    if wanted {
+        parked_back(app, step, view);
+    } else {
+        crate::voice_commands::dropped(app, step);
+    }
+}
+
+/// Parks a Draft, shown when the panel is free: it takes the place of nothing.
+fn parked_back(app: &AppHandle, step: crate::voice_commands::Step, view: pill::CommandView) {
+    let refused = park(app, &mut lock(app), step, view, false);
+    if let Some(step) = refused {
+        crate::voice_commands::dropped(app, step);
+    }
+    after_kept_panel(app);
+}
+
+/// The run `id` has its result: the quick draft it was asked from, with its command, to go on
+/// with. None when the run was stopped: whoever stopped it took them.
+pub fn deep_run_ends(
+    app: &AppHandle,
+    id: u64,
+) -> Option<(crate::deep_draft::Quick, crate::voice_commands::Said)> {
+    lock(app).draft_writes.ended(id).map(|quick| *quick)
+}
+
+/// The card of the run `id` changed: drawn in its place while it is the one on the panel, and
+/// only kept while something else is (spec 507 R-45).
+pub fn deep_run_moved(app: &AppHandle, id: u64, view: pill::CommandView) {
+    if lock(app).draft_writes.moved(id, view) {
+        draw_run(app);
+    }
+}
+
+/// The run's card as it is now, in the place of the one of it on the panel: how it goes, or what
+/// its agent asks (spec 507 R-28). A question already there is left alone, since a new view would
+/// take the keyboard from it: [`draw_ask`] draws its changes.
+fn draw_run(app: &AppHandle) {
+    let (view, asks) = {
+        let shared = lock(app);
+        // Nothing comes over a dictation, and its Esc stays its own: the run's next second draws this.
+        if shared.busy {
+            return;
+        }
+        let Some(mut view) = shared.draft_writes.run_view() else {
+            return;
+        };
+        let on = match shared.card.card() {
+            Some(pill::Card::Command(on)) if on.working == Some(pill::Working::Deep) => on,
+            _ => return,
+        };
+        let ask = |view: &pill::CommandView| view.ask.as_ref().map(|ask| ask.id);
+        view.serial = on.serial;
+        view.note = on.note.clone();
+        view.keys_until = match (ask(on), ask(&view)) {
+            (Some(was), Some(is)) if was == is => return,
+            // A question has its own time for Esc.
+            (_, Some(_)) => None,
+            // After one, an Esc is meant for the app he is in, and never stops the run.
+            (Some(_), None) => std::num::NonZeroU64::new(1),
+            (None, None) => on.keys_until,
+        };
+        let asks = view.ask.is_some() || on.ask.is_some();
+        (view, asks)
+    };
+    let card = pill::Card::Command(view);
+    let shown = show_card_as(app, card, true, false, None, |_| true, |_| {});
+    // Refused, another card is on the panel, whose keys are not this one's to take.
+    if asks && shown == CardFate::Shown {
+        hold_ask_keys(app);
+    }
+}
+
+/// The keys of the question card, or of the running card after it, unless the user dictates: a
+/// dictation's Esc is its own (spec 507 R-31a). The page is told when it holds none, so that its
+/// hint promises no Esc.
+fn hold_ask_keys(app: &AppHandle) {
+    if !hold_card_keys_if(app, |shared| !shared.busy) {
+        let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
+    }
+}
+
+/// The agent of the run `id` asks (spec 507 R-21): on the running card's place, now or once it
+/// is on the panel again. Nothing when the run is no longer wanted: its stop answers the ask.
+pub fn deep_run_asks(
+    app: &AppHandle,
+    id: u64,
+    project: &str,
+    ask: hyperme_core::deep::asks::AskRequest,
+) {
+    if lock(app).draft_writes.asks(id, project, ask) {
+        draw_run(app);
+    }
+}
+
+/// HyperMe asks before the servers of the run's project start (spec 507 R-65), in the same place.
+pub fn deep_run_asks_servers(
+    app: &AppHandle,
+    id: u64,
+    card: hyperme_core::mail::deep::servers::Asked,
+) {
+    if lock(app).draft_writes.asks_servers(id, card) {
+        draw_run(app);
+    }
+}
+
+/// That ask is over: what it was, and what the user answered, if they did.
+pub fn deep_run_asked(
+    app: &AppHandle,
+    id: u64,
+) -> Option<(
+    hyperme_core::deep::asks::Asked,
+    Option<hyperme_core::deep::asks::Reply>,
+)> {
+    lock(app).draft_writes.asked(id)
+}
+
+/// The question card `id` changed under the user's own key or click: drawn in its place, with the
+/// keyboard left where it is. False when it is not on the panel.
+fn draw_ask(app: &AppHandle, id: u64) -> bool {
+    let generation = {
+        let mut shared = lock(app);
+        let shared = &mut *shared;
+        let on = match shared.card.card() {
+            Some(pill::Card::Command(on)) if on.ask.as_ref().is_some_and(|ask| ask.id == id) => on,
+            _ => return false,
+        };
+        let held = key_holder() == pill::KeyHolder::AskCard;
+        let Some(view) = shared.draft_writes.ask_view(id, held) else {
+            return false;
+        };
+        let view = pill::CommandView {
+            serial: on.serial,
+            keys_until: on.keys_until,
+            note: on.note.clone(),
+            ..view
+        };
+        shared.card.show(pill::Card::Command(view), true);
+        shared.generation
+    };
+    paint_in_order(generation, || {
+        // As it is by then, so two changes at once end with the last.
+        let card = lock(app).card.card().cloned();
+        if let Some(card) = card {
+            let _ = events::Card(card).emit_to(app, PILL);
+        }
+    });
+    true
+}
+
+/// The question card `id` is the one on the panel.
+fn ask_shown(shared: &Shared, id: u64) -> bool {
+    pill::focus_after(shared.view.as_ref(), shared.card.card())
+        && pill::ask_on(shared.card.card()).is_some_and(|ask| ask.id == id)
+}
+
+/// A click on the question card `id` gives it the keyboard (spec 507 R-27a), as Edit does a form.
+#[tauri::command]
+#[specta::specta]
+pub fn deep_ask_hold(app: AppHandle, id: u64) {
+    {
+        let shared = lock(&app);
+        if !ask_shown(&shared, id) {
+            return;
+        }
+        update_key_holder(|_| pill::KeyHolder::AskCard);
+    }
+    draw_ask(&app, id);
+    // The page hears Esc from now on.
+    hold_ask_keys(&app);
+    take_keyboard(&app, pill::KeyHolder::AskCard);
+}
+
+/// The question card `id` lost the keyboard to another app: only Esc is its own again.
+#[tauri::command]
+#[specta::specta]
+pub fn deep_ask_blur(app: AppHandle, id: u64) {
+    {
+        let shared = lock(&app);
+        if !ask_shown(&shared, id) || key_holder() != pill::KeyHolder::AskCard {
+            return;
+        }
+        update_key_holder(|holder| holder.released(pill::KeyHolder::AskCard));
+    }
+    settle_key_claims(&app);
+    if draw_ask(&app, id) {
+        hold_ask_keys(&app);
+    }
+}
+
+/// A key or a click on the question card `id`: what it does is `deep_draft::Asking`'s to say. A key
+/// during a dictation is the dictation's.
+#[tauri::command]
+#[specta::specta]
+pub fn deep_ask_press(app: AppHandle, id: u64, press: crate::deep_draft::AskPress) {
+    let changed = {
+        let mut shared = lock(&app);
+        if !ask_shown(&shared, id) || (shared.busy && press.is_key()) {
+            return;
+        }
+        let held = key_holder() == pill::KeyHolder::AskCard;
+        let now = std::time::Instant::now();
+        shared.draft_writes.ask_press(id, press, held, now)
+    };
+    if changed {
+        draw_ask(&app, id);
     }
 }
 
@@ -2984,10 +3290,11 @@ pub fn draft_write_begins(app: &AppHandle, account: &str) -> Option<u64> {
 /// longer draft (`may` answers no) ends, on the panel, parked or still being written; its card
 /// settles if it is still on screen.
 pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
-    let (mut ending, generation) = {
+    let (mut ending, generation, stopped) = {
         let mut shared = lock(app);
         let writing = writing_shown(&shared);
         let generation = shared.generation;
+        let run = shared.draft_writes.run_view().is_some();
         let s = &mut *shared;
         let ending = crate::mail_draft::end_drafts(
             crate::mail_draft::DraftSlots {
@@ -3003,12 +3310,16 @@ pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
         if ending.parked_changed {
             parked_changed(app, &shared, false);
         }
-        (ending, generation)
+        let stopped = run && shared.draft_writes.run_view().is_none() && !shared.busy;
+        (ending, generation, stopped)
     };
     for step in std::mem::take(&mut ending.steps) {
         crate::voice_commands::dropped(app, step);
     }
-    if ending.writing_closes {
+    if ending.writing_closes && stopped {
+        // Spec 507 R-46.
+        show_command_notice(app, crate::deep_draft::stopped_view());
+    } else if ending.writing_closes {
         // Only the writing state seen under the lock: a newer Draft's is left alone.
         settle_when(app, |shared| {
             shared.generation == generation && writing_shown(shared)
@@ -3267,7 +3578,7 @@ fn dismiss_card_when(
     }
     // Esc on a command's card drops it: nothing more is written (R-19). Never a command whose
     // card came after the key's (#545).
-    let (dropped, parked) = {
+    let (dropped, parked, quick, busy) = {
         let mut shared = lock(app);
         let shared = &mut *shared;
         if !shown(shared) {
@@ -3275,22 +3586,53 @@ fn dismiss_card_when(
         }
         // Spec 577 R-15c: closing "Writing a draft…" ends that Draft: its write's result is
         // dropped when it comes, and one already parked behind the state goes now (W3).
-        let parked =
-            if shared.card.answers(serial) && writing_shown(shared) && shared.draft_writes.cancel()
-            {
-                let parked = shared.parked_draft.take().map(|(step, _)| step);
-                parked_changed(app, shared, false);
-                parked
-            } else {
-                None
-            };
+        let closes = shared.card.answers(serial) && writing_shown(shared);
+        // Spec 507 R-45: a deep draft's run gives back the quick draft it was asked from. Its
+        // result is about to show: too late to close.
+        let (behind, quick) = if closes {
+            match shared.draft_writes.close() {
+                Some(closed) => closed,
+                None => return true,
+            }
+        } else {
+            (false, None)
+        };
+        let parked = if behind {
+            let parked = shared.parked_draft.take().map(|(step, _)| step);
+            parked_changed(app, shared, false);
+            parked
+        } else {
+            None
+        };
         (
             pill::command_dismissed(&shared.card, &mut shared.command, serial),
             parked,
+            quick,
+            shared.busy,
         )
     };
+    // Stopped, or a deep draft's card closed: the quick draft at once in its place, or parked
+    // while a dictation runs. Closed by the user, the card has said why already.
+    let mut back = quick.map(|quick| {
+        let (quick, said) = *quick;
+        quick.stopped(said)
+    });
+    let dropped = dropped.and_then(|step| match crate::deep_draft::gives_back(step) {
+        Ok((step, view)) => {
+            back = Some((step, pill::CommandView { note: None, ..view }));
+            None
+        }
+        Err(step) => Some(*step),
+    });
     for step in [dropped, parked].into_iter().flatten() {
         crate::voice_commands::dropped(app, step);
+    }
+    if let Some((step, view)) = back {
+        arm_command_card(app, step, view);
+        if busy {
+            settle_when(app, |shared| shown(shared) && shared.card.answers(serial));
+        }
+        return true;
     }
     settle_when(app, |shared| shown(shared) && shared.card.answers(serial));
     true
@@ -3475,16 +3817,20 @@ fn arm_command_card(
         };
         if shared.busy {
             // A dictation got in the way (review of PR 355): the step ends now, and its card shows
-            // afterwards only as information.
-            drop(shared);
-            let said = step.said().cloned();
-            crate::voice_commands::dropped(app, step);
-            let parked = crate::voice_commands::passive(view, said.as_ref());
+            // afterwards only as information. A deep draft's gives its quick draft back, parked.
+            let (left, after) = crate::deep_draft::interrupted(step, view);
+            let ends = match left {
+                Ok((step, quick)) => park(app, &mut shared, step, quick, false),
+                Err(step) => Some(*step),
+            };
             // The new dictation's own command, if it has one waiting, comes first: the parked
             // card is only information and never takes its place (review of #539).
-            let mut shared = lock(app);
             if shared.command_pending.is_none() {
-                shared.command_pending = Some((parked.0, Some(parked.1)));
+                shared.command_pending = Some((after.0, Some(after.1)));
+            }
+            drop(shared);
+            if let Some(step) = ends {
+                crate::voice_commands::dropped(app, step);
             }
             return;
         }
@@ -3500,10 +3846,7 @@ fn arm_command_card(
         );
         let (serial, replaced) = shared.command.arm(step);
         view.serial = serial;
-        match (replaced, parked) {
-            (Some(step), Some(draft)) => park(app, &mut shared, step, draft, true),
-            (replaced, _) => replaced,
-        }
+        replaced.and_then(|step| leaves(app, &mut shared, step, parked, true))
     };
     if let Some(step) = replaced {
         crate::voice_commands::dropped(app, step);
@@ -3681,6 +4024,11 @@ pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) -> u64 {
     shared.generation
 }
 
+/// What is on the panel now, for [`card_still_shown`].
+pub fn shown_now(app: &AppHandle) -> u64 {
+    lock(app).generation
+}
+
 /// Whether the view shown at `generation` is still the one on the panel: nothing has replaced it
 /// or put it away (Esc, a new dictation, another card).
 pub fn card_still_shown(app: &AppHandle, generation: u64) -> bool {
@@ -3695,6 +4043,14 @@ pub fn card_command_main(app: AppHandle, serial: u64) {
     let Some(step) = lock(&app).command.take_for(serial) else {
         return;
     };
+    // Retry on a deep draft (spec 507): the card stays until the next is ready.
+    let step = match step {
+        crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Deep(crate::deep_draft::Step::Failed(quick)),
+            said: Some(said),
+        } => return crate::deep_draft::pressed(&app, quick.shown_as(serial), said),
+        step => step,
+    };
     tauri::async_runtime::spawn(async move {
         let next = crate::voice_commands::main(&app, step).await;
         next_command_card(&app, next);
@@ -3705,8 +4061,28 @@ pub fn card_command_main(app: AppHandle, serial: u64) {
 #[tauri::command]
 #[specta::specta]
 pub fn card_command_second(app: AppHandle, serial: u64) {
-    let Some(step) = lock(&app).command.take_for(serial) else {
-        return;
+    let (step, view) = {
+        let mut shared = lock(&app);
+        let s = &mut *shared;
+        let buffer = s.draft_buffer.as_ref();
+        match pill::second_of(s.card.card(), &mut s.command, buffer, serial) {
+            Some(taken) => taken,
+            None => return,
+        }
+    };
+    // Deep task on a quick Draft's card (spec 507 R-4): the card stays until the next is ready.
+    let step = match (step, view) {
+        (
+            crate::voice_commands::Step::Mail {
+                step: crate::mail_draft::Step::Card(card),
+                said: Some(said),
+            },
+            Some(view),
+        ) => {
+            let quick = crate::deep_draft::Quick::new(*card, view);
+            return crate::deep_draft::pressed(&app, quick, said);
+        }
+        (step, _) => step,
     };
     settle(&app);
     tauri::async_runtime::spawn(async move {
@@ -3763,6 +4139,24 @@ fn change_command_card(app: &AppHandle, serial: u64, change: impl FnOnce(&mut pi
 #[tauri::command]
 #[specta::specta]
 pub fn card_command_more(app: AppHandle, serial: u64) {
+    // The start card of a deep task: its project's tool servers (spec 507 R-67).
+    let start = {
+        let mut shared = lock(&app);
+        let more = matches!(
+            shared.card.card(),
+            Some(pill::Card::Command(view)) if view.serial == serial && view.more.is_some()
+        );
+        more.then(|| shared.command.take_for(serial))
+    };
+    if let Some(step) = start {
+        if let Some(step) = step {
+            tauri::async_runtime::spawn(async move {
+                let next = crate::voice_commands::more(&app, step).await;
+                next_command_card(&app, next);
+            });
+        }
+        return;
+    }
     change_command_card(&app, serial, pill::draft_more);
 }
 
@@ -3798,16 +4192,26 @@ pub fn card_draft_edit(app: AppHandle, serial: u64) {
         return;
     }
     hold_card_keys(&app);
+    take_keyboard(&app, pill::KeyHolder::EditForm);
+}
+
+/// The panel becomes key for `holder`, which has just been given leave.
+fn take_keyboard(app: &AppHandle, holder: pill::KeyHolder) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if key_holder() != pill::KeyHolder::EditForm {
+        if key_holder() != holder {
             return;
         }
         // Not while a paste into the app in front is on its way (issue 561): the form lets go
         // instead of holding the keyboard on paper (review of PR 568); a click asks again.
         if PASTING.load(Ordering::SeqCst) {
-            update_key_holder(|holder| holder.released(pill::KeyHolder::EditForm));
+            update_key_holder(|now| now.released(holder));
             settle_on_main(&handle);
+            // A question card says so: it was drawn with the keyboard.
+            let ask = pill::ask_on(lock(&handle).card.card()).map(|ask| ask.id);
+            if let Some(id) = ask {
+                draw_ask(&handle, id);
+            }
             return;
         }
         if let Ok(panel) = handle.get_webview_panel(PILL) {
@@ -4133,12 +4537,18 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
             shared.busy,
             shared.panel.card_message.is_some() || shared.gave_way.is_some(),
             draft_parked(&shared),
+            shared.draft_writes.run_view().is_some(),
             shared.fallback_notice.is_some(),
             !shared.held.is_empty(),
         )
     };
     match freed {
-        Some(pill::Freed::Held) => rise_held(app),
+        // A held card may no longer apply, and then the panel is still free for what waited behind
+        // it, a deep task's run or question included; with the card up this does nothing.
+        Some(pill::Freed::Held) => {
+            rise_held(app);
+            after_kept_panel(app);
+        }
         Some(pill::Freed::Kept) if !after_kept_panel(app) => rise_held_when_free(app),
         Some(pill::Freed::Kept) | None => {}
     }
@@ -4156,6 +4566,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
         Message(View),
         Draft(Box<(pill::CommandView, Option<crate::voice_commands::Step>)>),
         Text(pill::Card),
+        Run(Box<pill::CommandView>),
         Notice(pill::Card),
     }
     let rises = {
@@ -4170,6 +4581,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             shared.panel.card_message.is_some(),
             parked,
             shared.gave_way.is_some(),
+            shared.draft_writes.run_view().is_some(),
             shared.fallback_notice.is_some(),
         );
         let Some(pick) = pick else {
@@ -4197,6 +4609,10 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             // It stays kept until its show takes the panel.
             pill::Kept::Text => match shared.gave_way.clone() {
                 Some(card) => Rises::Text(card),
+                None => return false,
+            },
+            pill::Kept::Run => match shared.draft_writes.run_view() {
+                Some(view) => Rises::Run(Box::new(view)),
                 None => return false,
             },
             pill::Kept::Notice => match shared.fallback_notice.take() {
@@ -4266,6 +4682,18 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             };
             show_card_as(app, card, false, false, None, free, |_| {});
         }
+        Rises::Run(mut view) => {
+            // Spec 507 R-45: it came back by itself, so it holds no keys: an Esc meant for the
+            // app he is in does not stop the run. Its button does.
+            view.keys_until = std::num::NonZeroU64::new(1);
+            let free = |shared: &Shared| {
+                shared.draft_writes.run_view().is_some()
+                    && shared.card.card().is_none()
+                    && shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND)
+            };
+            let card = pill::Card::Command(*view);
+            show_card_as(app, card, false, false, None, free, |_| {});
+        }
         Rises::Notice(card) => show_card(app, card, false),
     }
     true
@@ -4298,9 +4726,21 @@ fn take_step(
     };
     // The one place a step is taken to replace its card.
     let step = shared.command.take()?;
-    match parked {
-        Some(view) => park(app, shared, step, view, quietly),
-        None => Some(step),
+    leaves(app, shared, step, parked, quietly)
+}
+
+/// The card of `step` is replaced: parks its Draft, `on_card` or the quick draft a deep one leaves
+/// (spec 507 R-45), or returns the step to drop.
+fn leaves(
+    app: &AppHandle,
+    shared: &mut Shared,
+    step: crate::voice_commands::Step,
+    on_card: Option<pill::CommandView>,
+    quietly: bool,
+) -> Option<crate::voice_commands::Step> {
+    match crate::deep_draft::parks(step, on_card) {
+        Ok((step, view)) => park(app, shared, step, view, quietly),
+        Err(step) => Some(*step),
     }
 }
 
@@ -4766,6 +5206,12 @@ fn release_stale_field(app: &AppHandle) {
             drop(shared);
             settle_key_claims(app);
         }
+        pill::KeyHolder::AskCard => {
+            let id = pill::ask_on(lock(app).card.card()).map(|ask| ask.id);
+            if let Some(id) = id {
+                deep_ask_blur(app.clone(), id);
+            }
+        }
         pill::KeyHolder::Nobody => {}
     }
 }
@@ -4791,6 +5237,7 @@ fn held_field() -> crate::sheet_panel::Target {
     match key_holder() {
         pill::KeyHolder::AskBox => Target::AskBox,
         pill::KeyHolder::EditForm => Target::EditForm,
+        pill::KeyHolder::AskCard => Target::AskCard,
         pill::KeyHolder::Nobody => Target::App,
     }
 }
@@ -5015,6 +5462,13 @@ pub fn to_field(app: &AppHandle, text: &str, panel_key: bool) -> crate::sheet_pa
             Target::EditForm => {
                 key_holder() == pill::KeyHolder::EditForm
                     && pill::focus_after(shared.view.as_ref(), shared.card.card())
+            }
+            // Only a question that still waits has a field: a tool's card, or one that was answered or
+            // taken back meanwhile and only stays on screen, leaves the words on the clipboard.
+            Target::AskCard => {
+                key_holder() == pill::KeyHolder::AskCard
+                    && pill::ask_on(shared.card.card())
+                        .is_some_and(|ask| shared.draft_writes.ask_takes_words(ask.id))
             }
             Target::App => false,
         };
