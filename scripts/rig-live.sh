@@ -2185,8 +2185,6 @@ arguments = '{}'"; then
   # shellcheck disable=SC2329 # called through until_n
   include_offered() { page_has pill "$INCLUDE_SELECTED"; }
   if until_n 60 include_offered; then
-    # A card that rises within half a second of typing starts with its keys let go.
-    sleep 1
     pill_text > "$work/run2i/card.txt" 2>&1
     include_sent=$(asked_with "$SELECTED_LOST" selection)
     before=$(returns_seen)
