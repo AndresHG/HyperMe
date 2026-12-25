@@ -14,6 +14,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use hyperme_core::geometry::{Place, Size, sign_place};
+use hyperme_core::meeting::{Fault, Why};
 use hyperme_core::meeting_recorder::{Input, SignSeen, Told};
 use hyperme_core::meeting_sign::{Act, Held, Sign, notice, sign};
 use hyperme_core::meeting_store::MeetingId;
@@ -24,6 +25,7 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 use super::mac::{Meetings, delete, go_on, keep, stop};
+use crate::permission_notice::mac::microphone_off;
 use crate::pill::{AlertView, Card, OwnCard};
 use crate::{icon, native_bubble};
 
@@ -111,27 +113,33 @@ pub fn refresh() {
 /// Says that a recording stopped by a fault, or did not start, in an ordinary alert: what could not
 /// be shown was the sign.
 pub fn told(told: &[Told]) {
-    let ended = told.iter().find_map(|told| match told {
-        Told::Closed(ended) => notice(ended),
-        Told::AskDelete(_) => None,
-    });
-    if let Some((title, line)) = ended {
-        say(title, line);
+    for told in told {
+        let Told::Closed(ended) = told else { continue };
+        let refused = ended.why == Why::Fault(Fault::StreamsRefused);
+        // The user has just said No, or had said it before.
+        if let Some(card) = refused.then(microphone_off).flatten() {
+            alert(card);
+        } else if let Some((title, line)) = notice(ended) {
+            say(title, line);
+        }
     }
 }
 
-/// Shows it beside Hyper, apart from the caller: a card waits for the main thread.
 pub(super) fn say(title: &str, line: &str) {
-    let Some(app) = APP.get() else { return };
-    let card = Card::Alert(AlertView {
+    alert(AlertView {
         title: title.to_owned(),
         detail: line.to_owned(),
         action: "Open".to_owned(),
         link: Some("hyperme://home/meetings".to_owned()),
         copy: None,
     });
+}
+
+/// Shows it beside Hyper, apart from the caller: a card waits for the main thread.
+pub(super) fn alert(card: AlertView) {
+    let Some(app) = APP.get() else { return };
     tauri::async_runtime::spawn_blocking(move || {
-        crate::runtime::rise_on_its_own(app, card, OwnCard::alert("meeting"));
+        crate::runtime::rise_on_its_own(app, Card::Alert(card), OwnCard::alert("meeting"));
     });
 }
 
@@ -338,6 +346,7 @@ fn press(app: &AppHandle, act: Act) {
             let opened = app.run_on_main_thread(move || crate::home::open_meeting(&handle, &id.0));
             opened.map_err(|e| e.to_string())
         }
+        Act::AllowSound => crate::settings::settings_open(app.clone(), "system-audio".to_owned()),
         Act::Keep(id) => keep(app, id),
         Act::Delete(id) => delete(app, id).map(|_| ()),
         Act::Quit => {

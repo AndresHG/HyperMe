@@ -29,6 +29,7 @@ use time::UtcDateTime;
 
 use super::mac::{Meetings, dictating};
 use super::sign;
+use crate::permission_notice::mac::microphone_off;
 use crate::pill::MeetingView;
 use crate::runtime;
 
@@ -138,6 +139,12 @@ fn follow(app: &AppHandle) {
         return;
     };
     state.last = Some(id);
+    // Known before the yes: nothing starts, and it says what is off (6.5).
+    if let Some(card) = microphone_off() {
+        sign::alert(card);
+        let _ = meetings.inbox.give(Input::No(id));
+        return;
+    }
     state.serial += 1;
     let up = match card(app, &meetings) {
         Ok(card) => Up {

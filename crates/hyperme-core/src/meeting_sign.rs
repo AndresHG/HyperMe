@@ -8,11 +8,11 @@
 use std::time::Duration;
 
 use crate::call_sense::At;
-use crate::meeting::{CardId, CardKind, Fault, State, Why};
+use crate::meeting::{CardId, CardKind, Fault, Side, State, Why};
 use crate::meeting_card::{
     Press, Question, call_ended, cannot_hear, elapsed, nobody_yet, still_there,
 };
-use crate::meeting_recorder::{Ended, Shown};
+use crate::meeting_recorder::{Ended, Hears, Shown};
 use crate::meeting_store::MeetingId;
 
 /// Between the yes and the first sound.
@@ -23,6 +23,10 @@ pub const STOPPING: &str = "Stopping";
 pub const NOT_RELEASED: &str = "macOS has not released the sound yet. Nothing is being saved.";
 /// The question of Stop and delete, as the page asks it.
 pub const DELETE: &str = "Delete this meeting? Its sound is deleted, and this cannot be undone.";
+/// The way out when nothing of the others is heard yet. macOS never says that it refused their
+/// sound, so neither does this: perhaps nobody has spoken.
+pub const NO_SOUND_YET: &str = "Perhaps nobody has spoken yet. If they are speaking, allow the Mac's sound for HyperMe in System Settings.";
+
 /// How long the streams of a meeting that is over may take to close with nothing to say of it.
 const SLOW: Duration = Duration::from_secs(3);
 /// "Transcribe?" holds no key for this long after a dictation (R-3): the ↵ that comes then is for
@@ -63,6 +67,8 @@ pub enum Act {
     Stop(MeetingId),
     StopAndDelete(MeetingId),
     OpenPage(MeetingId),
+    /// The page of System Settings with the Mac's sound.
+    AllowSound,
     Keep(MeetingId),
     Delete(MeetingId),
     Quit,
@@ -76,6 +82,7 @@ impl Act {
             Act::Stop(_) => "Stop",
             Act::StopAndDelete(_) => "Stop and delete",
             Act::OpenPage(_) => "Open the page",
+            Act::AllowSound => "Open System Settings",
             Act::Keep(_) => "Keep",
             Act::Delete(_) => "Delete meeting",
             Act::Quit => "Quit HyperMe",
@@ -208,6 +215,13 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
             Act::StopAndDelete(id()),
             Act::OpenPage(id()),
         ]);
+        if meeting.sides.contains(&(Side::Them, Hears::NothingYet)) {
+            // A question goes before it.
+            if sign.text.is_empty() {
+                sign.text = NO_SOUND_YET.to_owned();
+            }
+            sign.acts.push(Act::AllowSound);
+        }
     }
     Some(sign)
 }
@@ -215,8 +229,8 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meeting::{Card, Side};
-    use crate::meeting_recorder::{Hears, Recorded};
+    use crate::meeting::Card;
+    use crate::meeting_recorder::Recorded;
 
     fn s(seconds: u64) -> At {
         At::from_secs(seconds)
@@ -323,6 +337,24 @@ mod tests {
         assert!(sign(Some(&next), &after, s(12)).unwrap().acts.is_empty());
         held.clicked();
         assert!(sign(Some(&shown), &held, s(12)).unwrap().acts.is_empty());
+    }
+
+    /// AC-36, 6.5: until the first sound of the others, a click gives the way to System Settings, and
+    /// nothing says that macOS refused it. With that sound the way is gone.
+    #[test]
+    fn the_way_to_allow_the_sound_of_the_others() {
+        let opened = |them| {
+            let shown = recorded(them);
+            let mut held = held(&shown, s(10));
+            held.clicked();
+            sign(Some(&shown), &held, s(20)).unwrap()
+        };
+        let now = opened(Hears::NothingYet);
+        assert_eq!(now.text, NO_SOUND_YET);
+        assert_eq!(now.acts.last(), Some(&Act::AllowSound));
+        assert!(!now.text.contains("refused") && !now.text.contains("denied"));
+        let now = opened(Hears::Sound);
+        assert!(now.text.is_empty() && !now.acts.contains(&Act::AllowSound));
     }
 
     /// AC-6, R-13, R-14: "Call ended" with its countdown, whose buttons are for that card only. The

@@ -2732,6 +2732,10 @@ fn act_on_card(app: &AppHandle, serial: Option<u64>) {
         Some(url) if url.starts_with("https://") => {
             let _ = crate::tasks::tasks_open_meeting(url.to_owned());
         }
+        // Spec 1293, 6.5: the page of a permission.
+        Some(page) if page.starts_with("x-apple.systempreferences:") => {
+            let _ = crate::settings::run_open(page);
+        }
         Some(link) => {
             let _ = crate::connectors::open_link(app, link);
         }
