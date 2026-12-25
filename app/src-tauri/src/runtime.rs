@@ -3018,7 +3018,8 @@ fn arm_command_card(
     }
 }
 
-/// What a command card's answer leads to: the next card, or the card goes.
+/// What a command card's answer leads to: the next card, or the card goes. What took its place
+/// meanwhile (the sheet, a dictation, a newer card) stays (#1567, review).
 fn next_command_card(
     app: &AppHandle,
     next: Option<(crate::voice_commands::Step, pill::CommandView)>,
@@ -3027,7 +3028,9 @@ fn next_command_card(
         Some((step, view)) => arm_command_card(app, step, view),
         // A summary ends on the answer card, which lives on as any answer's (spec 381 R-22).
         None if lock(app).question_card => {}
-        None => settle(app),
+        None => settle_when(app, |shared| {
+            pill::command_card_left(shared.card.card(), shared.command.current())
+        }),
     }
 }
 

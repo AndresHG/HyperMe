@@ -1567,6 +1567,13 @@ impl<S> CommandSlot<S> {
     }
 }
 
+/// Whether the panel still shows a command card whose step was taken (`held`: the serial of the
+/// step held now): its answer led to no other card, so it goes.
+#[cfg(target_os = "macos")]
+pub fn command_card_left(card: Option<&Card>, held: Option<u64>) -> bool {
+    matches!(card, Some(Card::Command(_))) && held.is_none()
+}
+
 /// The command "Later" or Esc drops: the one held, but none when the key's card (`serial`) is no
 /// longer on screen, so a newer command card keeps its command (#545). `None`: a click, which
 /// answers the card on screen.
@@ -3531,6 +3538,13 @@ mod level_tests {
             Some(CardAnswer::CommandThird)
         );
         assert_eq!(offers.size().1, height + super::CARD_LINE);
+
+        // An answer that leads to no card closes its own, never what took its place.
+        assert!(super::command_card_left(Some(&offers), None));
+        assert!(!super::command_card_left(Some(&offers), Some(2)));
+        assert!(!super::command_card_left(None, None));
+        let edited = super::edited_card("words");
+        assert!(!super::command_card_left(Some(&edited), None));
 
         let choose = card(
             CommandStep::Choose,
