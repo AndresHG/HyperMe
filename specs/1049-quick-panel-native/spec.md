@@ -860,7 +860,8 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   empty, a grown mail row, the ask box listening, an error line, the grip in each corner, a hop's
   start, middle and end frames; and with Reduce motion. The panel is flat, in the web
   sheet's colours (7.3, a default the owner may veto), so these images have the colours of the
-  screen; the shadow is only in the motion recording. Each change's animation durations match section 5's: open 180 ms spring from scale 0.94,
+  screen, except the labels' text, which the render draws too light (#1501): `QuickPanelTests` and
+  `live::panel_look` hold that; the shadow is only in the motion recording. Each change's animation durations match section 5's: open 180 ms spring from scale 0.94,
   close 140 ms, hop 120 ms, tab segment 180 ms spring and content cross-fade 120 ms, mail row grow
   160 ms after 250 ms of hover and collapse 120 ms after 120 ms, tick fill 120 ms then 600 ms then
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and

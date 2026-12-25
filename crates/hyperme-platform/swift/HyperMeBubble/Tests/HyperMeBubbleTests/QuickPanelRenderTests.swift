@@ -6,7 +6,8 @@
 // end; at the default size (420 by 520) and the smallest (360 by 400),
 // against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
 // `cacheDisplay`, the panel being a tree of views). The panel is flat, in the web sheet's colours
-// (7.3), so an offscreen render has the colours the screen has; its shadow is only on screen. As for
+// (7.3), so an offscreen render has the colours the screen has, except the labels' text, which comes out
+// too light (#1501); its shadow is only on screen. As for
 // the bubble, the references are made on the
 // CI runner by the "Approve images" workflow (`HYPER_RECORD=1 swift test --filter RenderTests`),
 // never on a developer's Mac (spec 671, R-25), and each render is listed in
