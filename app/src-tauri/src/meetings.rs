@@ -721,11 +721,11 @@ impl Asked {
         open || self.not_deleted(id, recorded)
     }
 
-    /// Whether the question of Stop and delete is open for any meeting.
-    pub fn any_question(&self) -> bool {
-        let all = self.all();
-        all.values()
-            .any(|wait| matches!(wait, Wait::Question { .. }))
+    /// Whether a question of Stop and delete is open that the next launch would not know of.
+    pub fn question_not_written(&self) -> bool {
+        let not = self.not_written();
+        not.iter()
+            .any(|(_, wait)| matches!(wait, Wait::Question { .. }))
     }
 
     /// Those to be deleted that are not deleted yet.
@@ -742,15 +742,17 @@ impl Asked {
     /// objected, so the recording never waits for that more than [`WRITTEN_WITHIN`], and stops too
     /// when `write` fails: the meeting waits in this run all the same. The question stays open when
     /// `stop` fails: a recorder that did not answer in time may still close the meeting, and nothing
-    /// is done with it before the user answers.
+    /// is done with it before the user answers. `wrote` is called when the write is over, however late,
+    /// on a thread of its own.
     pub fn stop(
         &self,
         id: &MeetingId,
         asks: Option<Place>,
         write: impl FnOnce() -> Result<(), Error> + Send + 'static,
+        wrote: impl FnOnce() + Send + 'static,
         stop: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.stop_within(WRITTEN_WITHIN, id, asks, write, stop)
+        self.stop_within(WRITTEN_WITHIN, id, asks, write, wrote, stop)
     }
 
     fn stop_within(
@@ -759,6 +761,7 @@ impl Asked {
         id: &MeetingId,
         asks: Option<Place>,
         write: impl FnOnce() -> Result<(), Error> + Send + 'static,
+        wrote: impl FnOnce() + Send + 'static,
         stop: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
         if let Some(place) = asks {
@@ -772,6 +775,7 @@ impl Asked {
                 .spawn(move || {
                     asked.write_question(&id, write);
                     let _ = done.send(());
+                    wrote();
                 });
             let _ = written.recv_timeout(limit);
         }
@@ -1123,13 +1127,13 @@ mod mac {
         }
     }
 
-    /// Whether an update must neither replace the app nor restart it now (R-17). Also while the
-    /// question of Stop and delete is open: the next launch knows nothing of it, and would send the
-    /// text of a meeting that somebody may have objected to.
-    pub fn holds_update(app: &AppHandle) -> bool {
+    /// Whether an update must neither replace the app nor restart it now (R-17). Also while a question
+    /// of Stop and delete is not written down: the next launch would not know of it, and would send the
+    /// text of a meeting that somebody may have objected to. One that is written is asked again there.
+    pub fn holds_update<R: Runtime>(app: &AppHandle<R>) -> bool {
         app.try_state::<Meetings>().is_some_and(|meetings| {
             crate::update::meeting_open(meetings.inbox.shown().as_ref())
-                || meetings.asked.any_question()
+                || meetings.asked.question_not_written()
         })
     }
 
@@ -1283,12 +1287,19 @@ mod mac {
         stop(&app, MeetingId(id), asks.then_some(Place::Page))
     }
 
-    pub(super) fn stop(app: &AppHandle, id: MeetingId, asks: Option<Place>) -> Result<(), String> {
+    pub(super) fn stop<R: Runtime>(
+        app: &AppHandle<R>,
+        id: MeetingId,
+        asks: Option<Place>,
+    ) -> Result<(), String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
+        // An update may have waited for this alone.
+        let late = app.clone();
+        let wrote = move || changed(&late);
+        let close = || meetings.inbox.give_and_wait(Input::Stop(id.clone()));
         // The steps of one that closes with no question open begin as the recorder tells of it.
-        let stopped = meetings.asked.stop(&id, asks, meetings.question(&id), || {
-            meetings.inbox.give_and_wait(Input::Stop(id.clone()))
-        });
+        let write = meetings.question(&id);
+        let stopped = meetings.asked.stop(&id, asks, write, wrote, close);
         changed(app);
         stopped.map_err(words)
     }
@@ -1715,22 +1726,47 @@ mod tests {
         assert!(asked.asks(&id, false));
     }
 
-    /// AC-8 (R-17), AC-38: an update waits for the question of any meeting, until it was left in
-    /// each place or Delete was pressed.
+    /// AC-8 (R-17), AC-17: only a question that is not written down holds an update. One of the last
+    /// run does not, or it would for ever, nor one that was answered, nor a Delete.
     #[test]
-    fn any_open_question_is_seen() {
+    fn only_a_question_not_written_down_holds_an_update() {
         let [left, deleted] = ["m1", "m2"].map(|id| MeetingId(id.into()));
-        let asked = Asked::default();
-        assert!(!asked.any_question());
+        let asked = Asked::again(vec![MeetingId("m0".into())]);
+        assert!(!asked.question_not_written(), "the last run wrote it");
         asked.ask(&left, Place::Page);
+        assert!(asked.question_not_written());
+        asked.write_question(&left, || Ok(()));
+        assert!(asked.waits(&left) && !asked.question_not_written());
+
         asked.ask(&deleted, Place::Sign);
-        asked.kept(&left, Place::Page, |_| Ok(()));
-        assert!(asked.any_question());
-        assert_eq!(
-            asked.delete(&deleted, || Ok(()), || true, || Ok(())),
-            Ok(false)
-        );
-        assert!(!asked.any_question());
+        assert!(asked.question_not_written());
+        let no = Error {
+            kind: ErrorKind::Device,
+            message: "no".into(),
+        };
+        let held = asked.delete(&deleted, || Err(no), || true, || Ok(()));
+        assert!(held.is_err() && asked.to_delete(&deleted));
+        assert!(!asked.question_not_written());
+    }
+
+    /// AC-8 (R-17), AC-17: the question is written late, after the Stop came back. Whoever waited for
+    /// that is told, and only once it no longer holds an update.
+    #[test]
+    fn a_late_write_is_told_once_it_is_done() {
+        let id = MeetingId("m1".into());
+        let asked = Asked::default();
+        let deleting = asked.writing();
+        let (tells, told) = mpsc::channel();
+        let seen = asked.clone();
+        let wrote = move || tells.send(seen.question_not_written()).unwrap();
+        let place = Some(Place::Page);
+        let stopped = asked.stop(&id, place, || Ok(()), wrote, || Ok(()));
+        assert_eq!(stopped, Ok(()));
+        assert!(asked.question_not_written());
+        assert!(told.try_recv().is_err());
+
+        drop(deleting);
+        assert_eq!(told.recv_timeout(LONG), Ok(false));
     }
 
     /// AC-38 (R-21): somebody objected, and Stop and delete was pressed on the sign. Home closes, or
@@ -1767,7 +1803,13 @@ mod tests {
             kind: ErrorKind::Device,
             message: "late".into(),
         };
-        let stopped = asked.stop(&id, Some(Place::Sign), || Ok(()), || Err(late.clone()));
+        let stopped = asked.stop(
+            &id,
+            Some(Place::Sign),
+            || Ok(()),
+            || {},
+            || Err(late.clone()),
+        );
         assert_eq!(stopped, Err(late));
         let closed = Told::Closed(Ended {
             meeting: Some(id.clone()),
@@ -1793,7 +1835,7 @@ mod tests {
                 closed.send("closed").unwrap();
                 Ok(())
             };
-            let stopped = asked.stop_within(LONG, &id, place, write, close);
+            let stopped = asked.stop_within(LONG, &id, place, write, || {}, close);
             assert_eq!(stopped, Ok(()));
         }
         let did: Vec<_> = order.try_iter().collect();
@@ -1822,7 +1864,7 @@ mod tests {
                 closes.send(()).unwrap();
                 Ok(())
             };
-            stopper.stop(&of, Some(Place::Page), write, close)
+            stopper.stop(&of, Some(Place::Page), write, || {}, close)
         });
         let closed = closed.recv_timeout(LONG);
         assert_eq!(closed, Ok(()), "it is still recorded");
@@ -1857,7 +1899,8 @@ mod tests {
             assert!(!*mark.lock().unwrap(), "it waited for the disk");
             Ok(())
         };
-        assert_eq!(asked.stop(&id, Some(Place::Page), write, close), Ok(()));
+        let stopped = asked.stop(&id, Some(Place::Page), write, || {}, close);
+        assert_eq!(stopped, Ok(()));
         assert_eq!(begun.recv_timeout(LONG), Ok(()));
         std::thread::scope(|scope| {
             let keep = scope.spawn(|| {
@@ -1937,11 +1980,11 @@ mod tests {
         };
         let place = Some(Place::Page);
         assert_eq!(
-            asked.stop_within(LONG, &written, place, || Ok(()), || Ok(())),
+            asked.stop_within(LONG, &written, place, || Ok(()), || {}, || Ok(())),
             Ok(())
         );
         assert_eq!(
-            asked.stop_within(LONG, &not, place, || Err(error), close),
+            asked.stop_within(LONG, &not, place, || Err(error), || {}, close),
             Ok(())
         );
         assert!(closed.get() && asked.waits(&not));

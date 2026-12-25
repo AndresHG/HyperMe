@@ -281,7 +281,7 @@ mod tests {
     };
     use tauri::Listener;
 
-    use super::super::mac::{Press, keep, press};
+    use super::super::mac::{Press, holds_update, keep, press, stop};
     use super::super::{Place, Runner, Running};
     use super::*;
 
@@ -457,7 +457,8 @@ mod tests {
         let (page, write) = (Some(Place::Page), meetings.question(&id));
         // Written for sure, on a slow machine too.
         let minute = Duration::from_secs(60);
-        let stopped = meetings.asked.stop_within(minute, &id, page, write, close);
+        let asked = &meetings.asked;
+        let stopped = asked.stop_within(minute, &id, page, write, || {}, close);
         stopped.unwrap();
         id
     }
@@ -547,6 +548,38 @@ mod tests {
             assert!(meetings.store.asked_delete().unwrap().is_empty());
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// AC-8 (R-17), AC-17: Stop and delete while another deletion holds what is written down. The
+    /// question holds an update until it is written, and then "something changed" is told, which is what
+    /// an update that waits goes on by. After a restart it is still open and holds nothing.
+    #[test]
+    fn an_update_goes_on_once_the_question_is_written() {
+        let dir = folder("asked-late");
+        let (app, _runs) = noted(&dir);
+        let meetings = app.state::<Meetings>();
+        let id = begun(&meetings.store, &dir.join("meetings"), 1_000);
+        meetings.store.end(&id, 2_000, &[]).unwrap();
+        let (tells, told) = mpsc::channel();
+        app.listen_any("home://refresh", move |_| {
+            let _ = tells.send(());
+        });
+
+        let deleting = meetings.asked.writing();
+        // Nothing records here, and Stop says so.
+        assert!(stop(app.handle(), id.clone(), Some(Place::Page)).is_err());
+        assert!(holds_update(app.handle()));
+        // What the Stop itself told.
+        while told.try_recv().is_ok() {}
+        drop(deleting);
+        assert_eq!(told.recv_timeout(Duration::from_secs(60)), Ok(()));
+        assert!(!holds_update(app.handle()));
+        drop(app);
+
+        let (app, _runs) = noted(&dir);
+        assert!(app.state::<Meetings>().asked.waits(&id));
+        assert!(!holds_update(app.handle()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// AC-17 (R-21, R-28): Make notes pressed with the question open answers it, and says yes only to
