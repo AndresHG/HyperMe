@@ -49,7 +49,8 @@ pub struct Question {
     /// handler has leaves no history item, and one it does not have is never lost. `None` when
     /// the history could not be written.
     pub dictation: Option<DictationId>,
-    /// The selected text, when the app said what is selected: what "this" means (R-17).
+    /// The selected text, when the app said what is selected and the words refer to it: what
+    /// "this" means (R-17, [`super::refers`]).
     pub selection: Option<String>,
     /// The frontmost app's name.
     pub app: Option<String>,

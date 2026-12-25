@@ -263,6 +263,37 @@ Not here: the tools a command calls on a connector
   no milestone (9 December 2026).
 - A saved config keeps its old keyword list, so new default keywords never reach existing users
   ([#575](https://github.com/AndresHG/hyperme/issues/575)).
+- The selected text goes with a command only when its words refer to it: `commands::refers`, plain
+  words, English and Spanish, no model ([#1567](https://github.com/AndresHG/hyperme/issues/1567)).
+  Counted with a script copy of the rule on invented phrases
+  (`crates/hyperme-quality/sets/refers`, and a test there holds the numbers):
+
+  | Set | Need the text | Sent | Left out, "unsure" | Left out, "no" | Sent though not meant |
+  | --- | --- | --- | --- | --- | --- |
+  | 1, the rule was adjusted on it | 80 | 45 | 24 | 11 | 0 of 80 |
+  | 2, adjusted on it after the reviews | 80 | 60 | 19 | 1 | 0 of 80 |
+  | 3, blind, commands written to fool it | 80 | 47 | 33 | 0 | 0 of 80 |
+  | 4, the phrases the reviews found | 31 | 21 | 10 | 0 | 0 of 51 |
+
+  "Unsure" shows on the command's card: "Selected text not used. To use it, say “this text”". The
+  commonest unsure ones: words after a pause ("a ticket about this, it fails on Safari") and
+  "this" with a noun that is not text ("this task", "this function").
+
+  Known misses (coordinator, 25 December 2026: the word rule is closed, no more rounds). Sent though
+  not meant:
+  - what is dictated after "this" with no pause: "anota esto para el lunes recoger el traje";
+  - a noun for text that is not the selected one: "recuérdame renovar este contrato del gas",
+    "create a ticket about that error on login";
+  - a second clause with no pause, after "then", "also" or "luego": "create a ticket for the login
+    bug then assign this to Ana";
+  - a bug about selected text in one clause: "create a ticket for the crash with the selected text";
+  - "what's highlighted" somewhere else: "remind me to check what's highlighted in the report".
+
+  Meant but left out, and the card says so: "quiero que añadas esto a mis tareas".
+
+  Where nothing was created yet (a ticket's or an event's preview, "Didn't understand") that card
+  offers "Include the selected text" (⇧↵), the user's own yes: the command runs again with it. Not
+  on a to-do's card: it is saved already, and running it again could leave two.
 - "This" in apps that do not report the selection ([#359](https://github.com/AndresHG/hyperme/issues/359)); a Commands page row for
   edits ([#364](https://github.com/AndresHG/hyperme/issues/364)).
 - The ask box's new placeholder, "Ask a question, or “Hyper, …” for a command", was

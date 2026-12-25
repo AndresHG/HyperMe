@@ -6,6 +6,33 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Esc after you release the key can be undone: for 3 seconds the pill says "Cancelled · Undo", and a
+  click brings the dictation back. If you don't click, it stays in History as cancelled, and Retry
+  there gives you the words (#1486).
+
+### Changed
+
+- In History's details, Space plays the recording when the player has the focus; ⌥Space is now
+  only for the quick panel (#1493).
+
+### Fixed
+
+- ⌥Space opens and closes the quick panel without typing a space, or replacing the text you had
+  selected, in the app you are working in; it now opens the panel from a password field too (#1493).
+- Copy on the card of an edited text keeps that text on the clipboard, even while another voice edit
+  is starting (#1565).
+- A voice command sends the text you have selected only when your words refer to it, such as "this",
+  "this paragraph" or "lo seleccionado". If they might mean it, it stays on your Mac and the card
+  says so. A ticket's or an event's preview and "Didn't understand" then offer "Include the selected
+  text" (⇧↵), which runs the command again with it. An edit still sends it, and so do words over a
+  selection that Hyper takes as an edit because no command fits (#1567).
+- While HyperMe pastes a dictation, your iPhone and your other Macs are no longer offered it. What
+  you copy still reaches them, also when HyperMe copies the words instead of pasting them (#1467).
+- A password you copied is no longer offered to your iPhone and your other Macs after a dictation, if
+  the app you copied it from marks it as private. Some password managers mark all you copy (#1473).
+
 ## [0.3.5] - not yet released
 
 The quick panel is a native Mac panel: it moves with Hyper, changes size and keeps it. A busy app now
