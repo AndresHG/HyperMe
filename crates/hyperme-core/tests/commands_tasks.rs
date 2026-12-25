@@ -1347,6 +1347,53 @@ async fn a_time_the_model_left_out_is_read_or_asked() {
     assert_eq!(reminder(&store, budget).await, Some(friday));
 }
 
+/// Spec 1291, AC-23 (R-40): with only the due time from the model, another time in a reminder's
+/// words asks when, and the answer keeps the due date. A deadline alone asks nothing.
+#[tokio::test]
+async fn a_time_beside_the_due_date_asks_when() {
+    let half_past = datetime!(2026-11-26 14:30);
+    for (said, due, wanted) in [
+        (
+            "remind me on Thursday to send the slides due Friday",
+            "Friday",
+            Some(half_past),
+        ),
+        (
+            "recuérdame el jueves enviar las fotos para el viernes",
+            "el viernes",
+            Some(half_past),
+        ),
+        ("remind me to send the slides by Friday", "Friday", None),
+        (
+            "recuérdame enviar las fotos para el viernes",
+            "el viernes",
+            None,
+        ),
+    ] {
+        let store = MemoryTaskStore::default();
+        let args = json!({"tasks": [{"title": "Send it", "due": due, "due_iso": "2026-11-27"}]});
+        let mut plan = plan_at(&store, said, "add_tasks", args, TWO, &[])
+            .await
+            .unwrap();
+        if wanted.is_some() {
+            assert!(
+                matches!(plan.questions.as_slice(), [Question::When { .. }]),
+                "{said}: {:?}",
+                plan.questions
+            );
+            plan.answer(0).unwrap();
+        }
+        assert!(plan.questions.is_empty(), "{said}: {:?}", plan.questions);
+        let id = apply_at_two(&store, plan).await.ids[0];
+        let friday = Due {
+            date: date!(2026 - 11 - 27),
+            time: None,
+        };
+        assert_eq!(task(&store, id).await.due, Some(friday), "{said}");
+        assert_eq!(reminder(&store, id).await, wanted, "{said}");
+    }
+}
+
 /// Spec 1291, AC-25 (R-44): "later", a part of the day already past and words the model did not
 /// take from the command open the choices; the answer is the reminder. A new to-do is added with
 /// the answer, and one whose choice has passed since is not left on the list.

@@ -307,6 +307,18 @@ pub(super) fn is_deadline(words: &str, said: &str) -> bool {
     })
 }
 
+/// The command `said` with the first `words` in it taken out, word for word.
+pub(super) fn without(said: &str, words: &str) -> String {
+    let (mut said, words) = (spoken(said), spoken(words));
+    let at = said
+        .windows(words.len().max(1))
+        .position(|window| window == &words[..]);
+    if let Some(at) = at {
+        said.drain(at..at + words.len());
+    }
+    said.join(" ")
+}
+
 /// The time in a command whose fields came with none (R-43): `None` when `said` carries none, the
 /// reminder when [`read`] takes exactly one from it, and [`NoReminder::Open`] when it carries one
 /// that is not clear: two, one not read whole, or one that may be part of `named`, what the

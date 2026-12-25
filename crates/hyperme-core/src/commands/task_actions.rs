@@ -5,6 +5,8 @@
 //! [`undo`] needs for ⌘Z. "Remind me" (specs/1291-alerts, R-40 to R-44) puts a to-do off instead
 //! of giving it a due time, and may mean one by "it".
 
+use std::cmp::Reverse;
+
 use serde_json::Value;
 use time::{Date, SignedDuration, Time, UtcDateTime};
 
@@ -219,6 +221,7 @@ pub fn plan(
                         Some(_) if items.len() > 1 => Some(Remind::Ask { past: false }),
                         found => found,
                     },
+                    None => beside_due(dates, heard),
                     remind => remind,
                 };
                 tasks.push(AddTask {
@@ -275,7 +278,7 @@ fn change_of(
         Some(remind) => Some(remind),
         None if times.due.is_none() => unfilled(item, heard)
             .or((asked && nothing).then_some(Remind::Ask { past: false })),
-        None => None,
+        None => beside_due(dates, heard),
     };
     Ok(Change::Update {
         task,
@@ -430,6 +433,25 @@ fn unfilled(item: &Value, heard: &Heard<'_>) -> Option<Remind> {
             past: no == NoReminder::Past,
         },
     })
+}
+
+/// Asks when, for a task that came with a due time only, if the command asks for a reminder and
+/// still speaks of time without the words of its `dates`: "remind me on Thursday to send the
+/// slides due Friday".
+fn beside_due(dates: &[CheckedDate], heard: &Heard<'_>) -> Option<Remind> {
+    if !remind::asked(heard.said) {
+        return None;
+    }
+    let mut words: Vec<&str> = dates.iter().map(|d| d.words.as_str()).collect();
+    // The longest first: "Friday" may be a part of "Friday at 10".
+    words.sort_unstable_by_key(|w| (Reverse(w.len()), *w));
+    words.dedup();
+    let mut rest = heard.said.to_owned();
+    for date in words {
+        rest = remind::without(&rest, date);
+    }
+    remind::find(&rest, "", heard.now, heard.zone, heard.rules)
+        .map(|_| Remind::Ask { past: false })
 }
 
 /// Whether `day` and `hour` are parts of one phrase in `said`.

@@ -280,6 +280,7 @@ scenario() {
 remind me to ring Ana on Thursday|add_tasks|{"tasks":[{"title":"ring Ana","remind":"on Thursday"}]}
 recuérdame a las 5 regar la menta|add_tasks|{"tasks":[{"title":"regar la menta","due":"a las 5","due_iso":"2026-11-27T05:00"}]}
 remind me at 5 to fold the maps|add_tasks|{"tasks":[{"title":"fold the maps"}]}
+remind me at 5 to sort the stamps|add_tasks|{"tasks":[{"title":"sort the stamps","remind":"at 5"}]}
 recuérdame lo del informe el lunes|update_task|{"task":"lo del informe","remind":"el lunes"}
 remind me of the budget in half an hour|update_task|{"task":"the budget","remind":"in half an hour"}
 recuérdamelo el jueves|update_task|{"task":"it","remind":"el jueves"}

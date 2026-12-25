@@ -7189,7 +7189,7 @@ voice_pick() {
 # time, in both languages; "at 5" is 17:00 today. "Remind me of …" puts off the one it names, and
 # with two that fit asks which, before anything changes.
 remind_me_by_voice() {
-  local t=remind_me_by_voice why asked day ring card menta maps report_at half_asked half asks before other
+  local t=remind_me_by_voice why asked day ring card menta maps stamps report_at half_asked half asks before other
   remind_begin
   remind_hour 14
   why=$(remind_add "Check the budget"; remind_add "Send the budget"; remind_add "Escribir el informe")
@@ -7210,6 +7210,10 @@ remind_me_by_voice() {
     until_n 15 remind_set "Fold the maps"
     maps=$(remind_at "Fold the maps")
     clear_pill
+    remind_say "Hyper, remind me at 5 to sort the stamps"
+    until_n 15 remind_set "Sort the stamps"
+    stamps=$(remind_at "Sort the stamps")
+    clear_pill
     remind_say "Hyper, recuérdame lo del informe el lunes"
     until_n 15 remind_set "Escribir el informe"
     report_at=$(remind_at "Escribir el informe")
@@ -7224,13 +7228,15 @@ remind_me_by_voice() {
     half=$(remind_at "Send the budget")
     other=$(remind_at "Check the budget")
     [ -n "$why" ] || why=$(remind_verdict "on Thursday" "thursday 09:00" "$asked" "$ring" \
-        "a las 5" "$day 17:00" "$asked" "$menta" "at 5" "$day 17:00" "$asked" "$maps" \
+        "a las 5" "$day 17:00" "$asked" "$menta" "at 5, left out by the model" "$day 17:00" "$asked" "$maps" \
+        "at 5" "$day 17:00" "$asked" "$stamps" \
         "el lunes" "monday 09:00" "$asked" "$report_at" \
         "in half an hour" +1800 "$half_asked" "$half"
       alert_verdict "the card" "reminder Thu" "$card"
       state_verdict "ring Ana, day and due time" "none none none" "$(when_of "Ring Ana")" \
         "regar la menta, day and due time" "none none none" "$(when_of "Regar la menta")" \
         "fold the maps, day and due time" "none none none" "$(when_of "Fold the maps")" \
+        "sort the stamps, day and due time" "none none none" "$(when_of "Sort the stamps")" \
         "two that fit, the choices" "Check the budget|Send the budget|" "$asks" \
         "two that fit, before the answer" "none none" "$before" \
         "the one not picked" none "$other")
