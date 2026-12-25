@@ -122,6 +122,13 @@ fn find_part(haystack: &[String], part: &[String], from: usize, until: usize) ->
     (from..=(haystack.len() - n).min(until)).find(|&at| haystack[at..at + n] == part[..])
 }
 
+/// Whether `phrase` is said in `text`: its whole words, one after another, whatever their case,
+/// accents and punctuation. A phrase with no words never is.
+pub(crate) fn holds(text: &str, phrase: &str) -> bool {
+    let folded = |text| -> Vec<String> { words(text).iter().map(|w| dictionary::key(w)).collect() };
+    find_part(&folded(text), &folded(phrase), 0, usize::MAX).is_some()
+}
+
 /// Where `keyword` first starts in `said` (its words and their folded forms), if anywhere.
 fn find(keyword: &Keyword, said: &[String], folded: &[String]) -> Option<Found> {
     let haystack = if keyword.exact { said } else { folded };

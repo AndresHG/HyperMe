@@ -4,12 +4,17 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Whether a thread holds anything private.
+/// What a thread holds (R-24, R-26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Label {
     /// Only his words so far: nothing was read.
     Clean,
     Private,
+    /// What a web search returned.
+    Web,
+    /// Text of a connector the user added, which has no label: it may be private, and the
+    /// connector may reach the web.
+    Both,
 }
 
 impl Label {
@@ -18,6 +23,8 @@ impl Label {
         match self {
             Label::Clean => "clean",
             Label::Private => "private",
+            Label::Web => "web",
+            Label::Both => "both",
         }
     }
 
@@ -26,6 +33,8 @@ impl Label {
     pub fn stored(word: Option<&str>) -> Label {
         match word {
             Some("clean") => Label::Clean,
+            Some("web") => Label::Web,
+            Some("both") => Label::Both,
             _ => Label::Private,
         }
     }

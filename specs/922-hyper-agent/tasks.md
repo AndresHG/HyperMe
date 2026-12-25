@@ -1,6 +1,6 @@
-# Spec 922: slice 1
+# Spec 922: slices 1 and 2
 
-Only slice 1 is broken down here; the rest are the table in [the spec](spec.md), section 7. Started on 24 December 2026 (the spec's status line), beside
+Only slice 1 is broken down here, with what slice 2 holds at the end; the rest are the table in [the spec](spec.md), section 7. Started on 24 December 2026 (the spec's status line), beside
 slices C and S, off for everyone. It needs no paid run, no key and no other slice.
 
 ## What it does
@@ -89,3 +89,13 @@ He cannot use it on his own Mac until a model has passed. With slice 1, slice C 
 is paid. Memory at rest does not change; what a command costs in time is measured in stage A. That Hyper says in one sentence what it cannot
 do yet (mail, tickets, a change) is only text of its prompt, so stage A measures it: at least one of its requests also needs something Hyper cannot reach, and it passes
 only if the answer says so and offers nothing.
+
+## Slice 2
+
+Core only: no screen, and nothing in the app calls it.
+
+- **The label** (R-24 to R-26; AC-6, `agent_access`). `Label` gains `web` and `both`; an older build reads either as private. `agent::access` holds it during the request.
+  `ToolRunner` gains two methods that do nothing for Chat: one takes a tool out of the next requests, the other hears the reads of one reply before any runs.
+  Left for the slices that open them: storing `web` and `both` with the thread and the limits of `web_search` (11), and the setting that says "only looks" (8b, AC-5a).
+- **The hand-over decision** (R-36 to R-39, R-44; AC-8, `agent_handoff`). `agent::handoff` is pure. Slice 9 gives it its signals, says what counts as "a form" or
+  "many items", and reads his rules and the projects from the config: this slice has only the shape of a rule's line, and takes the projects' names as a list.

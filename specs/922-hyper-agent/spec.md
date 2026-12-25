@@ -352,7 +352,7 @@ Each is one pull request that leaves the app working, behind the switch, except 
 | --- | --- | --- | --- |
 | 1 | **One task from end to end: a question about his calendar**, spoken or typed, answered on the card. Three pull requests, in [tasks.md](tasks.md) | AC-1 to 5, 9, 11 to 16, 18, 22 | – |
 | C | Prompt caching in the provider layer (Chat gains too, when it offers tools; mail offers none, so on Anthropic it gains nothing) | AC-41 | – |
-| 2 | The label with the web and unlabelled tools, and the hand-over decision, in the core only | AC-6, 8 | 1 |
+| 2 | The label with the web and unlabelled tools, and the hand-over decision, in the core only ([what is in it](tasks.md#slice-2)) | AC-6, 8 | 1 |
 | S | The outgoing check, taken out of the deep runs' `Seen` and shared | AC-7 | 2; the deep-run policy merged ([PR 1314](https://github.com/AndresHG/hyperme/pull/1314)) |
 | 3 | The bench. First stages A and B, whose ten requests read only a stand-in calendar; then C and D. It compares marking the whole prompt for the cache with marking only the tools and the system text: in Chat's three rounds, what the second one writes is never read | AC-10, AC-40, AC-44 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
@@ -416,6 +416,10 @@ Until `CLAUDE.md` holds the first row, the switch stays off, also for the gate's
 | Settings, Privacy (slice 1c-2) | Lists who gets a dictation and a command | One more row, only while the switch is on and a fit model with a key is set, also when new requests do not reach it, since a chat already started does: who gets his words, the date and time zone, and the titles and times of the events, and that the search words and days go to Google |
 | The question before Disconnect (slice 1c-2) | Says that access and what was cached go | On a Google account, the only kind Hyper reads for now, it adds that chats about its mail or calendar are deleted too, with the switch on or off: mail chats always were |
 | An answer cut by a limit (slice 1c-2) | Not covered | That it is cut short, and why, is one of HyperMe's own lines under the answer, so the card's four lines never hide it |
+| The phrases that are an order (slice 2) | The kinds in R-36, with four examples | Right after "Hyper", with `…` for Claude Code, Claude or Codex: "pásale a … que", "dile a … que", "pídele a … que", "que lo haga …", "pásaselo a …"; "have … look", "have … do", "tell … to", "ask … to", "let … do it", "have … do it", "pass it to …" |
+| An order that is not clear (slice 2) | Not covered | Hyper asks first when the request ends in a question mark; when "que lo haga …", "pásaselo a …", "let … do it", "have … do it" or "pass it to …" is followed by words with no colon, semicolon or full stop before them ("que lo haga Codex mañana"); and when the name was not said, as with the command key |
+| Several connectors in one request (slice 2) | R-19 lets a second one be read after its check | Until that check is connected (slice 6), a request and its follow-ups read from one connector only |
+| The cost limit (slice 2) | R-37 names the time and the rounds | A request that ends at its cost limit is not a reason to propose handing it over; the limits on time, rounds and number of reads are |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card. Accepted on 24 December (Q-4) |
 
 ## 9. Prior art and reuse
