@@ -552,6 +552,19 @@ fn a_search_in_the_folder_of_a_secret_is_refused() {
     }
 }
 
+/// AC-15: one letter names no secret, and a whole name is no other that only starts so.
+#[test]
+fn a_pattern_that_names_no_secret_is_allowed() {
+    let policy = policy_with(&["contrase\u{f1}as*"]);
+    for pattern in ["s*", "i*", "contrase\u{f1}"] {
+        assert_eq!(
+            run(&policy, "Glob", json!({ "pattern": pattern })),
+            Decision::Allow,
+            "{pattern}"
+        );
+    }
+}
+
 /// R-15: a name is one name however its accent is written, as on the Mac's disk.
 #[test]
 fn an_accent_written_in_two_parts_is_the_same_name() {
