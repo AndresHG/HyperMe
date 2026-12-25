@@ -88,7 +88,7 @@ live::click_at_start_lets_go
 # Draft and ⋯; leaving collapses it.
 live::panel_mail_row_hover
 # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): with the fixture in front, real ↓ selects
-# the mail row, ⇧↵ opens ⋯, ↓ ↓ ↓ ↵ choose Not now, ⌘Z brings the row back, and Esc on a second
+# the mail row, ⇧↵ opens ⋯, ↓ ↓ ↓ ↓ ↵ choose Not now, ⌘Z brings the row back, and Esc on a second
 # opening closes only the menu, none of these keys reaching the fixture; with nothing selected a
 # real ⇧↵ reaches the fixture's field.
 live::panel_menu_keys
@@ -105,6 +105,10 @@ live::panel_focus_stays
 # Spec 1049 5.4 (slice 5): a real letter typed with the panel open reaches the fixture and lets the
 # panel's keys go ("Click to choose"); a real ↓ after it reaches the fixture too.
 live::panel_keys_release
+# Spec 1291 AC-13, AC-14 (slice 3b): with the fixture in front, real ↓ to a to-do, ⇧↵ and 2 put it
+# below the line and ⌘Z brings it back; ⇧↵ and 6 give the ask box the cursor, a typed "thursday" and
+# ↵ put it off to that day at 9:00, and ⌘Z brings it back; none of these keys reach the fixture.
+live::panel_remind_keys
 # Spec 1049 AC-10, #1107 (slice 5): a real click in the ask box gives it the cursor; real letters
 # land in it, not in the fixture; ⌘2 shows Chat with the text and cursor kept; Tab and ⌘4 do
 # nothing; Esc lets the box go with its text kept; a second Esc closes; after three closes and

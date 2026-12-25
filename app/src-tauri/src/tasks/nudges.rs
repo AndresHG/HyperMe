@@ -31,6 +31,8 @@ struct Kept {
     speaker: Speaker,
     /// The last plan could not reach the store: said once in Diagnostics.
     failing: bool,
+    /// When [`Alerts::came_back`] was last asked, Unix ms.
+    asked_ms: Option<i64>,
 }
 
 /// What the app does now about the alert ([`Alerts::say`]).
@@ -94,6 +96,16 @@ impl Alerts {
                     })
             })
             .collect()
+    }
+
+    /// Whether a put-off to-do of the last plan came back since this was last asked
+    /// (specs/1291-alerts, R-33). The first time nothing did: the lists are not read yet.
+    pub fn came_back(&self, now: UtcDateTime) -> bool {
+        let now_ms = ms(now);
+        let mut kept = self.kept();
+        let since = kept.asked_ms.replace(now_ms).unwrap_or(now_ms);
+        let mut reminders = kept.plan.tasks.iter().filter_map(|t| t.remind);
+        reminders.any(|r| r.is_ahead(since) && !r.is_ahead(now_ms))
     }
 
     /// What the alert should be now, with `up` the moments of the one on screen.

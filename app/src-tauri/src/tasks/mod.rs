@@ -22,6 +22,7 @@ use time::{Date, Duration, PlainDateTime, UtcDateTime};
 
 mod commands;
 mod nudges;
+mod put_off;
 mod runner;
 mod server;
 mod sheet;
@@ -31,6 +32,7 @@ mod today;
 
 pub use commands::*;
 pub use nudges::*;
+pub use put_off::*;
 pub use runner::*;
 pub use server::*;
 pub use sheet::*;
@@ -237,10 +239,11 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         use tauri_specta::Event as _;
         let app = app.clone();
         crate::events::HomeBlockViewed::listen_any(&app.clone(), move |event| {
-            if event.payload.0 != "today" {
-                return;
+            match page_look(&event.payload.0) {
+                Some(PageLook::Opened) => today_seen(&app),
+                Some(PageLook::Redrawn) => today_shown(&app),
+                None => {}
             }
-            today_seen(&app);
         });
     }
     let app = app.clone();
@@ -443,6 +446,30 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
     {
         plan_nudges(app);
     }
+    today_shown(app);
+}
+
+/// What Home's Home page says of Today with `HomeBlockViewed`.
+#[derive(Debug, PartialEq, Eq)]
+enum PageLook {
+    /// The user went to the page.
+    Opened,
+    /// HyperMe redrew it where it was, after a sync or a voice command.
+    Redrawn,
+}
+
+fn page_look(payload: &str) -> Option<PageLook> {
+    match payload {
+        "today" => Some(PageLook::Opened),
+        "today-redrawn" => Some(PageLook::Redrawn),
+        _ => None,
+    }
+}
+
+/// Today is on screen, opened or redrawn: what is new there clears. An alert that is up stays: a
+/// Home left open behind another app is redrawn by every sync, and nobody looked (specs/1291-alerts,
+/// R-9).
+fn today_shown(app: &tauri::AppHandle) {
     {
         // A read of Today that began before this look no longer sets the dot (review of PR 538).
         let mut reads = lock_reads();
@@ -522,9 +549,22 @@ impl Reads {
 /// connector's OK may have begun or ended (spec 391, slice 5, R-12).
 pub(crate) fn today_changed(app: &tauri::AppHandle) {
     crate::home::refresh(app, "home");
+    plan_nudges(app);
+    today_follows(app);
+}
+
+/// A to-do was put off, came back or was put back with Home not asking (specs/1291-alerts, R-33):
+/// an open Home reads its list again in place, so what is being typed stays, and the page does not
+/// say it was looked at, which would let go of the alert that has just risen.
+pub(crate) fn today_moved(app: &tauri::AppHandle) {
+    crate::home::refresh(app, "today");
+    today_follows(app);
+}
+
+/// What follows a change in Today outside Home's page: the quick panel and the mark.
+fn today_follows(app: &tauri::AppHandle) {
     // Spec 1049 (#1107): the native panel's To do follows a task added or changed elsewhere.
     crate::quick_panel::mac::todo_changed(app);
-    plan_nudges(app);
     let began = lock_reads().begin();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -554,6 +594,9 @@ struct AppUi(tauri::AppHandle);
 impl Ui for AppUi {
     fn refresh(&self) {
         today_changed(&self.0);
+    }
+    fn came_back(&self) {
+        today_moved(&self.0);
     }
     fn morning(&self, card: &MorningCard, update: bool) {
         let view = crate::pill::Card::Morning(crate::pill::morning_view_in(

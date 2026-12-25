@@ -226,8 +226,8 @@ hover_verdict() { # <folder>
 #   selected.jsonl    after real ↓ to it: it is selected (grown with its ⋯), still no "Click to
 #                     choose", and drawn selected alone (AC-10a, Q-8: a reader reads it selected;
 #                     none on open, none once the keys let go);
-#   menu.jsonl        after ⇧↵: the ⋯ menu with its three items;
-#   chose.jsonl       after ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
+#   menu.jsonl        after ⇧↵: the ⋯ menu with its four items;
+#   chose.jsonl       after ↓ ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
 #   undone.jsonl      after ⌘Z: the row is back;
 #   letgo.jsonl       after a real letter typed into the fixture: "Click to choose" shows (the
 #                     keys let go, 5.4);
@@ -265,8 +265,8 @@ menu_keys_verdict() { # <folder>
     if panel_has "$d/$got.jsonl" click-to-choose; then echo "the panel said Click to choose in $got.jsonl, with its keys held"; return 1; fi
   done
   got=$(panel_menu_verdict "$d/menu.jsonl") || { echo "after a real ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
-  [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↵ in the menu"; return 1; }
-  if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
+  [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↓ ↵ in the menu"; return 1; }
+  if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
   panel_has "$d/undone.jsonl" "row:$mail" || { echo "a real ⌘Z after Not now did not bring $mail back"; return 1; }
   panel_has "$d/letgo.jsonl" click-to-choose || { echo "after a real letter typed into the app in front, the panel did not say Click to choose (the keys let go)"; return 1; }
   got=$(drawn_selected "$d/letgo.jsonl")
@@ -294,7 +294,7 @@ menu_keys_verdict() { # <folder>
     echo "a real ⇧↵ with nothing selected opened the ⋯ menu"
     return 1
   fi
-  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, a letter let the keys go, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
+  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, a letter let the keys go, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
 }
 
 # Spec 1049 AC-7 (slice 4): ⌘↵ pastes a dictation again into the app in front. <folder> holds:
@@ -893,6 +893,38 @@ panel_keys_release_verdict() {
   if ! got_key "$d/keys.txt" 0; then echo "the letter typed with the panel open did not reach the fixture"; bad=1; fi
   if ! got_key "$d/keys.txt" 125; then echo "the ↓ after the letter did not reach the fixture: the panel kept its keys"; bad=1; fi
   if ! panel_has "$d/letgo.jsonl" click-to-choose; then echo "after the letter the panel did not say Click to choose"; bad=1; fi
+  return "$bad"
+}
+
+# panel_remind_keys_verdict <folder>: spec 1291 AC-13, AC-14 (R-20, R-21, R-23): real ↓ to a to-do,
+# ⇧↵ and `2` put it below the line (put), and ⌘Z brings it back (undone); again ⇧↵ and `6` give the
+# ask box the cursor (field), "thursday" lands in it (typed), ↵ puts the to-do off to that day
+# (thursday) and ⌘Z brings it back (restored); none of these keys reach the fixture. Says each fault.
+panel_remind_keys_verdict() {
+  local d=$1 bad=0 row n got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  row=$(panel_row "$d/opened.jsonl" task) || { echo "no to-do in the panel after a click on Hyper"; return 1; }
+  for n in menu menu2; do
+    if ! jq -e 'select(.role == "AXMenuItem") | .title // "" | select(startswith("In 1 hour"))' "$d/$n.jsonl" > /dev/null 2>&1; then
+      echo "a real ⇧↵ on $row did not show the choices ($n)"
+      bad=1
+    fi
+  done
+  if ! panel_has "$d/put.jsonl" "back:$row"; then echo "a real 2 did not put $row below the line"; bad=1; fi
+  for n in undone restored; do
+    if ! panel_has "$d/$n.jsonl" "row:$row" || panel_has "$d/$n.jsonl" "back:$row"; then echo "a real ⌘Z did not bring $row back ($n)"; bad=1; fi
+  done
+  if ! box_has_cursor "$d/field.jsonl"; then echo "a real 6 did not give the box the cursor"; bad=1; fi
+  if [ "$(box_value "$d/typed.jsonl")" != thursday ]; then echo "the box holds '$(box_value "$d/typed.jsonl")', not the day typed"; bad=1; fi
+  got=$(panel_text "$d/thursday.jsonl" "back:$row")
+  case "$got" in *09:00) ;; *) echo "after ↵ on thursday $row comes back at '$got', not at 09:00"; bad=1 ;; esac
+  if ! [ -r "$d/keys.txt" ]; then
+    echo "no log of the fixture's keys (keys.txt)"
+    bad=1
+  elif [ -s "$d/keys.txt" ]; then
+    echo "the fixture received the panel's keys: $(tr '\n' ' ' < "$d/keys.txt")"
+    bad=1
+  fi
   return "$bad"
 }
 

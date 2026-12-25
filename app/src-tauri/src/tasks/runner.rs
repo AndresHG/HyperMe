@@ -26,6 +26,9 @@ pub struct Feeds {
 pub trait Ui: Send + Sync {
     /// Today changed: Home reloads it if open.
     fn refresh(&self);
+    /// A put-off to-do is back in today's list (specs/1291-alerts, R-33): the lists show it where
+    /// they are. Nobody looked, so nothing typed in Home and no alert goes.
+    fn came_back(&self);
     /// The morning card, built now. `update` is true when a sync filled in a card already
     /// shown today (R-18); the view replaces it only if it is still on screen.
     fn morning(&self, card: &MorningCard, update: bool);
@@ -100,20 +103,22 @@ pub(super) async fn load_today(
     Ok(brief::today(&snapshot, &at))
 }
 
-/// Later as Home shows it (#531): the open tasks put off or dated after today, by day, today counted from
-/// Day start.
+/// What sits below the thin line (#531; specs/1291-alerts, R-30): the open to-dos put off or dated
+/// after today, today counted from Day start.
 pub(super) async fn load_later(
     store: &SqliteTaskStore,
     zone: &(dyn Zone + Sync),
     rules: &DayRules,
     now: UtcDateTime,
     labels: &RowLabels,
-) -> Result<Vec<LaterDay>, String> {
+) -> Result<Vec<LineRow>, String> {
     let (today, _) = today_of(zone, rules, now);
     let open = store.open().await.map_err(|e| e.to_string())?;
-    Ok(later_days(
+    Ok(later_rows(
         &order_later(&open, today, ms(now), zone),
         today,
+        now,
+        zone,
         labels,
     ))
 }
@@ -303,6 +308,16 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
     }
 }
 
+impl<C: Clock, Y, U: Ui> DailyRunner<C, Y, U> {
+    /// A to-do that came back since the last plan is in today's list now, whatever became of its
+    /// alert (specs/1291-alerts, R-33): also one whose time passed with the Mac asleep.
+    fn read_lists_again(&self) {
+        if self.alerts.came_back(self.clock.now()) {
+            self.ui.came_back();
+        }
+    }
+}
+
 /// A sync's task, stopped when the scheduler no longer waits for it.
 struct Beside(tauri::async_runtime::JoinHandle<Result<(), String>>);
 
@@ -316,6 +331,7 @@ impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U
     async fn plan_alerts(&mut self) -> Vec<hyperme_core::scheduler::Nudge> {
         let nudges = self.alerts.plan(&self.clock);
         self.ui.alerts();
+        self.read_lists_again();
         nudges
     }
 
@@ -343,6 +359,7 @@ impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U
                 // The rows as they are now: it may have been answered, or its task done.
                 self.alerts.plan(&self.clock);
                 self.ui.alerts();
+                self.read_lists_again();
             }
             // The evening card and prompt jobs are later slices; a sync goes through `sync`.
             JobKind::Evening | JobKind::Prompt | JobKind::Sync(_) => {}

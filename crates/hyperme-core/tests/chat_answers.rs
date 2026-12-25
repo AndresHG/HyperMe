@@ -14,7 +14,7 @@ use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::stages::Context;
 use hyperme_core::commands::tools::{Tool, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
-use hyperme_core::tasks::{Source, Status, Task};
+use hyperme_core::tasks::{Due, Reminder, Source, Status, Task};
 use hyperme_core::traits::{Error, ErrorKind};
 use serde_json::{Value, json};
 use time::macros::{date, datetime, time};
@@ -326,6 +326,40 @@ fn day_context_holds_titles_times_and_states_only() {
         day_context("tomorrow", date!(2026 - 11 - 27), 0, &tasks, &[])["days"][0]["date"],
         "2026-11-28"
     );
+}
+
+/// Specs/1291-alerts AC-15 (R-34): a to-do put off is not in Chat's today, whatever its day or due
+/// time, until it is back.
+#[test]
+fn day_context_leaves_out_a_put_off_todo_until_it_is_back() {
+    let today = date!(2026 - 11 - 27);
+    let put_off = Task {
+        id: 1,
+        title: "Send the report".to_owned(),
+        notes: None,
+        status: Status::Open,
+        day: Some(today),
+        due: Some(Due {
+            date: today,
+            time: Some(time!(16:00)),
+        }),
+        remind: Some(Reminder {
+            at: 1_000,
+            local: None,
+        }),
+        source: Source::HyperMe,
+        created_at: 0,
+        arrived_day: today,
+        rolled: 0,
+        finished_at: None,
+        blocked_by: Vec::new(),
+        check_date: false,
+    };
+    let titles = |now_ms| {
+        let value = day_context("today", today, now_ms, std::slice::from_ref(&put_off), &[]);
+        value["days"][0]["tasks"].as_array().unwrap().len()
+    };
+    assert_eq!((titles(999), titles(1_000)), (0, 1));
 }
 
 /// AC-8, R-16: with no search connector, no search tool is offered; with a read connector's

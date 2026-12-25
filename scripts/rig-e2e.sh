@@ -146,7 +146,7 @@ finish() {
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
 # app again on the same folder. Every start scripts the two add_tasks calls of #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -251,6 +251,16 @@ scenario() {
     # #1345: the first day and due time a task gets, for the undo on the Commands page.
     printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
       '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
+    # Spec 1291 AC-17 (`cards`): a due time given to a put-off to-do, today on whichever whole hour
+    # the test's clock has ahead, or past the Monday it is put off to.
+    if [ "$1" = cards ]; then
+      for hour in $(seq -w 0 23); do
+        printf "[[commands]]\nwhen = \"library card, due today at %s:00\"\ntool = \"update_task\"\narguments = '%s'\n" \
+          "$hour" "{\"task\":\"the library card\",\"due\":\"today at $hour:00\"}"
+      done
+      printf "[[commands]]\nwhen = \"the garden tools\"\ntool = \"update_task\"\narguments = '%s'\n" \
+        '{"task":"the garden tools","due":"in two weeks at 17:00"}'
+    fi
     # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
     if [ "$1" = auto ]; then
       printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"

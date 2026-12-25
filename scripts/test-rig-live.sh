@@ -1149,7 +1149,7 @@ menu_keys_files() {
   local d=$1 row='{"depth":2,"id":"row:mail:14","selected":false,"frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
   local task='{"depth":2,"id":"row:task:3","selected":false,"frame":[520,312,400,28]}'
   local drawn='{"depth":2,"id":"row:mail:14","selected":true,"frame":[520,340,400,28]}'
-  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
+  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Remind me later"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
   mkdir -p "$d"
   printf '%s\n%s\n' "$task" "$row" > "$d/opened.jsonl"
   printf '%s\n%s\n%s\n' "$task" "$drawn" "$more" > "$d/selected.jsonl"
@@ -1198,7 +1198,7 @@ menu_keys_status() { # <want status> [fault]
   menu_keys_verdict "$scratch/menu-keys" > "$scratch/menu-keys.out" 2>&1 || got=$?
   [ "$got" = "$1" ]
 }
-expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
+expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
 for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail not_drawn two_drawn drawn_at_open drawn_after_letgo; do
   expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
 done
@@ -1222,6 +1222,15 @@ good_folder() {
     release)
       printf 'keydown code=0\nkeydown code=125\n' > "$d/keys.txt"
       printf '{"id":"click-to-choose","value":"Click to choose"}\n' > "$d/letgo.jsonl"
+      ;;
+    remind)
+      printf '{"id":"row:task:3"}\n' | tee -a "$d/opened.jsonl" "$d/undone.jsonl" > "$d/restored.jsonl"
+      printf '{"role":"AXMenuItem","title":"In 1 hour · 11:30"}\n' | tee "$d/menu.jsonl" > "$d/menu2.jsonl"
+      printf '{"id":"row:task:3"}\n{"id":"back:task:3","value":"11:30"}\n' > "$d/put.jsonl"
+      printf '{"id":"row:task:3"}\n{"id":"back:task:3","value":"Thu 24, 09:00"}\n' > "$d/thursday.jsonl"
+      printf '{"id":"ask","value":"","focused":true}\n' > "$d/field.jsonl"
+      printf '{"id":"ask","value":"thursday","focused":true}\n' > "$d/typed.jsonl"
+      : > "$d/keys.txt"
       ;;
     box)
       printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"","focused":true}\n' > "$d/focused.jsonl"
@@ -1286,6 +1295,18 @@ s5_case 1 "5.4: the letter held by the panel is red" release panel_keys_release_
 s5_case 1 "5.4: the ↓ after the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=0' > keys.txt"
 s5_case 1 "5.4: no Click to choose after the letter is red" release panel_keys_release_verdict ': > letgo.jsonl'
 s5_case 1 "5.4: no log of the fixture's keys is red" release panel_keys_release_verdict 'rm keys.txt'
+
+s5_case 0 "1291: ⇧↵ 2 and ⇧↵ 6 thursday ↵ put a to-do off, ⌘Z brings it back, none in the fixture" remind panel_remind_keys_verdict
+s5_case 3 "1291: no panel opened is not measured" remind panel_remind_keys_verdict 'rm opened.jsonl'
+s5_case 1 "1291: no choices after ⇧↵ is red" remind panel_remind_keys_verdict ': > menu2.jsonl'
+s5_case 1 "1291: a to-do 2 did not put off is red" remind panel_remind_keys_verdict 'cp undone.jsonl put.jsonl'
+s5_case 1 "1291: a to-do in neither list after ⌘Z is red" remind panel_remind_keys_verdict ': > undone.jsonl'
+s5_case 1 "1291: a to-do ⌘Z left put off is red" remind panel_remind_keys_verdict 'cp thursday.jsonl restored.jsonl'
+s5_case 1 "1291: a field without the cursor is red" remind panel_remind_keys_verdict 'sed -i.bak s/true/false/ field.jsonl'
+s5_case 1 "1291: a day that landed elsewhere is red" remind panel_remind_keys_verdict 'cp field.jsonl typed.jsonl'
+s5_case 1 "1291: a day ↵ did not take is red" remind panel_remind_keys_verdict 'cp undone.jsonl thursday.jsonl'
+s5_case 1 "1291: a digit that reached the fixture is red" remind panel_remind_keys_verdict "echo 'keydown code=19' > keys.txt"
+s5_case 1 "1291: no log of the fixture's keys is red" remind panel_remind_keys_verdict 'rm keys.txt'
 
 s5_case 0 "AC-10: the box takes the cursor, keeps its text through ⌘2, Tab and ⌘4, and lets go on Esc" box panel_ask_box_cursor_verdict
 s5_case 3 "AC-10: no panel opened is not measured" box panel_ask_box_cursor_verdict 'rm opened.jsonl'
@@ -1620,6 +1641,7 @@ verdict_for() {
     a_real_key_press_is_timed) echo press_wait_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
+    panel_remind_keys) echo panel_remind_keys_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;

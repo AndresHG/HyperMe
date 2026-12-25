@@ -696,8 +696,12 @@ fn base_view(card: &MorningCard) -> CardView {
         .iter()
         .map(|line| {
             let (mark, tone) = match (line.group, line.due) {
-                (Group::Due, Some(due)) if due.date < card.date => ("overdue".to_owned(), "due"),
-                (Group::Due, Some(due)) => (
+                // One that is back after it was put off keeps its due mark (specs/1291-alerts,
+                // R-23): as Home's row, nothing for a day still to come.
+                (Group::Due | Group::Back, Some(due)) if due.date < card.date => {
+                    ("overdue".to_owned(), "due")
+                }
+                (Group::Due | Group::Back, Some(due)) if due.date == card.date => (
                     due.time.map_or("due today".to_owned(), |t| {
                         format!("due {:02}:{:02}", t.hour(), t.minute())
                     }),
@@ -3171,6 +3175,36 @@ mod level_tests {
             (None, None),
             "nothing to say, no line"
         );
+    }
+
+    /// Specs/1291-alerts AC-17 (R-23): a to-do that is back after its due time says so on the
+    /// card, as in Home; one due another day says nothing.
+    #[test]
+    fn a_todo_that_is_back_keeps_its_due_mark() {
+        let due = |date| {
+            Some(Due {
+                date,
+                time: Some(Time::from_hms(10, 0, 0).unwrap()),
+            })
+        };
+        let mut c = card();
+        c.top = vec![
+            line("Send the report", Group::Back, due(c.date), 0),
+            line(
+                "Pay the rent",
+                Group::Back,
+                due(c.date.previous_day().unwrap()),
+                0,
+            ),
+            line(
+                "Book the room",
+                Group::Back,
+                due(c.date.next_day().unwrap()),
+                0,
+            ),
+        ];
+        let marks: Vec<String> = morning_view(&c).tasks.into_iter().map(|t| t.mark).collect();
+        assert_eq!(marks, ["due 10:00", "overdue", ""]);
     }
 
     /// Spec 271, AC-4 (R-6; spec 92, R-20): "what's on today?" shows the same content as the

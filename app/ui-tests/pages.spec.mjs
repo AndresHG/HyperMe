@@ -125,7 +125,7 @@ test('home-today-and-hints', async ({ page }) => {
 // default size (900 × 600). A mail task reads "Sender · Subject" with no "Reply:", every row says
 // its source, and at rest every row is one line of the same height with no button but its check.
 // On hover, or keyboard focus inside the row, Reply, Draft and "⋯" show on a line under the text:
-// the text never moves and nothing covers it. "⋯" holds Tomorrow and Drop; there is no Rename
+// the text never moves and nothing covers it. "⋯" holds Remind me later and Drop; there is no Rename
 // button, and Enter on the focused title renames.
 // A row's actions line is open (it folds to no height at rest, its buttons still reachable).
 const opened = (row) => row.locator('.actions').evaluate((a) => a.clientHeight > 0);
@@ -144,6 +144,10 @@ const hoverOpen = async (page, row) => {
     await expect.poll(() => opened(row), { timeout: 2000 }).toBe(true);
   }).toPass({ timeout: 15000 });
 };
+
+// Linux's WebKit gives a clicked button the focus, and a key pressed then makes it visible, which holds
+// its row open, as for anyone on the keyboard. The Mac's does not. Before going to a row again, let it go.
+const letFocusGo = (page) => page.evaluate(() => document.activeElement?.blur());
 
 test('home-today-rows', async ({ page }) => {
   await open(page, 'home.html#home');
@@ -195,12 +199,13 @@ test('home-today-rows', async ({ page }) => {
   await page.evaluate(() => document.activeElement.blur());
   expect(await opened(mail)).toBe(false);
 
-  // AC-7: the "⋯" menu holds Tomorrow and Drop, and they act on the row.
+  // AC-7: the "⋯" menu holds Remind me later (specs/1291-alerts AC-12, R-26: in Tomorrow's place)
+  // and Drop, and they act on the row.
   await mail.hover();
   await more.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Tomorrow', 'Drop']);
-  await page.getByRole('menuitem', { name: 'Tomorrow' }).click();
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 4, action: 'tomorrow', value: null });
+  await expect(page.getByRole('menuitem')).toHaveText(['Remind me later', 'Drop']);
+  await page.getByRole('menuitem', { name: 'Drop' }).click();
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 4, action: 'drop', value: null });
 
   // AC-8: the title renames from the keyboard.
   await rows.nth(2).locator('.title').focus();
@@ -296,63 +301,230 @@ test('home-today-rows-wide-and-small', async ({ page }) => {
   expect(inSheet).toBeLessThan(inHome);
 });
 
-// #531 AC-1, AC-3, AC-5, AC-6: Later lists the tasks dated after today under their days'
-// labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done,
-// Drop and Rename go through tasks_act and read the day again. With nothing later there is no
-// group (home.png).
-test('home-today-later', async ({ page }) => {
-  // Tall enough that Later needs no scroll: when a row folds under load, Playwright's retries
+// Specs/1291-alerts AC-12, AC-13 (R-20, R-21, R-23, R-26): "Remind me later" in a row's ⋯ shows the
+// five choices with their times and Pick a day and time; a digit, the arrows or a click picks one.
+// 6 opens a field for words and a day: a time refused says why and keeps what was typed. ⌘Z takes
+// back the last one, but not while a field has the keyboard.
+test('home-today-remind-me-later', async ({ page }) => {
+  await page.addInitScript(() => {
+    const past = 'That time has already passed';
+    window.__mockOverrides = { tasks_act: ({ value }) => (value === 'today at 1' ? Promise.reject(past) : null) };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 700 });
+  const row = page.locator('#today-root .tasks [data-piece="task-row"]').nth(2);
+  const acts = () => invokes(page, 'tasks_act');
+  const choices = async () => {
+    await letFocusGo(page);
+    await hoverOpen(page, row);
+    await row.getByRole('button', { name: /^More actions/ }).click();
+    await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+    await expect(page.getByRole('menuitem')).toHaveCount(6);
+  };
+  await choices();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    '1In 30 minutes10:00', '2In 1 hour10:30', '3In 3 hours12:30', '4TomorrowSat 28, 09:00', '5MondayMon 30, 09:00', '6Pick a day and time',
+  ]);
+  await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('4');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect.poll(acts).toEqual([{ id: 3, action: 'remind', value: '4' }]);
+  await choices();
+  await page.getByRole('menuitem', { name: 'In 1 hour' }).click();
+  await expect.poll(async () => (await acts()).at(-1)).toEqual({ id: 3, action: 'remind', value: '2' });
+
+  // The field: refused with its words, then taken.
+  await choices();
+  await page.keyboard.press('6');
+  const words = row.getByRole('textbox', { name: 'When to remind you of Book the team offsite room' });
+  await expect(words).toBeFocused();
+  await words.fill('today at 1');
+  await page.keyboard.press('Enter');
+  await expect(row.getByRole('alert')).toHaveText('That time has already passed');
+  await expect(words).toHaveValue('today at 1');
+  expect(await layoutProblems(page)).toEqual([]);
+  // ⌘Z here is the field's own.
+  const before = (await acts()).length;
+  await page.keyboard.press('Meta+z');
+  expect((await acts()).length).toBe(before);
+  await words.fill('jueves a las 5');
+  await page.keyboard.press('Enter');
+  await expect(words).toHaveCount(0);
+  expect((await acts()).at(-1)).toEqual({ id: 3, action: 'remind_words', value: 'jueves a las 5' });
+  // A day of the calendar, and Esc closes the field with nothing done.
+  await choices();
+  await page.keyboard.press('6');
+  await row.getByLabel('Day to remind you of Book the team offsite room').fill('2026-12-03');
+  await expect.poll(async () => (await acts()).at(-1)).toEqual({ id: 3, action: 'remind_day', value: '2026-12-03' });
+  await choices();
+  await page.keyboard.press('6');
+  await page.keyboard.press('Escape');
+  await expect(words).toHaveCount(0);
+
+  // Four were put off; ⌘Z takes them back one by one, then does nothing.
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Meta+z');
+  await expect.poll(async () => (await acts()).filter((a) => a.action === 'put_back')).toEqual(Array(4).fill({ id: 3, action: 'put_back', value: null }));
+});
+
+// Specs/1291-alerts AC-12 (R-23): a ⌘Z the store refused is not lost: the next one tries the same
+// to-do again. One that can never work, since the to-do changed, goes on to the one before it.
+test('today tries a failed undo again', async ({ page }) => {
+  await page.addInitScript(() => {
+    const answers = ['The list is busy', null, 'Changed since, so it stays as it is now', null];
+    window.__mockOverrides = {
+      tasks_act: ({ action }) => {
+        const why = action === 'put_back' ? answers.shift() : null;
+        return why ? Promise.reject(why) : null;
+      },
+    };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 700 });
+  const acts = () => invokes(page, 'tasks_act');
+  const row = (n) => page.locator('#today-root .tasks [data-piece="task-row"]').nth(n);
+  const ids = [];
+  for (const n of [0, 1, 2]) {
+    await letFocusGo(page);
+    await hoverOpen(page, row(n));
+    await row(n).getByRole('button', { name: /^More actions/ }).click();
+    await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+    await page.keyboard.press('2');
+    await expect.poll(async () => (await acts()).length).toBe(n + 1);
+    ids.push((await acts()).at(-1).id);
+  }
+  for (let i = 1; i <= 5; i++) {
+    await page.keyboard.press('Meta+z');
+    await expect.poll(async () => (await acts()).length).toBe(3 + Math.min(i, 4));
+  }
+  expect((await acts()).slice(3).map((a) => a.id)).toEqual([ids[2], ids[2], ids[1], ids[0]]);
+});
+
+// Specs/1291-alerts AC-16 (R-33, R-9): a to-do that comes back joins the open list where it is: the
+// new task being typed and another row's open field stay, and the page does not say again that it
+// was looked at, which would let go of the alert that has just risen.
+test('today takes a to-do that comes back in place', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__back = false;
+    window.__mockOverrides = {
+      home_today: () => {
+        const day = window.__fixtureHomeToday;
+        const line = { ...day.lines[0], id: 21, title: 'Call the bank', marks: [], source: { key: 'you', label: 'You' } };
+        return window.__back ? { ...day, lines: [{ ...line, returned: true }, ...day.lines] } : { ...day, later: [{ ...line, back: '15:30' }] };
+      },
+    };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 1000 });
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed' && e.payload === 'today').length);
+  await expect.poll(looks).toBe(1);
+  const row = page.locator('#today-root .tasks [data-piece="task-row"]').nth(2);
+  await hoverOpen(page, row);
+  await row.getByRole('button', { name: /^More actions/ }).click();
+  await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+  await page.keyboard.press('6');
+  const words = page.getByRole('textbox', { name: /^When to remind you of/ });
+  await words.fill('thurs');
+  const adder = page.getByRole('textbox', { name: 'New task for today' });
+  await adder.fill('Order the pa');
+  await page.evaluate(() => { window.__back = true; window.__mockEmit('home://refresh', 'today'); });
+  await expect(page.locator('#today-root .tasks .title').first()).toHaveText('Call the bank');
+  await expect(page.locator('#later')).toHaveCount(0);
+  await expect(words).toHaveValue('thurs');
+  await expect(adder).toHaveValue('Order the pa');
+  await expect(adder).toBeFocused();
+  expect(await looks()).toBe(1);
+});
+
+// Specs/1291-alerts AC-6 (R-9): a sync redraws an open Home, and that is not a look at Today, which would
+// let go of an alert that is up. Going to the page is one, also after a redraw.
+test('today redrawn by the app is not a look', async ({ page }) => {
+  await open(page, 'home.html#home');
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed').map((e) => e.payload));
+  await expect.poll(looks).toEqual(['today']);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'home'));
+  await expect.poll(looks).toEqual(['today', 'today-redrawn']);
+  await page.evaluate(() => { location.hash = 'history'; });
+  await expect(page.locator('#page-home')).toHaveCount(0);
+  await page.evaluate(() => { location.hash = 'home'; });
+  await expect.poll(looks).toEqual(['today', 'today-redrawn', 'today']);
+});
+
+// Specs/1291-alerts AC-15 (R-30 to R-32, R-34; #531 AC-5, AC-6): the to-dos that are not for now sit
+// under a thin line below today's, with no heading, the next to come back first, three of them and
+// "Show n more"; today's number leaves them out. Such a row is quieter, with when it returns at its
+// end; a click or ↵ on it offers Bring back now and the choices, with Rename and Drop. With none
+// there is no line.
+test('today with put-off to-dos', async ({ page }) => {
+  // Tall enough that the list needs no scroll: when a row folds under load, Playwright's retries
   // scroll the target into view at another alignment and the pointer ends off the row (seen on
-  // the macos-26 image run of #1033). Scrolling is not what this test checks. `open` sets the
-  // window's size, so the size goes to it (#1093: a size set before it was dropped for 900×600).
+  // the macos-26 image run of #1033).
   const tall = { width: 900, height: 1000 };
-  const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
+  const row = (id, title, back, marks = []) => ({ id, title, marks, back, stale: false, rolled: 0, reply: false, source: { key: 'you', label: 'You' } });
   await open(page, 'home.html#home', tall);
   await expect(page.locator('#today-root .tasks-title')).toBeVisible();
   await expect(page.locator('#later')).toHaveCount(0);
   await page.addInitScript((later) => {
     window.__mockOverrides = { home_today: () => ({ ...window.__fixtureHomeToday, later }) };
   }, [
-    { day: '2026-11-28', label: 'Tomorrow', lines: [row(11, 'Call the bank', ['by 10:00']), row(12, 'Water the plants')] },
-    { day: '2026-11-30', label: 'Monday', lines: [row(13, 'Send Ana the numbers', ['after Call the insurance'])] },
-    { day: '2026-12-14', label: 'Mon 14 Dec', lines: [row(14, 'Renew the passport'), row(15, 'Book the offsite')] },
+    row(11, 'Call the bank', '15:30', ['by 16:00']),
+    row(12, 'Water the plants', 'Sat 28, 09:00'),
+    row(13, 'Send Ana the numbers', 'Monday', ['after Call the insurance']),
+    row(14, 'Renew the passport', 'Mon 14 Dec'),
+    row(15, 'Book the offsite', 'Mon 14 Dec'),
   ]);
   await open(page, 'home.html#home', tall);
+  await expect(page.locator('.tasks-title')).toHaveText('Today · 2 done, 4 to go');
   const later = page.locator('#later');
-  await expect(later.locator('h2')).toHaveText('Later · 5');
-  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday']);
-  await expect(later.locator('[data-piece="task-row"] .title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
-  await expect(later.locator('.tag')).toHaveText(['by 10:00', 'after Call the insurance']);
+  const rows = later.locator('[data-piece="task-row"]');
+  await expect(later.locator('h2, h3')).toHaveCount(0);
+  await expect(rows.locator('.title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
+  await expect(rows.locator('.back')).toHaveText(['15:30', 'Sat 28, 09:00', 'Monday']);
+  await expect(rows.locator('.tag')).toHaveText(['by 16:00', 'after Call the insurance']);
+  // Below the active ones, after the line; quieter than they are.
+  const adder = await page.locator('#today-root .adder').boundingBox();
+  expect((await later.boundingBox()).y).toBeGreaterThanOrEqual(adder.y + adder.height);
+  expect(await later.evaluate((l) => getComputedStyle(l).borderTopWidth)).toBe('1px');
+  const colour = (of) => of.locator('.title').first().evaluate((t) => getComputedStyle(t).color);
+  expect(await colour(rows)).not.toBe(await colour(page.locator('#today-root .tasks').first()));
+  await page.mouse.move(0, 0);
+  await expect(page.locator('#today-root .today > div')).toHaveScreenshot('today-put-off.png');
+
   const more = later.getByRole('button', { name: 'Show 2 more' });
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.click();
-  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday', 'Mon 14 Dec']);
-  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(5);
+  await expect(rows).toHaveCount(5);
   await expect(later.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
   expect(await layoutProblems(page)).toEqual([]);
-  // The precondition of the steps below: all of Later in view, with room for a row to open.
   expect((await later.boundingBox()).y + (await later.boundingBox()).height + 40).toBeLessThanOrEqual(page.viewportSize().height);
-  // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
-  await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
+
+  // A click anywhere on the row's line, or ↵ on its title, opens the choices; never a rename.
+  const last = async () => (await invokes(page, 'tasks_act')).at(-1);
+  await rows.nth(0).locator('.back').click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Bring back now', '1In 30 minutes10:00', '2In 1 hour10:30', '3In 3 hours12:30', '4TomorrowSat 28, 09:00', '5MondayMon 30, 09:00', '6Pick a day and time', 'Rename', 'Drop',
+  ]);
+  await page.getByRole('menuitem', { name: 'Bring back now' }).click();
+  await expect.poll(last).toEqual({ id: 11, action: 'bring_back', value: null });
+  await rows.nth(1).locator('.title').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('5');
+  await expect.poll(last).toEqual({ id: 12, action: 'remind', value: '5' });
+  // The keyboard leaves that row: while it is there the row stays open and a click below it moves.
+  await page.evaluate(() => document.activeElement.blur());
+
+  // Done, Drop and Rename as on any row; the day is read again after each.
   const reads = (await invokes(page, 'home_today')).length;
-  // Let the row open before the click, so the click lands on a layout that no longer moves.
-  const renew = later.locator('[data-piece="task-row"]', { hasText: 'Renew the passport' });
-  await hoverOpen(page, renew);
-  await renew.getByRole('button', { name: 'Done: Renew the passport' }).click();
+  await rows.nth(3).getByRole('button', { name: 'Done: Renew the passport' }).click();
   await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
-  expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
-  // Drop is in the row's "⋯" menu (#1029 AC-7).
-  await hoverOpen(page, later.locator('[data-piece="task-row"]').nth(4));
-  await later.getByRole('button', { name: 'More actions: Book the offsite' }).click();
+  expect(await last()).toEqual({ id: 14, action: 'done', value: null });
+  await rows.nth(4).locator('.title').click();
   await page.getByRole('menuitem', { name: 'Drop' }).click();
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
-  // Rename: double-click the title, type, ↵.
-  await later.locator('[data-piece="task-row"] .title').first().dblclick();
+  await expect.poll(last).toEqual({ id: 15, action: 'drop', value: null });
+  await rows.nth(0).locator('.title').click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
   await later.getByRole('textbox', { name: 'Rename Call the bank' }).fill('Call the bank about the card');
   await page.keyboard.press('Enter');
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
+  await expect.poll(last).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
   await later.getByRole('button', { name: 'Show less' }).click();
-  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(3);
+  await expect(rows).toHaveCount(3);
 });
 
 // Spec 151, AC-16: Privacy names the selected text, sent to the cleanup provider only when you
