@@ -1557,7 +1557,8 @@ fn only_what_was_asked_for_runs_by_itself() {
 }
 
 /// AC-12 (R-19): the language changes only for sound that can be read again now, and then the
-/// reading waits, so that a launch goes on with it. The text of before stays.
+/// reading waits, so that a launch goes on with it. The text of before stays, and what a failed try
+/// found in the other language does not.
 #[test]
 fn the_language_changes_while_the_sound_can_be_read() {
     let place = Place::new("language");
@@ -1567,7 +1568,12 @@ fn the_language_changes_while_the_sound_can_be_read() {
 
     let id = place.meeting();
     place.read(&id, &[]);
+    let run = place.begin(&id, Step::Read);
+    let tried = place.store.save_not_read(&run, &SIDES, "no words");
+    assert_eq!(tried, Ok(Saved::Yes));
     assert!(place.store.set_language(&id, "en-US").unwrap());
+    let after = place.store.meeting(&id).unwrap().unwrap();
+    assert_eq!((after.tried, after.sides), (vec![], SIDES.to_vec()));
     assert_eq!(language(&id), "en-US");
     assert_eq!(place.step(&id, Step::Read).state, StepState::Waiting);
     assert_eq!(place.store.meeting(&id).unwrap().unwrap().reading, Some(1));

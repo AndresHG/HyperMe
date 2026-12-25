@@ -665,6 +665,8 @@ impl MeetingStore for SqliteMeetingStore {
             if changed == 0 {
                 return Ok(false);
             }
+            // They were of a try in the other language.
+            forget_try(tx, id)?;
             // So that it is read at the next launch if this one ends before it.
             tx.execute(
                 "UPDATE meeting_step SET state = 'waiting'
