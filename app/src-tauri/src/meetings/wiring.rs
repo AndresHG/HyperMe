@@ -298,16 +298,18 @@ mod tests {
 
         let meetings = app.state::<Meetings>();
         let id = begun(&meetings.store, &sound, 1_000);
-        let write = || {
-            if written {
-                meetings.write_delete(&id);
-            }
+        let write = || match written {
+            true => meetings.write_delete(&id),
+            false => Err(Error {
+                kind: ErrorKind::Device,
+                message: "no".into(),
+            }),
         };
         let pressed =
             meetings
                 .asked
                 .delete(&id, write, || true, || panic!("not while it is recorded"));
-        assert_eq!(pressed, Ok(false));
+        assert_eq!(pressed.is_ok(), written);
         (app, id)
     }
 
@@ -334,7 +336,7 @@ mod tests {
     }
 
     /// AC-17, AC-38 (R-21): Delete was pressed while the recorder hung. When it closes the meeting
-    /// at last, the meeting and its sound go.
+    /// at last, the meeting and its sound go, and a Keep after that says so.
     #[test]
     fn a_late_close_deletes_the_meeting() {
         let dir = folder("late");
@@ -348,6 +350,8 @@ mod tests {
         });
         heard(app.handle(), &[closed], false);
         assert_eq!(meetings.store.meeting(&id).unwrap(), None);
+        let kept = keep(app.handle(), id.clone());
+        assert_eq!(kept.unwrap_err(), "This meeting is no longer here.");
         assert!(!sound_path(&sound, &id, TurnSide::Me).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

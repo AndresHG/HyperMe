@@ -2550,10 +2550,12 @@ export type MeetingPage = {
 	/**  While it records, what the red sign says, if anything. */
 	sign: string,
 	/**
-	 *  Delete was pressed and it is still here: it is deleted when the recording stops, or, with
-	 *  none, it could not be deleted yet.
+	 *  Delete was pressed and it is still here: it is deleted when the recording stops, or see
+	 *  `not_deleted`.
 	 */
 	to_delete: boolean,
+	/**  That could not be done yet: nothing records it any more, or it could not be written down. */
+	not_deleted: boolean,
 	/**  The switch "Make the notes" of this meeting (R-55). */
 	notes_by_themselves: boolean,
 	/**  Why that switch cannot be turned on: `press`, `no_server`, or empty when it can. */
