@@ -216,6 +216,21 @@ else
   ok "AC-1: rehearse stops on a replay symbol in the release binary"
 fi
 
+# #1477: so does one that an older macOS than it states refuses to start, and one not measured.
+for code in 1 3; do
+  fresh
+  echo "$code" > "$r/minimum.txt"
+  if rehearse; then
+    bad "#1477: rehearse stops when the minimum check exits $code" "it went on"
+  elif ! grep -q '^macos-minimum .*/HyperMe.app/Contents/MacOS/hyperme$' "$r/calls.log"; then
+    bad "#1477: rehearse checks the app it made" "$(grep '^macos-minimum' "$r/calls.log" || echo "never called")"
+  elif grep -q '^hdiutil create' "$r/calls.log"; then
+    bad "#1477: rehearse stops before the DMG" "it made one first"
+  else
+    ok "#1477: rehearse stops before the DMG when the minimum check exits $code"
+  fi
+done
+
 # ------------------------------------------------------------------ the run's decisions (lib)
 # Each decision of `scripts/release-rehearsal.sh run`, green on the right input and red on each
 # wrong one (its mutant).

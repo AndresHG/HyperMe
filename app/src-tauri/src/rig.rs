@@ -448,6 +448,69 @@ fn opened() -> serde_json::Value {
     serde_json::json!(*OPENED.lock().unwrap_or_else(|p| p.into_inner()))
 }
 
+/// Spec 1049 slice 6 (AC-6, AC-6a, R-8): one thing the native panel or Hyper did, as the live job
+/// reads it (`GET /rig/panel-log`; `scripts/rig-live-lib.sh`, `drag_log_verdict`, `reset_verdict`,
+/// `idle_pointer_verdict`). Sides are named as `placed` names them (`up_left` … `down_right`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum PanelNote {
+    /// Swift's `placed`, as Rust received it; `dragging` while Hyper is dragged.
+    Placed { side: String, dragging: bool },
+    /// The side Rust told Hyper to turn to (`set_sheet_open`), `None` with none.
+    HyperSide { open: bool, side: Option<String> },
+    /// A place Rust sent (`hm_panel_place`): the frame in top-left points, and whether it hops.
+    Place {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        hop: bool,
+    },
+    /// Hyper let go after a drag with the panel open.
+    DragEnded,
+    /// Hyper was sent to another place with the panel open, which follows once the glide is over.
+    HyperMoved,
+    /// Where the first card of a Draft that took the panel's place opened, in top-left points.
+    Draft { x: f64, y: f64, w: f64, h: f64 },
+    /// The panel closed, for any cause.
+    Closed,
+}
+
+/// The notes [`note_panel`] kept, each with its time, oldest first.
+static PANEL_NOTES: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
+
+/// How many notes [`PANEL_NOTES`] keeps: a night's run notes a few hundred.
+const PANEL_NOTES_KEPT: usize = 4096;
+
+/// Under a scenario, keeps `note` with the wall clock's Unix ms (`at`), as the live job's frame
+/// sampler stamps its frames, so the two can be laid side by side. Without one it keeps nothing.
+pub fn note_panel(note: PanelNote) {
+    if scenario().is_none() {
+        return;
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let mut entry = serde_json::to_value(&note).unwrap_or_default();
+    if let Some(fields) = entry.as_object_mut() {
+        fields.insert("at".to_owned(), at.into());
+    }
+    let mut notes = PANEL_NOTES.lock().unwrap_or_else(|p| p.into_inner());
+    notes.push(entry);
+    let over = notes.len().saturating_sub(PANEL_NOTES_KEPT);
+    notes.drain(..over);
+}
+
+/// `GET /rig/panel-log`: every note [`note_panel`] kept, oldest first, as a JSON array.
+fn panel_notes() -> serde_json::Value {
+    serde_json::Value::Array(
+        PANEL_NOTES
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone(),
+    )
+}
+
 /// How long `POST /rig/press` holds the key, as the scenarios' timed presses do.
 const PRESS_HOLD: Duration = Duration::from_millis(1600);
 
@@ -537,6 +600,11 @@ pub fn keep_pasting() -> Duration {
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
 static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// #1481: while on, the speech stand-in reads nothing more of a session once its first audio came,
+/// and keeps the connection open (`POST /rig/speech-stall/on`, `/off`), as a stalled network looks
+/// to the app: the system's buffers fill, and then a send waits.
+static SPEECH_STALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
@@ -558,6 +626,9 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
 ///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
+/// - `POST /rig/speech-stall/<on|off>`: the speech stand-in stops reading its sessions, or reads
+///   again ([`SPEECH_STALL`], #1481). 202, `{"speech_stalls": …}`.
+/// - `POST /rig/press/<ms>` (#1481): `/rig/press` with the key held that long, up to a minute.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
@@ -585,13 +656,22 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
 ///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id
 ///   or null>}`; 409, `{"open": false}`, when no native panel shows.
+/// - `GET /rig/panel-log` (spec 1049 slice 6): every [`PanelNote`] kept so far, oldest first, each
+///   with its `what` and `at` (Unix ms): 200, a JSON array, empty before the first.
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
     // presses are sent (`runtime::rig_press`): 202 once sent, 503 before the app listens.
-    if line.starts_with("POST /rig/press ") {
-        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, PRESS_HOLD));
+    // `/rig/press/<ms>` holds it that long.
+    let hold = line
+        .strip_prefix("POST /rig/press/")
+        .and_then(|rest| rest.split(' ').next()?.parse().ok())
+        .filter(|ms| (1..=60_000).contains(ms))
+        .map(Duration::from_millis)
+        .or_else(|| line.starts_with("POST /rig/press ").then_some(PRESS_HOLD));
+    if let Some(hold) = hold {
+        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, hold));
         return Some(if sent {
             ("202 Accepted", json!({"sent": "press"}).to_string())
         } else {
@@ -725,6 +805,19 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         SPEECH_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"speech_fails": on}).to_string()));
     }
+    // #1481: the speech stand-in stops reading, or reads again ([`SPEECH_STALL`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/speech-stall/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        SPEECH_STALL.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"speech_stalls": on}).to_string()));
+    }
     // Spec 1049 AC-8: a new reply on a seeded thread while the app runs (`google::add_reply`),
     // seen at the app's next pull. 202 with how many accounts' seeds took it; 404 when none did.
     if let Some(thread) = line
@@ -799,6 +892,9 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             ),
         });
     }
+    if line.starts_with("GET /rig/panel-log ") {
+        return Some(("200 OK", panel_notes().to_string()));
+    }
     if line.starts_with("GET /rig/panel-selection ") {
         return Some(
             match app.and_then(|_| crate::quick_panel::mac::rig_selection()) {
@@ -849,7 +945,7 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             "400 Bad Request",
             json!({"error": "the kind is not a byte"}).to_string(),
         ),
-        Ok(kind) => match crate::quick_panel::decode(kind, body.as_bytes()) {
+        Ok(kind) => match crate::quick_panel::decode(kind, on_the_box_now(kind, body).as_bytes()) {
             Err(why) => (
                 "400 Bad Request",
                 json!({"error": why.to_string()}).to_string(),
@@ -870,6 +966,24 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             },
         },
     })
+}
+
+/// An event of the ask box (an edit, ↵) with what Swift adds to it, the text it was made on, when
+/// the test did not say: the box as it is now.
+fn on_the_box_now(kind: u8, body: &str) -> String {
+    let edit = kind == crate::quick_panel::kind::ASK_EDITED;
+    if !edit && kind != crate::quick_panel::kind::ASK_SUBMIT {
+        return body.to_owned();
+    }
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(body) else {
+        return body.to_owned();
+    };
+    let (rev, seen) = crate::quick_panel::mac::ask_at();
+    fields.entry("rev").or_insert(rev.into());
+    if edit {
+        fields.entry("n").or_insert(seen.into());
+    }
+    serde_json::Value::Object(fields).to_string()
 }
 
 /// The keys of `POST /rig/key/<names>`, in order: `up`, `down`, `return`, `cmd-return`,
@@ -1373,6 +1487,10 @@ mod stand_ins {
                 }
                 while let Some(Ok(message)) = socket.next().await {
                     let Message::Text(text) = message else {
+                        // #1481: audio, and the stall is on: nothing more is read until it is off.
+                        while super::SPEECH_STALL.load(std::sync::atomic::Ordering::SeqCst) {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
                         continue;
                     };
                     let Ok(got) = serde_json::from_str::<Value>(text.as_str()) else {
@@ -2877,6 +2995,28 @@ reasoning = ["off"]
         assert!(panel_request(&post("/rig/speech-fault/maybe"), None).is_none());
     }
 
+    /// #1481: `POST /rig/speech-stall/on` stops the speech stand-in's reading and `/off` lets it
+    /// read again; a press takes a hold of 1 ms to a minute, and nothing else.
+    #[test]
+    fn the_rig_stalls_speech_and_holds_a_press() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/speech-stall/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"speech_stalls":true}"#)
+        );
+        let (_, body) = panel_request(&post("/rig/speech-stall/off"), None).unwrap();
+        assert_eq!(body, r#"{"speech_stalls":false}"#);
+        assert!(!SPEECH_STALL.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(panel_request(&post("/rig/speech-stall/maybe"), None).is_none());
+        // With no app there is nothing to press: the request is still the press's.
+        let (status, _) = panel_request(&post("/rig/press/9000"), None).unwrap();
+        assert_eq!(status, "503 Service Unavailable");
+        for bad in ["0", "60001", "long"] {
+            assert!(panel_request(&post(&format!("/rig/press/{bad}")), None).is_none());
+        }
+    }
+
     /// Spec 1049 AC-7, through the app's own Speechmatics client: the stand-in answers its
     /// `transcripts` one a session, in turn, then `transcript`; while its fault is on a session
     /// fails, with no transcript used up, and once cleared the next session gets the next one
@@ -3024,6 +3164,14 @@ reasoning = ["off"]
         );
         let (status, _) = panel_request(&post("/rig/panel/12", ""), None).unwrap();
         assert_eq!(status, "409 Conflict");
+        // #1176: a test's edit and ↵ need not say which text of the box they are made on.
+        for (path, body) in [
+            ("/rig/panel/3", r#"{"text":"hi","caret":2}"#),
+            ("/rig/panel/4", r#"{"text":"hi","repeat":false}"#),
+        ] {
+            let (status, _) = panel_request(&post(path, body), None).unwrap();
+            assert_eq!(status, "409 Conflict", "{path} {body}");
+        }
         for (path, body) in [
             ("/rig/panel/2", r#"{"n":7}"#),
             ("/rig/panel/99", "{}"),
@@ -3077,6 +3225,70 @@ reasoning = ["off"]
             panel_request("GET /rig/panel-selection HTTP/1.1\r\n\r\n", None).unwrap();
         assert_eq!(status, "409 Conflict");
         assert_eq!(body, r#"{"open":false}"#);
+    }
+
+    /// Spec 1049 slice 6 (AC-6, AC-6a, R-8): under a scenario the panel's notes are kept in
+    /// order, each with the wall clock's Unix ms, and `GET /rig/panel-log` answers them as a JSON
+    /// array, as the live job reads them; without a scenario nothing is kept.
+    #[test]
+    fn the_rig_keeps_the_panels_notes_in_order() {
+        note_panel(PanelNote::Closed);
+        let home = Home::new("panel-notes");
+        let _forced = forced::scenario(scenario_in(home.0.join("data"), home.0.join("logs")));
+        note_panel(PanelNote::Placed {
+            side: "up_right".to_owned(),
+            dragging: true,
+        });
+        note_panel(PanelNote::HyperSide {
+            open: true,
+            side: Some("up_right".to_owned()),
+        });
+        note_panel(PanelNote::Place {
+            x: 10.0,
+            y: 20.0,
+            w: 420.0,
+            h: 520.0,
+            hop: true,
+        });
+        note_panel(PanelNote::DragEnded);
+        note_panel(PanelNote::HyperMoved);
+        note_panel(PanelNote::Closed);
+        note_panel(PanelNote::Draft {
+            x: 302.0,
+            y: 100.0,
+            w: 420.0,
+            h: 520.0,
+        });
+        let (status, body) = panel_request("GET /rig/panel-log HTTP/1.1\r\n\r\n", None).unwrap();
+        assert_eq!(status, "200 OK");
+        let notes: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+        let whats: Vec<&str> = notes.iter().map(|n| n["what"].as_str().unwrap()).collect();
+        assert_eq!(
+            whats,
+            [
+                "placed",
+                "hyper_side",
+                "place",
+                "drag_ended",
+                "hyper_moved",
+                "closed",
+                "draft"
+            ],
+            "no scenario: the first close is not kept"
+        );
+        assert_eq!(notes[0]["side"], "up_right");
+        assert_eq!(notes[0]["dragging"], true);
+        assert_eq!(notes[1]["open"], true);
+        assert_eq!(notes[1]["side"], "up_right");
+        assert_eq!(notes[2]["w"], 420.0);
+        assert_eq!(notes[2]["hop"], true);
+        assert_eq!(
+            (&notes[6]["x"], &notes[6]["w"]),
+            (&302.0.into(), &420.0.into())
+        );
+        let at: Vec<u64> = notes.iter().map(|n| n["at"].as_u64().unwrap()).collect();
+        assert!(at.windows(2).all(|w| w[0] <= w[1]), "{at:?}");
+        assert!(at[0] > 1_700_000_000_000, "Unix ms: {}", at[0]);
     }
 
     /// Spec 1049 slice 3 (AC-8): `POST /rig/key/<keys>` names the panel keys of 5.4, in order,

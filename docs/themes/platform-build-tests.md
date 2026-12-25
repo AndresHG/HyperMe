@@ -178,7 +178,9 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   can change them and each push to master. The approved images and the bubble's references are
   made on that runner by "Approve images" (`approve-images.yml`, by hand or by the label
   "approve images"), never on a developer's Mac, and committed by the thread; it has read
-  permission only. Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
+  permission only. Its choice `motions` (#1243) makes no approved image: it records the native quick
+  panel opening, hopping, switching tab and closing from the runner's own screen, the window's shadow
+  included, for the design gate (`QuickPanelMotionFrames.swift`; artifact `quick-panel-motions`). Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
   package). The page comparison is Playwright's `ssim-cie94` at 0 differing pixels: pixelmatch
   at 0.2% let a 2-point change of a card's corner radius through on every image (it skips
   anti-aliased pixels), while one machine renders byte for byte the same run to run
@@ -276,12 +278,19 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   On `master`, each Mac job is skipped when the merged pull request's own run already passed
   that same job on exactly the same content: each pull request run records the tree it tests
   as an artifact, and `scripts/ci-master-mac.sh` looks it up; anything unsure runs the job. The
-  Linux jobs and the gate still run on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
+  Linux jobs still run on every merge with code, and the gate on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
   card [#800](https://github.com/AndresHG/hyperme/issues/800), default and veto).
   A job the pull request skipped is never vouched for: when a pull request that did not need the
   Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
   image (Xcode, the Swift toolchain) that breaks the Swift tests is seen, apart from the next pull
   request that touches the package; a pull request that skipped the job does not see it.
+  A push to `master` skips the code jobs, the Mac ones included, when only documents changed since
+  the newest `master` commit whose push run of `ci.yml` passed (`scripts/ci-master-code.sh`).
+  It never compares with the previous push: a newer push replaces a waiting run, so code no run
+  checked is still in the difference and runs everything. While `master`'s last code has not
+  passed yet, a document merge therefore still takes Macs. Such a run keeps no test reports, so a
+  candidate on that commit needs `ci.yml` started by hand
+  ([#1422](https://github.com/AndresHG/hyperme/issues/1422)).
   Pull requests restore the Mac caches `master` saves, and `master` now runs its Mac jobs less
   often, so a pull request may start from an older Mac cache and build more. The Rust Mac job's
   time before the change is in `docs/results/2026-12-10-ci-mac-times.md`; compare against it
@@ -620,10 +629,22 @@ measured, the report ends with an exit other than 0 and every step tagged `live`
 the only red one there is no second try either, and a step on the quarantined check itself is "not
 run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
-In the first seconds of a start the left button can stay down after a posted click (#1221, cause
-not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
-runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
-a click that left the button down says `#1221`; the click is not sent again.
+**An active event tap is turned off first and removed later** (#1559): removed straight after it handled
+a key, it takes with it the click or key that macOS had waiting behind that key, and the button or
+key stays down for every app (run 51794621274: 42 of 80 releases behind Escape lost, 0 of 80 without
+the tap or with it turned off at once and removed 300 ms later). A tap that only listens does not. The
+live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/KeyFilter.swift`).
+
+**A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
+ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
+to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it
+late is not known, and no real mouse was tested. The gesture helper now stays until the button reads
+as posted (2 s at most, then status 3). Keys, moves and scrolls are not waited for: in
+the first 20 s of a start, wait before posting one or check that it arrived; not every check does
+yet. Run 2d clicks the fixture once at that moment: `live::click_at_start_lets_go` is
+red when the button stays down or the system never took the click. Runs 2b to 2h still wait 20 s
+before their first click of a check. A check that is not green after a click that left the button
+down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
@@ -791,7 +812,8 @@ lean on a key Google no longer sends.
 cent for the built-in catalogue, unmeasured) and the most it can cost, with each cleanup answer
 capped at 2000 tokens. `--run --yes-cost <cents>`, at or above that bound, makes one short real
 call per speech and cleanup provider in the owner's terminal, with the dev copy's keys
-(`HyperMe Dev`, read-only), never in CI. Results go to `docs/results/<date>-provider-check.md`
+(`HyperMe Dev`, read-only), never in CI. OpenRouter is checked with an open-weight model, never
+the closed ones the catalogue lists there (`crates/hyperme-core/src/own_runs.rs`). Results go to `docs/results/<date>-provider-check.md`
 and the candidate record. `scripts/provider-files.txt` says which files under
 `crates/hyperme-providers/src/` are provider code for R-4; a new file there must be added to it
 (a test fails otherwise). The logic is a Rust example so nextest runs its tests; shell tests run
@@ -1026,6 +1048,10 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1; built, see [dictation-speech.md](dictation-speech.md)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
+- More Mac capacity ([research](../research/2026-12-24-mac-capacity.md), 24 December 2026; nothing
+  decided). macOS may not run on a computer that is not Apple's, and a Windows or Linux one takes
+  nothing off the Mac queue. While Mac jobs waited, 22 to 24 December, GitHub ran five of ours at
+  once 1% of the time and none 23%, which points to its supply and not to the limit of five.
 
 ## Budgets
 
@@ -1033,6 +1059,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
 | --- | --- | --- |
 | Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
 | Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
+| The quick panel open, and after it closes (spec 1049, R-20, R-21) | grows the app by no more than the web panel and 12 MB at most; 2 MB at most left after 30 s; CPU within 0.02 points of Hyper alone | `panel-idle.yml` by hand, on a candidate: `scripts/panel-idle.sh` (#1458) |
 | Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 

@@ -404,11 +404,7 @@ mod app {
     /// Copies the words (R-31); the History row keeps them either way.
     async fn copy(words: &str) {
         use hyperme_core::traits::Inserter;
-        use hyperme_platform::paste::macos::{CmdV, MacPasteboard};
-        use hyperme_platform::paste::{ClipboardInserter, RESTORE_AFTER};
-        let mut inserter =
-            ClipboardInserter::new(std::sync::Arc::new(MacPasteboard), CmdV, RESTORE_AFTER);
-        let _ = inserter.copy(words).await;
+        let _ = hyperme_platform::paste::macos::inserter().copy(words).await;
     }
 
     /// ↵ on the preview: the one write, never repeated (R-28).
