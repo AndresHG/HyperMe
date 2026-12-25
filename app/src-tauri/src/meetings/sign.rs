@@ -24,7 +24,7 @@ use tauri::image::Image;
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
-use super::Place;
+use super::Place as AskedIn;
 use super::mac::{Meetings, delete, go_on, keep, macos_asks, stop};
 use crate::permission_notice::mac::microphone_off;
 use crate::pill::{AlertView, Card, OwnCard};
@@ -299,6 +299,7 @@ fn tell(app: &AppHandle, seen: Option<SignSeen>) {
 /// A click, on the main thread: handed on at once, since Stop waits for the streams to close.
 fn clicked(button: u8, serial: u32) {
     let Some(app) = APP.get() else { return };
+    let at = now();
     tauri::async_runtime::spawn_blocking(move || {
         if button == LINE {
             let left = {
@@ -306,17 +307,18 @@ fn clicked(button: u8, serial: u32) {
                 // Meant for what was drawn: the second click of a double-click leaves no other
                 // question.
                 let current = state.serial == serial;
-                current.then(|| state.held.clicked()).flatten()
+                current.then(|| state.held.clicked(at)).flatten()
             };
             // Left with no answer, as when the page is left: never a Delete.
             if let Some(id) = left {
-                go_on(app, id, Place::Sign);
+                go_on(app, id, AskedIn::Sign);
             }
         } else {
             let act = {
                 let state = state();
                 let drawn = state.drawn.as_ref().filter(|_| state.serial == serial);
-                drawn.and_then(|sign| sign.acts.get(usize::from(button)).cloned())
+                let act = drawn.and_then(|sign| sign.acts.get(usize::from(button)));
+                act.filter(|act| state.held.counts(act, at)).cloned()
             };
             if let Some(act) = act {
                 press(app, act);
@@ -345,10 +347,10 @@ fn press(app: &AppHandle, act: Act) {
         Act::StopAndDelete(id) => {
             // The question is open before the sign says so, or the sign would take it for answered.
             if let Some(meetings) = app.try_state::<Meetings>() {
-                meetings.asked.ask(&id, Place::Sign);
+                meetings.asked.ask(&id, AskedIn::Sign);
             }
             state().held.ask(id.clone());
-            stop(app, id, Some(Place::Sign))
+            stop(app, id, Some(AskedIn::Sign))
         }
         Act::OpenPage(id) => {
             let handle = app.clone();

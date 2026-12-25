@@ -79,7 +79,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   While red it is just under the level of the menus, so above full-screen windows and slide shows; while macOS asks about the microphone it goes back beside Hyper.
   macOS does not say whether its question about the Mac's sound is open, so the sign may be over that one.
 - A question of Stop and delete belongs to the place where it was asked, the sign or the page (`Place` in `meetings.rs`): closing Home does not answer one
-  asked on the sign, and each meeting keeps its own.
+  asked on the sign, and each meeting keeps its own. On the sign no press on it counts in its first 500 ms, since it comes up where Stop and delete was.
 - The Mac and its screen are kept awake while anything is recorded (R-17): `Awake` in `meeting_loop.rs` holds `KeepAwake` (`power.rs`).
 - `app/src-tauri/src/meetings/ask.rs`: "Start meeting" in the menu and "Transcribe?" on the pill's panel. It alone gives a yes, once, for the card that was
   shown and as it was painted (`Asking` in `meeting_sign.rs`), and none in the card's first 500 ms; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
