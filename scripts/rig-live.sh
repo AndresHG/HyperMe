@@ -377,6 +377,36 @@ else
 fi
 report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
 
+# --- A call is noticed (spec 1291 AC-33) ----------------------------------------------------------
+
+# The app's own sensor in a program of its own (the rig build's is scripted), before any HyperMe
+# runs, and a small program that takes the microphone.
+call_watch="$work/call-watch.tsv"
+call_rest=""
+call_busy=""
+call_heard=0
+call_lines() { wc -l < "$call_watch" 2> /dev/null | tr -d ' '; }
+if swiftc -O "$root/rig/fixture/CallApp.swift" -o "$work/call-app" 2> "$work/call-app-build.txt"; then
+  "$(dirname "$binary")/examples/call_watch" > "$call_watch" 2> "$work/call-watch.txt" &
+  watch_pid=$!
+  sleep 5
+  cpu_before=$(hm_cpu_seconds "$watch_pid")
+  sleep 30
+  cpu_after=$(hm_cpu_seconds "$watch_pid")
+  call_rest=$(idle_cpu_pct "$cpu_before" "$cpu_after" 30)
+  call_heard=$(call_lines)
+  "$work/call-app" "$work/call-sound.tsv" sound 30 2>> "$tap" || say "#   the call app's sounds ended early"
+  call_busy=$(idle_cpu_pct "$cpu_after" "$(hm_cpu_seconds "$watch_pid")" 30)
+  call_heard=$(($(call_lines) - call_heard))
+  "$work/call-app" "$work/call-app.tsv" mic 35 2>> "$tap" || say "#   the call app's microphone ended early"
+  kill "$watch_pid" 2> /dev/null
+  wait "$watch_pid" 2> /dev/null
+else
+  say "#   rig/fixture/CallApp.swift did not compile; no call is made"
+fi
+report_check call_is_noticed call_noticed_verdict "$work/call-app.tsv" "$call_watch"
+report_check call_sense_at_rest call_rest_verdict "$call_rest" "$call_busy" "$call_heard"
+
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
 # #1221: in the first seconds of a start macOS can handle a click's release up to 661 ms late (run

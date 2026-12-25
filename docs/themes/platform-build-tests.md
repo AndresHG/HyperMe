@@ -647,6 +647,11 @@ key stays down for every app (run 51794621274: 42 of 80 releases behind Escape l
 the tap or with it turned off at once and removed 300 ms later). A tap that only listens does not. The
 live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/KeyFilter.swift`).
 
+**Who uses the microphone, on a real Mac** (spec 1291 AC-33): a rig build has a scripted sensor, so the
+live job runs the app's own one by itself (`crates/hyperme-platform/examples/call_watch.rs`) while
+`rig/fixture/CallApp.swift` takes the microphone, or starts and stops sound: `live::call_is_noticed` and
+`live::call_sense_at_rest`, before the app starts, in about 2 minutes.
+
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
 to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it

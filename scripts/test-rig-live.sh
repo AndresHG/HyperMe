@@ -811,6 +811,35 @@ expect 1 "#1559: an Escape the next filter did not take is red" key_filter_round
 expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
 expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
 expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
+# Spec 1291 AC-33: the call app opens the microphone from 9000 to 9500 and lets go from 45000 to 45100.
+call_noticed() { # <the sensor's lines, as "ms who says">...
+  local l
+  printf 'opening\t9000\nopened\t9500\nclosing\t45000\nclosed\t45100\n' > "$scratch/call-app.tsv"
+  for l in "$@"; do printf '%s\n' "$l" | tr ' ' '\t'; done > "$scratch/call-watch.tsv"
+  call_noticed_verdict "$scratch/call-app.tsv" "$scratch/call-watch.tsv"
+}
+none="4000 - no"
+expect 0 "AC-33: a call seen, called one at 30 s and seen to stop is green" \
+  call_noticed "3000 unreadable no" "$none" "9400 P soon" "20000 P soon" "39400 P call" "45050 - no"
+expect 1 "AC-33: a call never seen is red" call_noticed "$none" "20000 - no"
+expect 1 "AC-33: a call seen late is red" call_noticed "$none" "12000 P soon" "42000 P call" "45050 - no"
+expect 1 "AC-33: a microphone in use that never becomes a call is red" call_noticed "$none" "9400 P soon" "45050 - no"
+expect 1 "AC-33: a call at once is red" call_noticed "$none" "9400 P call" "45050 - no"
+expect 1 "AC-33: a call that never ends is red" call_noticed "$none" "9400 P soon" "39400 P call"
+expect 1 "AC-33: an end seen late is red" call_noticed "$none" "9400 P soon" "39400 P call" "48000 - no"
+expect 1 "AC-33: a call lost half way is red" call_noticed "$none" "9400 P soon" "39400 P call" "41000 - no"
+expect 1 "AC-33: a call that ends unreadable is red" call_noticed "$none" "9400 P soon" "39400 P call" "45050 unreadable no"
+expect 1 "AC-33: another app with the microphone before is red" \
+  call_noticed "4000 Q soon" "9400 P soon" "39400 P call" "45050 - no"
+expect 1 "AC-33: a sensor that cannot read is red" call_noticed "4000 unreadable no"
+expect 1 "AC-33: a call never made is red" call_noticed_verdict "$scratch/no-call.tsv" "$scratch/call-watch.tsv"
+expect 1 "AC-33: a sensor that never ran is red" call_noticed_verdict "$scratch/call-app.tsv" "$scratch/no-call.tsv"
+expect 0 "AC-33: a sensor that costs nothing is green" call_rest_verdict 0.00 1.20 300
+expect 1 "AC-33: a sensor that works at rest is red" call_rest_verdict 0.90 1.20 300
+expect 1 "AC-33: a sensor that sound keeps busy is red" call_rest_verdict 0.00 9.00 300
+call_rest_not_measured() { local got=0; call_rest_verdict "$@" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "AC-33: sounds it never heard are not measured" call_rest_not_measured 0.00 0.00 2
+expect 0 "AC-33: a sensor that left is not measured" call_rest_not_measured 0.00 "" 300
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
@@ -1786,6 +1815,8 @@ verdict_for() {
     command_key_warms_the_commands_host) echo warm_verdict ;;
     a_real_key_press_is_timed) echo press_wait_verdict ;;
     closing_keys_lose_no_click) echo key_filter_verdict ;;
+    call_is_noticed) echo call_noticed_verdict ;;
+    call_sense_at_rest) echo call_rest_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;

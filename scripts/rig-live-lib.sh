@@ -807,6 +807,50 @@ key_filter_verdict() {
       printf "%d clicks and keys behind the key that ends the filter, none lost, the slowest there in %d ms\n", taken, slow
     }' "$1" 2> /dev/null
 }
+# call_noticed_verdict <log of rig/fixture/CallApp.swift> <lines of examples/call_watch.rs>: spec 1291
+# AC-33. Nobody has the microphone before the call app; it is seen within 2 s of having it, is a call
+# 30 s after that and not before, and is seen to let go within 2 s.
+call_noticed_verdict() {
+  [ -s "$1" ] || { echo "AC-33: the call app did nothing"; return 1; }
+  [ -s "$2" ] || { echo "AC-33: the sensor said nothing"; return 1; }
+  awk -F'\t' '
+    NR == FNR { at[$1] = $2; next }
+    $1 < at["opening"] { before = $2; next }
+    !seen && $2 != "-" && $2 != "unreadable" { seen = $1; who = $2 }
+    !call && $3 == "call" { call = $1 }
+    seen && !gone && ($2 == "-" || $2 == "unreadable") { gone = $1; how = $2; after = $3 }
+    END {
+      if (!at["opened"] || !at["closed"]) bad = "; the call app did not hold the microphone to the end"
+      else if (before != "-") bad = "; before it, the sensor said: " (before == "" ? "nothing" : before)
+      else if (!seen) bad = "; the call app was never seen"
+      else {
+        if (seen > at["opened"] + 2000) bad = bad sprintf("; seen %d ms after it had the microphone", seen - at["opened"])
+        if (!call) bad = bad "; never a call"
+        else if (call < seen + 29900 || call > seen + 31500) bad = bad sprintf("; a call after %d ms, not 30 s", call - seen)
+        if (!gone) bad = bad "; never seen to let go"
+        else if (gone < at["closing"]) bad = bad sprintf("; lost (%s) %d ms before it let go", how, at["closing"] - gone)
+        else if (gone > at["closed"] + 2000) bad = bad sprintf("; seen to let go %d ms late", gone - at["closed"])
+        else if (how != "-" || after != "no") bad = bad "; let go, it said: " how ", " after
+      }
+      if (bad != "") { print "AC-33: " substr(bad, 3); exit 1 }
+      printf "%s: seen %d ms after it started to open the microphone, a call %d ms later, seen to let go %d ms after it began to\n", who, seen - at["opening"], call - seen, gone - at["closing"]
+    }' "$1" "$2" 2> /dev/null
+}
+# call_rest_verdict <% at rest> <% with sound that starts and stops> <readings meanwhile>: spec 1291
+# AC-33, the sensor alone, in per cent of one core. Fewer than 20 readings in the 30 s of sound (150 starts)
+# prove nothing about them. Limits for a shared runner; the numbers stay in the report.
+CALL_REST_CPU=0.50
+CALL_BUSY_CPU=5.00
+call_rest_verdict() {
+  local number='^[0-9]+(\.[0-9]+)?$'
+  if ! [[ "$1" =~ $number ]] || ! [[ "$2" =~ $number ]] || ! is_count "$3" || [ "$3" -lt 20 ]; then
+    echo "not measured: at rest '$1'%, with sound that starts and stops '$2'%, '$3' readings"
+    return 3
+  fi
+  echo "the sensor: $1% at rest, $2% with sound that starts and stops ($3 readings in 30 s)"
+  awk -v r="$1" -v b="$2" -v rl="$CALL_REST_CPU" -v bl="$CALL_BUSY_CPU" 'BEGIN { exit !(r <= rl && b <= bl) }' \
+    || { echo "over $CALL_REST_CPU% or $CALL_BUSY_CPU%"; return 1; }
+}
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
 # the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each
 # under 5 s: a stamp on another clock would read as days, or as none.
