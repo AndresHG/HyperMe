@@ -32,6 +32,8 @@ pub trait Ui: Send + Sync {
     /// A nudge before a meeting or a due time (R-22), by its job id (`meeting:<start ms>` or
     /// `task:<id>`), so the card knows what it is about (spec 391, R-31, R-53).
     fn nudge(&self, id: &str, card: &crate::pill::AlertView);
+    /// A new day began (spec 1293, R-40): what is done once a day besides the to-dos.
+    fn day_began(&self) {}
     /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
     fn sync_ended(&self, _job: &str) {}
 }
@@ -298,6 +300,8 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
         let now = self.clock.now();
         match &job.kind {
             JobKind::RollOver => {
+                // First: a roll-over that fails must not hold it back.
+                self.ui.day_began();
                 let (today, _) = self.today(now);
                 self.store
                     .roll_over(today)

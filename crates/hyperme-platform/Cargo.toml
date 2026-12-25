@@ -48,7 +48,7 @@ objc2 = "0.6.5"
 security-framework = "3.7.0"
 # Notification blocks for presence.rs; already in the tree through Tauri, MIT.
 block2 = "0.6.2"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSTimeZone"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSNotification", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSTimeZone"] }
 # Core Audio's mute switch on the default output (output_mute.rs, #221). Already in the tree
 # through cpal, with the same features, MIT.
 objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-foundation"] }

@@ -17,6 +17,7 @@ use hyperme_core::config::{Config, on_this_mac};
 use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
 use hyperme_core::meeting_card::{name_of, proposed_language};
 use hyperme_core::meeting_notes::{Guest, Kind, Owner, raw_matters, shown};
+use hyperme_core::meeting_recorder::Told;
 use hyperme_core::meeting_steps::{MeetingReader, Pressed, Steps, StepsHost};
 use hyperme_core::meeting_store::{
     Gap, Had, Item, ItemState, Meeting, MeetingId, MeetingStore, NewMeeting, ReadSide, Sound, Step,
@@ -492,6 +493,21 @@ impl Asked {
         self.all().contains(id)
     }
 
+    /// The meetings whose steps run now that the recorder said this: those that closed, but for one
+    /// whose question is open or is asked now.
+    pub fn to_run(&self, told: &[Told]) -> Vec<MeetingId> {
+        for said in told {
+            if let Told::AskDelete(id) = said {
+                self.ask(id);
+            }
+        }
+        let closed = told.iter().filter_map(|said| match said {
+            Told::Closed(ended) => ended.meeting.clone(),
+            Told::AskDelete(_) => None,
+        });
+        closed.filter(|id| !self.waits(id)).collect()
+    }
+
     /// Those left without an answer, which wait no more.
     pub fn left(&self) -> HashSet<MeetingId> {
         std::mem::take(&mut *self.all())
@@ -572,17 +588,13 @@ where
     }
 }
 
-/// What the page needs of the recorder.
-pub trait Recorder: Send + Sync {
-    /// While it records this meeting, what the red sign says: empty when all is well.
-    fn sign(&self, id: &MeetingId) -> Option<String>;
-    /// Closes the streams of this meeting and writes its end down before it returns. It runs no
-    /// step: whoever asked does. Nothing happens when it does not record this one.
-    fn stop(&self, id: &MeetingId) -> Result<(), Error>;
-}
+#[cfg(target_os = "macos")]
+mod wiring;
 
 #[cfg(target_os = "macos")]
 pub use mac::*;
+#[cfg(target_os = "macos")]
+pub use wiring::{init, quit, tidy};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -590,30 +602,48 @@ mod mac {
 
     use hyperme_core::lang::Lang;
     use hyperme_core::meeting_access::Button;
-    use hyperme_core::meeting_card::tag;
+    use hyperme_core::meeting_card::{cannot_hear, tag};
+    use hyperme_core::meeting_recorder::Input;
     use hyperme_core::meeting_steps::Pressed;
     use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step, StepLine};
     use hyperme_core::traits::Error;
+    use hyperme_platform::meeting_loop::Inbox;
     use hyperme_platform::meeting_store::SqliteMeetingStore;
     use hyperme_platform::presence::MacClock;
     use hyperme_platform::task_store::DayCounter;
-    use tauri::{AppHandle, Manager};
+    use tauri::{AppHandle, Manager, Runtime};
     use time::UtcDateTime;
 
     use super::{
-        Asked, Kept, MeetingListed, MeetingPage, NotesButton, Recorder, Runner, SWITCH, as_begun,
-        blocked, listed, page, said, same_button, to_do, why,
+        Asked, Kept, MeetingListed, MeetingPage, NotesButton, Runner, SWITCH, as_begun, blocked,
+        listed, page, said, same_button, to_do, why,
     };
 
-    struct Meetings {
-        store: Arc<SqliteMeetingStore>,
-        asked: Asked,
+    pub(super) struct Meetings {
+        pub(super) store: Arc<SqliteMeetingStore>,
+        pub(super) asked: Asked,
         /// The meetings whose steps are running, once for each run.
         after: Mutex<Vec<MeetingId>>,
-        parts: OnceLock<Parts>,
+        /// The recorder, and what it shows.
+        pub(super) inbox: Inbox,
+        runner: Arc<dyn Runner>,
     }
 
     impl Meetings {
+        pub(super) fn new(
+            store: Arc<SqliteMeetingStore>,
+            inbox: Inbox,
+            runner: Arc<dyn Runner>,
+        ) -> Self {
+            Meetings {
+                store,
+                asked: Asked::default(),
+                after: Mutex::default(),
+                inbox,
+                runner,
+            }
+        }
+
         fn after(&self) -> MutexGuard<'_, Vec<MeetingId>> {
             self.after.lock().unwrap_or_else(PoisonError::into_inner)
         }
@@ -630,14 +660,8 @@ mod mac {
         }
     }
 
-    struct Parts {
-        recorder: Arc<dyn Recorder>,
-        runner: Arc<dyn Runner>,
-    }
-
     const OFF: &str = "Meetings is not on.";
     const GONE: &str = "This meeting is no longer here.";
-    const NOT_CONNECTED: &str = "This part of Meetings is not ready yet.";
 
     /// Whether the section shows. Read once: it does not change while HyperMe runs.
     pub fn on() -> bool {
@@ -645,48 +669,13 @@ mod mac {
         *ON.get_or_init(|| crate::quick_panel::switch_on(std::env::var(SWITCH).ok().as_deref()))
     }
 
-    /// Opens the meetings, with the switch on only. Called once at setup, after the to-dos, whose
-    /// database holds them.
-    pub fn init(app: &AppHandle) {
-        if !on() {
-            return;
-        }
-        let Some(tasks) = crate::tasks::shared_store(app) else {
-            tracing::warn!("meetings: the to-dos did not open");
-            return;
-        };
-        let sound = crate::runtime::data_dir(app).join("meetings");
-        match SqliteMeetingStore::open(tasks, sound) {
-            Ok(store) => {
-                app.manage(Meetings {
-                    store: Arc::new(store),
-                    asked: Asked::default(),
-                    after: Mutex::default(),
-                    parts: OnceLock::new(),
-                });
-            }
-            Err(e) => tracing::warn!("meetings: the store did not open: {e}"),
-        }
-    }
-
-    /// Gives the page the recorder and the steps, which must use [`store`]. Called once.
-    #[expect(
-        dead_code,
-        reason = "the recorder and the steps are joined in the next piece"
-    )]
-    pub fn connect(app: &AppHandle, recorder: Arc<dyn Recorder>, runner: Arc<dyn Runner>) {
-        if let Some(meetings) = app.try_state::<Meetings>() {
-            let _ = meetings.parts.set(Parts { recorder, runner });
-        }
-    }
-
     /// The one store of the app; `None` while the switch is off.
-    pub fn store(app: &AppHandle) -> Option<Arc<SqliteMeetingStore>> {
+    pub fn store<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<SqliteMeetingStore>> {
         app.try_state::<Meetings>().map(|m| m.store.clone())
     }
 
     /// An open list or page reads again: something changed.
-    pub fn changed(app: &AppHandle) {
+    pub fn changed<R: Runtime>(app: &AppHandle<R>) {
         crate::home::refresh(app, "meetings");
     }
 
@@ -694,18 +683,15 @@ mod mac {
         store(app).ok_or_else(|| OFF.to_owned())
     }
 
-    fn recorder(app: &AppHandle) -> Option<Arc<dyn Recorder>> {
-        let meetings = app.try_state::<Meetings>()?;
-        meetings.parts.get().map(|parts| parts.recorder.clone())
+    fn runner<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<dyn Runner>> {
+        app.try_state::<Meetings>().map(|m| m.runner.clone())
     }
 
-    fn runner(app: &AppHandle) -> Option<Arc<dyn Runner>> {
-        let meetings = app.try_state::<Meetings>()?;
-        meetings.parts.get().map(|parts| parts.runner.clone())
-    }
-
+    /// While this meeting is recorded, what the red sign says: empty when all is well.
     fn sign(app: &AppHandle, id: &MeetingId) -> Option<String> {
-        recorder(app).and_then(|recorder| recorder.sign(id))
+        let shown = app.try_state::<Meetings>()?.inbox.shown()?;
+        let recorded = shown.meeting.filter(|meeting| meeting.id == *id)?;
+        Some(cannot_hear(&recorded.sides))
     }
 
     fn words(error: Error) -> String {
@@ -713,7 +699,7 @@ mod mac {
     }
 
     /// Runs what is left of a closed meeting, apart from the page.
-    fn run_after(app: &AppHandle, id: MeetingId) {
+    pub(super) fn run_after<R: Runtime>(app: &AppHandle<R>, id: MeetingId) {
         let (Some(meetings), Some(runner)) = (app.try_state::<Meetings>(), runner(app)) else {
             return;
         };
@@ -730,6 +716,7 @@ mod mac {
                     after.swap_remove(run);
                 }
             }
+            super::tidy(&app);
             changed(&app);
         });
     }
@@ -751,7 +738,7 @@ mod mac {
 
     /// Runs what was pressed, in a task of its own: closing the page does not cut it.
     async fn press(app: &AppHandle, id: MeetingId, what: Press) -> Result<&'static str, String> {
-        let runner = runner(app).ok_or(NOT_CONNECTED)?;
+        let runner = runner(app).ok_or(OFF)?;
         let run = tauri::async_runtime::spawn(async move {
             match what {
                 Press::Read => runner.read_again(&id).await,
@@ -759,6 +746,7 @@ mod mac {
             }
         });
         let done = run.await;
+        super::tidy(app);
         changed(app);
         match done {
             Ok(Ok(pressed)) => Ok(said(pressed)),
@@ -808,22 +796,16 @@ mod mac {
     pub fn meetings_stop(app: AppHandle, id: String, asks: bool) -> Result<(), String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
         let id = MeetingId(id);
-        let recorder = recorder(&app).ok_or(NOT_CONNECTED)?;
         if asks {
             meetings.asked.ask(&id);
         }
-        let stopped = recorder.stop(&id);
-        if let Err(e) = stopped {
+        // The steps of one that closes with no question open begin as the recorder tells of it.
+        let stopped = meetings.inbox.give_and_wait(Input::Stop(id.clone()));
+        if stopped.is_err() {
             meetings.asked.answered(&id);
-            changed(&app);
-            return Err(words(e));
-        }
-        // Without its question, or when the window went while it stopped.
-        if !meetings.asked.waits(&id) {
-            run_after(&app, id);
         }
         changed(&app);
-        Ok(())
+        stopped.map_err(words)
     }
 
     /// The user kept the meeting after Stop and delete: its steps run as after any Stop.
@@ -871,7 +853,7 @@ mod mac {
         let id = MeetingId(id);
         let language = Lang::from_code(&language).ok_or("HyperMe does not read this language.")?;
         // Before anything changes.
-        runner(&app).ok_or(NOT_CONNECTED)?;
+        runner(&app).ok_or(OFF)?;
         let changed = open(&app)?.set_language(&id, tag(language));
         if !changed.map_err(words)? {
             return Ok("not_changed");
@@ -974,7 +956,9 @@ mod tests {
     use std::path::Path;
 
     use hyperme_core::config::DEFAULT_CONFIG;
+    use hyperme_core::meeting::Why;
     use hyperme_core::meeting_notes::{Line, Quote};
+    use hyperme_core::meeting_recorder::Ended;
     use hyperme_core::meeting_store::{
         ItemId, MeetingCleanup, PersonId, Service, StartedBy, TurnId, WordsFrom,
     };
@@ -1030,6 +1014,26 @@ mod tests {
         let failed = asked.delete(&pressed, || Err(error.clone()));
         assert_eq!(failed, Err(error));
         assert_eq!(asked.left(), HashSet::from([left]));
+    }
+
+    /// AC-38 (R-21): the steps of a meeting that closes run, however it closed, but not while the
+    /// question of Stop and delete is open, from the page or from the sign.
+    #[test]
+    fn a_closed_meeting_runs_unless_it_is_asked_about() {
+        let [stopped, page, sign] = ["m1", "m2", "m3"].map(|id| MeetingId(id.into()));
+        let closed = |id: &MeetingId| {
+            Told::Closed(Ended {
+                meeting: Some(id.clone()),
+                why: Why::Stopped,
+            })
+        };
+        let asked = Asked::default();
+        asked.ask(&page);
+        assert_eq!(asked.to_run(&[closed(&stopped)]), [stopped]);
+        assert!(asked.to_run(&[closed(&page)]).is_empty());
+        let told = [closed(&sign), Told::AskDelete(sign.clone())];
+        assert!(asked.to_run(&told).is_empty());
+        assert_eq!(asked.left(), HashSet::from([page, sign]));
     }
 
     /// AC-19: between Stop and the start of the reading the page shows it as being read, so it is

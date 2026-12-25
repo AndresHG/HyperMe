@@ -6,8 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hyperme_core::call_sense::{AppKey, At, CallSense, Cause, ProcessUse, Reading, Senses};
 use hyperme_core::config::{Config, ResolvedTask};
+use hyperme_core::lang::Lang;
 use hyperme_core::llm::{Event, LanguageModel, Request};
 use hyperme_core::meeting::{CardId, Fault, Hearing, Left, State, Why};
+use hyperme_core::meeting_card::TranscribeCard;
 use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::meeting_recorder::{
     Ended, Hears, Input, MeetingCapture, News, Recorder, Shown, TO_GO_ON, TO_START, Told, What,
@@ -20,6 +22,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::fake_capture::{Act, FakeCapture, said_at};
+use crate::meeting_loop::inbox;
 use crate::meeting_store::SqliteMeetingStore;
 use crate::task_store::SqliteTaskStore;
 
@@ -935,6 +938,148 @@ impl StepsHost for Host {
     }
 
     fn changed(&self, _: &MeetingId) {}
+}
+
+/// AC-9, AC-16: at launch the meeting left open is closed before anybody gets the files to record
+/// with; then it is read; and the sound goes last.
+#[tokio::test]
+async fn the_order_at_launch() {
+    let (mut rig, id) = Rig::recording("launch");
+    rig.run(3_000);
+    // The last run is over, and wrote no end.
+    drop(taken(&mut rig));
+    let root = rig.dir.join("meetings");
+    let steps = Steps::new(rig.store.clone(), Arc::new(Reader), Host(root.clone()));
+    let read = || rig.store.steps(&id).unwrap()[0].state;
+    let done = std::cell::RefCell::new(vec![]);
+    launch(
+        &root,
+        &*rig.store,
+        &steps,
+        |_files| {
+            assert_eq!(rig.ended(&id), Some(3_000));
+            assert_eq!(read(), StepState::Waiting);
+            done.borrow_mut().push("record");
+        },
+        || {
+            assert_eq!(read(), StepState::Done);
+            done.borrow_mut().push("delete");
+        },
+    )
+    .await;
+    assert_eq!(*done.borrow(), ["record", "delete"]);
+}
+
+/// Takes the recorder out of the rig, for the loop to own.
+fn taken(rig: &mut Rig) -> Recorder<FakeCapture, Disk> {
+    let other = recorder(&rig.dir, &rig.store, &rig.health, &rig.often, &rig.capture);
+    std::mem::replace(&mut rig.recorder, other)
+}
+
+/// AC-8: the Mac sleeps with "Call ended" on the screen. The notice is handed over before the tick
+/// that waited with it and finds three hours gone, so the meeting ends because the Mac was left,
+/// and not because nobody answered.
+#[test]
+fn a_mac_that_was_left_goes_before_a_tick() {
+    let (mut rig, id) = Rig::recording("loop-left");
+    rig.run(3_000);
+    rig.calls(&[]);
+    rig.run(1_000);
+    let (inbox, waiting) = inbox();
+    inbox.give(Input::Tick).unwrap();
+    let left = Left::Asleep;
+    let at = ms(rig.now);
+    inbox.give(Input::MacLeft { left, at }).unwrap();
+    drop(inbox);
+    let mut all = vec![];
+    let recorder = taken(&mut rig);
+    waiting.run(
+        recorder,
+        || ms(3 * 60 * 60 * 1_000),
+        |_, told| all.extend(told),
+    );
+    let ended = Ended {
+        meeting: Some(id.clone()),
+        why: Why::MacLeft(left),
+    };
+    assert_eq!(all, [Told::Closed(ended)]);
+    assert!(rig.ended(&id).is_some());
+}
+
+/// AC-2: with nothing in the inbox the loop calls the recorder when it asked to be: the question
+/// goes by itself, and nothing was recorded.
+#[test]
+fn the_loop_keeps_the_time() {
+    let mut rig = Rig::new("loop-time");
+    rig.ask();
+    // The question has been there for longer than its 20 seconds.
+    let now = ms(rig.now + 25_000);
+    let (inbox, waiting) = inbox();
+    let mut open = Some(inbox);
+    let recorder = taken(&mut rig);
+    waiting.run(
+        recorder,
+        || now,
+        |shown, _| {
+            if shown.card.is_none() {
+                open = None;
+            }
+        },
+    );
+    assert!(open.is_none());
+    assert_eq!(rig.folders(), 0);
+}
+
+/// AC-38: Stop comes back once the streams are closed and the end is written down.
+#[test]
+fn stop_waits_for_the_end() {
+    let (mut rig, id) = Rig::recording("loop-stop");
+    rig.run(3_000);
+    let (inbox, waiting) = inbox();
+    let now = ms(rig.now);
+    let recorder = taken(&mut rig);
+    waiting.start(recorder, move || now, |_, _| {}).unwrap();
+    inbox.give(Input::Tick).unwrap();
+    inbox.give_and_wait(Input::Stop(id.clone())).unwrap();
+    assert_eq!(rig.ended(&id), Some(3_000));
+    assert!(!inbox.shown().unwrap().recording);
+}
+
+/// R-7: where nothing can record, a yes is refused, no row is written, and there is nothing for a
+/// sign to show.
+#[test]
+fn a_yes_with_no_recorder_is_refused() {
+    let mut rig = Rig::new("loop-none");
+    let id = rig.ask();
+    let config = Config::default();
+    let card = TranscribeCard::new(StartedBy::Card, None, Lang::En, &config);
+    let (inbox, waiting) = inbox();
+    drop(waiting);
+    let refused = inbox.give(Input::yes(id, &card, STARTED_MS, 60));
+    assert_eq!(refused.unwrap_err().message, "Recording is not ready yet.");
+    assert_eq!(inbox.shown(), None);
+    assert!(rig.store.all().unwrap().is_empty());
+}
+
+/// AC-38 (R-55): `[meetings] make_notes` decides, through the card, whether the notes are made by
+/// themselves after the call.
+#[test]
+fn the_notes_setting_reaches_the_yes() {
+    let mut rig = Rig::new("make-notes");
+    let id = rig.ask();
+    for (make_notes, runs) in [
+        (true, vec![Step::Read, Step::Notes]),
+        (false, vec![Step::Read]),
+    ] {
+        let mut config = Config::default();
+        config.meetings.cleanup = MeetingCleanup::Cloud;
+        config.meetings.make_notes = make_notes;
+        let card = TranscribeCard::new(StartedBy::Card, None, Lang::En, &config);
+        let Input::Yes { steps, .. } = Input::yes(id, &card, STARTED_MS, 60) else {
+            panic!("not a yes");
+        };
+        assert_eq!(steps, runs);
+    }
 }
 
 /// AC-16, AC-17, AC-36: a call from the streams to the end of its sound. What was recorded is what

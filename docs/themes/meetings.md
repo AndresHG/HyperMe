@@ -58,6 +58,8 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - `crates/hyperme-core/src/meeting_store.rs` and `crates/hyperme-platform/src/meeting_store.rs`: what stays of a meeting, in the to-dos' database
   (migration 16) with the sound beside it. A step saves only if the meeting has not changed since it began.
 - `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
-  Off for users: it shows only with `HYPERME_MEETINGS=1`. The recorder and the steps are not joined to it yet (`connect`); without them it lists and
-  shows what is kept, and Stop, Read and Make notes say they are not ready.
-  The app's `StepsHost::changed` must call `meetings::changed`, or an open page does not follow the steps.
+  Off for users: it shows only with `HYPERME_MEETINGS=1`, and without it nothing opens, starts or is deleted.
+- `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` is where the real streams go; until
+  then it gives none, so every yes answers that recording is not ready. The card, the red sign and the icon are not there yet.
+- `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
+  is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.

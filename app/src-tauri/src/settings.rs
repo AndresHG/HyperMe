@@ -750,10 +750,14 @@ fn rewrite_config(
     app: &AppHandle,
     change: impl FnOnce(&str) -> Result<String, ConfigError>,
 ) -> Result<(), String> {
-    crate::runtime::config_file(app)
-        .rewrite(change)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let file = crate::runtime::config_file(app);
+    let before = file.load().ok().map(|config| config.meetings.keep_sound);
+    let config = file.rewrite(change).map_err(|e| e.to_string())?;
+    // Spec 1293 (R-40): a shorter time for the sound of meetings counts from now.
+    if before != Some(config.meetings.keep_sound) {
+        crate::meetings::tidy(app);
+    }
+    Ok(())
 }
 
 /// Hands the providers now in the config to the next dictation (R-8), and tells a waiting

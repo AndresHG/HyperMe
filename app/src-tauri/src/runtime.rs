@@ -223,12 +223,12 @@ pub fn trace_store(app: &AppHandle) -> Option<Arc<TraceStore>> {
 
 /// HyperMe's data folder: `~/Library/Application Support/HyperMe` (design.md).
 /// The shared `config.toml`, read once and again only when it changes (managed at launch).
-pub fn config_file(app: &AppHandle) -> tauri::State<'_, ConfigFile> {
+pub fn config_file<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::State<'_, ConfigFile> {
     app.state::<ConfigFile>()
 }
 
 /// The current config.
-pub fn config(app: &AppHandle) -> Result<Arc<Config>, ConfigError> {
+pub fn config<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<Arc<Config>, ConfigError> {
     config_file(app).load()
 }
 

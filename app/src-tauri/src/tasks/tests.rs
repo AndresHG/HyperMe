@@ -32,9 +32,13 @@ struct FakeUi {
     cards: Mutex<Vec<(MorningCard, bool)>>,
     nudges: Mutex<Vec<crate::pill::AlertView>>,
     ended: Mutex<Vec<String>>,
+    days: Mutex<usize>,
 }
 
 impl Ui for Arc<FakeUi> {
+    fn day_began(&self) {
+        *self.days.lock().unwrap() += 1;
+    }
     fn refresh(&self) {
         *self.refreshes.lock().unwrap() += 1;
     }
@@ -197,6 +201,8 @@ fn roll_over_moves_yesterdays_tasks_and_refreshes_home() {
     assert_eq!(rolled.rolled, 1);
     assert_eq!(rolled.day, Some(day(THU)), "original day kept");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
+    // Spec 1293, AC-17: the sound of old meetings is looked at once a day.
+    assert_eq!(*s.ui.days.lock().unwrap(), 1);
     // Spec 232, R-17: a job that is not a sync tells Calendar nothing.
     assert!(s.ui.ended.lock().unwrap().is_empty());
 }
@@ -1084,6 +1090,25 @@ fn the_connectors_share_the_schedulers_store() {
     });
     let shared = shared_store(app.handle()).expect("the managed store");
     assert!(Arc::ptr_eq(&shared, &store));
+}
+
+/// Spec 1293: with the switch of Meetings off, nothing of it opens beside the to-dos,
+/// and neither a new day nor the end of the app finds anything to do.
+#[test]
+fn meetings_stay_closed_with_the_switch_off() {
+    use tauri::Manager;
+    let app = tauri::test::mock_app();
+    let (commands, _rx) = tokio::sync::mpsc::unbounded_channel();
+    app.manage(Tasks {
+        commands,
+        store: store("meetings_off"),
+        rules: DayRules::default(),
+        on: true,
+    });
+    crate::meetings::init(app.handle(), false);
+    crate::meetings::tidy(app.handle());
+    crate::meetings::quit(app.handle());
+    assert!(crate::meetings::store(app.handle()).is_none());
 }
 
 /// AC-3: the scheduler runs with a config; a config that fails to load counts as off.

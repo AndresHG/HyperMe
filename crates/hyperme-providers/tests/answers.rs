@@ -14,7 +14,7 @@ use hyperme_core::commands::day::DayRows;
 use hyperme_core::commands::stages::Context;
 use hyperme_core::config::{self, Config, DEFAULT_CONFIG, ResolvedTask, Role, Task};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
-use hyperme_providers::any::{cleanup_with_fallback, task_model};
+use hyperme_providers::any::{cleanup_with_fallback, own_task_model, task_model};
 use serde_json::{Value, json};
 
 const KEY: &str = "not-a-real-key-for-tests";
@@ -607,6 +607,31 @@ async fn ac17_tasks_use_the_native_api_and_mail_never_falls_back() {
     only_groq.set("groq", KEY).unwrap();
     let cleanup = cleanup_with_fallback(&config, &only_groq).unwrap();
     let error = task_model(&config, &config.task(Task::Email), &only_groq, &cleanup).unwrap_err();
+    assert_eq!(error.message, "No anthropic key yet");
+}
+
+/// Spec 1293, AC-21 (R-28): the model for a meeting's notes is the one that was named. With no key
+/// for it nobody else is taken, though cleanup's own key is there.
+#[test]
+fn the_notes_model_is_the_one_named_or_none() {
+    use hyperme_core::llm::LanguageModel;
+    let notes = on(
+        "email",
+        "anthropic",
+        "claude-haiku-5-5",
+        "http://127.0.0.1:9",
+        None,
+    );
+    let config = config(&notes);
+    let task = config.task(Task::Email);
+    let model = own_task_model(&config, &task, &keys()).unwrap();
+    assert_eq!(
+        (model.provider(), model.model()),
+        ("anthropic", "claude-haiku-5-5")
+    );
+    let only_groq = MemorySecretStore::default();
+    only_groq.set("groq", KEY).unwrap();
+    let error = own_task_model(&config, &task, &only_groq).unwrap_err();
     assert_eq!(error.message, "No anthropic key yet");
 }
 

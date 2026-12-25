@@ -1,0 +1,161 @@
+//! The thread that records meetings (specs/1293-meetings, R-1, R-7, R-12, R-16). It owns the
+//! [`Recorder`], gives it what comes to its [`Inbox`], and calls it again when it asked to be.
+//! Portable code, over any [`MeetingCapture`].
+//!
+//! **The costly failure is going on after the Mac was left.** After a sleep, whatever is handled
+//! first finds the hours that passed. So the clock is read before the inbox is looked at, and an
+//! [`Input::MacLeft`] that waits there goes before the rest.
+//!
+//! Where nothing can record, the [`Waiting`] end is dropped: every yes is then refused, and there
+//! is nothing for a sign to show.
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use hyperme_core::call_sense::At;
+use hyperme_core::meeting_recorder::{
+    DEADLINE, Input, MeetingCapture, MeetingFiles, Recorder, Shown, Told,
+};
+use hyperme_core::traits::{Error, ErrorKind};
+
+#[derive(Debug)]
+struct Message {
+    input: Input,
+    done: Option<Sender<()>>,
+}
+
+type Seen = Arc<Mutex<Option<Shown>>>;
+
+/// Where everybody gives the recorder what happened: the cards, the sign, the page, the streams,
+/// the sensor and the Mac.
+#[derive(Debug, Clone)]
+pub struct Inbox {
+    messages: Sender<Message>,
+    seen: Seen,
+}
+
+/// The other end, until there is a recorder to [`Waiting::start`]. What is given before waits.
+#[derive(Debug)]
+pub struct Waiting {
+    messages: Receiver<Message>,
+    seen: Seen,
+}
+
+pub fn inbox() -> (Inbox, Waiting) {
+    let (to, messages) = channel();
+    let seen = Seen::default();
+    let inbox = Inbox {
+        messages: to,
+        seen: seen.clone(),
+    };
+    (inbox, Waiting { messages, seen })
+}
+
+fn failed(message: &str) -> Error {
+    Error {
+        kind: ErrorKind::Device,
+        message: message.into(),
+    }
+}
+
+fn not_ready() -> Error {
+    failed("Recording is not ready yet.")
+}
+
+impl Inbox {
+    /// An error when nothing can record: the card says it, and nothing starts.
+    pub fn give(&self, input: Input) -> Result<(), Error> {
+        self.send(input, None)
+    }
+
+    /// Comes back when it has been carried out. Not longer than the streams stay open with a
+    /// recorder that hangs.
+    pub fn give_and_wait(&self, input: Input) -> Result<(), Error> {
+        let (done, carried_out) = channel();
+        self.send(input, Some(done))?;
+        carried_out.recv_timeout(DEADLINE).map_err(|e| match e {
+            RecvTimeoutError::Timeout => failed("The recording did not answer in time."),
+            RecvTimeoutError::Disconnected => not_ready(),
+        })
+    }
+
+    fn send(&self, input: Input, done: Option<Sender<()>>) -> Result<(), Error> {
+        self.messages
+            .send(Message { input, done })
+            .map_err(|_| not_ready())
+    }
+
+    /// What is to be seen now; `None` before anything happened.
+    pub fn shown(&self) -> Option<Shown> {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.clone()
+    }
+}
+
+impl Waiting {
+    /// Records from now on, on a thread of its own that ends with the last [`Inbox`]. `now` is the
+    /// clock of [`At`]. `on` is called there after each change, so it must not wait for the inbox.
+    pub fn start<C, F>(
+        self,
+        recorder: Recorder<C, F>,
+        now: impl Fn() -> At + Send + 'static,
+        on: impl FnMut(&Shown, Vec<Told>) + Send + 'static,
+    ) -> Result<(), Error>
+    where
+        C: MeetingCapture + Send + 'static,
+        F: MeetingFiles + Send + 'static,
+    {
+        std::thread::Builder::new()
+            .name("hyperme-meeting".into())
+            .spawn(move || self.run(recorder, now, on))
+            .map(|_| ())
+            .map_err(|_| not_ready())
+    }
+
+    pub(crate) fn run<C: MeetingCapture, F: MeetingFiles>(
+        self,
+        mut recorder: Recorder<C, F>,
+        now: impl Fn() -> At,
+        mut on: impl FnMut(&Shown, Vec<Told>),
+    ) {
+        let mut waiting = VecDeque::new();
+        let mut last = None;
+        loop {
+            if waiting.is_empty() {
+                let next = match recorder.next_at() {
+                    Some(at) => self.messages.recv_timeout(at.saturating_sub(now())),
+                    None => self.messages.recv().map_err(RecvTimeoutError::from),
+                };
+                match next {
+                    Ok(message) => waiting.push_back(message),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            // In this order: whatever is given this time had no notice waiting before it.
+            let at = now();
+            waiting.extend(self.messages.try_iter());
+            let left = waiting
+                .iter()
+                .position(|message| matches!(message.input, Input::MacLeft { .. }));
+            let Message { input, done } = waiting.remove(left.unwrap_or(0)).unwrap_or(Message {
+                input: Input::Tick,
+                done: None,
+            });
+            let told = recorder.handle(at, input);
+            let shown = recorder.shown();
+            if last.as_ref() != Some(&shown) || !told.is_empty() {
+                let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+                *seen = Some(shown.clone());
+                drop(seen);
+                on(&shown, told);
+                last = Some(shown);
+            }
+            if let Some(done) = done {
+                // Whoever asked may have stopped waiting.
+                let _ = done.send(());
+            }
+        }
+    }
+}

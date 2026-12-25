@@ -22,6 +22,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use block2::RcBlock;
+use hyperme_core::meeting::Left;
 use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, Presence, PresenceEvent};
 use objc2::rc::Retained;
@@ -29,11 +30,12 @@ use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSWorkspace,
     NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
+    NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillPowerOffNotification,
     NSWorkspaceWillSleepNotification,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
-    NSDate, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
+    NSDate, NSDistributedNotificationCenter, NSFullUserName, NSNotification, NSNotificationCenter,
     NSNotificationName, NSOperationQueue, NSProcessInfo,
     NSProcessInfoPowerStateDidChangeNotification, NSString, NSSystemClockDidChangeNotification,
     NSSystemTimeZoneDidChangeNotification, NSTimeZone,
@@ -324,6 +326,40 @@ pub fn watch_screens(on_change: impl Fn() + 'static) -> Observers {
     observers
 }
 
+/// Runs `on_left` on the main thread each time the Mac is left, as a meeting counts it (spec 1293,
+/// R-12): it goes to sleep or is locked, the user logs out or turns it off, or another user's
+/// session comes to the front. Nothing polls; dropping the result stops it.
+pub fn watch_leaving(on_left: impl Fn(Left) + 'static) -> Observers {
+    let mut observers = Observers {
+        tokens: Vec::new(),
+        power: None,
+    };
+    let on_left = Rc::new(on_left);
+    let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+    let distributed: Retained<NSNotificationCenter> =
+        Retained::into_super(NSDistributedNotificationCenter::defaultCenter());
+    let locked = NSString::from_str("com.apple.screenIsLocked");
+    // SAFETY: AppKit's own constant strings.
+    #[allow(unsafe_code)]
+    let (sleep, power_off, other_user) = unsafe {
+        (
+            NSWorkspaceWillSleepNotification,
+            NSWorkspaceWillPowerOffNotification,
+            NSWorkspaceSessionDidResignActiveNotification,
+        )
+    };
+    for (center, name, left) in [
+        (&workspace, sleep, Left::Asleep),
+        (&distributed, &*locked, Left::Locked),
+        (&workspace, power_off, Left::LoggedOut),
+        (&workspace, other_user, Left::OtherUser),
+    ] {
+        let on_left = on_left.clone();
+        on_main(&mut observers, center, name, move || on_left(left));
+    }
+    observers
+}
+
 impl Presence for MacPresence {
     async fn next_event(&mut self) -> Option<PresenceEvent> {
         self.events.recv().await
@@ -368,6 +404,11 @@ pub fn run_loop_for(duration: Duration) {
 /// (spec 27, R-9; spec 271, R-14).
 pub fn zone_name() -> String {
     NSTimeZone::systemTimeZone().name().to_string()
+}
+
+/// The user's name as macOS has it, for the notes of a meeting (spec 1293, R-34).
+pub fn user_name() -> String {
+    NSFullUserName().to_string()
 }
 
 /// Wall time, the Mac's current zone and a Tokio timer. After a sleep the timer is late, which
