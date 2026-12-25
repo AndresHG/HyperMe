@@ -385,19 +385,26 @@ call_watch="$work/call-watch.tsv"
 call_rest=""
 call_busy=""
 call_heard=0
+call_kib=""
 call_lines() { wc -l < "$call_watch" 2> /dev/null | tr -d ' '; }
 if swiftc -O "$root/rig/fixture/CallApp.swift" -o "$work/call-app" 2> "$work/call-app-build.txt"; then
-  "$(dirname "$binary")/examples/call_watch" > "$call_watch" 2> "$work/call-watch.txt" &
+  "$(dirname "$binary")/examples/call_watch" 15 > "$call_watch" 2> "$work/call-watch.txt" &
   watch_pid=$!
-  sleep 5
+  # Its footprint before the sensor has a reader, after the rest and after the sounds.
+  sleep 8
+  call_kib=$(hm_footprint_exact_kib "$watch_pid")
+  sleep 12
   cpu_before=$(hm_cpu_seconds "$watch_pid")
   sleep 30
   cpu_after=$(hm_cpu_seconds "$watch_pid")
   call_rest=$(idle_cpu_pct "$cpu_before" "$cpu_after" 30)
+  call_kib="$call_kib $(hm_footprint_exact_kib "$watch_pid")"
+  cpu_after=$(hm_cpu_seconds "$watch_pid")
   call_heard=$(call_lines)
   "$work/call-app" "$work/call-sound.tsv" sound 30 2>> "$tap" || say "#   the call app's sounds ended early"
   call_busy=$(idle_cpu_pct "$cpu_after" "$(hm_cpu_seconds "$watch_pid")" 30)
   call_heard=$(($(call_lines) - call_heard))
+  call_kib="$call_kib $(hm_footprint_exact_kib "$watch_pid")"
   "$work/call-app" "$work/call-app.tsv" mic 35 2>> "$tap" || say "#   the call app's microphone ended early"
   kill "$watch_pid" 2> /dev/null
   wait "$watch_pid" 2> /dev/null
@@ -405,7 +412,7 @@ else
   say "#   rig/fixture/CallApp.swift did not compile; no call is made"
 fi
 report_check call_is_noticed call_noticed_verdict "$work/call-app.tsv" "$call_watch"
-report_check call_sense_at_rest call_rest_verdict "$call_rest" "$call_busy" "$call_heard"
+report_check call_sense_at_rest call_rest_verdict "$call_rest" "$call_busy" "$call_heard" "$call_kib"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 

@@ -836,20 +836,30 @@ call_noticed_verdict() {
       printf "%s: seen %d ms after it started to open the microphone, a call %d ms later, seen to let go %d ms after it began to\n", who, seen - at["opening"], call - seen, gone - at["closing"]
     }' "$1" "$2" 2> /dev/null
 }
-# call_rest_verdict <% at rest> <% with sound that starts and stops> <readings meanwhile>: spec 1291
-# AC-33, the sensor alone, in per cent of one core. Fewer than 20 readings in the 30 s of sound (150 starts)
+# call_rest_verdict <% at rest> <% with sound that starts and stops> <readings meanwhile> <KiB before the
+# sensor has a reader, after the rest and after the sounds>: spec 1291 AC-33, the sensor alone, in per
+# cent of one core, and the memory it adds, 2 MB at most (spec 1293 AC-10). Fewer than 20 readings in the 30 s of sound (150 starts)
 # prove nothing about them. Limits for a shared runner; the numbers stay in the report.
 CALL_REST_CPU=0.50
 CALL_BUSY_CPU=5.00
+CALL_ADDS_KIB=2048
 call_rest_verdict() {
-  local number='^[0-9]+(\.[0-9]+)?$'
-  if ! [[ "$1" =~ $number ]] || ! [[ "$2" =~ $number ]] || ! is_count "$3" || [ "$3" -lt 20 ]; then
-    echo "not measured: at rest '$1'%, with sound that starts and stops '$2'%, '$3' readings"
+  local number='^[0-9]+(\.[0-9]+)?$' before rest busy bad=0
+  read -r before rest busy <<< "${4:-}"
+  if ! [[ "$1" =~ $number ]] || ! [[ "$2" =~ $number ]] || ! is_count "$3" || [ "$3" -lt 20 ] \
+    || ! is_count "$before" || ! is_count "$rest" || ! is_count "$busy"; then
+    echo "not measured: at rest '$1'%, with sound that starts and stops '$2'%, '$3' readings, '${4:-}' KiB"
     return 3
   fi
   echo "the sensor: $1% at rest, $2% with sound that starts and stops ($3 readings in 30 s)"
   awk -v r="$1" -v b="$2" -v rl="$CALL_REST_CPU" -v bl="$CALL_BUSY_CPU" 'BEGIN { exit !(r <= rl && b <= bl) }' \
-    || { echo "over $CALL_REST_CPU% or $CALL_BUSY_CPU%"; return 1; }
+    || { echo "over $CALL_REST_CPU% or $CALL_BUSY_CPU%"; bad=1; }
+  echo "it adds $((rest - before)) KiB at rest and $((busy - before)) KiB after the sounds, to $before KiB"
+  if [ $((rest - before)) -gt "$CALL_ADDS_KIB" ] || [ $((busy - before)) -gt "$CALL_ADDS_KIB" ]; then
+    echo "over $CALL_ADDS_KIB KiB"
+    bad=1
+  fi
+  return "$bad"
 }
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
 # the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each

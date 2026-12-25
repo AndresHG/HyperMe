@@ -3,6 +3,9 @@
 //! reading, and one when a use becomes a call: the moment in milliseconds, on the sensor's clock;
 //! the apps with the microphone, `-` for none or `unreadable`; and `no`, `soon` or `call`. It
 //! opens no sound itself, and runs until it is stopped.
+//!
+//! `call_watch [<seconds>]` waits that long before the sensor has a reader, so that what the
+//! sensor adds can be told from the rest: Core Audio is there first, as in the app at its launch.
 
 fn main() {
     #[cfg(target_os = "macos")]
@@ -11,7 +14,10 @@ fn main() {
         use hyperme_core::call_sense::{CallSense, Reading};
         use hyperme_platform::call_sense::macos::{MacCallSense, now};
 
+        hyperme_platform::microphone::warm_up();
         let sense = MacCallSense::of_this_mac();
+        let wait = std::env::args().nth(1).map_or(0, |s| s.parse().expect("seconds"));
+        std::thread::sleep(std::time::Duration::from_secs(wait));
         let watch = async {
             let mut readings = sense.subscribe();
             let mut calls = Calls::default();

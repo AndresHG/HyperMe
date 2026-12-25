@@ -834,12 +834,15 @@ expect 1 "AC-33: another app with the microphone before is red" \
 expect 1 "AC-33: a sensor that cannot read is red" call_noticed "4000 unreadable no"
 expect 1 "AC-33: a call never made is red" call_noticed_verdict "$scratch/no-call.tsv" "$scratch/call-watch.tsv"
 expect 1 "AC-33: a sensor that never ran is red" call_noticed_verdict "$scratch/call-app.tsv" "$scratch/no-call.tsv"
-expect 0 "AC-33: a sensor that costs nothing is green" call_rest_verdict 0.00 1.20 300
-expect 1 "AC-33: a sensor that works at rest is red" call_rest_verdict 0.90 1.20 300
-expect 1 "AC-33: a sensor that sound keeps busy is red" call_rest_verdict 0.00 9.00 300
+expect 0 "AC-33: a sensor that costs nothing is green" call_rest_verdict 0.00 1.20 300 "9000 9900 11048"
+expect 1 "AC-33: a sensor that works at rest is red" call_rest_verdict 0.90 1.20 300 "9000 9900 9900"
+expect 1 "AC-33: a sensor that sound keeps busy is red" call_rest_verdict 0.00 9.00 300 "9000 9900 9900"
+expect 1 "AC-33: a sensor that adds over 2 MB at rest is red" call_rest_verdict 0.00 1.20 300 "9000 11049 9900"
+expect 1 "AC-33: a sensor that sound makes grow over 2 MB is red" call_rest_verdict 0.00 1.20 300 "9000 9900 11049"
 call_rest_not_measured() { local got=0; call_rest_verdict "$@" || got=$?; [ "$got" -eq 3 ]; }
-expect 0 "AC-33: sounds it never heard are not measured" call_rest_not_measured 0.00 0.00 2
-expect 0 "AC-33: a sensor that left is not measured" call_rest_not_measured 0.00 "" 300
+expect 0 "AC-33: sounds it never heard are not measured" call_rest_not_measured 0.00 0.00 2 "9000 9900 9900"
+expect 0 "AC-33: a sensor that left is not measured" call_rest_not_measured 0.00 "" 300 "9000 9900 9900"
+expect 0 "AC-33: a footprint that was not read is not measured" call_rest_not_measured 0.00 1.20 300 "9000 9900"
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"

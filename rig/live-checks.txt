@@ -154,7 +154,7 @@ live::closing_keys_lose_no_click
 # scripted), sees another program take it, says it is a call at 30 s, and sees it let go.
 live::call_is_noticed
 # AC-33: that sensor's processor time over 30 s with nothing going on but the job's tone, and over 30 s
-# with a program that starts and stops sound five times a second.
+# with a program that starts and stops sound five times a second; and the memory it adds, 2 MB at most.
 live::call_sense_at_rest
 # #1251: a Draft picked while Hyper glides home, before the panel followed, opens beside Hyper.
 live::panel_draft_follows_hyper
