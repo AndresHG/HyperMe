@@ -1205,6 +1205,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             target
         });
         follow_for_home(&app, &status);
+        // Spec 1293: "Start meeting" waits for the dictation. With Meetings off there is no item.
+        crate::meetings::ask::follow_item(&app);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
             // Key-down to recording for `scripts/measure-pill.sh` and spec 391's gate: the
@@ -1744,6 +1746,26 @@ pub fn replace_own_card(app: &AppHandle, key: &str, card: pill::Card) {
         |shared| shared.own.as_ref().is_some_and(|own| own.key == key),
         |_| {},
     );
+}
+
+/// "Transcribe?" (spec 1293, R-5), or an `update` of the one on the panel. Whether it shows.
+pub(crate) fn show_meeting_card(app: &AppHandle, view: pill::MeetingView, update: bool) -> bool {
+    let serial = view.serial;
+    let may = |shared: &Shared| !update || pill::shows_meeting(shared.card.card(), serial);
+    let card = pill::Card::Meeting(view);
+    show_card_as(app, card, update, false, None, may, |_| {}) == CardFate::Shown
+}
+
+/// Whether "Transcribe?" with this serial is on the panel.
+pub(crate) fn meeting_card_shows(app: &AppHandle, serial: u64) -> bool {
+    pill::shows_meeting(lock(app).card.card(), serial)
+}
+
+/// Takes it away, if it is still that one.
+pub(crate) fn close_meeting_card(app: &AppHandle, serial: u64) {
+    settle_when(app, |shared| {
+        pill::shows_meeting(shared.card.card(), serial)
+    });
 }
 
 /// What became of a card.
@@ -2339,6 +2361,17 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                     if let Some(serial) = command {
                         card_command_more(app.clone(), serial);
                     }
+                }
+                // Spec 1293, R-3: the answer names the card it was read from.
+                Some(pill::CardAnswer::Transcribe(meeting)) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(crate::meetings::ask::transcribe(app, meeting));
+                }
+                Some(pill::CardAnswer::MeetingLanguage(meeting)) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        crate::meetings::ask::change_language(&app, meeting);
+                    });
                 }
                 None if stray => {
                     let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
@@ -4898,6 +4931,7 @@ pub fn menu_action(app: &AppHandle, id: &str) {
         "settings" => crate::settings::open(app, "setup"),
         "reset-position" => crate::native_bubble::mac::reset_position(app),
         "open-home" => crate::home::open(app, "home"),
+        "start-meeting" => crate::meetings::ask::start(app),
         "dictionary" => crate::home::open(app, "dictionary"),
         "retry" => {
             if let Some(events) = lock(app).events.clone() {

@@ -169,6 +169,7 @@ fn record<R: Runtime>(
     let app = app.clone();
     let started = waiting.start(recorder, dictating, now, move |shown, told| {
         super::sign::refresh();
+        super::ask::refresh();
         super::sign::told(&told);
         heard(&app, &told, shown.is_none());
     });

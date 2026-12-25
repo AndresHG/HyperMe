@@ -337,6 +337,13 @@ fn main() {
                     }
                 });
             }
+            // Spec 1293, R-5: "Start meeting", only with Meetings on.
+            #[cfg(target_os = "macos")]
+            if meetings::on()
+                && let Err(e) = meetings::ask::add_item(app.handle(), &menu.menu)
+            {
+                tracing::warn!("could not add Start meeting: {e}");
+            }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             // After start, which installs the log.

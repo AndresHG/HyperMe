@@ -30,6 +30,10 @@ use crate::{icon, native_bubble};
 /// How often it is drawn and looked at.
 const EACH: Duration = Duration::from_secs(1);
 
+/// How many times it is looked at before a yes, and how long between two.
+const TRIES: usize = 20;
+const SOON: Duration = Duration::from_millis(50);
+
 #[derive(Default)]
 struct State {
     held: Held,
@@ -60,6 +64,39 @@ pub fn install(app: &AppHandle, on: bool) {
     if on {
         let _ = APP.set(app.clone());
     }
+}
+
+/// The app, with the switch on.
+pub(super) fn app() -> Option<&'static AppHandle> {
+    APP.get()
+}
+
+/// Gives the recorder a `yes`, once the sign can be seen: the streams are opened while it is
+/// handled, so the sign comes first (R-7). When the sign does not show within [`TRIES`], the yes is
+/// given all the same, with that answer before it, and the recorder refuses it and says why.
+pub(super) async fn start(app: &AppHandle, yes: impl FnOnce() -> Input) {
+    state().held.starting = true;
+    let mut seen = look(app).await;
+    for _ in 1..TRIES {
+        // macOS says it a moment after the window is shown. Nothing to look for: the card had gone.
+        if seen.is_none_or(|seen| seen.sign) {
+            break;
+        }
+        tokio::time::sleep(SOON).await;
+        seen = look(app).await;
+    }
+    let Some(meetings) = app.try_state::<Meetings>().filter(|_| seen.is_some()) else {
+        return;
+    };
+    tell(app, seen);
+    let (inbox, yes) = (meetings.inbox.clone(), yes());
+    let done = tauri::async_runtime::spawn_blocking(move || inbox.give_and_wait(yes)).await;
+    // With no answer in time the streams may still be opening, as while macOS asks about the sound:
+    // the sign stays red until the recorder says something.
+    if matches!(done, Ok(Ok(()))) {
+        state().held.starting = false;
+    }
+    refresh();
 }
 
 /// Something changed: draws it again. From any thread; waits for nothing.

@@ -12,6 +12,13 @@
   let { card, keys = null }: { card: Card | null; keys?: string | null } = $props();
   const held = $derived(keys === 'held');
   const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
+  // Spec 1293, R-3: a meeting's card that may not hold its keys names none.
+  const meetingKeys = $derived(held && card?.kind === 'meeting' && card.keys);
+  // The card whose message was copied, by its serial.
+  let copied = $state(0);
+  async function copyMessage(serial: number) {
+    if (await commands.meetingsCopyMessage(serial)) copied = serial;
+  }
   // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
   const mainKey = (step: string) => (step === 'done' ? '⌘Z' : '↵');
 </script>
@@ -20,7 +27,7 @@
   <!-- Spec 577 R-1, R-2, D-2: a Draft and its states are the draft panel; every other card stays a card. -->
   <DraftPanel {card} {keys} />
 {:else}
-<div id="card" class="card" role="dialog" aria-label={card?.kind === 'answer' ? 'Answer' : 'Morning card'} hidden={!card}>
+<div id="card" class="card" role="dialog" aria-label={card?.kind === 'answer' ? 'Answer' : card?.kind === 'meeting' ? card.title : 'Morning card'} hidden={!card}>
   {#if card?.kind === 'answer'}
     <h1 class="question">{card.title}</h1>
     <!-- Spec 391, R-29: Open in Chat on every answer, whatever its length, failed or not; it
@@ -80,6 +87,23 @@
       {/if}
       <button onclick={() => commands.cardDismiss()}>Close{#if held}<kbd>esc</kbd>{/if}</button>
       {#if hint}<span class="hint">{hint}</span>{/if}
+    </div>
+  {:else if card?.kind === 'meeting'}
+    <!-- Spec 1293, R-5, R-18, R-20: the language, who gets the text, the reminder and its message. -->
+    <h1>{card.title}</h1>
+    <div class="more-row">
+      <span class="line strong">{card.language}</span>
+      <button class="more" onclick={() => commands.meetingsCardLanguage(card.serial)}>{card.other_language}{#if meetingKeys}<kbd>⌘K</kbd>{/if}</button>
+    </div>
+    <div class="reads">{card.who_reads}</div>
+    <div class="line">Tell the others that you are transcribing.</div>
+    <div class="more-row">
+      <button class="more" onclick={() => copyMessage(card.serial)}>{copied === card.serial ? 'Copied' : 'Copy message'}</button>
+    </div>
+    <div class="keys">
+      <button class="main" onclick={() => commands.meetingsTranscribe(card.serial)}>Transcribe{#if meetingKeys}<kbd>↵</kbd>{/if}</button>
+      <button onclick={() => commands.cardDismiss()}>Close{#if meetingKeys}<kbd>esc</kbd>{/if}</button>
+      {#if !meetingKeys}<span class="hint">{hint || 'Click to confirm'}</span>{/if}
     </div>
   {:else if card?.kind === 'alert'}
     {#if card.copy}
@@ -147,6 +171,7 @@
   h1 { margin: 0; height: 24px; font: 700 var(--text-title3) var(--font-system); }
   .line { height: 20px; line-height: 20px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .text { max-height: 120px; line-height: 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-pill-label); }
+  .reads { line-height: 20px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); overflow-wrap: anywhere; }
   .line.strong { color: var(--color-pill-label); font-size: var(--text-callout); }
   .line.strong.attention { color: var(--color-orange); }
   .line.similar { display: flex; gap: var(--space-2); width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--color-pill-label); cursor: pointer; }

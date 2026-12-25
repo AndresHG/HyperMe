@@ -770,6 +770,8 @@ where
 }
 
 #[cfg(target_os = "macos")]
+pub mod ask;
+#[cfg(target_os = "macos")]
 pub mod sign;
 #[cfg(target_os = "macos")]
 mod wiring;

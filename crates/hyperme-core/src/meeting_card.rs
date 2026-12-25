@@ -42,6 +42,15 @@ pub fn cannot_hear(sides: &[(Side, Hears)]) -> String {
     lines.collect::<Vec<_>>().join(". ")
 }
 
+/// "Start meeting" in the menu, and whether it can be pressed. While it cannot, it says why.
+pub fn start_item(dictating: bool, recording: bool) -> (&'static str, bool) {
+    match (recording, dictating) {
+        (true, _) => ("Start meeting (one is being recorded)", false),
+        (false, true) => ("Start meeting (after this dictation)", false),
+        (false, false) => ("Start meeting", true),
+    }
+}
+
 /// The language the card proposes (R-18): that of the last meeting, else the Mac's, else English.
 /// Both are tags such as `es-ES`; any language but the two is passed over.
 pub fn proposed_language(last_meeting: Option<&str>, mac: Option<&str>) -> Lang {
@@ -344,6 +353,20 @@ mod tests {
         let mut config = config.clone();
         config.meetings.make_notes = notes_setting;
         TranscribeCard::new(StartedBy::Card, app, language, &config)
+    }
+
+    /// AC-11 (R-5): "Start meeting" cannot be pressed beside a dictation nor a recording, and says why.
+    #[test]
+    fn the_item_says_why_it_waits() {
+        assert_eq!(start_item(false, false), ("Start meeting", true));
+        for (dictating, recording, why) in [
+            (true, false, "after this dictation"),
+            (false, true, "one is being recorded"),
+            (true, true, "one is being recorded"),
+        ] {
+            let (text, on) = start_item(dictating, recording);
+            assert!(!on && text.contains(why), "{text}");
+        }
     }
 
     /// AC-36: the sign says which side it cannot hear, and nothing when all is well.
