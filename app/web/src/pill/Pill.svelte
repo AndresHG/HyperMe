@@ -149,7 +149,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <div id="pill" class="pill {kind}" role="status" aria-live="polite" onclick={() => commands.pillClicked()}>
   <!-- Each state has an icon and a word, never colour alone (docs/UX.md). -->
-  <span class="icon">{#if kind === 'recording'}<span class="dot"></span>{:else if kind === 'notice'}<span class="muted">🔒</span>{:else if kind === 'error'}<span class="alarm">!</span>{:else if kind === 'retry'}<span class="alarm">↻</span>{/if}</span>
+  <span class="icon">{#if kind === 'recording'}<span class="dot"></span>{:else if kind === 'notice'}<span class="muted">🔒</span>{:else if kind === 'error'}<span class="alarm">!</span>{:else if kind === 'retry'}<span class="alarm">↻</span>{:else if kind === 'undo'}<span class="muted">↩</span>{/if}</span>
   <canvas bind:this={canvas} class:on={moving} aria-hidden="true"></canvas>
   <!-- VoiceOver does not say the seconds: its voice would be in the dictation. -->
   <span class="label" class:muted class:counting aria-hidden={counting}>{label}</span>

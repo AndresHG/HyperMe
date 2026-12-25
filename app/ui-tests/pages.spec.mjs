@@ -535,7 +535,22 @@ test('settings-privacy-voice-edits', async ({ page }) => {
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('privacy'));
-  await expect(page.locator('#privacy')).toContainText('the selected text when you ask Hyper to edit it go to');
+  await expect(page.locator('#privacy')).toContainText('when Hyper takes your words as an edit, the selected text go to');
+});
+
+// #1567 AC-4: what each provider gets, with the lines on the selected text, whole in their rows.
+test('settings-privacy-providers', async ({ page }) => {
+  await page.addInitScript(() => {
+    const groq = { name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false };
+    const speech = { ...groq, role: 'speech', name: 'Speechmatics', model: 'melia-1' };
+    window.__mockSettingsPatch = { destinations: [speech, { ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const providers = page.locator('#privacy [data-words^="providers speech"]');
+  await expect(providers.locator('.row')).toHaveCount(3);
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(providers).toHaveScreenshot('settings-privacy-providers.png');
 });
 
 // #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
@@ -549,7 +564,7 @@ test('settings-privacy-commands-and-questions', async ({ page }) => {
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('privacy'));
   const privacy = page.locator('#privacy');
-  await expect(privacy).toContainText('Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts and any text you have selected go to Groq');
+  await expect(privacy).toContainText('Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts, and the text you have selected if your words seem to refer to it or you choose “Include the selected text”, go to Groq');
   await expect(privacy).not.toContainText('when you say');
   // The classifier is the cleanup model, and a commands model that fails hands over to another.
   const others = privacy.locator('.row[data-words^="voice commands cleanup"]');
@@ -1879,7 +1894,7 @@ test('history-correct-buttons-in-view', async ({ page }) => {
 });
 
 // #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
-// type (⌥Space play/pause, ⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
+// type (⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
 test('history-correct-audio', async ({ page }) => {
   await silentAudio(page);
   await open(page, 'home.html#history');
@@ -1891,7 +1906,7 @@ test('history-correct-audio', async ({ page }) => {
   const play = sheet.locator('.player button');
   const clock = sheet.locator('.clock');
   await expect(sheet.locator('.player')).toBeVisible();
-  await expect(sheet.locator('.hint', { hasText: '⌥Space' })).toContainText('⌥⌘←');
+  await expect(sheet.locator('.hint', { hasText: '⌥⌘←' })).not.toContainText('Space');
   await editor.fill('Send the weekly update to the team before lunch, please.');
   await editor.evaluate((t) => t.setSelectionRange(9, 15));
   const kept = async () => {
@@ -1900,21 +1915,21 @@ test('history-correct-audio', async ({ page }) => {
     expect(await editor.evaluate((t) => [t.selectionStart, t.selectionEnd])).toEqual([9, 15]);
   };
 
-  await page.keyboard.press('Alt+Space');
+  // A step starts the audio.
+  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Pause');
   await kept();
-  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(clock).toHaveText('0:05 / 0:12');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(clock).toHaveText('0:10 / 0:12');
   await page.keyboard.press('Alt+Meta+ArrowLeft');
   await expect(clock).toHaveText('0:05 / 0:12');
   await kept();
-  await page.keyboard.press('Alt+Space');
-  await expect(play).toHaveAttribute('aria-label', 'Play');
-  await kept();
 
   // The mouse: the play button and a click on the bar leave the editor as it was.
+  await play.click();
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await kept();
   await play.click();
   await expect(play).toHaveAttribute('aria-label', 'Pause');
   await kept();
@@ -1926,7 +1941,36 @@ test('history-correct-audio', async ({ page }) => {
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
 });
 
-// #374, AC-1: with Settings (⌘,) over the details, ⌥Space and ⌥⌘← ⌥⌘→ never reach the details'
+// #1493, AC-10: in the details Space plays and pauses while the player has the focus, on its button and
+// on its bar. ⌥Space, the quick panel's own shortcut, never does, should it reach the page.
+test('history-player-space', async ({ page }) => {
+  await silentAudio(page);
+  await open(page, 'home.html#history');
+  await page.locator('.row[data-id="4"] time').click();
+  const sheet = page.locator('#details');
+  const play = sheet.locator('.player button');
+  const bar = sheet.locator('input[type="range"]');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  for (const at of [play, bar]) {
+    await at.focus();
+    await page.keyboard.press('Space');
+    await expect(play).toHaveAttribute('aria-label', 'Pause');
+    await expect(at).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(play).toHaveAttribute('aria-label', 'Play');
+    await page.keyboard.press('Alt+Space');
+    await expect(play).toHaveAttribute('aria-label', 'Play');
+  }
+  await page.locator('.sheet').evaluate((s) => {
+    s.tabIndex = -1;
+    s.focus();
+  });
+  await page.keyboard.press('Alt+Space');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await expect(sheet).toBeVisible();
+});
+
+// #374, AC-1: with Settings (⌘,) over the details, ⌥⌘← ⌥⌘→ never reach the details'
 // player. Also holds the case AC-2 names (Settings drawn on top, Esc closes it first), which page
 // order already gave; `controls-sheet-order` is the case that tells the fix apart.
 test('history-details-under-settings', async ({ page }) => {
@@ -1950,7 +1994,6 @@ test('history-details-under-settings', async ({ page }) => {
   const settings = page.getByRole('dialog', { name: 'Settings' });
   await expect(page.locator('.settings')).toBeVisible();
   // AC-1: the player's keys stay with Settings.
-  await page.keyboard.press('Alt+Space');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Play');
@@ -1964,7 +2007,7 @@ test('history-details-under-settings', async ({ page }) => {
   await expect(page.locator('.settings')).toHaveCount(0);
   await expect(sheet).toBeVisible();
   // With Settings gone the keys reach the player again.
-  await page.keyboard.press('Alt+Space');
+  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Pause');
 });
 
@@ -4434,6 +4477,26 @@ test('pill-command-cards', async ({ page }) => {
   }));
   await paste.click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
+
+  // #1567: a card that left the selected text out offers it on a row of its own (⇧↵), with the
+  // panel's room for it (pill.rs `Card::size`): the title, one line, the words, that row, the keys.
+  await page.setViewportSize({ width: 360, height: 40 + 24 + 3 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 6, step: 'confirm', title: 'Didn\u2019t understand', main: 'Try again', second: 'Paste as text',
+    lines: ['Selected text not used. To use it, say \u201cthis text\u201d'], note: 'Hyper, add a task to look into that',
+    third: 'Include the selected text',
+  }));
+  // A new card shows no keys until Rust says who holds them.
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const include = page.locator('#card .more-row button');
+  await expect(include).toHaveText('Include the selected text\u21e7\u21b5');
+  expect(await layoutProblems(page)).toEqual([]);
+  // The last click left the mouse over a button.
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('pill-command-selected-text.png');
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third'))).toEqual([]);
+  await include.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third').map((c) => c.args.serial))).toEqual([6]);
 });
 
 // #748 AC-1, AC-2, AC-7: a ticket for a tracker that cannot take it says so on a notice card,
@@ -4673,6 +4736,19 @@ test('pill-microphone-moved', async ({ page }) => {
   await expect(page.locator('.label')).toHaveText(longest);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-microphone-moved-longest.png');
+});
+
+// #1486 AC-1: a dictation cancelled after the key was released offers Undo on the pill, at the width
+// pill.rs gives it (`width_for`), and a click on it asks the app.
+test('pill-cancelled-undo', async ({ page }) => {
+  const label = 'Cancelled · Undo';
+  await open(page, 'pill.html', { width: Math.round(60 + label.length * 7.2), height: 32 });
+  await page.evaluate((label) => window.__mockEmit('pill', { kind: 'undo', label, hide_after_ms: 3000, retry: false }), label);
+  await expect(page.locator('.label')).toHaveText(label);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-cancelled-undo.png');
+  await page.locator('.label').click();
+  await expect.poll(async () => (await invokes(page, 'pill_clicked')).length).toBe(1);
 });
 
 // Spec 151, R-18, R-19, R-19a (review of PR 324): an edit that could not be pasted shows whole in

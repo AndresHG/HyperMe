@@ -75,6 +75,12 @@
       {/each}
     {/if}
     {#if card.note}<div class="line">{card.note}</div>{/if}
+    <!-- #1567: runs the command again with the selected text it left out; its result is a card too. -->
+    {#if card.third}
+      <div class="more-row">
+        <button class="more" onclick={() => commands.cardCommandThird(card.serial)}>{card.third}{#if held}<kbd>⇧↵</kbd>{/if}</button>
+      </div>
+    {/if}
     {#each card.options as option, i (i)}
       <button class="task pick" onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
         <kbd>{i + 1}</kbd><span>{option}</span>

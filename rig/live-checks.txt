@@ -134,6 +134,12 @@ live::panel_ask_box_cursor
 # Spec 1049 #1107 (slice 5): a real ⌥Space over the fixture opens the panel with the cursor in the
 # box; Esc gives the keyboard back, and a real letter lands in the fixture's field.
 live::panel_esc_gives_the_keyboard_back
+# #1493: a real ⌥Space opens the panel and a second one closes it; the text of the fixture's field and
+# its caret or selection are as before, the fixture received no space bar, and a plain space
+# and ⇧⌥Space still reach it. The same when it closes a panel a click opened, when the first press is
+# held down for 1.2 s, with the ask box's text as it was, and with the
+# cursor in the password field, whose length is as it was.
+live::panel_shortcut_is_held
 # Spec 1049 5.5 (slice 5): a real click in the fixture's field closes the panel and puts the caret
 # there.
 live::panel_click_outside
@@ -172,6 +178,11 @@ live::busy_app_gets_the_dictation
 live::a_copy_after_a_dictation_is_kept
 # #1390 AC-6: HyperMe quitting right after a paste puts the user's clipboard back.
 live::quitting_puts_the_clipboard_back
+# #1498 AC-3, AC-4: a dictation still being written when HyperMe ends is neither pasted nor copied,
+# and the next start has it in History as failed.
+live::ending_pastes_nothing
+# #1567: a card that left the selected text out: a real ⇧↵ sends the text, and not before.
+live::shift_return_includes_the_selected_text
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).
