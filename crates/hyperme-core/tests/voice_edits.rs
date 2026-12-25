@@ -1368,6 +1368,39 @@ async fn the_selection_goes_only_with_words_that_refer_to_it() {
     }
 }
 
+/// Issue 1567 AC-1: a selection of only white space is none for a command either: "this" sends
+/// nothing, and with "that" nobody is told that selected text was left out.
+#[tokio::test(start_paused = true)]
+async fn a_command_over_white_space_has_no_selection() {
+    for said in ["create a ticket for this", "create a ticket for that"] {
+        let log = Log::new();
+        let edits = FakeEdits {
+            commands: Some(FakeCommands {
+                log: log.clone(),
+                ran: Some(Ran::Taken),
+            }),
+            ..FakeEdits::on(FakeSelection::text(&log, " \n\t "))
+        };
+        let mut h = engine(&log, &format!("Hyper, {said}"), edits);
+        dictate(&h).await;
+        h.until(&Status::Acted).await;
+        assert!(
+            log.has(&format!(
+                "command: {said} | words Hyper, {said} | id Some(1) | app Some(\"TextEdit\")"
+            )),
+            "{:?}",
+            log.entries()
+        );
+    }
+}
+
+/// Issue 1567: the selected text that was left out stays out of anything that prints the command.
+#[test]
+fn the_text_left_out_is_never_printed() {
+    let left_out = hyperme_core::commands::handler::LeftOut::new(SELECTED);
+    assert_eq!(format!("{left_out:?}"), "LeftOut(…)");
+}
+
 /// Issue 1567 AC-1: a question found out only after the first model call follows the same rule,
 /// as a command and as the question it turns out to be.
 #[tokio::test(start_paused = true)]

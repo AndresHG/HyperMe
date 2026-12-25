@@ -222,9 +222,10 @@ fn history_off_keeps_a_cancelled_dictation_only_for_undo() {
     let (over, left) = (cancel(), cancel());
     store.undo_over(over).unwrap();
     assert!(store.audio(over).is_err());
+    clock.fetch_add(59_000, Ordering::SeqCst);
     store.cleanup().unwrap();
-    assert!(store.audio(left).is_ok(), "it can still be undone");
-    clock.fetch_add(61_000, Ordering::SeqCst);
+    assert!(store.audio(left).is_ok(), "an Undo may still run");
+    clock.fetch_add(2_000, Ordering::SeqCst);
     store.cleanup().unwrap();
     assert!(store.items().unwrap().is_empty());
     assert_eq!(audio_files(&dir), 0);

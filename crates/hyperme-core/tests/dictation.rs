@@ -1936,6 +1936,22 @@ async fn undo_gives_a_cancelled_dictation_back_once() {
     assert!(!log.has("history undo over 1"), "{:?}", log.entries());
 }
 
+/// #1486 AC-1: a click on the last moment of the notice, which is up for 3 s, still gives the words
+/// back, also when it takes a little longer to arrive.
+#[tokio::test(start_paused = true)]
+async fn undo_is_taken_until_its_notice_goes() {
+    let log = Log::new();
+    let (mut h, _, _) = with_cancelled(&log, &FakeHistory::new(&log)).await;
+    tokio::time::sleep(ms(3200)).await;
+    h.send(Event::Undo(1)).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert_eq!(log.pasted(), [GIVEN_BACK]);
+}
+
 /// #1486 AC-2: with another app in front the words are only copied.
 #[tokio::test(start_paused = true)]
 async fn undo_in_another_app_only_copies() {
