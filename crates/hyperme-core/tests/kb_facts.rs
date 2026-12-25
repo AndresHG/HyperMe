@@ -2771,3 +2771,74 @@ fn the_past_does_not_stand_for_a_page_away() {
     let (done, all) = round(&was, &now, Some(0));
     assert_eq!((done.differ, all), (Vec::<String>::new(), now));
 }
+
+/// R-16, R-26: words the user gives a learned fact on another page are told, on every page; and with the
+/// line at home deleted in the same go, that page is its home and the fact stays private.
+#[test]
+fn words_written_on_another_page_are_told() {
+    let learned = RUNS.replace(" · told", "");
+    let leads = RUNS.replace("runs", "leads");
+    let was = shared().map(|t| t.replace(RUNS, &learned));
+    let mut now = was.clone();
+    now[1] = now[1].replace("- runs", "- leads");
+    let (done, all) = three(&was, &now);
+    assert_eq!(
+        lines_with(&all, "f8d1x0m4rt"),
+        [(); 3].map(|()| vec![leads.clone()])
+    );
+    assert!(done.differ.is_empty(), "{done:?}");
+
+    let secret = |line: &str| line.replace(" ^", " #private ^");
+    let was = shared().map(|t| t.replace(RUNS, &secret(&learned)));
+    let mut now = was.clone();
+    now[0] = now[0].replace(&format!("{}\n", secret(&learned)), "");
+    // The mark goes with the words he writes over.
+    now[1] = now[1].replace(&secret(&learned), &learned.replace("runs", "leads"));
+    let (_, all) = three(&was, &now);
+    assert_eq!(
+        lines_with(&all, "f8d1x0m4rt"),
+        [vec![], vec![secret(&leads)], vec![secret(&leads)]]
+    );
+    assert_eq!(facts(&all[1]).len(), 2);
+}
+
+/// R-16: a fact at home on two pages: an edit of one line is followed by the other, and two that said
+/// different things and now say the same are not asked about.
+#[test]
+fn two_homes_that_agree() {
+    let mut was = shared();
+    was[1] = folder(["", &format!("{RUNS}\n"), ""])[1].clone();
+    let mut now = was.clone();
+    now[0] = now[0].replace("- runs", "- leads");
+    let leads = RUNS.replace("runs", "leads");
+    let (_, all) = three(&was, &now);
+    assert_eq!(
+        lines_with(&all, "f8d1x0m4rt"),
+        [(); 3].map(|()| vec![leads.clone()])
+    );
+
+    let mut differed = was.clone();
+    differed[1] = differed[1].replace("- runs", "- leads");
+    let (done, all) = three(&differed, &was);
+    assert!(done.differ.is_empty(), "{done:?}");
+    assert_eq!(all, was);
+}
+
+/// R-16: of a hidden line under Now and a past one that is deleted, the one under Now is kept as known.
+#[test]
+fn a_hidden_line_is_kept_before_the_past() {
+    let [ran, led] = ["ran", "led"].map(|w| format!("{}\n", RUNS.replace("runs", w)));
+    let mut was = shared();
+    was[0] += &format!("\n## History\n{ran}{led}");
+    let mut now = was.clone();
+    now[0] = now[0].replace("## Now", "## Current").replace(&led, "");
+    let (done, _) = three(&was, &now);
+    let line = Placed {
+        section: Section::Now,
+        line: RUNS.to_owned(),
+    };
+    assert_eq!(
+        done.keep,
+        [("alex".to_owned(), "f8d1x0m4rt".to_owned(), line)]
+    );
+}
