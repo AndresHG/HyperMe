@@ -265,6 +265,52 @@ fn may_save(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<Saved> {
     })
 }
 
+/// The number under which `meeting_side` keeps what the last try found when it gave no reading.
+/// Readings are numbered from 1.
+const NO_READING: u32 = 0;
+
+/// What a reading found on each side, the user's first: `me` is before `them`.
+fn sides_of(
+    db: &Connection,
+    id: &MeetingId,
+    reading: Option<u32>,
+) -> rusqlite::Result<Vec<ReadSide>> {
+    db.prepare(
+        "SELECT side, had FROM meeting_side WHERE meeting = ?1 AND reading = ?2 ORDER BY side",
+    )?
+    .query_map(params![id.0, reading], |r| {
+        Ok(ReadSide {
+            side: side_in(r, 0)?,
+            had: had_in(r, 1)?,
+        })
+    })?
+    .collect()
+}
+
+fn add_sides(
+    tx: &Transaction<'_>,
+    id: &MeetingId,
+    reading: u32,
+    sides: &[ReadSide],
+) -> rusqlite::Result<()> {
+    for ReadSide { side, had } in sides {
+        tx.execute(
+            "INSERT INTO meeting_side (meeting, reading, side, had) VALUES (?1, ?2, ?3, ?4)",
+            params![id.0, reading, side_text(*side), had_text(*had)],
+        )?;
+    }
+    Ok(())
+}
+
+/// Drops what the last try found, before one that knows better or knows nothing of the sides.
+fn forget_try(tx: &Transaction<'_>, id: &MeetingId) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM meeting_side WHERE meeting = ?1 AND reading = ?2",
+        params![id.0, NO_READING],
+    )?;
+    Ok(())
+}
+
 fn set_state(tx: &Transaction<'_>, run: &Run, state: StepState) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE meeting_step SET state = ?3 WHERE meeting = ?1 AND step = ?2",
@@ -518,6 +564,7 @@ impl MeetingStore for SqliteMeetingStore {
                         sides: vec![],
                         gaps: vec![],
                         not_read: r.get(11)?,
+                        tried: vec![],
                     })
                 },
             )
@@ -526,23 +573,8 @@ impl MeetingStore for SqliteMeetingStore {
         let Some(mut meeting) = found else {
             return Ok(None);
         };
-        // The user's side first: `me` is before `them`.
-        meeting.sides = db
-            .prepare(
-                "SELECT side, had FROM meeting_side WHERE meeting = ?1 AND reading = ?2
-                 ORDER BY side",
-            )
-            .and_then(|mut found| {
-                found
-                    .query_map(params![id.0, meeting.reading], |r| {
-                        Ok(ReadSide {
-                            side: side_in(r, 0)?,
-                            had: had_in(r, 1)?,
-                        })
-                    })?
-                    .collect()
-            })
-            .map_err(failed)?;
+        meeting.sides = sides_of(&db, id, meeting.reading).map_err(failed)?;
+        meeting.tried = sides_of(&db, id, Some(NO_READING)).map_err(failed)?;
         meeting.gaps = db
             .prepare(
                 "SELECT side, from_ms, to_ms FROM meeting_gap WHERE meeting = ?1
@@ -693,6 +725,7 @@ impl MeetingStore for SqliteMeetingStore {
             }
             if step == Step::Read {
                 tx.execute("UPDATE meeting SET not_read = NULL WHERE id = ?1", [&id.0])?;
+                forget_try(tx, id)?;
             }
             tx.query_row(
                 "SELECT s.run, m.revision, m.reading
@@ -762,12 +795,7 @@ impl MeetingStore for SqliteMeetingStore {
                 params![id, language],
                 |r| r.get(0),
             )?;
-            for ReadSide { side, had } in sides {
-                tx.execute(
-                    "INSERT INTO meeting_side (meeting, reading, side, had) VALUES (?1, ?2, ?3, ?4)",
-                    params![id, number, side_text(*side), had_text(*had)],
-                )?;
-            }
+            add_sides(tx, &run.meeting, number, sides)?;
             // The stretches that `erase` blanked, not those a reading blanked after it: or each
             // new reading would forget a little more.
             let mut forgotten = tx.prepare(
@@ -809,12 +837,32 @@ impl MeetingStore for SqliteMeetingStore {
         })
     }
 
+    fn save_not_read(&self, run: &Run, sides: &[ReadSide], why: &str) -> Result<Saved, Error> {
+        self.write(|tx| {
+            let saved = may_save(tx, run)?;
+            if saved != Saved::Yes {
+                return Ok(saved);
+            }
+            // The beginning of this run took away the sides of the try before.
+            add_sides(tx, &run.meeting, NO_READING, sides)?;
+            tx.execute(
+                "UPDATE meeting SET not_read = ?2 WHERE id = ?1",
+                params![run.meeting.0, why],
+            )?;
+            set_state(tx, run, StepState::Failed)?;
+            Ok(saved)
+        })
+    }
+
     fn say_not_read(&self, id: &MeetingId, why: &str) -> Result<(), Error> {
         self.write(|tx| {
-            tx.execute(
+            let said = tx.execute(
                 "UPDATE meeting SET not_read = ?2 WHERE id = ?1 AND sound = ?3",
                 params![id.0, why, sound_text(Sound::Kept)],
             )?;
+            if said == 1 {
+                forget_try(tx, id)?;
+            }
             Ok(())
         })
     }
