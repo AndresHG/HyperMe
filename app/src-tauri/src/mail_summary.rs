@@ -742,7 +742,7 @@ mod app {
                 },
                 None,
             ) if !plan.asks => TypedNext::Summary(plan, said),
-            (step, card) => TypedNext::Card(Box::new(step), card),
+            (step, card) => TypedNext::Card(Box::new(step), card.map(|view| *view)),
         }
     }
 
@@ -901,7 +901,7 @@ mod app {
     pub async fn ask_typed(app: &AppHandle, in_mail: InMail, text: &str) -> Result<i64, String> {
         match crate::voice_commands::typed_in(app, text, Some(&in_mail)).await {
             crate::voice_commands::Typed::Card(step, card) => {
-                crate::runtime::command_from_box(app, *step, card);
+                crate::runtime::command_from_box(app, *step, card.map(|view| *view));
                 Ok(in_mail.thread)
             }
             crate::voice_commands::Typed::Chat => {
@@ -1183,10 +1183,10 @@ mod tests {
         }
         let notice = Typed::Card(
             Box::new(Command::Notice(None)),
-            Some(no_match_view(
+            Some(Box::new(no_match_view(
                 "Nadie",
                 hyperme_core::mail::summary::Checked::Gmail,
-            )),
+            ))),
         );
         assert!(matches!(
             typed_next(notice),
@@ -1197,10 +1197,13 @@ mod tests {
                 step: crate::mail_draft::Step::Pick(vec![]),
                 said: Some(typed_said()),
             }),
-            Some(choose_view(&[])),
+            Some(Box::new(choose_view(&[]))),
         );
         assert!(matches!(typed_next(pick), TypedNext::Card(_, Some(_))));
-        let asks = Typed::Card(Box::new(summary_step(true)), Some(choose_view(&[])));
+        let asks = Typed::Card(
+            Box::new(summary_step(true)),
+            Some(Box::new(choose_view(&[]))),
+        );
         assert!(matches!(typed_next(asks), TypedNext::Card(_, Some(_))));
         match typed_next(Typed::Card(Box::new(summary_step(false)), None)) {
             TypedNext::Summary(plan, said) => {

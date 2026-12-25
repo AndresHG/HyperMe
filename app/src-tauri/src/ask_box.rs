@@ -273,7 +273,7 @@ fn card_of(
 )> {
     use crate::voice_commands::Typed;
     match typed {
-        Typed::Card(step, card) => Some((step, card)),
+        Typed::Card(step, card) => Some((step, card.map(|view| *view))),
         Typed::Chat | Typed::Failed(_) => None,
     }
 }

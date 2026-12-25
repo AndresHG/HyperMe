@@ -661,7 +661,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
 /// What text typed in the quick sheet's ask box comes to (spec 391, R-23).
 pub enum Typed {
     /// A command: its step and first card, shown from the sheet with its usual preview.
-    Card(Box<Step>, Option<CommandView>),
+    Card(Box<Step>, Option<Box<CommandView>>),
     /// A question, or words that are no command: asked in Chat.
     Chat,
     /// The router failed; the message says why (the provider, the deadline).
@@ -671,7 +671,7 @@ pub enum Typed {
 /// What the router's answer for typed text means for the ask box.
 fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Typed {
     match found {
-        Ok(Some((step, card))) => Typed::Card(Box::new(step), card),
+        Ok(Some((step, card))) => Typed::Card(Box::new(step), card.map(Box::new)),
         Ok(None) | Err(Handed::Question) => Typed::Chat,
         Err(Handed::Failed(message)) => Typed::Failed(message),
     }
@@ -848,7 +848,7 @@ fn for_box(typed: Typed, not_done: bool, said: &Said) -> Typed {
                 NOT_SET_UP => fix_for(Some(said), title, line, "advanced"),
                 _ => notice_for(Some(said), title, line),
             };
-            Typed::Card(Box::new(step), Some(card))
+            Typed::Card(Box::new(step), Some(Box::new(card)))
         }
         other => other,
     }
@@ -2661,7 +2661,7 @@ mod tests {
         assert_eq!(failed, (Some(End::Failed), "failed", None));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
         let notice = typed_end(
-            &Typed::Card(Box::new(step), Some(view)),
+            &Typed::Card(Box::new(step), Some(Box::new(view))),
             Fallback::Error,
             false,
         );
@@ -2687,7 +2687,7 @@ mod tests {
         assert_eq!(failed, (None, "chat", Some("router")));
         let (step, view) = notice_for(Some(&said(None)), "No mail found", "");
         let notice = typed_end(
-            &Typed::Card(Box::new(step), Some(view)),
+            &Typed::Card(Box::new(step), Some(Box::new(view))),
             Fallback::Chat,
             false,
         );
@@ -2707,7 +2707,11 @@ mod tests {
         let failed = typed_end(&Typed::Failed("Groq: offline".into()), sheet, false);
         assert_eq!(failed, (None, "chat", Some("router")));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
-        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), sheet, false);
+        let notice = typed_end(
+            &Typed::Card(Box::new(step), Some(Box::new(view))),
+            sheet,
+            false,
+        );
         assert_eq!(notice, (Some(End::Failed), "failed", None));
     }
 
@@ -2725,7 +2729,7 @@ mod tests {
         assert!(!not_done(TypedIn::MailThread, &failed(), unasked));
         assert!(!not_done(TypedIn::Sheet, &Typed::Chat, unasked));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
-        let card = Typed::Card(Box::new(step), Some(view));
+        let card = Typed::Card(Box::new(step), Some(Box::new(view)));
         assert!(!not_done(TypedIn::Sheet, &card, unasked));
     }
 
@@ -3127,7 +3131,7 @@ mod tests {
         let Ok((_, Some(view))) = spoken(Ok(None), &command, &heard) else {
             panic!("no card");
         };
-        assert_eq!(view.lines, [line.clone()]);
+        assert_eq!(view.lines, [line.as_str()]);
         assert_eq!(view.note.as_deref(), Some(command.words.as_str()));
         // Try again, when the words come to a change: its best-guess card says it too.
         let apply = Step::Apply {
