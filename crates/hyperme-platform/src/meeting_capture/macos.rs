@@ -27,8 +27,8 @@ use hyperme_core::meeting_recorder::{MeetingCapture, News};
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2_core_audio::{
-    AudioDeviceCreateIOProcIDWithBlock, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID,
-    AudioDeviceStart, AudioDeviceStop, AudioHardwareCreateAggregateDevice,
+    AudioConvertHostTimeToNanos, AudioDeviceCreateIOProcIDWithBlock, AudioDeviceDestroyIOProcID,
+    AudioDeviceIOProcID, AudioDeviceStart, AudioDeviceStop, AudioHardwareCreateAggregateDevice,
     AudioHardwareDestroyAggregateDevice, AudioObjectGetPropertyData,
     AudioObjectGetPropertyDataSize, AudioObjectPropertySelector, AudioObjectSetPropertyData,
     CATapDescription, CATapMuteBehavior, kAudioAggregateDeviceIsPrivateKey,
@@ -46,16 +46,17 @@ use objc2_core_audio::{
     kAudioTapPropertyFormat,
 };
 use objc2_core_audio_types::{
-    AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp,
+    AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, AudioTimeStampFlags,
     kAudioFormatFlagIsFloat,
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{NSArray, NSNumber, NSOperatingSystemVersion, NSProcessInfo};
 
-use super::{Capture, Devices, Dictating, Ear, Feed, Flow, IsOver, NoStream, queue};
+use super::{Access, Capture, Devices, Dictating, Ear, Feed, Flow, IsOver, NoStream, queue};
 use crate::call_sense::macos::{Listener, SYSTEM, address, answer, get, number, text};
 use crate::call_sense::{ObjectId, Refusal};
-use crate::microphone::{CpalBackend, InputBackend, InputStream, OnAudio, StreamError};
+use crate::microphone::{CpalBackend, InputBackend, InputStream, StreamError, open_timed};
+use crate::perf_marks::uptime_ns;
 use crate::permissions::{MicrophoneAccess, microphone as microphone_access};
 
 /// The streams of this Mac; `None` before macOS 26, which has no recognizer for meetings. It
@@ -99,6 +100,19 @@ impl Devices for ThisMac {
 
     fn now(&self) -> At {
         crate::call_sense::macos::now()
+    }
+
+    /// Of system sound macOS says nothing: a refused tap gives zeros, as a call where nobody has
+    /// spoken yet does.
+    fn access(&self, side: Side) -> Access {
+        if side == Side::Them {
+            return Access::NotKnown;
+        }
+        match microphone_access() {
+            MicrophoneAccess::NotAsked => Access::Asked,
+            MicrophoneAccess::Denied | MicrophoneAccess::Restricted => Access::Refused,
+            MicrophoneAccess::Granted => Access::Allowed,
+        }
     }
 
     fn start(&self, side: Side, flow: &Flow) -> Result<(Stream, Ear), NoStream> {
@@ -195,12 +209,6 @@ fn rate_of(device: ObjectId) -> Result<f64, Refusal> {
 
 /// The system's default input, as the apps that hold the call use, whatever a dictation prefers.
 fn microphone(flow: &Flow) -> Result<(Stream, Ear), NoStream> {
-    if matches!(
-        microphone_access(),
-        MicrophoneAccess::Denied | MicrophoneAccess::Restricted
-    ) {
-        return Err(NoStream::Refused);
-    }
     let input = number(SYSTEM, kAudioHardwarePropertyDefaultInputDevice)?;
     if input == kAudioObjectUnknown {
         return Err(failed("there is no microphone"));
@@ -239,21 +247,21 @@ fn microphone(flow: &Flow) -> Result<(Stream, Ear), NoStream> {
             }
         })
     };
-    let (stream, _) = backend
-        .open(
-            &device,
-            |format| {
-                let (feed, its_ear) = queue(format.rate, flow);
-                ear = Some(its_ear);
-                let channels = usize::from(format.channels);
-                let on_audio: OnAudio = Box::new(move |data: &[f32]| {
-                    feed.put(crate::call_sense::macos::now(), data, channels);
-                });
-                on_audio
-            },
-            on_error,
-        )
-        .map_err(NoStream::Failed)?;
+    let (stream, _) = open_timed(
+        &device,
+        |format| {
+            let (feed, its_ear) = queue(format.rate, flow);
+            ear = Some(its_ear);
+            let channels = usize::from(format.channels);
+            move |data: &[f32], ago: Option<Duration>| {
+                let now = crate::call_sense::macos::now();
+                let captured = ago.and_then(|ago| now.checked_sub(ago));
+                feed.put(now, captured, data, channels);
+            }
+        },
+        on_error,
+    )
+    .map_err(NoStream::Failed)?;
     let ear = ear.ok_or_else(|| failed("the microphone has no format"))?;
     if let Err(e) = stream.play() {
         drop(stream);
@@ -563,14 +571,16 @@ impl Reading {
         let block = RcBlock::new(
             move |_: NonNull<AudioTimeStamp>,
                   input: NonNull<AudioBufferList>,
-                  _: NonNull<AudioTimeStamp>,
+                  captured: NonNull<AudioTimeStamp>,
                   _: NonNull<AudioBufferList>,
                   _: NonNull<AudioTimeStamp>| {
-                // SAFETY: Core Audio gives a list that is valid during the call.
-                let block = unsafe { last_buffer(input) };
+                // SAFETY: Core Audio gives a list and a time that are valid during the call.
+                let (block, captured) = unsafe { (last_buffer(input), captured.as_ref()) };
+                let now = crate::call_sense::macos::now();
+                let captured = ago(captured).and_then(|ago| now.checked_sub(ago));
                 // Also with no samples: it says that the device runs.
                 let (data, channels) = block.unwrap_or((&[], 1));
-                feed.put(crate::call_sense::macos::now(), data, channels);
+                feed.put(now, captured, data, channels);
             },
         );
         let mut reader: AudioDeviceIOProcID = None;
@@ -678,6 +688,18 @@ impl Drop for Reading {
         let status = unsafe { AudioDeviceDestroyIOProcID(self.device, self.reader) };
         is_over("ending the reading of system sound", status);
     }
+}
+
+/// How long ago that was, if it says so. Its clock stands still while the Mac sleeps, and that of
+/// the meeting does not, so only the time between two moments goes from one to the other.
+fn ago(time: &AudioTimeStamp) -> Option<Duration> {
+    if time.mFlags.0 & AudioTimeStampFlags::HostTimeValid.0 == 0 {
+        return None;
+    }
+    // SAFETY: it takes a number by value and returns another.
+    #[allow(unsafe_code)]
+    let then = unsafe { AudioConvertHostTimeToNanos(time.mHostTime) };
+    Some(Duration::from_nanos(uptime_ns().saturating_sub(then)))
 }
 
 /// The samples of the last buffer, which is the tap's (measured), and how many make a frame.

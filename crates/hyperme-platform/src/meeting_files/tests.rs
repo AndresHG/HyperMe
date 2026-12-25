@@ -893,6 +893,43 @@ fn a_refused_microphone_leaves_nothing() {
     assert_eq!(rig.folders(), 0);
 }
 
+/// 6.5: a No to macOS's question about the microphone comes while the meeting is open. With only
+/// zeros until then it leaves nothing either; what the others had said is kept.
+#[test]
+fn a_no_to_the_microphone_keeps_only_what_was_heard() {
+    for (name, they_speak) in [("live-no", false), ("live-no-heard", true)] {
+        let (mut rig, id) = Rig::recording(name);
+        rig.capture.act(Act::Zeros(Side::Me));
+        if !they_speak {
+            rig.capture.act(Act::Zeros(Side::Them));
+        }
+        rig.run(3_000);
+        rig.capture.act(Act::Refuse);
+        rig.run(100);
+        rig.assert_closed(Why::Fault(Fault::StreamsRefused));
+        assert_eq!(rig.last_ended().meeting, they_speak.then_some(id), "{name}");
+        assert_eq!(rig.folders(), usize::from(they_speak));
+    }
+}
+
+/// AC-36, 6.5: system sound that is refused gives zeros, which is all that is known: the side is
+/// not heard yet. While macOS's question waits nothing comes, and it is lost until the answer.
+#[test]
+fn refused_system_sound_is_not_heard_yet() {
+    let them = |rig: &Rig| rig.shown().meeting.unwrap().sides[1].1;
+    let mut rig = Rig::new("system-no");
+    rig.capture.act(Act::Zeros(Side::Them));
+    rig.capture.act(Act::Wait);
+    rig.yes().unwrap();
+    assert_eq!(them(&rig), Hears::NothingYet);
+    rig.run(6_000);
+    assert_eq!(them(&rig), Hears::Lost);
+    rig.capture.act(Act::Answer);
+    rig.run(8_000);
+    assert_eq!(them(&rig), Hears::NothingYet);
+    assert_eq!(rig.shown().state, State::Recording);
+}
+
 /// R-21: Stop and delete closes first and then asks, also when it had just closed by itself.
 #[test]
 fn stop_and_delete_asks_once_closed() {

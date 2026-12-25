@@ -130,23 +130,11 @@ impl InputBackend for CpalBackend {
     where
         F: FnOnce(Format) -> OnAudio,
     {
-        let supported = device
-            .default_input_config()
-            .map_err(|e| format!("could not read the microphone format: {e}"))?;
-        let config = supported.config();
-        let format = Format {
-            rate: supported.sample_rate(),
-            channels: config.channels,
+        let on_audio = |format| {
+            let mut on_audio = on_audio(format);
+            move |data: &[f32], _: &cpal::InputCallbackInfo| on_audio(data)
         };
-        let on_audio = on_audio(format);
-        let stream = match supported.sample_format() {
-            SampleFormat::F32 => input_stream::<f32>(device, &config, on_audio, on_error),
-            SampleFormat::I16 => input_stream::<i16>(device, &config, on_audio, on_error),
-            SampleFormat::I32 => input_stream::<i32>(device, &config, on_audio, on_error),
-            other => return Err(format!("unsupported microphone sample format: {other}")),
-        }
-        .map_err(|e| format!("could not open the microphone: {e}"))?;
-        Ok((CpalStream(stream), format))
+        build(device, on_audio, on_error)
     }
 
     fn lid_closed(&self) -> bool {
@@ -190,13 +178,70 @@ fn now() -> u64 {
     }
 }
 
-fn input_stream<T>(
+/// Opens a device as [`InputBackend::open`] does, for a meeting (#1293): each block comes with how
+/// long ago the device captured its first frame, if that can be.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_timed<A>(
+    device: &cpal::Device,
+    on_audio: impl FnOnce(Format) -> A,
+    on_error: OnError,
+) -> Result<(CpalStream, Format), String>
+where
+    A: FnMut(&[f32], Option<Duration>) + Send + 'static,
+{
+    let on_audio = |format| {
+        let mut on_audio = on_audio(format);
+        move |data: &[f32], info: &cpal::InputCallbackInfo| {
+            // cpal's instants are on the clock of `now`.
+            let captured = info.timestamp().capture.as_nanos();
+            on_audio(data, ago(now(), captured));
+        }
+    };
+    build(device, on_audio, on_error)
+}
+
+/// How long before `now` that was, both in nanoseconds; `None` for a moment still to come.
+#[cfg(any(test, target_os = "macos"))]
+fn ago(now: u64, captured: u128) -> Option<Duration> {
+    let captured = u64::try_from(captured).ok()?;
+    now.checked_sub(captured).map(Duration::from_nanos)
+}
+
+fn build<A>(
+    device: &cpal::Device,
+    on_audio: impl FnOnce(Format) -> A,
+    on_error: OnError,
+) -> Result<(CpalStream, Format), String>
+where
+    A: FnMut(&[f32], &cpal::InputCallbackInfo) + Send + 'static,
+{
+    let supported = device
+        .default_input_config()
+        .map_err(|e| format!("could not read the microphone format: {e}"))?;
+    let config = supported.config();
+    let format = Format {
+        rate: supported.sample_rate(),
+        channels: config.channels,
+    };
+    let on_audio = on_audio(format);
+    let stream = match supported.sample_format() {
+        SampleFormat::F32 => input_stream::<f32, A>(device, &config, on_audio, on_error),
+        SampleFormat::I16 => input_stream::<i16, A>(device, &config, on_audio, on_error),
+        SampleFormat::I32 => input_stream::<i32, A>(device, &config, on_audio, on_error),
+        other => return Err(format!("unsupported microphone sample format: {other}")),
+    }
+    .map_err(|e| format!("could not open the microphone: {e}"))?;
+    Ok((CpalStream(stream), format))
+}
+
+fn input_stream<T, A>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
-    mut on_audio: OnAudio,
+    mut on_audio: A,
     mut on_error: OnError,
 ) -> Result<cpal::Stream, cpal::Error>
 where
+    A: FnMut(&[f32], &cpal::InputCallbackInfo) + Send + 'static,
     T: SizedSample,
     f32: FromSample<T>,
 {
@@ -204,10 +249,10 @@ where
     let mut block = Vec::with_capacity(8192);
     device.build_input_stream(
         *config,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
+        move |data: &[T], info: &cpal::InputCallbackInfo| {
             block.clear();
             block.extend(data.iter().map(|&s| f32::from_sample(s)));
-            on_audio(&block);
+            on_audio(&block, info);
         },
         // The error never carries audio, so it is safe to log.
         move |err| {
@@ -558,5 +603,13 @@ mod tests {
             transport::translate("hyperme-no-such-device"),
             (0, kAudioObjectUnknown)
         );
+    }
+
+    /// #1293, AC-14: a moment of capture that is still to come is no moment.
+    #[test]
+    fn a_capture_still_to_come_has_no_time() {
+        assert_eq!(ago(500, 200), Some(Duration::from_nanos(300)));
+        assert_eq!(ago(500, 501), None);
+        assert_eq!(ago(500, u128::MAX), None);
     }
 }
