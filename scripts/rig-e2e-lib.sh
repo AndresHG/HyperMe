@@ -5506,8 +5506,16 @@ presence() { rig_post "/rig/presence/$1" | jq -e --arg e "$1" '.presence == $e' 
 new_day() {
   alert_go "$1"
   presence unlocked
-  until_n 10 card_view
-  clear_pill
+  morning_away
+}
+morning_up() { page_has pill "Good morning"; }
+morning_gone() { ! morning_up; }
+# morning_away: the morning card, if one comes, is put away. Nothing else is: an alert that is up stays.
+morning_away() {
+  if until_n 10 morning_up; then
+    clear_pill
+    until_n 5 morning_gone
+  fi
 }
 # alert_begin: nothing on the screen, and neither the day's turn (4:00) nor its morning card (from
 # 6:00) inside the hour and a half these tests move the clock: the clock passes both first when they
@@ -5901,7 +5909,7 @@ a_mixed_alert() {
 # apart are one alert. Two meetings at one time are both named and the button is Today's; one at its
 # time to join beside another's 30-minute reminder has Join.
 alerts_at_once() {
-  local t=alerts_at_once why due rose at_due one=no other three same beside opened saw
+  local t=alerts_at_once why due rose at_due one=no other three same beside opened last saw
   alert_begin
   due=$(alert_due 15)
   why=$(alert_task "Ring Ana" "$due" && alert_put_off "Check budget" $((due - 60)))
@@ -5934,6 +5942,10 @@ alerts_at_once() {
     press_card
     until_n 5 joined_once "Retro"
     opened="$(links_opened "Retro") $(links_opened "Offsite")"
+    # Offsite's own time to join is answered here, or it would rise in a later test.
+    clear_pill
+    alert_at $((due + 3362)) "Offsite in 2 min"; last=$saw
+    clear_pill
     why=$(alert_verdict \
         "30 s before the due time" "Check budget" "$rose" \
         "30 s before the due time, one alert" "While you were away" "$rose" \
@@ -5943,7 +5955,8 @@ alerts_at_once() {
         "two meetings at once" "Hiring" "$same" \
         "two meetings at once, the button" "Open Today" "$same" \
         "a join beside a reminder" "Also: Offsite" "$beside" \
-        "a join beside a reminder, the button" "Join" "$beside"
+        "a join beside a reminder, the button" "Join" "$beside" \
+        "the other's own time to join" "Offsite in 2 min" "$last"
       state_verdict "Ana named at the due time" 1 "$(times_in "$at_due" "Ring Ana")" \
         "the reminder gone after its minute, the to-do later" yes "$one" \
         "two meetings at once: a Join" no "$(says "$same" "Join")" \
@@ -6066,17 +6079,18 @@ keys_after_a_dictation() {
 an_alert_outlives_a_restart() {
   local t=an_alert_outlives_a_restart why at up back quiet saw
   remind_begin
-  at=$(alert_due 3)
+  # Far enough for a start and its morning card to pass before it.
+  at=$(alert_due 10)
   why=$(alert_put_off "Renew visa" "$at")
   if [ -z "$why" ]; then
     alert_at $((at + 2)) "Renew visa"; up=$saw
-    if ! alert_restart $((at + 60)); then
+    if ! alert_restart "$at" 60; then
       why="the app did not start again"
     else
-      # The day's morning card may come first, and is then its alert (R-12).
-      back=$(alert_reads "Renew visa")
+      # The reminder's own words: a morning card names the to-do too.
+      back=$(alert_reads "Back now")
       clear_pill
-      if ! alert_restart $((at + 120)); then
+      if ! alert_restart "$at" 120; then
         why="the app did not start a second time"
       else
         quiet=$(alert_reads "Back now")
@@ -6089,13 +6103,21 @@ an_alert_outlives_a_restart() {
   clear_pill
   report "$t" "$why"
 }
-# alert_restart <s>: the app stopped and started again in the `cards` start, its clock at that time.
+# alert_restart <reminder s> <after s>: the app stopped and started again in the `cards` start, its
+# clock that long after a reminder's time. The new copy is back on the Mac's own day, whose morning card
+# may come again, since the last one ran on another day; and the reminder's day may bring its own. Both
+# are put away before the reminder's time, so neither is its alert (R-12) nor holds it back.
 alert_restart() {
   keep_keychain cards
   stop
   # The new copy's clock is the Mac's.
   alert_ahead=0
-  launch "$work/cards/scenario.toml" && alert_go "$1"
+  launch "$work/cards/scenario.toml" || return 1
+  # It read the runner's real screen as it opened.
+  presence displays-on && presence unlocked
+  morning_away
+  new_day $(($1 - 60))
+  alert_go $(($1 + $2))
 }
 # next_workday <s> <HH:MM>: that hour of the first Monday to Friday after the day of <s>, in seconds.
 next_workday() {
@@ -6107,8 +6129,6 @@ next_workday() {
   date -j -f "%F %H:%M:%S" "$at $2:00" +%s 2> /dev/null
 }
 morning_text() { js pill 'return document.body.innerText'; }
-morning_up() { page_has pill "Good morning"; }
-morning_gone() { ! morning_up; }
 # AC-9 (R-12): back at 9:20 with the card due, it shows, first the to-dos whose reminder and due time
 # passed, and no alert names them. A meeting takes its place with Join, and the card is back after it;
 # it goes when its to-dos have had their minute, and they alert no more. The next day's card, at 8:00,
@@ -6132,7 +6152,8 @@ morning_card_counts_as_the_alert() {
     until_n 10 morning_up
     card=$(morning_text)
     shot pill "$t"
-    alert_at $((day + 122)) "Standup"; join=$saw
+    # The morning card names the meeting too: only the alert counts its minutes.
+    alert_at $((day + 122)) "Standup in 2 min"; join=$saw
     press_card
     until_n 10 morning_up && back=yes
     until_n 75 morning_gone && gone=yes
@@ -6649,15 +6670,10 @@ put_off_comes_back_once() {
     until_n 75 alert_down "$title" && gone=yes
     alert_at $((at + 600)) "$title"; again=$saw
     gone_home
-    keep_keychain cards
-    stop
-    # The new copy's clock is the Mac's: it passes the reminder again.
-    alert_ahead=0
-    if ! launch "$work/cards/scenario.toml"; then
+    # The new copy's clock passes the reminder again.
+    if ! alert_restart "$at" 700; then
       why="the app did not start again"
     else
-      alert_go $((at + 700))
-      # The morning card may come first and names to-dos: only the reminder's own words count.
       restarted=$(alert_reads "Back now")
       clear_pill
       open_home home && until_n 20 home_titles_are today "$title|$other|Hang the lamp"
