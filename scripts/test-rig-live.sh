@@ -1386,6 +1386,62 @@ held 1 "issue 561: an unread field is red" 'rm value.txt'
 held 3 "issue 561: a run whose paste step did not paste is not measured" 'echo copied > paste/outcome.txt'
 held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/outcome.txt'
 
+# #1390: an app busy when the ⌘V comes reads the clipboard late, and still gets the dictation.
+late_paste() { # <want> <name> [setup]
+  local d="$scratch/s5-late" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  echo 'slow-paste sent=7 read=7' > "$d/held.txt"
+  printf 'Remind me.' > "$d/value.txt"
+  echo pasted > "$d/outcome.txt"
+  echo old > "$d/clip-before.txt"
+  echo old > "$d/clip-after.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  busy_app_paste_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+late_paste 0 "#1390: a busy app that gets the words, the clipboard back after, is green"
+late_paste 3 "#1390: no held ⌘V is not measured" ': > held.txt'
+late_paste 1 "#1390: a clipboard changed while the app was busy is red" 'echo "slow-paste sent=7 read=8" > held.txt'
+late_paste 1 "#1390: the old clipboard pasted instead is red" 'printf old > value.txt'
+late_paste 1 "#1390: nothing pasted is red" ': > value.txt'
+late_paste 1 "#1390: an unread field is red" 'rm value.txt'
+late_paste 1 "#1390: a dictation only copied is red" 'echo copied > outcome.txt'
+late_paste 1 "#1390: a clipboard that did not come back is red" 'echo "Remind me." > clip-after.txt'
+late_paste 1 "#1390: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
+
+# #1390 AC-3: something copied during the wait.
+d="$scratch/s5-copied"
+mkdir -p "$d"
+copy_not_measured() { local got=0; copy_kept_verdict "$1" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "#1390: no dictation to copy after is not measured" copy_not_measured "$d"
+echo new > "$d/copied.txt"; echo new > "$d/clip-after.txt"
+expect 0 "#1390: a copy after the dictation that stays is green" copy_kept_verdict "$d"
+echo old > "$d/clip-after.txt"
+expect 1 "#1390: a copy overwritten by the old clipboard is red" copy_kept_verdict "$d"
+
+# #1390 AC-6: the app quits with a dictation still on the clipboard.
+quitting() { # <want> <name> [setup]
+  local d="$scratch/s5-quit" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  echo old > "$d/clip-before.txt"
+  echo old > "$d/clip-after.txt"
+  echo 0 > "$d/code.txt"
+  echo 400 > "$d/took.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  quit_restores_clipboard_verdict "$d" > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+quitting 0 "#1390: the clipboard back after a quit is green"
+quitting 1 "#1390: the dictation left on the clipboard after a quit is red" 'echo "Remind me." > clip-after.txt'
+quitting 1 "#1390: an app that did not quit is red" 'rm code.txt'
+quitting 1 "#1390: an app that crashed is red" 'echo 139 > code.txt'
+quitting 1 "#1390: an unread clipboard at the quit proves nothing" ': > clip-before.txt; : > clip-after.txt'
+quitting 3 "#1390: no dictation on the clipboard is not measured" 'rm took.txt'
+quitting 3 "#1390: a quit as slow as the paste's own timer is not measured" 'echo 2100 > took.txt'
+quitting 1 "#1390: a slow quit that left the dictation is red" 'echo 2100 > took.txt; echo x > clip-after.txt'
+
 
 # --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
 # flick_file <file> <dir 1|-1> <points a frame> <frames> [fault] [first key]: a list of rows 70 pt
@@ -1614,6 +1670,9 @@ verdict_for() {
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_dictation_pastes_while_busy) echo panel_busy_paste_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
+    busy_app_gets_the_dictation) echo busy_app_paste_verdict ;;
+    a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
+    quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;
