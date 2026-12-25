@@ -85,11 +85,12 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
   cleanup. You pay them per use. Keys live in the macOS keychain, never in files or logs.
 - 🔌 **Connectors through MCP**: Google, GitHub, Linear, and any MCP server you add. On a server you
   add, tools that send or post start switched off.
-- 🔒 **A privacy boundary you can read.** Audio, the transcript, your dictionary, the app name and
-  the text before the cursor go to the providers you set up. A command also sends the date
-  and time zone, and your open to-do titles if it needs them. Text you select is sent to your model
-  provider only when you ask Hyper to edit it or say "this". Mail and calendar content goes to your own model
-  provider only when a summary, answer or draft you asked for needs it. Never password fields.
+- 🔒 **A privacy boundary you can read.** Your audio goes to your speech provider. The transcript,
+  your dictionary and the app name go to your model provider. A command or a question also sends the
+  date and time zone, the text you have selected, the earlier messages of that chat, and to-do and
+  meeting titles if it needs them. An edit sends the text you selected. Mail and calendar content
+  goes to your model provider only when a summary, answer or draft you asked for needs it. If you set
+  a fallback provider, it gets the same when the first one fails. Never password fields.
   **No telemetry**: **Report a problem** builds a bundle you read before you attach it to an issue
   yourself.
 
@@ -116,7 +117,7 @@ number links to its record; claims we have not earned yet are in the
 
 | | Target | Measured |
 | --- | --- | --- |
-| Quality, edits per 100 characters on the owner's 50 samples | at or below Wispr Flow's | 9.1, against Wispr Flow's 11.6 on the same samples, November 2026; Wispr Flow got more of the owner's own names right ([record](docs/results/2026-11-27-cleanup-levels.md)) |
+| Quality, edits per 100 characters on the owner's 50 samples | at or below Wispr Flow's | 9.1, against Wispr Flow's 11.6 on the same samples, November 2026 ([record](docs/results/2026-11-27-cleanup-levels.md)); in an earlier test Wispr Flow got 4 of 7 internal names right and HyperMe at most 1 ([record](docs/results/2026-11-26-wispr-comparison.md)) |
 | Key release to cleaned text | under 800 ms | 563 ms median, 867 ms at the 90th percentile, from 27 November to 9 December 2026 ([record](docs/results/2026-12-10-budgets-30-days.md)). Over the 7 days to 21 December, 539 ms median, and 21.3% of dictations over 800 ms ([record](docs/results/2026-12-21-perf-fluidity.md)) |
 | Key-down to recording | under 50 ms | **Not met:** 73 ms median, 124 ms at the 90th percentile, over the 7 days to 21 December 2026 ([record](docs/results/2026-12-21-perf-fluidity.md)); 83 ms median, and 24.7% over 150 ms, in the record before it ([record](docs/results/2026-12-10-budgets-30-days.md)) |
 | Idle memory | under 100 MB | About 55 MB with its WebKit helpers and no account connected, 21 December 2026 ([record](docs/results/2026-12-21-whole-app-idle.md)). Not measured with an account connected |
