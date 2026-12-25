@@ -36,8 +36,8 @@ const SLOW: Duration = Duration::from_secs(3);
 /// the text that was dictated.
 pub const AFTER_DICTATION: Duration = Duration::from_secs(30);
 
-/// No press counts for this long after "Transcribe?" or the question of Stop and delete shows: the
-/// second click of a double-click on what was there before is not an answer to it.
+/// No press counts for this long after "Transcribe?" or the question of Stop and delete shows, nor
+/// one on Keep going after its question does: it was meant for what was there before.
 pub const SETTLE: Duration = Duration::from_millis(500);
 
 /// "Transcribe?" while it is on the panel.
@@ -197,6 +197,8 @@ pub struct Held {
     asks: Vec<MeetingId>,
     /// The meeting whose question is on the sign, and since when.
     asked: Option<(MeetingId, At)>,
+    /// The recorder's card, and since when.
+    card: Option<(CardId, At)>,
     /// The meeting that is recorded.
     meeting: Option<MeetingId>,
     /// The meeting recorded last, whose question needs no other name.
@@ -224,11 +226,9 @@ impl Held {
         self.over = over.then(|| self.over.unwrap_or(now));
         // Answered on the page, or left there: one question, whichever place answers it.
         self.asks.retain(|id| waits(id));
-        self.asked = self.question(shown).cloned().map(|id| {
-            let same = self.asked.as_ref().filter(|(asked, _)| *asked == id);
-            let since = same.map_or(now, |(_, since)| *since);
-            (id, since)
-        });
+        self.asked = since(self.asked.take(), self.question(shown).cloned(), now);
+        let card = shown.and_then(|shown| shown.card).map(|card| card.id);
+        self.card = since(self.card.take(), card, now);
     }
 
     /// The meeting whose Stop and delete the sign asks about: none while it is red.
@@ -237,14 +237,15 @@ impl Held {
         self.asks.last().filter(|_| !red)
     }
 
-    /// Whether a press on this button counts: Keep and Delete only for the question on the sign, and
-    /// not before [`SETTLE`], since it comes up under the pointer that pressed Stop and delete.
+    /// Whether a press on this button counts: Keep, Delete and Keep going only for the question on the
+    /// sign, and not before [`SETTLE`], since it may come up under a pointer that presses Stop or Stop
+    /// and delete. Stop now counts at once: it means the same as Stop.
     pub fn counts(&self, act: &Act, now: At) -> bool {
-        let (Act::Keep(id) | Act::Delete(id)) = act else {
-            return true;
-        };
-        let asked = self.asked.as_ref();
-        asked.is_some_and(|(asked, since)| asked == id && now >= *since + SETTLE)
+        match act {
+            Act::Keep(id) | Act::Delete(id) => settled(self.asked.as_ref(), id, now),
+            Act::KeepGoing(id) => settled(self.card.as_ref(), id, now),
+            _ => true,
+        }
     }
 
     /// A click on the words of the sign. It opens or closes the sign of a meeting; on a question that
@@ -264,6 +265,18 @@ impl Held {
         self.asks.retain(|other| *other != id);
         self.asks.push(id);
     }
+}
+
+/// What shows now, and since when: `before` keeps its time while it is the same.
+fn since<T: PartialEq>(before: Option<(T, At)>, shows: Option<T>, now: At) -> Option<(T, At)> {
+    let shows = shows?;
+    let same = before.filter(|(before, _)| *before == shows);
+    Some(same.unwrap_or((shows, now)))
+}
+
+/// Whether this is what shows, and has for [`SETTLE`].
+fn settled<T: PartialEq>(shows: Option<&(T, At)>, id: &T, now: At) -> bool {
+    shows.is_some_and(|(shows, since)| shows == id && now >= *since + SETTLE)
 }
 
 /// The sign for what the recorder shows; `None` when there is nothing to show.
@@ -489,7 +502,38 @@ mod tests {
         let now = sign(Some(&shown), &held(&shown, s(10)), s(21)).unwrap();
         assert!(now.red);
         assert_eq!(now.text, "Call ended. Stopping in 29 s");
-        assert_eq!(now.acts, [Act::KeepGoing(card), Act::StopNow(card)]);
+        assert_eq!(now.acts, [Act::StopNow(card), Act::KeepGoing(card)]);
+    }
+
+    /// AC-6, R-14: the sign is open and somebody presses Stop as a question comes up. Stop now has its
+    /// place and counts at once; Keep going counts only once the question has been there 500 ms.
+    #[test]
+    fn a_click_meant_for_stop_never_goes_on() {
+        let mut shown = recorded(Hears::Sound);
+        let mut held = held(&shown, s(10));
+        held.clicked(s(11));
+        let first =
+            |shown: &Shown, held: &Held| sign(Some(shown), held, s(20)).unwrap().acts[0].clone();
+        assert_eq!(first(&shown, &held), Act::Stop(id("a")));
+        let settled = s(20) + SETTLE;
+        let early = settled - Duration::from_millis(1);
+        for (number, kind) in [(7, CardKind::CallEnded), (8, CardKind::StillThere)] {
+            let card = CardId::for_tests(number);
+            shown.card = Some(Card {
+                id: card,
+                kind,
+                until: s(50),
+            });
+            held.seen(Some(&shown), s(20), |_| true);
+            assert_eq!(first(&shown, &held), Act::StopNow(card));
+            assert!(held.counts(&Act::StopNow(card), s(20)));
+            // The countdown is drawn again, and it is the same question.
+            held.seen(Some(&shown), early, |_| true);
+            assert!(!held.counts(&Act::KeepGoing(card), early));
+            assert!(held.counts(&Act::KeepGoing(card), settled));
+        }
+        let gone = Act::KeepGoing(CardId::for_tests(7));
+        assert!(!held.counts(&gone, s(30)));
     }
 
     /// AC-38, R-21: Stop and delete asks once the recording is over. An answer on the page takes the
