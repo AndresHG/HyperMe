@@ -82,6 +82,10 @@ proposal is that it does not, but on 24 December he said that the rule comes bac
 memory back: `run.py rounds`, three calls in one process, held to section 8 of the spec (15% of a core, 400 MB) and to at most 10 MB more than
 before the first, 10 seconds after each, as in the plan, and also 2 minutes after, as the spec asks of a meeting that has closed. Apple's service may have 10 MB more at the end. If it breaks one, the numbers go to him first.
 
+**A first try of that, not counted** (25 December, 14:34 to 14:55 UTC, a8de04f): the one-minute load went from 1.9 to 9.6, and at 8 or more a run
+does not count. It gave 1.5 to 1.6% of a core and 113 MB at most. The memory was 48 MB before, and after the three calls 98, 48 and 104 MB at 10 seconds, and 73, 48
+and 84 MB at 2 minutes, where the limit is 58. So it may well break that limit when it is counted.
+
 ## What he would have accepted with the careful level
 
 - **It closes nothing at first.** On his first 10 calls it only writes down when it would have closed. That is not built yet.

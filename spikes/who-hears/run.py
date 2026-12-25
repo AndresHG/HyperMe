@@ -207,7 +207,7 @@ def rounds(out):
         mine = next(((t, footprint(p)) for p, t, _, _ in rows if p == run.pid), None)
         if phase and phase is phases[-1] and mine and mine[1] is not None:  # taken inside one phase, whole
             phase[1].append((time.time(), *mine, *[sum(v) for v in zip((0, 0), *[(t, m) for _, t, m, c in rows if c == "aned"])]))
-            load.append(os.getloadavg()[0])
+            load.append((len(phases), os.getloadavg()[0]))
         time.sleep(.5)
     if run.returncode or [p for p, _ in phases] != ["ready"] + ["loading", "hearing", "released"] * 3 or not phases[0][1] or any(not s for p, s in phases if p in ("hearing", "released")):
         raise SystemExit("the three calls did not end well: nothing is judged")
@@ -217,10 +217,10 @@ def rounds(out):
         ten, two = (next(s for s in off if s[0] - off[0][0] >= wait) for wait in (10, 120))
         got.append(dict(core=100 * (on[-1][1] - on[0][1] + on[-1][3] - on[0][3]) / (on[-1][0] - on[0][0]),
                         peak=max(s[2] + max(0, s[4] - aned) for s in loads + on), ten=ten[2], after=two[2], aned=two[4]))
-    print(f"before: {before:.0f} MB, Apple's service {aned:.0f} MB; load {min(load):.1f} to {max(load):.1f}")
+    print(f"before: {before:.0f} MB, Apple's service {aned:.0f} MB; load {min(l for _, l in load):.1f} to {max(l for _, l in load):.1f}")
     for n, r in enumerate(got):
-        print(f"call {n + 1}: {r['core']:.1f}% of a core, {r['peak']:.0f} MB at most; after 10 s {r['ten']:.0f} MB, after 2 minutes {r['after']:.0f} MB, Apple's service {r['aned']:.0f} MB")
-    print("NOT COUNTED: the load went to 8 or over" if max(load) >= 8 else "limits broken: " + ("; ".join(held(got, before, aned)) or "none"))
+        print(f"call {n + 1}: {r['core']:.1f}% of a core, {r['peak']:.0f} MB at most; after 10 s {r['ten']:.0f} MB, after 2 minutes {r['after']:.0f} MB, Apple's service {r['aned']:.0f} MB; load up to {max(l for p, l in load if (p - 2) // 3 == n):.1f}")
+    print("NOT COUNTED: the load went to 8 or over" if max(l for _, l in load) >= 8 else "limits broken: " + ("; ".join(held(got, before, aned)) or "none"))
 
 
 def judge(out):
