@@ -1020,15 +1020,16 @@ near() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; exit !(d <= 2 && d >= -2) }
 # PANEL_AGAIN_ROUNDS rounds. Not measured when fewer than two rounds ended open: then hardly an opening came right after a close. After the
 # last, ⌥Space opens the panel with the cursor in the box (box.jsonl), a click on Hyper closes it,
 # and a real letter lands in the fixture's field. Says each fault. #1508: rounds.txt holds only rounds
-# whose click macOS took; the others are in not-taken.txt and are said, never counted.
+# whose click macOS took, press and release; the others are in not-taken.txt and are said, never
+# counted, and there too the three agree.
 PANEL_AGAIN_ROUNDS=8
 # How many rounds, in all, are done again because macOS never took their click (#1508).
 PANEL_AGAIN_REPEATS=2
 # again_rounds <folder>: the rounds of panel_again_verdict, with the panel open. The gesture's click is
 # let go about 420 ms after it starts, so it starts first and Esc comes from well before to just after.
-# A round whose click macOS did not take (the gesture ends with a status other than 0) proves nothing
-# about a click and an Esc together: it goes to not-taken.txt and is done again, PANEL_AGAIN_REPEATS
-# times in all, and then the rounds end. One whose click was taken is never done again, however it ended.
+# A round whose click macOS did not take (the gesture ends with 3, #1221) proves nothing about a click
+# and an Esc together: it goes to not-taken.txt and is done again, PANEL_AGAIN_REPEATS times in all, and
+# then the rounds end. One whose click was taken is never done again, however it ended.
 again_rounds() {
   local d=$1 n click took window line repeats=0
   for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
@@ -1052,11 +1053,13 @@ again_rounds() {
       window=no
       native_panel_shown && window=yes
       line="$n window=$window rust=$(rig_get /rig/panel-selection | jq -r '.open' 2> /dev/null) hyper=$(rig_get /rig/panel-log | jq -r '[.[] | select(.what == "hyper_side")] | last.open' 2> /dev/null)"
-      if [ "$took" = 0 ]; then
+      if [ "$took" != 3 ]; then
+        # Any other status is the helper's own fault: red, never done again.
+        if [ "$took" != 0 ]; then line="$line gesture=$took"; fi
         echo "$line" >> "$d/rounds.txt"
         break
       fi
-      echo "$line gesture=$took" >> "$d/not-taken.txt"
+      echo "$line" >> "$d/not-taken.txt"
       if [ "$repeats" -ge "$PANEL_AGAIN_REPEATS" ]; then return 0; fi
       repeats=$((repeats + 1))
     done
@@ -1066,14 +1069,21 @@ panel_again_verdict() {
   local d=$1 bad=0 n line before after
   [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
   if [ -s "$d/not-taken.txt" ]; then
-    echo "macOS did not take the click of these rounds, which are not counted: $(paste -s -d ';' "$d/not-taken.txt")"
+    echo "macOS did not take the click's press or its release in these rounds, which are not counted: $(paste -s -d ';' "$d/not-taken.txt")"
+    # The Esc alone, or half a click, must leave the three agreeing too: doing a round again hides no fault.
+    if grep -vqE '^[0-9]+ window=(yes rust=true hyper=true|no rust=false hyper=false)$' "$d/not-taken.txt"; then
+      echo "in one of them the panel's window, Rust and Hyper do not agree"
+      bad=1
+    fi
   fi
-  echo "$(grep -c . "$d/rounds.txt" 2> /dev/null) of $PANEL_AGAIN_ROUNDS rounds had a click macOS took"
+  n=$(grep -cv ' gesture=' "$d/rounds.txt" 2> /dev/null)
+  echo "${n:-0} of $PANEL_AGAIN_ROUNDS rounds had a click macOS took"
   for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
     line=$(grep "^$n " "$d/rounds.txt" 2> /dev/null)
     case "$line" in
       "$n window=yes rust=true hyper=true" | "$n window=no rust=false hyper=false") ;;
       "") echo "round $n was not read"; bad=1 ;;
+      *" gesture="*) echo "the gesture helper failed in round $n: $line"; bad=1 ;;
       *) echo "after Esc and a click on Hyper at once the panel's window, Rust and Hyper do not agree: $line"; bad=1 ;;
     esac
   done

@@ -1326,7 +1326,7 @@ cat > "$scratch/again-gesture" << 'SH'
 #!/usr/bin/env bash
 [ "$1" = click ] || exit 0
 echo click >> "$AGAIN/clicks"
-case " $LOST " in *" $(grep -c . "$AGAIN/clicks") "*) exit 3 ;; esac
+case " $LOST " in *" $(grep -c . "$AGAIN/clicks") "*) exit "${STATUS:-3}" ;; esac
 SH
 chmod +x "$scratch/again-gesture"
 # again_case <want> <rounds counted> <clicks> <name> <the clicks lost> [<shell that changes the app>]
@@ -1360,6 +1360,9 @@ again_case 0 8 9 "#1508: a round whose click macOS never took is said and done a
 again_case 1 5 8 "#1508: more clicks lost than the limit is red, and the rounds end" "6 7 8"
 again_case 1 8 8 "#1508: a round whose click was taken and ends wrong is red and not done again" "" \
   "rig_get() { case \"\$1\" in */panel-selection) echo '{\"open\":false}' ;; *) echo '[{\"what\":\"hyper_side\",\"open\":true}]' ;; esac; }"
+again_case 1 8 9 "#1508: a round whose click was lost and ends wrong is red, though done again" 6 \
+  "native_panel_shown() { [ \"\$(grep -c . \"\$AGAIN/clicks\")\" != 6 ]; }"
+again_case 1 7 8 "#1508: a gesture that fails another way is red and not done again" 6 "export STATUS=1"
 s5_case 1 "#1271: an answer that could not be read is red" again panel_again_verdict 'sed -i.bak "6s/rust=false/rust=/" rounds.txt'
 s5_case 1 "#1271: a panel that does not close at the end is red" again panel_again_verdict 'rm gone'
 s5_case 1 "#1271: a letter that did not reach the fixture at the end is red" again panel_again_verdict "s5_state 1 1 0,0 5 > after.state"
