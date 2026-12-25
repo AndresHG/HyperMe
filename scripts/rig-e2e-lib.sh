@@ -723,7 +723,7 @@ esc_ends_a_stalled_dictation() {
 # all the sound up to its end and none after it (48000 bytes a second). Says each fault.
 held_loop_verdict() {
   local bad=0
-  if [ "$2" != done ]; then echo "the dictation is '$2', not done"; bad=1; fi
+  if [ "$2" != "done" ]; then echo "the dictation is '$2', not done"; bad=1; fi
   if [ "${3:-0}" -lt $((($1 - 1) * 48000)) ] || [ "${3:-0}" -gt $((($1 + 2) * 48000)) ]; then
     echo "$((${3:-0} / 48000)) s of sound kept, not $1"
     bad=1
