@@ -1,15 +1,16 @@
-//! Alerts: the cards shown shortly before a meeting starts or a task is due, and once more at its
-//! time (specs/1291-alerts, slice 1). What is planned is decided in `hyperme_core::alerts` and
-//! kept in the task store; here is what the app remembers beside it, and the card's words.
+//! Alerts: what Hyper says on its own of a to-do or a meeting (specs/1291-alerts). What is planned,
+//! when it shows and its words are decided in `hyperme_core::alerts`; the moments are kept in the
+//! task store. Here is what the app remembers beside them.
 
-use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use hyperme_core::alerts::{self, PlanTime, State};
+use hyperme_core::alerts::{self, Conditions, Enter, Input, PlanTime, Speaker, State};
 use hyperme_core::scheduler::Nudge;
 use hyperme_platform::task_store::AlertPlan;
 
 use super::*;
+use crate::pill::{AlertUp, AlertView};
 
 /// Where "Open Today" on a card goes.
 pub const TODAY_LINK: &str = "hyperme://home/today";
@@ -25,23 +26,24 @@ pub struct Alerts {
 #[derive(Default)]
 struct Kept {
     /// The last plan, with the tasks and meetings it was made from: the rows hold no titles, so
-    /// with the store failing a card takes its words from here.
+    /// with the store failing an alert takes its words from here.
     plan: AlertPlan,
-    /// Alerts on the screen, or held behind the panel. Their rows stay open until they leave, so
-    /// they come back after a crash; until then no plan asks for them again.
-    up: HashSet<String>,
+    speaker: Speaker,
     /// The last plan could not reach the store: said once in Diagnostics.
     failing: bool,
 }
 
-/// What a plan leaves the app to do.
-#[derive(Debug, Default)]
-pub struct Planned {
-    /// The alerts to come, for the scheduler's timer.
-    pub nudges: Vec<Nudge>,
-    /// Alerts on the screen or held that no longer apply: their task was done, dropped or moved,
-    /// or their meeting was. They leave without a mark (R-16).
-    pub gone: Vec<String>,
+/// What the app does now about the alert ([`Alerts::say`]).
+#[derive(Debug)]
+pub struct Said {
+    /// These had their time: [`Alerts::left`] as let go.
+    pub let_go: Vec<String>,
+    /// The card to have on screen, and what it is about; `None` for none.
+    pub alert: Option<(AlertView, AlertUp)>,
+    pub mark: Vec<String>,
+    pub unmark: Vec<String>,
+    /// Ask again after this.
+    pub again: Option<Duration>,
 }
 
 impl Alerts {
@@ -57,8 +59,9 @@ impl Alerts {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Plans again from the store, or from the last plan while the store fails.
-    pub fn plan(&self, time: &dyn PlanTime) -> Planned {
+    /// Plans again from the store, or from the last plan while the store fails. Returns when what
+    /// waits changes by itself: each moment that comes, or has nothing more to say.
+    pub fn plan(&self, time: &dyn PlanTime) -> Vec<Nudge> {
         let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
         let planned = self.store.plan_alerts(time);
         let now = time.plan_now();
@@ -78,111 +81,88 @@ impl Alerts {
                 kept.plan.rows = alerts::reconcile(&plan.rows, &wanted, now);
             }
         }
-        let rows = kept.plan.rows.clone();
-        let open = alerts::next(&rows);
-        let applies: HashSet<&str> = open.iter().map(|r| r.key.as_str()).collect();
-        let gone = (kept.up.iter())
-            .filter(|key| !applies.contains(key.as_str()))
-            .cloned()
-            .collect();
-        kept.up.retain(|key| applies.contains(key.as_str()));
-        let nudges = open
-            .iter()
-            .filter(|r| !kept.up.contains(&r.key))
-            .map(|r| Nudge {
-                id: r.key.clone(),
-                at: r.at,
+        alerts::next(&kept.plan.rows)
+            .into_iter()
+            .flat_map(|row| {
+                [Some(row.at), row.until]
+                    .into_iter()
+                    .flatten()
+                    .filter(|at| *at > now)
+                    .map(|at| Nudge {
+                        id: row.key.clone(),
+                        at,
+                    })
             })
-            .collect();
-        Planned { nudges, gone }
+            .collect()
     }
 
-    /// The card of the alert `key`, as the last plan has it, which is now up; `None` when it was
-    /// answered, is up already or has nothing left to say.
-    pub fn rise(&self, key: &str, time: &dyn PlanTime) -> Option<crate::pill::AlertView> {
-        if self.kept().up.contains(key) {
-            return None;
+    /// What the alert should be now, with `up` the moments of the one on screen.
+    pub fn say(
+        &self,
+        up: &[String],
+        conditions: Conditions,
+        input: Input,
+        time: &dyn PlanTime,
+    ) -> Said {
+        let mut kept = self.kept();
+        let Kept { plan, speaker, .. } = &mut *kept;
+        let at = time.plan_now();
+        let now = alerts::Now {
+            conditions,
+            at,
+            instant: Instant::now(),
+            input,
+        };
+        let said = speaker.say(&plan.rows, &plan.tasks, &plan.meetings, up, &now);
+        let alert = said.alert.map(|view| {
+            let words = alerts::words(&view, said.while_away, at, time);
+            let join = match view.enter {
+                Enter::Join(meeting) => alerts::join_link(meeting),
+                Enter::OpenToday => None,
+            };
+            let card = AlertView {
+                title: words.title,
+                detail: words.detail,
+                action: if join.is_some() { "Join" } else { "Open Today" }.to_owned(),
+                link: Some(join.unwrap_or(TODAY_LINK).to_owned()),
+                copy: None,
+            };
+            let up = AlertUp {
+                joins: join.map(|_| alerts::joins(&view)),
+                keys: view.keys,
+                clicks: said.clicks,
+            };
+            (card, up)
+        });
+        Said {
+            let_go: said.let_go,
+            alert,
+            mark: said.mark,
+            unmark: said.unmark,
+            again: said.again,
         }
-        let card = self.card(key, time)?;
-        self.kept().up.insert(key.to_owned());
-        Some(card)
     }
 
-    /// The card of the alert `key` in the words of this moment, or `None` when it has nothing left
-    /// to say. A held card is worded again as it rises: it may say "now" an hour late otherwise.
-    pub fn card(&self, key: &str, time: &dyn PlanTime) -> Option<crate::pill::AlertView> {
-        let kept = self.kept();
-        let plan = &kept.plan;
-        (plan.rows.iter())
-            .any(|r| r.key == key && r.state == State::Open)
-            .then(|| nudge_card(key, &plan.meetings, &plan.tasks, time.plan_now(), time))?
-    }
-
-    /// The alert `key` left the screen, answered or let go: written down now.
-    pub fn left(&self, key: &str, state: State, now: UtcDateTime) {
+    /// The moments `keys` were answered or let go: written down now.
+    pub fn left(&self, keys: &[String], state: State, now: UtcDateTime) {
         let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
         {
             let mut kept = self.kept();
-            kept.up.remove(key);
-            kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now);
+            for key in keys {
+                kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now);
+            }
         }
-        self.store.close_alert(key, state, now);
+        for key in keys {
+            self.store.close_alert(key, state, now);
+        }
     }
-}
 
-/// The card of the alert `key` at `now`: "Weekly planning in 2 min" with Join, or a task's title
-/// with its due time and Open Today. `None` when the meeting or task is gone or has moved.
-pub fn nudge_card(
-    key: &str,
-    meetings: &[sync::Meeting],
-    tasks: &[hyperme_core::tasks::Task],
-    now: UtcDateTime,
-    zone: &dyn Zone,
-) -> Option<crate::pill::AlertView> {
-    let minutes = |at: UtcDateTime| ((at - now).whole_seconds() + 59).max(60) / 60;
-    if let Some(m) = meetings.iter().find(|m| alerts::join_key(m) == key) {
-        let join = alerts::join_link(m);
-        return Some(crate::pill::AlertView {
-            title: if m.start > now {
-                format!("{} in {} min", m.title, minutes(m.start))
-            } else {
-                format!("{} started at {}", m.title, hhmm(m.start, zone))
-            },
-            detail: format!("{}–{}", hhmm(m.start, zone), hhmm(m.end, zone)),
-            action: if join.is_some() { "Join" } else { "Open Today" }.to_owned(),
-            link: Some(join.unwrap_or(TODAY_LINK).to_owned()),
-            copy: None,
-        });
+    /// The user opened Today: what the alert showed is let go (R-9). Returns whether any was.
+    pub fn looked(&self, now: UtcDateTime) -> bool {
+        let shown = self.kept().speaker.looked();
+        self.left(&shown, State::LetGo, now);
+        !shown.is_empty()
     }
-    let (task, ahead) = tasks
-        .iter()
-        .filter(|t| t.status == hyperme_core::tasks::Status::Open)
-        .find_map(|t| {
-            let is = |k: Option<String>| k.as_deref() == Some(key);
-            let ahead = is(alerts::ahead_key(t));
-            (ahead || is(alerts::on_time_key(t))).then_some((t, ahead))
-        })?;
-    let due = alerts::due_at(task, zone)?;
-    let day = |at: UtcDateTime| at.to_offset(zone.offset_at(at)).date();
-    let at = hhmm(due, zone);
-    let detail = if ahead {
-        format!("Due at {at} · in {} min", minutes(due))
-    } else if now - due < time::SignedDuration::MINUTE {
-        format!("Due at {at} · now")
-    } else if day(due) == day(now) {
-        format!("Due at {at}")
-    } else {
-        let day = day(due);
-        let weekday = &day.weekday().to_string()[..3];
-        format!("Due {weekday} {}, {at}", day.day())
-    };
-    Some(crate::pill::AlertView {
-        title: task.title.clone(),
-        detail,
-        action: "Open Today".to_owned(),
-        link: Some(TODAY_LINK.to_owned()),
-        copy: None,
-    })
 }
 
 // --- Home's Today (slice 8) -----------------------------------------------------------------

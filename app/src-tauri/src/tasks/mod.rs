@@ -43,6 +43,13 @@ pub(crate) use crate::rig::clock::RigClock as AppClock;
 #[cfg(not(feature = "rig"))]
 pub(crate) use hyperme_platform::presence::MacClock as AppClock;
 
+/// In a rig build, somebody is always at the Mac unless a test says otherwise
+/// (`POST /rig/presence/<event>`, spec 1291 slice 2c): a hosted Mac has no hand on it.
+#[cfg(feature = "rig")]
+pub(crate) use crate::rig::clock::input;
+#[cfg(not(feature = "rig"))]
+pub(crate) use hyperme_platform::presence::last_input as input;
+
 /// The scheduler's control channel and the store, kept while the app runs.
 pub struct Tasks {
     commands: tokio::sync::mpsc::UnboundedSender<hyperme_core::scheduler::Command>,
@@ -262,6 +269,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
             }
         });
     }
+    tauri::async_runtime::spawn(keep_the_alert(app.clone(), alerts.clone()));
     tauri::async_runtime::spawn(async move {
         let jobs = match job_table(&app, &store).await {
             Ok(jobs) => jobs,
@@ -429,6 +437,12 @@ pub(crate) fn command_rules(
 /// what arrived until now is no longer "new", and Today's part of the mark on Hyper clears;
 /// Home's dot follows the mark, so it stays while a waiting item is unseen (AC-12).
 pub(crate) fn today_seen(app: &tauri::AppHandle) {
+    // An alert that is up is being looked at (specs/1291-alerts, R-9).
+    if let Ok(tasks) = tasks_on(app)
+        && tasks.alerts.looked(AppClock.now())
+    {
+        plan_nudges(app);
+    }
     {
         // A read of Today that began before this look no longer sets the dot (review of PR 538).
         let mut reads = lock_reads();
@@ -552,15 +566,8 @@ impl Ui for AppUi {
             crate::runtime::rise_on_its_own(&self.0, view, crate::pill::OwnCard::morning());
         }
     }
-    fn nudge(&self, id: &str, card: &crate::pill::AlertView) {
-        crate::runtime::rise_on_its_own(
-            &self.0,
-            crate::pill::Card::Alert(card.clone()),
-            crate::pill::OwnCard::nudge(id),
-        );
-    }
-    fn gone(&self, id: &str) {
-        crate::runtime::withdraw_alert(&self.0, id);
+    fn alerts(&self) {
+        alerts_changed();
     }
     fn sync_ended(&self, job: &str) {
         // ⌘R may start again, and an open Calendar reloads (spec 232, R-17, R-19).
@@ -578,29 +585,45 @@ pub(crate) fn plan_nudges(app: &tauri::AppHandle) {
     }
 }
 
-/// The card of the alert `key` in the words of now, for one that was held; `None` when it has
-/// nothing left to say.
-pub(crate) fn alert_card(app: &tauri::AppHandle, key: &str) -> Option<crate::pill::AlertView> {
-    tasks_on(app).ok()?.alerts.card(key, &AppClock)
+/// Something the alert depends on changed: the plan, who is there, what is on the panel, a
+/// dictation (specs/1291-alerts, section 5). Any thread, any lock held; many at once are one.
+pub(crate) fn alerts_changed() {
+    ALERTS_CHANGED.notify_one();
 }
 
-/// An alert left the screen, answered or let go (specs/1291-alerts, R-7): it never speaks again,
-/// and answered before its task was due, neither does the one at its time. An answer is written
-/// before this returns, so a quit cannot lose it. One let go is written aside: a dictation may be
-/// what took its place, and must not wait for the store.
-pub(crate) fn alert_left(app: &tauri::AppHandle, key: &str, state: hyperme_core::alerts::State) {
+static ALERTS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The one place that decides what alert is up, for the life of the app: asked by
+/// [`alerts_changed`], and by its own wait only while an alert is up (R-70).
+async fn keep_the_alert(app: tauri::AppHandle, alerts: Arc<Alerts>) {
+    let mut again: Option<std::time::Duration> = None;
+    loop {
+        match again {
+            Some(wait) => {
+                let _ = tokio::time::timeout(wait, ALERTS_CHANGED.notified()).await;
+            }
+            None => ALERTS_CHANGED.notified().await,
+        }
+        again = crate::runtime::say_alert(&app, &alerts);
+    }
+}
+
+/// The moments `keys` left, answered or let go (specs/1291-alerts, R-7, R-9): they never speak
+/// again, and a to-do answered before it was due is silent at its time. Written before this
+/// returns, so a quit cannot lose an answer.
+pub(crate) fn alert_left(
+    app: &tauri::AppHandle,
+    keys: &[String],
+    state: hyperme_core::alerts::State,
+) {
     let Ok(tasks) = tasks_on(app) else {
         return;
     };
-    let now = AppClock.now();
+    tasks.alerts.left(keys, state, AppClock.now());
     if state == hyperme_core::alerts::State::Answered {
-        tasks.alerts.left(key, state, now);
-        plan_nudges(app);
-        return;
+        for key in keys {
+            crate::waiting_mark::answered(app, &crate::pill::alert_mark(key).0);
+        }
     }
-    let (alerts, app, key) = (tasks.alerts.clone(), app.clone(), key.to_owned());
-    tauri::async_runtime::spawn_blocking(move || {
-        alerts.left(&key, state, now);
-        plan_nudges(&app);
-    });
+    plan_nudges(app);
 }

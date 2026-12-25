@@ -541,6 +541,11 @@ pub mod mac {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spot);
     }
 
+    /// Nobody can see the screen: asleep, locked, or its displays are off (spec 1291, "Away").
+    pub fn away() -> bool {
+        !awake().on()
+    }
+
     fn awake() -> std::sync::MutexGuard<'static, Awake> {
         AWAKE
             .lock()
@@ -590,6 +595,7 @@ pub mod mac {
 
     /// Sends the answer as it is when the main thread gets to it, so two sends never cross.
     fn send_awake(app: &AppHandle) {
+        crate::tasks::alerts_changed();
         let _ = app.run_on_main_thread(|| {
             let on = awake().on();
             with_native(|b| b.set_awake(on));

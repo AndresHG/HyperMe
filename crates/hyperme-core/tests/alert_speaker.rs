@@ -497,3 +497,18 @@ fn a_mixed_alert() {
     mac.ask();
     assert_eq!(mac.says(), ("2 to-dos", "Call Ana, Send the whole…"));
 }
+
+/// AC-11 (R-6), costly failure: held while Hyper works on something asked for, it is looked at again
+/// by itself, for a work that ends with nothing to show; with nothing waiting, it is not.
+#[test]
+fn held_by_work_it_looks_again() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+    mac.set(|c| c.working = true);
+    assert_eq!(mac.again, None);
+    mac.wait(70);
+    assert!(mac.up.is_empty());
+    // It ends, and nobody says so.
+    mac.conditions.working = false;
+    mac.wait(10);
+    assert_eq!(mac.names(), ["Call Ana"]);
+}

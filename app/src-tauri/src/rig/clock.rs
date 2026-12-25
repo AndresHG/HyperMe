@@ -1,10 +1,10 @@
 //! Spec 1291, slice 1a: a clock an end to end test moves, so none waits for real minutes, and a
-//! task store that fails. Only in a rig build; a release reads `MacClock` (`tasks::AppClock`).
+//! task store that fails; slice 2c, who is at the Mac. Only in a rig build; a release reads `MacClock` (`tasks::AppClock`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hyperme_core::schedule::Zone;
-use hyperme_core::scheduler::Clock;
+use hyperme_core::scheduler::{Clock, PresenceEvent};
 use hyperme_platform::presence::MacClock;
 use serde_json::json;
 use time::{Duration, UtcDateTime, UtcOffset};
@@ -16,6 +16,59 @@ pub(super) static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// How far ahead of the Mac's clock [`RigClock`] runs, in milliseconds.
 static AHEAD: AtomicU64 = AtomicU64::new(0);
+
+/// When the pretend user left the Mac and when they last touched a key ([`input`]).
+static HANDS: std::sync::Mutex<Hands> = std::sync::Mutex::new(Hands {
+    left: None,
+    key: None,
+});
+
+#[derive(Clone, Copy)]
+struct Hands {
+    left: Option<std::time::Instant>,
+    key: Option<std::time::Instant>,
+}
+
+/// The input an alert reads in a rig build: somebody is there until `nobody`, and again from
+/// `pointer` or `key` on.
+pub(crate) fn input() -> hyperme_core::alerts::Input {
+    let hands = *HANDS.lock().unwrap_or_else(|p| p.into_inner());
+    let since = |at: std::time::Instant| at.elapsed();
+    // Gone for as long as nobody is there takes, before the alert rises too.
+    let gone = |at| hyperme_core::alerts::NOBODY + since(at);
+    let any = hands.left.map(gone).unwrap_or_default();
+    let key = hands.key.map_or(std::time::Duration::MAX, since);
+    hyperme_core::alerts::Input {
+        any: any.min(key),
+        key,
+    }
+}
+
+/// What `POST /rig/presence/<word>` does: an event of the presence stream, or a pretend hand.
+fn presence(word: &str) -> Option<Result<PresenceEvent, Hands>> {
+    let now = Some(std::time::Instant::now());
+    Some(match word {
+        "asleep" => Ok(PresenceEvent::Asleep),
+        "woke" => Ok(PresenceEvent::Woke),
+        "locked" => Ok(PresenceEvent::Locked),
+        "unlocked" => Ok(PresenceEvent::Unlocked),
+        "displays-off" => Ok(PresenceEvent::DisplaysOff),
+        "displays-on" => Ok(PresenceEvent::DisplaysOn),
+        "nobody" => Err(Hands {
+            left: now,
+            key: None,
+        }),
+        "pointer" => Err(Hands {
+            left: None,
+            key: None,
+        }),
+        "key" => Err(Hands {
+            left: None,
+            key: now,
+        }),
+        _ => return None,
+    })
+}
 
 /// The furthest a test moves the clock: 31 days.
 const MOST: u64 = 31 * 86_400_000;
@@ -59,6 +112,10 @@ impl Clock for RigClock {
 /// - `POST /rig/task-store-fault/<on|off>`: every read and write of the app's task store fails, or
 ///   works again with what it held. 202, `{"task_store_fails": …}`; 400 for any other state, 503
 ///   while the app has no store.
+/// - `POST /rig/presence/<event>` (slice 2c): `asleep`, `woke`, `locked`, `unlocked`,
+///   `displays-off` and `displays-on` go on the presence stream as if macOS had sent them;
+///   `nobody`, `pointer` and `key` are what [`input`] reads: nobody at the Mac, or the first touch
+///   of somebody. 202, `{"presence": <event>}`; 400 for any other word, 503 before the stream runs.
 pub(super) fn request(
     line: &str,
     app: Option<&tauri::AppHandle>,
@@ -87,6 +144,18 @@ pub(super) fn request(
                 Err(_) => not_yet(),
             },
         );
+    }
+    if let Some(event) = word("POST /rig/presence/") {
+        match presence(event) {
+            None => return Some(bad("no such presence event")),
+            Some(Ok(event)) => {
+                if !hyperme_platform::presence::rig_event(event) {
+                    return Some(not_yet());
+                }
+            }
+            Some(Err(hands)) => *HANDS.lock().unwrap_or_else(|p| p.into_inner()) = hands,
+        }
+        return Some(("202 Accepted", json!({"presence": event}).to_string()));
     }
     if let Some(state) = word("POST /rig/task-store-fault/") {
         let on = match state {
@@ -165,6 +234,12 @@ mod tests {
         );
         assert_eq!(
             post("/rig/task-store-fault/on").unwrap().0,
+            "503 Service Unavailable"
+        );
+        // Slice 2c: `presence.rs`'s stream does not run here.
+        assert_eq!(post("/rig/presence/gone").unwrap().0, "400 Bad Request");
+        assert_eq!(
+            post("/rig/presence/locked").unwrap().0,
             "503 Service Unavailable"
         );
         assert!(post("/rig/clock-ahead/5").is_none());

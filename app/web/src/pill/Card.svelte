@@ -89,7 +89,10 @@
       <div class="text">{card.detail}</div>
     {:else}
       <h1><span class="bad">!</span> {card.title}</h1>
-      <div class="line strong">{card.detail}</div>
+      <!-- Spec 1291, R-10: a second line has the rest, under "Also". -->
+      {#each card.detail.split('\n') as line, i (i)}
+        <div class="line strong">{line}</div>
+      {/each}
     {/if}
     <div class="keys">
       <button class="main" onclick={() => commands.cardAction()}>{card.action}{#if held}<kbd>↵</kbd>{/if}</button>
