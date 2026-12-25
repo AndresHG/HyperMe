@@ -16,6 +16,7 @@ use crate::sample_store::SampleStore;
 use crate::task_store::SqliteTaskStore;
 
 /// The other places that may hold the words.
+#[derive(Debug)]
 pub struct Places<'a> {
     pub history: &'a mut SqliteHistory,
     pub samples: &'a mut SampleStore,
