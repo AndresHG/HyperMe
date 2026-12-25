@@ -1,5 +1,6 @@
-"""`run.py dry`: the counting and the rule on made-up answers and made-up sound (tones, noise, silence). Needs no download."""
-import sys, tempfile
+"""`run.py dry`: the counting and the rule on made-up answers and made-up sound (tones, noise, silence,
+one sentence by the Mac's voice, written to a file and never played). Needs no download."""
+import json, sys, tempfile
 from pathlib import Path
 import numpy as np
 import run, sound
@@ -31,9 +32,9 @@ def counting():
     yield same("classifier: one window of its length", run.yes("classifier", (.4, 1), windows), 1.5)
     yield same("classifier: the other length has its own", run.yes("classifier", (.4, 3), windows), None)
     voice, empty = dict(kind="soft", first=0), dict(kind="empty", first=0)
-    yield same("a failure is a voice missed", run.answer("level", (6, .2), voice, None), False)
+    yield same("a failure is a voice missed", run.answer("level", (6, .2), voice, {"error": "x"}), False)
     yield same("a failure keeps an empty call open", run.answer("level", (6, .2), empty, {"error": "x"}), True)
-    yield same("yeses and totals by kind", run.count("level", (6, .2), [voice, voice, empty], [two, None, scores(60)]), {"soft": [1, 2], "empty": [0, 1]})
+    yield same("yeses and totals by kind", run.count("level", (6, .2), [voice, voice, empty], [two, {"error": "x"}, scores(60)]), {"soft": [1, 2], "empty": [0, 1]})
 
 
 def rule():
@@ -58,6 +59,57 @@ def rule():
     yield same("nothing passed", "second round" in run.verdict({}), True)
 
 
+def stops(what, *args):
+    try:
+        what(*args)
+    except SystemExit:
+        return True
+    return False
+
+
+def sets():
+    """What `make` builds: a far voice in its own room, and nothing in both sets."""
+    v, n = sound.Voices.__new__(sound.Voices), 1000
+    v.rng, v.turn, v.home = np.random.default_rng(1), {}, {"a": "M1", "b": "M2", "c": "M1"}
+    v.rooms = {"M1": [np.full(n, .1)], "M2": [np.full(n, .2)]}  # each room known by its value
+    v.sound = {f"{m}.Array1-01": np.zeros(9 * sound.RATE) for m in v.rooms}
+    v.lists = {("en", "short"): {a: [(m, 1, 2)] * 4 for a, m in v.home.items()}}
+    got = [v.distant("en", True, n) for _ in range(6)]
+    yield same("make: each far voice has the room of its own meeting", [(who, float(bed[0]), m) for _, who, bed, m in got],
+               [("a", .1, "M1"), ("b", .2, "M2"), ("c", .1, "M1")] * 2)
+    yield same("make: the voices of a start are of one meeting", {v.distant("en", True, 1, "M1")[1] for _ in range(4)}, {"a", "c"})
+    clip = lambda who, bed="M1", homes=("M1",): dict(kind="far", lang="en", file="x", who=who, bed=bed, homes=list(homes))
+    start = lambda homes: {**clip("a,c", homes=homes), "kind": "talk", "away": True}
+    yield same("make: good sets pass", sound.wrong([clip("a")], [clip("b"), start(["M1", "M1"])]), [])
+    yield same("make: the room of another meeting stops it", len(sound.wrong([clip("a", "M2")], [])), 1)
+    yield same("make: a start of two meetings stops it", len(sound.wrong([], [start(["M1", "M2"])])), 1)
+    yield same("make: a person in both sets stops it", sound.wrong([clip("c")], [start(["M1"])]), ["in both sets: c"])
+    mac = dict(kind="normal", lang="es", who="Mónica")
+    yield same("make: one of the Mac's voices in both stops it", sound.wrong([mac], [mac]), ["in both sets: Mónica"])
+    lists = {k: {w for l in s["voices"].values() for w in l} | set(s["singers"]) | set(sound.SPEAKERS[k]) | set(s["meetings"]) for k, s in sound.SETS.items()}
+    yield same("the lists of the two sets share nobody", lists["tune"] & lists["judge"], set())
+
+
+def deaths(tmp):
+    """A program that dies halfway, or leaves a file out, stops the run and nothing is written."""
+    real, items = run.tool, [dict(kind="soft", first=0, file=f"{n}.wav") for n in range(2)]
+    one = """print('{"n":0,"scores":[]}')"""
+    for which in ("tune", "judge"):
+        (tmp / f"{which}.json").write_text(json.dumps(dict(items=items)))
+    try:
+        for name, script in (("dies halfway", one + "; raise SystemExit(3)"), ("leaves a file out", one)):
+            run.tool = lambda *_, **__: [sys.executable, "-c", script]
+            yield same(f"tune: a program that {name} stops it, no lines written", (stops(run.tune, tmp), (tmp / "lines.json").exists()), (True, False))
+            for f in ("lines", "costs"):
+                (tmp / f"{f}.json").write_text("{}")
+            yield same(f"judge: a program that {name} stops it, nothing kept", (stops(run.judge, tmp), (tmp / "judged.json").exists()), (True, False))
+            (tmp / "lines.json").unlink()
+        run.tool = lambda *_, **__: [sys.executable, "-c", one + """; print('{"n":1,"error":"x"}')"""]
+        yield same("an error told for one file is an answer", ["error" in g for g in run.hear("level", [0, 1])], [False, True])
+    finally:
+        run.tool = real
+
+
 def heard(tmp):
     """Through the two programs and the codec, with known sound: this also answers whether they take 16 kHz and 16 kbps."""
     rng, n = np.random.default_rng(1), 15 * sound.RATE
@@ -65,10 +117,20 @@ def heard(tmp):
     hiss = sound.noise(n, -65, rng)
     bed = hiss.copy()
     sound.place(bed, sound.at(tone, -50), 8)
-    files = {"zeros": np.zeros(n), "hiss": hiss, "tone": bed}
+    voice = sound.say("Mónica", "Buenos días a todos, hoy quiero repasar el estado de la página.", tmp)
+    talk, began = hiss.copy(), 8 * sound.RATE
+    sound.place(talk, sound.at(voice, -50), 8)
+    files = {"zeros": np.zeros(n), "hiss": hiss, "tone": bed, "voice": talk}
     files |= {f"{k}, codec": sound.codec(s, tmp) for k, s in list(files.items())}
     for i, s in enumerate(files.values()):
         sound.save(tmp / f"{i}.wav", s)
+    back = sound.load(tmp / f"{list(files).index('voice')}.wav")  # measured in the file, not in what was meant
+    level = 10 * np.log10(10 ** (sound.db(back[began:began + len(voice)]) / 10) - 10 ** -6.5)
+    yield same("a voice of -50 dB over a hiss of -65 measures so", bool(abs(level + 50) < .5), True)
+    n20 = sound.RATE // 50
+    begins = next((k * .02 for k in range(len(back) // n20) if sound.db(back[k * n20:(k + 1) * n20]) > -58), 0)
+    first = 8 + sound.LEAD
+    yield same("and its first word is where the list says, within 0.2 s", first - .021 <= begins <= first + .2, True)
     paths = [tmp / f"{i}.wav" for i in range(len(files))]
     if not run.RUST.exists() or not run.SWIFT.exists():
         yield same("both programs are built (README.md)", False, True)
@@ -79,6 +141,8 @@ def heard(tmp):
     yield same("level: and not before", run.yes("level", (6, .2), got["level"]["tone"], 0, 8.0), None)
     yield same("codec: the tone is still there at its second", abs((run.yes("level", (9, .2), got["level"]["tone, codec"]) or 0) - 8.2) <= .11, True)
     yield same("earshot: 937 frames in 15 s", len(got["earshot"]["hiss"]["scores"]), 937)
+    for o in ("earshot", "classifier"):
+        yield same(f"{o}: hears that voice at its easiest line", run.yes(o, run.LINES[o][0], got[o]["voice"], first) is not None, True)
     ends = {w: v for w, v in got["classifier"]["hiss"].get("windows", {}).items()}
     yield same("classifier: answers at 16 kHz with windows of 1 and 3 s", [bool(ends.get(w)) and abs(ends[w][0][0] - int(w)) < .1 for w in ("1", "3")], [True, True])
     print("     windows end at", {w: [round(t, 2) for t, _ in v[:4]] for w, v in ends.items()})
@@ -86,7 +150,7 @@ def heard(tmp):
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
-        bad = [*counting(), *rule(), *heard(Path(tmp))].count(False)
+        bad = [*counting(), *rule(), *sets(), *deaths(Path(tmp)), *heard(Path(tmp))].count(False)
     if bad:
         sys.exit(f"{bad} wrong")
     print("all as expected")

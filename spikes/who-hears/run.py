@@ -41,7 +41,7 @@ def yes(option, line, got, since=0.0, until=1e9):
 
 def answer(option, line, item, got):
     """Yes or no for one file. A failure is always the wrong answer: a voice missed, or an empty call kept open."""
-    if got is None or "error" in got:
+    if "error" in got:
         return item["kind"] not in SPEECH + ("talk", "spain")
     return yes(option, line, got, item["first"]) is not None
 
@@ -115,12 +115,15 @@ def check(data, note):
 
 
 def hear(option, files):
-    """What the option gave for each file, or None for the ones it never answered."""
+    """What the option gave for each file: an error is an answer too. A program that dies or leaves a file out stops the run,
+    before anything is written: that is not the detector failing."""
     r = subprocess.run(tool(option, "hear", *files), stdout=subprocess.PIPE, text=True)
+    if r.returncode:
+        raise SystemExit(f"{option} ended with {r.returncode} after {len(r.stdout.splitlines())} of {len(files)} files: nothing is kept")
     got = {g["n"]: g for g in map(json.loads, r.stdout.splitlines())}
-    if not got:
-        raise SystemExit(f"{option} did not start")
-    return [got.get(n) for n in range(len(files))]
+    if sorted(got) != list(range(len(files))):
+        raise SystemExit(f"{option} answered {len(got)} of {len(files)} files: nothing is kept")
+    return [got[n] for n in range(len(files))]
 
 
 def heard(out, which):
@@ -141,7 +144,7 @@ def tune(out):
         for i, c in enumerate(counts):
             print(f"| {o} | {SAID[o].format(*LINES[o][i])} | " + " | ".join(f"{c[k][0]} of {c[k][1]}" for k in kinds) + f" | {'**taken**' if i == place else ''} |")
     (out / "lines.json").write_text(json.dumps(lines))
-    print("\nFailures:", {o: sum(g is None or "error" in g for g in by[o]) for o in ORDER})
+    print("\nFailures:", {o: sum("error" in g for g in by[o]) for o in ORDER})
     print("Out, with no line left:", [o for o in ORDER if lines[o] is None] or "none")
 
 
@@ -200,7 +203,7 @@ def tables(items, by, lines, costs):
     row("its line", [SAID[o].format(*lines[o]) for o in options])
     for k in SPEECH + ("talk", "keys", "music", "quiet", "zeros", "empty", "typing", "spain"):
         row(k, [share(o, lambda i: i["kind"] == k) for o in options])
-    row("Failures", [sum(g is None or "error" in g for g in by[o]) for o in options])
+    row("Failures", [sum("error" in g for g in by[o]) for o in options])
     row("Nothing (today)", ["no meeting is ever closed"] * len(options))
     head("The same, in parts", "Part")
     parts = [("lang", ("es", "en")), ("codec", (False, True)), ("short", (False, True)), ("made", (False, True)), ("room", (-65, -60, -55)),
@@ -213,9 +216,10 @@ def tables(items, by, lines, costs):
                     row(f"{k}, {part} {v}", [share(o, want) for o in options])
     head("When, and who", "What")
     speech = [n for n, i in enumerate(items) if i["kind"] in SPEECH]
-    good = lambda o, n: by[o][n] is not None and "error" not in by[o][n]
+    good = lambda o, n: "error" not in by[o][n]
     early = lambda o, kinds: sum(good(o, n) and yes(o, lines[o], by[o][n], 0, 5) is not None for n, i in enumerate(items) if i["clip"] and i["kind"] in kinds)
-    row("yes in the 5 s before a voice", [f"{early(o, SPEECH)} of {len(speech)}" for o in options])
+    for k in SPEECH:
+        row(f"yes in the 5 s before a voice, {k}", [f"{early(o, (k,))} of {sum(i['kind'] == k for i in items)}" for o in options])
     row("yes in the 5 s before keys or music", [f"{early(o, FALSE)} of {sum(i['kind'] in FALSE for i in items)}" for o in options])
     late = {o: [t - items[n]["first"] for n in speech if good(o, n) and (t := yes(o, lines[o], by[o][n], items[n]["first"])) is not None] for o in options}
     row("seconds after the first word, median and worst", [f"{statistics.median(late[o]):.1f}, {max(late[o]):.1f}" if late[o] else "-" for o in options])
@@ -250,8 +254,12 @@ def main():
         import sound
         check(data, False)
         out.mkdir(exist_ok=True)
-        for which in ("tune", "judge"):
-            print(which, *sound.make(data, out, which))
+        sets = {which: sound.make(data, out, which) for which in ("tune", "judge")}
+        if why := sound.wrong(sets["tune"]["items"], sets["judge"]["items"]):
+            raise SystemExit("the sets are not as the plan says, and are not to be used:\n" + "\n".join(why))
+        for which, made in sets.items():  # without these lists no other step begins
+            (out / f"{which}.json").write_text(json.dumps(made, ensure_ascii=False, indent=1))
+            print(which, len(made["items"]), "files", made["sha256"])
     elif what in ("tune", "cost", "judge"):
         {"tune": tune, "cost": cost, "judge": judge}[what](out)
     elif what == "dry":

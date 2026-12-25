@@ -159,7 +159,7 @@ class Voices:
     """The people of one set. Nobody's sentence is given twice."""
 
     def __init__(self, data, which, tmp, rng):
-        self.tmp, self.rng, self.turn, self.lists, self.rooms = tmp, rng, {}, {}, []
+        self.tmp, self.rng, self.turn, self.lists, self.rooms, self.home = tmp, rng, {}, {}, {}, {}
         self.sound = {f"{m}.{mic}": read(data / f"{m}.{mic}.wav", tmp) for m in SETS[which]["meetings"] for mic in ("Mix-Headset", "Array1-01")}
         self.levels, people = [], []
         notes = zipfile.ZipFile(data / "ami_public_manual_1.6.2.zip")
@@ -175,6 +175,7 @@ class Voices:
                     sounds[a] = [(x, y) for x, y, _ in all_]
                     said[a] = sorted((x, y) for x, y, e in all_ if e.tag == "w" and not e.get("punc") and y > x)
             people += said
+            self.home |= dict.fromkeys(said, m)
             table = self.sound[f"{m}.Array1-01"]
             for a, words in said.items():
                 others = [s for b in sounds if b != a for s in sounds[b]]
@@ -185,13 +186,13 @@ class Voices:
                         self.put("en", "long", a, (m, x, long))
                     elif short:
                         self.put("en", "short", a, (m, x, short))
-            end = None
+            self.rooms[m], end = [], None
             for x, y in sorted(s for b in sounds.values() for s in b):
                 if end is not None and x - end >= 2:
-                    self.rooms.append(table[int((end + .5) * RATE):int((x - .5) * RATE)])
+                    self.rooms[m].append(table[int((end + .5) * RATE):int((x - .5) * RATE)])
                 end = max(end or 0, y)
+            assert sum(map(len, self.rooms[m])) > 5 * RATE, f"{m}: under 5 s of its table microphone with nobody speaking"
         assert len(set(people)) == 4 * len(SETS[which]["meetings"]), f"the meetings share people: {sorted(people)}"
-        assert sum(map(len, self.rooms)) > 5 * RATE, "under 5 s of AMI's tables with nobody speaking"
         self.zips = {}
         for z in (zipfile.ZipFile(data / "es_ar_male.zip"), zipfile.ZipFile(data / "es_weather_messages.zip")):
             text = dict(l.split("\t", 1) for n in z.namelist() if n.endswith(".tsv") for l in z.read(n).decode().splitlines() if "\t" in l)
@@ -219,15 +220,16 @@ class Voices:
     def put(self, lang, shape, who, what):
         self.lists.setdefault((lang, shape), {}).setdefault(who, []).append(what)
 
-    def take(self, lang, short, mic):
-        """The next person's next piece: the sound, and who. By turns, so that all are heard about as often."""
+    def take(self, lang, short, mic, meeting=None):
+        """The next person's next piece: the sound, and who. By turns, so that all are heard about as often.
+        `meeting`: only somebody of that one."""
         by = self.lists[lang, "short" if short else "long"]
         self.turn[lang] = self.turn.get(lang, -1) + 1
-        order = sorted(by)
+        order = sorted(a for a in by if meeting is None or self.home[a] == meeting)
         order = order[self.turn[lang] % len(order):] + order[:self.turn[lang] % len(order)]
         who = next((a for a in order if by[a]), None)
         if who is None:
-            raise SystemExit(f"no more pieces of {lang}, {'short' if short else 'long'}: the plan needs more than these files hold")
+            raise SystemExit(f"no more pieces of {lang}, {'short' if short else 'long'}: the plan needs more than {meeting or 'these files'} can give")
         what = by[who].pop()
         if lang == "en":
             m, a, b = what
@@ -239,11 +241,20 @@ class Voices:
         s = np.concatenate(parts[:-1])
         return s[:int((LEAD + self.rng.uniform(1, 2)) * RATE)] if short else s[:10 * RATE], who
 
-    def table_room(self, n):
-        """AMI's table microphone with nobody speaking, pieces joined over 40 ms until there is enough."""
-        out, k = np.zeros(0), int(.04 * RATE)
+    def distant(self, lang, short, n, meeting=None):
+        """A far voice, who, `n` samples of its room, and the meeting of that room: always the voice's own, or the
+        background would jump at the first word. In Spanish the room is made up, and there is no meeting."""
+        if lang == "en":
+            v, who = self.take(lang, short, "Array1-01", meeting)
+            return v, who, self.table_room(n, self.home[who]), self.home[who]
+        v, who = self.take(lang, short, None)
+        return at(far(v, self.rng), self.level), who, noise(n, -60, self.rng), None
+
+    def table_room(self, n, meeting):
+        """The table microphone of one meeting with nobody speaking, pieces joined over 40 ms until there is enough."""
+        out, k, rooms = np.zeros(0), int(.04 * RATE), self.rooms[meeting]
         while len(out) < n:
-            s = self.rooms[int(self.rng.integers(len(self.rooms)))].astype(np.float64)
+            s = rooms[int(self.rng.integers(len(rooms)))].astype(np.float64)
             if len(out):
                 up = np.linspace(0, 1, k)
                 out[-k:] = out[-k:] * np.sqrt(1 - up ** 2) + s[:k] * up
@@ -252,8 +263,28 @@ class Voices:
         return out[:n]
 
 
+def say(voice, text, tmp):
+    """One of the Mac's voices, to a file. Never played."""
+    f = tmp / "say.wav"
+    f.unlink(missing_ok=True)
+    r = subprocess.run(["say", "-v", voice, "-o", str(f), f"--data-format=LEI16@{RATE}", text], capture_output=True, text=True)
+    if r.returncode or not f.exists() or f.stat().st_size < 5000:
+        raise SystemExit(f"this Mac has no voice {voice}: {r.stderr.strip()}")
+    return trim(load(f))
+
+
+def wrong(tune, judge):
+    """What may not be in the two sets, read from their lists: a voice or a song in both, a room that is not the voice's."""
+    who = lambda items: {w for i in items for w in i.get("who", "").split(",")} - {"", "chords"}
+    why = [f"in both sets: {w}" for w in sorted(who(tune) & who(judge))]
+    for i in tune + judge:
+        if i.get("lang") == "en" and (i["kind"] == "far" or i.get("away")) and set(i["homes"]) != {i["bed"]}:
+            why.append(f"{i['file']}: the room of {i['bed']} under voices of {', '.join(sorted(set(i['homes'])))}")
+    return why
+
+
 def make(data, out, which):
-    """480 clips and 44 starts in all, of both sets. The numbers of the files are in mixed order."""
+    """480 clips and 44 starts in all, of both sets. The numbers of the files are in mixed order. Gives the list of them."""
     this, judge = SETS[which], which == "judge"
     rng, d, tmp = np.random.default_rng(this["seed"]), out / which, out / "tmp"
     d.mkdir(parents=True, exist_ok=False); tmp.mkdir(exist_ok=True)
@@ -261,14 +292,6 @@ def make(data, out, which):
     songs = [(s, read(data / s["file"], tmp)) for s in json.loads(Path(__file__).with_name("sources.json").read_text()) if s.get("set") == which]
     lines = {l: [p for p in (LIVE / f"{l}-{this['text']}.txt").read_text().split("\n") if len(p.split()) > 15] for l in ("es", "en")}
     CLIP = 15 * RATE
-
-    def say(voice, text):
-        f = tmp / "say.wav"
-        f.unlink(missing_ok=True)
-        r = subprocess.run(["say", "-v", voice, "-o", str(f), f"--data-format=LEI16@{RATE}", text], capture_output=True, text=True)
-        if r.returncode or not f.exists() or f.stat().st_size < 5000:
-            raise SystemExit(f"this Mac has no voice {voice}: {r.stderr.strip()}")
-        return trim(load(f))
 
     def shares(n, langs=("es", "en")):
         """Half and half of each thing in each language, dealt at random so that no two go together."""
@@ -292,20 +315,13 @@ def make(data, out, which):
         v, who = people.take(lang, short, "Mix-Headset")
         return at(v, rng.uniform(-55, -45)), who, -65 if low else -60
 
-    def distant(lang, short, n):
-        if lang == "en":
-            v, who = people.take(lang, short, "Array1-01")
-            return v, who, people.table_room(n), True
-        v, who = people.take(lang, short, None)
-        return at(far(v, rng), people.level), who, noise(n, -60, rng), False
-
     normal, count = [], {}
     for r in shares(40 if judge else 20):
         l = r["lang"]
         if r["made"]:
             k = count[l, r["short"]] = count.get((l, r["short"]), -1) + 1
             who, texts = this["voices"][l][k % len(this["voices"][l])], this["short"][l] if r["short"] else lines[l]
-            v = say(who, texts[k % len(texts)])[:(2 if r["short"] else 10) * RATE]
+            v = say(who, texts[k % len(texts)], tmp)[:(2 if r["short"] else 10) * RATE]
         else:
             v, who = people.take(l, r["short"], "Mix-Headset")
         normal.append((r, v, who))
@@ -313,7 +329,7 @@ def make(data, out, which):
         bed, t = noise(CLIP, -60, rng), start_of(r["short"])
         place(bed, at(v, rng.uniform(-42, -20)), t)
         add(bed, "normal", t + LEAD, who=who, **{k: r[k] for k in ("lang", "short", "codec", "made")})
-    murmur = np.concatenate([say(this["voices"][l][0], " ".join(lines[l][:2])) for l in ("es", "en")])[::-1]
+    murmur = np.concatenate([say(this["voices"][l][0], " ".join(lines[l][:2]), tmp) for l in ("es", "en")])[::-1]
     for i, (r, v, who) in enumerate(normal):  # the same voices, now under a noise
         under = ("keys", "murmur", "fan")[i % 3]
         s = {"keys": lambda: keys(CLIP, -45, rng), "fan": lambda: fan(CLIP, -45, rng),
@@ -332,8 +348,10 @@ def make(data, out, which):
             bed, own = noise(CLIP, hiss, rng), False
             about["room"] = hiss
         else:
-            v, who, bed, own = distant(r["lang"], r["short"], CLIP)
-        place(bed, v, t, own)
+            v, who, bed, own = people.distant(r["lang"], r["short"], CLIP)
+            if own:
+                about.update(bed=own, homes=[people.home[who]])
+        place(bed, v, t, bool(own))
         add(bed, "spain" if r["lang"] == "spain" else kind, t + LEAD, who=who, **about)
     for r in shares(40 if judge else 20, ("-",)):
         bed = noise(CLIP, -60, rng)
@@ -347,7 +365,7 @@ def make(data, out, which):
             s, sung, who = chords(10 * RATE, level, rng), k % 4 == 0, "chords"
             if sung:
                 who = this["singers"][k // 4 % len(this["singers"])]
-                place(s, at(say(who, " ".join(lines[r["lang"]][k % len(lines[r["lang"]])].split()[:14])), level + 3), 0)
+                place(s, at(say(who, " ".join(lines[r["lang"]][k % len(lines[r["lang"]])].split()[:14]), tmp), level + 3), 0)
         else:
             song, whole = songs[k % len(songs)]
             i = int(rng.uniform(.1, .85) * (len(whole) - 10 * RATE))
@@ -366,20 +384,22 @@ def make(data, out, which):
         add(noise(START, level, rng), "empty", 0, clip=False, room=level)
     for k in range(10 if judge else 2):
         # 7 turns of 1 to 2 s, one in each seventh of the 5 minutes. In 3 of the 10 the first comes at once.
-        lang, away, bed, who = ("es", "en")[k // 2 % 2] if judge else ("es", "en")[k], k % 2 == 1, None, []
+        # A far one in English is one meeting: its room, and its people.
+        lang, away, bed, own, who = ("es", "en")[k // 2 % 2] if judge else ("es", "en")[k], k % 2 == 1, None, None, []
         times = [i * 300 / 7 + rng.uniform(10, 300 / 7 - 4) for i in range(7)]
         if judge and k in (0, 3, 6):
             times[0] = rng.uniform(0, .9)
         for t in times:
             if away:
-                v, a, room, own = distant(lang, True, START if bed is None else 1)
+                v, a, room, own = people.distant(lang, True, START if bed is None else 1, own)
             else:
-                (v, a, hiss), own = soft(lang, True, k // 4 % 2 == 0), False
+                v, a, hiss = soft(lang, True, k // 4 % 2 == 0)
                 room = noise(START, hiss, rng) if bed is None else None
             bed = room if bed is None else bed
-            place(bed, v, t, own)
+            place(bed, v, t, bool(own))
             who.append(a)
-        add(bed, "talk", times[0] + LEAD, clip=False, lang=lang, away=away, at_once=times[0] < 1, who=",".join(who))
+        add(bed, "talk", times[0] + LEAD, clip=False, lang=lang, away=away, at_once=times[0] < 1, who=",".join(who),
+            **(dict(bed=own, homes=[people.home[a] for a in who]) if own else {}))
     for k in range(10 if judge else 2):
         bed = noise(START, -60, rng)
         for i in range(10):
@@ -394,5 +414,4 @@ def make(data, out, which):
         about["file"] = f"{n:03}.wav"
         (tmp / f"item-{made_as}.wav").rename(d / about["file"])
         whole.update((d / about["file"]).read_bytes())
-    (out / f"{which}.json").write_text(json.dumps(dict(sha256=whole.hexdigest(), far_level=people.level, items=[a for _, a in mixed]), ensure_ascii=False, indent=1))
-    return whole.hexdigest(), len(items)
+    return dict(sha256=whole.hexdigest(), far_level=people.level, items=[a for _, a in mixed])

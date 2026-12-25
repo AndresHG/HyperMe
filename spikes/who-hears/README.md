@@ -19,20 +19,23 @@ It needs a Mac, `python3` with numpy, and some 2.5 GB of disk: 0.95 to download,
 
 ## Run, from this folder, in this order
 
-Build (it downloads `earshot`, 56 KB), then the part that needs no other download:
+Build (it downloads `earshot`, 56 KB):
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release --locked && swiftc -O -swift-version 5 classifier.swift -o classifier
 ```
 
-```bash
-python3 -B run.py dry
-```
-
-**Before any sound is heard**, compare `labels.txt` with Apple's own list, correct it and commit it:
+**Before any sound is heard**, compare `labels.txt` with Apple's own list, correct it and commit it. The classifier
+stops at a label it does not know:
 
 ```bash
 ./classifier known
+```
+
+The part that needs no other download. All of it has to be `ok`:
+
+```bash
+python3 -B run.py dry
 ```
 
 With the downloads in `~/.hyperme-private/who-hears`, their fingerprints. The songs' are known. OpenSLR and AMI give
@@ -48,7 +51,9 @@ Then the run. `judge` hears the judging set once; asked again, it only prints:
 python3 -B run.py make && python3 -B run.py tune && python3 -B run.py cost && python3 -B run.py judge
 ```
 
-If `make` stops halfway, delete `out/` and begin again: the seed gives the same clips.
+If `make` stops, delete `out/` and begin again: the seed gives the same clips. It also stops if a voice or a song is in
+both sets, or a far voice is not in the room of its own meeting. If a program dies or leaves a file out, `tune` and
+`judge` stop and keep nothing: run them again.
 
 ## What the plan does not say, and what was done
 
@@ -60,6 +65,4 @@ If `make` stops halfway, delete `out/` and begin again: the seed gives the same 
 - **The 3 from Spain** get 6 clips besides, outside every limit.
 - **The classifier's windows** overlap by half, Apple's default.
 - **"Says yes more easily"**: the lower first number, then the lower second one.
-- **"Gives the memory back"**: at most 10 MB over what it had before, 10 seconds after.
-- **The budget of a call** is held against the detector alone, not on top of what a call already costs.
 - **The made-up far room** is of 60 m³, with the strength of the echo worked out from the distance.

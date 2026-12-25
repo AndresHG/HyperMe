@@ -192,7 +192,9 @@ The judging set is not opened before all lines are written down.
 3. Pure zeros are never a voice, and at least 9 of the 10 starts with only room and hiss close. If
    not, the rule would never run for him.
 4. **The first load in a new process** takes 3 seconds at the worst of its 10. Sound waits for it meanwhile, and there is room for about 5 seconds of a call.
-5. It stays inside the budget of a call (15% of a core, 400 MB, spec section 8) and gives the memory back.
+5. It stays inside the budget of a call (15% of a core, 400 MB, spec section 8), held against the detector alone and not on
+   top of what a call already costs, and gives the memory back: 10 seconds after it is let go, at most 10 MB more than
+   before it was loaded.
 
 **Among those left:** the fewest yeses in the 80 clips of keys and music. Whatever is **within 4 clips of
 the best** is a tie with it, and in a tie the first of this list wins: careful level, `earshot`,
@@ -222,6 +224,8 @@ R-53 does (spec 12.1). This writing down is not built yet.
   never "it hears everybody".
 - **Speech turned down is not whispering**, a made-up room is not a real one, and AMI's people, all our
   real English, are mostly not native speakers. In Spanish only 3 of the 16 certain people are women. Far Spanish is the weakest number of all. That is why the last gate is his own calls.
+- **The quiet is easy for the careful level**: a steady made-up noise, where a real room creaks and hums. If it is wrong
+  there, a meeting stays open, which is the harmless mistake, and his ten calls show it.
 - **The first idea was `earshot`.** Against it: one author, and numbers of their own. The best case for the
   level: nothing to trust but plain code, and its mistakes are the harmless ones. The best case for the
   classifier: nothing to download, and it knows music. The best case for the recognizer: it passed already.
