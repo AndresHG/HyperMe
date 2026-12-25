@@ -311,6 +311,16 @@ impl SqliteHistory {
             held_undo: HashMap::new(),
         };
         store.recover()?;
+        if !store.settings.enabled {
+            // No Undo outlives a quit (#1486), so a cancelled dictation left by one goes now.
+            for id in store.ids(
+                "SELECT id FROM dictations
+                 WHERE state = 'failed' AND kind = 'cancelled' AND id > ?1",
+                0,
+            )? {
+                store.delete(id)?;
+            }
+        }
         store.cleanup()?;
         Ok(store)
     }

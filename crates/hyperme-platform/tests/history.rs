@@ -207,7 +207,7 @@ fn a_failed_undo_is_kept_as_a_failed_dictation() {
 }
 
 /// #1486 AC-3 (R-28): with history off, a cancelled dictation keeps its sound only while Undo is
-/// offered; one left by a quit in that time goes at a clean-up a minute later.
+/// offered: one left there goes at a clean-up a minute later, or at the next launch at once.
 #[test]
 fn history_off_keeps_a_cancelled_dictation_only_for_undo() {
     let dir = temp_dir("off-cancelled");
@@ -227,6 +227,14 @@ fn history_off_keeps_a_cancelled_dictation_only_for_undo() {
     clock.fetch_add(61_000, Ordering::SeqCst);
     store.cleanup().unwrap();
     assert!(store.items().unwrap().is_empty());
+    assert_eq!(audio_files(&dir), 0);
+
+    let id = store.begin(None).unwrap();
+    store.append(id, &tone(300)).unwrap();
+    store.cancelled(id).unwrap();
+    drop(store);
+    let (store, _) = open_store(&dir, off());
+    assert!(store.items().unwrap().is_empty(), "no Undo after a quit");
     assert_eq!(audio_files(&dir), 0);
 
     let dir = temp_dir("on-cancelled");
