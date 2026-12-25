@@ -535,7 +535,8 @@ async fn deleted_meanwhile() {
             };
             *when.lock().unwrap() = Some(Box::new(move |mac: &Mac| does(mac, chat, turn)));
             let source = format!("{chat}-{START}");
-            look(&mac).await.unwrap();
+            // The chat may have other questions.
+            assert_eq!(look(&mac).await, Ok(TEN), "{n} {connecting}");
             assert_eq!(mac.waiting(), [], "{n} {connecting}");
             let sent = mac.asked().iter().filter(|a| a.contains(LEADS)).count();
             assert_eq!(sent, usize::from(!connecting), "{n}");
