@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hyperme_core::config::{Config, DEFAULT_CONFIG, ResolvedTask};
+use hyperme_core::config::{Config, DEFAULT_CONFIG, ResolvedTask, Task};
 use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request};
 use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
 use hyperme_core::meeting_steps::{
@@ -29,6 +29,10 @@ use tracing::Instrument;
 const REPORT: &str = "I will send the report on Friday";
 const GROQ: &str = "https://api.groq.com/openai/v1";
 const LOCAL: &str = "[models.meeting_notes]\nprovider = \"local\"\nmodel = \"tiny\"\n";
+
+/// A model of the catalogue that is not marked as one that can hold to a form.
+const UNMARKED: &str =
+    "[models.meeting_notes]\nprovider = \"gemini\"\nmodel = \"gemini-3.5-flash-lite\"\n";
 
 /// Notes that quote [`REPORT`].
 const GOOD: &str = r#"{"title": "The report", "summary": [], "decisions": [], "open": [
@@ -105,7 +109,7 @@ impl MeetingReader for Reader {
     }
 
     fn model(&self) -> &str {
-        "fake"
+        "script"
     }
 
     async fn ready(&self, _: &str) -> Result<bool, Error> {
@@ -1018,9 +1022,13 @@ async fn the_text_goes_only_where_chosen() {
 /// 2-1c: the notes ask for the form only of a model whose entry says that it can hold to one.
 #[tokio::test]
 async fn the_form_is_asked_of_a_model_that_can() {
-    for (name, more, form) in [("can", "", true), ("cannot", LOCAL, false)] {
+    for (name, more, form) in [("can", "", true), ("cannot", UNMARKED, false)] {
         let place = Place::new(&format!("form-{name}"));
         place.set(Cloud, more);
+        let config = config(Cloud, more);
+        let task = config.task(Task::MeetingNotes);
+        let listed = config.listed_model(&task.provider, &task.model);
+        assert!(listed.is_some(), "{name}: {}", task.model);
         let id = place.meeting(Cloud, &[Step::Read]);
         place.steps.after(&id).await.unwrap();
         let press = place.steps.make_notes(&id, &place.button(&id)).await;
@@ -1054,6 +1062,63 @@ async fn cleanup_turned_off_between_the_two_requests() {
     assert_eq!(place.asked().len(), 1);
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
     assert_eq!(place.store.items(&id).unwrap().len(), 1);
+}
+
+/// AC-21 (R-27, R-28): the setting names another service while the first request is answered, of notes
+/// made by themselves or by a press. Nothing more goes to the old one, and nothing to the new one
+/// before the press that names it. What was checked of the first stays.
+#[tokio::test]
+async fn another_service_between_the_two_requests() {
+    for (name, cleanup) in [("by-itself", Cloud), ("pressed", Off)] {
+        let place = Place::new(&format!("other-service-{name}"));
+        place.set(cleanup, "");
+        *place.app.answer.lock().unwrap() = Ok(LOST);
+        let app = place.app.clone();
+        place.meanwhile(move || *app.config.lock().unwrap() = config(cleanup, LOCAL));
+        let id = place.meeting(cleanup, &by_themselves(|_| true));
+        place.steps.after(&id).await.unwrap();
+        if cleanup == Off {
+            assert!(place.asked().is_empty());
+            let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+            assert_eq!(pressed, Ok(Pressed::Ran));
+        }
+        assert_eq!(place.asked(), ["groq"], "{name}");
+        assert_eq!(place.state(&id, Step::Notes), Some(Done), "{name}");
+        assert_eq!(place.store.items(&id).unwrap().len(), 1, "{name}");
+        place.steps.left().await.unwrap();
+        assert_eq!(place.asked(), ["groq"], "{name}");
+
+        *place.app.answer.lock().unwrap() = Ok(GOOD);
+        let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+        assert_eq!(pressed, Ok(Pressed::Ran), "{name}");
+        assert_eq!(place.asked(), ["groq", "local"], "{name}");
+    }
+}
+
+/// AC-21 (R-25): a step that is done says which service and model made it, also when another one
+/// makes it again.
+#[tokio::test]
+async fn a_done_step_says_who_made_it() {
+    let place = Place::new("who-made-it");
+    let id = place.whole();
+    let groq = place.button(&id).names().model.clone();
+    assert!(!groq.is_empty());
+    let made_by = |step: Step| {
+        let lines = place.store.steps(&id).unwrap();
+        let line = lines.into_iter().find(|l| l.step == step).unwrap();
+        assert_eq!(line.state, Done);
+        (line.service, line.model)
+    };
+    let by = |service: &str, model: &str| (service.to_owned(), model.to_owned());
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(made_by(Step::Read), by("fake", "script"));
+    assert_eq!(made_by(Step::Notes), by("groq", &groq));
+
+    place.set(Cloud, LOCAL);
+    let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+    assert_eq!(pressed, Ok(Pressed::Ran));
+    assert_eq!(made_by(Step::Read), by("fake", "script"));
+    assert_eq!(made_by(Step::Notes), by("local", "tiny"));
 }
 
 /// AC-21: words forgotten while the model answers are in no request after that.
@@ -1240,15 +1305,23 @@ async fn a_correction_in_the_middle() {
     assert_eq!(place.asked().len(), 3);
 }
 
-/// AC-21: a service that never answers fails the notes, which can then be asked for again.
+/// AC-21 (R-25): a service that never answers is waited for 10 minutes and no longer. Then the notes
+/// have failed, and can be asked for again.
 #[tokio::test(start_paused = true)]
 async fn a_service_that_never_answers() {
     let place = Place::new("no-answer");
     let id = place.whole();
     *place.app.gate.lock().unwrap() = Some(Arc::new(Notify::new()));
-    let hour = Duration::from_secs(3_600);
-    let ended = tokio::time::timeout(hour, place.steps.after(&id)).await;
-    assert!(ended.expect("it ends by itself").is_err());
+    let mut run = std::pin::pin!(place.steps.after(&id));
+    let just_before = Duration::from_secs(10 * 60 - 1);
+    let early = tokio::time::timeout(just_before, run.as_mut()).await;
+    assert!(early.is_err(), "it still waits");
+    assert_eq!(place.asked(), ["groq"]);
+    assert_eq!(place.state(&id, Step::Notes), Some(Running));
+    let ended = tokio::time::timeout(Duration::from_secs(2), run).await;
+    let error = ended.expect("it ends by itself").unwrap_err();
+    assert_eq!(error.message, "groq did not answer in time");
+    assert_eq!(place.asked(), ["groq"]);
     assert_eq!(place.state(&id, Step::Notes), Some(Failed));
 
     *place.app.gate.lock().unwrap() = None;
