@@ -53,6 +53,35 @@ pub fn millis(time: Duration) -> i64 {
     i64::try_from(time.as_millis()).unwrap_or(i64::MAX / 2)
 }
 
+/// How long the streams of one meeting may stay open (R-16). The capture renews it in
+/// [`MeetingCapture::open`] and [`MeetingCapture::keep_open`] and ends it in
+/// [`MeetingCapture::close`]. It asks it from a thread of its own, for the streams that are open
+/// and before it keeps one that macOS has just answered with.
+///
+/// Two rules for that thread:
+/// - It asks and keeps the stream under the lock that [`MeetingCapture::close`] takes. Else the
+///   close comes between the two, and the stream stays on.
+/// - Each start has a number, and an answer to any but the side's last one is closed. Else a side
+///   asked for again after a hang has two streams, and the close knows of one.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Lease {
+    until: Option<At>,
+}
+
+impl Lease {
+    pub fn renew(&mut self, now: At) {
+        self.until = Some(now + DEADLINE);
+    }
+
+    pub fn end(&mut self) {
+        self.until = None;
+    }
+
+    pub fn holds(&self, now: At) -> bool {
+        self.until.is_some_and(|until| now <= until)
+    }
+}
+
 /// The streams of a meeting. No call waits for macOS: what comes of it arrives as [`News`].
 /// Dropping it closes them.
 pub trait MeetingCapture {
@@ -64,7 +93,7 @@ pub trait MeetingCapture {
     fn close(&mut self, session: Session);
     /// The recorder is alive and records this meeting. Without it for [`DEADLINE`], the streams of
     /// that meeting close by themselves, from a thread of their own, and each side is told as
-    /// [`What::Lost`]. Each meeting has its own deadline: one never keeps another's stream open.
+    /// [`What::Lost`]. Each meeting has its own [`Lease`]: one never keeps another's stream open.
     fn keep_open(&mut self, session: &Session);
     /// Whether any stream is open or being opened now. The truth, not what was asked for (R-7).
     fn is_open(&self) -> bool;
