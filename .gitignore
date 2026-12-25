@@ -36,3 +36,6 @@ mutants.out*/
 
 # Built by spikes/localmeet (swiftc)
 spikes/localmeet/apple/applelive
+
+# Built by spikes/who-hears (swiftc)
+spikes/who-hears/classifier

@@ -1,0 +1,65 @@
+# who-hears
+
+The run of [who hears a voice](../../docs/research/2026-12-25-who-hears-a-voice.md) (issue
+[#1384](https://github.com/AndresHG/HyperMe/issues/1384)): the careful level, `earshot` and Apple's sound
+classifier on the same sound, by the rule written there. **Written on 25 December 2026; not built or run yet.**
+
+It never downloads, and opens no microphone, no system sound and no window. The sound stays in
+`~/.hyperme-private/who-hears` (or `$WHO_HEARS`), never in the repository; what it prints goes to `docs/results/`.
+It needs a Mac, `python3` with numpy, and some 2.5 GB of disk: 0.95 to download, 0.7 of clips, and room to work.
+
+| File | What |
+| --- | --- |
+| `sources.json` | What to download by hand: address, size, fingerprint |
+| `sound.py` | Makes the clips and the starts, with a fixed seed |
+| `src/main.rs` | The level and `earshot`: what each piece of sound scored |
+| `classifier.swift`, `labels.txt` | The same for Apple's classifier, and the labels that count as a person speaking |
+| `run.py` | The lines, the tuning, the limits, the tables |
+| `dry.py` | The same on made-up sound and made-up answers, with known results |
+
+## Run, from this folder, in this order
+
+Build (it downloads `earshot`, 56 KB), then the part that needs no other download:
+
+```bash
+CARGO_INCREMENTAL=0 cargo build --release --locked && swiftc -O -swift-version 5 classifier.swift -o classifier
+```
+
+```bash
+python3 -B run.py dry
+```
+
+**Before any sound is heard**, compare `labels.txt` with Apple's own list, correct it and commit it:
+
+```bash
+./classifier known
+```
+
+With the downloads in `~/.hyperme-private/who-hears`, their fingerprints. The songs' are known. OpenSLR and AMI give
+none, so `--note` writes down those of the files that came, once, and that is committed before the next step:
+
+```bash
+python3 -B run.py check --note
+```
+
+Then the run. `judge` hears the judging set once; asked again, it only prints:
+
+```bash
+python3 -B run.py make && python3 -B run.py tune && python3 -B run.py cost && python3 -B run.py judge
+```
+
+If `make` stops halfway, delete `out/` and begin again: the seed gives the same clips.
+
+## What the plan does not say, and what was done
+
+- **When a "yes" counts.** Only sound that ends after the first word counts, so noise of before cannot "hear" it. The
+  same in the starts with speech. In keys and music, what counts is what comes after their 5 quiet seconds.
+- **A failure** is also a wrong answer where nobody speaks: the meeting stays open.
+- **Zeros** are 10 of the 40 quiet clips to judge, and 5 of the 20 to tune. The starts do not go through the codec.
+- **Keys** are at -50 to -25 dB and music at -35 to -15 dB, as in T-12; the keys over a room of -60 dB.
+- **The 3 from Spain** get 6 clips besides, outside every limit.
+- **The classifier's windows** overlap by half, Apple's default.
+- **"Says yes more easily"**: the lower first number, then the lower second one.
+- **"Gives the memory back"**: at most 10 MB over what it had before, 10 seconds after.
+- **The budget of a call** is held against the detector alone, not on top of what a call already costs.
+- **The made-up far room** is of 60 m³, with the strength of the echo worked out from the distance.

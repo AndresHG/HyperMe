@@ -1,0 +1,14 @@
+[package]
+name = "who-hears"
+version = "0.1.0"
+edition = "2024"
+description = "Throwaway measure of what hears that somebody speaks (spec 1293, issue 1384)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# A spike: not a workspace member, its own lockfile, never shipped.
+[workspace]
+
+[dependencies]
+# The option under test. 1.2.2 and no other: the plan says why not 2.0.0.
+earshot = "=1.2.2"
