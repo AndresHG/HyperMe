@@ -298,7 +298,7 @@ elif [ "$publish" = 1 ]; then
   if [ "$unsigned" = 1 ]; then
     release_notes="$notes
 
-This build is not notarised by Apple, so macOS blocks it the first time. Open it once from System Settings > Privacy & Security > Open Anyway, or run \`xattr -dr com.apple.quarantine /Applications/HyperMe.app\`. Updates from the app menu install without this step."
+This build is not notarised by Apple, so macOS blocks it the first time. Open it once from System Settings > Privacy & Security > Open Anyway. Updates from the app menu install without this step."
   fi
   gh release create "$tag" --draft --title "HyperMe $version" --notes "$release_notes" \
     --target "$(git rev-parse HEAD)" \

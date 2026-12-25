@@ -371,9 +371,7 @@ Mail, the calendar page and Linear are in the code but stay off: they ship with 
   a dictation can be cut, so a "Hyper" command may be typed as text instead of run. A wired or
   built-in microphone is not affected. The fix comes in the next version (#645).
 - This build is not notarised by Apple. The first time you open it, macOS blocks it: open it once
-  from System Settings → Privacy & Security → **Open Anyway**, or run
-  `xattr -dr com.apple.quarantine /Applications/HyperMe.app` (with your own path if you put it
-  elsewhere). If you update from 0.1 with
+  from System Settings → Privacy & Security → **Open Anyway**. If you update from 0.1 with
   **Check for updates…**, this step is not needed, but macOS asks once for your login password so
   the new build can read HyperMe's provider keys.
 
