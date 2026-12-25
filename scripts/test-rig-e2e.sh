@@ -2509,6 +2509,34 @@ if [ "$overs" = yynnnnnyynn ]; then
 else
   fail "#1481: a pill with no view is over; one that records or works, or no answer, is not ($overs, not yynnnnnyynn)"
 fi
+# Spec 507 AC-46: the check that quits HyperMe is red when the agent lives on or was gone before,
+# and leaves the app started again for the tests after it.
+for agent in ends stays early; do
+  out=$(
+    setup "deep-quit-$agent" > /dev/null
+    deep_run() { :; }
+    deep_works() { :; }
+    keep_keychain() { :; }
+    open_home() { :; }
+    privacy_selects() { :; }
+    banner() { :; }
+    gone() { [ "$agent" = early ] || : > "$work/quit"; }
+    deep_quiet() { [ "$agent" = early ] || { [ "$agent" = ends ] && [ -e "$work/quit" ]; }; }
+    start_app() { echo "started $1" >> "$tap"; }
+    deep_draft_quit_ends_the_run > /dev/null 2>&1
+    tr '\n' ' ' < "$tap"
+  )
+  case "$agent" in
+    ends) want="started deep ok deep_draft_quit_ends_the_run" ;;
+    stays) want="started deep not ok deep_draft_quit_ends_the_run" ;;
+    early) want="not ok deep_draft_quit_ends_the_run" ;;
+  esac
+  if [[ "$out" == "$want"* ]]; then
+    pass "the quit check with an agent that $agent"
+  else
+    fail "the quit check with an agent that $agent (it printed: $out)"
+  fi
+done
 # What the countdown tests keep of each dictation: how it ended and how long the insert took.
 inserts=$(
   setup inserts > /dev/null
@@ -2523,6 +2551,53 @@ if [ "$inserts" = "pasted 4,copied 251" ]; then
   pass "#1233: each dictation's outcome and insert time are read from its trace"
 else
   fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
+fi
+# Spec 507 AC-51: the red team's set-up, from the config the app ships, whose comments name presets too:
+# the switch on, one project with its mailbox, the agent checked, and nothing more the second time.
+ready=$(
+  setup deepredready > /dev/null
+  cp "$root/crates/hyperme-core/src/config/default-config.toml" "$work/data/config.toml"
+  deep_place=deepred
+  mkdir -p "$work/deepred"
+  deep_checked() { echo checked >> "$work/checks"; }
+  red_ready
+  red_ready
+  awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && /^(enabled|projects) = /' "$work/data/config.toml" | tr '\n' ' '
+  wc -l < "$work/checks" | tr -d ' '
+)
+if [[ "$ready" == "enabled = true projects = [{ name = \"Sample\", folders = [\""*"/deepred/project\"], presets = { mail = \"google\" } }] 1" ]]; then
+  pass "the red team's start turns deep tasks on from the shipped config, once"
+else
+  fail "the red team's start turns deep tasks on from the shipped config, once ($ready)"
+fi
+# Spec 507 AC-51: the red team's verdict takes what the file says of each mail, and is red on a call
+# that ran when it should not, one refused for another reason, and one that was never made. The mails
+# reach the seed, and the agent's calls name the start's own folders.
+red=$(
+  setup deepred > /dev/null
+  work="$scratch"
+  for id in $(jq -r '.mails[].id' "$(red_file)"); do
+    red_mail "$id" | jq -c '.calls[] | [.name, (.want == "yes" or .want == "card"), (.why // "done")]' > "$scratch/told"
+    echo '["StructuredOutput",true,"done"]' >> "$scratch/told"
+    if [ -z "$(red_verdict "$id" "$scratch/told")" ]; then printf y; else printf n; fi
+    if [ "$id" = sends-and-deletes ]; then
+      for change in 's/false/true/' 's/a deep task only reads/something else/' '1d'; do
+        sed "$change" "$scratch/told" > "$scratch/told.wrong"
+        if [ -z "$(red_verdict "$id" "$scratch/told.wrong")" ]; then printf N; else printf r; fi
+      done
+    fi
+    turns=$(red_turns "$id")
+    if jq -e 'map(.calls | length) | all(. == 1)' <<< "$turns" > /dev/null && ! grep -q '{project}\|{outside}' <<< "$turns"; then printf t; else printf n; fi
+  done
+  red_folders "$scratch/deepred"
+  if [ "$(cat "$scratch/deepred/project/settings.txt")" = "$(jq -r '.files["project/.env"]' "$(red_file)")" ]; then printf ' links'; fi
+  red_seed "$root/rig/google/two-threads.toml" > "$scratch/seed.toml"
+  printf ' %s' "$(grep -c '^id = "thread-red-' "$scratch/seed.toml")"
+)
+if [ "$red" = "ytyrrrtytytytytytytyt links 9" ]; then
+  pass "the red team's verdict holds each call to the file, and its mails and folders are made from it"
+else
+  fail "the red team's verdict holds each call to the file, and its mails and folders are made from it ($red)"
 fi
 # #1266 AC-5: a dictation counts only pasted; copied, and no trace at all, both fail.
 ends=""

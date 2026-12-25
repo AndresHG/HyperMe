@@ -118,31 +118,53 @@ pub fn lid() -> Lid {
     Lid::None
 }
 
-/// Keeps the Mac and its screen from going to sleep by themselves while it lives (spec 1293, R-17).
-/// The user can still close the lid or lock it. `pmset -g assertions` lists it.
+/// Keeps the Mac from going to sleep by itself while it lives. The user can still close the lid or
+/// lock it. `pmset -g assertions` lists it. On other systems it does nothing yet.
 ///
 /// IOKit's assertion, and not the activity of `NSProcessInfo` that Hyper's animations use: this is
-/// a number, which any thread may let go, and the recorder's thread holds it.
-#[cfg(target_os = "macos")]
+/// a number, which any thread may let go, and the meetings' recorder's thread holds one.
 #[derive(Debug)]
-pub struct KeepAwake(u32);
+pub struct KeepAwake {
+    #[cfg(target_os = "macos")]
+    assertion: Option<u32>,
+}
 
-#[cfg(target_os = "macos")]
 impl KeepAwake {
-    /// `None` when macOS refuses it.
+    /// For a deep task (spec 507, R-36): the screen may still turn off. `reason` is what the system
+    /// shows for it. A Mac that says no only may sleep.
+    #[cfg(target_os = "macos")]
+    pub fn hold(reason: &'static str) -> KeepAwake {
+        KeepAwake {
+            assertion: mac::keep_awake("PreventUserIdleSystemSleep", reason),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn hold(_reason: &'static str) -> KeepAwake {
+        KeepAwake {}
+    }
+
+    /// For a meeting (spec 1293, R-17): the screen stays on too. `None` when macOS refuses it.
+    #[cfg(target_os = "macos")]
     pub fn take() -> Option<Self> {
-        let taken = mac::keep_awake("HyperMe is recording a meeting").map(KeepAwake);
-        if taken.is_none() {
+        // `kIOPMAssertPreventUserIdleDisplaySleep` of IOPMLib.h, which the bindings leave out.
+        let kind = "PreventUserIdleDisplaySleep";
+        let assertion = mac::keep_awake(kind, "HyperMe is recording a meeting");
+        if assertion.is_none() {
             tracing::warn!("macOS did not let HyperMe keep the Mac awake");
         }
-        taken
+        assertion.map(|id| KeepAwake {
+            assertion: Some(id),
+        })
     }
 }
 
 #[cfg(target_os = "macos")]
 impl Drop for KeepAwake {
     fn drop(&mut self) {
-        objc2_io_kit::IOPMAssertionRelease(self.0);
+        if let Some(id) = self.assertion.take() {
+            objc2_io_kit::IOPMAssertionRelease(id);
+        }
     }
 }
 
@@ -173,12 +195,12 @@ mod mac {
 
     use super::{Battery, LidProperty};
 
-    /// Asks that the screen, and so the Mac, not sleep by itself. The number to let go of it with.
+    /// Asks for the assertion `kind`, such as that the Mac not sleep by itself. The number to let go of
+    /// it with; `None` when macOS refuses.
     #[allow(unsafe_code)]
-    pub(super) fn keep_awake(why: &str) -> Option<u32> {
+    pub(super) fn keep_awake(kind: &str, why: &str) -> Option<u32> {
         use objc2_io_kit::{IOPMAssertionCreateWithName, kIOPMAssertionLevelOn};
-        // `kIOPMAssertPreventUserIdleDisplaySleep` of IOPMLib.h, which the bindings leave out.
-        let kind = CFString::from_str("PreventUserIdleDisplaySleep");
+        let kind = CFString::from_str(kind);
         let mut id = 0;
         // SAFETY: both strings live until the call returns, and `id` is a valid place to write to.
         let status = unsafe {

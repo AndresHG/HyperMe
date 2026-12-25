@@ -42,6 +42,7 @@ pub mod meeting_sign;
 pub mod meeting_steps;
 pub mod meeting_store;
 pub mod microphones;
+pub mod outgoing;
 pub mod own_runs;
 pub mod people;
 pub mod registry;

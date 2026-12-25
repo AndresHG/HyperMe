@@ -30,10 +30,13 @@ serde_json.workspace = true
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # The task store's local dates (task_store.rs), as in hyperme-core.
 time.workspace = true
-# time: the macOS clock's timer (presence.rs). macros: select! (meeting_reader.rs), no new crate.
-tokio = { workspace = true, features = ["macros", "sync", "time"] }
+# time: the macOS clock's timer (presence.rs). macros: select! (meeting_reader.rs). The rest starts and
+# drives a deep run's agent (agent.rs, spec 507); `process` brings signal-hook-registry, MIT OR Apache-2.0.
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 
 [target.'cfg(unix)'.dependencies]
+# Signals to a deep run's process group and who leads it (agent.rs). Already in the tree.
+libc = "0.2.191"
 # The free space of the disk (meeting_files.rs, spec 1293 R-9), which std does not tell, with no
 # `unsafe` of ours. Already in the tree at this version; Apache-2.0 OR MIT.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
@@ -46,6 +49,9 @@ core-foundation = "0.10.1"
 foreign-types = "0.5.0"
 objc2 = "0.6.5"
 security-framework = "3.7.0"
+# Reads the mark of a downloaded program (agent/mark.rs, #507). Already in the tree through the
+# updater, MIT OR Apache-2.0.
+xattr = "1.7.0"
 # Notification blocks for presence.rs; already in the tree through Tauri, MIT.
 block2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSLocale", "NSNotification", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSTimeZone", "NSUUID", "NSValue"] }
@@ -78,6 +84,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 swift-rs = { version = "=1.0.9", features = ["build"] }
 
 [dev-dependencies]
+# Makes the odd paths that no one writes by hand (`agent::tests`).
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # test-util: a paused clock, for the time limit of a meeting's notes (tests/meeting_steps.rs).
 tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
 # T-8's upgrade check (tests/upgrade/check.rs) reads each fixture's config.toml as plain TOML, to

@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: Which probe to run
+        description: "Which probe to run: slice 5's, the meetings', or let-go.yml's check and a downloaded program (issue 507)"
         type: choice
-        options: [app, meetings]
+        options: [app, meetings, let-go]
         default: app
 
 permissions:
@@ -60,6 +60,28 @@ jobs:
           path: |
             ${{ runner.temp }}/meet
             !${{ runner.temp }}/meet/bin
+          retention-days: 7
+
+  # Issue 507: the nightly check of let-go.yml, and what macOS asks about a downloaded program.
+  let-go:
+    name: Probe let go and a downloaded program (macos-26)
+    if: inputs.part == 'let-go'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      # llvm-tools: swift-rs needs its llvm-objcopy (as in ci.yml).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - run: bash rig/probe/run-children.sh "$RUNNER_TEMP/let-go" marked
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-let-go
+          path: |
+            ${{ runner.temp }}/let-go
+            !${{ runner.temp }}/let-go/bin
           retention-days: 7
 
   permissions:

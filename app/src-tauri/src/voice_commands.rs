@@ -1650,10 +1650,13 @@ async fn undo_done(
                     similar: Vec::new(),
                     note: None,
                     draft: None,
+                    ask: None,
                     sheet_frame: false,
                     working: None,
                     tone: crate::pill::Tone::Plain,
                     keys_until: None,
+                    chosen: None,
+                    more: None,
                     write: None,
                 },
             )
@@ -1924,10 +1927,28 @@ fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
     }
 }
 
+/// ⌘K on a card without a draft: the start card of a deep task shows its project's servers.
+pub async fn more(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
+    match step {
+        Step::Mail {
+            step: crate::mail_draft::Step::Deep(step),
+            said: Some(said),
+        } => Some(crate::deep_draft::with_servers(app, step, said).await),
+        step => {
+            dropped(app, step);
+            None
+        }
+    }
+}
+
 /// A pick, 1 to 3, on a choice card. Returns the next card: another choice, or the done card.
 pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandView)> {
     // Spec 381 R-21: a pick among mail threads to summarize.
     let step = match step {
+        Step::Mail {
+            step: crate::mail_draft::Step::Deep(step),
+            said: Some(said),
+        } => return Some(crate::deep_draft::pick(step, said, n)),
         Step::Mail { step, said } => return crate::mail_summary::pick(app, step, said, n).await,
         other => other,
     };
@@ -2325,10 +2346,13 @@ fn notice(title: &str, line: &str) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2371,6 +2395,8 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
     let view = CommandView {
         step: CommandStep::Notice,
         options: vec![],
+        chosen: None,
+        more: None,
         main: None,
         second: words.as_ref().map(|_| "Paste as text".to_owned()),
         third: None,
@@ -2396,10 +2422,13 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         similar: Vec::new(),
         note: Some(said.words.clone()),
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     };
     (Step::Unclear { command, said }, view)
@@ -2432,10 +2461,13 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2454,10 +2486,13 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2493,10 +2528,13 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2533,10 +2571,13 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -3403,6 +3444,7 @@ mod tests {
             body: "Hi Alex, we pay on [date].".to_owned(),
             original: "Hi Alex, we pay on [date].".to_owned(),
             thread: Vec::new(),
+            deep: None,
         };
         let app = Rows::default();
         let said = crate::mail_draft::said(&target);

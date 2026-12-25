@@ -54,6 +54,8 @@ on:
       - "rig/google/**"
       # Spec 1049 slice 3: the stand-in GitHub server's seed for the panel's starts.
       - "rig/github/**"
+      # Spec 507 slice 8: the red team's mails, project and calls.
+      - "rig/deep/**"
       - ".github/workflows/e2e.yml"
   push:
     branches: [master]
@@ -124,6 +126,10 @@ jobs:
           app/web/node_modules/.bin/tauri signer generate --ci --password "" -w "$RUNNER_TEMP/rig-update.key" > /dev/null
           TAURI_CONFIG="$(jq --rawfile key "$RUNNER_TEMP/rig-update.key.pub" '.plugins.updater.pubkey = ($key | gsub("\\s"; ""))' app/src-tauri/rig/tauri.rig.json)" \
             cargo build -p hyperme-app --features rig,custom-protocol --locked
+          # Spec 507 slice 5: the stand-in for Claude Code, and the contract check that lets the app
+          # run it.
+          cargo build -p hyperme-standin --features contract --bin fake_agent \
+            --example agent_contract --locked
           echo "Rig build with the driver: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Spec 1049, slice 1: the end to end checks of the native quick panel read it through
