@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use hyperme_core::meeting::{Do, Event, Hearing, Kind, Meeting};
@@ -18,26 +19,23 @@ struct Script {
     /// Starts of these sides wait for an answer.
     waits: BTreeSet<Side>,
     refuses: bool,
-    /// Each stream gives a block before its start has even returned.
-    eager: bool,
+    /// Closing a stream fails.
+    clings: bool,
     /// The rate of the next stream; 0 is [`DEVICE`].
     rate: u32,
     asked: usize,
-    /// The streams by the order in which they were asked for.
-    feeds: BTreeMap<usize, (Feed, Ended, u32)>,
+    /// How many times closing a stream was tried.
+    tries: usize,
+    /// The streams by the order in which they were asked for. Each is there from then on: it may
+    /// give sound before its start has returned.
+    feeds: BTreeMap<usize, (Feed, Flow, u32)>,
     closed: BTreeSet<usize>,
 }
 
 #[derive(Clone, Default)]
 struct Fake(Arc<(Mutex<Script>, Condvar)>);
 
-struct FakeStream(Fake, usize);
-
-impl Drop for FakeStream {
-    fn drop(&mut self) {
-        self.0.script().closed.insert(self.1);
-    }
-}
+struct FakeStream(usize);
 
 impl Fake {
     fn script(&self) -> MutexGuard<'_, Script> {
@@ -66,7 +64,7 @@ impl Fake {
     }
 
     fn end(&self, stream: usize) {
-        self.script().feeds[&stream].1.set();
+        self.script().feeds[&stream].1.end();
     }
 
     fn is_closed(&self, stream: usize) -> bool {
@@ -81,10 +79,17 @@ impl Devices for Fake {
         self.script().now
     }
 
-    fn start(&self, side: Side, ended: &Ended) -> Result<(FakeStream, Ear), NoStream> {
+    fn start(&self, side: Side, flow: &Flow) -> Result<(FakeStream, Ear), NoStream> {
         let mut script = self.script();
         let number = script.asked;
         script.asked += 1;
+        let rate = if script.rate == 0 {
+            DEVICE
+        } else {
+            script.rate
+        };
+        let (feed, ear) = queue(rate, flow);
+        script.feeds.insert(number, (feed, flow.clone(), rate));
         while script.waits.contains(&side) {
             script = self
                 .0
@@ -95,17 +100,16 @@ impl Devices for Fake {
         if script.refuses {
             return Err(NoStream::Refused);
         }
-        let rate = if script.rate == 0 {
-            DEVICE
-        } else {
-            script.rate
-        };
-        let (feed, ear) = queue(rate, ended);
-        if script.eager {
-            feed.put(script.now, &[0.5; 4800], 1);
+        Ok((FakeStream(number), ear))
+    }
+
+    fn close(&self, stream: &mut FakeStream) -> bool {
+        let mut script = self.script();
+        script.tries += 1;
+        if !script.clings {
+            script.closed.insert(stream.0);
         }
-        script.feeds.insert(number, (feed, ended.clone(), rate));
-        Ok((FakeStream(self.clone(), number), ear))
+        !script.clings
     }
 }
 
@@ -207,28 +211,82 @@ impl Rig {
     }
 }
 
-/// AC-9, R-16: a start that the system answers after the end is closed, and no frame of it is
-/// kept, though it had given some by then.
+/// AC-9, R-7, R-16: after the end a stream gives sound while its start still waits. It counts as
+/// open from that block on and the recorder is told to look, it is closed once the start returns,
+/// and no frame of it is kept.
 #[test]
-fn a_late_answer_is_closed_and_nothing_of_it_is_kept() {
+fn a_stream_that_begins_after_the_end_is_shown_and_closed() {
     let mut rig = Rig::new();
-    rig.mac.script().eager = true;
     rig.mac.waits_for(Side::Them);
     rig.capture.open(&rig.session, Side::Them);
     rig.asked(1);
     rig.capture.close(rig.session);
     assert!(!rig.capture.is_open(), "nobody waits for it any more");
+    let heard = Arc::clone(&rig.heard);
+    let told = || heard.lock().unwrap().len();
+    assert_eq!(told(), 0);
+
+    rig.mac.say(0, ms(10_100), ms(100), 0.5);
+    assert!(rig.capture.is_open());
+    wait("the recorder is told to look", || told() == 1);
+    assert!(!rig.mac.is_closed(0), "its start has not returned");
     rig.mac.answer();
-    wait("it is closed", || rig.mac.is_closed(0));
-    wait("the recorder is told to look again", || {
-        rig.heard
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|n| n.what == What::Lost)
-    });
-    let heard = rig.heard.lock().unwrap();
+    wait("it is closed", || !rig.capture.is_open());
+    assert!(rig.mac.is_closed(0));
+    let heard = heard.lock().unwrap();
     assert!(heard.iter().all(|n| n.what == What::Lost), "{heard:?}");
+}
+
+/// R-7: a stream that the system does not close is tried again, and then counts as open for good.
+#[test]
+fn a_stream_that_does_not_close_stays_open() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.mac.script().clings = true;
+    rig.capture.close(rig.session);
+    wait("it says so", || {
+        let heard = rig.heard.lock().unwrap();
+        heard.iter().any(|n| n.what == What::Lost)
+    });
+    assert_eq!(rig.mac.script().tries, TO_TRY);
+    assert!(rig.capture.is_open());
+}
+
+/// 6.5: a stream with another rate than it says is lost. It is opened again, but not for ever:
+/// then the side stays lost, and the other one goes on.
+#[test]
+fn a_wrong_rate_ends_the_stream_and_is_not_tried_for_ever() {
+    let mut rig = Rig::new();
+    rig.open(Side::Me, 0);
+    for stream in 1..=TO_TRY {
+        rig.open(Side::Them, stream);
+        // 100 ms of sound every 109 ms, as when 44,100 are taken for 48,000.
+        for block in 1..=20 {
+            rig.mac.say(stream, ms(10_000 + block * 109), ms(100), 0.5);
+        }
+        wait("it is lost", || {
+            rig.count(Side::Them, &What::Lost) == stream
+        });
+    }
+    rig.capture.open(&rig.session, Side::Them);
+    assert_eq!(rig.capture.0.state().last, 1 + TO_TRY as u64);
+    assert_eq!(rig.count(Side::Me, &What::Lost), 0);
+}
+
+/// 6.5: neither blocks that come late now and then nor a hole make a rate wrong.
+#[test]
+fn a_right_rate_is_left_alone() {
+    let mut pace = Pace::default();
+    let mut came = ms(0);
+    for block in 0..2000_u64 {
+        came += ms(10);
+        if block == 700 {
+            came += ms(900);
+        }
+        let late = ms(if block % 7 == 0 { 8 } else { 0 });
+        assert_eq!(pace.take(came + late, 480, DEVICE), None, "{block}");
+    }
+    assert!(pace.right >= 8);
 }
 
 /// AC-9, R-16: of two starts of one side, asked for before and after a hang, only the last one's
@@ -366,14 +424,14 @@ fn a_refused_microphone_is_not_a_lost_one() {
 /// AC-36, 6.5: a queue nobody empties takes no more, and says so; what it took before is whole.
 #[test]
 fn a_full_queue_ends_the_stream_and_keeps_what_it_had() {
-    let ended = Ended::default();
-    let (feed, mut ear) = queue(1000, &ended);
+    let flow = Flow::default();
+    let (feed, mut ear) = queue(1000, &flow);
     for block in 1..=20 {
         feed.put(ms(block * 100), &[0.5; 100], 1);
     }
-    assert!(!ended.is_set());
+    assert!(!flow.has_ended());
     feed.put(ms(2100), &[0.5; 100], 1);
-    assert!(ended.is_set());
+    assert!(flow.has_ended());
     assert_eq!(ear.next(None), Some(ms(0)));
     // There is room again, but a hole after it: nothing more is taken.
     feed.put(ms(2200), &[0.5; 100], 1);
@@ -411,12 +469,9 @@ fn a_side_comes_back_at_another_rate_and_at_the_right_moment() {
 /// AC-36: a hole inside what is taken at once is not closed up: the sound after it keeps its time.
 #[test]
 fn a_hole_makes_a_new_piece() {
-    let (feed, ear) = queue(DEVICE, &Ended::default());
-    let mut listening = Listening {
-        ear,
-        ended: Ended::default(),
-        resampler: Resampler::new(DEVICE, RATE),
-    };
+    let flow = Flow::default();
+    let (feed, ear) = queue(DEVICE, &flow);
+    let mut listening = Listening::new(ear, flow);
     for came in [100, 205, 400] {
         feed.put(ms(came), &[0.5; 4800], 1);
     }

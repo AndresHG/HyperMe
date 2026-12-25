@@ -9,6 +9,12 @@
 //!   sound out of the queues and hands it on. It makes no call of the system's but the clock.
 //! - The system's **audio thread** only writes numbers into a [`queue`] made beforehand.
 //!
+//! **What [`News`] cannot say**, for whoever writes the sign: that macOS's question about system
+//! sound is on the screen, when nothing comes for up to 90 seconds and the side is told as lost
+//! after 4; and that system sound was probably refused, when all that comes is zeros while the call
+//! app plays. Both would be a new kind of news. And once a dictation silences the user's own side,
+//! more than 10 seconds of it are pure zeros, which the recorder takes for a dead microphone.
+//!
 //! The system's calls sit behind [`Devices`], so tests run on a script; macOS's are in `macos`.
 
 #[cfg(target_os = "macos")]
@@ -16,7 +22,7 @@ pub mod macos;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -43,19 +49,47 @@ const LEAD: Duration = Duration::from_millis(200);
 const TAIL: Duration = Duration::from_millis(300);
 /// How long dropping the capture waits for its streams to close.
 const TO_CLOSE: Duration = Duration::from_secs(2);
+/// How often closing a stream is tried, and how many streams of a side may have a wrong rate.
+const TO_TRY: usize = 3;
+/// The frames of this long are held against the time they took to come.
+const PACE: Duration = Duration::from_secs(2);
+/// How far the two may be apart. Clocks differ by far less, and the rates in use by far more.
+const OFF: f64 = 0.02;
+/// After so many right [`PACE`]s, a minute, the wrong rates of before are forgotten.
+const RIGHT: u32 = 30;
 
-/// Says that a stream gives no more: its device went, or its rate changed. For any thread.
+/// Whether a stream has begun to give sound, and whether it gives no more. For any thread.
 #[derive(Debug, Clone, Default)]
-pub struct Ended(Arc<AtomicBool>);
+pub struct Flow(Arc<Flags>);
 
-impl Ended {
-    pub fn set(&self) {
-        self.0.store(true, Ordering::Release);
+#[derive(Debug, Default)]
+struct Flags {
+    begun: AtomicBool,
+    ended: AtomicBool,
+}
+
+impl Flow {
+    fn begin(&self) {
+        self.0.begun.store(true, Ordering::Release);
     }
 
-    fn is_set(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+    fn has_begun(&self) -> bool {
+        self.0.begun.load(Ordering::Acquire)
     }
+
+    /// The stream cannot go on as it was opened: its device went, or its rate changed.
+    pub fn end(&self) {
+        self.0.ended.store(true, Ordering::Release);
+    }
+
+    fn has_ended(&self) -> bool {
+        self.0.ended.load(Ordering::Acquire)
+    }
+}
+
+/// How long so many frames last.
+fn lasting(frames: usize, rate: u32) -> Duration {
+    Duration::from_nanos(frames as u64 * 1_000_000_000 / u64::from(rate))
 }
 
 /// When a block came, and how many frames it has.
@@ -73,12 +107,12 @@ struct Ring {
     blocks: Vec<Block>,
     blocks_in: AtomicUsize,
     blocks_out: AtomicUsize,
-    ended: Ended,
+    flow: Flow,
 }
 
-/// A queue for a stream of `rate` frames a second. When it is full the stream has [`Ended`]: what
+/// A queue for a stream of `rate` frames a second. When it is full the stream has ended: what
 /// it holds is handed on, the side is told as lost, and the hole is a gap like any other.
-pub fn queue(rate: u32, ended: &Ended) -> (Feed, Ear) {
+pub fn queue(rate: u32, flow: &Flow) -> (Feed, Ear) {
     let rate = rate.max(1);
     let samples = rate as usize * HELD.as_secs() as usize;
     let ring = Arc::new(Ring {
@@ -88,12 +122,13 @@ pub fn queue(rate: u32, ended: &Ended) -> (Feed, Ear) {
         blocks: (0..BLOCKS).map(|_| Block::default()).collect(),
         blocks_in: AtomicUsize::new(0),
         blocks_out: AtomicUsize::new(0),
-        ended: ended.clone(),
+        flow: flow.clone(),
     });
     let ear = Ear {
         ring: Arc::clone(&ring),
         rate,
         block: Vec::new(),
+        came: At::ZERO,
     };
     (Feed(ring), ear)
 }
@@ -112,9 +147,11 @@ impl Feed {
     /// allocates nothing and waits for nothing. One thread at a time.
     pub fn put(&self, came: At, data: &[f32], channels: usize) {
         let ring = &*self.0;
+        // First, and also for a block that is not kept: the stream runs.
+        ring.flow.begin();
         let channels = channels.max(1);
         let frames = data.len() / channels;
-        if frames == 0 || ring.ended.is_set() {
+        if frames == 0 || ring.flow.has_ended() {
             return;
         }
         let samples_in = ring.samples_in.load(Ordering::Relaxed);
@@ -122,7 +159,7 @@ impl Feed {
         let waiting = samples_in.wrapping_sub(ring.samples_out.load(Ordering::Acquire));
         let blocks = blocks_in.wrapping_sub(ring.blocks_out.load(Ordering::Acquire));
         if waiting + frames > ring.samples.len() || blocks == ring.blocks.len() {
-            ring.ended.set();
+            ring.flow.end();
             return;
         }
         for (i, frame) in data.chunks_exact(channels).enumerate() {
@@ -144,7 +181,9 @@ impl Feed {
 pub struct Ear {
     ring: Arc<Ring>,
     rate: u32,
+    /// The last block taken out, and when it came.
     block: Vec<f32>,
+    came: At,
 }
 
 impl fmt::Debug for Ear {
@@ -178,8 +217,8 @@ impl Ear {
         ring.samples_out
             .store(samples_out + frames, Ordering::Release);
         ring.blocks_out.store(blocks_out + 1, Ordering::Release);
-        let length = frames as u64 * 1_000_000_000 / u64::from(self.rate);
-        Some(came.saturating_sub(Duration::from_nanos(length)))
+        self.came = came;
+        Some(came.saturating_sub(lasting(frames, self.rate)))
     }
 }
 
@@ -239,28 +278,87 @@ pub enum NoStream {
 
 /// The system's calls about streams.
 pub trait Devices: Send + Sync + 'static {
-    /// Closes the stream when dropped, on the thread that started it.
+    /// Dropped on the thread that started it, after [`Devices::close`].
     type Stream;
 
     /// The clock of the whole meeting. It must not wait.
     fn now(&self) -> At;
-    /// Opens the stream of a side and starts it. This may take as long as it wants. `ended` is to
-    /// be set once the stream cannot go on as it was opened.
-    fn start(&self, side: Side, ended: &Ended) -> Result<(Self::Stream, Ear), NoStream>;
+    /// Opens the stream of a side and starts it. This may take as long as it wants. `flow`
+    /// is for its [`queue`], and to be told once the stream cannot go on as it was opened.
+    fn start(&self, side: Side, flow: &Flow) -> Result<(Self::Stream, Ear), NoStream>;
+    /// Stops the stream. False when it may still run; then it is called again.
+    fn close(&self, stream: &mut Self::Stream) -> bool;
+}
+
+/// Holds the frames of a stream against their moments.
+#[derive(Default)]
+struct Pace {
+    /// The block that is counted from, and the frames after it.
+    since: Option<At>,
+    frames: usize,
+    last: At,
+    /// How many times in this stream it was right.
+    right: u32,
+}
+
+impl Pace {
+    /// Takes a block. How many frames a second the stream really gives, when that is not `rate`.
+    fn take(&mut self, came: At, frames: usize, rate: u32) -> Option<f64> {
+        let apart = came.saturating_sub(std::mem::replace(&mut self.last, came));
+        // A hole says nothing of the rate.
+        let whole = apart <= lasting(frames, rate) + SLACK;
+        let Some(since) = self.since.filter(|_| whole) else {
+            self.since = Some(came);
+            self.frames = 0;
+            return None;
+        };
+        self.frames += frames;
+        let time = came.saturating_sub(since);
+        if time < PACE {
+            return None;
+        }
+        let gives = self.frames as f64 / time.as_secs_f64();
+        self.since = Some(came);
+        self.frames = 0;
+        if (gives / f64::from(rate) - 1.0).abs() > OFF {
+            return Some(gives);
+        }
+        self.right += 1;
+        None
+    }
 }
 
 /// A stream that is open.
 struct Listening {
     ear: Ear,
-    ended: Ended,
+    flow: Flow,
     resampler: Resampler,
+    pace: Pace,
+    /// The rate it really has, once it is known not to be the one it says.
+    off: Option<f64>,
 }
 
 impl Listening {
+    fn new(ear: Ear, flow: Flow) -> Self {
+        let resampler = Resampler::new(ear.rate, RATE);
+        Listening {
+            ear,
+            flow,
+            resampler,
+            pace: Pace::default(),
+            off: None,
+        }
+    }
+
     /// What came by `until`, or all of it, in as few pieces as it has no holes.
     fn pieces(&mut self, until: Option<At>) -> Vec<(At, Vec<i16>)> {
         let mut pieces: Vec<(At, Vec<i16>)> = Vec::new();
         while let Some(from) = self.ear.next(until) {
+            let ear = &self.ear;
+            self.off = self.pace.take(ear.came, ear.block.len(), ear.rate);
+            if self.off.is_some() {
+                break;
+            }
             let joins = pieces
                 .last()
                 .is_some_and(|(at, pcm)| from.abs_diff(*at + length_of(pcm.len() as u64)) <= SLACK);
@@ -287,6 +385,8 @@ struct Start {
 struct Call {
     lease: Lease,
     sides: BTreeMap<Side, Start>,
+    /// How many streams of a side had a wrong rate. After [`TO_TRY`] it stays lost.
+    off: BTreeMap<Side, usize>,
 }
 
 impl Call {
@@ -295,14 +395,30 @@ impl Call {
     }
 }
 
+/// A stream from when it is asked for until it has closed, whoever still wants it.
+struct Stream {
+    meeting: MeetingNo,
+    side: Side,
+    /// It counts as open from when this has begun: a microphone's before it is asked for, system
+    /// sound's with its first block, which may come before its start returns, or with the answer.
+    flow: Flow,
+    /// The keeper need not look any more whether it begins.
+    seen: bool,
+}
+
 #[derive(Default)]
 struct State {
     calls: BTreeMap<MeetingNo, Call>,
-    /// The starts whose stream may be running: a microphone's from before it is asked for, system
-    /// sound's from the answer on, since until then nothing is heard. Each until it has closed.
-    running: BTreeSet<u64>,
+    /// By the number of their start.
+    streams: BTreeMap<u64, Stream>,
     last: u64,
     keeper: bool,
+}
+
+impl State {
+    fn is_running(&self) -> bool {
+        self.streams.values().any(|s| s.flow.has_begun())
+    }
 }
 
 struct Shared<D> {
@@ -339,7 +455,7 @@ impl<D: Devices> Shared<D> {
         self.changed.notify_all();
     }
 
-    /// One look of the keeper's. False when nothing is open or being opened.
+    /// One look of the keeper's. False when nothing is open or may still open.
     fn look(&self, state: &mut State) -> bool {
         let now = self.devices.now();
         for (&meeting, call) in &mut state.calls {
@@ -355,7 +471,7 @@ impl<D: Devices> Shared<D> {
                     return true;
                 };
                 // Read first: what came before it is then in the queue.
-                let ended = listening.ended.is_set();
+                let mut ended = listening.flow.has_ended();
                 let own = side != Side::Them;
                 let until = (own && !ended).then(|| now.saturating_sub(LEAD));
                 for (from, mut pcm) in listening.pieces(until) {
@@ -364,15 +480,40 @@ impl<D: Devices> Shared<D> {
                     }
                     self.tell(meeting, side, What::Sound { from, pcm });
                 }
-                if ended {
+                if let Some(gives) = listening.off {
+                    ended = true;
+                    let times = call.off.entry(side).or_default();
+                    if listening.pace.right >= RIGHT {
+                        *times = 0;
+                    }
+                    *times += 1;
+                    let says = listening.ear.rate;
+                    tracing::warn!(
+                        "meeting: {side:?} gives {gives:.0} frames a second and says {says}, \
+                         {times} of {TO_TRY} times"
+                    );
+                } else if ended {
                     tracing::warn!("meeting: the stream of {side:?} ended, or its queue was full");
+                }
+                if ended {
                     self.tell(meeting, side, What::Lost);
                     self.changed.notify_all();
                 }
                 !ended
             });
         }
+        for stream in state.streams.values_mut() {
+            if !stream.seen && stream.flow.has_begun() {
+                stream.seen = true;
+                // It began after the end. The recorder has to look, for the sign (R-7); the owner
+                // closes it as soon as the system lets go of the start.
+                if !state.calls.contains_key(&stream.meeting) {
+                    self.tell(stream.meeting, stream.side, What::Lost);
+                }
+            }
+        }
         state.calls.values().any(|call| !call.sides.is_empty())
+            || state.streams.values().any(|stream| !stream.seen)
     }
 }
 
@@ -416,24 +557,26 @@ impl<D: Devices> Drop for Keeper<D> {
     }
 }
 
-/// The thread that owns one stream. However it ends, the stream is no longer counted as running,
-/// and nobody goes on waiting for it.
+/// The thread that owns one stream. However it ends, nobody goes on waiting for the stream, and it
+/// is no longer counted, unless it could not be closed.
 struct Owner<D: Devices> {
     shared: Arc<Shared<D>>,
     meeting: MeetingNo,
     side: Side,
     number: u64,
+    flow: Flow,
+    /// The system did not close it: it counts as open from now on.
+    stays: bool,
 }
 
 impl<D: Devices> Owner<D> {
-    fn run(self) {
+    fn run(mut self) {
         let shared = &*self.shared;
         // Closed before this thread began.
         if !self.is_wanted(&shared.state()) {
             return;
         }
-        let ended = Ended::default();
-        let (stream, ear) = match shared.devices.start(self.side, &ended) {
+        let (mut stream, ear) = match shared.devices.start(self.side, &self.flow) {
             Ok(started) => started,
             Err(why) => {
                 tracing::warn!("meeting: no stream of {:?}: {why:?}", self.side);
@@ -444,7 +587,10 @@ impl<D: Devices> Owner<D> {
             }
         };
         let mut state = shared.state();
-        state.running.insert(self.number);
+        self.flow.begin();
+        if let Some(stream) = state.streams.get_mut(&self.number) {
+            stream.seen = true;
+        }
         // Looked at and kept under the lock that `close` takes: an answer that comes late, or to
         // a start that is no longer the side's last, is closed with nothing read from it.
         let now = shared.devices.now();
@@ -455,12 +601,7 @@ impl<D: Devices> Owner<D> {
             .and_then(|call| call.sides.get_mut(&self.side))
             .filter(|start| start.number == self.number);
         if let Some(start) = mine {
-            let resampler = Resampler::new(ear.rate, RATE);
-            start.listening = Some(Listening {
-                ear,
-                ended,
-                resampler,
-            });
+            start.listening = Some(Listening::new(ear, self.flow.clone()));
             while self.is_wanted(&state) {
                 state = shared
                     .changed
@@ -469,7 +610,17 @@ impl<D: Devices> Owner<D> {
             }
         }
         drop(state);
+        let closed = (0..TO_TRY).any(|before| {
+            if before > 0 {
+                std::thread::sleep(shared.every);
+            }
+            shared.devices.close(&mut stream)
+        });
+        if !closed {
+            tracing::error!("meeting: a stream of {:?} did not close", self.side);
+        }
         drop(stream);
+        self.stays = !closed;
     }
 
     fn is_wanted(&self, state: &State) -> bool {
@@ -491,7 +642,9 @@ impl<D: Devices> Owner<D> {
 impl<D: Devices> Drop for Owner<D> {
     fn drop(&mut self) {
         let mut state = self.shared.state();
-        state.running.remove(&self.number);
+        if !self.stays {
+            state.streams.remove(&self.number);
+        }
         let wanted = self.is_wanted(&state);
         let closed = match state.calls.get_mut(&self.meeting) {
             Some(call) if wanted => {
@@ -563,6 +716,9 @@ impl<D: Devices> MeetingCapture for Capture<D> {
         if call.sides.get(&side).is_some_and(|s| s.listening.is_none()) {
             return;
         }
+        if call.off.get(&side).is_some_and(|times| *times >= TO_TRY) {
+            return;
+        }
         state.last += 1;
         let number = state.last;
         let start = Start {
@@ -570,9 +726,17 @@ impl<D: Devices> MeetingCapture for Capture<D> {
             listening: None,
         };
         call.sides.insert(side, start);
+        let flow = Flow::default();
         if side != Side::Them {
-            state.running.insert(number);
+            flow.begin();
         }
+        let stream = Stream {
+            meeting,
+            side,
+            flow: flow.clone(),
+            seen: false,
+        };
+        state.streams.insert(number, stream);
         let keeper = !std::mem::replace(&mut state.keeper, true);
         drop(guard);
         // The stream that was there is let go.
@@ -590,6 +754,8 @@ impl<D: Devices> MeetingCapture for Capture<D> {
             meeting,
             side,
             number,
+            flow,
+            stays: false,
         };
         spawn("hyperme-meeting-stream", move || owner.run());
     }
@@ -615,7 +781,7 @@ impl<D: Devices> MeetingCapture for Capture<D> {
     fn is_open(&self) -> bool {
         let now = self.0.devices.now();
         let state = self.0.state();
-        !state.running.is_empty()
+        state.is_running()
             || state.calls.values().any(|call| {
                 call.lease.holds(now) && call.sides.values().any(|s| s.listening.is_none())
             })
@@ -623,11 +789,15 @@ impl<D: Devices> MeetingCapture for Capture<D> {
 }
 
 impl<D: Devices> Drop for Capture<D> {
+    /// It waits [`TO_CLOSE`] at most, since the system may hold a call for longer. What is true of
+    /// a stream still open then: nothing it gives is read, its owner goes on and closes it as soon
+    /// as the system lets it, and it ends with the process at the latest. But nobody can ask
+    /// [`MeetingCapture::is_open`] any more, so no sign shows it.
     fn drop(&mut self) {
         let mut state = self.0.state();
         state.calls.clear();
         self.0.changed.notify_all();
-        let running = |state: &mut State| !state.running.is_empty();
+        let running = |state: &mut State| state.is_running();
         let closed = self.0.changed.wait_timeout_while(state, TO_CLOSE, running);
         drop(closed);
     }
