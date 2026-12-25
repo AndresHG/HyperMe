@@ -1442,8 +1442,15 @@ title = \"Water the plants\""; then
 
     # #1256: the same after ⌥Space, which opens the panel with the cursor in the box, and after a
     # real drag of Hyper with the panel open (dragged back after).
+    # The field first holds one letter: with the texts of the checks before, the space ⌥Space types
+    # in the app in front (#1493) most likely wrapped or scrolled it, and a click at its left edge
+    # put the caret at 73 (run 51713773706).
     d="$outside_ways/shortcut"
     front
+    fx "clear"
+    sleep 0.5
+    "$gesture" key a hid
+    sleep 0.5
     "$gesture" key option_space hid
     if until_n 10 panel_read; then
       cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
@@ -1484,7 +1491,13 @@ title = \"Water the plants\""; then
     if open_panel "$d"; then
       for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
         # The round before may have left it closed: open again, by a click of its own.
-        panel_read || open_panel "$d" || continue
+        if ! panel_read && ! open_panel "$d"; then
+          # What the app did with the click, for the round the verdict calls not read (.txt: the
+          # evidence leaves out .json, #1340).
+          { date +%s; rig_get /rig/panel-log | jq -c '.[-20:]'; rig_get /rig/panel-selection; } > "$d/round-$n-missed.txt" 2>&1 || true
+          say "#   run 2e: round $n: no panel 10 s after a click on Hyper (ask-box/again/round-$n-missed.txt)"
+          continue
+        fi
         # shellcheck disable=SC2086 # Hyper's "x y"
         "$gesture" click $hyper_at &
         click=$!
