@@ -24,7 +24,7 @@ use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use serde_json::Value;
 
-use crate::chat::ChatHost;
+use crate::chat::{ChatHost, direct_on_this_mac};
 use crate::llm::AnyModel;
 
 /// The third prompt from flowbench: change as little as possible.
@@ -435,6 +435,18 @@ pub async fn list_models(provider: &str, endpoint: &str, key: &str) -> Result<Ve
     list_models_within(provider, endpoint, key, LIST_TIMEOUT).await
 }
 
+/// The HTTP client for the list of the server at `endpoint`, on `builder`.
+fn list_client(
+    endpoint: &str,
+    limit: Duration,
+    builder: reqwest::ClientBuilder,
+) -> reqwest::Result<reqwest::Client> {
+    direct_on_this_mac(builder, endpoint)
+        .connect_timeout(CONNECT_TIMEOUT.min(limit))
+        .timeout(limit)
+        .build()
+}
+
 /// [`list_models`] with its own time limit, for looking on local ports (R-22).
 pub(crate) async fn list_models_within(
     provider: &str,
@@ -442,17 +454,13 @@ pub(crate) async fn list_models_within(
     key: &str,
     limit: Duration,
 ) -> Result<Vec<String>, Error> {
-    let http = reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT.min(limit))
-        .timeout(limit)
-        .build()
-        .map_err(|e| {
-            provider_error(
-                provider,
-                ErrorKind::Other,
-                format!("could not set up HTTP: {e}"),
-            )
-        })?;
+    let http = list_client(endpoint, limit, reqwest::Client::builder()).map_err(|e| {
+        provider_error(
+            provider,
+            ErrorKind::Other,
+            format!("could not set up HTTP: {e}"),
+        )
+    })?;
     let mut request = http.get(format!("{}/models", endpoint.trim_end_matches('/')));
     if !key.is_empty() {
         let mut auth = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
@@ -588,6 +596,28 @@ impl SseLines {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::proxy_test;
+
+    /// Issue #1407: the list of a server on this Mac, and its key, are asked with no proxy; a
+    /// provider elsewhere is still asked through it.
+    #[tokio::test]
+    async fn only_a_list_on_this_mac_is_asked_without_the_proxy() {
+        let (local, local_seen) = proxy_test::server().await;
+        let (proxy, proxy_seen) = proxy_test::server().await;
+        for endpoint in [local.as_str(), "http://example.invalid"] {
+            let client = list_client(endpoint, LIST_TIMEOUT, proxy_test::through(&proxy)).unwrap();
+            client
+                .get(format!("{endpoint}/models"))
+                .send()
+                .await
+                .unwrap();
+        }
+        assert_eq!(*local_seen.lock().unwrap(), ["GET /models HTTP/1.1"]);
+        assert_eq!(
+            *proxy_seen.lock().unwrap(),
+            ["GET http://example.invalid/models HTTP/1.1"]
+        );
+    }
 
     fn cleanup(effort: &str, prompt: &str) -> Result<Cleaner, Error> {
         let mut config = config::Config::default().cleanup;

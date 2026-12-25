@@ -36,6 +36,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - No telemetry: traces stay on the Mac, with a Diagnostics view and a report bundle the user
   previews (owner, PRD Q-18, [spec 200](../../specs/200-diagnostics/spec.md)).
 - Insights are computed on the Mac.
+- With history off, History lists the failed dictations with audio in pages of 50, as every
+  dictation with it on ([#1333](https://github.com/AndresHG/hyperme/issues/1333)). A short page tells
+  the page that nothing is left, so a filter belongs in the store's `scan`, never on a page after it.
 - History's correction box fits its text, 4 to 10 lines, then scrolls, and keeps a height set by
   hand (owner, 17 December 2026, [#1050](https://github.com/AndresHG/hyperme/issues/1050)). The
   sizing is `fitText` in `app/web/src/lib/ui`, since macOS 13's web view has no `field-sizing`;
@@ -111,10 +114,14 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   ([#1191](https://github.com/AndresHG/hyperme/issues/1191)): the viewport is read at most once a
   frame; the day cards are built when the items change and each day's label is formatted once,
   never when a row is measured; the rows in view come from a binary search over their tops; a row
-  above the viewport whose measured height differs from its estimate scrolls by the difference, so
-  what is in view stays put (a small jump that comes back is left on a fast flick up, #1273); rows
-  sit on a `translateY`. Page checks count the reads and labels
+  above the viewport whose measured height differs from its estimate never moves what is in view;
+  rows sit on a `translateY`. The list never writes the scroll position while a scroll runs, as one
+  of the two is lost ([#1273](https://github.com/AndresHG/hyperme/issues/1273)): the difference
+  waits in `shift` until the scroll stops or nears the top. A row's estimate follows the list's
+  width (`lineLength`, from the row's columns and the body font): change it with either, so little
+  is left to correct. Page checks count the reads and labels
   (`history-scroll-*`), and a real trackpad flick runs it nightly (`live::history_flick_keeps_place`,
+  and `live::history_flick_reaches_top` for the list's start,
   `scripts/rig-live.sh` run 2f); keep them when changing the list.
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
@@ -130,6 +137,11 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   included), else moved the least onto the display it overlaps most (the main one if none), clear of
   the Dock, and shrunk only past that area's size (`hyperme_core::geometry::fit_window`,
   [#1061](https://github.com/AndresHG/hyperme/issues/1061)).
+- What is deleted from the to-dos' file (to-dos, events, mail summaries) and from the dictionary's is
+  overwritten ([#1429](https://github.com/AndresHG/HyperMe/issues/1429), `deleted_words.rs`). A new
+  function of `task_store.rs` that takes words away calls `empty_log_after`, or they stay in the
+  write-ahead log. Costs: [25 December 2026](../results/2026-12-25-deleted-words.md); limit:
+  [#1438](https://github.com/AndresHG/HyperMe/issues/1438).
 
 ## Open questions
 

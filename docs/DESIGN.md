@@ -91,16 +91,19 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
   the shadows `--shadow-card`, `--shadow-popover`, `--shadow-sheet`.
 - The accent is Hyper violet: `--color-accent` (focus rings, selection, the main button),
   `--color-accent-text` (violet text), `--color-accent-soft` and `--color-accent-selected`
-  (selected rows), `--color-on-accent` (text on the accent). `--color-accent-soft-solid` and
-  `--color-accent-selected-solid` are those two already laid on the content background, one opaque
-  colour for a block that must hide what is under it: WebKit sometimes painted a background
-  colour over a tint layered on it (#1130).
+  (selected rows), `--color-on-accent` (text on the accent; at small sizes on
+  `--color-accent-strong`, where it reaches 5.4:1). `--color-accent-selected-solid` is the selected
+  fill already laid on the content background, one opaque colour for a block that must hide what
+  is under it: WebKit sometimes painted a background colour over a tint layered on it (#1130).
+- A second account's events are blue: `--color-blue-strong` (white text on it reaches 4.7:1) and,
+  past, `--color-blue-selected-solid` under `--color-blue-text` (#1363).
 - Light and dark come from `prefers-color-scheme`; every token has both values in `tokens.css`.
 - The pill and its cards stay dark in both appearances: `--color-pill-*`, with the state colours
   `--color-recording`, `--color-done` and `--color-raw` (docs/UX.md, "Visual language").
 - Colour is never the only signal: a state also has an icon or a word. Text meets WCAG AA.
 - Honour `prefers-reduced-transparency` (the scrim and hovers turn opaque; `tokens.css` does it)
   and `prefers-reduced-motion` (all durations become 0; motion uses `--duration` and `--easing`).
+  The native quick panel keeps a 100 ms fade instead (spec 1049, 5.1).
 
 ## Behaviour
 
@@ -112,7 +115,8 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
 - **Hover is minimal** (Evil Martians): a faint `--color-hover` fill on rows and borderless buttons, nothing that
   moves. One exception, the owner's (#1048, 17 December 2026): a task row in Today grows on hover
   or keyboard focus to show its actions on a line under its text, and the rows below move down;
-  nothing on the row itself moves and no button ever covers its text. **Pressed** (`--color-pressed`) and **selected** (`--color-accent-selected`, or
+  nothing on the row itself moves and no button ever covers its text. A mail row in the native
+  quick panel does the same (spec 1049, 5.6). **Pressed** (`--color-pressed`) and **selected** (`--color-accent-selected`, or
   `--color-selected` when the window is not key) are always clear.
 - **Disabled:** a disabled control shows its label in `--color-label-tertiary`, has no accent fill
   (a disabled primary button looks like a disabled default button) and shows no hover or pressed change.
