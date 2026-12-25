@@ -152,7 +152,14 @@ Not here: the tools a command calls on a connector
   `agent::Params`; Chat's values are in `Answers::params` and the agent's in `Params::agent`. Never a second loop.
 - What the agent may read is decided in one place, `hyperme_core::agent::access`, asked for what is offered and again at each call (spec 922,
   R-17): HyperMe's own preset lists the tool as a read, no `[[actions]]` entry names it, and the user has not taken it away. A switch to Read
-  or a server's own word never makes a read. For now one connector is the only source; the web and every other tool are refused.
+  or a server's own word never makes a read. The first read settles where the request and its follow-ups may read from: one of HyperMe's connectors, one
+  the user added, or the web (R-24 to R-26). `access` holds that label, takes the other tools out of the next requests and refuses the call itself. The app opens
+  neither the web nor an added connector yet; `Access::open_to`, which does, cannot be called without the thread's stored mark. A second connector of
+  HyperMe's own is refused too, until slice 6 connects the check of R-19.
+- Whether a request goes to Claude Code or Codex is `hyperme_core::agent::handoff::decide` (spec 922, R-36 to R-39, R-44): signals in, an ordered list of small rules.
+  Only his own words, opening the request right after the name with a phrase of `PHRASES` and followed by one task with no pause in it, open it without asking. Everything else proposes, asks
+  him something or stays with Hyper; an order in doubt never opens. A command that fits keeps its request (spec 922, R-36). The
+  phrases ship with the app, never in the saved config. Nothing in the app calls it before slice 9.
 - The door to the agent is `work_it_out` (spec 922, R-2 to R-7). The app adds it to the tools only with the switch on (`[commands] work_it_out`, off by default)
   and a fit model in `[models.agent]`; `commands::stages` then offers it to a Commands model with a measured score alone, after a keyword hit or in the joined call.
   The fallback, the rescue and the split path send the requests they always sent. Only then does a spoken question meet the router before Chat, and one that
