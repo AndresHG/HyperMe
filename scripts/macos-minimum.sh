@@ -54,7 +54,7 @@ ask() {
     # It fails for an unknown name, and says so; for anything else its answer is worth nothing.
     [ "$failed" = 0 ] || grep -q '^names:.*error:' "$work/said" || not_measured "clang failed: $(tail -1 "$work/said")"
     if [ "$pass" = unknown ]; then
-      sed -n "s/^names:.*error:.* must be imported from module '\([A-Za-z_.]*\)'.*/\1/p" "$work/said" \
+      sed -n "s/^names:.*error:.* must be imported from module '\([A-Za-z0-9_.]*\)'.*/\1/p" "$work/said" \
         | sort -u | grep -vxFf "$work/imports" > "$work/modules-named" || true
       if [ -s "$work/modules-named" ]; then cat "$work/modules-named" >> "$work/imports"; continue; fi
       sed -n 's/^names:\([0-9]*\):.*error:.*/\1/p' "$work/said" | sort -un > "$work/lines"

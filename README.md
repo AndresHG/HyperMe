@@ -145,8 +145,7 @@ choose. The walkthrough suggests [Speechmatics](https://www.speechmatics.com/) f
    [latest release](https://github.com/AndresHG/hyperme/releases/latest) and drag HyperMe to
    Applications.
 2. The build is not notarised by Apple, so macOS blocks its first open. Open it once from
-   System Settings > Privacy & Security > **Open Anyway**, or run
-   `xattr -dr com.apple.quarantine /Applications/HyperMe.app`.
+   System Settings > Privacy & Security > **Open Anyway**.
 3. The walkthrough asks for the microphone, Accessibility and Input Monitoring, then for your
    keys, and tests each step.
 

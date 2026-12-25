@@ -23,6 +23,7 @@ for arg; do case "$arg" in -mmacosx-version-min=*) min=${arg#*=} ;; *.m) file=$a
 [ -z "${CLANG_DIES_ON:-}" ] || ! grep -q "$CLANG_DIES_ON" "$file" || { echo "Killed: 9"; exit 137; }
 awk -v min="$min" '
   /^@import MachO.dyld;/ { dyld = 1 }
+  /^@import _Darwin1.time;/ { time = 1 }
   /^#line/ { n = 0; on = 1; next }
   !on { next }
   { n++ }
@@ -32,6 +33,7 @@ awk -v min="$min" '
   /objc_copyImageHeaders/ { print "names:" n ":30: warning: only available on macOS 27.0 or newer [-Wunguarded-availability]"; next }
   # Of a module not imported, only the first name is an error, and it says which module.
   /_dyld_/ { if (!dyld && !seen++) { print "names:" n ":30: error: declaration of X must be imported from module \047MachO.dyld\047 before it is required"; bad = 1 }; next }
+  /clock_/ { if (!time) { print "names:" n ":30: error: declaration of X must be imported from module \047_Darwin1.time\047 before it is required"; bad = 1 }; next }
   { print "names:" n ":30: error: use of undeclared identifier"; bad = 1 }
   END { exit bad }' "$file"
 C
@@ -62,6 +64,7 @@ weak='                 (undefined) weak external _AudioHardwareCreateProcessTap 
 private='                 (undefined) external ___chkstk_darwin (from libSystem)'
 dyld='                 (undefined) external __dyld_get_image_header (from libSystem)'
 dyld2='                 (undefined) external __dyld_image_count (from libSystem)'
+clock='                 (undefined) external _clock_gettime (from libSystem)'
 other='                 (undefined) external _os_sync_wait_on_address (from libSystem)'
 objc='                 (undefined) external _objc_copyImageHeaders (from libobjc)'
 swift='                 (undefined) external _$sSS5countSivg (from libswiftCore)'
@@ -71,6 +74,7 @@ expect 0 "the same function is fine at 14.2" "newer than macOS 14.2: 2 names ask
 expect 0 "linked weakly it is not needed at launch" "1 names asked, 0 of" 13.0 "$old" "$weak"
 expect 0 "the runtimes' own names are counted, not asked" "2 names asked, 2 of the runtimes not" 13.0 "$old" "$class" "$private" "$swift"
 expect 0 "a module clang names is added, for all its names" "4 names asked, 0 of" 13.0 "$old" "$class" "$dyld" "$dyld2"
+expect 0 "a module with a digit in its name is added too" "2 names asked, 0 of" 13.0 "$old" "$clock"
 expect 1 "a public name that looks like the runtimes' own is asked too" "  objc_copyImageHeaders" 14.2 "$old" "$objc"
 expect 3 "a name in no known header is not measured, and named" "  os_sync_wait_on_address" 13.0 "$old" "$other"
 expect 1 "one newer beside an unknown one is still red" "  AudioHardwareCreateProcessTap" 13.0 "$tap" "$other"
