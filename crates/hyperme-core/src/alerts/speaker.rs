@@ -190,18 +190,15 @@ impl Speaker {
             // What Hyper is about to show may come to nothing, and then nothing else asks.
             let held = conditions.working && !conditions.away && !waiting.is_empty();
             held.then_some(LOOK_AGAIN).or_else(|| {
-                // Behind a card or a Draft: when it will have been left alone long enough (R-6).
-                // Behind a morning card that does not rise: when it is late (R-12).
-                let (left, then) = left_alone(conditions).or(late.map(|left| {
-                    let morning_due = false;
-                    (
-                        left,
-                        Conditions {
-                            morning_due,
-                            ..*conditions
-                        },
-                    )
-                }))?;
+                // Behind a card or a Draft: when it will have been left alone long enough (R-6),
+                // which is also when a morning card that does not rise starts to be late. Behind
+                // that card: when it is (R-12).
+                let (left, then) =
+                    left_alone(conditions).or(late.map(|left| (left, *conditions)))?;
+                let then = Conditions {
+                    morning_due: false,
+                    ..then
+                };
                 view(&rows, tasks, meetings, up, may_say(&then), now.at)?;
                 Some(left)
             })
@@ -237,10 +234,15 @@ impl Speaker {
     /// or is not due.
     fn card_late(&mut self, now: &Now, up: &[String]) -> Option<Duration> {
         let c = &now.conditions;
+        // A card left alone gives way, so it does not count as in the place (R-6).
+        let free = match c.place {
+            Place::Free => true,
+            Place::Card { untouched } => untouched >= LEFT_ALONE,
+            Place::Morning | Place::Draft { .. } => false,
+        };
         if !c.morning_due || c.away || c.paused {
             self.card_due = None;
-        } else if up.is_empty() && !c.busy && !c.dragging && !c.panel_open && c.place == Place::Free
-        {
+        } else if up.is_empty() && !c.busy && !c.dragging && !c.panel_open && free {
             self.card_due.get_or_insert(now.instant);
         }
         let waited = now.instant.saturating_duration_since(self.card_due?);
@@ -261,7 +263,9 @@ fn left_alone(now: &Conditions) -> Option<(Duration, Conditions)> {
     let (Place::Card { untouched } | Place::Draft { untouched, .. }) = &mut alone.place else {
         return None;
     };
-    let left = LEFT_ALONE.checked_sub(*untouched)?;
+    let left = LEFT_ALONE
+        .checked_sub(*untouched)
+        .filter(|left| !left.is_zero())?;
     *untouched = LEFT_ALONE;
     Some((left, alone))
 }

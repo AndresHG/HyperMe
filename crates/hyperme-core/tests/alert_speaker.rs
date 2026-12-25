@@ -788,6 +788,36 @@ fn a_card_that_does_not_rise_holds_nothing_back() {
     assert_eq!(mac.names(), ["Call Ana"]);
 }
 
+/// AC-9 (R-6, R-12), costly failure: a text left alone holds the place of a morning card that never
+/// rises. It counts as free after its 2 minutes, so the to-dos wait one more and then speak.
+#[test]
+fn a_card_left_alone_does_not_hold_the_to_dos_for_good() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+    mac.touch(CARD);
+    mac.set(|c| c.morning_due = true);
+    mac.wait(119 + 60);
+    assert!(mac.up.is_empty());
+    mac.wait(1);
+    assert_eq!(mac.names(), ["Call Ana"]);
+}
+
+/// AC-9 (R-12), costly failure: a to-do that an update takes off the morning card is no longer its
+/// alert's. It lights its mark, nothing lets it go with the card, and it alerts after.
+#[test]
+fn a_to_do_the_card_no_longer_shows_speaks_after_it() {
+    let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+    mac.set(|c| c.morning_due = true);
+    mac.now = at(10, 0);
+    mac.card_rises();
+    mac.wait(20);
+    let gone = mac.card.as_mut().unwrap().pop().unwrap();
+    mac.ask();
+    assert_eq!(mac.marks, [about(&gone)]);
+    mac.wait(40);
+    assert!(mac.card.is_none());
+    assert_eq!((mac.names().len(), mac.up.clone()), (1, vec![gone]));
+}
+
 /// AC-34 (R-70): with 200 to-dos and none due, what decides the alert asks for no time of its own:
 /// only the scheduler's timer is left (`scheduler::idle_reads_nothing`).
 #[test]
