@@ -742,6 +742,11 @@ pub mod mac {
             let side = crate::quick_panel::mac::side().filter(|_| open).or(side);
             NATIVE.with(|cell| {
                 if let Some(bubble) = cell.get() {
+                    #[cfg(feature = "rig")]
+                    crate::rig::note_panel(crate::rig::PanelNote::HyperSide {
+                        open,
+                        side: side.map(|s| crate::quick_panel::side_name(s).to_owned()),
+                    });
                     bubble.set_sheet_open(open, side);
                 }
             });
@@ -770,7 +775,7 @@ pub mod mac {
                 if matches!(event, Event::DragEnded { .. })
                     && let (Some(spot), Some(height)) = (spot, main_height(app))
                 {
-                    place(app, Action::Place(spot), spot, height);
+                    place(app, Action::Place(spot), spot, height, false);
                 }
                 return;
             };
@@ -836,10 +841,22 @@ pub mod mac {
             }
             Action::Glide(spot) => {
                 save_place(app, &screens, spot);
-                place(app, action, spot, screens.main_height);
+                let dropped = matches!(event, Event::DragEnded { .. });
+                place(app, action, spot, screens.main_height, dropped);
             }
-            Action::Place(spot) | Action::Reaffirm(spot) => {
-                place(app, action, spot, screens.main_height)
+            Action::Place(to) | Action::Reaffirm(to) => {
+                // #1221: R-9 moving Hyper on its own is logged, so a click that lands where
+                // Hyper was (the live rig's) can be told from one where it never was.
+                if matches!(action, Action::Place(_)) && matches!(event, Event::ScreensChanged) {
+                    tracing::info!(
+                        "the screens changed: Hyper moved from {:?} in {:?} to {:?} in {:?} (R-9)",
+                        spot.place.origin,
+                        spot.area,
+                        to.place.origin,
+                        to.area
+                    );
+                }
+                place(app, action, to, screens.main_height, false)
             }
             Action::HandsFree { stop } => {
                 if let Some(stop) =
@@ -854,8 +871,8 @@ pub mod mac {
     /// Records the bubble's new place and sends it, on the main thread. An open sheet closes
     /// first, once (it opened beside the old place). The pill's panel, which stays on screen at
     /// rest, follows to the bubble's side, so the menu popped from it opens on the bubble's
-    /// screen (reviews of PR 456).
-    fn place(app: &AppHandle, action: Action, spot: Spot, main_height: f64) {
+    /// screen (reviews of PR 456). `dropped`: the glide after a drag, which keeps the panel's side.
+    fn place(app: &AppHandle, action: Action, spot: Spot, main_height: f64, dropped: bool) {
         // Spec 1049 (5.2): the native panel is Hyper's child and moves with it; it is placed
         // again inside the usable area once the move ends. The web sheet still closes.
         let native_open = crate::quick_panel::mac::is_open();
@@ -877,7 +894,7 @@ pub mod mac {
             } else {
                 0
             };
-            crate::quick_panel::mac::bubble_moved(app, spot.place.cell(), glide);
+            crate::quick_panel::mac::bubble_moved(app, spot.place.cell(), glide, dropped);
         }
     }
 
@@ -901,7 +918,7 @@ pub mod mac {
             });
             if let Some(action @ Action::Glide(start)) = action {
                 crate::bubble::mac::dismiss(&app);
-                place(&app, action, start, screens.main_height);
+                place(&app, action, start, screens.main_height, false);
             }
         });
     }

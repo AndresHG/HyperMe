@@ -44,6 +44,41 @@ pub struct Detail {
     /// Words to find it by in the other language (R-36).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub search: Vec<String>,
+    /// The names its words have and that are no link yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<Open>,
+    /// Where each of its links leads and why: not to be known again from the words alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Settled>,
+}
+
+/// A name that became a link (R-21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settled {
+    /// As the fact's words have it.
+    pub said: String,
+    /// The page, by id.
+    pub page: String,
+    pub how: How,
+    /// The words that settled it.
+    pub why: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum How {
+    /// The one page that surely fits.
+    Plain,
+    User,
+}
+
+/// A name that is not surely one page's: a card asks whose it is (R-21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Open {
+    /// As the fact's words have it.
+    pub said: String,
+    /// The pages it may be, by id; one that cannot be read, by its path.
+    pub pages: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

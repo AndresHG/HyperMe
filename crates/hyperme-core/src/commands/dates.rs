@@ -205,7 +205,7 @@ fn tokens(text: &str) -> Vec<String> {
 }
 
 /// Words that may stand around a date without changing it.
-const FILLER: [&str; 9] = ["on", "at", "the", "el", "la", "las", "a", "de", "by"];
+pub(crate) const FILLER: [&str; 9] = ["on", "at", "the", "el", "la", "las", "a", "de", "by"];
 
 /// The day and time `words` name, read at `now`, or `None` unless the reader understood every
 /// word: one day at most, one time at most, and nothing left over but [`FILLER`].
@@ -390,7 +390,7 @@ fn day(tokens: &[String], used: &mut [bool], today: Date) -> Option<Option<Date>
     }
 }
 
-fn weekday(token: &str) -> Option<Weekday> {
+pub(crate) fn weekday(token: &str) -> Option<Weekday> {
     Some(match token {
         "monday" | "lunes" => Weekday::Monday,
         "tuesday" | "martes" => Weekday::Tuesday,

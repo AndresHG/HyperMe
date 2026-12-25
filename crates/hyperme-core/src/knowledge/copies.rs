@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::change::{Change, PageEdit};
 use super::fact::{self, Before, ByHand, Fact, Now, Page, cut_id, fingerprint, says_as};
 use super::page::{self, Applied, Header, Kind, LineEdit, Placed, Section};
+use super::who::words;
 
 /// The id of the one change that gives a folder of slice 1 its lines from other pages (R-17).
 pub const FIRST: &str = "first-copies";
@@ -29,8 +30,9 @@ pub struct Names {
     /// still its own, and a link to it never falls to somebody else.
     files: HashMap<String, Vec<Option<Place>>>,
     aliases: HashMap<String, Vec<Option<Place>>>,
-    /// Some page has a header that cannot be read, so its other names are not known.
-    unread: bool,
+    /// The pages with a header that cannot be read, so their other names are not known, and their
+    /// text when it is there.
+    unread: Vec<(String, Option<String>)>,
 }
 
 impl Names {
@@ -38,7 +40,9 @@ impl Names {
     /// facts were born, and is written by the part that reads it.
     pub fn add(&mut self, path: &str, text: Option<&str>) {
         let header = text.and_then(|t| page::header(t).ok());
-        self.unread |= header.is_none() && text.is_none_or(page::has_header);
+        if header.is_none() && text.is_none_or(page::has_header) {
+            self.unread.push((path.to_owned(), text.map(str::to_owned)));
+        }
         let place = header
             .as_ref()
             .filter(|h| h.kind != Kind::Meeting)
@@ -68,7 +72,8 @@ impl Names {
 
     /// The page of `Acme`, `Acme|them`, `Acme#Now` or `organisations/Acme`. With two that have the
     /// name it is nobody's: a line on the wrong page is worse than none. Nor is another name sure
-    /// while some page cannot be read, which may have it too.
+    /// while some page cannot be read, which may have it too; nor a path that one page had and
+    /// another has.
     fn place(&self, link: &str) -> Option<&Place> {
         let whole = link.split('|').next().unwrap_or(link);
         let page = whole.split('#').next().unwrap_or(whole);
@@ -76,16 +81,20 @@ impl Names {
             let key = key(name);
             let all = match (self.files.get(&key), self.aliases.get(&key)) {
                 (Some(files), _) => files,
-                (None, Some(others)) if !self.unread => others,
+                (None, Some(others)) if self.unread.is_empty() => others,
                 (None, Some(_)) => return None,
                 (None, None) => continue,
             };
             return match all.as_slice() {
-                [Some(one)] => Some(one),
+                [Some(one)] if self.at(page).is_none_or(|p| p == one) => Some(one),
                 _ => None,
             };
         }
-        // With its folder: that folder's, and no other.
+        self.at(page)
+    }
+
+    /// The page of a link with its folder: that folder's, and no other.
+    fn at(&self, page: &str) -> Option<&Place> {
         let (_, name) = page.rsplit_once('/')?;
         let all = self.files.get(&key(name))?;
         let there = |p: &&Place| {
@@ -96,10 +105,63 @@ impl Names {
         all.next().filter(|_| all.next().is_none())
     }
 
+    /// A page that is missing or was deleted: the links to it are still in the user's pages, so no
+    /// new page takes its name.
+    pub fn gone(&mut self, path: &str) {
+        self.files.entry(key(file(path))).or_default().push(None);
+    }
+
+    /// Whether some page has this name, by its file or as another name.
+    pub(super) fn taken(&self, name: &str) -> bool {
+        let key = key(name);
+        self.files.contains_key(&key) || self.aliases.contains_key(&key)
+    }
+
+    /// Whether a page other than this one has the name: by its file, and by its file or as another
+    /// name.
+    pub(super) fn of_another(&self, name: &str, page: &str) -> (bool, bool) {
+        let other = |p: &Option<Place>| p.as_ref().is_none_or(|p| p.page != page);
+        let has = |all: &HashMap<String, Vec<Option<Place>>>| {
+            all.get(&key(name)).is_some_and(|all| all.iter().any(other))
+        };
+        let file = has(&self.files);
+        (file, file || has(&self.aliases))
+    }
+
+    /// A page that cannot be read and may have this name: it is in its text, or there is none.
+    pub(super) fn may_have(&self, name: &str) -> Option<&str> {
+        let name = words(name);
+        let has = |text: &String| words(text).windows(name.len().max(1)).any(|w| w == name);
+        let mut unread = self.unread.iter();
+        let found = unread.find(|(_, text)| text.as_ref().is_none_or(has));
+        found.map(|(path, _)| path.as_str())
+    }
+
+    /// The link that leads to this page and shows `said`: by the name of its file, or with the
+    /// folder when two have it. `None` when none does.
+    pub(super) fn link_to(&self, page: &str, said: &str) -> Option<String> {
+        let mut all = self.files.values().flatten().flatten();
+        let place = all.find(|p| p.page == page)?;
+        let path = place.path.strip_suffix(".md").unwrap_or(&place.path);
+        [file(path), path].into_iter().find_map(|name| {
+            let link = if name == said {
+                format!("[[{name}]]")
+            } else {
+                format!("[[{name}|{said}]]")
+            };
+            let leads = links(&link).next().and_then(|l| self.place(l));
+            (leads == Some(place) && shown(&link) == said).then_some(link)
+        })
+    }
+
     /// The pages a fact's words link to, each once.
     fn linked(&self, fact: &Fact) -> Vec<&Place> {
+        self.linked_in(&fact.words)
+    }
+
+    pub(super) fn linked_in(&self, words: &str) -> Vec<&Place> {
         let mut all: Vec<&Place> = Vec::new();
-        for place in links(&fact.words).filter_map(|link| self.place(link)) {
+        for place in links(words).filter_map(|link| self.place(link)) {
             if !all.iter().any(|p| p.page == place.page) {
                 all.push(place);
             }
@@ -118,26 +180,19 @@ impl Names {
         let unread = |all: &Vec<Option<Place>>| all.contains(&None);
         self.place(link).is_none()
             && (self.files.get(&page).is_some_and(unread)
-                || self.unread && self.aliases.contains_key(&page))
+                || !self.unread.is_empty() && self.aliases.contains_key(&page))
     }
 
     /// The words with the links to these pages as plain words: what the user did by deleting the
     /// line there (R-16). The page keeps no list of what it must not show; the fact's line says it.
     fn without(&self, words: &str, pages: &[&str]) -> String {
-        let mut left = words.to_owned();
-        for link in links(words) {
-            let theirs = |p: &Place| pages.contains(&p.page.as_str());
-            if self.place(link).is_some_and(theirs) {
-                let shown = link.rsplit('|').next().unwrap_or(link);
-                left = left.replace(&format!("[[{link}]]"), shown);
-            }
-        }
-        left
+        let theirs = |p: &Place| pages.contains(&p.page.as_str());
+        without_links(words, |link| self.place(link).is_some_and(theirs))
     }
 }
 
 /// A name whatever its case and accents; one with no letter or digit as it is.
-fn key(name: &str) -> String {
+pub(super) fn key(name: &str) -> String {
     if name.contains(char::is_alphanumeric) {
         fingerprint(name)
     } else {
@@ -151,8 +206,23 @@ fn links(words: &str) -> impl Iterator<Item = &str> {
     after.filter_map(|w| w.split_once("]]").map(|(link, _)| link))
 }
 
+/// The words as they are read, with each link as what it shows.
+pub(super) fn shown(words: &str) -> String {
+    without_links(words, |_| true)
+}
+
+fn without_links(words: &str, which: impl Fn(&str) -> bool) -> String {
+    let mut left = words.to_owned();
+    for link in links(words).filter(|link| which(link)) {
+        let mut parts = link.rsplit('|');
+        let shown = parts.find(|part| !part.trim().is_empty()).unwrap_or("");
+        left = left.replace(&format!("[[{link}]]"), shown);
+    }
+    left
+}
+
 /// A page's name as its file has it.
-fn file(path: &str) -> &str {
+pub(super) fn file(path: &str) -> &str {
     let file = path.rsplit('/').next().unwrap_or(path);
     file.strip_suffix(".md").unwrap_or(file)
 }
@@ -160,7 +230,7 @@ fn file(path: &str) -> &str {
 /// Whether two lines say the same of the same fact. Who said it and the private mark are not words:
 /// they are put right on every line.
 fn same(a: &Fact, b: &Fact) -> bool {
-    (&a.words, a.kind, &a.dates, &a.source) == (&b.words, b.kind, &b.dates, &b.source)
+    a.says() == b.says()
 }
 
 /// A fact's line on a page, as it is there now.
@@ -788,7 +858,7 @@ pub fn by_hand(
     for (id, placed) in texts.chain(still).flatten() {
         let taken = |e: &PageEdit| e.edit.fact == id && e.edit.from.as_ref() == Some(&placed);
         if let Some(fact) = Fact::read(&placed.line).filter(|_| !done.edits.iter().any(taken)) {
-            said.insert(fingerprint(&fact.words));
+            said.insert(fact.fingerprint());
         }
     }
     done.struck.retain(|words| !said.contains(words));

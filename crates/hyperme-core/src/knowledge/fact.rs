@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::change::{Change, PageEdit, PagePart};
-use super::page::{self, LineEdit, Placed, Section};
+use super::copies::shown;
+use super::page::{self, Kind, LineEdit, Placed, Section};
 use super::private;
 use super::who::words;
 
@@ -56,15 +57,20 @@ impl FactKind {
 
 const TOLD: &str = " · told";
 const PRIVATE: &str = " #private";
+const DUE: &str = " 📅 ";
 
-/// A fact as its line says it: `- words #kind (dates) [[source]] · told #private ^id`. What is not
+/// A fact as its line says it: `- words #kind 📅 due (dates) [[source]] · told #private ^id`. What is not
 /// recognised stays in the words, so a line is never cut short.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Fact {
     pub id: String,
     pub words: String,
     pub kind: Option<FactKind>,
-    /// `2026-11-12`, `2024-03 →` or `2021 → 2024-02`, as the line has it.
+    /// The day it speaks of, a deadline or an event's: `2027-01-15`, or `2027-01` when only the
+    /// month was said.
+    pub due: Option<String>,
+    /// Since when it is true, or when it was said: `2026-11-12`, `2024-03 →` or `2021 → 2024-02`,
+    /// as the line has it.
     pub dates: Option<String>,
     /// The page of the meeting it was learned in.
     pub source: Option<String>,
@@ -97,6 +103,8 @@ impl Fact {
                 (fact.private, rest) = (true, words);
             } else if let (Some((kind, tag)), None) = (kind, fact.kind) {
                 (fact.kind, rest) = (Some(*kind), &rest[..rest.len() - tag.len()]);
+            } else if let (Some((words, day)), None) = (due(rest), &fact.due) {
+                (fact.due, rest) = (Some(day.to_owned()), words);
             } else if let (Some((words, dates)), None) = (dates(rest), &fact.dates) {
                 (fact.dates, rest) = (Some(dates.to_owned()), words);
             } else if let (Some((words, source)), None, None) =
@@ -117,6 +125,9 @@ impl Fact {
     pub fn line(&self) -> String {
         let mut line = format!("- {}", self.words);
         line += self.kind.map_or("", FactKind::tag);
+        if let Some(due) = &self.due {
+            line += &format!("{DUE}{due}");
+        }
         if let Some(dates) = &self.dates {
             line += &format!(" ({dates})");
         }
@@ -129,6 +140,30 @@ impl Fact {
             line += &format!(" ^{}", self.id);
         }
         line
+    }
+
+    /// What two lines of it must agree on. Who said it and the private mark are put right by code.
+    pub(super) fn says(&self) -> (&str, Option<FactKind>, [Option<&str>; 3]) {
+        let rest = [&self.due, &self.dates, &self.source];
+        (&self.words, self.kind, rest.map(Option::as_deref))
+    }
+
+    /// What it says, to know it again: its words as they are shown, wherever their links lead, and
+    /// its day, so that the right one can be learned after a wrong one.
+    pub fn fingerprint(&self) -> String {
+        let due = self.due.as_deref().unwrap_or_default();
+        fingerprint(&format!("{} {due}", shown(&self.words)))
+    }
+
+    /// A commitment is open while it is under Now and its box is not ticked.
+    pub fn is_open(&self, section: Section) -> bool {
+        self.kind == Some(FactKind::Commitment) && section == Section::Now && !is_done(&self.words)
+    }
+
+    /// Whether a page of this kind can be its home: a commitment is at home with whoever owes it,
+    /// and a project or a meeting owes nothing. When not, a card asks who does.
+    pub fn may_be_of(&self, page: Kind) -> bool {
+        self.kind != Some(FactKind::Commitment) || !matches!(page, Kind::Context | Kind::Meeting)
     }
 
     pub(super) fn placed(&self, section: Section) -> Option<Placed> {
@@ -169,12 +204,24 @@ pub(super) fn one_line(words: &str) -> String {
 }
 
 /// `2026`, `2026-11` or `2026-11-12`: a desk's phone number in brackets is none.
-fn is_date(text: &str) -> bool {
+pub(super) fn is_date(text: &str) -> bool {
     let parts: Vec<_> = text.split('-').collect();
     let digits = parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()));
     let long = [4, 2, 2];
     let form = parts.len() <= 3 && parts.iter().zip(long).all(|(p, n)| p.len() == n);
     digits && form && (text.starts_with("19") || text.starts_with("20"))
+}
+
+/// `words 📅 2027-01-15` in two. A year alone is no day to be ready for.
+fn due(text: &str) -> Option<(&str, &str)> {
+    let (words, day) = text.rsplit_once(DUE.trim_end())?;
+    // The sign may be followed by a character that says how it looks.
+    let day = day.trim_start_matches('\u{fe0f}').strip_prefix(' ')?.trim();
+    (is_date(day) && day.len() > 4).then_some((words, day))
+}
+
+fn is_done(words: &str) -> bool {
+    words.starts_with("[x] ") || words.starts_with("[X] ")
 }
 
 /// `words (2026-11-12)` in two.
@@ -196,7 +243,7 @@ fn source(text: &str) -> Option<(&str, &str)> {
 /// The same words are the same fact whatever their case, accents and marks, but C is not C++. Kept
 /// in place of the words, so that Forget can leave it (R-14, R-18).
 pub fn fingerprint(text: &str) -> String {
-    let text = text.strip_prefix("[x] ").unwrap_or(text);
+    let text = if is_done(text) { &text[4..] } else { text };
     let text = text.replace('+', " plus ").replace('#', " sharp ");
     let hash = Sha256::digest(words(&text).join(" "));
     hash.iter().map(|b| format!("{b:02x}")).collect()
@@ -281,7 +328,7 @@ pub fn strike(fact: &Fact, page: Page<'_>, today: &str, id: &str, at: &str) -> C
         id: id.into(),
         at: at.into(),
         edits: vec![page.edit(&fact.id, page.line_of(fact), struck)],
-        struck: vec![fingerprint(&fact.words)],
+        struck: vec![fact.fingerprint()],
         ..Change::default()
     }
 }
@@ -544,7 +591,7 @@ pub(super) fn by_hand(
     for n in &lost {
         let same = |g: &Gone<'_>| {
             let now = says_as(&lines[*n].placed.line, g.id);
-            let words = |f: Fact| fingerprint(&f.words);
+            let words = |f: Fact| f.fingerprint();
             now.is_some() && now.map(words) == g.says().map(words)
         };
         if !again.contains_key(n)
@@ -568,7 +615,7 @@ pub(super) fn by_hand(
         .values()
         .flatten()
         .filter_map(|old| Fact::read(&old.line).filter(|f| f.private))
-        .map(|f| fingerprint(&f.words))
+        .map(|f| f.fingerprint())
         .collect();
     for b in before.iter().filter(|b| b.now == Now::Read && !unsure) {
         let mut found = Vec::new();
@@ -638,7 +685,7 @@ pub(super) fn by_hand(
             }
             // Only what is typed under Now is a new fact. What is under History is still said.
             (None, None) if placed.section != Section::Now => {
-                said.insert(fingerprint(&fact.words));
+                said.insert(fact.fingerprint());
                 continue;
             }
             (None, None) => {
@@ -658,7 +705,7 @@ pub(super) fn by_hand(
                 None
             }
         };
-        let words = fingerprint(&fact.words);
+        let words = fact.fingerprint();
         fact.private |= line.id.is_none() && secret.contains(&words);
         said.insert(words);
         let is_old = |line: &str| old.is_some_and(|old| old.iter().any(|old| old.line == line));
@@ -681,16 +728,16 @@ pub(super) fn by_hand(
     }
     for (id, placed) in same() {
         if let Some(fact) = Fact::read(&placed.line) {
-            said.insert(fingerprint(&fact.words));
+            said.insert(fact.fingerprint());
             if let Some(all) = copies.get_mut(id) {
                 all.push(fact);
             }
         }
     }
-    let says = |f: &Fact| (f.words.clone(), f.kind, f.dates.clone(), f.private);
-    let differ = copies
-        .iter()
-        .filter(|(_, all)| all.iter().any(|f| says(f) != says(&all[0])));
+    let differ = copies.iter().filter(|(_, all)| {
+        all.iter()
+            .any(|f| (f.says(), f.private) != (all[0].says(), all[0].private))
+    });
     done.differ = differ.map(|(id, _)| id.clone()).collect();
     done.differ.sort();
     if unsure {
@@ -700,7 +747,7 @@ pub(super) fn by_hand(
     for gone in gone.iter().chain(&replaced) {
         if let Some(fact) = gone.says() {
             // Of two lines that said the same, the user kept one: those words are not wrong.
-            let words = fingerprint(&fact.words);
+            let words = fact.fingerprint();
             if !said.contains(&words) {
                 done.struck.push(words);
             }

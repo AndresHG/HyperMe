@@ -3,7 +3,7 @@
 use hyperme_core::knowledge::change::Change;
 use hyperme_core::knowledge::copies::{Names, by_hand};
 use hyperme_core::knowledge::fact::{Before, Fact, FactKind, Now, Page, tell, undo};
-use hyperme_core::knowledge::merge::{Stayed, merge, new_page, stayed};
+use hyperme_core::knowledge::merge::{NoPage, Stayed, merge, new_page, renamed, stayed};
 use hyperme_core::knowledge::page::{
     Applied, Kind, Part, PartEdit, Section, apply, apply_part, facts, header, known,
 };
@@ -512,6 +512,7 @@ fn nothing_new_without_a_yes() {
         Kind::Person,
         " Ana  N\u{fa}\u{f1}ez ",
         Some("ana@acme.example"),
+        &Names::default(),
     )
     .unwrap();
     assert_eq!(new.path, "people/Ana N\u{fa}\u{f1}ez.md");
@@ -519,17 +520,34 @@ fn nothing_new_without_a_yes() {
         new.text,
         "---\nid: p1\ntype: person\nemail: [\"ana@acme.example\"]\n---\n# Ana N\u{fa}\u{f1}ez\n"
     );
-    let odd = new_page("p2", Kind::Organisation, "../A/B: C", None).unwrap();
+    let odd = new_page(
+        "p2",
+        Kind::Organisation,
+        "../A/B: C",
+        None,
+        &Names::default(),
+    )
+    .unwrap();
     assert_eq!(odd.path, "organisations/-A-B- C.md");
     assert_eq!(header(&odd.text).unwrap().aliases.as_slice(), ["../A/B: C"]);
-    let long = new_page("p3", Kind::Context, &"\u{f1}".repeat(300), None).unwrap();
+    let long = new_page(
+        "p3",
+        Kind::Context,
+        &"\u{f1}".repeat(300),
+        None,
+        &Names::default(),
+    )
+    .unwrap();
     assert!(long.path.len() < 230);
     for (kind, name) in [
         (Kind::Person, " .. "),
         (Kind::Meeting, "Weekly"),
         (Kind::Me, "me"),
     ] {
-        assert_eq!(new_page("p4", kind, name, None), None);
+        assert_eq!(
+            new_page("p4", kind, name, None, &Names::default()),
+            Err(NoPage::Name)
+        );
     }
 
     let fact = Fact {
@@ -665,4 +683,170 @@ fn a_merge_with_lines_from_other_pages() {
     assert_eq!(at("fbbbbbbbbb"), [Section::Others], "{one}");
     assert!(one.contains("- mine\n"));
     assert_eq!(after(&one, &undo(&change, "c2", "")), keep);
+}
+
+fn names(pages: &[(&str, Option<&str>)]) -> Names {
+    let mut names = Names::default();
+    for (path, text) in pages {
+        names.add(path, *text);
+    }
+    names
+}
+
+const SAM: &str = "---\nid: sam\ntype: person\naliases: [Sammy]\n---\n# Sam Sample\n";
+
+/// A new page never takes a name that leads somewhere: not a file's, in any folder, nor another
+/// name, whatever its case and accents, nor that of a page that is gone.
+#[test]
+fn a_new_page_takes_nobodys_name() {
+    let mut all = names(&[
+        ("people/Sam Sample.md", Some(SAM)),
+        ("Notes/Apollo.md", Some("mine\n")),
+    ]);
+    all.gone("people/Dana Old.md");
+    let make = |all: &Names, kind, name: &str| new_page("p", kind, name, None, all).unwrap();
+    for (name, file) in [
+        ("Sam Sample", "Sam Sample 2"),
+        ("sam sámple", "sam sámple 2"),
+        ("Sammy", "Sammy 2"),
+        ("Apollo", "Apollo 2"),
+        ("Dana Old", "Dana Old 2"),
+        ("Sam", "Sam"),
+    ] {
+        let new = make(&all, Kind::Person, name);
+        assert_eq!(new.path, format!("people/{file}.md"));
+        // The name said is its title, and no other name of it: the old links stay where they led.
+        assert!(
+            new.text.ends_with(&format!("---\n# {name}\n")),
+            "{}",
+            new.text
+        );
+        assert_eq!(header(&new.text).unwrap().aliases.as_slice(), [""; 0]);
+    }
+    all.add(
+        "organisations/Sam Sample 2.md",
+        Some("---\nid: o\ntype: organisation\n---\n"),
+    );
+    assert_eq!(
+        make(&all, Kind::Person, "Sam Sample").path,
+        "people/Sam Sample 3.md"
+    );
+    // The name said counts too, where the file has to be called something else.
+    let other = names(&[(
+        "contexts/Sharp.md",
+        Some("---\nid: s\ntype: context\naliases: [C#]\n---\n"),
+    )]);
+    let new = make(&other, Kind::Context, "C#");
+    assert_eq!(new.path, "contexts/C- 2.md");
+    assert_eq!(header(&new.text).unwrap().aliases.as_slice(), [""; 0]);
+    // What a link cannot hold is not in the name of a file.
+    let odd = make(&all, Kind::Context, "C# [old]|x^y");
+    assert_eq!(odd.path, "contexts/C- -old--x-y.md");
+    assert_eq!(
+        header(&odd.text).unwrap().aliases.as_slice(),
+        ["C# [old]|x^y"]
+    );
+}
+
+/// A page whose header cannot be read may have the name, so only what surely is not there is made.
+#[test]
+fn a_page_that_cannot_be_read_may_have_the_name() {
+    let broken = "---\nid: [\naliases: [Dana Vega]\n---\n# Alex\n";
+    let path = "people/Alex.md";
+    let make =
+        |all: &Names, name: &str| new_page("p", Kind::Person, name, None, all).map(|p| p.path);
+    let all = names(&[(path, Some(broken))]);
+    assert_eq!(make(&all, "Dana Vega"), Err(NoPage::Unread(path.into())));
+    assert_eq!(make(&all, "dána"), Err(NoPage::Unread(path.into())));
+    assert_eq!(make(&all, "Noa"), Ok("people/Noa.md".into()));
+    assert_eq!(make(&all, "Alex"), Err(NoPage::Unread(path.into())));
+    // Nothing but a mark that goes on a letter, which is no word to look for.
+    assert!(make(&all, "\u{345}").is_ok());
+    let all = names(&[(path, None)]);
+    assert_eq!(make(&all, "Noa"), Err(NoPage::Unread(path.into())));
+}
+
+/// A page renamed by hand keeps its old name, so that old links still lead to it.
+#[test]
+fn a_renamed_page_keeps_its_old_name() {
+    let sam = |path: &'static str| page("sam", path, SAM);
+    let after = |was: &str, path: &'static str, others: &[(&str, Option<&str>)]| {
+        let mut all = names(others);
+        all.add(path, Some(SAM));
+        let done = renamed(was, sam(path), &all).unwrap();
+        let text = done.edit.map(|part| {
+            assert_eq!((part.page.as_str(), part.path.as_str()), ("sam", path));
+            let Ok(Applied::Changed(text)) = apply_part(SAM, &part.edit) else {
+                panic!("{part:?}")
+            };
+            text
+        });
+        let aliases = text.map(|t| header(&t).unwrap().aliases.as_slice().to_vec());
+        (aliases.unwrap_or_default(), done.taken)
+    };
+    let list = |all: &[&str]| all.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+    let was = "people/Sam Sample.md";
+    assert_eq!(
+        after(was, "people/Samuel.md", &[]),
+        (list(&["Sammy", "Sam Sample"]), false)
+    );
+    // Case and accents, or a name it has already: links lead there as they are.
+    assert_eq!(after(was, "people/SAM Sámple.md", &[]), (list(&[]), false));
+    // In another folder, the links that had the old one still lead there.
+    assert_eq!(
+        after(was, "people/old/Sam Sample.md", &[]),
+        (list(&["Sammy", "people/Sam Sample"]), false)
+    );
+    assert_eq!(
+        after("people/Sammy.md", "people/Samuel.md", &[]),
+        (list(&[]), false)
+    );
+    // Somebody else is called so too: then the link is nobody's, and never theirs.
+    let other = "---\nid: other\ntype: person\naliases: [Sam Sample]\n---\n";
+    let others = [("people/Samantha.md", Some(other))];
+    assert_eq!(
+        after(was, "people/Samuel.md", &others),
+        (list(&["Sammy", "Sam Sample", "people/Sam Sample"]), false)
+    );
+    // Another file has the name by now: a link by name is theirs, which only the user can tell, and
+    // one with its folder still leads here.
+    let others = [("organisations/Sam Sample.md", Some(other))];
+    assert_eq!(
+        after(was, "people/Samuel.md", &others),
+        (list(&["Sammy", "Sam Sample", "people/Sam Sample"]), true)
+    );
+    assert!(
+        renamed(
+            was,
+            page("sam", "people/S.md", "---\nid: [\n---\n"),
+            &Names::default()
+        )
+        .is_none()
+    );
+}
+
+/// Both of two with one name are renamed, one after the other: the links that had to say which
+/// folder still lead to each.
+#[test]
+fn both_namesakes_are_renamed() {
+    let text = |id: &str, kind: &str, aliases: &str| {
+        format!("---\nid: {id}\ntype: {kind}\n{aliases}---\n# {id}\n")
+    };
+    let first = text("p", "person", "aliases: [Sam, people/Sam]\n");
+    let second = text("o", "organisation", "");
+    let all = names(&[
+        ("people/P.md", Some(&first)),
+        ("organisations/O.md", Some(&second)),
+    ]);
+    let done = renamed(
+        "organisations/Sam.md",
+        page("o", "organisations/O.md", &second),
+        &all,
+    );
+    let part = done.unwrap().edit.unwrap();
+    let Ok(Applied::Changed(second)) = apply_part(&second, &part.edit) else {
+        panic!("{part:?}")
+    };
+    let aliases = header(&second).unwrap().aliases.as_slice().to_vec();
+    assert_eq!(aliases, ["Sam", "organisations/Sam"]);
 }

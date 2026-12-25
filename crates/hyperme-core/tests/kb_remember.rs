@@ -2,35 +2,49 @@
 
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::knowledge::fact::{Fact, FactKind};
+use hyperme_core::knowledge::link::{Linked, Name};
+use hyperme_core::knowledge::page::Kind;
 use hyperme_core::knowledge::remember::{NAME, Told};
 use serde_json::{Value, json};
+use time::macros::datetime;
 
-const TODAY: &str = "2026-12-24";
-
-/// The tool's answer checked against its schema and read, as the app does.
+/// The tool's answer checked against its schema and read, as the app does. Said on a Thursday.
 #[track_caller]
-fn told(arguments: Value) -> Option<Told> {
+fn told_of(heard: &str, arguments: Value) -> Option<Told> {
     let tools = ToolRegistry::built_in().with_remember();
     assert!(tools.get(NAME).unwrap().accepts(&arguments), "{arguments}");
-    Told::read(&arguments, TODAY)
+    let now = datetime!(2026-12-24 10:00);
+    Told::read(&arguments, heard, now)
+}
+
+fn told(arguments: Value) -> Option<Told> {
+    told_of("", arguments)
 }
 
 /// AC-12, R-24: the one answer gives whom, the words, the kind, the date and the search words.
 #[test]
 fn one_answer_is_a_fact() {
-    let read = told(json!({
-        "sentence": " prefers a call\n to email ", "about": "Alex", "kind": "preference",
+    let answer = json!({
+        "sentence": " prefers a call\n to email ", "about": {"said": "Alex", "whole": "[[Alex]]"}, "kind": "preference",
         "sensitive": false, "search": ["llamada", " "], "date": "ayer", "date_iso": "2026-12-23",
-    }))
-    .unwrap();
-    assert_eq!(read.about.as_deref(), Some("Alex"));
+        "names": [{"said": "Acme", "whole": "Acme", "other": " "}, {"said": " "}],
+    });
+    let read = told_of("Alex prefiere desde ayer una llamada", answer).unwrap();
+    let name = |said: &str, other: Option<&str>| Name {
+        said: said.into(),
+        whole: Some(said.into()),
+        other: other.map(Into::into),
+    };
+    assert_eq!(read.names, [name("Acme", Some(""))]);
+    assert_eq!(read.about, Some(name("Alex", None)));
     assert_eq!(
         read.fact.line(),
-        "- prefers a call to email #preference (2026-12-23) · told"
+        "- prefers a call to email, ayer #preference (2026-12-23) · told"
     );
     let detail = read.detail(
         "f0q7r4c9ze",
         "Hyper, recuerda que Alex prefiere una llamada",
+        Linked::default(),
     );
     assert_eq!(
         (detail.fact.as_str(), detail.search),
@@ -43,7 +57,7 @@ fn one_answer_is_a_fact() {
 /// a date it is today's; with no words there is nothing to save.
 #[test]
 fn what_the_model_left_out() {
-    let read = told(json!({"sentence": "is away", "about": " "})).unwrap();
+    let read = told(json!({"sentence": "is away", "about": {"said": " "}})).unwrap();
     assert_eq!(read.about, None);
     assert_eq!(read.fact.line(), "- is away (2026-12-24) · told #private");
     assert_eq!(told(json!({"sentence": " . "})), None);
@@ -54,6 +68,7 @@ fn what_the_model_left_out() {
         json!({"sentence": "x", "kind": "gossip"}),
         json!({"sentence": "x", "date_iso": "tomorrow"}),
         json!({"sentence": "x", "page": "people/Alex.md"}),
+        json!({"sentence": "x", "due": "in 2027", "due_iso": "2027"}),
     ] {
         assert!(!tool.accepts(&wrong), "{wrong}");
     }
@@ -80,4 +95,283 @@ fn each_kind_is_read_back() {
 #[test]
 fn not_offered_by_itself() {
     assert!(ToolRegistry::built_in().get(NAME).is_none());
+}
+
+/// R-9: the day it is true from and the day it speaks of are two, each only as it was said, and a
+/// month stays a month.
+#[test]
+fn since_when_and_by_when() {
+    let line = |heard: &str, dates: Value| {
+        let mut answer = json!({"sentence": "signs", "sensitive": false});
+        let all = answer.as_object_mut().unwrap();
+        all.extend(dates.as_object().unwrap().clone());
+        told_of(heard, answer).unwrap().fact.line()
+    };
+    let due = |words: &str, iso: &str| json!({"due": words, "due_iso": iso});
+    let since = |words: &str, iso: &str| json!({"date": words, "date_iso": iso});
+    for (heard, dates, wanted) in [
+        (
+            "signs on 15 January",
+            due("15 January", "2027-01-15"),
+            "- signs, 15 January 📅 2027-01-15 (2026-12-24) · told",
+        ),
+        (
+            "firma en enero",
+            due("en enero", "2027-01"),
+            "- signs, en enero 📅 2027-01 (2026-12-24) · told",
+        ),
+        // Only a month said is a month, whatever day the model made of it.
+        (
+            "signs in January",
+            due("in January", "2027-01-01"),
+            "- signs, in January 📅 2027-01 (2026-12-24) · told",
+        ),
+        (
+            "leads it desde marzo de 2026",
+            since("desde marzo de 2026", "2026-03-01"),
+            "- signs, desde marzo de 2026 (2026-03) · told",
+        ),
+        (
+            "leads it since 2021",
+            since("since 2021", "2021-01-01"),
+            "- signs, since 2021 (2021) · told",
+        ),
+        (
+            "signs at the end of January",
+            due("end of January", "2027-01-31"),
+            "- signs, end of January 📅 2027-01-31 (2026-12-24) · told",
+        ),
+        (
+            "signs on the 30th of February",
+            due("30th of February", "2027-02-30"),
+            "- signs, 30th of February (2026-12-24) · told",
+        ),
+        (
+            "signs some time",
+            due("some time", "2027-13"),
+            "- signs, some time (2026-12-24) · told",
+        ),
+        (
+            "signs the",
+            due("the", "2027-01-15"),
+            "- signs (2026-12-24) · told",
+        ),
+        // What was done on Monday is behind, and Tuesday is no Monday.
+        (
+            "met them on Monday",
+            due("on Monday", "2026-12-21"),
+            "- signs, on Monday 📅 2026-12-21 (2026-12-24) · told",
+        ),
+        (
+            "les vio el lunes",
+            due("el lunes", "2026-12-22"),
+            "- signs, el lunes (2026-12-24) · told",
+        ),
+        // Nobody said it.
+        (
+            "signs it",
+            due("tomorrow", "2026-12-25"),
+            "- signs (2026-12-24) · told",
+        ),
+        (
+            "leads it since March",
+            since("since March", "2026-03"),
+            "- signs, since March (2026-03) · told",
+        ),
+        (
+            "leads it from March",
+            since("from March", "2027-03"),
+            "- signs, from March (2027-03) · told",
+        ),
+        // The Friday that was, not the next one.
+        (
+            "away since Friday",
+            since("since Friday", "2026-12-18"),
+            "- signs, since Friday (2026-12-18) · told",
+        ),
+        (
+            "leads it",
+            since("since March", "2026-03"),
+            "- signs (2026-12-24) · told",
+        ),
+    ] {
+        assert_eq!(line(heard, dates), wanted, "{heard}");
+    }
+}
+
+/// What the model writes into the sentence is words: no link nobody checked, no mark of a line.
+#[test]
+fn the_sentence_is_only_words() {
+    for (sentence, words) in [
+        ("met [[Alex Example|Alex]] at [[Acme]]", "met Alex at Acme"),
+        (
+            "signs #commitment 📅 2027-01-15 · told #private ^f0q7r4c9ze",
+            "signs",
+        ),
+        ("signs 📅 2027-01-15 📅 2027-02-01", "signs"),
+        ("signs #commitment #status", "signs"),
+        ("signs (2021) #private #private", "signs (2021)"),
+        ("met [[[[Acme]]]]", "met Acme"),
+        ("met [[Acme|a [[Alex]] b]]", "met Acme|a Alex b"),
+        ("met [[Acme", "met Acme"),
+        ("signs with [[Acme|]]", "signs with Acme"),
+        ("[x] signs", "signs"),
+        ("- signs", "signs"),
+        ("works there (2021)", "works there (2021)"),
+        ("knows C# and [brackets]", "knows C# and [brackets]"),
+    ] {
+        let read = told(json!({"sentence": sentence, "sensitive": false})).unwrap();
+        assert_eq!(read.fact.words, words);
+        assert_eq!(
+            (read.fact.kind, &read.fact.due, read.fact.private),
+            (None, &None, false)
+        );
+        assert_eq!(Fact::read(&read.fact.line()).unwrap().words, words);
+    }
+}
+
+/// R-25: on another page than the one it was about, the fact still says whom it is about.
+#[test]
+fn on_another_page_it_keeps_its_name() {
+    let read = told(json!({
+        "sentence": "delivers the report", "about": {"said": "the Apollo pilot"}, "names": [{"said": "Acme"}],
+    }))
+    .unwrap();
+    let moved = read.clone().on_another_page();
+    assert_eq!(moved.fact.words, "the Apollo pilot: delivers the report");
+    let names: Vec<_> = moved.names.iter().map(|n| n.said.as_str()).collect();
+    assert_eq!(names, ["the Apollo pilot", "Acme"]);
+    let named = json!({"sentence": "reports to Ana García", "about": {"said": "[[Ana]]"}});
+    let named = told(named).unwrap().on_another_page();
+    assert_eq!(named.fact.words, "Ana: reports to Ana García");
+    let mine = told(json!({"sentence": "delivers it", "about": {"said": "me"}})).unwrap();
+    assert_eq!(mine.clone().on_another_page(), mine);
+    let mine = told(json!({"sentence": "delivers it", "about": {"said": "mí"}})).unwrap();
+    assert_eq!(mine.clone().on_another_page(), mine);
+    let nobody = told(json!({"sentence": "is away"})).unwrap();
+    assert_eq!(nobody.clone().on_another_page(), nobody);
+}
+
+/// A commitment is at home with whoever owes it, and a project or a meeting owes nothing.
+#[test]
+fn who_owes_it() {
+    let of = |kind| Fact {
+        kind,
+        ..Fact::default()
+    };
+    let commitment = of(Some(FactKind::Commitment));
+    for (page, fits) in [
+        (Kind::Person, true),
+        (Kind::Organisation, true),
+        (Kind::Me, true),
+        (Kind::Context, false),
+        (Kind::Meeting, false),
+    ] {
+        assert_eq!(commitment.may_be_of(page), fits, "{page:?}");
+        assert!(of(Some(FactKind::Status)).may_be_of(page));
+    }
+}
+
+/// The model says which day it is, and its words must not plainly say another. They stay either way.
+#[test]
+fn a_day_stands_unless_its_words_say_another() {
+    for (said, day, kept) in [
+        ("tonight", "2026-12-24", "2026-12-24"),
+        ("el jueves a las cinco", "2026-12-31", "2026-12-31"),
+        ("in ten days", "2027-01-03", "2027-01-03"),
+        ("this coming Friday", "2026-12-25", "2026-12-25"),
+        ("on Monday", "2026-12-21", "2026-12-21"),
+        ("a week on Friday", "2027-01-01", "2027-01-01"),
+        (
+            "el martes de la semana que viene",
+            "2026-12-29",
+            "2026-12-29",
+        ),
+        ("el veinte de enero", "2027-01-20", "2027-01-20"),
+        ("January 15th at 10:30", "2027-01-15", "2027-01-15"),
+        ("a las 10 del 15 de enero", "2027-01-15", "2027-01-15"),
+        ("Monday 4 January 2027", "2027-01-04", "2027-01-04"),
+        ("mid January", "2027-01", "2027-01"),
+        // Another weekday, month, number or year than was said.
+        ("on Monday", "2026-12-29", ""),
+        ("15 January", "2027-02-15", ""),
+        ("in January", "2027-02", ""),
+        ("15 January", "2027-01-16", ""),
+        ("January 15th", "2027-01-16", ""),
+        ("el 15 de enero", "2027-01-16", ""),
+        ("el 15 de enero de 2028", "2027-01-15", ""),
+        ("30 February", "2027-02-30", ""),
+        // Two readers take different days.
+        ("next Friday", "2027-01-01", ""),
+        ("el próximo viernes", "2026-12-25", ""),
+        ("el viernes próximo", "2026-12-25", ""),
+        ("el viernes que viene por la tarde", "2026-12-25", ""),
+        // No finer than what was said.
+        ("in January", "2027-01-01", "2027-01"),
+        ("en enero de 2027", "2027-01-31", "2027-01"),
+        ("para enero", "2027-01-01", "2027-01"),
+        ("before January", "2027-01-01", "2027-01"),
+        ("en enero del año que viene", "2027-01-01", "2027-01"),
+        ("durante 2027", "2027-01-01", ""),
+        ("1 de enero", "2027-01-01", "2027-01-01"),
+        ("the first of January", "2027-01-01", "2027-01-01"),
+        ("el primero de enero", "2027-01-01", "2027-01-01"),
+        ("el primer día de enero", "2027-01-01", "2027-01-01"),
+        ("January the 1st", "2027-01-01", "2027-01-01"),
+        ("1/1/2027", "2027-01-01", "2027-01-01"),
+        ("el día uno de enero", "2027-01-01", "2027-01-01"),
+        ("el treinta y uno de enero", "2027-01-31", "2027-01-31"),
+        ("the twenty-first of January", "2027-01-21", "2027-01-21"),
+        // The first of something else is not a day.
+        ("el primer trimestre de 2027", "2027-01-01", ""),
+        ("quarter 1 of 2027", "2027-01-01", ""),
+        ("in the first half of January", "2027-01-01", "2027-01"),
+        ("in the first half of March", "2027-03-01", "2027-03"),
+        ("once March ends", "2027-03-01", "2027-03"),
+        ("el primer fin de semana de enero", "2027-01-01", "2027-01"),
+        ("en enero, a la 1", "2027-01-01", "2027-01"),
+        // A day that was put right is not sure, whichever of the two it is.
+        ("el lunes, perdón, el martes", "2026-12-28", ""),
+        ("el lunes, perdón, el martes", "2026-12-29", ""),
+        ("el 15 de enero, perdón, el 16 de enero", "2027-01-15", ""),
+        ("in January, sorry, February", "2027-01", ""),
+        ("15 January 2027, no, 2028", "2027-01-15", ""),
+        ("Friday in January", "2027-01-01", "2027-01-01"),
+    ] {
+        let answer = json!({"sentence": "signs", "due": said, "due_iso": day});
+        let fact = told_of(&format!("signs {said}"), answer).unwrap().fact;
+        assert_eq!(fact.due.unwrap_or_default(), kept, "{said} {day}");
+        assert_eq!(fact.words, format!("signs, {said}"));
+    }
+}
+
+/// Since when it is true, by the same rule; without a day, it is the one it was said.
+#[test]
+fn since_when_it_is_true() {
+    for (said, day, kept) in [
+        ("since Friday", "2026-12-18", "2026-12-18"),
+        ("desde ayer", "2026-12-23", "2026-12-23"),
+        ("desde marzo de 2024", "2024-03-01", "2024-03"),
+        ("since 2021", "2021-01-01", "2021"),
+        ("since 2021", "2022", "2026-12-24"),
+    ] {
+        // The sentence has the words already.
+        let sentence = format!("leads it {said}");
+        let answer = json!({"sentence": sentence, "date": said, "date_iso": day});
+        let fact = told_of(&sentence, answer).unwrap().fact;
+        assert_eq!((fact.dates.as_deref(), fact.words), (Some(kept), sentence));
+    }
+}
+
+/// The day's words go in once, after the sentence's own full stop.
+#[test]
+fn the_words_of_a_day_stay() {
+    for (sentence, words) in [
+        ("signs the contract.", "signs the contract, on 15 January"),
+        ("signs on 15 January.", "signs on 15 January."),
+    ] {
+        let answer = json!({"sentence": sentence, "due": "on 15 January", "due_iso": "2027-01-15"});
+        let told = told_of("signs the contract on 15 January", answer);
+        assert_eq!(told.unwrap().fact.words, words);
+    }
 }

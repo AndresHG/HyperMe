@@ -23,8 +23,6 @@ pub struct Known {
 pub struct Asked<'a> {
     pub said: Option<&'a str>,
     pub address: Option<&'a str>,
-    /// Pages of who is in the meeting or on the thread.
-    pub present: &'a [String],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,17 +35,11 @@ pub enum Who {
     Nobody,
 }
 
-/// One is "clearly the usual one" (E-3) with at least this many uses, and this many times the
-/// uses of the next. A judgement: rather ask once too often than link wrongly.
-const USUAL: u32 = 5;
-const TIMES: u32 = 4;
 /// A longer text is no name: those of mail and calendars come from strangers.
 const LONGEST: usize = 100;
-/// The most names a card offers.
-const OFFERED: usize = 3;
 
-/// The order is R-20's: address, name or alias, the company of the mail domain; a tie goes to who
-/// is present, then to the usual one. A name and an address that do not agree are never a link.
+/// The order is R-20's: address, name or alias, the company of the mail domain; two who fit are
+/// asked about, the one used the most first (R-20). A name and an address that do not agree are never a link.
 /// The address is a bare one, as `Mailbox` has it. A meeting's page is never who a name means.
 pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
     if asked.said.is_some_and(|s| s.chars().count() > LONGEST) {
@@ -59,7 +51,7 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
     let address = asked.address.map(|a| a.trim().to_lowercase());
     let Some(address) = address.filter(|a| !a.is_empty()) else {
         return match named {
-            Named::Fit(fits) => sure(&said, fits, asked.present),
+            Named::Fit(fits) => sure(&said, fits),
             Named::Near(near) => offer(by_use(near)),
             Named::No => close_to(&said, &known),
         };
@@ -87,9 +79,9 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
         return if meant.is_empty() {
             offer([by_use(owners), by_use(fits)].concat())
         } else if by_address || (owners.len() == 1 && !meant.iter().any(|k| led(&said, k))) {
-            settle(meant, asked.present)
+            settle(meant)
         } else {
-            sure(&said, meant, asked.present)
+            sure(&said, meant)
         };
     }
     let domain = address.rsplit_once('@').map_or("", |(_, domain)| domain);
@@ -108,7 +100,7 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
     if !person {
         let named: Vec<_> = there.iter().copied().filter(whole).collect();
         if !named.is_empty() {
-            return settle(named, asked.present);
+            return settle(named);
         }
         if there.len() > 1 {
             return ask(there);
@@ -124,14 +116,14 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
             Who::Nobody => offer(company),
             close => close,
         },
-        (false, true) => settle(company, asked.present),
+        (false, true) => settle(company),
     }
 }
 
 /// Who it is among those that fit, unless what was said may well be someone else (see [`unsure`]):
 /// then it is asked about, or suggested when nobody else fits.
-fn sure(said: &Said, fits: Vec<&Known>, present: &[String]) -> Who {
-    match settle(fits.clone(), present) {
+fn sure(said: &Said, fits: Vec<&Known>) -> Who {
+    match settle(fits.clone()) {
         Who::One(id) if fits.iter().any(|k| k.id == id && unsure(said, k)) => match fits.len() {
             1 => offer(fits),
             _ => ask(fits),
@@ -533,33 +525,16 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
     }
 }
 
-fn settle(fits: Vec<&Known>, present: &[String]) -> Who {
-    let here: Vec<_> = fits
-        .iter()
-        .copied()
-        // The user is in every meeting, which says nothing of a namesake.
-        .filter(|k| k.kind != Kind::Me && present.contains(&k.id))
-        .collect();
-    let fits = by_use(if here.is_empty() { fits } else { here });
+fn settle(fits: Vec<&Known>) -> Who {
     match fits.as_slice() {
         [] => Who::Nobody,
         [one] => Who::One(one.id.clone()),
-        // Never a company: people are what a name on its own most often means. Nor the user, whose
-        // own page is used the most by nature.
-        [first, next, ..]
-            if !matches!(first.kind, Kind::Organisation | Kind::Me)
-                && first.uses >= USUAL
-                && first.uses >= next.uses * TIMES =>
-        {
-            Who::One(first.id.clone())
-        }
-        all => Who::Ask(all.iter().map(|k| k.id.clone()).collect()),
+        _ => ask(fits),
     }
 }
 
 fn offer(close: Vec<&Known>) -> Who {
-    let ids = close.into_iter().map(|k| k.id.clone());
-    Who::Suggest(ids.take(OFFERED).collect())
+    Who::Suggest(close.into_iter().map(|k| k.id.clone()).collect())
 }
 
 fn by_use(mut all: Vec<&Known>) -> Vec<&Known> {
