@@ -437,6 +437,25 @@ fn end_pick(todo: &mut Todo, chat: &mut Chat) -> bool {
     true
 }
 
+/// A question failed ([`Chat::ask_failed`]). While the box asks for a day and time, its words go back
+/// to the box's own, which return when the field goes, and never into the field.
+fn ask_failed(todo: &mut Todo, chat: &mut Chat, text: &str, thread: Option<i64>, why: String) {
+    let Some(pick) = todo.pick.as_mut() else {
+        return chat.ask_failed(text, thread, why);
+    };
+    let field = (
+        std::mem::take(&mut chat.ask.text),
+        chat.ask.caret,
+        chat.ask.rev,
+    );
+    chat.ask
+        .edited(std::mem::take(&mut pick.kept.0), pick.kept.1);
+    chat.ask_failed(text, thread, why);
+    pick.kept = (std::mem::take(&mut chat.ask.text), chat.ask.caret);
+    chat.ask.edited(field.0, field.1);
+    chat.ask.rev = field.2;
+}
+
 /// The model's version.
 pub const MODEL_V: u8 = 1;
 
@@ -3000,7 +3019,11 @@ pub mod mac {
                 todo().chat.answered(n, read);
             }
             Ok(SheetAsked::Card) => todo().chat.carded(),
-            Err(why) => todo().chat.ask_failed(&text, thread, why),
+            Err(why) => {
+                let mut t = todo();
+                let t = &mut *t;
+                super::ask_failed(&mut t.todo, &mut t.chat, &text, thread, why);
+            }
         }
         draw(&app);
     }
@@ -4396,6 +4419,34 @@ mod tests {
         send(&pick, true, &mut todo, &mut chat);
         send(&PanelEvent::Tab(Tab { n: 1 }), true, &mut todo, &mut chat);
         assert_eq!((todo.pick, chat.ask.text.as_str()), (None, "What is left"));
+    }
+
+    /// Specs/1291-alerts AC-13 (R-21; spec 1049 5.5): a question that fails while the box asks for a
+    /// day and time gives its words back to the box's own text, not to the field.
+    #[test]
+    fn a_question_that_fails_leaves_the_field_alone() {
+        let (mut todo, mut chat) = (todo_put_off(), Chat::default());
+        chat.asked("What is left", None);
+        assert!(todo.pick_on(12, (chat.ask.text.clone(), chat.ask.caret), 0));
+        chat.ask.edited("thurs".to_owned(), 5);
+        let rev = chat.ask.rev;
+        ask_failed(
+            &mut todo,
+            &mut chat,
+            "What is left",
+            None,
+            "No connection".to_owned(),
+        );
+        assert_eq!(
+            (chat.ask.text.as_str(), chat.ask.caret, chat.ask.rev),
+            ("thurs", 5, rev)
+        );
+        assert_eq!(chat.note.as_deref(), Some("No connection"));
+        assert!(end_pick(&mut todo, &mut chat));
+        assert_eq!(
+            (chat.ask.text.as_str(), chat.ask.caret),
+            ("What is left", 12)
+        );
     }
 
     /// Spec 1049 AC-8, 5.6, R-14a (`OFFER_ARM_MS` and `keyedWhileActing`, `QuickSheet.svelte:75`,
