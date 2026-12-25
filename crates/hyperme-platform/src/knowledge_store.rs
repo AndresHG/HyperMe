@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart, Struck};
+use hyperme_core::knowledge::change::{Change, Detail, NewPage, PageEdit, PagePart, Struck};
 use hyperme_core::knowledge::copies::{self, Names};
 use hyperme_core::knowledge::fact::{self, Page};
 use hyperme_core::knowledge::merge;
@@ -388,7 +388,7 @@ impl<D: Disk> KnowledgeStore<D> {
     }
 
     /// Every change in the log, oldest first, one line in memory at a time.
-    fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
+    pub(crate) fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
         let Some(path) = self.own_file(LOG)? else {
             return Ok(());
         };
@@ -452,7 +452,41 @@ impl<D: Disk> KnowledgeStore<D> {
         let Some(change) = self.change(change)? else {
             return Ok(None);
         };
-        let mut back = fact::undo(&change, id, at);
+        self.take_back(fact::undo(&change, id, at)).map(Some)
+    }
+
+    /// The same for one of the facts a change brought, with the one it ended: the others stay (R-14).
+    /// `None` when that change did not bring it.
+    pub fn undo_fact(
+        &mut self,
+        change: &str,
+        fact: &str,
+        id: &str,
+        at: &str,
+    ) -> Result<Option<Done>, StoreError> {
+        let (mut part, mut ended) = (None, Vec::new());
+        self.each_change(|one| {
+            // The user's key on "Replaces: …" is a change of its own, after the fact came in.
+            let ends = |d: &Detail| d.fact == fact && d.said.is_empty() && d.against.is_some();
+            if one.id == change {
+                part = fact::only(&one, fact);
+            } else if one.details.iter().any(ends) {
+                ended.extend(one.edits);
+            }
+        })?;
+        let Some(mut part) = part else {
+            return Ok(None);
+        };
+        part.edits.extend(ended);
+        let back = Change {
+            // The rest of that change stands.
+            undoes: None,
+            ..fact::undo(&part, id, at)
+        };
+        self.take_back(back).map(Some)
+    }
+
+    fn take_back(&mut self, mut back: Change) -> Result<Done, StoreError> {
         let mut left: Vec<String> = Vec::new();
         // A merge moves facts whole, with the page they were on.
         if back.new_pages.is_empty() && back.gone_pages.is_empty() {
@@ -482,7 +516,7 @@ impl<D: Disk> KnowledgeStore<D> {
         for path in &left {
             done.note(path, Wrote::Left);
         }
-        Ok(Some(done))
+        Ok(done)
     }
 
     /// Makes one change (R-3, R-4). Nothing is written unless every page can take it, but for a

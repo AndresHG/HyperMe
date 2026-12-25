@@ -360,6 +360,31 @@ pub fn strike(fact: &Fact, page: Page<'_>, today: &str, id: &str, at: &str) -> C
     }
 }
 
+/// The part of a change that is one of its facts, with the one that fact ended: a read saves many
+/// at once, and one can be taken back alone (R-14). [`put`] ends a learned fact just before the one
+/// that replaces it, which is how the two are known here; one the user replaced is a later change. `None` when the change did not bring it.
+pub fn only(change: &Change, fact: &str) -> Option<Change> {
+    let is_now =
+        |placed: &Option<Placed>| placed.as_ref().is_some_and(|p| p.section == Section::Now);
+    let brought = |e: &PageEdit| e.edit.fact == fact && e.edit.from.is_none() && is_now(&e.edit.to);
+    let at = change.edits.iter().position(brought)?;
+    let before = at.checked_sub(1).map(|n| &change.edits[n]);
+    let ended = before.filter(|e| {
+        let past = |placed: &Placed| placed.section == Section::History;
+        e.page == change.edits[at].page
+            && is_now(&e.edit.from)
+            && e.edit.to.as_ref().is_some_and(past)
+    });
+    let ended = ended.map(|e| e.edit.fact.as_str());
+    let of_it = |e: &&PageEdit| e.edit.fact == fact || Some(e.edit.fact.as_str()) == ended;
+    Some(Change {
+        id: change.id.clone(),
+        at: change.at.clone(),
+        edits: change.edits.iter().filter(of_it).cloned().collect(),
+        ..Change::default()
+    })
+}
+
 /// The change that takes another back: every line as it was, last first (R-14). Undoing twice does
 /// nothing the second time, and a line edited since is refused by the store. Pages that the change
 /// made stay, since the user said yes to them by themselves (R-22), but for those an undo had made

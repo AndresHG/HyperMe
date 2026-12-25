@@ -63,7 +63,7 @@ pub struct Detail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<From>,
     /// A fact that stays beside this one and does not agree with it, or may be replaced by it: Learned
-    /// shows the two together (R-11, R-12).
+    /// shows the two together (R-11, R-12). Without `said`, one that the user ended with this one (R-13).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub against: Option<String>,
 }

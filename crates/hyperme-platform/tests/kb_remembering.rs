@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use hyperme_core::knowledge::remember::Told;
 use hyperme_platform::knowledge_store::{KnowledgeStore, StoreError};
+use hyperme_platform::learned;
 use hyperme_platform::remembering::{Answer, Asked, Moment, PRIVATE, Pick, Shown, Why};
 use hyperme_platform::remembering::{open, replace, save, tell, undo};
 use serde_json::{Value, json};
@@ -182,6 +183,29 @@ fn undo_of_a_replacement_leaves_an_edit() {
     let current = now.split("## History").next().unwrap();
     for words in ["prefers a short call", "likes email"] {
         assert!(current.contains(words), "{now}");
+    }
+}
+
+/// AC-7 and R-14: Learned takes a told fact back as its card does, and what the user replaced with it
+/// is current again.
+#[test]
+fn learned_takes_back_a_replacement() {
+    let mut home = Home::new("remembering-learned");
+    let now = at("2026-12-24T10:00:00.2Z");
+    let shown = saved(tell(&mut home.store, &prefers(), CALLS, now).unwrap());
+    replace(&mut home.store, shown, 0, at("2026-12-24T10:00:02.3Z")).unwrap();
+    let rows = learned::list(&home.store).unwrap();
+    assert_eq!((rows.len(), &*rows[0].words), (1, "prefers a call"));
+    assert!(rows[0].told && rows[0].source.is_none());
+    for time in ["2026-12-24T11:00:00.2Z", "2026-12-24T11:00:01.2Z"] {
+        learned::undo(&mut home.store, &rows[0], at(time)).unwrap();
+        let text = home.read(ALEX);
+        let current = text.split("## History").next().unwrap();
+        assert!(
+            current.contains("- likes email #preference (2026-01-05)"),
+            "{text}"
+        );
+        assert!(!text.contains("prefers a call"), "{text}");
     }
 }
 
