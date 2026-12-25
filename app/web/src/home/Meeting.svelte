@@ -104,11 +104,16 @@
   });
 
   let latest = 0;
+  // The last answer asked the question again, and an update waits until this page is left.
+  let again = false;
   async function load() {
     const asked = ++latest;
+    const meeting = id;
     try {
-      const answer = await commands.meetingsPage(id);
+      const answer = await commands.meetingsPage(meeting);
+      if (left && answer.asks_again) return void goOn(meeting);
       if (asked !== latest) return;
+      again = answer.asks_again;
       view = answer;
       pressed = '';
       notesOn = answer.notes_by_themselves;
@@ -131,7 +136,8 @@
     left = true;
     void listening.then((stop) => stop());
     // Leaving the question of Stop and delete deletes nothing: the steps go on as after Keep.
-    if (asking === 'stopped') void goOn();
+    // One asked again stays open. While an answer is on its way, `load` says it after that.
+    if (asking === 'stopped' || (again && !answering)) void goOn();
   });
   onMount(() => void load());
 
