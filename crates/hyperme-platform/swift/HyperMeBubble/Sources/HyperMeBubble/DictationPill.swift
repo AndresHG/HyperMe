@@ -72,6 +72,8 @@ final class DictationPill {
         }
         PillLook.fade(view.look, to: 1)
         CATransaction.commit()
+        // For scripts/gate-391.sh: when the dictation is on screen (AC-13).
+        DrawnMark.write("drawn pill", in: view)
     }
 
     /// A fade in ended, or was cut short: then the window has no shadow, or a newer fade is on.
