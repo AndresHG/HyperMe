@@ -888,8 +888,8 @@ sense_reads() {
 # may be 5 ms longer and the 90th percentile 10 ms, and the first after a launch 10 ms at the median, which is
 # the upper middle value. It needs 8 launches of each kind, 40 later dictations of each (fewer say
 # nothing of a 90th percentile) and 20 processes listed (30 took 12 ms to read by hand). And the sensor
-# must have been reading at half of the starts beside it: a delay it did not have the chance to make
-# is not one it does not make.
+# must have been reading at half of the starts beside it, or the run is at fault: its quick sounds are
+# there to make it read.
 SENSE_LATER_MS=5
 SENSE_TAIL_MS=10
 SENSE_FIRST_MS=10
@@ -929,7 +929,7 @@ sense_starts_verdict() {
       longer("the first after a launch", middle("without first"), middle("with first"), first)
       if (bad != "") { print "a dictation starts later beside the sensor: " substr(bad, 3); exit 1 }
       if (watched < all["with"]) { printf "not measured: the thread of the sensor was watched in %d of %d starts\n", watched, all["with"]; exit 3 }
-      if (during * 2 < watched) { printf "not measured: the sensor read at %d of %d starts, so a dictation does not wake it by itself, and these times do not say what a reading costs\n", during, watched; exit 3 }
+      if (during * 2 < watched) { printf "not measured: the sensor read at %d of %d starts, fewer than half: the quick sounds of this run did not make it read, and these times say nothing of what a reading costs\n", during, watched; exit 3 }
     }'
 }
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for

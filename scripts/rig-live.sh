@@ -183,7 +183,7 @@ expect="$work/expect.txt"
 : > "$expect"
 fixture_pid=""
 tone_pid=""
-# The programs of the sensor's checks (spec 1291): the sensor alone, the silent ones and the sampler.
+# The programs of the sensor's checks (spec 1291): the sensor alone, those that load it and the sampler.
 watch_pid=""
 sense_clients=""
 sampler_pid=""
@@ -397,7 +397,9 @@ start_fixture() {
 # With --sense-starts, this and nothing else. The app is started 16 times, by turns with the scripted
 # sensor and the Mac's own, each time with the same 6 dictations: the first after a launch, and 5
 # more. Meanwhile 25 silent programs are in macOS's list of sound processes, since the sensor reads each
-# one, and the sensor's own thread is watched, to know when it read. A start that has not the sensor
+# one, and 3 more start and stop sound five times a second each, on both sides alike: the sensor hears of
+# each change, so it reads again and again while the microphone opens. That is its worst, not a usual
+# day. Its own thread is watched, to know when it read. A start that has not the sensor
 # asked for, or whose sensor cannot read, gives no row; up to 4 more make up for those.
 SENSE_DICTATIONS=6
 # shellcheck disable=SC2329 # called through until_n
@@ -455,6 +457,10 @@ hold_ms = 1000"
   if [ -x "$work/call-app" ] && start_fixture; then
     for i in $(seq 1 25); do
       "$work/call-app" "$work/sound-client.$i" client 3600 2> /dev/null &
+      sense_clients="$sense_clients $!"
+    done
+    for i in 1 2 3; do
+      "$work/call-app" "$work/quick-sound.$i" sound 3600 2>> "$work/quick-sound.txt" &
       sense_clients="$sense_clients $!"
     done
     sleep 10
