@@ -1,7 +1,7 @@
 # Slices: alerts and "Remind me later"
 
 Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
-for. Slices 1, 2a, 3a and 6a are planned here; each later one is planned when it is next.
+for. Slices 1 to 5, 6a, the offline part of 6b, 7 and 8 are planned here; each later one is planned when it is next.
 
 **Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
 (`feat/1276-hyper-rules`), and merges after it. **1b is built on `feat/1291-alert-at-the-hour`**, on
@@ -285,7 +285,7 @@ The rest of 3b, below, uses them.
   Hours are written "09:00", as everywhere in the app, not "9:00" as in the spec's examples.
 - From its review: twelve or a small hour said with "night" ("tonight at 12", "a la 1 de la noche"), and
   "12 de la mañana", are not guessed: `NotRead`. An hour written "05:30" is that hour, not 17:30.
-- "0 At 16:00" is the alert's own (built in slice 4), and the hour of a day with none stays 9:00 until slice 7.
+- "0 At 16:00" is the alert's own (built in slice 4), and the hour of a day with none is 9:00 until slice 7, whose row sets it.
 
 From the review of 3a, for 3b (what is still open of them is in the next section):
 
@@ -329,7 +329,6 @@ From the review of 3a, for 3b (what is still open of them is in the next section
   silences a due time then changed to 16:03; the undo does not outlive a restart of the app.
 - To do later, from its reviews:
   - Holding ↵ on a row below the line in the panel can pick Bring back now by the key's own repeat.
-  - While HyperMe is paused, an open Home shows a to-do that came back only at the next plan.
   - Home's ⌘Z, after a later put-off of the same to-do in the panel, undoes the panel's first.
 - A sync, the roll-over or a voice command redraws an open Home from scratch, so what is being typed there is lost,
   and Hyper's mark for what waited clears, as before this slice. The alert that is up stays (`today-redrawn`).
@@ -398,6 +397,79 @@ Known and left, each rare:
   `pill-permission-card-*`, `pill-card`, `pill-card-mail`, `pill-card-mail-off` and `pill-day-mail-off`, light
   and dark.
 
+## Slice 5: by voice
+
+Built on `feat/1291-voice-reminders`, on top of slice 4 (AC-23 to AC-26, and the voice part of AC-17, whose
+test came with slice 3).
+
+The costly failures to tell the reviewers: a reminder for the wrong time or on the wrong to-do without saying
+so; a command that worked before read as a reminder; a to-do that disappears.
+
+**What is already there and is only used:** the reader of R-43 and its table of phrases (`commands/remind.rs`,
+`Reading::Reminder`; AC-25's first half), `Task::put_off`, the "which one?" card, the Done card and its undo.
+
+1. The tools: `add_tasks` and `update_task` gain `remind` and `remind_iso` (the words, and the model's value, as
+   `due` has), and the `task` of `update_task` may be `it`. The tasks row gains "recuérdamelo" and its forms,
+   which "recuérdame" does not match.
+2. `task_actions::plan` reads the reminder, and asks what is not clear: which to-do, then when. `apply` writes
+   it with `Task::put_off`.
+3. `tasks/it.rs`: what "it" is, in R-42's order, from what the app saw: the alert, and what was said.
+4. The card says the time: "Put off to 17:00", or "Call Ana · reminder Thu 3 Dec, 09:00" for a new to-do.
+5. Voice commands use the app's clock, as the to-dos do, so that a test can move it.
+6. AC-26's 40 phrases and what runs them inside Groq's free plan (`flowbench --commands --free-plan`), not run:
+   the owner starts it.
+
+Readings taken where the spec left a choice open:
+
+- With "remind me" ("recuérdame", "que no se me olvide", "set a reminder" and the like) a time the model
+  puts as the due time or the day is still the reminder (R-40), unless the words before it say it is a deadline
+  ("due Friday", "by Friday", "para el viernes"). Without them nothing is a reminder, whatever the model
+  says: its `remind` is then read as a day or a due time, as before.
+- The words are read by HyperMe. Only words it cannot read take the model's value, as due dates do, and the card
+  shows the time. A time already past, or words that were not said, open the choices.
+- **Every time in a "remind me" command is accounted for**: it is the reminder, it is the due date, or it is a part
+  of the to-do's name. HyperMe works out what it would save, takes those words out of the command, and if
+  anything that looks like a time is left, or the time saved is only a part of one, it asks when. This runs
+  whatever the model filled. A needless question costs less than a wrong hour.
+- With no time from the model, one to-do and one clear time in the words, that time is the reminder. "Remind me to
+  prepare Thursday's demo" asks, because Thursday may be either; "remind me tomorrow to prepare Thursday's
+  demo" does not.
+- A day and an hour in two fields are one time, wherever they were said. "Remind me by Friday" is due on
+  Friday, with no reminder. A deadline word counts only right before the date, or with an article or "on"
+  between: "para cenar mañana" is no deadline.
+- With several to-dos and a time left over, it asks for each. With a time on one of them only, it asks for
+  those with neither a reminder nor a due date.
+- When a deadline's hour could be two ("para las 5", "para las 8") the model's value decides, or it asks. After "recordatorio",
+  "para" is the reminder's.
+- A repetition or two times in the words of one reminder ("every Monday", "at 5 or 6") asks.
+- "It" is never a to-do of the morning card: that card draws more than those whose time has come, so after it "it" is
+  the last one by voice, or a question. A to-do done meanwhile is not "it" either.
+- A second click within half a second of a choice card showing does nothing, as on Later.
+- "Later" with a to-do that is not on the list yet asks first, and adds it with the answer. Esc adds nothing.
+- The card has the choices 1 to 5. "Pick a day and time" is not there: a to-do that is not saved yet has nothing
+  for that field to open on, and the user can say the time.
+- "Remind me of the budget" with no time asks too; "remind me to call Ana" with no time adds the to-do, as before.
+- "It" with more than three to-dos to choose from says so and asks for a name, as any name that fits too many.
+- "The one added or changed by voice" is one only when it is the only one in the 5 minutes; with two, it asks.
+  One finished by voice is not "it".
+- "It" means a to-do only in a reminder. "Move it to Monday" and "done with it" are as before.
+- "Remind me of the budget" with no such to-do says that no task matches and adds none, as any other change.
+- The day's count of moved to-dos does not count those put off by voice, as it does not count a day given by voice.
+- Offline nothing changes: the words are saved as a to-do, with "Check the date".
+
+**Known and left:**
+
+- Nothing here has been compiled or run: the unit tests, the E2E tests `remind_me_by_voice`,
+  `remind_me_of_it` and `later_with_no_time_asks` (start `cards`) and AC-26's run wait for a Mac.
+- With "remind me", a word of time that is not one ("the 3rd draft", "may", "the Monday report") asks when.
+- A second time in a to-do's title with no "of" ("de") before it asks, and so does "book a 2 hour meeting".
+- "Daily at 9" asks only when the model takes "daily" with the hour; else it is one reminder.
+- "A week from Monday", "an hour from now" and "two days from now" ask, and so do "llegar más tarde", "a las 5 y
+  que compre leche" and "tomorrow call Ana, and after that send the report".
+- "A las 5 y 7" asks only when the model leaves the 7 out; else its value stands.
+- "After lunch" and "after the meeting" are not seen as a time: the to-do is added with no reminder and no question.
+- The hour of a day given with none is `DayRules::no_hour`, for a day picked, typed or said (slice 7).
+
 ## Slice 6: meetings with Google's reminders
 
 Two parts. The first needs no Mac; the second is what a person sees.
@@ -451,13 +523,140 @@ go and the join stays (R-53). A day Google withholds keeps its cached events who
    (AC-29): `examples/test_account.rs check` asserts it, and `docs/results/` records it. The committed shape
    (`tests/fixtures/live-shapes/list_events.json`) gains the new keys from that run.
 2. Done in 2c-i: a calendar moment shows its meeting, with Open Today and never Join.
-3. The stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
+3. Written with slice 7: the stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
    `e2e::calendar_reminder_alerts` is written on them.
-4. Slice 7's Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The store keeps
-   every pop-up, those of 5 minutes or less too, so a setting needs no new sync.
+4. Written with slice 7: its Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The
+   store keeps every pop-up, those of 5 minutes or less too, so a setting needs no new sync.
 
 Each its own issue, rare and with little harm (the join alert still comes):
 
 - An event just made by voice has no reminders until the next sync, since the answer to `create_event` has
   no defaults.
 - A reminder exactly 7 days ahead of an event just after midnight can be read too late, and is let go.
+
+## Slice 7: Settings and the pause
+
+On `feat/1291-alert-settings`, on top of slice 4. AC-30, AC-31, and with item 3 of 6b the end-to-end part of
+AC-27.
+
+| # | What | Where |
+| --- | --- | --- |
+| 7a | The rules of the two rows: how long before a to-do's time, and which of a meeting's moments | `alerts.rs` (`Rules`), read by `wanted` and `closes`; the store holds them, so every write plans by the same ones |
+| 7b | `[alerts]` in `config.toml`: `todos`, `meetings`, `no_hour` | `config/sections.rs`, `default-config.toml` |
+| 7c | The pause: its rule, its end kept in the store, what waits for it | `alerts.rs` (`paused`), `task_store.rs` (table `alert_pause`), `scheduler.rs`, `tasks/nudges.rs` |
+| 7d | The menu's line, and what else rises on its own | `main.rs`, `runtime.rs`, `tasks/mod.rs` |
+| 7e | The Alerts group | `settings/Alerts.svelte`, in General |
+| 7f | The stand-in's reminders and the three E2E tests, in a commit of their own | `scripts/`, `hyperme-standin` |
+
+Readings taken where the spec leaves a choice open:
+
+- **A value HyperMe cannot read counts as that row's default**, and Settings shows the default. Everywhere else in
+  the file a bad value refuses the whole file, which turns daily tasks off and with them every alert. For the
+  same reason a misspelt key in `[alerts]` does not refuse the file either. Both are lines in Settings, Setup.
+- **R-62's "Meetings" row reads "Meeting alerts"**, since Settings gets a Meetings group of its own, and its first
+  choice "As in Google Calendar, and 2 minutes before", which is what it does. The value is still `calendar`.
+- **A new lead moves the moment still open**; with the new time already past, it speaks at once. What was answered
+  or let go stays so (R-16).
+- **Off takes the open moments away.** On again, those still to come are back; one whose time passed
+  meanwhile is let go (R-14).
+- With the first row off or "At the time", a reminder answered just before the due time silences nothing (R-5).
+- **The pause holds** the alerts, the morning card, and the notices of a job that failed or a server that needs an
+  OK. A missing permission still shows: without it dictation does not work, and dictation is not paused.
+- What the pause holds outlives a dictation or a card in the quick panel's place, which drop what the panel alone
+  held. When it ends, a waiting alert shows first and the newest held card after it.
+- **The menu's line does what it says**: "Resume alerts" pressed as the pause ends starts no other.
+- During the pause the lists and Hyper's mark still follow what came; only the cards wait.
+- An alert on screen goes when the pause starts, with its moments still open. A morning card already on screen stays
+  until it is closed.
+- **The pause ends at its hour whatever happens.** It also ends early if the Mac's clock is set back by more than
+  five minutes, since its end would otherwise be further away than an hour.
+- A pause that ends with the Mac locked leaves the morning card for the unlock.
+- The group is in General, after the everyday rows. The third row offers whole hours from 06:00 to 12:00; another
+  hour written in the file is kept and shown.
+
+Written, and neither compiled nor run: no build was allowed on the Mac it was written on.
+
+- The end-to-end checks: `alert_settings` in the start `cards`; `pause_alerts` in one of its own (`pause`), since
+  a start has the Mac's clock and one set back ends a pause; `calendar_reminder_alerts` in another (`calendar`),
+  whose seed is `rig/google/reminders.toml`. The test gives each event its time with `/rig/google/event`.
+- **The stand-in's reminders are the documented shape, not a seen one.** They are in its answer only when a seed
+  has them, so `fake_shapes_match_live` holds until AC-29's real answer is committed.
+- To do: `settings-alerts` needs its approved images, and the other images of General may change; both from a
+  hosted Mac.
+- **"A day with no hour means" reaches every day given without one**: the choices Tomorrow and Monday, a day of
+  the calendar, and one typed or said ("Thursday", "next week", "in 2 days"), also when only the model could read
+  it. Its one source is `DayRules::no_hour`; `Reminder::on` takes an hour, so none is assumed there.
+  "Tomorrow morning" stays 9:00: it names a part of the day (R-43), as 16:00 and 20:00 are the others'.
+- Left, as rare: with the lead tried at 30 and set back to 10, what was answered or let go at 30 stays so, and
+  the alert at 10 does not come; and a morning card when the pause ends with the Mac asleep and it wakes
+  unlocked.
+- The migration's number, 19, is provisional: whoever merges second takes the next.
+
+## Slice 8: quiet in a call
+
+On `feat/1291-quiet-in-a-call`, on top of slice 7 and of the sensor of [spec 1293](../1293-meetings/spec.md) (R-11),
+in which nothing changes. AC-32, AC-33.
+
+| # | What | Where |
+| --- | --- | --- |
+| 8a | What a call is, and since when, from the sensor's readings | `alerts/call.rs` (`Calls`, `Call`), pure |
+| 8b | What a call holds, for how long, and when to look again | `alerts/view.rs` (`may_say`), `alerts/speaker.rs` |
+| 8c | The one sensor of the app, and a scripted one in a rig build, in a commit of its own: meetings take it from there | `app/src-tauri/src/call_sense.rs`, `rig/call.rs`, `main.rs` |
+| 8d | The alerts listen to it | `tasks/nudges.rs`, `tasks/mod.rs`, `runtime.rs` |
+| 8e | `e2e::a_call_holds_todos` | `scripts/` |
+| 8f | `live::call_is_noticed` and `live::call_sense_at_rest`, in the last commit | `rig/fixture/CallApp.swift`, `crates/hyperme-platform/examples/call_watch.rs`, `scripts/rig-live*.sh` |
+
+Tests first: `alerts::what_is_a_call` (what counts, 30 seconds of one app, HyperMe itself, music, what cannot be
+read) and in `alert_speaker.rs` the hour, the lock, the meeting, and an alert that is up when a call starts.
+
+How it works:
+
+- **One question to the sensor's clock.** A call is one app with the microphone for 30 seconds. No reading comes
+  at the 30 seconds, so when an alert with to-dos is up the alert loop's one wait ends there. With none up nothing
+  waits: the next moment that comes asks by itself.
+- **The hour** of a to-do is the shorter of the time since its moment, on the app's clock, and the time since the
+  call started, on the sensor's. So neither clock is turned into the other. Its end is that same one wait.
+- **The start of a call outlives a time when nothing could be read**: an app that already had the microphone at the
+  first reading after it goes on with the call from before.
+
+- **A meeting HyperMe records is a call at once** (spec 1293, R-11), with no 30 seconds, since the user said yes to
+  it. With another app on the microphone too it is one call, from the earlier start. `tasks::meeting_recorded` is
+  what the recorder calls; until its slice joins, only the rig does.
+
+Readings taken where the spec leaves a choice open:
+
+- **An alert of to-dos already up goes when the call reaches its 30 seconds**, keeping what is left of its minute, and
+  leaves its mark. R-60 says "shall not be shown", with no exception for one that is up. While its choices of
+  Later are open, or during a dictation or a drag of Hyper, it stays until that ends, as R-6 says for those.
+- **Once an hour has brought them up, the to-dos stay up** for their minute, also if the one that waited the hour is
+  ticked meanwhile. A to-do that comes later in the same call waits its own hour.
+- **Opening Today, or To do in the quick panel, while only a call holds to-dos lets them go** (R-9).
+- The morning card is not held (R-12), and neither is any other card.
+- When HyperMe starts in the middle of a call it knows it 30 seconds later: the sensor cannot say how long the
+  app had the microphone, only since when it looks.
+
+**Not to be merged before this is measured: does the sensor delay a dictation?** When the sensor reads, it reads every
+process (12 ms for 30, by hand) on its own thread, in the sound service that is opening the microphone. The budget is 50 ms
+from key-down to recording.
+
+Read in the code, a dictation should not wake it: the sensor does not listen to HyperMe's own process, and HyperMe
+is in macOS's list of sound processes since its launch (`microphone::warm_up`, and the sensor's own first question), so
+the list does not change as it starts to record. Not proven: whether macOS says something of another process, or
+of the list, at that moment. Another program's sound can also start just then.
+
+- `live::call_sense_delays_no_dictation` runs by hand only (`sense_starts` in `live.yml`): 16 starts of the app on a hosted
+  Mac, by turns without and with the Mac's own sensor, with 28 sound programs beside it. Each start has 6
+  dictations, the first after a launch counted apart. The measure is the budget report's own, the length of `mic_start`.
+- It also watches the running time of the sensor's thread (`scripts/rig-thread-time.py`), so it knows at which starts the
+  sensor read. Without the sensor it watches the app's main thread at the same pace, so the load is the same. Every value
+  is printed, with how many pass 50 ms on each side, and the app's logs of each start are kept with the evidence.
+- The rule, written before the first run: with the sensor, at most 5 ms more at the median, 10 ms at the 90th
+  percentile of 40, and 10 ms for the first after a launch at the median (the upper middle value of 8).
+- **It is measured at its worst.** Three of the sound programs start and stop sound five times a second each, on both sides
+  alike, so the sensor reads again and again while the microphone opens. If it still read at fewer than half of the starts,
+  or of the first dictations after a launch, the run is at fault and says "not measured".
+- A hosted Mac records from a virtual input, which starts faster than a real microphone. So the difference counts there,
+  not the total, and it says nothing about how a real device shares the sound service.
+- **If it costs too much:** the alerts subscribe only while an alert of to-dos is near or up. An app that already has the
+  microphone at that first reading (`seen: false`) then counts as in a call, with no 30 seconds, since nobody watched
+  before. The sensor itself must then stop when its last reader goes, which it does not do today.

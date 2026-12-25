@@ -2795,6 +2795,66 @@ test('settings-microphone-bluetooth-switch', async ({ page }) => {
   await expect(page.locator('#banner')).toHaveCount(0);
 });
 
+// Specs/1291-alerts AC-30 (R-62): General has one Alerts group with exactly three rows, showing what
+// is in use; each choice is saved as the file writes it and asks for no restart.
+test('settings-alerts', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const group = page.locator('#general .rows-group');
+  await expect(group.locator('h2')).toHaveText('Alerts');
+  await expect(group.locator('.row')).toHaveCount(3);
+  const todos = group.getByLabel('To-dos with a time');
+  const meetings = group.getByLabel('Meeting alerts');
+  const hour = group.getByLabel('A day with no hour means');
+  await expect(todos.locator('option')).toHaveText(['At the time', '5 minutes before', '10 minutes before', '15 minutes before', '30 minutes before', 'Off']);
+  await expect(meetings.locator('option')).toHaveText(['As in Google Calendar, and 2 minutes before', 'Only 2 minutes before', 'Off']);
+  await expect(todos).toHaveValue('10');
+  await expect(meetings).toHaveValue('calendar');
+  await expect(hour).toHaveValue('09:00');
+  await group.scrollIntoViewIfNeeded();
+  await expect(group).toHaveScreenshot('settings-alerts.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+
+  await todos.selectOption('At the time');
+  await todos.selectOption('Off');
+  await meetings.selectOption('Only 2 minutes before');
+  await hour.selectOption('08:00');
+  const saved = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  await expect.poll(saved).toEqual([
+    { section: 'alerts', key: 'todos', value: 0 },
+    { section: 'alerts', key: 'todos', value: 'off' },
+    { section: 'alerts', key: 'meetings', value: 'join' },
+    { section: 'alerts', key: 'no_hour', value: '08:00' },
+  ]);
+  await expect(page.locator('#banner')).toHaveCount(0);
+});
+
+// Specs/1291-alerts AC-30, "costly failure": a choice that could not be saved is not left shown as
+// set, and an hour written in the file is shown and offered.
+test('settings-alerts-not-saved', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      settings_view: () => {
+        const view = structuredClone(window.__fixtureSettings);
+        view.config = { ...view.config, alert_no_hour: '08:30' };
+        return view;
+      },
+      settings_set: () => {
+        throw 'the config file could not be written';
+      },
+    };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const hour = page.getByLabel('A day with no hour means');
+  await expect(hour).toHaveValue('08:30');
+  await expect(hour.locator('option')).toHaveText(['06:00', '07:00', '08:00', '08:30', '09:00', '10:00', '11:00', '12:00']);
+  const todos = page.getByLabel('To-dos with a time');
+  await todos.selectOption('Off');
+  await expect(page.locator('.settings')).toContainText('the config file could not be written');
+  await expect(todos).toHaveValue('10');
+});
+
 // Issue 1025, AC-3: with Speechmatics for speech, Settings → Speech to text has the switch "I dictate
 // in English and Spanish", on by default, with its line; switching it off saves
 // `[speech] english_and_spanish_only = false` and asks for no restart. A speech provider that takes

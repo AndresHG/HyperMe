@@ -541,7 +541,11 @@ sets the clock of the daily tasks, the scheduler and the runtime ahead and posts
 waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read and write of the task
 store fail. Both are in `rig/clock.rs`, with `/rig/presence/<event>` (who is at the Mac),
 `/rig/untouched/<s>` (a card left alone that much longer) and `/rig/card-return/<keep|send>` (↵ pressed
-for a card that has changed since). In a release the app's clock (`tasks::AppClock`) is `MacClock`
+for a card that has changed since). `/rig/google/event/<id>/<s>` (an event of the stand-in's calendar moved
+to that time, seen at the next sync) is in `rig.rs` and `rig/google.rs`. Who uses the microphone is
+scripted too (`rig/call.rs`): nobody, until `/rig/call/start/<app>/<s>` says that an app has used it for
+that many seconds, `/rig/call/end/<app>` that it let go, and `/rig/call/meeting/<s|off>` that HyperMe
+records a meeting. In a release the app's clock (`tasks::AppClock`) is `MacClock`
 itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
 pages) still reads the real clock, and a clock set back plans again what it already showed.
 
@@ -688,6 +692,13 @@ a key, it takes with it the click or key that macOS had waiting behind that key,
 key stays down for every app (run 51794621274: 42 of 80 releases behind Escape lost, 0 of 80 without
 the tap or with it turned off at once and removed 300 ms later). A tap that only listens does not. The
 live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/KeyFilter.swift`).
+
+**Who uses the microphone, on a real Mac** (spec 1291 AC-33): a rig build has a scripted sensor, so the
+live job runs the app's own one by itself (`crates/hyperme-platform/examples/call_watch.rs`) while
+`rig/fixture/CallApp.swift` takes the microphone, or starts and stops sound: `live::call_is_noticed` and
+`live::call_sense_at_rest`, before the app starts, in about 2 minutes. `live::call_sense_delays_no_dictation`
+runs by hand only (`sense_starts` in `live.yml`, about 20 minutes): it starts the rig build 16 times, by turns with
+that sensor (`real_call_sense` in the scenario), and says at how many starts the sensor read.
 
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up

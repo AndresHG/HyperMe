@@ -234,11 +234,20 @@ tests="$tests alert_answers_the_first_key keys_after_a_dictation"
 tests="$tests put_off_from_home put_off_to_a_chosen_day put_off_from_the_panel put_off_below_the_line"
 # Slice 4, AC-20 to AC-22, in the same start: Later on the alert itself. Each starts with no open to-do.
 tests="$tests later_on_an_alert pick_a_day_from_an_alert later_at_its_time later_on_several later_done_card"
+# Slice 5, AC-23 to AC-25, in the same start: reminders by voice.
+tests="$tests remind_me_by_voice remind_me_of_it later_with_no_time_asks"
 tests="$tests put_off_comes_back_once a_due_time_by_voice_brings_it_back"
+# Slice 7, AC-30, in the same start: the rows of Settings. It starts with no open to-do.
+tests="$tests alert_settings"
+# Slice 8, AC-32, in the same start: a call, scripted (rig/call.rs). It starts with no open to-do.
+tests="$tests a_call_holds_todos"
 # Slice 2c-ii, last in that start: one starts the app again twice, and AC-9 goes on to the next two
 # workdays. Then AC-11, in a start of its own (`giveway`): a card and a Draft that give way.
 tests="$tests an_alert_outlives_a_restart morning_card_counts_as_the_alert"
 tests="$tests an_alert_never_covers_an_answer a_join_passes_a_draft_and_no_word_is_lost"
+# Slice 7: AC-31 in a start of its own (`pause`), whose clock is the Mac's until the app starts again;
+# and AC-27 in another (`calendar`), whose stand-in calendar has reminders.
+tests="$tests pause_alerts calendar_reminder_alerts"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -7826,6 +7835,179 @@ remind_say() {
   invoke said sheet_ask "$(jq -cn --arg t "$1" '{thread: null, text: $t}')"
   answer said > /dev/null
 }
+# remind_hour <h>: the app's clock at the next h:00, some seconds past it. After remind_begin only,
+# so that today's 6:00 has passed.
+remind_hour() {
+  local now hour minute to
+  now=$(alert_now)
+  # Read apart, as in alert_begin.
+  hour=$(date -r "$now" +%H 2> /dev/null)
+  minute=$(date -r "$now" +%M 2> /dev/null)
+  hour=$((10#${hour:-0}))
+  to=$(((now / 60 + ($1 * 60 - hour * 60 - 10#${minute:-0} + 1440) % 1440) * 60 + 2))
+  if [ "$hour" -lt "$1" ]; then alert_go "$to"; else new_day "$to"; fi
+}
+# remind_set <title>: that to-do is on the list with a reminder.
+remind_set() { is_number "$(remind_at "$1")"; }
+# voice_pick <words>: the choice of a voice command's question that starts so, clicked, past the half
+# second in which a click is taken for a double click on the card before.
+voice_pick() {
+  sleep 1
+  [ "$(js pill "const b = [...document.querySelectorAll('.task.pick')].find((b) => b.querySelector('span').textContent.startsWith($(jq -n --arg t "$1" '$t')));
+    if (b) b.click(); return !!b")" = true ]
+}
+# AC-23 (R-40, R-41, R-43), at 14:00: "remind me to …" adds a to-do put off until then, with no due
+# time, in both languages; "at 5" is 17:00 today. "Remind me of …" puts off the one it names, and
+# with two that fit asks which, before anything changes.
+remind_me_by_voice() {
+  local t=remind_me_by_voice why asked day ring card menta maps stamps report_at half_asked half asks before other
+  remind_begin
+  remind_hour 14
+  why=$(remind_add "Check the budget"; remind_add "Send the budget"; remind_add "Escribir el informe")
+  if [ -z "$why" ]; then
+    asked=$(alert_now)
+    day=$(date -r "$asked" +%F)
+    remind_say "Hyper, remind me to ring Ana on Thursday"
+    until_n 15 remind_set "Ring Ana"
+    ring=$(remind_at "Ring Ana")
+    card=$(alert_reads "Ring Ana")
+    shot pill "$t"
+    clear_pill
+    remind_say "Hyper, recuérdame a las 5 regar la menta"
+    until_n 15 remind_set "Regar la menta"
+    menta=$(remind_at "Regar la menta")
+    clear_pill
+    remind_say "Hyper, remind me at 5 to fold the maps"
+    until_n 15 remind_set "Fold the maps"
+    maps=$(remind_at "Fold the maps")
+    clear_pill
+    remind_say "Hyper, remind me at 5 to sort the stamps"
+    until_n 15 remind_set "Sort the stamps"
+    stamps=$(remind_at "Sort the stamps")
+    clear_pill
+    remind_say "Hyper, recuérdame lo del informe el lunes"
+    until_n 15 remind_set "Escribir el informe"
+    report_at=$(remind_at "Escribir el informe")
+    clear_pill
+    remind_say "Hyper, remind me of the budget in half an hour"
+    until_n 15 page_has pill "Which task?"
+    asks=$(later_items | tr '|' '\n' | sort | tr '\n' '|')
+    before="$(remind_at "Check the budget") $(remind_at "Send the budget")"
+    half_asked=$(alert_now)
+    voice_pick "Send the budget" || why="no choice to click: $(pill_text | tr '\n' ' ')"
+    until_n 10 remind_set "Send the budget"
+    half=$(remind_at "Send the budget")
+    other=$(remind_at "Check the budget")
+    [ -n "$why" ] || why=$(remind_verdict "on Thursday" "thursday 09:00" "$asked" "$ring" \
+        "a las 5" "$day 17:00" "$asked" "$menta" "at 5, left out by the model" "$day 17:00" "$asked" "$maps" \
+        "at 5" "$day 17:00" "$asked" "$stamps" \
+        "el lunes" "monday 09:00" "$asked" "$report_at" \
+        "in half an hour" +1800 "$half_asked" "$half"
+      alert_verdict "the card" "reminder Thu" "$card"
+      state_verdict "ring Ana, day and due time" "none none none" "$(when_of "Ring Ana")" \
+        "regar la menta, day and due time" "none none none" "$(when_of "Regar la menta")" \
+        "fold the maps, day and due time" "none none none" "$(when_of "Fold the maps")" \
+        "sort the stamps, day and due time" "none none none" "$(when_of "Sort the stamps")" \
+        "two that fit, the choices" "Check the budget|Send the budget|" "$asks" \
+        "two that fit, before the answer" "none none" "$before" \
+        "the one not picked" none "$other")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-24 (R-42): "remind me of it" is the to-do of the alert that is up; of the one that left 4
+# minutes ago, over one changed by voice since; then the one just added by voice; and with none of
+# them the card asks, and changes nothing before the answer.
+remind_me_of_it() {
+  local t=remind_me_of_it why at first="Water the ferns" second="Call the plumber" third="Ring the baker" fourth="Wash the car" up_asked up left_asked left said_asked said asks kept pick_asked pick
+  remind_begin
+  at=$(alert_due 3)
+  why=$(alert_put_off "$first" "$at" && alert_put_off "$second" $((at + 180)))
+  if [ -z "$why" ]; then
+    alert_at $((at + 2)) "$first"
+    up_asked=$(alert_now)
+    remind_say "Hyper, recuérdamelo el jueves"
+    until_n 15 remind_is_not "$first" "$at"
+    up=$(remind_at "$first")
+    clear_pill
+    alert_at $((at + 182)) "$second"
+    [ "$saw" != nothing ] || why="the second alert did not show"
+    clear_pill
+    until_n 10 alert_down "$second"
+    # One by voice since: the alert's to-do still goes first.
+    remind_say "Hyper, add a task to wash the car"
+    until_n 15 task_titled "$fourth"
+    clear_pill
+    # The app sees that the alert left before the clock moves on.
+    sleep 2
+    alert_go $((at + 422)) || why="${why:-the clock did not move}"
+    left_asked=$(alert_now)
+    remind_say "Hyper, remind me of it tomorrow"
+    until_n 15 remind_is_not "$second" $((at + 180))
+    left=$(remind_at "$second")
+    clear_pill
+    alert_go $((at + 822)) || why="${why:-the clock did not move}"
+    remind_say "Hyper, add a task to ring the baker"
+    until_n 15 task_titled "$third"
+    clear_pill
+    said_asked=$(alert_now)
+    remind_say "Hyper, remind me of it in an hour"
+    until_n 15 remind_set "$third"
+    said=$(remind_at "$third")
+    clear_pill
+    alert_go $((at + 1222)) || why="${why:-the clock did not move}"
+    # The card lists three at most.
+    task_act "$(task_id "$fourth")" drop
+    pick_asked=$(alert_now)
+    remind_say "Hyper, remind me of it on Friday"
+    until_n 15 page_has pill "Which task?"
+    shot pill "$t"
+    asks=$(later_items | tr '|' '\n' | sort | tr '\n' '|')
+    kept="$(remind_at "$first") $(remind_at "$second") $(remind_at "$third")"
+    voice_pick "$first" || why="${why:-no choice to click: $(pill_text | tr '\n' ' ')}"
+    until_n 10 remind_is_not "$first" "$up"
+    pick=$(remind_at "$first")
+    [ -n "$why" ] || why=$(remind_verdict "with the alert up" "thursday 09:00" "$up_asked" "$up" \
+        "4 minutes after the alert" "tomorrow 09:00" "$left_asked" "$left" \
+        "after one added by voice" +3600 "$said_asked" "$said" \
+        "the one picked" "friday 09:00" "$pick_asked" "$pick"
+      state_verdict "with none of them, the choices" "$second|$third|$first|" "$asks" \
+        "before the answer" "$up $left $said" "$kept")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-25 (R-44): "this afternoon" said at 17:00, and "luego", open the choices. Closed, nothing
+# changes; until one is picked a new to-do is not on the list, and then it comes back at that time.
+later_with_no_time_asks() {
+  local t=later_with_no_time_asks why fence="Mend the fence" wall="Pintar la valla" past closed luego early asked at
+  remind_begin
+  remind_hour 17
+  why=$(remind_add "$fence")
+  if [ -z "$why" ]; then
+    remind_say "Hyper, remind me of the fence this afternoon"
+    until_n 15 page_has pill "When to remind you?"
+    past=$(later_items)
+    clear_pill
+    closed=$(remind_at "$fence")
+    remind_say "Hyper, recuérdame pintar la valla luego"
+    until_n 15 page_has pill "When to remind you?"
+    shot pill "$t"
+    luego=$(later_items)
+    early=$(task_titled "$wall" && echo yes || echo no)
+    asked=$(alert_now)
+    voice_pick "In 1 hour" || why="no choice to click: $(pill_text | tr '\n' ' ')"
+    until_n 10 remind_set "$wall"
+    at=$(remind_at "$wall")
+    [ -n "$why" ] || why=$(alert_verdict "this afternoon, at 17:00" "In 30 minutes" "${past:-nothing}" \
+        "luego" "In 30 minutes" "${luego:-nothing}"
+      state_verdict "closed with no choice" none "$closed" \
+        "luego, on the list before the answer" no "$early"
+      remind_verdict "In 1 hour" +3600 "$asked" "$at")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
 # AC-17 (R-5, R-16, R-23): put off past its due time, a to-do is silent then and says it is past due
 # on return; brought back by ⌘Z in between, it alerts at its due time. Put off to Monday and given a
 # due time today by a command, it is in today's list and alerts for it; given one after Monday, it
@@ -7931,6 +8113,302 @@ a_slow_sync_does_not_hold_alerts() {
         "10 minutes before, with a sync running" "Due at $(date -r "$due" +%H:%M) · in 10 min" "$up" \
         "the sync still running then" yes "$still")
     fi
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# --- Spec 1291 slice 7: Settings, the pause, and the calendar's own reminders ----------------------
+# set_alerts <key> <JSON value>: a row of Settings' Alerts, saved as the page saves it. Prints why not.
+set_alerts() {
+  invoke pick settings_set "{\"section\":\"alerts\",\"key\":\"$1\",\"value\":$2}"
+  answer pick | jq -r 'if has("ok") then empty else "settings_set: \(.)" end' 2>&1
+}
+# AC-30 (R-62), one clock through the three rows. To-dos: 30 minutes before reaches a to-do already
+# waiting, at once; "At the time" says nothing before; off is silent, and a reminder asked for still
+# comes. Meetings: only 2 minutes before; off. A day with no hour: Tomorrow and a day typed come back at
+# that hour.
+alert_settings() {
+  local t=alert_settings why due before at_once ahead on_time off asked start popup join silent now_s back typed saw
+  remind_begin
+  due=$(alert_due 20)
+  why=$(alert_task "Send forms" "$due")
+  if [ -z "$why" ]; then
+    alert_at "$(alert_now)" "Send forms"; before=$saw
+    why=$(set_alerts todos 30)
+    at_once=$(alert_reads "Send forms")
+    clear_pill
+  fi
+  if [ -z "$why" ]; then
+    due=$(alert_due 20)
+    why=$(set_alerts todos 0; alert_task "Order labels" "$due")
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Order labels"; ahead=$saw
+    alert_at $((due + 2)) "Order labels"; on_time=$saw
+    clear_pill
+    due=$(alert_due 12)
+    why=$(set_alerts todos '"off"'; alert_task "Ring Ana" "$due"; alert_put_off "Pack bag" $((due + 60)))
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Ring Ana"; off=$saw
+    alert_at $((due + 62)) "Pack bag"; asked=$saw
+    clear_pill
+    start=$(alert_due 45)
+    why=$(set_alerts meetings '"join"'; alert_meeting "Board" "$start" 30)
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((start - 1798)) "Board"; popup=$saw
+    alert_at $((start - 118)) "Board"; join=$saw
+    clear_pill
+    start=$(alert_due 10)
+    # Planned with the row on, so off has a moment to take away.
+    why=$(alert_meeting "Town hall" "$start"; set_alerts meetings '"off"')
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((start - 118)) "Town hall"; silent=$saw
+    now_s=$(alert_now)
+    why=$(set_alerts no_hour '"08:00"'; remind_add "Read notes"; remind_act "Read notes" remind 4)
+    until_n 10 remind_is_not "Read notes" none
+    back=$(remind_at "Read notes")
+    why="$why$(remind_add "Mow lawn"; remind_act "Mow lawn" remind_words Thursday)"
+    until_n 10 remind_is_not "Mow lawn" none
+    typed=$(remind_at "Mow lawn")
+  fi
+  # As the tests after this one need them, whatever happened.
+  why="$why$(set_alerts todos 10; set_alerts meetings '"calendar"'; set_alerts no_hour '"09:00"')"
+  [ -n "$why" ] || why=$(alert_verdict \
+      "20 minutes before, by 10" nothing "$before" \
+      "the row set to 30, at once" "Send forms" "$at_once" \
+      "at the time: 10 minutes before" nothing "$ahead" \
+      "at the time" "Order labels" "$on_time" \
+      "to-dos off, at its time" nothing "$off" \
+      "to-dos off, a reminder asked for" "Pack bag" "$asked" \
+      "only 2 minutes before: Google's 30" nothing "$popup" \
+      "only 2 minutes before" "Board in 2 min" "$join" \
+      "meetings off, 2 minutes before" nothing "$silent"
+    remind_verdict "a day with no hour" "tomorrow 08:00" "$now_s" "$back" \
+      "a day typed with no hour" "thursday 08:00" "$now_s" "$typed")
+  clear_pill
+  report "$t" "$why"
+}
+# --- Spec 1291 slice 8: quiet in a call -----------------------------------------------------------
+CALL_APP=com.example.Talk
+# call_on <s>: another app has used the microphone for that many seconds; call_off: it lets go now.
+call_on() { rig_post "/rig/call/start/$CALL_APP/$1" | jq -e --argjson s "$1" '.seconds == $s' > /dev/null 2>&1; }
+call_off() { rig_post "/rig/call/end/$CALL_APP" | jq -e '.ended == true' > /dev/null 2>&1; }
+# meeting_on <s|off>: HyperMe has recorded a meeting for that many seconds, or records none now.
+meeting_on() { rig_post "/rig/call/meeting/$1" | jq -e --arg s "$1" '.meeting == $s' > /dev/null 2>&1; }
+# AC-32 (R-60). A call holds a to-do and a reminder, with Hyper's mark lit, while a meeting comes at
+# its time, alone; the end of the call brings both in one alert. With an alert up, an app 20 s on the
+# microphone changes nothing; at its 30 s the alert goes, with no reading to say so, and is back when the
+# app lets go. Then a call starts with that alert up: it goes, and is back an hour after its moment
+# with the call still on. Another ends with the screen locked: its to-do is there on the unlock. Then HyperMe records a meeting, with no app on the
+# microphone (spec 1293 R-11): a call at once, until it ends. What is no call at all is alerts::what_is_a_call's.
+a_call_holds_todos() {
+  local t=a_call_holds_todos why due start held asked lit board ended up soon grown=no after cut=no waits hour quiet locked back recorded stopped saw
+  remind_begin
+  due=$(alert_due 12)
+  start=$((due - 240))
+  why=$(alert_task "Send forms" "$due"; alert_put_off "Pack bag" $((due - 480)); alert_meeting "Board" "$start")
+  if [ -z "$why" ] && ! call_on 40; then why="the rig did not start the call"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Send forms"; held=$saw
+    alert_at $((due - 478)) "Pack bag"; asked=$saw
+    lit=$(ring_lit)
+    alert_at $((start - 118)) "Board"; board=$saw
+    clear_pill
+    until_n 5 alert_down "Board"
+    call_off || why="the rig did not end the call"
+    ended=$(alert_reads "Send forms")
+    clear_pill
+    until_n 5 alert_down "Send forms"
+    due=$(alert_due 5)
+    why="$why$(alert_put_off "Call Ana" "$due")"
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Call Ana"; up=$saw
+    call_on 20 || why="the rig did not start the 20 seconds"
+    sleep 3
+    soon=$(alert_reads "Call Ana")
+    until_n 15 alert_down "Call Ana" && grown=yes
+    call_off || why="${why}the rig did not end the call of 20 seconds"
+    after=$(alert_reads "Call Ana")
+    call_on 40 || why="${why}the rig did not start the second call"
+    until_n 5 alert_down "Call Ana" && cut=yes
+    alert_at $((due + 3480)) "Call Ana"; waits=$saw
+    alert_at $((due + 3690)) "Call Ana"; hour=$saw
+    clear_pill
+    call_off || why="${why}the rig did not end the second call"
+    due=$(alert_due 3)
+    why="$why$(alert_put_off "Water palm" "$due")"
+  fi
+  if [ -z "$why" ] && ! call_on 40; then why="the rig did not start the third call"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Water palm"; quiet=$saw
+    presence locked
+    call_off || why="the rig did not end the third call"
+    locked=$(alert_reads "Water palm")
+    presence unlocked
+    back=$(alert_reads "Water palm")
+    clear_pill
+    due=$(alert_due 3)
+    why="$why$(alert_put_off "Book table" "$due")"
+  fi
+  if [ -z "$why" ] && ! meeting_on 0; then why="the rig did not record a meeting"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Book table"; recorded=$saw
+    meeting_on off || why="the rig did not end the meeting"
+    stopped=$(alert_reads "Book table")
+  fi
+  [ -n "$why" ] || why=$(alert_verdict \
+      "in a call, 10 minutes before" nothing "$held" \
+      "in a call, a reminder" nothing "$asked" \
+      "in a call, a meeting" "Board in 2 min" "$board" \
+      "the call over" "2 to-dos" "$ended" \
+      "the call over, the reminder too" "Pack bag" "$ended" \
+      "before the second call" "Call Ana" "$up" \
+      "an app 23 s on the microphone" "Call Ana" "$soon" \
+      "its call over" "Call Ana" "$after" \
+      "58 minutes held" nothing "$waits" \
+      "an hour held, the call still on" "Call Ana" "$hour" \
+      "in the third call" nothing "$quiet" \
+      "the call over, the screen locked" nothing "$locked" \
+      "on the unlock" "Water palm" "$back" \
+      "a meeting recorded" nothing "$recorded" \
+      "the meeting over" "Book table" "$stopped"
+    state_verdict "Hyper's mark in a call" true "$lit" \
+      "the meeting's card names a to-do" no "$(says "$board" "Also:")" \
+      "the card that was up goes at the 30 s" yes "$grown" \
+      "the card that was up goes with the second call" yes "$cut")
+  # As the tests after this one need them, whatever happened.
+  call_off
+  meeting_on off
+  presence unlocked
+  clear_pill
+  report "$t" "$why"
+}
+# hyper_menu <name> <title>: Hyper's menu opened with a real click and that item pressed. Prints why
+# not, with the menu closed again: an open one holds the app's main thread.
+hyper_menu() {
+  tray_open "$1" || return 1
+  if ! tray_choose "$2"; then
+    echo "'$2' could not be chosen: $(head -c 300 "$work/panel/chose.json" 2> /dev/null)"
+    if tray_opened; then real_gesture key escape hid; fi
+    return 1
+  fi
+  # Off the icon.
+  real_gesture move 5 5 || true
+}
+PAUSE_ITEM="Pause alerts for 1 hour"
+RESUME_ITEM="Resume alerts"
+# no_morning_card <config.toml> [<day>]: the only workday is <day>, or the one three days ahead, so no
+# morning card comes however late the test runs or far it moves the clock. Fails with no workdays there.
+no_morning_card() {
+  local file=$1 day=${2:-}
+  [ -n "$day" ] || day=$(LC_ALL=C date -v+3d +%a | tr '[:upper:]' '[:lower:]')
+  grep -q '^workdays = ' "$file" || return 1
+  sed "s/^workdays = .*/workdays = [\"$day\"]/" "$file" > "$file.new" && mv "$file.new" "$file"
+}
+# pause_restart: the app stopped and started again in the `pause` start, on the Mac's own clock.
+pause_restart() {
+  keep_keychain pause
+  stop
+  alert_ahead=0
+  launch "$work/pause/scenario.toml" || return 1
+  presence pointer && presence displays-on && presence unlocked
+}
+# AC-31 (R-61): paused from the menu, HyperMe starts again and what comes shows only Hyper's mark; the
+# hour over, one alert has both. Paused again, which the menu offers only once the first is over, Resume
+# raises what came at once. The clock is not moved before the restart: a start has the Mac's clock, and
+# one set back by more than five minutes ends a pause. That the morning card waits too is the scheduler's
+# test's: here it never comes (no_morning_card), or a run across 6:00 would meet it.
+pause_alerts() {
+  local t=pause_alerts why at over held lit still ended again resumed saw
+  presence pointer && presence displays-on && presence unlocked
+  clear_pill
+  at=$(alert_due 5)
+  why=$(alert_put_off "Water palm" "$at" && alert_put_off "Ring bank" $((at + 60)))
+  if [ -z "$why" ]; then why=$(hyper_menu "$t-pause" "$PAUSE_ITEM"); fi
+  over=$(($(alert_now) + 3600))
+  if [ -z "$why" ] && ! pause_restart; then why="the app did not start again"; fi
+  if [ -z "$why" ]; then
+    alert_at $((at + 62)) "Water palm"; held=$saw
+    lit=$(ring_lit)
+    alert_at $((over - 60)) "Water palm"; still=$saw
+    alert_at $((over + 5)) "Water palm"; ended=$saw
+    clear_pill
+    at=$(alert_due 5)
+    why=$(alert_put_off "Feed cat" "$at")
+  fi
+  if [ -z "$why" ]; then why=$(hyper_menu "$t-again" "$PAUSE_ITEM"); fi
+  if [ -z "$why" ]; then
+    alert_at $((at + 2)) "Feed cat"; again=$saw
+    why=$(hyper_menu "$t-resume" "$RESUME_ITEM")
+  fi
+  if [ -z "$why" ]; then
+    resumed=$(alert_reads "Feed cat")
+    why=$(alert_verdict \
+        "paused, and started again" nothing "$held" \
+        "a minute before the pause ends" nothing "$still" \
+        "the pause over" "Water palm" "$ended" \
+        "the pause over, the second in the same alert" "Ring bank" "$ended" \
+        "paused again" nothing "$again" \
+        "Resume" "Feed cat" "$resumed"
+      state_verdict "Hyper's mark while paused" true "$lit")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# event_at <id> <s>: the stand-in's event moved to that time; the app sees it at its next sync.
+event_at() { rig_post "/rig/google/event/$1/$2" | jq -e '.accounts == 1' > /dev/null 2>&1; }
+# event_planned <id> <s>: the app has that event at that time, with its alerts planned; asks for a sync
+# while it has not.
+event_planned() {
+  if [ "$(task_db "SELECT count(*) FROM events WHERE id = '$1' AND starts_at = $2")" = 1 ] \
+    && [ -n "$(task_db "SELECT key FROM alert WHERE key LIKE 'meeting:%:join:%:$1'")" ]; then return 0; fi
+  refresh_says true
+  return 1
+}
+# AC-27 (R-50, R-51) from the calendar's answer to the card (rig/google/reminders.toml): the calendar's own
+# pop-up at 10 minutes and not its mail at 30; an event's own at 30, whose 5 is left to the join; and one
+# with none. Each has its alert 2 minutes before, the only one with Join.
+calendar_reminder_alerts() {
+  local t=calendar_reminder_alerts why="" first own none mail ten two thirty five own_two no_ten none_two saw
+  alert_begin
+  first=$(alert_due 45)
+  own=$((first + 2700))
+  none=$((own + 1200))
+  if ! { event_at event-defaults "$first" && event_at event-own "$own" && event_at event-none "$none"; }; then
+    why="the stand-in's events were not moved"
+  elif ! { until_n 90 event_planned event-defaults "$first" && until_n 30 event_planned event-own "$own" \
+    && until_n 30 event_planned event-none "$none"; }; then
+    why="the calendar's events were not planned: $(task_db "SELECT id || ' ' || starts_at || ' ' || coalesce(popups, '-') FROM events" | tr '\n' ';')"
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((first - 1798)) "Design review"; mail=$saw
+    alert_at $((first - 598)) "Design review"; ten=$saw
+    clear_pill
+    alert_at $((first - 118)) "Design review"; two=$saw
+    clear_pill
+    alert_at $((own - 1798)) "Hiring sync"; thirty=$saw
+    clear_pill
+    alert_at $((own - 298)) "Hiring sync"; five=$saw
+    alert_at $((own - 118)) "Hiring sync"; own_two=$saw
+    clear_pill
+    alert_at $((none - 598)) "Budget call"; no_ten=$saw
+    alert_at $((none - 118)) "Budget call"; none_two=$saw
+    why=$(alert_verdict \
+        "the calendar's mail reminder" nothing "$mail" \
+        "the calendar's pop-up" "Design review in 10 min" "$ten" \
+        "the calendar's pop-up, the button" "Open Today" "$ten" \
+        "2 minutes before" "Design review in 2 min" "$two" \
+        "2 minutes before, the button" "Join" "$two" \
+        "the event's own at 30" "Hiring sync in 30 min" "$thirty" \
+        "the event's own at 5" nothing "$five" \
+        "the event's own, 2 minutes before" "Hiring sync in 2 min" "$own_two" \
+        "no reminders, 10 minutes before" nothing "$no_ten" \
+        "no reminders, 2 minutes before" "Budget call in 2 min" "$none_two"
+      state_verdict "a Join on the calendar's pop-up" no "$(says "$ten" "Join")")
   fi
   clear_pill
   report "$t" "$why"
@@ -11410,9 +11888,14 @@ start_of() {
     alert_answers_the_first_key | keys_after_a_dictation) echo cards ;;
     an_alert_outlives_a_restart | morning_card_counts_as_the_alert) echo cards ;;
     an_alert_never_covers_an_answer | a_join_passes_a_draft_and_no_word_is_lost) echo giveway ;;
+    alert_settings) echo cards ;;
+    a_call_holds_todos) echo cards ;;
+    pause_alerts) echo pause ;;
+    calendar_reminder_alerts) echo calendar ;;
     put_off_from_home | put_off_to_a_chosen_day | put_off_from_the_panel) echo cards ;;
     later_on_an_alert | pick_a_day_from_an_alert | later_at_its_time) echo cards ;;
     later_on_several | later_done_card) echo cards ;;
+    remind_me_by_voice | remind_me_of_it | later_with_no_time_asks) echo cards ;;
     put_off_below_the_line | put_off_comes_back_once | a_due_time_by_voice_brings_it_back) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
@@ -11452,7 +11935,7 @@ half_of_start() {
     meetings | giveway | deep) echo 1 ;;
     rebuild | selected | deepred) echo 2 ;;
     tabturn | panel-twelve | websheet | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
-    idle | size | update | cards | hidden | countdown | stall) echo 2 ;;
+    idle | size | update | cards | pause | calendar | hidden | countdown | stall) echo 2 ;;
     *) return 1 ;;
   esac
 }

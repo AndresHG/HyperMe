@@ -1470,6 +1470,56 @@ verdict_is 1 "1291: Monday at another hour is red" comes_back week "monday 09:00
 verdict_is 1 "1291: the Monday after is red" comes_back week "monday 09:00" 1795701600 1796634000
 verdict_is 1 "1291: a to-do not put off is red" comes_back hour +3600 1795701600 none
 
+# Spec 1291 slice 7: the menu's pause, a row of Settings, and an event moved in the stand-in.
+menu_pause() { # <the menu opens> <it has the item>
+  setup s5 > /dev/null
+  tray_open() { "$opens" || { echo "no menu"; return 1; }; }
+  tray_choose() { "$has"; }
+  tray_opened() { false; }
+  local opens=$1 has=$2 why
+  why=$(hyper_menu pause "Pause alerts for 1 hour") && [ -z "$why" ]
+}
+one_workday() { # <a line of the config>
+  setup oneworkday > /dev/null
+  printf '%s\n' '[tasks]' "$1" 'stale_after = 3' > "$work/config.toml"
+  no_morning_card "$work/config.toml" sun \
+    && [ "$(tr '\n' ' ' < "$work/config.toml")" = '[tasks] workdays = ["sun"] stale_after = 3 ' ]
+}
+verdict_is 0 "1291: the pause's start has one workday" one_workday 'workdays = ["mon", "tue"]'
+verdict_is 1 "1291: a config with no workdays is red" one_workday '# workdays = ["mon"]'
+verdict_is 0 "1291: the menu's item pressed says nothing" menu_pause true true
+verdict_is 1 "1291: a menu without the item is red" menu_pause true false
+verdict_is 1 "1291: a menu that does not open is red" menu_pause false true
+row_saved() { setup s5 > /dev/null && answer() { echo "$said"; } && local said=$1 && [ -z "$(set_alerts todos 30)" ]; }
+verdict_is 0 "1291: a saved row says nothing" row_saved '{"ok":null}'
+verdict_is 1 "1291: a row that was not saved is red" row_saved '{"err":"no"}'
+verdict_is 1 "1291: a row with no answer is red" row_saved '{"pending":true}'
+# Spec 1291 slice 8: the scripted call.
+call_said() { setup s5 > /dev/null && rig_post() { echo "$said"; } && local said=$1 && shift && "$@"; }
+verdict_is 0 "1291: a call the rig started" call_said '{"call":"com.example.Talk","seconds":40}' call_on 40
+verdict_is 1 "1291: a call the rig refused is red" call_said '{"error":"no"}' call_on 40
+verdict_is 1 "1291: a call with no answer is red" call_said '' call_on 40
+verdict_is 0 "1291: a call the rig ended" call_said '{"call":"com.example.Talk","ended":true}' call_off
+verdict_is 1 "1291: the end of no call is red" call_said '{"call":"com.example.Talk"}' call_off
+verdict_is 0 "1291: a meeting the rig recorded" call_said '{"meeting":"0"}' meeting_on 0
+verdict_is 0 "1291: a meeting the rig ended" call_said '{"meeting":"off"}' meeting_on off
+verdict_is 1 "1291: a meeting the rig refused is red" call_said '{"error":"no"}' meeting_on 0
+event_moved() { setup s5 > /dev/null && rig_post() { echo "$said"; } && local said=$1 && event_at event-own 1795701600; }
+verdict_is 0 "1291: an event moved in the one account" event_moved '{"event":"event-own","accounts":1}'
+verdict_is 1 "1291: an event no account has is red" event_moved '{"event":"event-own","accounts":0}'
+verdict_is 1 "1291: a rig that does not answer is red" event_moved ""
+
+# Spec 1291 slice 5: a to-do said by voice counts only once it is there with a reminder.
+is_set() { # <remind_at's answer>
+  setup s5 > /dev/null
+  local answer=$1
+  remind_at() { printf '%s' "$answer"; }
+  remind_set "Ring Ana"
+}
+verdict_is 0 "1291: a to-do with a reminder is put off by voice" is_set 1795770000
+verdict_is 1 "1291: a to-do with no reminder is not" is_set none
+verdict_is 1 "1291: a to-do not on the list is not" is_set ""
+
 parked() { setup s5 > /dev/null && panel_parked_verdict "$@"; }
 verdict_is 0 "AC-10a: the Draft parked by the click comes back when the panel closes" parked yes yes yes yes
 verdict_is 1 "AC-10a: a Draft not parked by the click is red" parked no yes yes yes

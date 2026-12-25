@@ -233,6 +233,23 @@ pub fn add_reply(thread: &str) -> usize {
         .map_or(0, |(standin, _)| standin.add_reply(thread, at_ms))
 }
 
+/// Spec 1291 AC-27: the event `id` moved to `start` (seconds since 1970), half an hour long,
+/// in every scenario account's seed that holds it; the app sees it at its next sync. Returns how
+/// many seeds took it (none without a stand-in, or for a time out of range).
+pub fn move_event(id: &str, start: i64) -> usize {
+    let text = |at: i64| {
+        let at = OffsetDateTime::from_unix_timestamp(at).ok()?;
+        at.format(&Rfc3339).ok()
+    };
+    let (Some(from), Some(to)) = (text(start), text(start.saturating_add(1800))) else {
+        return 0;
+    };
+    let running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    running
+        .as_ref()
+        .map_or(0, |(standin, _)| standin.move_event(id, &from, &to))
+}
+
 /// The bearer token the stand-in knows the account `label` by; the keychain holds only its
 /// refresh token ([`StandIn::refresh_token`]), which refreshes to this one.
 fn access_token(label: &str) -> String {

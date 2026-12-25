@@ -331,6 +331,12 @@ struct ConfigView {
     chats_retention_days: Option<u32>,
     keep_usage: bool,
     timing_log: bool,
+    /// The rows of the Alerts group (specs/1291-alerts, R-62), as in use: "10", "0" or "off".
+    alert_todos: String,
+    /// "calendar", "join" or "off".
+    alert_meetings: String,
+    /// "09:00".
+    alert_no_hour: String,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -405,6 +411,9 @@ fn config_view(config: &Config) -> ConfigView {
         },
         keep_usage: config.history.keep_usage,
         timing_log: config.timing.log,
+        alert_todos: config.alerts.todos_text(),
+        alert_meetings: config.alerts.meetings_text().to_owned(),
+        alert_no_hour: config.alerts.no_hour_text(),
     }
 }
 
@@ -663,6 +672,9 @@ pub fn settings_set(
         crate::runtime::refresh_traces(&app);
         crate::runtime::refresh_chats(&app);
         crate::runtime::refresh_usage(&app);
+    }
+    if section == "alerts" {
+        crate::tasks::follow_alert_settings(&app);
     }
     Ok(())
 }

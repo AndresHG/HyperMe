@@ -1839,6 +1839,8 @@ pub struct SimilarRow {
 pub struct CommandSlot<S> {
     serial: u64,
     held: Option<(u64, S)>,
+    /// When the last card was armed.
+    armed: Option<std::time::Instant>,
 }
 
 #[cfg(target_os = "macos")]
@@ -1847,6 +1849,7 @@ impl<S> Default for CommandSlot<S> {
         CommandSlot {
             serial: 0,
             held: None,
+            armed: None,
         }
     }
 }
@@ -1857,8 +1860,16 @@ impl<S> CommandSlot<S> {
     /// the caller ends (review of PR 355).
     pub fn arm(&mut self, step: S) -> (u64, Option<S>) {
         self.serial += 1;
+        self.armed = Some(std::time::Instant::now());
         let replaced = self.held.replace((self.serial, step)).map(|(_, step)| step);
         (self.serial, replaced)
+    }
+
+    /// The card came so short ago that a click on it may be the second of a double click on the one
+    /// before, as [`AlertUp::just_opened`].
+    pub fn just_armed(&self, now: std::time::Instant) -> bool {
+        self.armed
+            .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_CLICK)
     }
 
     /// The step, once, if `serial` is the card on screen.
@@ -2306,6 +2317,15 @@ impl OwnCard {
         self.key == STOPPED
     }
 
+    /// Whether it is held while the user paused the alerts (spec 1291 R-61). Not the notice of a
+    /// permission: dictation, which is not paused, does not work without it. Nor that a recording
+    /// stopped (spec 1293), which the user must know then. An alert waits as its open moments.
+    pub fn waits_for_the_pause(&self) -> bool {
+        !self.is_alert()
+            && !self.is_stopped()
+            && self.key != format!("card:{}", crate::permission_notice::CARD_KEY)
+    }
+
     /// Whether it is an alert that names a meeting: the morning card waits for it (spec 1291 R-12).
     pub fn names_a_meeting(&self) -> bool {
         use hyperme_core::alerts::task_of;
@@ -2328,6 +2348,21 @@ impl OwnCard {
     pub fn needs_ok(&self) -> Option<&str> {
         self.key.strip_prefix("card:needs-ok:")
     }
+}
+
+/// Takes out the held cards that are free to rise, and leaves those that wait for a pause of the
+/// alerts, `paused` while it runs (spec 1291 R-61). Dropped, what is taken does not rise later.
+pub fn take_held<C>(held: &mut Vec<(C, OwnCard)>, paused: bool) -> Vec<(C, OwnCard)> {
+    let (waits, free) = std::mem::take(held)
+        .into_iter()
+        .partition(|(_, own)| paused && own.waits_for_the_pause());
+    *held = waits;
+    free
+}
+
+/// Whether [`take_held`] would take any.
+pub fn any_held<C>(held: &[(C, OwnCard)], paused: bool) -> bool {
+    (held.iter()).any(|(_, own)| !(paused && own.waits_for_the_pause()))
 }
 
 /// R-53 (review of PR 535): which held card rises when the sheet closes: the newest that still
@@ -4281,6 +4316,18 @@ mod command_slot_tests {
         assert_eq!(slot.take_for(new), Some("done card"));
     }
 
+    /// Spec 1291 AC-23 (R-41): the second click of a double click on "Which task?" comes with the
+    /// next card just there, and picks no time on it.
+    #[test]
+    fn a_double_click_answers_one_card() {
+        let mut slot = CommandSlot::default();
+        assert!(!slot.just_armed(std::time::Instant::now()));
+        slot.arm("when");
+        let now = std::time::Instant::now();
+        assert!(slot.just_armed(now));
+        assert!(!slot.just_armed(now + super::DOUBLE_CLICK));
+    }
+
     #[test]
     fn a_new_dictation_disarms_the_ticket() {
         // The runtime clears the slot on key-down (`Status::Recording`) and whenever the card
@@ -5550,6 +5597,12 @@ mod own_card_tests {
         };
         let own = OwnCard::moments(up.clone());
         assert!(own.is_alert() && own.names_a_meeting());
+        // R-61: an alert waits for a pause as its open moments, and a missing permission does not.
+        assert!(!own.waits_for_the_pause());
+        assert!(OwnCard::morning(Vec::new()).waits_for_the_pause());
+        assert!(OwnCard::alert("job:sync").waits_for_the_pause());
+        assert!(!OwnCard::alert(crate::permission_notice::CARD_KEY).waits_for_the_pause());
+        assert!(!OwnCard::stopped().waits_for_the_pause());
         assert_eq!((own.missed, own.alert), (None, Some(up)));
         // R-12: the morning card is an alert only of the to-dos that wait, and never names a
         // meeting.
@@ -5611,6 +5664,28 @@ mod own_card_tests {
         let seen = |_: &str| false;
         assert_eq!(held_rises(held(&cards[..1]), seen, all), None, "seen");
         assert!(held_rises::<usize>(Vec::new(), all, all).is_none());
+    }
+
+    /// Spec 1291 AC-31 (R-61): while alerts are paused only a missing permission counts as held, so
+    /// it rises and nothing else keeps a dictation's message back; the others are there after.
+    #[test]
+    fn a_pause_keeps_the_held_cards_that_wait_for_it() {
+        use super::{any_held, take_held};
+        let permission = OwnCard::alert(crate::permission_notice::CARD_KEY);
+        let mut held = vec![
+            (0, OwnCard::morning(Vec::new())),
+            (1, permission),
+            (2, OwnCard::alert("job:sync")),
+        ];
+        let which = |cards: Vec<(usize, OwnCard)>| -> Vec<usize> {
+            cards.into_iter().map(|(i, _)| i).collect()
+        };
+        assert!(any_held(&held, true));
+        assert_eq!(which(take_held(&mut held, true)), [1]);
+        assert!(!any_held(&held, true));
+        assert!(any_held(&held, false));
+        assert_eq!(which(take_held(&mut held, false)), [0, 2]);
+        assert!(held.is_empty());
     }
 
     /// Spec 1291 R-10: an alert with an "Also" line is one line taller.

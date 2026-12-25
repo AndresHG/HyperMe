@@ -88,12 +88,14 @@ export class Settings {
       await commands.settingsSet(section, key, value);
       this.error = '';
       // Provider settings reach the next dictation at once (R-8); the rest need a restart.
-      // So do muting while dictating (#221) and the Bluetooth switch (#645).
+      // So do muting while dictating (#221) and the Bluetooth switch (#645). The alerts follow at
+      // once too (specs/1291-alerts, R-62).
       const live =
         section === 'speech' ||
         section === 'cleanup' ||
         section === 'commands' ||
         section === 'meetings' ||
+        section === 'alerts' ||
         key === 'mute_while_dictating' ||
         key === 'built_in_mic_with_bluetooth';
       if (!live) this.banner = true;

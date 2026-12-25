@@ -3,7 +3,7 @@
 # rig build dictates into a fixture app in front while a helper posts real gestures at the
 # bubble, and the fixture's own log says whether it kept the front and its selection.
 #
-#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak]
+#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts]
 #
 # The rig build is e2e.yml's (`--features rig,custom-protocol` with app/src-tauri/rig/
 # tauri.rig.json as TAURI_CONFIG): the end-to-end driver is used only to read the pill's page
@@ -33,6 +33,8 @@
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
 #      one retry of a red night (design 9), whose soak, idle and budgets say "not measured".
+# With --sense-starts, none of these: only live::call_sense_delays_no_dictation (spec 1291), which is on no
+# list and runs when somebody asks for it.
 # Windows captured on the way (AC-31): the bubble at rest, the pill saying "Not available in
 # password fields", the answer card; each compared with its approved image in rig/look/.
 # Writes <work>/live.tap for scripts/rig-ledger.sh (`# live`, one line per check of
@@ -52,12 +54,14 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-live.sh
 
-if [ $# -ne 4 ] && { [ $# -ne 5 ] || [ "$5" != --no-soak ]; }; then
-  echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak]" >&2
+if [ $# -ne 4 ] && { [ $# -ne 5 ] || { [ "$5" != --no-soak ] && [ "$5" != --sense-starts ]; }; }; then
+  echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts]" >&2
   exit 2
 fi
 soak=1
 [ "${5:-}" = --no-soak ] && soak=0
+sense_only=0
+[ "${5:-}" = --sense-starts ] && sense_only=1
 binary="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 fixture=$2
 gesture=$3
@@ -183,6 +187,10 @@ expect="$work/expect.txt"
 : > "$expect"
 fixture_pid=""
 tone_pid=""
+# The programs of the sensor's checks (spec 1291): the sensor alone, those that load it and the sampler.
+watch_pid=""
+sense_clients=""
+sampler_pid=""
 fx() { echo "$*" >> "$ctl"; }
 # The selection of a state line already written, `loc,len`.
 sel_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* sel=\([^ ]*\).*/\1/p'; }
@@ -278,7 +286,14 @@ finish() {
   fi
   exit 0
 }
-trap 'stop; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null' EXIT
+# Whatever ends the script, all it started ends with it, by pid.
+# shellcheck disable=SC2329 # called by the trap
+stop_all() {
+  local p
+  stop
+  for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients; do kill "$p" 2> /dev/null; done
+}
+trap stop_all EXIT
 
 # start_app <name> <scenario text>: starts the rig build with its scenario and the driver's
 # session; fails when the driver did not answer in 60 s.
@@ -369,6 +384,114 @@ playing=0
 kill -0 "$tone_pid" 2> /dev/null && playing=1
 report_check virtual_input input_verdict "$input" "$output" "$playing"
 
+# The program that takes the microphone, plays silence or only waits, for the sensor's checks (spec 1291).
+swiftc -O "$root/rig/fixture/CallApp.swift" -o "$work/call-app" 2> "$work/call-app-build.txt" \
+  || say "#   rig/fixture/CallApp.swift did not compile; no call is made"
+# shellcheck disable=SC2329 # called through until_n
+fixture_ready() { grep -q '^ready ' "$flog" 2> /dev/null; }
+# start_fixture: the fixture started; fails when it is not ready in 20 s.
+start_fixture() {
+  "$fixture" "$flog" "$ctl" > "$work/fixture.out" 2>&1 &
+  fixture_pid=$!
+  until_n 20 fixture_ready
+}
+
+# --- A dictation's start beside the sensor (spec 1291), a run by hand ------------------------------
+
+# With --sense-starts, this and nothing else. The app is started 16 times, by turns with the scripted
+# sensor and the Mac's own, each time with the same 6 dictations: the first after a launch, and 5
+# more. Meanwhile 25 silent programs are in macOS's list of sound processes, since the sensor reads each
+# one, and 3 more start and stop sound five times a second each, on both sides alike: the sensor hears of
+# each change, so it reads again and again while the microphone opens. That is its worst, not a usual
+# day. Its own thread is watched, to know when it read; without it the app's main thread is, at the
+# same pace, so that watching costs both sides the same. A start that has not the sensor asked for,
+# or whose sensor cannot read, gives no row; up to 4 more make up for those.
+SENSE_DICTATIONS=6
+# shellcheck disable=SC2329 # called through until_n
+sense_traced() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'mic_start'")" -ge "$SENSE_DICTATIONS" ] 2> /dev/null; }
+# sense_launches <with|without>: how many starts of that kind gave their rows.
+sense_launches() { grep -c "^$1$(printf '\t')[0-9]*$(printf '\t')first" "$sense_starts"; }
+# sense_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
+sense_start() {
+  local n=$1 sense=$2 real=false thread=--main samples="$work/sense-$1-thread.tsv" starts="$work/sense-$1-starts.tsv"
+  if [ "$sense" = with ]; then real=true thread=call-sense; fi
+  front
+  data_dir="$work/sense-$n/data"
+  if ! start_app "sense-$n" "data_dir = \"$data_dir\"
+logs_dir = \"$work/sense-$n/logs\"
+real_call_sense = $real
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+$sense_keys"; then
+    say "#   start $n, $sense the sensor: the rig build's driver did not answer in 60 s"
+    stop
+    return
+  fi
+  python3 "$root/scripts/rig-thread-time.py" "$pid" "$thread" > "$samples" 2> "$work/sense-$n-thread.txt" &
+  sampler_pid=$!
+  until_n 90 sense_traced || say "#   start $n, $sense the sensor: fewer than $SENSE_DICTATIONS dictations traced"
+  # The same measure as the budget report's key-down: the length of `mic_start`.
+  sql "SELECT s.duration_us || char(9) || t.started_ms FROM span s JOIN trace t ON t.id = s.trace_id WHERE s.name = 'mic_start' AND t.kind = 'dictation' AND coalesce(json_extract(s.fields, '\$.no_audio'), 0) = 0 ORDER BY t.started_ms" > "$starts"
+  if ! rig_get /rig/call/sensor | jq -e --argjson r "$real" '.real == $r and .reads' > /dev/null 2>&1; then
+    say "#   start $n: the app did not have a working sensor as asked ($sense the Mac's own); left out"
+  elif [ "$(grep -c . "$starts")" != "$SENSE_DICTATIONS" ]; then
+    say "#   start $n, $sense the sensor: not $SENSE_DICTATIONS dictations with sound; left out"
+  else
+    sense_reads "$samples" "$starts" \
+      | awk -v s="$sense" -v n="$n" '{ print s "\t" n "\t" (NR == 1 ? "first" : "later") "\t" $0 }' >> "$sense_starts"
+  fi
+  kill "$sampler_pid" 2> /dev/null
+  wait "$sampler_pid" 2> /dev/null
+  sampler_pid=""
+  stop
+}
+if [ "$sense_only" = 1 ]; then
+  sense_starts="$work/sense-starts.tsv"
+  : > "$sense_starts"
+  sense_listed=""
+  sense_keys=""
+  for i in $(seq 0 $((SENSE_DICTATIONS - 1))); do
+    sense_keys="$sense_keys
+[[keys]]
+at_ms = $((20000 + 4000 * i))
+hold_ms = 1000"
+  done
+  if [ -x "$work/call-app" ] && start_fixture; then
+    for i in $(seq 1 25); do
+      "$work/call-app" "$work/sound-client.$i" client 3600 2> /dev/null &
+      sense_clients="$sense_clients $!"
+    done
+    for i in 1 2 3; do
+      "$work/call-app" "$work/quick-sound.$i" sound 3600 2>> "$work/quick-sound.txt" &
+      sense_clients="$sense_clients $!"
+    done
+    sleep 10
+    sense_listed=$(cat "$work"/sound-client.* | sed -n 's/^processes \([0-9]*\).*/\1/p' | sort -n | tail -1)
+    n=0
+    for sense in without with with without without with with without without with with without without with with without; do
+      n=$((n + 1))
+      sense_start "$n" "$sense"
+    done
+    for n in 17 18 19 20; do
+      for sense in without with; do
+        if [ "$(sense_launches "$sense")" -lt "$SENSE_LAUNCHES" ]; then
+          sense_start "$n" "$sense"
+          break
+        fi
+      done
+    done
+  else
+    say "#   no call app or no fixture; the app is not started"
+  fi
+  report_check call_sense_delays_no_dictation sense_starts_verdict "$sense_starts" "$sense_listed"
+  # Only a plain `ok`: not measured is not green here either.
+  grep -qx "ok call_sense_delays_no_dictation" "$tap"
+  exit
+fi
+
 # --- The key filter (#1559) ----------------------------------------------------------------------
 
 # HyperMe's own filter without the app, before the fixture is there: nothing here needs the front.
@@ -380,6 +503,42 @@ else
   say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
 fi
 report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
+
+# --- A call is noticed (spec 1291 AC-33) ----------------------------------------------------------
+
+# The app's own sensor in a program of its own (the rig build's is scripted), before any HyperMe
+# runs, and a small program that takes the microphone.
+call_watch="$work/call-watch.tsv"
+call_rest=""
+call_busy=""
+call_heard=0
+call_kib=""
+call_lines() { wc -l < "$call_watch" 2> /dev/null | tr -d ' '; }
+if [ -x "$work/call-app" ]; then
+  "$(dirname "$binary")/examples/call_watch" 15 > "$call_watch" 2> "$work/call-watch.txt" &
+  watch_pid=$!
+  # Its footprint before the sensor has a reader, after the rest and after the sounds.
+  sleep 8
+  call_kib=$(hm_footprint_exact_kib "$watch_pid")
+  sleep 12
+  cpu_before=$(hm_cpu_seconds "$watch_pid")
+  sleep 30
+  cpu_after=$(hm_cpu_seconds "$watch_pid")
+  call_rest=$(idle_cpu_pct "$cpu_before" "$cpu_after" 30)
+  call_kib="$call_kib $(hm_footprint_exact_kib "$watch_pid")"
+  cpu_after=$(hm_cpu_seconds "$watch_pid")
+  call_heard=$(call_lines)
+  "$work/call-app" "$work/call-sound.tsv" sound 30 2>> "$tap" || say "#   the call app's sounds ended early"
+  call_busy=$(idle_cpu_pct "$cpu_after" "$(hm_cpu_seconds "$watch_pid")" 30)
+  call_heard=$(($(call_lines) - call_heard))
+  call_kib="$call_kib $(hm_footprint_exact_kib "$watch_pid")"
+  "$work/call-app" "$work/call-app.tsv" mic 35 2>> "$tap" || say "#   the call app's microphone ended early"
+  kill "$watch_pid" 2> /dev/null
+  wait "$watch_pid" 2> /dev/null
+  watch_pid=""
+fi
+report_check call_is_noticed call_noticed_verdict "$work/call-app.tsv" "$call_watch"
+report_check call_sense_at_rest call_rest_verdict "$call_rest" "$call_busy" "$call_heard" "$call_kib"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
@@ -401,11 +560,7 @@ printf '%s' "$clip_before" | pbcopy
 
 # The fixture first, in front and watched before the app starts, so the bubble appearing is one
 # of the watched moments (review 2 of PR 959).
-"$fixture" "$flog" "$ctl" > "$work/fixture.out" 2>&1 &
-fixture_pid=$!
-# shellcheck disable=SC2329 # called through until_n
-fixture_ready() { grep -q '^ready ' "$flog" 2> /dev/null; }
-if ! until_n 20 fixture_ready; then
+if ! start_fixture; then
   for t in dictations_traced focus_stays paste_lands secure_field_is_silent; do
     not_ok "$t" "not run: the fixture app did not start in 20 s"
   done

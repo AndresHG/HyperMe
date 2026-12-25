@@ -20,6 +20,9 @@ mod bubble_place;
 // Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
 #[cfg(any(target_os = "macos", test))]
 mod calendar;
+// The one sensor of who uses the microphone (specs 1291 and 1293).
+#[cfg(target_os = "macos")]
+mod call_sense;
 #[cfg(target_os = "macos")]
 mod chats;
 #[cfg(target_os = "macos")]
@@ -377,6 +380,9 @@ fn main() {
             // Spec 391: the bubble's hover label and right-click menu.
             #[cfg(target_os = "macos")]
             bubble::mac::install(app.handle());
+            // Who uses the microphone: before its readers, the alerts first.
+            #[cfg(target_os = "macos")]
+            tauri::Manager::manage(app, call_sense::make());
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(
@@ -475,6 +481,15 @@ fn main() {
     });
 }
 
+/// The menu's line that pauses the alerts (specs/1291-alerts, R-61).
+#[cfg(target_os = "macos")]
+pub(crate) const PAUSE_ALERTS_ID: &str = "pause-alerts";
+#[cfg(target_os = "macos")]
+pub(crate) const PAUSE_ALERTS: &str = "Pause alerts for 1 hour";
+/// The same line while a pause runs.
+#[cfg(target_os = "macos")]
+pub(crate) const RESUME_ALERTS: &str = "Resume alerts";
+
 /// The menu items whose text or state changes while the app runs, and the whole menu, which the
 /// bubble's right-click shows too (spec 391, R-5).
 #[cfg(target_os = "macos")]
@@ -485,8 +500,8 @@ pub(crate) struct TrayMenu {
 }
 
 /// The menu-bar icon and its menu (docs/UX.md, "Menu-bar icon"): status, Paste last and Copy
-/// last dictation (R-18), Open HyperMe (spec 98, R-1), Retry (R-31), Settings, Check for
-/// updates, Quit.
+/// last dictation (R-18), Open HyperMe (spec 98, R-1), Retry (R-31), Pause alerts, Dictionary,
+/// Settings, Check for updates, Quit.
 fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Starting…", false, None::<&str>)?;
     let paste_last = MenuItem::with_id(
@@ -509,6 +524,9 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     // No ⌘Q: in a HyperMe window it closes the window. The app menu's Quit shares the id
     // "quit" (lifecycle::QUIT), so this handler serves both.
     let quit = MenuItem::with_id(app, "quit", "Quit HyperMe", true, None::<&str>)?;
+    // Specs/1291-alerts, R-61; on once daily tasks run (`runtime::show_pause`).
+    #[cfg(target_os = "macos")]
+    let pause = MenuItem::with_id(app, PAUSE_ALERTS_ID, PAUSE_ALERTS, false, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(
         app,
@@ -520,6 +538,8 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
             &copy_last,
             &retry,
             &separator()?,
+            #[cfg(target_os = "macos")]
+            &pause,
             &dictionary,
             &settings,
             #[cfg(target_os = "macos")]
@@ -1637,8 +1657,9 @@ mod tests {
         for path in ["fn show_when(", "fn show_card_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
+            // But for what waits for the pause of the alerts (spec 1291 R-61).
             assert!(
-                body.contains("shared.held.clear()"),
+                body.contains("pill::take_held(&mut shared.held, paused);"),
                 "{path} drops held cards"
             );
             assert!(!body.contains("rise_held("), "{path} does not rise them");

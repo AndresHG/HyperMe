@@ -813,6 +813,112 @@ expect 1 "#1559: an Escape the next filter did not take is red" key_filter_round
 expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
 expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
 expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
+# Spec 1291 AC-33: the call app opens the microphone from 9000 to 9500 and lets go from 45000 to 45100.
+call_noticed() { # <the sensor's lines, as "ms who says since">...
+  local l
+  printf 'opening\t9000\nopened\t9500\nclosing\t45000\nclosed\t45100\n' > "$scratch/call-app.tsv"
+  for l in "$@"; do printf '%s\n' "$l" | tr ' ' '\t'; done > "$scratch/call-watch.tsv"
+  call_noticed_verdict "$scratch/call-app.tsv" "$scratch/call-watch.tsv"
+}
+none="4000 - no -"
+expect 0 "AC-33: a call seen, called one at 30 s and seen to stop is green" \
+  call_noticed "3000 unreadable no" "$none" "9400 P soon 9380" "20000 P soon 9380" "39380 P call 9380" "45050 - no"
+expect 1 "AC-33: a call never seen is red" call_noticed "$none" "20000 - no"
+expect 1 "AC-33: a call seen late is red" call_noticed "$none" "12000 P soon 11980" "41980 P call 11980" "45050 - no"
+expect 1 "AC-33: a microphone in use that never becomes a call is red" call_noticed "$none" "9400 P soon 9380" "45050 - no"
+expect 1 "AC-33: a call at once is red" call_noticed "$none" "9400 P call 9380" "45050 - no"
+expect 0 "AC-33: 30 s count from the start, however late the line that sees it" \
+  call_noticed "$none" "9900 P soon 9380" "39380 P call 9380" "45050 - no"
+expect 1 "AC-33: a call 1 ms early is red" call_noticed "$none" "9400 P soon 9380" "39379 P call 9380" "45050 - no"
+expect 1 "AC-33: a call 1.6 s late is red" call_noticed "$none" "9400 P soon 9380" "40981 P call 9380" "45050 - no"
+expect 1 "AC-33: a call with no moment for its start is red" call_noticed "$none" "9400 P soon 9380" "39380 P call -" "45050 - no"
+expect 1 "AC-33: a call that never ends is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380"
+expect 1 "AC-33: an end seen late is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "48000 - no"
+expect 1 "AC-33: a call lost half way is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "41000 - no"
+expect 1 "AC-33: a call that ends unreadable is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "45050 unreadable no"
+expect 1 "AC-33: another app with the microphone before is red" \
+  call_noticed "4000 Q soon 3980" "9400 P soon 9380" "39380 P call 9380" "45050 - no"
+expect 1 "AC-33: a sensor that cannot read is red" call_noticed "4000 unreadable no"
+expect 1 "AC-33: a call never made is red" call_noticed_verdict "$scratch/no-call.tsv" "$scratch/call-watch.tsv"
+expect 1 "AC-33: a sensor that never ran is red" call_noticed_verdict "$scratch/call-app.tsv" "$scratch/no-call.tsv"
+expect 0 "AC-33: a sensor that costs nothing is green" call_rest_verdict 0.00 1.20 300 "9000 9900 11048"
+expect 1 "AC-33: a sensor that works at rest is red" call_rest_verdict 0.90 1.20 300 "9000 9900 9900"
+expect 0 "AC-33: what sounds cost is said, not judged" call_rest_verdict 0.00 9.00 300 "9000 9900 9900"
+expect 1 "AC-33: a sensor that adds over 2 MB at rest is red" call_rest_verdict 0.00 1.20 300 "9000 11049 9900"
+expect 1 "AC-33: a sensor that sound makes grow over 2 MB is red" call_rest_verdict 0.00 1.20 300 "9000 9900 11049"
+call_rest_not_measured() { local got=0; call_rest_verdict "$@" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "AC-33: sounds it never heard are not measured" call_rest_not_measured 0.00 0.00 2 "9000 9900 9900"
+expect 0 "AC-33: a sensor that left is not measured" call_rest_not_measured 0.00 "" 300 "9000 9900 9900"
+expect 0 "AC-33: a footprint that was not read is not measured" call_rest_not_measured 0.00 1.20 300 "9000 9900"
+# Spec 1291: when the sensor read, from its thread's running time. Key-down at 10000, recording 40 ms later.
+sense_read() { # <when the thread was found> <the ms it ran at>...: "<reads before the recording> <after>"
+  local at
+  { printf 'thread\t%s\n' "$1"; shift; for at in "$@"; do printf '%s\t900\n' "$at"; done; } > "$scratch/thread.tsv"
+  printf '40000\t10000\n' > "$scratch/start.tsv"
+  sense_reads "$scratch/thread.tsv" "$scratch/start.tsv" | cut -f2,3 | tr '\t' ' '
+}
+sense_read_is() { local want=$1; shift; [ "$(sense_read "$@")" = "$want" ]; }
+expect 0 "spec 1291: growths close together are one reading" sense_read_is "1 0" 5000 10005 10010 10015
+expect 0 "spec 1291: two readings, one after the recording was there" sense_read_is "1 1" 5000 10005 10200
+expect 0 "spec 1291: a reading long before or after the dictation is not its own" sense_read_is "0 0" 5000 9900 12500
+expect 0 "spec 1291: a thread found too late says nothing of the start" sense_read_is "- -" 10010 10015
+sense_no_thread() { : > "$scratch/thread.tsv"; [ "$(sense_reads "$scratch/thread.tsv" "$scratch/start.tsv")" = "$(printf '40000\t-\t-')" ]; }
+expect 0 "spec 1291: with no such thread the reads are not known" sense_no_thread
+sense_main_thread() { printf 'main\t5000\n10005\t900\n' > "$scratch/thread.tsv"; [ "$(sense_reads "$scratch/thread.tsv" "$scratch/start.tsv")" = "$(printf '40000\t-\t-')" ]; }
+expect 0 "spec 1291: the work of the main thread is no reading" sense_main_thread
+# A dictation's start without and with the sensor. <launches> <listed> <starts of each launch the sensor
+# read at, of 6> <first, later and slowest later in ms, without> <the same, with>
+sense_starts() {
+  local i k
+  for ((i = 1; i <= $1; i++)); do
+    printf 'without\t%d\tfirst\t%d000\t-\t-\nwith\t%d\tfirst\t%d000\t%d\t0\n' "$i" "$4" "$i" "$7" $(($3 > 0))
+    for k in 1 2 3 4; do
+      printf 'without\t%d\tlater\t%d000\t-\t-\nwith\t%d\tlater\t%d000\t%d\t1\n' "$i" "$5" "$i" "$8" $(($3 > k))
+    done
+    printf 'without\t%d\tlater\t%d000\t-\t-\nwith\t%d\tlater\t%d000\t%d\t0\n' "$i" "$6" "$i" "$9" $(($3 > 5))
+  done > "$scratch/sense.tsv"
+  sense_starts_verdict "$scratch/sense.tsv" "$2"
+}
+sense_not_measured() { local got=0; sense_starts "$@" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "spec 1291: a dictation that starts as fast beside the sensor is green" sense_starts 8 30 6 60 40 50 62 41 52
+expect 0 "spec 1291: exactly at each limit is green" sense_starts 8 30 6 60 40 50 70 45 60
+expect 1 "spec 1291: a median 6 ms longer is red" sense_starts 8 30 6 60 40 50 60 46 50
+expect 1 "spec 1291: a tail 11 ms longer is red" sense_starts 8 30 6 60 40 50 60 40 61
+expect 1 "spec 1291: a first dictation 11 ms longer is red" sense_starts 8 30 6 60 40 50 71 40 50
+sense_half_slow() { # 4 of 8 firsts 30 ms longer: the upper middle value is one of them
+  sense_starts 8 30 6 60 40 50 60 40 50 > /dev/null
+  awk -F'\t' -v OFS='\t' '$1 == "with" && $3 == "first" && $2 > 4 { $4 = 90000 } { print }' "$scratch/sense.tsv" > "$scratch/sense-half.tsv"
+  sense_starts_verdict "$scratch/sense-half.tsv" 30
+}
+expect 1 "spec 1291: half of the first dictations longer is red" sense_half_slow
+expect 0 "spec 1291: 7 launches are not measured" sense_not_measured 7 30 6 60 40 50 60 40 50
+expect 0 "spec 1291: too few sound processes are not measured" sense_not_measured 8 6 6 60 40 50 60 40 50
+expect 0 "spec 1291: a sensor that read at no start is not measured" sense_not_measured 8 30 0 60 40 50 60 40 50
+expect 0 "spec 1291: a sensor that read at fewer than half of the starts is not measured" sense_not_measured 8 30 2 60 40 50 60 40 50
+sense_firsts_read() { # <of the 8 firsts, how many the sensor read at>; it read at every later start
+  sense_starts 8 30 6 60 40 50 60 40 50 > /dev/null
+  awk -F'\t' -v OFS='\t' -v read="$1" '$1 == "with" && $3 == "first" { $5 = ($2 <= read) } { print }' "$scratch/sense.tsv" > "$scratch/sense-firsts.tsv"
+  sense_starts_verdict "$scratch/sense-firsts.tsv" 30
+}
+expect 0 "spec 1291: a sensor that read at half of the first dictations is measured" sense_firsts_read 4
+sense_firsts_unread() { local got=0 said; said=$(sense_firsts_read 3) || got=$?; [ "$got" -eq 3 ] && grep -qF "at 3 of 8 of the first after a launch" <<< "$said"; }
+expect 0 "spec 1291: a sensor that read at 3 of the 8 first dictations is not measured" sense_firsts_unread
+expect 1 "spec 1291: a delay is red even when no reading was seen" sense_starts 8 30 0 60 40 50 60 46 50
+sense_says() { sense_starts 8 30 0 60 40 50 60 40 51 | grep -qF "$1"; }
+expect 0 "spec 1291: the verdict says in words that the sensor did not read" sense_says "the sensor read at 0 of 48 starts"
+expect 0 "spec 1291: the verdict prints every value" sense_says "with the sensor: first after a launch 60.0 60.0 60.0 60.0 60.0 60.0 60.0 60.0; later 40.0"
+expect 0 "spec 1291: 8 firsts and 8 slowest of 48 are over 50 ms" sense_says "16 of 48 over 50 ms"
+# It runs by hand only: on no night's list, and its run gives the live job no verdict.
+sense_by_hand() {
+  ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
+    && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 3 ]
+}
+expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
+# shellcheck disable=SC2016 # a workflow's expression, written as is
+expect 0 "spec 1291: the app's logs of each start of the comparison are kept" \
+  grep -qxF '            ${{ runner.temp }}/live/sense-*/logs' "$wf"
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
@@ -1900,6 +2006,8 @@ verdict_for() {
     a_real_key_press_is_timed) echo press_wait_verdict ;;
     shift_return_includes_the_selected_text) echo include_key_verdict ;;
     closing_keys_lose_no_click) echo key_filter_verdict ;;
+    call_is_noticed) echo call_noticed_verdict ;;
+    call_sense_at_rest) echo call_rest_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;

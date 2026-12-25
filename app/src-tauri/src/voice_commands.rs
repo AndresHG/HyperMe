@@ -3,8 +3,9 @@
 //!
 //! The handler works out the command (stages 1 to 3, within `commands.deadline_ms`), then:
 //! - a task command saves at once and leaves the done card (⌘Z, then Paste as text), or a
-//!   choice card (1 to 3) when a name fits several tasks, or a best-guess card (↵) when the
-//!   keyword came late (R-13, R-15, R-23, R-24);
+//!   choice card (1 to 3) when a name fits several tasks, one (1 to 5) when a reminder has no
+//!   time (specs/1291-alerts, R-44), or a best-guess card (↵) when the keyword came late (R-13,
+//!   R-15, R-23, R-24);
 //! - a ticket leaves its preview card; ↵ makes the one write through `run_ticket` (R-16);
 //! - a question goes back to the engine for the question handler;
 //! - anything else, words the model read as dictation or whose answer was refused, shows the
@@ -23,19 +24,21 @@ use std::time::Duration;
 use hyperme_core::commands::event::CREATE_EVENT;
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
 use hyperme_core::commands::keywords::{KeywordTable, Stage1};
+use hyperme_core::commands::remind;
 use hyperme_core::commands::similar::{self, SimilarIssue, SimilarSearch};
 use hyperme_core::commands::stages::{Context, Joined, Noted, ReadBy, Stages, Understood};
 use hyperme_core::commands::task_actions::{
-    self, Applied, Change, Pick, Plan, PlanError, Question, Undo, UndoError,
+    self, Applied, Change, Heard, Pick, Plan, PlanError, Question, Undo, UndoError,
 };
 use hyperme_core::commands::ticket::{self, CREATE_TICKET, TICKET_ROW, TicketPlan};
 use hyperme_core::commands::tools::ToolRegistry;
-use hyperme_core::tasks::{Due, Task, TaskStore};
+use hyperme_core::tasks::{Due, Reminder, Task, TaskId, TaskStore};
 use hyperme_core::traits::ErrorKind;
 use hyperme_platform::task_store::SqliteTaskStore;
 use tauri::AppHandle;
 
 use crate::pill::{CommandStep, CommandView};
+use crate::tasks::AppClock;
 
 /// The command handler the engine is given.
 pub struct AppCommands(pub AppHandle);
@@ -270,6 +273,8 @@ trait TaskWrites: Ends {
     /// Today's tasks changed: Home, its dot and the mark on Hyper follow (spec 391, R-12; spec
     /// 92, R-21).
     fn today_changed(&self);
+    /// These were added or changed by voice (specs/1291-alerts, R-42).
+    fn wrote(&self, ids: &[TaskId]);
 }
 
 impl TaskWrites for AppHandle {
@@ -278,6 +283,9 @@ impl TaskWrites for AppHandle {
     }
     fn today_changed(&self) {
         crate::tasks::today_changed(self);
+    }
+    fn wrote(&self, ids: &[TaskId]) {
+        crate::tasks::wrote_by_voice(self, ids);
     }
 }
 
@@ -327,7 +335,7 @@ pub enum Step {
     Apply {
         plan: Plan,
         said: Said,
-        title: &'static str,
+        title: String,
         lines: Vec<String>,
     },
     /// Offline: the words saved as a task to check the date (R-22), by the runtime likewise.
@@ -335,7 +343,8 @@ pub enum Step {
         task: hyperme_core::tasks::NewTask,
         said: Said,
     },
-    /// A name fits several tasks, or a blocker fits none: 1 to 3 picks (R-24, spec 92 R-9).
+    /// A name fits several tasks, or a blocker fits none: 1 to 3 picks (R-24, spec 92 R-9). A
+    /// reminder with no time: 1 to 5 (specs/1291-alerts, R-44).
     Choose { plan: Plan, said: Said },
     /// The best guess, waiting for ↵ (R-23, C-4).
     Confirm { plan: Plan, said: Said },
@@ -1188,7 +1197,6 @@ async fn work_out_in<H: CommandHost>(
 ) -> Found {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
-    use hyperme_platform::presence::MacClock;
 
     let config = host.config()?;
     // Built once per provider change, on the cleanup host (review of PR 355): no keychain read
@@ -1212,8 +1220,8 @@ async fn work_out_in<H: CommandHost>(
         registry
     };
     let table = KeywordTable::new(&config.commands.keywords);
-    let now = MacClock.now();
-    let local = now.to_offset(MacClock.offset_at(now));
+    let now = AppClock.now();
+    let local = now.to_offset(AppClock.offset_at(now));
     let context = Context {
         now: time::PrimitiveDateTime::new(local.date(), local.time()),
         // Spec 92, Day start: at 00:25 "tomorrow" is the date the clock already shows.
@@ -1394,7 +1402,18 @@ async fn act_on(app: &AppHandle, acting: Acting<'_>) -> Found {
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
-            match task_actions::plan(&call, &dates, &open) {
+            let plan = {
+                use hyperme_core::scheduler::Clock;
+                let heard = Heard {
+                    said: &command.text,
+                    now: AppClock.now(),
+                    zone: &AppClock,
+                    rules: &crate::tasks::command_rules(app, config),
+                    it: &crate::tasks::it(app, &open),
+                };
+                task_actions::plan(&call, &dates, &open, &heard)
+            };
+            match plan {
                 Err(PlanError::NoTask(name)) => {
                     let line = format!("No open task matches \u{201c}{name}\u{201d}");
                     let (step, card) = notice_for(Some(&said), "No task", &line);
@@ -1405,6 +1424,11 @@ async fn act_on(app: &AppHandle, acting: Acting<'_>) -> Found {
                         "{count} open tasks match \u{201c}{name}\u{201d}: say a little more"
                     );
                     let (step, card) = notice_for(Some(&said), "Which task?", &line);
+                    Ok(Some((step, Some(card))))
+                }
+                Err(PlanError::WhichIt) => {
+                    let line = "HyperMe does not know which task you mean: say its name";
+                    let (step, card) = notice_for(Some(&said), "Which task?", line);
                     Ok(Some((step, Some(card))))
                 }
                 Err(PlanError::NotATaskTool(_)) => Ok(None),
@@ -1492,8 +1516,7 @@ async fn apply(
     today: time::Date,
     rules: &hyperme_core::tasks::DayRules,
 ) -> Result<Applied, String> {
-    let zone = &hyperme_platform::presence::MacClock;
-    task_actions::apply(plan, store, now_ms, today, zone, rules)
+    task_actions::apply(plan, store, now_ms, today, &AppClock, rules)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1522,7 +1545,7 @@ async fn save(
     app: &impl TaskWrites,
     plan: Plan,
     said: Said,
-    title: &'static str,
+    title: String,
     lines: Vec<String>,
     confirmed: bool,
 ) -> (Step, CommandView) {
@@ -1530,14 +1553,18 @@ async fn save(
         return failed(app, &said, "Not saved", "Daily tasks are off");
     };
     let (now_ms, today) = now(&rules);
+    let finishes = matches!(plan.change, Change::Finish { .. });
     match apply(&store, plan, now_ms, today, &rules).await {
         Ok(applied) => {
             app.today_changed();
+            if !finishes {
+                app.wrote(&applied.ids);
+            }
             let mut said = said;
             said.field = lines.first().cloned();
             said.steps
                 .extend(lines.iter().map(|line| format!("{title}: {line}")));
-            let mut card = done_card(title, lines);
+            let mut card = done_card(&title, lines);
             // Saved at once, this is the first card.
             if !confirmed {
                 say_left_out(&mut card, &said);
@@ -1589,6 +1616,7 @@ async fn save_offline(
         Err(why) => return failed(app, &said, "Not saved", &why.to_string()),
     };
     app.today_changed();
+    app.wrote(&[id]);
     let written = store
         .open()
         .await
@@ -1941,7 +1969,7 @@ pub async fn more(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
     }
 }
 
-/// A pick, 1 to 3, on a choice card. Returns the next card: another choice, or the done card.
+/// A pick, by its digit, on a choice card. Returns the next card: another choice, or the done card.
 pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandView)> {
     // Spec 381 R-21: a pick among mail threads to summarize.
     let step = match step {
@@ -1956,15 +1984,31 @@ pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandVi
         dropped(app, step);
         return None;
     };
-    let answered = usize::from(n)
-        .checked_sub(1)
-        .is_some_and(|choice| plan.answer(choice).is_ok());
-    if !answered || !plan.questions.is_empty() {
-        // A pick out of range changes nothing: the same card again.
-        let card = choose_card(&plan, &said);
+    if let Some(card) = answer(&mut plan, &said, n) {
         return Some((Step::Choose { plan, said }, card));
     }
     main(app, Step::Confirm { plan, said }).await
+}
+
+/// Answers the question of a choice card with its choice `n`, from 1. The card to show next: the
+/// next question's, or the same again for a pick out of range, which changes nothing.
+fn answer(plan: &mut Plan, said: &Said, n: u8) -> Option<CommandView> {
+    let choice = usize::from(n).checked_sub(1);
+    let picked = match plan.questions.first() {
+        Some(Question::WhichTask { candidates, .. }) => choice.and_then(|i| candidates.get(i)),
+        _ => None,
+    };
+    let picked = picked.map(|(_, title)| title.clone());
+    let answered = choice.is_some_and(|choice| plan.answer(choice).is_ok());
+    if answered && plan.questions.is_empty() {
+        return None;
+    }
+    let mut card = choose_card(plan, said);
+    // "When to remind you?" of the to-do just picked.
+    if let (Some(title), Some(Question::When { at: None, .. })) = (picked, plan.questions.first()) {
+        card.lines = vec![format!("\u{201c}{title}\u{201d}")];
+    }
+    Some(card)
 }
 
 /// Whether `tool` is switched off now, in the config as it is (R-27).
@@ -1981,11 +2025,10 @@ fn is_off(config: &hyperme_core::config::Config, tool: &str) -> bool {
 /// counts it.
 fn now(rules: &hyperme_core::tasks::DayRules) -> (i64, time::Date) {
     use hyperme_core::scheduler::Clock;
-    use hyperme_platform::presence::MacClock;
-    let now = MacClock.now();
+    let now = AppClock.now();
     (
         (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64,
-        crate::tasks::today_of(&MacClock, rules, now).0,
+        crate::tasks::today_of(&AppClock, rules, now).0,
     )
 }
 
@@ -2556,6 +2599,22 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
                 "No link".to_owned(),
             ],
         ),
+        Some(Question::When { at, past, choices }) => (
+            if *past {
+                crate::tasks::PAST
+            } else {
+                "When to remind you?"
+            },
+            // Of several to-dos, the one asked about.
+            match (&plan.change, at) {
+                (Change::Add(tasks), Some(i)) if tasks.len() > 1 => tasks[*i].title.clone(),
+                _ => said_by.words.clone(),
+            },
+            choices
+                .iter()
+                .map(|c| format!("{} · {}", c.label, shown(&c.reminder)))
+                .collect(),
+        ),
         None => ("Which?", String::new(), vec![]),
     };
     CommandView {
@@ -2582,20 +2641,32 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
     }
 }
 
-fn done_title(change: &Change) -> &'static str {
+fn done_title(change: &Change) -> String {
     match change {
         Change::Add(tasks) if tasks.len() > 1 => "Added",
         Change::Add(_) => "Added",
-        Change::Update { .. } => "Changed",
+        // As a choice of Later says it (`put_off_card`).
+        Change::Update { update, .. } => match update.remind.flatten() {
+            Some(reminder) => return format!("Put off to {}", shown(&reminder)),
+            None => "Changed",
+        },
         Change::Finish {
             how: hyperme_core::tasks::Finish::Done,
             ..
         } => "Done",
         Change::Finish { .. } => "Dropped",
     }
+    .to_owned()
 }
 
-/// What was understood, a line per task: the title, then its day, due and blocker.
+/// When a reminder comes, as Later's choices say it.
+fn shown(reminder: &Reminder) -> String {
+    use hyperme_core::scheduler::Clock;
+    remind::shown(reminder, AppClock.now(), &AppClock)
+}
+
+/// What was understood, a line per task: the title, then its day, due, reminder and blocker. The
+/// reminder of a change is its card's title.
 fn describe(change: &Change, open: &[Task]) -> Vec<String> {
     let title_of = |pick: &Pick, added: &[String]| match pick {
         Pick::Task(id) => open
@@ -2616,6 +2687,9 @@ fn describe(change: &Change, open: &[Task]) -> Vec<String> {
                     let mut line = t.title.clone();
                     if let Some(when) = when(t.day.or(t.due.map(|d| d.date)), t.due) {
                         line.push_str(&format!(" · {when}"));
+                    }
+                    if let Some(reminder) = &t.remind {
+                        line.push_str(&format!(" · reminder {}", shown(reminder)));
                     }
                     if let Some(after) = t.after.as_ref().map(|p| title_of(p, &titles))
                         && !after.is_empty()
@@ -3324,7 +3398,7 @@ mod tests {
         let apply = Step::Apply {
             plan: which_report(),
             said: heard.clone(),
-            title: "Done",
+            title: "Done".to_owned(),
             lines: vec![],
         };
         assert!(matches!(
@@ -3665,7 +3739,7 @@ mod tests {
                 Step::Apply {
                     plan: which_report(),
                     said: said(None),
-                    title: "Done",
+                    title: "Done".to_owned(),
                     lines: vec![],
                 },
                 Some(O::Dropped),
@@ -3796,7 +3870,7 @@ mod tests {
             Step::Apply {
                 plan: which_report(),
                 said: said(None),
-                title: "Done",
+                title: "Done".to_owned(),
                 lines: vec![],
             },
             None,
@@ -3856,6 +3930,7 @@ mod tests {
         rows: Rows,
         store: Arc<SqliteTaskStore>,
         changes: std::sync::atomic::AtomicUsize,
+        wrote: std::sync::Mutex<Vec<TaskId>>,
         dir: std::path::PathBuf,
     }
 
@@ -3870,6 +3945,7 @@ mod tests {
                 rows: Rows::default(),
                 store,
                 changes: Default::default(),
+                wrote: Default::default(),
                 dir,
             }
         }
@@ -3901,6 +3977,9 @@ mod tests {
             self.changes
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
+        fn wrote(&self, ids: &[TaskId]) {
+            self.wrote.lock().unwrap().extend(ids);
+        }
     }
 
     fn add_today(title: &str) -> Plan {
@@ -3912,6 +3991,7 @@ mod tests {
                 notes: None,
                 day: Some(today),
                 due: None,
+                remind: None,
                 after: None,
             }]),
             questions: Vec::new(),
@@ -3929,7 +4009,7 @@ mod tests {
             &app,
             add_today("Check the mark"),
             said(None),
-            "Added",
+            "Added".to_owned(),
             vec!["Check the mark".to_owned()],
             false,
         ));
@@ -3959,7 +4039,7 @@ mod tests {
             &app,
             missing,
             said(None),
-            "Done",
+            "Done".to_owned(),
             Vec::new(),
             false,
         ));
@@ -4016,6 +4096,111 @@ mod tests {
         // #1567: its first card, so it says the selected text was left out.
         assert_eq!(card.note.as_deref(), Some(SELECTION_LEFT_OUT));
         assert_eq!(app.changes(), 1);
+    }
+
+    /// Spec 1291, AC-24 (R-42): a to-do saved by voice may be "it" next; one finished may not.
+    #[test]
+    fn a_saved_task_may_be_it_and_a_finished_one_not() {
+        let app = Writes::new("it");
+        let _ = tauri::async_runtime::block_on(save(
+            &app,
+            add_today("Call Ana"),
+            said(None),
+            "Added".to_owned(),
+            Vec::new(),
+            false,
+        ));
+        let id = tauri::async_runtime::block_on(app.store.open()).unwrap()[0].id;
+        assert_eq!(*app.wrote.lock().unwrap(), [id]);
+        let finish = Plan {
+            change: Change::Finish {
+                task: Pick::Task(id),
+                how: hyperme_core::tasks::Finish::Done,
+            },
+            questions: Vec::new(),
+        };
+        let _ = tauri::async_runtime::block_on(save(
+            &app,
+            finish,
+            said(None),
+            "Done".to_owned(),
+            Vec::new(),
+            false,
+        ));
+        assert_eq!(*app.wrote.lock().unwrap(), [id]);
+    }
+
+    /// Spec 1291, AC-23, AC-25 (R-40, R-44): the card says when a to-do comes back, apart from a
+    /// due time, and one with no time lists the five choices, each with its hour.
+    #[test]
+    fn a_reminder_says_when_on_its_cards() {
+        let reminder = Reminder::on(date!(2999 - 01 - 04), time!(9:00), &AppClock);
+        let mut plan = add_today("Call Ana");
+        if let Change::Add(tasks) = &mut plan.change {
+            tasks[0].day = None;
+            tasks[0].remind = Some(reminder);
+        }
+        let line = &describe(&plan.change, &[])[0];
+        assert!(line.starts_with("Call Ana · reminder "), "{line}");
+        assert!(line.ends_with(" 4 Jan, 09:00"), "{line}");
+
+        let change = Change::Update {
+            task: Pick::Task(1),
+            update: hyperme_core::tasks::TaskUpdate {
+                remind: Some(Some(reminder)),
+                ..Default::default()
+            },
+            after: None,
+        };
+        let title = done_title(&change);
+        assert!(title.starts_with("Put off to "), "{title}");
+        assert!(title.ends_with(" 4 Jan, 09:00"), "{title}");
+
+        let choices = remind::choices(
+            time::UtcDateTime::UNIX_EPOCH,
+            &AppClock,
+            &hyperme_core::tasks::DayRules::default(),
+        );
+        for (past, title) in [
+            (false, "When to remind you?"),
+            (true, "That time has already passed"),
+        ] {
+            plan.questions = vec![Question::When {
+                at: Some(0),
+                past,
+                choices: choices.clone(),
+            }];
+            let card = choose_card(&plan, &said(None));
+            assert_eq!(card.title, title);
+            assert_eq!(card.options.len(), 5);
+            assert!(card.options[0].starts_with("In 30 minutes · "), "{card:?}");
+        }
+    }
+
+    /// Spec 1291, AC-23, AC-25 (R-41, R-44): after "Which task?", the card that asks when names the
+    /// to-do that was picked.
+    #[test]
+    fn when_to_remind_names_the_to_do_picked() {
+        let choices = remind::choices(
+            time::UtcDateTime::UNIX_EPOCH,
+            &AppClock,
+            &hyperme_core::tasks::DayRules::default(),
+        );
+        let mut plan = which_report();
+        plan.change = Change::Update {
+            task: Pick::Asked,
+            update: hyperme_core::tasks::TaskUpdate::default(),
+            after: None,
+        };
+        plan.questions.push(Question::When {
+            at: None,
+            past: false,
+            choices,
+        });
+        let card = super::answer(&mut plan, &said(None), 2).unwrap();
+        assert_eq!(card.title, "When to remind you?");
+        assert_eq!(card.lines, ["\u{201c}Send the report\u{201d}"]);
+        assert!(super::answer(&mut plan, &said(None), 1).is_none());
     }
 
     fn which_report() -> Plan {
@@ -4462,6 +4647,7 @@ mod tests {
                     date: date!(2026 - 11 - 27),
                     time: Some(time!(10:00)),
                 }),
+                remind: None,
                 after: None,
             },
             task_actions::AddTask {
@@ -4469,6 +4655,7 @@ mod tests {
                 notes: None,
                 day: None,
                 due: None,
+                remind: None,
                 after: Some(Pick::Earlier(0)),
             },
         ]);

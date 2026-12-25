@@ -7,7 +7,7 @@ mod common;
 use common::tasks::MemoryTaskStore;
 use hyperme_core::commands::dates::check_dates;
 use hyperme_core::commands::task_actions::{
-    self, AddTask, Change, Pick, Plan, PlanError, Question, UndoError,
+    self, AddTask, Change, Heard, Pick, Plan, PlanError, Question, UndoError,
 };
 use hyperme_core::commands::tools::{ToolCall, ToolRegistry, validate_call};
 use hyperme_core::schedule::Zone;
@@ -16,7 +16,7 @@ use hyperme_core::tasks::{
     TaskUpdate,
 };
 use serde_json::{Value, json};
-use time::macros::{date, datetime, time};
+use time::macros::{date, datetime, time, utc_datetime};
 use time::{Date, PrimitiveDateTime, UtcDateTime, UtcOffset};
 
 /// Thursday 26 November 2026, 09:00 in Europe/Madrid.
@@ -78,15 +78,49 @@ async fn plan(
     name: &str,
     arguments: Value,
 ) -> Result<Plan, PlanError> {
+    let now = UtcDateTime::new(NOW.date(), NOW.time());
+    plan_at(store, said, name, arguments, now, &[]).await
+}
+
+/// As [`plan`], said at `now` with `it` for what "it" may mean (specs/1291-alerts, R-42).
+async fn plan_at(
+    store: &MemoryTaskStore,
+    said: &str,
+    name: &str,
+    arguments: Value,
+    now: UtcDateTime,
+    it: &[TaskId],
+) -> Result<Plan, PlanError> {
+    plan_by(&DayRules::default(), store, said, name, arguments, now, it).await
+}
+
+/// As [`plan_at`], by the `rules` of Settings.
+async fn plan_by(
+    rules: &DayRules,
+    store: &MemoryTaskStore,
+    said: &str,
+    name: &str,
+    arguments: Value,
+    now: UtcDateTime,
+    it: &[TaskId],
+) -> Result<Plan, PlanError> {
     let registry = ToolRegistry::built_in();
     let calls = [ToolCall {
         name: name.to_owned(),
         arguments,
     }];
     let call = validate_call(&registry, &[name], &calls).unwrap();
-    let dates = check_dates(&call.arguments, said, NOW, &DayRules::default());
+    let local = PrimitiveDateTime::new(now.date(), now.time());
+    let dates = check_dates(&call.arguments, said, local, rules);
     let open = store.open().await.unwrap();
-    task_actions::plan(&call, &dates, &open)
+    let heard = Heard {
+        said,
+        now,
+        zone: &Utc,
+        rules,
+        it,
+    };
+    task_actions::plan(&call, &dates, &open, &heard)
 }
 
 async fn apply(store: &MemoryTaskStore, plan: Plan) -> task_actions::Applied {
@@ -98,11 +132,11 @@ async fn apply(store: &MemoryTaskStore, plan: Plan) -> task_actions::Applied {
 /// AC-1a (spec 92 AC-1, R-2, R-3): "tomorrow at 10" said on Thursday 26 November adds a task
 /// for Friday 27 due at 10:00, at once, and its undo removes it.
 #[tokio::test]
-async fn a_reminder_is_added_at_once_and_undone() {
+async fn a_task_is_added_at_once_and_undone() {
     let store = MemoryTaskStore::default();
     let plan = plan(
         &store,
-        "remind me to call the dentist tomorrow at 10",
+        "add call the dentist tomorrow at 10",
         "add_tasks",
         json!({"tasks": [{"title": "Call the dentist", "due": "tomorrow at 10",
                           "due_iso": "2026-11-27T10:00:00+01:00"}]}),
@@ -127,7 +161,7 @@ async fn a_reminder_is_added_at_once_and_undone() {
     assert!(titles(&store).await.is_empty());
 }
 
-/// AC-1a (spec 92 AC-1 and Day start; spec 27 R-11 as amended 5 December 2026): "remind me at 2"
+/// AC-1a (spec 92 AC-1 and Day start; spec 27 R-11 as amended 5 December 2026): "add … at 2"
 /// said at 01:00 on Saturday 5 December is due Saturday 02:00 and planned for Friday 4, the day
 /// the list is still on, so it shows in Today at once rather than at 04:00.
 #[tokio::test]
@@ -142,13 +176,16 @@ async fn a_due_time_before_the_day_start_is_on_the_day_before() {
                                      "due_iso": "2026-12-05T02:00"}]}),
     }];
     let call = validate_call(&registry, &["add_tasks"], &calls).unwrap();
-    let dates = check_dates(
-        &call.arguments,
-        "remind me at 2 to take the pill",
-        night,
-        &rules,
-    );
-    let plan = task_actions::plan(&call, &dates, &[]).unwrap();
+    let said = "add take the pill at 2";
+    let dates = check_dates(&call.arguments, said, night, &rules);
+    let heard = Heard {
+        said,
+        now: UtcDateTime::new(night.date(), night.time()),
+        zone: &Utc,
+        rules: &rules,
+        it: &[],
+    };
+    let plan = task_actions::plan(&call, &dates, &[], &heard).unwrap();
     let today = rules.day_of(night);
     let applied = task_actions::apply(plan, &store, NOW_MS, today, &Utc, &rules)
         .await
@@ -324,7 +361,7 @@ async fn a_disagreeing_date_takes_the_words() {
     let store = MemoryTaskStore::default();
     let plan = plan(
         &store,
-        "remind me to call the dentist tomorrow",
+        "add call the dentist tomorrow",
         "add_tasks",
         json!({"tasks": [{"title": "Call the dentist", "day": "tomorrow", "day_iso": "2026-11-28"}]}),
     )
@@ -496,6 +533,7 @@ async fn a_failed_chain_leaves_nothing() {
         notes: None,
         day: None,
         due: None,
+        remind: None,
         after,
     };
     let chain = Plan {
@@ -927,7 +965,7 @@ async fn every_title_a_command_writes_starts_with_a_capital_letter() {
 async fn a_due_time_given_before_the_reminder_brings_it_back() {
     let store = MemoryTaskStore::default();
     let id = add(&store, "Send the budget").await;
-    let monday = Reminder::on(date!(2026 - 11 - 30), None, &Utc);
+    let monday = Reminder::on(date!(2026 - 11 - 30), time!(9:00), &Utc);
     let put_off = TaskUpdate {
         remind: Some(Some(monday)),
         ..TaskUpdate::default()
@@ -971,4 +1009,803 @@ fn a_kept_undo_tells_no_reminder_from_an_untouched_one() {
     let old = r#"{"title": null, "notes": null, "day": null, "due": null}"#;
     let old: TaskUpdate = serde_json::from_str(old).unwrap();
     assert_eq!(old, TaskUpdate::default());
+}
+
+/// Thursday 26 November 2026, 14:00.
+const TWO: UtcDateTime = utc_datetime!(2026-11-26 14:00);
+const TWO_MS: i64 = NOW_MS + 6 * 3_600_000;
+
+/// The reminder of `id`, on the clock.
+async fn reminder(store: &MemoryTaskStore, id: TaskId) -> Option<PrimitiveDateTime> {
+    task(store, id).await.remind.map(|r| r.local_in(&Utc))
+}
+
+async fn apply_at_two(store: &MemoryTaskStore, plan: Plan) -> task_actions::Applied {
+    task_actions::apply(plan, store, TWO_MS, TODAY, &Utc, &DayRules::default())
+        .await
+        .unwrap()
+}
+
+/// Spec 1291, AC-23 (R-40, R-43): "remind me to …" adds a to-do put off until then, with no due
+/// time and no day, wherever the model put the time; "at 5" said at 14:00 is 17:00 today, and the
+/// words win over the model's value. ⌘Z removes it.
+#[tokio::test]
+async fn remind_me_to_adds_a_task_put_off() {
+    let thursday = datetime!(2026-12-03 09:00);
+    let five = datetime!(2026-11-26 17:00);
+    for (said, fields, wanted) in [
+        (
+            "remind me to call Ana on Thursday",
+            json!({"remind": "on Thursday", "remind_iso": "2026-12-03"}),
+            thursday,
+        ),
+        (
+            "recuérdame llamar a Ana el jueves",
+            json!({"day": "el jueves", "day_iso": "2026-12-03"}),
+            thursday,
+        ),
+        (
+            "remind me at 5 to call Ana",
+            json!({"due": "at 5", "due_iso": "2026-11-27T05:00"}),
+            five,
+        ),
+        (
+            "recuérdame llamar a Ana a las 5",
+            json!({"remind": "a las 5", "remind_iso": "2026-11-27T05:00", "due": "a las 5",
+                   "due_iso": "2026-11-27T05:00"}),
+            five,
+        ),
+        (
+            "recuérdame a las 5: llamar a Ana",
+            json!({"remind": "a las 5", "remind_iso": "2026-11-27T05:00"}),
+            five,
+        ),
+        (
+            "remind me on Thursday to call Ana at 5",
+            json!({"remind": "on Thursday", "remind_iso": "2026-12-03", "due": "at 5",
+                   "due_iso": "2026-12-03T17:00"}),
+            datetime!(2026-12-03 17:00),
+        ),
+        (
+            "remind me to call Ana on Thursday at 5",
+            json!({"day": "on Thursday", "day_iso": "2026-12-03", "remind": "at 5"}),
+            datetime!(2026-12-03 17:00),
+        ),
+        (
+            "pon un recordatorio para el viernes: llamar a Ana",
+            json!({"day": "para el viernes", "day_iso": "2026-11-27"}),
+            datetime!(2026-11-27 09:00),
+        ),
+    ] {
+        let store = MemoryTaskStore::default();
+        let mut item = json!({"title": "Call Ana"});
+        for (key, value) in fields.as_object().unwrap() {
+            item[key] = value.clone();
+        }
+        let plan = plan_at(
+            &store,
+            said,
+            "add_tasks",
+            json!({"tasks": [item]}),
+            TWO,
+            &[],
+        )
+        .await
+        .unwrap();
+        assert!(plan.questions.is_empty(), "{said}: {:?}", plan.questions);
+        let applied = apply_at_two(&store, plan).await;
+        let id = applied.ids[0];
+        assert_eq!(reminder(&store, id).await, Some(wanted), "{said}");
+        let added = task(&store, id).await;
+        assert_eq!((added.day, added.due), (None, None), "{said}");
+        task_actions::undo(applied.undo, &store).await.unwrap();
+        assert!(titles(&store).await.is_empty(), "{said}");
+    }
+}
+
+/// Spec 1291, AC-30 (R-62): a day said with no hour comes back at the hour of Settings, whether the
+/// reader took it, only the model could, or the model left it out; so do the choices of a card.
+#[tokio::test]
+async fn a_day_said_with_no_hour_is_at_the_hour_of_settings() {
+    let rules = DayRules {
+        no_hour: time!(8:30),
+        ..DayRules::default()
+    };
+    for (said, item, wanted) in [
+        (
+            "remind me to call Ana on Thursday",
+            json!({"title": "Call Ana", "remind": "on Thursday", "remind_iso": "2026-12-03"}),
+            datetime!(2026-12-03 08:30),
+        ),
+        (
+            "remind me to call Ana the Thursday after next",
+            json!({"title": "Call Ana", "remind": "the Thursday after next",
+                   "remind_iso": "2026-12-10"}),
+            datetime!(2026-12-10 08:30),
+        ),
+        (
+            "recuérdame llamar a Ana el jueves",
+            json!({"title": "Llamar a Ana"}),
+            datetime!(2026-12-03 08:30),
+        ),
+    ] {
+        let store = MemoryTaskStore::default();
+        let tasks = json!({"tasks": [item]});
+        let plan = plan_by(&rules, &store, said, "add_tasks", tasks, TWO, &[]).await;
+        let id = apply_at_two(&store, plan.unwrap()).await.ids[0];
+        assert_eq!(reminder(&store, id).await, Some(wanted), "{said}");
+    }
+    let store = MemoryTaskStore::default();
+    let tasks = json!({"tasks": [{"title": "Call Ana", "remind": "later"}]});
+    let said = "remind me to call Ana later";
+    let mut asks = plan_by(&rules, &store, said, "add_tasks", tasks, TWO, &[])
+        .await
+        .unwrap();
+    // "Tomorrow", the fourth.
+    asks.answer(3).unwrap();
+    let id = apply_at_two(&store, asks).await.ids[0];
+    let tomorrow = datetime!(2026-11-27 08:30);
+    assert_eq!(reminder(&store, id).await, Some(tomorrow));
+}
+
+/// Spec 1291, AC-23 (R-40): a date said as a deadline stays the due date, with a reminder of its
+/// own only when one was said too.
+#[tokio::test]
+async fn a_deadline_in_a_reminder_stays_a_due_date() {
+    let friday = date!(2026 - 11 - 27);
+    let store = MemoryTaskStore::default();
+    let by = plan_at(
+        &store,
+        "remind me to finish the report by Friday",
+        "add_tasks",
+        json!({"tasks": [{"title": "Finish the report", "day": "Friday", "day_iso": "2026-11-27"}]}),
+        TWO,
+        &[],
+    )
+    .await
+    .unwrap();
+    let id = apply_at_two(&store, by).await.ids[0];
+    let due = Due {
+        date: friday,
+        time: None,
+    };
+    assert_eq!(task(&store, id).await.due, Some(due));
+    assert_eq!(reminder(&store, id).await, None);
+
+    let both = plan_at(
+        &store,
+        "remind me tonight to send the slides due Friday at 10",
+        "add_tasks",
+        json!({"tasks": [{"title": "Send the slides", "remind": "tonight",
+                          "remind_iso": "2026-11-26T20:00", "due": "Friday at 10",
+                          "due_iso": "2026-11-27T10:00"}]}),
+        TWO,
+        &[],
+    )
+    .await
+    .unwrap();
+    let id = apply_at_two(&store, both).await.ids[0];
+    let due = Due {
+        date: friday,
+        time: Some(time!(10:00)),
+    };
+    assert_eq!(task(&store, id).await.due, Some(due));
+    assert_eq!(
+        reminder(&store, id).await,
+        Some(datetime!(2026-11-26 20:00))
+    );
+}
+
+/// Spec 1291, AC-23: a command that asks for no reminder gets none, though the model fills one:
+/// its words are the day they were before.
+#[tokio::test]
+async fn without_remind_me_nothing_is_a_reminder() {
+    let store = MemoryTaskStore::default();
+    let plan = plan_at(
+        &store,
+        "add call Ana on Friday",
+        "add_tasks",
+        json!({"tasks": [{"title": "Call Ana", "remind": "on Friday", "remind_iso": "2026-11-27"}]}),
+        TWO,
+        &[],
+    )
+    .await
+    .unwrap();
+    let id = apply_at_two(&store, plan).await.ids[0];
+    let added = task(&store, id).await;
+    assert_eq!(
+        (added.day, added.remind),
+        (Some(date!(2026 - 11 - 27)), None)
+    );
+}
+
+/// Spec 1291, AC-23 (R-23, R-41): "remind me of the budget" puts that to-do off: its day becomes
+/// the reminder's and its due time stays. Two that fit are asked. ⌘Z puts it all back.
+#[tokio::test]
+async fn remind_me_of_a_task_puts_it_off() {
+    let store = MemoryTaskStore::default();
+    let budget = add(&store, "Send the budget").await;
+    let due = Due {
+        date: date!(2026 - 12 - 04),
+        time: Some(time!(10:00)),
+    };
+    let planned = TaskUpdate {
+        day: Some(Some(TODAY)),
+        due: Some(Some(due)),
+        ..TaskUpdate::default()
+    };
+    store.update(budget, planned).await.unwrap();
+    let before = task(&store, budget).await;
+    let said = "recuérdame lo del budget mañana a las 8";
+    let args = json!({"task": "lo del budget", "remind": "mañana a las 8"});
+    let one = plan_at(&store, said, "update_task", args.clone(), TWO, &[])
+        .await
+        .unwrap();
+    assert!(one.questions.is_empty(), "{:?}", one.questions);
+    let applied = apply_at_two(&store, one).await;
+    let put_off = task(&store, budget).await;
+    assert_eq!(put_off.day, Some(date!(2026 - 11 - 27)));
+    assert_eq!(put_off.due, Some(due));
+    assert_eq!(
+        reminder(&store, budget).await,
+        Some(datetime!(2026-11-27 08:00))
+    );
+    task_actions::undo(applied.undo, &store).await.unwrap();
+    assert_eq!(task(&store, budget).await, before);
+
+    let other = add(&store, "Print the budget").await;
+    let mut two = plan_at(&store, said, "update_task", args, TWO, &[])
+        .await
+        .unwrap();
+    assert!(
+        matches!(two.questions.as_slice(), [Question::WhichTask { candidates, .. }] if candidates.len() == 2),
+        "{:?}",
+        two.questions
+    );
+    two.answer(1).unwrap();
+    apply_at_two(&store, two).await;
+    assert_eq!(task(&store, budget).await, before);
+    assert!(reminder(&store, other).await.is_some());
+}
+
+/// Spec 1291, AC-24 (R-42): "it" is the to-do the app knows; with none, or several, it asks, also
+/// when the list has only one. A model that adds a task called "it" adds none.
+#[tokio::test]
+async fn remind_me_of_it_is_the_one_known_or_asks() {
+    let store = MemoryTaskStore::default();
+    let budget = add(&store, "Send the budget").await;
+    let update = json!({"task": "it", "remind": "el jueves"});
+    let new = json!({"tasks": [{"title": "Lo", "remind": "el jueves"}]});
+    let said = "recuérdamelo el jueves";
+
+    let alone = plan_at(&store, said, "update_task", update.clone(), TWO, &[])
+        .await
+        .unwrap();
+    assert!(
+        matches!(alone.questions.as_slice(), [Question::WhichTask { .. }]),
+        "{:?}",
+        alone.questions
+    );
+
+    let ana = add(&store, "Call Ana").await;
+    add(&store, "Book the room").await;
+    for (name, args) in [("update_task", update), ("add_tasks", new)] {
+        let asked = |plan: &Plan| match plan.questions.as_slice() {
+            [Question::WhichTask { candidates, .. }] => candidates.len(),
+            other => panic!("{name}: {other:?}"),
+        };
+        let none = plan_at(&store, said, name, args.clone(), TWO, &[]).await;
+        assert_eq!(asked(&none.unwrap()), 3, "{name}");
+        let several = plan_at(&store, said, name, args.clone(), TWO, &[budget, ana]).await;
+        assert_eq!(asked(&several.unwrap()), 2, "{name}");
+
+        let one = plan_at(&store, said, name, args, TWO, &[ana])
+            .await
+            .unwrap();
+        assert!(one.questions.is_empty(), "{name}: {:?}", one.questions);
+        let applied = apply_at_two(&store, one).await;
+        assert_eq!(applied.ids, [ana], "{name}");
+        assert_eq!(
+            reminder(&store, ana).await,
+            Some(datetime!(2026-12-03 09:00)),
+            "{name}"
+        );
+        assert_eq!(titles(&store).await.len(), 3, "{name}");
+        task_actions::undo(applied.undo, &store).await.unwrap();
+    }
+}
+
+/// Spec 1291, AC-23, AC-25 (R-43, R-44): a time the model left out that is not clear asks, for each
+/// new to-do. With no reminder, a date in a title ("Thursday's demo") may be the one that was meant.
+#[tokio::test]
+async fn an_unclear_time_the_model_left_out_asks() {
+    for (said, titles) in [
+        (
+            "remind me to prepare Thursday's demo",
+            &["Prepare Thursday's demo"][..],
+        ),
+        (
+            "recuérdame preparar la demo del jueves",
+            &["Preparar la demo del jueves"],
+        ),
+        ("remind me on Thursday or Friday to call Ana", &["Call Ana"]),
+        ("recuérdame llamar a Ana por la mañana", &["Llamar a Ana"]),
+        (
+            "recuérdame a las 12 de la noche llamar a Ana",
+            &["Llamar a Ana"],
+        ),
+        ("remind me to cook the rice for 2 hours", &["Cook the rice"]),
+        ("remind me to pay the rent on January 5", &["Pay the rent"]),
+        (
+            "remind me on Thursday to call Ana and buy milk",
+            &["Call Ana", "Buy milk"],
+        ),
+    ] {
+        let store = MemoryTaskStore::default();
+        let tasks: Vec<Value> = titles.iter().map(|t| json!({"title": t})).collect();
+        let args = json!({"tasks": tasks});
+        let plan = plan_at(&store, said, "add_tasks", args, TWO, &[])
+            .await
+            .unwrap();
+        let asked = plan
+            .questions
+            .iter()
+            .filter(|q| matches!(q, Question::When { past: false, .. }))
+            .count();
+        assert_eq!(asked, titles.len(), "{said}: {:?}", plan.questions);
+    }
+}
+
+/// What a "remind me" command gives, in one line: "26 17:00", or "asks", and "due 27" beside it.
+async fn said_back(said: &str, name: &str, args: Value) -> String {
+    let store = MemoryTaskStore::default();
+    add(&store, "Send the budget").await;
+    add(&store, "Print the Monday report").await;
+    let mut plan = plan_at(&store, said, name, args, TWO, &[]).await.unwrap();
+    let asks = !plan.questions.is_empty();
+    while let Some(question) = plan.questions.first() {
+        assert!(matches!(question, Question::When { .. }), "{said}");
+        plan.answer(0).unwrap();
+    }
+    let id = apply_at_two(&store, plan).await.ids[0];
+    let reminder = reminder(&store, id).await;
+    let mut line = match reminder {
+        _ if asks => "asks".to_owned(),
+        Some(at) => format!("{:02} {:02}:{:02}", at.day(), at.hour(), at.minute()),
+        None => "none".to_owned(),
+    };
+    if let Some(due) = task(&store, id).await.due {
+        line += &format!(", due {:02}", due.date.day());
+        if let Some(time) = due.time {
+            line += &format!(" {:02}:{:02}", time.hour(), time.minute());
+        }
+    }
+    line
+}
+
+/// Spec 1291, AC-23 to AC-25 (R-40, R-43, R-44): every time in a "remind me" command is the
+/// reminder, the due date or a part of the to-do's name, whatever the model filled; with one left
+/// over, or cut short, it asks. Said on Thursday 26 November at 14:00.
+#[tokio::test]
+async fn every_time_in_a_reminder_is_accounted_for() {
+    let title = |title: &str| json!({"title": title});
+    let with = |key: &str, words: &str, iso: &str| {
+        let mut item = json!({"title": "Call Ana"});
+        item[key] = json!(words);
+        item[format!("{key}_iso")] = json!(iso);
+        item
+    };
+    let day_and = |day: &str, remind: &str| {
+        json!({"title": "Call Ana", "day": day, "day_iso": "2026-12-03", "remind": remind})
+    };
+    for (said, item, wanted) in [
+        // Nothing filled: one clear time is the reminder.
+        ("remind me at 5 to call Ana", title("Call Ana"), "26 17:00"),
+        (
+            "remind me on Thursday to call Ana",
+            title("Call Ana"),
+            "03 09:00",
+        ),
+        (
+            "remind me in half an hour to call Ana",
+            title("Call Ana"),
+            "26 14:30",
+        ),
+        (
+            "recuérdame a las 5 llamar a Ana",
+            title("Llamar a Ana"),
+            "26 17:00",
+        ),
+        (
+            "puedes recordarme el jueves llamar a Ana",
+            title("Llamar a Ana"),
+            "03 09:00",
+        ),
+        ("remind me to call Ana", title("Call Ana"), "none"),
+        (
+            "recuérdame pedir hora en el banco",
+            title("Pedir hora en el banco"),
+            "none",
+        ),
+        ("remind me to buy 3 lamps", title("Buy 3 lamps"), "none"),
+        (
+            "remind me Monday to Friday to call Ana",
+            title("Call Ana"),
+            "asks",
+        ),
+        (
+            "remind me every Monday to call Ana",
+            title("Call Ana"),
+            "asks",
+        ),
+        // Two halves apart, and only one of them.
+        (
+            "remind me on Thursday to call Ana at 5",
+            day_and("on Thursday", "at 5"),
+            "03 17:00",
+        ),
+        (
+            "recuérdame el jueves llamar a Ana a las 5",
+            day_and("el jueves", "a las 5"),
+            "03 17:00",
+        ),
+        (
+            "remind me on Thursday to call Ana at 5",
+            with("remind", "at 5", "2026-12-03T17:00"),
+            "asks",
+        ),
+        (
+            "remind me to call Ana tomorrow at 5",
+            with("remind", "tomorrow", "2026-11-27T17:00"),
+            "asks",
+        ),
+        (
+            "remind me tomorrow to prepare Thursday's demo",
+            json!({"title": "Prepare Thursday's demo", "remind": "tomorrow"}),
+            "27 09:00",
+        ),
+        (
+            "recuérdame mañana preparar la demo del jueves",
+            json!({"title": "Preparar la demo del jueves", "remind": "mañana"}),
+            "27 09:00",
+        ),
+        (
+            "remind me to call Ana on Thursday at 5",
+            json!({"title": "Call Ana on Thursday", "remind": "at 5"}),
+            "asks",
+        ),
+        // The first part of a longer time, and the halves of the day.
+        (
+            "recuérdame a las 5 menos cuarto llamar a Ana",
+            title("Llamar a Ana"),
+            "asks",
+        ),
+        (
+            "recuérdame a las 5 y 20 llamar a Ana",
+            title("Llamar a Ana"),
+            "asks",
+        ),
+        (
+            "recuérdame a las 5 y 20 llamar a Ana",
+            with("remind", "a las 5", "2026-11-26T17:20"),
+            "asks",
+        ),
+        (
+            "recuérdame mañana a las 8 p.m. llamar a Ana",
+            title("Llamar a Ana"),
+            "27 20:00",
+        ),
+        (
+            "remind me tomorrow at 8 p.m. to call Ana",
+            title("Call Ana"),
+            "27 20:00",
+        ),
+        (
+            "remind me at 9 a.m. to call Ana",
+            title("Call Ana"),
+            "27 09:00",
+        ),
+        // A time that is not read.
+        (
+            "remind me at half past five to call Ana",
+            title("Call Ana"),
+            "asks",
+        ),
+        (
+            "remind me at quarter to 6 to call Ana",
+            title("Call Ana"),
+            "asks",
+        ),
+        ("remind me around 5 to call Ana", title("Call Ana"), "asks"),
+        ("remind me to call Ana by 5", title("Call Ana"), "asks"),
+        (
+            "recuérdame a las 17h llamar a Ana",
+            title("Llamar a Ana"),
+            "asks",
+        ),
+        (
+            "recuérdame el 15 llamar a Ana",
+            title("Llamar a Ana"),
+            "asks",
+        ),
+        (
+            "recuérdame en un rato llamar a Ana",
+            title("Llamar a Ana"),
+            "asks",
+        ),
+        ("remind me in a bit to call Ana", title("Call Ana"), "asks"),
+        // A deadline, and words of one that belong to something else.
+        (
+            "remind me to call Ana by Friday",
+            with("remind", "by Friday", "2026-11-27"),
+            "none, due 27",
+        ),
+        (
+            "recuérdame comprar pan para cenar mañana",
+            with("day", "mañana", "2026-11-27"),
+            "27 09:00",
+        ),
+        (
+            "recuérdame llamar a Ana para confirmar el viernes",
+            with("day", "el viernes", "2026-11-27"),
+            "27 09:00",
+        ),
+        (
+            "remind me to call Ana before lunch tomorrow",
+            with("day", "tomorrow", "2026-11-27"),
+            "27 09:00",
+        ),
+        // A time beside the due date: the answer keeps the due date.
+        (
+            "remind me on Thursday to send the slides due Friday",
+            with("due", "Friday", "2026-11-27"),
+            "asks, due 27",
+        ),
+        (
+            "recuérdame el jueves enviar las fotos para el viernes",
+            with("due", "el viernes", "2026-11-27"),
+            "asks, due 27",
+        ),
+        (
+            "recuérdame enviar las fotos para el viernes",
+            with("due", "el viernes", "2026-11-27"),
+            "none, due 27",
+        ),
+        // A deadline's hour with no day is the model's, or asks. "Recordatorio … para" is none.
+        (
+            "recuérdame enviar el informe para las 5",
+            with("remind", "para las 5", "2026-11-26T17:00"),
+            "none, due 26 17:00",
+        ),
+        (
+            "recuérdame enviar el informe para las 5",
+            with("due", "las 5", "2026-11-26T17:00"),
+            "none, due 26 17:00",
+        ),
+        (
+            "recuérdame enviar el informe para las 5",
+            json!({"title": "Enviar el informe", "remind": "para las 5"}),
+            "asks",
+        ),
+        (
+            "recuérdame enviar el informe antes de las 5",
+            with("remind", "antes de las 5", "2026-11-26T17:00"),
+            "none, due 26 17:00",
+        ),
+        (
+            "recuérdame enviar el informe para las 8",
+            with("remind", "para las 8", "2026-11-26T20:00"),
+            "none, due 26 20:00",
+        ),
+        (
+            "recuérdame enviar el informe para las 8",
+            json!({"title": "Enviar el informe", "remind": "para las 8"}),
+            "asks",
+        ),
+        (
+            "recuérdame enviar el informe para mañana a las 8",
+            json!({"title": "Enviar el informe", "remind": "para mañana a las 8"}),
+            "none, due 27 08:00",
+        ),
+        (
+            "ponme un recordatorio de llamar a Ana para mañana a las 5",
+            with("remind", "para mañana a las 5", "2026-11-27T17:00"),
+            "27 17:00",
+        ),
+        (
+            "ponme un recordatorio de llamar a Ana para mañana",
+            with("remind", "para mañana", "2026-11-27"),
+            "27 09:00",
+        ),
+        // Hours and minutes in words.
+        (
+            "remind me at five thirty to call Ana",
+            with("remind", "at five", "2026-11-26T17:30"),
+            "asks",
+        ),
+        (
+            "remind me at five thirty to call Ana",
+            with("remind", "at five thirty", "2026-11-26T17:30"),
+            "26 17:30",
+        ),
+        (
+            "recuérdame a las cinco y veinticinco llamar a Ana",
+            with("remind", "a las cinco", "2026-11-26T17:25"),
+            "asks",
+        ),
+        (
+            "recuérdame a las diecisiete llamar a Ana",
+            title("Llamar a Ana"),
+            "26 17:00",
+        ),
+        (
+            "recuérdame llamar a Ana a las 5 y comprar leche",
+            json!({"title": "Llamar a Ana y comprar leche", "remind": "a las 5"}),
+            "26 17:00",
+        ),
+        // A repetition or two times in the model's own words, and an hour its value leaves out.
+        (
+            "remind me every Monday at 9 to call Ana",
+            with("remind", "every Monday at 9", "2026-11-30T09:00"),
+            "asks",
+        ),
+        (
+            "recuérdame todos los lunes llamar a Ana",
+            with("remind", "todos los lunes", "2026-11-30"),
+            "asks",
+        ),
+        (
+            "remind me on Monday and on Friday to call Ana",
+            with("remind", "on Monday and on Friday", "2026-11-30"),
+            "asks",
+        ),
+        (
+            "remind me at 5 or 6 to call Ana",
+            with("remind", "at 5 or 6", "2026-11-26T17:00"),
+            "asks",
+        ),
+        (
+            "remind me tomorrow at half past five to call Ana",
+            with("remind", "tomorrow at half past five", "2026-11-27"),
+            "asks",
+        ),
+        (
+            "recuérdame no llegar tarde",
+            title("No llegar tarde"),
+            "none",
+        ),
+    ] {
+        let got = said_back(said, "add_tasks", json!({"tasks": [item]})).await;
+        assert_eq!(got, wanted, "{said}: {item}");
+    }
+
+    let budget = json!({"task": "the budget"});
+    let got = said_back("remind me of the budget on Friday", "update_task", budget).await;
+    assert_eq!(got, "27 09:00");
+    let monday = json!({"task": "the Monday report", "remind": "tomorrow"});
+    let said = "remind me of the Monday report tomorrow";
+    assert_eq!(said_back(said, "update_task", monday).await, "27 09:00");
+
+    // Two to-dos and a time on the first only: the second asks for its own.
+    let store = MemoryTaskStore::default();
+    let said = "remind me tomorrow to call Ana and buy milk";
+    let args = json!({"tasks": [{"title": "Call Ana", "remind": "tomorrow"},
+                                {"title": "Buy milk"}]});
+    let plan = plan_at(&store, said, "add_tasks", args, TWO, &[])
+        .await
+        .unwrap();
+    assert!(
+        matches!(plan.questions.as_slice(), [Question::When { at: Some(1), .. }]),
+        "{:?}",
+        plan.questions
+    );
+}
+
+/// Spec 1291, AC-23: without "remind me", an hour the model put under `remind` beside a day is not
+/// lost: it is the due time, read as due times are.
+#[tokio::test]
+async fn an_hour_beside_a_day_is_the_due_time() {
+    let store = MemoryTaskStore::default();
+    let args = json!({"tasks": [{"title": "Call Ana", "day": "on Friday", "day_iso": "2026-11-27",
+                                 "remind": "at 17:00"}]});
+    let plan = plan_at(
+        &store,
+        "add call Ana on Friday at 17:00",
+        "add_tasks",
+        args,
+        TWO,
+        &[],
+    )
+    .await
+    .unwrap();
+    let id = apply_at_two(&store, plan).await.ids[0];
+    let due = Due {
+        date: date!(2026 - 11 - 27),
+        time: Some(time!(17:00)),
+    };
+    let added = task(&store, id).await;
+    assert_eq!((added.due, added.remind), (Some(due), None));
+}
+
+/// Spec 1291, AC-24 (R-42): with none known and more to-dos than a card lists, "it" is not counted
+/// as a name that fits them all.
+#[tokio::test]
+async fn it_among_too_many_is_not_known() {
+    let store = MemoryTaskStore::default();
+    for title in ["Call Ana", "Book the room", "Send the budget", "Buy milk"] {
+        add(&store, title).await;
+    }
+    let args = json!({"task": "it", "remind": "on Thursday"});
+    let said = "remind me of it on Thursday";
+    let plan = plan_at(&store, said, "update_task", args, TWO, &[]).await;
+    assert_eq!(plan, Err(PlanError::WhichIt));
+}
+
+/// Spec 1291, AC-25 (R-44): "later", a part of the day already past and words the model did not
+/// take from the command open the choices; the answer is the reminder. A new to-do is added with
+/// the answer, and one whose choice has passed since is not left on the list.
+#[tokio::test]
+async fn no_time_in_a_reminder_asks_when() {
+    let store = MemoryTaskStore::default();
+    let budget = add(&store, "Send the budget").await;
+    let five = utc_datetime!(2026-11-26 17:00);
+    for (said, remind, is_past) in [
+        ("remind me of the budget later", "later", false),
+        ("recuérdame lo del budget luego", "luego", false),
+        (
+            "remind me of the budget this afternoon",
+            "this afternoon",
+            false,
+        ),
+        ("remind me of the budget on Friday", "el viernes", false),
+        (
+            "remind me of the budget today at 3 pm",
+            "today at 3 pm",
+            true,
+        ),
+    ] {
+        let args = json!({"task": "the budget", "remind": remind});
+        let mut plan = plan_at(&store, said, "update_task", args, five, &[])
+            .await
+            .unwrap();
+        let [Question::When { at, past, choices }] = plan.questions.as_slice() else {
+            panic!("{said}: {:?}", plan.questions);
+        };
+        assert_eq!((*at, *past, choices.len()), (None, is_past, 5), "{said}");
+        plan.answer(1).unwrap();
+        let applied = apply(&store, plan).await;
+        assert_eq!(
+            reminder(&store, budget).await,
+            Some(datetime!(2026-11-26 18:00)),
+            "{said}"
+        );
+        task_actions::undo(applied.undo, &store).await.unwrap();
+    }
+
+    let mut new = plan_at(
+        &store,
+        "remind me to call Ana later",
+        "add_tasks",
+        json!({"tasks": [{"title": "Call Ana"}]}),
+        TWO,
+        &[],
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(new.questions.as_slice(), [Question::When { at: Some(0), .. }]),
+        "{:?}",
+        new.questions
+    );
+    new.answer(0).unwrap();
+    let late = TWO_MS + 31 * 60_000;
+    let refused = task_actions::apply(new.clone(), &store, late, TODAY, &Utc, &DayRules::default())
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(titles(&store).await, ["Send the budget"]);
+    let id = apply_at_two(&store, new).await.ids[0];
+    assert_eq!(
+        reminder(&store, id).await,
+        Some(datetime!(2026-11-26 14:30))
+    );
 }

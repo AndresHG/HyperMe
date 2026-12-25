@@ -1,0 +1,44 @@
+# Spec 1291 AC-27: the stand-in Google calendar's seed for the start `calendar` (scripts/rig-e2e.sh),
+# invented. The calendar reminds 10 minutes before in a window and 30 minutes before by mail. One event
+# uses that, one has its own (30 and 5 minutes) and one has none. No thread, so no date is moved to the
+# run's (rig/google.rs, `dated_to`): the test gives each event its time (/rig/google/event).
+
+[[default_reminders]]
+method = "popup"
+minutes = 10
+[[default_reminders]]
+method = "email"
+minutes = 30
+
+[[events]]
+id = "event-defaults"
+summary = "Design review"
+start = "2026-12-11T09:00:00Z"
+end = "2026-12-11T09:30:00Z"
+status = "confirmed"
+html_link = "https://meet.example.net/rig-design"
+uses_default_reminders = true
+
+[[events]]
+id = "event-own"
+summary = "Hiring sync"
+start = "2026-12-11T10:00:00Z"
+end = "2026-12-11T10:30:00Z"
+status = "confirmed"
+html_link = "https://meet.example.net/rig-hiring"
+uses_default_reminders = false
+[[events.reminders]]
+method = "popup"
+minutes = 30
+[[events.reminders]]
+method = "popup"
+minutes = 5
+
+[[events]]
+id = "event-none"
+summary = "Budget call"
+start = "2026-12-11T11:00:00Z"
+end = "2026-12-11T11:30:00Z"
+status = "confirmed"
+html_link = "https://meet.example.net/rig-budget"
+uses_default_reminders = false

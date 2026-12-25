@@ -4,14 +4,14 @@
     "text": "Hyper, remind me to call the dentist tomorrow at 10",
     "route": "command",
     "tool": "add_tasks",
-    "expect": "title: call the dentist; due: tomorrow at 10"
+    "expect": "title: call the dentist; remind: tomorrow at 10; no due time"
   },
   {
     "id": "es-add-1",
     "text": "Oye Hyper, recuérdame llamar al dentista mañana a las 10",
     "route": "command",
     "tool": "add_tasks",
-    "expect": "title: llamar al dentista; due: mañana a las 10"
+    "expect": "title: llamar al dentista; remind: mañana a las 10; no due time"
   },
   {
     "id": "en-add-2",
@@ -202,7 +202,7 @@
     "text": "Háiper, recuérdame regar las plantas el domingo",
     "route": "command",
     "tool": "add_tasks",
-    "expect": "a heard form of the name; title: regar las plantas; day: el domingo"
+    "expect": "a heard form of the name; title: regar las plantas; remind: el domingo"
   },
   {
     "id": "en-heard-1",

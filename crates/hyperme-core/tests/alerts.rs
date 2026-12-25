@@ -5,12 +5,15 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
-    Airtime, Conditions, Enter, May, Moment, Place, Row, State, View, close, follow_zone, join_key,
-    may_say, meetings_ahead, next, next_change, only_ahead, reconcile, view, wanted,
+    self, Airtime, Call, Calls, Conditions, Enter, May, MeetingAlerts, Moment, PAUSE, Place, Row,
+    Rules, State, View, follow_zone, join_key, may_say, meetings_ahead, next, next_change,
+    only_ahead, paused, reconcile, view,
 };
+use hyperme_core::call_sense::{Cause, ProcessUse, Senses};
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, Meeting};
 use hyperme_core::tasks::{DayRules, Due, Reminder, Source, Status, Task, TaskId, TaskUpdate};
+use time::macros::time;
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset};
 
 /// Madrid in 2026: +1, and +2 from 29 March 01:00 UTC to 25 October 01:00 UTC.
@@ -85,6 +88,15 @@ fn meeting(id: &str, start: UtcDateTime) -> Meeting {
         url: None,
         popups: Vec::new(),
     }
+}
+
+/// [`alerts::wanted`] and [`alerts::close`] with Settings as they come (R-62).
+fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zone) -> Vec<Moment> {
+    alerts::wanted(tasks, meetings, rows, zone, &Rules::default())
+}
+
+fn close(rows: &[Row], key: &str, state: State, now: UtcDateTime) -> Vec<Row> {
+    alerts::close(rows, key, state, now, Rules::default().lead())
 }
 
 /// One plan: what is wanted now against the rows, as the store does it.
@@ -667,7 +679,7 @@ fn brought_back_alerts_again() {
 /// falls before it, a day without an hour counting to its end; a day clears it, ahead or past.
 #[test]
 fn a_later_due_time_keeps_the_reminder() {
-    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    let monday = Reminder::on(date(Month::November, 30), time!(9:00), &Madrid);
     let task = put_off(&due(1, 16, 0), monday, at(9, 0));
     assert_eq!(task.due, due(1, 16, 0).due);
     let given = |change: TaskUpdate| {
@@ -719,7 +731,7 @@ fn a_put_off_todo_takes_the_day_of_its_reminder() {
         (Some(date(Month::November, 27)), 0),
         "01:00 is still Friday"
     );
-    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    let monday = Reminder::on(date(Month::November, 30), time!(9:00), &Madrid);
     assert_eq!(monday.instant(), utc(Month::November, 30, 8, 0), "9:00");
     assert_eq!(
         put_off(&rolled, monday, now).day,
@@ -727,7 +739,7 @@ fn a_put_off_todo_takes_the_day_of_its_reminder() {
     );
     assert_eq!(put_off(&due(1, 16, 0), monday, now).day, None);
 
-    let past = Reminder::on(date(Month::November, 27), None, &Madrid);
+    let past = Reminder::on(date(Month::November, 27), time!(9:00), &Madrid);
     assert!(
         rolled
             .put_off(past, now, &Madrid, &DayRules::default())
@@ -750,7 +762,7 @@ fn ms(at: UtcDateTime) -> i64 {
 #[test]
 fn a_length_and_an_hour_across_zones() {
     let now = at(12, 0);
-    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    let monday = Reminder::on(date(Month::November, 30), time!(9:00), &Madrid);
     let mut tasks = [
         put_off(
             &due(1, 9, 0),
@@ -760,7 +772,7 @@ fn a_length_and_an_hour_across_zones() {
         put_off(&due(2, 9, 0), monday, now),
         put_off(
             &due(3, 9, 0),
-            Reminder::on(date(Month::November, 27), None, &Madrid),
+            Reminder::on(date(Month::November, 27), time!(9:00), &Madrid),
             at(8, 0),
         ),
     ];
@@ -1070,6 +1082,10 @@ fn who_may_speak() {
         })
     };
     let old_card = card(300);
+    let in_call = |now| Conditions {
+        call: Call::On(secs(60)),
+        ..now
+    };
     for (now, may) in [
         (free, May::Everything),
         (Conditions { away: true, ..free }, May::Nothing),
@@ -1183,9 +1199,139 @@ fn who_may_speak() {
             },
             May::Meetings,
         ),
+        // A call holds the to-dos, opens no other way, and leaves up what a dictation does (R-60).
+        (in_call(free), May::Meetings),
+        (in_call(card(10)), May::Nothing),
+        (in_call(old_card), May::Meetings),
+        (in_call(draft(120, false)), May::Joins),
+        (in_call(Conditions { busy: true, ..free }), May::WhatIsUp),
+        (
+            Conditions {
+                call: Call::Soon(secs(1)),
+                ..free
+            },
+            May::Everything,
+        ),
     ] {
         assert_eq!(may_say(&now), may, "{now:?}");
     }
+}
+
+/// Spec 1293 R-11 (AC-32): a meeting HyperMe records is a call at once, with no app on the
+/// microphone and while nothing can be read. It starts with the app that was there first, and the
+/// two are one call, whichever ends before the other.
+#[test]
+fn a_meeting_that_is_recorded_is_a_call() {
+    let talk = ProcessUse {
+        pid: 4,
+        bundle_id: Some("com.example.Talk".into()),
+        ours: false,
+        microphone: true,
+        sound: true,
+    };
+    let mut senses = Senses::new(secs(0));
+    let mut reading = |at: u64, processes: Option<&[ProcessUse]>| {
+        senses.read(secs(at), Cause::ListChanged, processes);
+        senses.reading().clone()
+    };
+    let on = |s| Call::On(secs(s));
+    let uses = std::slice::from_ref(&talk);
+
+    // In a room.
+    let mut calls = Calls::default();
+    calls.hear(&reading(1, Some(&[])), secs(1));
+    assert!(calls.record(Some(secs(100)), secs(100)));
+    assert!(!calls.record(Some(secs(100)), secs(101)));
+    assert_eq!(calls.at(secs(100)), on(0));
+    calls.hear(&reading(200, None), secs(200));
+    assert_eq!(calls.at(secs(200)), on(100));
+    assert!(calls.record(None, secs(300)));
+    assert_eq!(calls.at(secs(300)), Call::No);
+
+    // Said yes 10 seconds into a call that goes on after the recording.
+    calls.hear(&reading(1000, Some(&[])), secs(1000));
+    calls.hear(&reading(1010, Some(uses)), secs(1010));
+    calls.record(Some(secs(1020)), secs(1020));
+    assert_eq!(calls.at(secs(1020)), on(10));
+    calls.record(None, secs(1100));
+    assert_eq!(calls.at(secs(1100)), on(90));
+
+    // The app lets go first, and the call is still the one from 1010.
+    calls.record(Some(secs(1200)), secs(1200));
+    calls.hear(&reading(1300, Some(&[])), secs(1300));
+    assert_eq!(calls.at(secs(1300)), on(290));
+    calls.record(None, secs(1330));
+    assert_eq!(calls.at(secs(1330)), Call::No);
+
+    // A meeting that ends with an app only just on the microphone: that is no call yet.
+    calls.record(Some(secs(2000)), secs(2000));
+    calls.hear(&reading(2090, Some(uses)), secs(2090));
+    calls.record(None, secs(2100));
+    assert_eq!(calls.at(secs(2100)), Call::Soon(secs(20)));
+}
+
+/// AC-32 (R-60): one other app with the microphone for 30 seconds is a call, whatever app it is.
+/// HyperMe itself, sound alone, two apps one after the other and what cannot be read are not. The
+/// call starts when the first app did, also after a time when nothing could be read.
+#[test]
+fn what_is_a_call() {
+    let process = |pid, id: &str, microphone, sound| ProcessUse {
+        pid,
+        bundle_id: Some(id.into()),
+        ours: id == "org.hyperme.HyperMe",
+        microphone,
+        sound,
+    };
+    let hyper = process(1, "org.hyperme.HyperMe", true, true);
+    let music = process(2, "com.example.Player", false, true);
+    let notes = process(3, "com.example.Recorder", true, false);
+    let talk = process(4, "com.example.Talk", true, true);
+    let mut senses = Senses::new(secs(0));
+    let mut calls = Calls::default();
+    let mut hears = |at: u64, processes: Option<&[&ProcessUse]>| {
+        let processes: Option<Vec<ProcessUse>> =
+            processes.map(|all| all.iter().map(|p| (*p).clone()).collect());
+        senses.read(secs(at), Cause::ListChanged, processes.as_deref());
+        let news = calls.hear(senses.reading(), secs(at));
+        (news, calls)
+    };
+    let on = |s| Call::On(secs(s));
+    let soon = |s| Call::Soon(secs(s));
+
+    let (news, calls) = hears(1, Some(&[&hyper, &music]));
+    assert_eq!((news, calls.at(secs(900))), (false, Call::No));
+
+    let (news, calls) = hears(1000, Some(&[&hyper, &music, &talk]));
+    assert!(news);
+    assert_eq!(calls.at(secs(1029)), soon(1));
+    assert_eq!(calls.at(secs(1030)), on(30));
+    // Every 2 seconds in a meeting, and when the music stops: nothing new.
+    assert!(!hears(1002, Some(&[&hyper, &music, &talk])).0);
+    assert!(!hears(1040, Some(&[&talk])).0);
+    // Another app takes over in the middle, and the call goes on.
+    assert!(!hears(1050, Some(&[&talk, &notes])).0);
+    let (_, calls) = hears(1090, Some(&[&notes]));
+    assert_eq!(calls.at(secs(1090)), on(90));
+    // It lets go: the sensor still names it once.
+    let (news, calls) = hears(1100, Some(&[]));
+    assert_eq!((news, calls.at(secs(1100))), (true, Call::No));
+
+    // 20 seconds of one and 20 of another are no call.
+    hears(2000, Some(&[&talk]));
+    let (_, calls) = hears(2020, Some(&[&notes]));
+    assert_eq!(calls.at(secs(2040)), soon(10));
+
+    // A call from 2020 that cannot be read for a while.
+    let (news, calls) = hears(3000, None);
+    assert_eq!((news, calls.at(secs(3000))), (true, Call::No));
+    let (_, calls) = hears(3010, Some(&[&notes]));
+    assert_eq!(calls.at(secs(3010)), soon(30));
+    assert_eq!(calls.at(secs(3040)), on(1020));
+    // Over while it could not be read: the next one starts afresh.
+    hears(3100, None);
+    hears(3110, Some(&[]));
+    let (_, calls) = hears(3200, Some(&[&talk]));
+    assert_eq!(calls.at(secs(3230)), on(30));
 }
 
 /// AC-11 (R-6, R-12): with to-dos held an alert names only the meeting; during a dictation the one
@@ -1292,4 +1438,117 @@ fn a_flight_does_not_change_what_an_answered_reminder_silences() {
         let rows = plan(&rows, &tasks, &[], at(15, 56), &there);
         assert_eq!(to_come(&rows), left, "due at {due_hour}:00");
     }
+}
+
+// --- Settings and the pause (slice 7) ------------------------------------------------------------
+
+/// [`plan`] by `rules`.
+fn plan_by(
+    rules: Rules,
+    rows: &[Row],
+    tasks: &[Task],
+    meetings: &[Meeting],
+    now: UtcDateTime,
+) -> Vec<Row> {
+    let wanted = alerts::wanted(tasks, meetings, rows, &Madrid, &rules);
+    reconcile(rows, &wanted, now)
+}
+
+/// Friday 27 November at an hour, as a reminder.
+fn back_at(h: u8, m: u8) -> Reminder {
+    let day = date(Month::November, 27);
+    Reminder::on(day, Time::from_hms(h, m, 0).unwrap(), &Madrid)
+}
+
+fn todos(minutes: Option<i64>) -> Rules {
+    Rules {
+        todos: minutes.map(SignedDuration::minutes),
+        ..Rules::default()
+    }
+}
+
+/// AC-30 (R-62, R-1): the lead of the setting moves the moment still open; at the time there is none
+/// ahead; what was let go stays so (R-16).
+#[test]
+fn the_lead_moves_the_next_moment() {
+    let tasks = [due(1, 16, 0)];
+    let rows = plan(&[], &tasks, &[], at(15, 20), &Madrid);
+    for (minutes, first) in [(5, at(15, 55)), (15, at(15, 45)), (30, at(15, 30))] {
+        let after = plan_by(todos(Some(minutes)), &rows, &tasks, &[], at(15, 20));
+        assert_eq!(
+            states(&after),
+            [(first, State::Open), (at(16, 0), State::Open)],
+            "{minutes}"
+        );
+    }
+    let after = plan_by(todos(Some(0)), &rows, &tasks, &[], at(15, 20));
+    assert_eq!(states(&after), [(at(16, 0), State::Open)]);
+    // Its new time has just passed: open all the same, so it speaks at once.
+    let after = plan_by(todos(Some(30)), &rows, &tasks, &[], at(15, 40));
+    assert_eq!(states(&after)[0], (at(15, 30), State::Open));
+    // Let go ten minutes before, it does not speak again five minutes before.
+    let gone = close(&rows, &next(&rows)[0].key, State::LetGo, at(15, 51));
+    let after = plan_by(todos(Some(5)), &gone, &tasks, &[], at(15, 52));
+    assert_eq!(
+        states(&after),
+        [(at(15, 50), State::LetGo), (at(16, 0), State::Open)]
+    );
+}
+
+/// AC-30 (R-62): with to-dos off a due time says nothing and a reminder the user asked for still
+/// comes; on again, the moments still to come are back.
+#[test]
+fn a_reminder_comes_with_todos_off() {
+    let put_off = put_off(&due(2, 18, 0), back_at(17, 0), at(12, 0));
+    let tasks = [due(1, 16, 0), put_off];
+    let rows = plan(&[], &tasks, &[], at(12, 0), &Madrid);
+    assert_eq!(next(&rows).len(), 5);
+    let off = plan_by(todos(None), &rows, &tasks, &[], at(12, 0));
+    assert_eq!(states(&off), [(at(17, 0), State::Open)]);
+    assert_eq!(plan(&off, &tasks, &[], at(12, 0), &Madrid), rows);
+}
+
+/// AC-30 (R-62, R-5): a reminder answered inside the lead of the setting silences the due time;
+/// with no lead it silences nothing.
+#[test]
+fn an_answered_reminder_silences_by_the_lead() {
+    let tasks = [put_off(&due(1, 16, 0), back_at(15, 40), at(12, 0))];
+    for (minutes, silent) in [(Some(30), true), (Some(10), false), (Some(0), false)] {
+        let rules = todos(minutes);
+        let rows = plan_by(rules, &[], &tasks, &[], at(12, 0));
+        let reminder = next(&rows)[0].key.clone();
+        let rows = alerts::close(&rows, &reminder, State::Answered, at(15, 41), rules.lead());
+        let on_time = rows.iter().find(|r| r.at == at(16, 0)).unwrap();
+        assert_eq!(on_time.state == State::Answered, silent, "{minutes:?}");
+    }
+}
+
+/// AC-30 (R-62): a meeting speaks as in its calendar, only at its join, or not at all; each change
+/// takes or brings the moments still to come.
+#[test]
+fn meetings_follow_their_setting() {
+    let meetings = [popping("weekly", at(10, 0), &[30])];
+    let by = |meetings| Rules {
+        meetings,
+        ..Rules::default()
+    };
+    let rows = plan(&[], &[], &meetings, at(9, 0), &Madrid);
+    let all = [(at(9, 30), State::Open), (at(9, 58), State::Open)];
+    assert_eq!(states(&rows), all);
+    let join = plan_by(by(MeetingAlerts::JoinOnly), &rows, &[], &meetings, at(9, 0));
+    assert_eq!(states(&join), all[1..]);
+    let off = plan_by(by(MeetingAlerts::Off), &join, &[], &meetings, at(9, 0));
+    assert!(off.is_empty(), "{off:?}");
+    assert_eq!(plan(&off, &[], &meetings, at(9, 0), &Madrid), rows);
+}
+
+/// AC-31 (R-61): a pause ends at its hour, and never lasts longer because the clock was set back.
+#[test]
+fn a_pause_always_ends() {
+    let until = at(10, 0) + PAUSE;
+    assert!(paused(until, at(10, 0)));
+    assert!(paused(until, at(10, 59)));
+    assert!(!paused(until, at(11, 0)));
+    assert!(paused(until, at(9, 58)), "a small correction of the clock");
+    assert!(!paused(until, at(8, 0)), "set back two hours");
 }

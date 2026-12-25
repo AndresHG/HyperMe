@@ -45,6 +45,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 pub mod browser;
+pub(crate) mod call;
 pub(crate) mod clock;
 pub mod github;
 pub mod google;
@@ -111,6 +112,10 @@ pub struct Scenario {
     /// close ([`hold_exit`]).
     #[serde(default)]
     pub exit_ms: u64,
+    /// Spec 1291: the app has the Mac's own sensor of who uses the microphone, not the scripted one
+    /// (`rig/call.rs`), so the live job can time a dictation's start beside it.
+    #[serde(default)]
+    pub real_call_sense: bool,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -733,7 +738,8 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 ///   many milliseconds ahead of the real one, as a Mac that slept sees it on waking, while the
 ///   timers' own clock does not move; 0 sets it back. 200, `{"ahead": <ms>}`; 400 when `<ms>` is
 ///   not a whole number of milliseconds up to a day.
-/// - `POST /rig/clock/<ms>` and the other routes of spec 1291: [`clock::request`].
+/// - `POST /rig/clock/<ms>` and the other routes of spec 1291: [`clock::request`]; its calls:
+///   [`call::request`].
 /// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row
 ///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
 ///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id
@@ -747,7 +753,7 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         return Some(answer);
     }
     let line = request.lines().next().unwrap_or("");
-    if let Some(answer) = clock::request(line, app) {
+    if let Some(answer) = clock::request(line, app).or_else(|| call::request(line, app)) {
         return Some(answer);
     }
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
@@ -1003,6 +1009,25 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         return Some((
             status,
             json!({"thread": thread, "accounts": accounts}).to_string(),
+        ));
+    }
+    // Spec 1291 AC-27: a seeded event moved to a time, in seconds since 1970, while the app
+    // runs (`google::move_event`), seen at the app's next sync. 202 with how many accounts' seeds
+    // took it; 404 when none did.
+    if let Some((event, start)) = line
+        .strip_prefix("POST /rig/google/event/")
+        .and_then(|rest| rest.split(' ').next()?.split_once('/'))
+        .and_then(|(event, start)| Some((event, start.parse().ok()?)))
+    {
+        let accounts = google::move_event(event, start);
+        let status = if accounts > 0 {
+            "202 Accepted"
+        } else {
+            "404 Not Found"
+        };
+        return Some((
+            status,
+            json!({"event": event, "start": start, "accounts": accounts}).to_string(),
         ));
     }
     // Issue #1138: someone at GitHub opens a closed issue again (`github::reopen`), seen at the
@@ -2241,6 +2266,7 @@ mod tests {
             old_max_length: false,
             meetings: false,
             exit_ms: 0,
+            real_call_sense: false,
         }
     }
 

@@ -460,6 +460,14 @@ fn refusals_do_not_echo_the_transcript() {
     assert!(!text.contains(secret), "{text}");
 }
 
+struct Utc;
+
+impl hyperme_core::schedule::Zone for Utc {
+    fn offset_at(&self, _at: time::UtcDateTime) -> time::UtcOffset {
+        time::UtcOffset::UTC
+    }
+}
+
 /// Entities research (29 November 2026): the title the model fills is the user's own words, and
 /// a plan keeps it as given, names included.
 #[test]
@@ -475,7 +483,14 @@ fn a_title_is_kept_in_the_users_words() {
         arguments: json!({"tasks": [{"title": "Llamar a Alex de Acme"}]}),
     };
     let valid = validate_call(&registry, &["add_tasks"], &[call]).unwrap();
-    let plan = hyperme_core::commands::task_actions::plan(&valid, &[], &[]).unwrap();
+    let heard = hyperme_core::commands::task_actions::Heard {
+        said: "añade llamar a Alex de Acme",
+        now: time::UtcDateTime::UNIX_EPOCH,
+        zone: &Utc,
+        rules: &hyperme_core::tasks::DayRules::default(),
+        it: &[],
+    };
+    let plan = hyperme_core::commands::task_actions::plan(&valid, &[], &[], &heard).unwrap();
     let hyperme_core::commands::task_actions::Change::Add(tasks) = plan.change else {
         panic!("an add");
     };
@@ -598,6 +613,8 @@ fn everyday_phrases_reach_their_route() {
             Row("tasks"),
         ),
         ("recuerdame llamar al banco", Row("tasks")),
+        // "It" (specs/1291-alerts, R-42): one word in Spanish.
+        ("recuérdamelo el jueves", Row("tasks")),
         (
             "pon un recordatorio para el viernes: renovar el dominio",
             Row("tasks"),

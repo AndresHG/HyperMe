@@ -23,6 +23,8 @@
 //! private.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -32,19 +34,23 @@ use hyperme_core::commands::dates::{CheckedDate, DateCheck};
 use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::route::{Route, route};
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
-use hyperme_core::commands::tools::{Refusal, Tool, ToolRegistry};
+use hyperme_core::commands::task_actions::{self, Change, Heard, Pick, Plan, Question};
+use hyperme_core::commands::tools::{Refusal, Tool, ToolRegistry, ValidCall};
 use hyperme_core::config::{Config, DEFAULT_CONFIG, ReasoningWire};
 use hyperme_core::own_runs::check_openrouter_model;
-use hyperme_core::tasks::DayRules;
+use hyperme_core::schedule::Zone;
+use hyperme_core::tasks::{DayRules, Task};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_providers::commands::{StageModel, TokenUsage};
 use hyperme_providers::llm::{AnthropicMessages, AnyModel, OpenAiChat, OpenAiResponses};
 use serde_json::{Value, json};
-use time::{Date, Month, PrimitiveDateTime, Time};
+use time::{Date, Month, PrimitiveDateTime, Time, UtcDateTime, UtcOffset};
 use tokio::time::Instant;
 
+use crate::allowance::Allowance;
 use crate::http::{ensure_ok, key_from_env};
 use crate::report;
+use crate::stage2::routed;
 use crate::stats::{median, percentile};
 
 /// Where a model runs: an OpenAI-compatible host, its key and the model.
@@ -370,6 +376,14 @@ pub enum Day {
     None,
 }
 
+/// The reminder a "remind me" should set (specs/1291-alerts, AC-26).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remind {
+    At(PrimitiveDateTime),
+    /// No time said: the card asks when.
+    Ask,
+}
+
 /// One case from the command file.
 #[derive(Clone, Debug)]
 pub struct Fixture {
@@ -381,16 +395,34 @@ pub struct Fixture {
     pub tasks: Option<usize>,
     /// The day of the first task, when the case checks it.
     pub day: Option<Day>,
+    /// The reminder, when the case checks it: then no due time may be set.
+    pub remind: Option<Remind>,
+    /// With `remind`, the to-do: words its new title holds, the open to-do put off, or `it`.
+    pub task: Option<String>,
     /// The words as transcribed, with or without "Hyper, " before them.
     pub text: String,
     /// What "this" refers to, when the command has a selection (R-17).
     pub selection: Option<String>,
 }
 
+impl Fixture {
+    pub fn checks_day(&self) -> bool {
+        self.day.is_some() || self.remind.is_some()
+    }
+}
+
 pub fn load(path: &Path, world: &World) -> Result<Vec<Fixture>> {
     let raw =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     parse_fixtures(&raw, &world.registry)
+}
+
+/// The moment a file's cases are said at (`now`), when their right answers hold only then.
+pub fn said_at(path: &Path) -> Result<Option<PrimitiveDateTime>> {
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let doc: Value = serde_json::from_str(&raw).context("commands file is not JSON")?;
+    doc["now"].as_str().map(parse_now).transpose()
 }
 
 fn parse_fixtures(raw: &str, registry: &ToolRegistry) -> Result<Vec<Fixture>> {
@@ -426,11 +458,18 @@ fn parse_fixtures(raw: &str, registry: &ToolRegistry) -> Result<Vec<Fixture>> {
                 Some("none") => Some(Day::None),
                 Some(other) => bail!("{id}: day {other}: today, tomorrow or none"),
             };
+            let remind = match text("remind").as_deref() {
+                None => None,
+                Some("ask") => Some(Remind::Ask),
+                Some(at) => Some(Remind::At(parse_now(at).with_context(|| id.clone())?)),
+            };
             Ok(Fixture {
                 lang: text("lang").with_context(|| format!("{id}: no lang"))?,
                 expect,
                 tasks: item["tasks"].as_u64().map(|n| n as usize),
                 day,
+                remind,
+                task: text("task"),
                 text: text("text").with_context(|| format!("{id}: no text"))?,
                 selection: text("selection"),
                 id,
@@ -492,6 +531,8 @@ struct Timed<'a, M> {
     asked: std::sync::atomic::AtomicBool,
     /// Time of a shared stage 2 answer, which this model did not wait for but the app would.
     borrowed_ms: Mutex<u64>,
+    /// With `--free-plan`, what spaces the requests and ends the run.
+    allowance: Option<&'a Allowance>,
 }
 
 impl<'a, M> Timed<'a, M> {
@@ -503,14 +544,21 @@ impl<'a, M> Timed<'a, M> {
             routing: None,
             asked: std::sync::atomic::AtomicBool::new(false),
             borrowed_ms: Mutex::new(0),
+            allowance: None,
         }
     }
 
-    fn took(&self, start: Instant) {
-        self.ms
-            .lock()
-            .unwrap()
-            .push(start.elapsed().as_millis() as u64);
+    /// The answer to `request`, and its time: the allowance's waits are not in it.
+    async fn ask<T, F>(&self, request: impl Fn() -> F) -> (Result<T, Error>, u64)
+    where
+        F: Future<Output = Result<T, Error>>,
+    {
+        if let Some(allowance) = self.allowance {
+            return allowance.ask(request).await;
+        }
+        let start = Instant::now();
+        let answer = request().await;
+        (answer, start.elapsed().as_millis() as u64)
     }
 
     fn total(&self) -> Option<u64> {
@@ -539,9 +587,8 @@ impl<M: CommandModel + Sync> CommandModel for Timed<'_, M> {
             self.note(&answer);
             return answer;
         }
-        let start = Instant::now();
-        let answer = self.model.classify(system, user).await;
-        let ms = start.elapsed().as_millis() as u64;
+        let model = self.model;
+        let (answer, ms) = self.ask(|| model.classify(system, user)).await;
         self.ms.lock().unwrap().push(ms);
         self.note(&answer);
         if let Some(routing) = self.routing {
@@ -556,9 +603,9 @@ impl<M: CommandModel + Sync> CommandModel for Timed<'_, M> {
         user: &str,
         tools: &[&Tool],
     ) -> Result<ModelAnswer, Error> {
-        let start = Instant::now();
-        let answer = self.model.call_tool(system, user, tools).await;
-        self.took(start);
+        let model = self.model;
+        let (answer, ms) = self.ask(|| model.call_tool(system, user, tools)).await;
+        self.ms.lock().unwrap().push(ms);
         self.note(&answer);
         answer
     }
@@ -570,7 +617,8 @@ pub enum Verdict {
     Right,
     /// The right tool with the wrong number of tasks.
     WrongCount,
-    /// The right tool on the wrong day, or a day the card shows twice (words and model disagree).
+    /// The right tool on the wrong day, or a day the card shows twice (words and model disagree);
+    /// for a reminder, another time or another to-do.
     WrongDay,
     WrongTool,
     /// A real command pasted as dictation: the worst miss.
@@ -584,6 +632,16 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    /// The verdicts on an answer. The others are the provider's failures.
+    const ANSWERED: [Verdict; 6] = [
+        Verdict::Right,
+        Verdict::WrongCount,
+        Verdict::WrongDay,
+        Verdict::WrongTool,
+        Verdict::Dictation,
+        Verdict::Invalid,
+    ];
+
     fn name(self) -> &'static str {
         match self {
             Verdict::Right => "right",
@@ -653,8 +711,85 @@ fn iso(date: Date) -> String {
     )
 }
 
-/// Scores what the stages made of a case. `today` is the task list's day.
-pub fn score(fixture: &Fixture, understood: &Understood<'_>, today: Date) -> Scored {
+/// The clock of a case's reminders: its `now` read as UTC, so a run scores the same anywhere.
+struct CaseClock;
+
+impl Zone for CaseClock {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        UtcOffset::UTC
+    }
+}
+
+/// What the app would do with a task call, on a list of two to-dos: the case's own (1) and
+/// another (2), which "it" means unless the case is about "it". `None` when it would do nothing.
+fn planned(
+    fixture: &Fixture,
+    call: &ValidCall<'_>,
+    dates: &[CheckedDate],
+    context: &Context,
+) -> Option<Plan> {
+    let today = context.today();
+    let (title, it) = match fixture.task.as_deref() {
+        None | Some("it") => ("Order the lamp", 1),
+        Some(title) => (title, 2),
+    };
+    let open = [
+        Task::new(1, title, 0, today),
+        Task::new(2, "Feed the cat", 0, today),
+    ];
+    let heard = Heard {
+        said: &command_words(&fixture.text),
+        now: UtcDateTime::new(context.now.date(), context.now.time()),
+        zone: &CaseClock,
+        rules: &context.rules,
+        it: &[it],
+    };
+    task_actions::plan(call, dates, &open, &heard).ok()
+}
+
+/// The day a plan's first reminder is on.
+fn reminder_day(plan: &Plan) -> Option<Date> {
+    let reminder = match &plan.change {
+        Change::Add(tasks) => tasks.first()?.remind,
+        Change::Update { update, .. } => update.remind.flatten(),
+        Change::Finish { .. } => None,
+    };
+    Some(reminder?.local_in(&CaseClock).date())
+}
+
+/// Whether a plan puts off the case's to-do, and only that, to `want`, with no due time.
+fn reminds(plan: &Plan, want: Remind, fixture: &Fixture) -> bool {
+    let (reminder, due, right_task) = match &plan.change {
+        Change::Add(tasks) => {
+            let [task] = tasks.as_slice() else {
+                return false;
+            };
+            let title = task.title.to_lowercase();
+            let named = fixture.task.as_ref();
+            let right = named.is_none_or(|name| title.contains(&name.to_lowercase()));
+            (task.remind, task.due, right)
+        }
+        Change::Update { task, update, .. } => (
+            update.remind.flatten(),
+            update.due.flatten(),
+            *task == Pick::Task(1),
+        ),
+        Change::Finish { .. } => return false,
+    };
+    let asks = plan
+        .questions
+        .iter()
+        .any(|q| matches!(q, Question::When { .. }));
+    let right_time = match want {
+        Remind::Ask => asks,
+        Remind::At(at) => reminder.is_some_and(|r| r.local_in(&CaseClock) == at),
+    };
+    right_task && due.is_none() && right_time
+}
+
+/// Scores what the stages made of a case said in `context`.
+pub fn score(fixture: &Fixture, understood: &Understood<'_>, context: &Context) -> Scored {
+    let today = context.today();
     let (tool, call) = match understood {
         Understood::Call { call, dates, .. } => (call.tool.name.clone(), Some((call, dates))),
         Understood::Paste => ("just_dictation".to_owned(), None),
@@ -676,14 +811,20 @@ pub fn score(fixture: &Fixture, understood: &Understood<'_>, today: Date) -> Sco
     let count_right = fixture.tasks.is_none_or(|n| {
         tool != "add_tasks" || call.arguments["tasks"].as_array().map_or(0, Vec::len) == n
     });
-    let day_right = fixture.day.map(|day| {
+    let plan = planned(fixture, call, dates, context);
+    let remind_right = fixture
+        .remind
+        .map(|want| plan.as_ref().is_some_and(|plan| reminds(plan, want, fixture)));
+    let day_right = remind_right.or(fixture.day.map(|day| {
         let want = match day {
             Day::Today => Some(iso(today)),
             Day::Tomorrow => today.next_day().map(iso),
             Day::None => None,
         };
-        first_day(dates) == Ok(want)
-    });
+        // "Remind me tomorrow" is a reminder, with no day or due time beside it.
+        first_day(dates).map(|day| day.or(plan.as_ref().and_then(reminder_day).map(iso)))
+            == Ok(want)
+    }));
     let verdict = if day_right == Some(false) {
         Verdict::WrongDay
     } else if !count_right {
@@ -749,6 +890,24 @@ struct Outcome {
     checks_day: bool,
 }
 
+/// A run on a free plan: its allowance, and the file its answers are kept in, so that another
+/// start goes on from there.
+#[derive(Clone, Copy)]
+pub struct Free<'a> {
+    pub allowance: &'a Allowance,
+    pub kept: &'a Path,
+}
+
+/// What a run gives.
+pub struct Ran {
+    /// The report, in markdown.
+    pub report: String,
+    /// Cases with no answer yet, on a free plan.
+    pub left: usize,
+    /// The ids of the cases that were not right.
+    pub missed: Vec<String>,
+}
+
 pub struct Options<'a> {
     pub world: &'a World,
     pub fixtures: &'a [Fixture],
@@ -760,6 +919,8 @@ pub struct Options<'a> {
     pub prices: &'a Value,
     pub runs: u32,
     pub pace: Duration,
+    /// With `--free-plan`.
+    pub free: Option<Free<'a>>,
     /// The 0.1 speech times, release to final transcript, to add for release to card.
     pub stt_ms: &'a [u64],
     pub now: PrimitiveDateTime,
@@ -777,10 +938,13 @@ async fn one(
     context: &Context,
     fixture: &Fixture,
     routing: &Routing,
+    allowance: Option<&Allowance>,
 ) -> Outcome {
     let mut classifier = Timed::new(classifier);
     classifier.routing = Some(routing);
-    let fields = Timed::new(fields);
+    classifier.allowance = allowance;
+    let mut fields = Timed::new(fields);
+    fields.allowance = allowance;
     let before = fields.model.usage();
     let stages = Stages {
         registry: &world.registry,
@@ -790,7 +954,8 @@ async fn one(
         fallback: None,
         joined: None,
         // Long enough to score a slow model; the app's own deadline is counted in the report.
-        deadline: Duration::from_secs(60),
+        // With an allowance each request has its own minute, and the waits are long.
+        deadline: Duration::from_secs(if allowance.is_some() { 30 * 60 } else { 60 }),
     };
     let mut context = context.clone();
     context.selection = fixture.selection.clone();
@@ -798,7 +963,10 @@ async fn one(
     let understood = stages
         .understand(&command_words(&fixture.text), &context)
         .await;
-    let total_ms = start.elapsed().as_millis() as u64 + *classifier.borrowed_ms.lock().unwrap();
+    let total_ms = match allowance {
+        Some(_) => classifier.total().unwrap_or(0) + fields.total().unwrap_or(0),
+        None => start.elapsed().as_millis() as u64 + *classifier.borrowed_ms.lock().unwrap(),
+    };
     let after = fields.model.usage();
     let reason = match &understood {
         Understood::Failed(_) => {
@@ -816,7 +984,7 @@ async fn one(
     };
     Outcome {
         lang: fixture.lang.clone(),
-        scored: score(fixture, &understood, context.today()),
+        scored: score(fixture, &understood, &context),
         reason,
         tokens: TokenUsage {
             input: after.input - before.input,
@@ -826,12 +994,110 @@ async fn one(
         classifier_ms: classifier.total(),
         by_classifier: classifier.asked.load(std::sync::atomic::Ordering::Relaxed),
         total_ms,
-        checks_day: fixture.day.is_some(),
+        checks_day: fixture.checks_day(),
     }
 }
 
-/// Runs the bench and returns the markdown report.
-pub async fn run(opts: Options<'_>) -> Result<String> {
+impl Outcome {
+    /// As a line of the file a free run keeps: numbers, a verdict and a tool, never the words.
+    fn kept(&self, id: &str, run: u32) -> Value {
+        json!({
+            "id": id, "run": run, "lang": self.lang, "verdict": self.scored.verdict.name(),
+            "tool": self.scored.tool, "day_right": self.scored.day_right, "reason": self.reason,
+            "input": self.tokens.input, "output": self.tokens.output, "fields_ms": self.fields_ms,
+            "classifier_ms": self.classifier_ms, "by_classifier": self.by_classifier,
+            "total_ms": self.total_ms, "checks_day": self.checks_day,
+        })
+    }
+
+    fn from_kept(line: &Value) -> Option<((String, u32), Outcome)> {
+        let text = |key: &str| line[key].as_str().map(str::to_owned);
+        let verdict = Verdict::ANSWERED
+            .into_iter()
+            .find(|v| line["verdict"] == v.name())?;
+        let outcome = Outcome {
+            lang: text("lang")?,
+            scored: Scored {
+                verdict,
+                tool: text("tool")?,
+                day_right: line["day_right"].as_bool(),
+            },
+            reason: text("reason"),
+            tokens: TokenUsage {
+                input: line["input"].as_u64()?,
+                output: line["output"].as_u64()?,
+            },
+            fields_ms: line["fields_ms"].as_u64(),
+            classifier_ms: line["classifier_ms"].as_u64(),
+            by_classifier: line["by_classifier"].as_bool()?,
+            total_ms: line["total_ms"].as_u64()?,
+            checks_day: line["checks_day"].as_bool()?,
+        };
+        Some(((text("id")?, line["run"].as_u64()? as u32), outcome))
+    }
+}
+
+/// The answers a free run kept, by case and run; none when it has not started. A line cut short,
+/// by a run stopped while it wrote, is skipped: its case is asked again.
+fn load_kept(path: &Path) -> Result<HashMap<(String, u32), Outcome>> {
+    if !path.exists() {
+        return Ok(HashMap::new());
+    }
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(raw
+        .lines()
+        .filter_map(|line| Outcome::from_kept(&serde_json::from_str::<Value>(line).ok()?))
+        .collect())
+}
+
+fn keep(path: &Path, id: &str, run: u32, outcome: &Outcome) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let mut file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    // One write, and on a line of its own even after one that was cut short.
+    let line = format!("\n{}\n", outcome.kept(id, run));
+    file.write_all(line.as_bytes())
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// The calls a free run still has to make for `fixtures`, before any invalid answer asked again:
+/// one for the fields, and one to the classifier when no keyword decides.
+pub fn calls_left(world: &World, fixtures: &[Fixture], kept: &Path) -> Result<usize> {
+    let kept = load_kept(kept)?;
+    Ok(fixtures
+        .iter()
+        .filter(|f| !kept.contains_key(&(f.id.clone(), 1)))
+        .map(|f| 1 + usize::from(routed(world, f)))
+        .sum())
+}
+
+/// The case file at `path` with only the cases `ids`.
+pub fn only(path: &Path, ids: &[String]) -> Result<String> {
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut doc: Value = serde_json::from_str(&raw).context("commands file is not JSON")?;
+    if let Some(cases) = doc["commands"].as_array_mut() {
+        cases.retain(|case| ids.iter().any(|id| case["id"] == id.as_str()));
+    }
+    Ok(serde_json::to_string_pretty(&doc)?)
+}
+
+/// Runs the bench. On a free plan it asks only the cases with no answer kept, and none once the
+/// allowance is over; a case cut short is asked whole in the next start.
+pub async fn run(opts: Options<'_>) -> Result<Ran> {
+    let mut kept = match opts.free {
+        Some(free) => load_kept(free.kept)?,
+        None => HashMap::new(),
+    };
+    let allowance = opts.free.map(|free| free.allowance);
+    let over = || allowance.is_some_and(|a| a.over().is_some());
+    let mut left = 0;
     let (_, classifier) = opts.classifier;
     classifier
         .warm()
@@ -857,10 +1123,29 @@ pub async fn run(opts: Options<'_>) -> Result<String> {
         for fixture in opts.fixtures {
             let routing: Routing = Mutex::new(HashMap::new());
             for (c, out) in opts.fields.iter().zip(outcomes.iter_mut()) {
+                if let Some(outcome) = kept.remove(&(fixture.id.clone(), run)) {
+                    out.push((fixture.id.clone(), run, outcome));
+                    continue;
+                }
+                if over() {
+                    left += 1;
+                    continue;
+                }
                 let outcome = one(
-                    opts.world, classifier, &c.model, &context, fixture, &routing,
+                    opts.world, classifier, &c.model, &context, fixture, &routing, allowance,
                 )
                 .await;
+                if over() {
+                    left += 1;
+                    continue;
+                }
+                if let Some(free) = opts.free {
+                    if Verdict::ANSWERED.contains(&outcome.scored.verdict) {
+                        keep(free.kept, &fixture.id, run, &outcome)?;
+                    } else {
+                        left += 1;
+                    }
+                }
                 // Ids, verdicts, reasons and times only: never the words or the fields.
                 println!(
                     "{:<12} run {run}  {:<44} {:<20} {:<16} {:>5} ms  {}",
@@ -876,7 +1161,17 @@ pub async fn run(opts: Options<'_>) -> Result<String> {
             tokio::time::sleep(opts.pace).await;
         }
     }
-    Ok(markdown(&opts, &outcomes))
+    let missed = outcomes
+        .iter()
+        .flatten()
+        .filter(|(_, _, o)| o.scored.verdict != Verdict::Right)
+        .map(|(id, _, _)| id.clone())
+        .collect();
+    Ok(Ran {
+        report: markdown(&opts, &outcomes),
+        left,
+        missed,
+    })
 }
 
 /// p50 / p90 by nearest rank, or a dash when there are no values.
@@ -1109,6 +1404,7 @@ pub fn header() -> Result<String> {
 mod tests {
     use super::*;
     use crate::testserver;
+    use hyperme_core::commands::remind::{self, NoReminder};
 
     fn world() -> World {
         World::new().unwrap()
@@ -1311,6 +1607,8 @@ mod tests {
             expect: vec!["add_tasks".to_owned()],
             tasks: Some(1),
             day,
+            remind: None,
+            task: None,
             text: text.to_owned(),
             selection: None,
         };
@@ -1319,11 +1617,75 @@ mod tests {
             ReasoningWire::Effort("none".to_owned()),
         );
         let routing: Routing = Mutex::new(HashMap::new());
-        let outcome = one(&world(), &model, &fields, &context(), &fixture, &routing).await;
+        let outcome = one(&world(), &model, &fields, &context(), &fixture, &routing, None).await;
         assert!(outcome.classifier_ms.is_none(), "stage 1 decides");
         assert!(!outcome.by_classifier);
         assert!(outcome.fields_ms.is_some());
         (outcome.scored, handle.await.unwrap())
+    }
+
+    /// AC-26 (specs/1291-alerts): 20 phrases per language, each with a time that some of its own
+    /// words give at the file's moment, or "later" words that ask.
+    #[test]
+    fn the_reminder_phrases_can_be_read_as_they_expect() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("remind.json");
+        let world = world();
+        let fixtures = load(&path, &world).unwrap();
+        let now = said_at(&path).unwrap().unwrap();
+        let now = UtcDateTime::new(now.date(), now.time());
+        for lang in ["en", "es"] {
+            assert_eq!(fixtures.iter().filter(|f| f.lang == lang).count(), 20);
+        }
+        for fixture in &fixtures {
+            assert!(fixture.task.is_some(), "{} names no to-do", fixture.id);
+            let said = command_words(&fixture.text);
+            let words: Vec<&str> = said.split_whitespace().collect();
+            let read = (0..words.len())
+                .flat_map(|from| (from + 1..=words.len()).map(move |to| (from, to)))
+                .map(|(from, to)| {
+                    remind::read(&words[from..to].join(" "), now, &CaseClock, &world.rules)
+                })
+                .any(|read| match (fixture.remind.unwrap(), read) {
+                    (Remind::At(at), Ok(reminder)) => reminder.local_in(&CaseClock) == at,
+                    (Remind::Ask, Err(NoReminder::Open)) => true,
+                    _ => false,
+                });
+            assert!(read, "{}: no words of it give its time", fixture.id);
+        }
+    }
+
+    /// AC-26: a reminder is right with its time, its to-do and no due time, and a case that
+    /// checks a day finds it in the reminder.
+    #[tokio::test]
+    async fn a_reminder_is_scored_by_its_time_and_its_to_do() {
+        let call = |title: &str| {
+            let arguments = json!({"tasks": [{"title": title, "remind": "tomorrow at 10",
+                "remind_iso": "2026-12-06T10:00:00"}]});
+            tool_answer("add_tasks", &arguments.to_string())
+        };
+        let text = "Hyper, remind me to call Ana tomorrow at 10";
+        let (scored, _) = through_stages(text, Some(Day::Tomorrow), vec![call("Call Ana")]).await;
+        assert_eq!(scored.verdict, Verdict::Right);
+
+        let at = |hour| Remind::At(parse_now(&format!("2026-12-06 {hour}")).unwrap());
+        for (remind, title, verdict) in [
+            (at("10:00"), "Call Ana", Verdict::Right),
+            (at("09:00"), "Call Ana", Verdict::WrongDay),
+            (at("10:00"), "Call Luis", Verdict::WrongDay),
+            (Remind::Ask, "Call Ana", Verdict::WrongDay),
+        ] {
+            let (base, handle) = testserver::serve(vec![call(title)]).await;
+            let case = Fixture {
+                remind: Some(remind),
+                task: Some("call ana".to_owned()),
+                ..fixture(text)
+            };
+            let routing: Routing = Mutex::new(HashMap::new());
+            let model = chat(&base);
+            let outcome = one(&world(), &model, &model, &context(), &case, &routing, None).await;
+            handle.await.unwrap();
+            assert_eq!(outcome.scored.verdict, verdict, "{remind:?} {title}");
+        }
     }
 
     const TODAY_TASK: &str =
@@ -1492,6 +1854,8 @@ mod tests {
             expect: vec!["add_tasks".to_owned()],
             tasks: Some(1),
             day: None,
+            remind: None,
+            task: None,
             text: text.to_owned(),
             selection: None,
         }
@@ -1521,6 +1885,7 @@ mod tests {
             &context(),
             &fixture("Hyper, add a task to check the mark today"),
             &routing,
+            None,
         )
         .await;
         assert_eq!(outcome.scored.verdict, Verdict::Failed);
@@ -1530,6 +1895,123 @@ mod tests {
         );
         assert_eq!(outcome.tokens, TokenUsage::default());
         handle.await.unwrap();
+    }
+
+    /// The provider's refusal at its limit, naming the seconds to wait.
+    fn limited(retry_after: &str) -> String {
+        let status = format!("429 Too Many Requests\r\nretry-after: {retry_after}");
+        testserver::response(&status, "application/json", "{}")
+    }
+
+    /// One start of a free run of `cases` against `answers`, its answers kept in `kept`.
+    async fn free_start(
+        cases: &[Fixture],
+        kept: &Path,
+        most: u32,
+        answers: Vec<String>,
+    ) -> (Ran, Allowance, usize) {
+        // The two models are warmed first.
+        let mut responses = vec![testserver::ok("application/json", "{}"); 2];
+        responses.extend(answers);
+        let (base, handle) = testserver::serve(responses).await;
+        let allowance = Allowance::new(Duration::ZERO, Duration::from_millis(100), most);
+        let fields = [Candidate {
+            label: "fields".to_owned(),
+            provider: "openai".to_owned(),
+            model: chat(&base),
+        }];
+        let ran = run(Options {
+            world: &world(),
+            fixtures: cases,
+            classifier: &("classifier".to_owned(), chat(&base)),
+            fields: &fields,
+            skipped: &[],
+            prices: &json!({}),
+            runs: 1,
+            pace: Duration::ZERO,
+            free: Some(Free {
+                allowance: &allowance,
+                kept,
+            }),
+            stt_ms: &[],
+            now: context().now,
+            time_zone: "Europe/Madrid".to_owned(),
+            app: "Slack".to_owned(),
+            dictionary: String::new(),
+        })
+        .await
+        .unwrap();
+        (ran, allowance, handle.await.unwrap().len() - 2)
+    }
+
+    /// Cases `ids`, all with words stage 1 decides, and a file of its own for their answers.
+    fn free_cases(name: &str, ids: &[&str]) -> (Vec<Fixture>, std::path::PathBuf) {
+        let cases = ids.iter().map(|id| Fixture {
+            id: (*id).to_owned(),
+            ..fixture("Hyper, add a task to check the mark today")
+        });
+        let file = format!("flowbench-{name}-{}.jsonl", std::process::id());
+        let kept = std::env::temp_dir().join(file);
+        let _ = std::fs::remove_file(&kept);
+        (cases.collect(), kept)
+    }
+
+    /// Spec 1291, AC-26, on a free plan: when the day's limit is reached half way the run ends
+    /// with what it has and asks nothing more; the next start asks only the rest.
+    #[tokio::test]
+    async fn a_used_up_free_plan_stops_and_the_next_start_goes_on() {
+        let (cases, kept) = free_cases("quota", &["a", "b", "c"]);
+        let right = || tool_answer("add_tasks", TODAY_TASK);
+
+        let answers = vec![right(), limited("3600")];
+        let (first, allowance, asked) = free_start(&cases, &kept, 9, answers).await;
+        assert_eq!((asked, allowance.answered(), first.left), (2, 1, 2));
+        assert!(allowance.over().is_some());
+        assert!(first.report.contains("| fields | 1 | 1 |"), "{}", first.report);
+
+        let answers = vec![right(), tool_answer("just_dictation", "{}")];
+        let (second, allowance, asked) = free_start(&cases, &kept, 9, answers).await;
+        assert_eq!((asked, allowance.answered(), second.left), (2, 2, 0));
+        assert_eq!(allowance.over(), None);
+        assert!(second.report.contains("| fields | 3 | 2 |"), "{}", second.report);
+        assert_eq!(second.missed, ["c"]);
+        std::fs::remove_file(&kept).unwrap();
+    }
+
+    /// Spec 1291, AC-26: a line cut short is skipped, and what is kept after it is read.
+    #[tokio::test]
+    async fn a_line_cut_short_is_asked_again() {
+        let (cases, kept) = free_cases("cut", &["a"]);
+        std::fs::write(&kept, r#"{"id": "a", "run": 1, "la"#).unwrap();
+        let answers = vec![tool_answer("add_tasks", TODAY_TASK)];
+        let (first, _, asked) = free_start(&cases, &kept, 9, answers).await;
+        assert_eq!((asked, first.left), (1, 0));
+        let (second, _, asked) = free_start(&cases, &kept, 9, Vec::new()).await;
+        assert_eq!((asked, second.left), (0, 0));
+        assert!(second.report.contains("| fields | 1 | 1 |"), "{}", second.report);
+        std::fs::remove_file(&kept).unwrap();
+    }
+
+    /// Spec 1291, AC-26: a limit by the minute is waited out once, and the case is scored.
+    #[tokio::test]
+    async fn a_short_limit_is_waited_out() {
+        let (cases, kept) = free_cases("minute", &["a"]);
+        let answers = vec![limited("0.02"), tool_answer("add_tasks", TODAY_TASK)];
+        let (ran, allowance, asked) = free_start(&cases, &kept, 9, answers).await;
+        assert_eq!((asked, allowance.answered(), ran.left), (2, 1, 0));
+        assert!(ran.missed.is_empty());
+        std::fs::remove_file(&kept).unwrap();
+    }
+
+    /// Spec 1291, AC-26: a start sends no more requests than it said.
+    #[tokio::test]
+    async fn a_start_stops_at_its_most_requests() {
+        let (cases, kept) = free_cases("most", &["a", "b"]);
+        let answers = vec![tool_answer("add_tasks", TODAY_TASK)];
+        let (ran, allowance, asked) = free_start(&cases, &kept, 1, answers).await;
+        assert_eq!((asked, ran.left), (1, 1));
+        assert!(allowance.over().is_some());
+        std::fs::remove_file(&kept).unwrap();
     }
 
     // Issue #547: stage 3's tokens per case, priced per 1,000 commands.
@@ -1551,6 +2033,7 @@ mod tests {
             &context(),
             &fixture("Hyper, add a task to check the mark"),
             &routing,
+            None,
         )
         .await;
         handle.await.unwrap();
@@ -1604,6 +2087,7 @@ mod tests {
             &context(),
             &case,
             &routing,
+            None,
         )
         .await;
         let second = one(
@@ -1613,6 +2097,7 @@ mod tests {
             &context(),
             &case,
             &routing,
+            None,
         )
         .await;
         let requests = handle.await.unwrap();
@@ -1644,6 +2129,7 @@ mod tests {
                 &context(),
                 &case,
                 &routing,
+                None,
             )
             .await;
             assert_eq!(outcome.scored.verdict, Verdict::Failed);

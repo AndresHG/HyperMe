@@ -8,7 +8,7 @@
 //!
 //! ```json
 //! [{"id": "en-add-1", "text": "Hyper, remind me to call the dentist tomorrow at 10",
-//!   "route": "command", "tool": "add_tasks", "expect": "title: call the dentist; due: …"},
+//!   "route": "command", "tool": "add_tasks", "expect": "title: call the dentist; remind: …"},
 //!  {"id": "en-ticket-this-1", "text": "Hyper, create a ticket for this", "selection": "…",
 //!   "route": "command", "tool": "create_ticket", "expect": "…"}]
 //! ```

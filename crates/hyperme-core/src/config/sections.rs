@@ -1,7 +1,10 @@
 //! The config's sections: dictation, speech, cleanup, history, timing and tasks, with their
 //! defaults and the values that take more than a plain type (hotkeys, retention, clock times).
 
+use time::SignedDuration;
+
 use super::*;
+use crate::alerts::{MeetingAlerts, Rules};
 use crate::commands::day::DayConfig;
 use crate::commands::keywords::KeywordRow;
 
@@ -292,6 +295,116 @@ pub struct Tasks {
     pub stale_after: u32,
     pub morning_from: String,
     pub morning_latest: String,
+}
+
+/// `[alerts]`: what Settings' Alerts group sets (specs/1291-alerts, R-62). A value it cannot read
+/// counts as its default, alone: refusing the file, as every other section does, would turn off
+/// daily tasks and with them every alert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(from = "AlertValues")]
+pub struct Alerts {
+    pub rules: Rules,
+    /// What a day with no hour means ([`DayRules::no_hour`]).
+    pub no_hour: Time,
+}
+
+#[derive(Deserialize)]
+struct AlertValues {
+    todos: Option<toml::Value>,
+    meetings: Option<toml::Value>,
+    no_hour: Option<toml::Value>,
+}
+
+/// The word that turns off a row of `[alerts]`.
+const ALERTS_OFF: &str = "off";
+/// The minutes Settings offers before a to-do's time; 0 is at the time.
+const TODO_MINUTES: [i64; 5] = [0, 5, 10, 15, 30];
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Alerts {
+            rules: Rules::default(),
+            no_hour: DayRules::default().no_hour,
+        }
+    }
+}
+
+impl From<AlertValues> for Alerts {
+    fn from(values: AlertValues) -> Self {
+        let Alerts { rules, no_hour } = Alerts::default();
+        let (todos, meetings) = (values.todos.as_ref(), values.meetings.as_ref());
+        Alerts {
+            rules: Rules {
+                todos: todos.and_then(todos_value).unwrap_or(rules.todos),
+                meetings: meetings.and_then(meetings_value).unwrap_or(rules.meetings),
+            },
+            no_hour: (values.no_hour.as_ref())
+                .and_then(no_hour_value)
+                .unwrap_or(no_hour),
+        }
+    }
+}
+
+/// `todos` as read, `None` when it cannot be; `Some(None)` is off.
+fn todos_value(value: &toml::Value) -> Option<Option<SignedDuration>> {
+    match value {
+        toml::Value::Integer(minutes) if TODO_MINUTES.contains(minutes) => {
+            Some(Some(SignedDuration::minutes(*minutes)))
+        }
+        toml::Value::String(word) if word == ALERTS_OFF => Some(None),
+        _ => None,
+    }
+}
+
+fn meetings_value(value: &toml::Value) -> Option<MeetingAlerts> {
+    match value.as_str()? {
+        "calendar" => Some(MeetingAlerts::Calendar),
+        "join" => Some(MeetingAlerts::JoinOnly),
+        ALERTS_OFF => Some(MeetingAlerts::Off),
+        _ => None,
+    }
+}
+
+fn no_hour_value(value: &toml::Value) -> Option<Time> {
+    clock_time(value.as_str()?)
+}
+
+impl Alerts {
+    /// The keys of this `[alerts]` table whose value cannot be read, for a warning.
+    pub(super) fn unread(table: &toml::Table) -> Vec<&str> {
+        table
+            .iter()
+            .filter(|(key, value)| match key.as_str() {
+                "todos" => todos_value(value).is_none(),
+                "meetings" => meetings_value(value).is_none(),
+                "no_hour" => no_hour_value(value).is_none(),
+                _ => false,
+            })
+            .map(|(key, _)| key.as_str())
+            .collect()
+    }
+
+    /// `todos` as the file writes it: "10", "0" or "off".
+    pub fn todos_text(&self) -> String {
+        match self.rules.todos {
+            Some(lead) => lead.whole_minutes().to_string(),
+            None => ALERTS_OFF.to_owned(),
+        }
+    }
+
+    /// `meetings` as the file writes it.
+    pub fn meetings_text(&self) -> &'static str {
+        match self.rules.meetings {
+            MeetingAlerts::Calendar => "calendar",
+            MeetingAlerts::JoinOnly => "join",
+            MeetingAlerts::Off => ALERTS_OFF,
+        }
+    }
+
+    /// `no_hour` as the file writes it: "09:00".
+    pub fn no_hour_text(&self) -> String {
+        format!("{:02}:{:02}", self.no_hour.hour(), self.no_hour.minute())
+    }
 }
 
 /// `[answers]`: Chat's deadline (specs/271-chat, R-24). Its model is the chat task's
@@ -588,6 +701,7 @@ impl Tasks {
                 workdays
             },
             stale_after: self.stale_after,
+            ..fallback
         }
     }
 

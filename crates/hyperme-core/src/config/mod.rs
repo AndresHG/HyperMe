@@ -65,6 +65,9 @@ pub struct Config {
     /// The task list and the morning card. Optional: an older file takes the defaults.
     #[serde(default = "default_tasks")]
     pub tasks: Tasks,
+    /// When Hyper speaks up (specs/1291-alerts, R-62). Optional: an older file takes the defaults.
+    #[serde(default)]
+    pub alerts: Alerts,
     /// The retired preview switches (#497, #675): read and ignored.
     #[serde(default)]
     pub preview: Preview,
@@ -114,6 +117,9 @@ pub struct UnknownKey {
     pub key: String,
     /// The 1-based line it is on, when it can be found.
     pub line: Option<usize>,
+    /// The key is known and its value cannot be read: only in `[alerts]`, whose bad value counts as
+    /// its default instead of refusing the file ([`Alerts`]).
+    pub bad_value: bool,
 }
 
 impl fmt::Display for UnknownKey {
@@ -121,6 +127,13 @@ impl fmt::Display for UnknownKey {
         write!(f, "config.toml")?;
         if let Some(line) = self.line {
             write!(f, ", line {line}")?;
+        }
+        if self.bad_value {
+            return write!(
+                f,
+                ": {} has a value HyperMe cannot read; its default is used",
+                self.key
+            );
         }
         write!(
             f,
@@ -355,6 +368,14 @@ impl Config {
         }
     }
 
+    /// The rules days are counted by, with the hour of a day that has none (specs/1291-alerts, R-62).
+    pub fn day_rules(&self) -> DayRules {
+        DayRules {
+            no_hour: self.alerts.no_hour,
+            ..self.tasks.day_rules()
+        }
+    }
+
     /// Parses and validates config text. `path` is only used in error messages.
     pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
         let parse_error = |err: toml::de::Error| ConfigError::Parse {
@@ -381,7 +402,11 @@ impl Config {
             let mut known = documented_keys().clone();
             known::add_present(&mut known, &table, &ignored);
             for key in &ignored {
-                if let Some(like) = known::near_miss(key, &known) {
+                // Not in `[alerts]`, nor for its own name: a file that is not read turns daily
+                // tasks off, and a slip there must not silence every alert. It is a warning.
+                let like = known::near_miss(key, &known)
+                    .filter(|like| !key.starts_with("alerts.") && like != "alerts");
+                if let Some(like) = like {
                     let line = unknown_line(text, key)
                         .map_or_else(String::new, |line| format!(" (line {line})"));
                     return Err(ConfigError::Invalid {
@@ -400,8 +425,18 @@ impl Config {
             .map(|key| UnknownKey {
                 line: unknown_line(text, &key),
                 key,
+                bad_value: false,
             })
             .collect();
+        let alerts = table.get("alerts").and_then(toml::Value::as_table);
+        for key in alerts.into_iter().flat_map(Alerts::unread) {
+            let key = format!("alerts.{key}");
+            config.unknown.push(UnknownKey {
+                line: unknown_line(text, &key),
+                key,
+                bad_value: true,
+            });
+        }
         // Spec 560: `[models]`, or one derived from an older file's keys (R-33c); with both,
         // `[models]` wins and the old keys are unknown (R-33b).
         let legacy = config.legacy_keys();
@@ -410,6 +445,7 @@ impl Config {
                 config.unknown.push(UnknownKey {
                     line: unknown_line(text, &key),
                     key,
+                    bad_value: false,
                 });
             }
         } else if !legacy.is_empty() {
@@ -422,6 +458,7 @@ impl Config {
                 config.unknown.push(UnknownKey {
                     line: unknown_line(text, &key),
                     key,
+                    bad_value: false,
                 });
             }
         }

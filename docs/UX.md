@@ -302,7 +302,7 @@ The **menu-bar menu** grows by phase but stays at 8 rows or fewer:
 | Paste last dictation ⌃⌥V | 1 |
 | Open HyperMe (the Home window) ⌥⌘Space | 2 |
 | Start meeting notes / Stop | 5 |
-| Pause Hyper for 1 hour (no nudges, no jobs; dictation still works) | 4 |
+| **Pause alerts for 1 hour** (no alert or morning card; dictation still works); **Resume alerts** while it runs | 4 |
 | Settings… ⌘, | 1 |
 | Quit HyperMe ⌘Q | 1 |
 
@@ -493,6 +493,9 @@ A to-do put off with **Remind me later**, or planned for another day, stays in t
 thin line and with no heading ([spec 1291](../specs/1291-alerts/spec.md), R-20 to R-34). It is quieter,
 says at its end when it comes back, and a click on it offers new times and Bring back now. When it comes
 back it is the first of today's. Home and the quick panel show three of them and say how many more.
+By voice, "Hyper, remind me to call Ana on Thursday" adds one put off until then, and "Hyper, remind me of
+it on Thursday" puts off the one just seen or said; the card asks which to-do, or when, if that is not
+clear.
 
 ### The command bar
 
@@ -524,6 +527,15 @@ choices are open: another key or a click elsewhere closes them and reaches the a
 seconds close them too. A choice puts off all the to-dos the alert shows, never a meeting, which stays up;
 a card says "Put off to 16:50" with ⌘Z for 10 seconds. Pick a day and time opens the quick panel with the
 cursor in its box, and the alert is back if the panel closes without a day.
+
+**When they come** (R-62): Settings, General, has one Alerts group with three rows. **To-dos with a time**:
+10 minutes before, at the time, 5, 15 or 30 before, or off; a reminder the user asked for comes even with it
+off. **Meeting alerts**: as in Google Calendar and 2 minutes before, only 2 minutes before, or off. **A day
+with no hour means**: 9:00, for any day picked, typed or said without one. Each reaches the next alerts at once.
+
+**In a call** (R-60): once another app has used the microphone for 30 seconds, to-dos show only their mark, and
+one that is up goes. They come when the call ends, or all together when one has waited an hour. Meetings
+come as always.
 
 ```
 +--------------------------------------------------+
@@ -562,8 +574,9 @@ The morning card is drafted in [spec 92](../specs/92-daily-tasks/spec.md), with 
 [ux/daily-cards.svg](ux/daily-cards.svg). The evening card in the same mockup is deferred (owner,
 26 November 2026).
 
-An unanswered alert shrinks back into the dot as its ring and stays in Today. "Pause Hyper for 1
-hour" in the menu holds all alerts; meeting capture indicators are never held. Notion Calendar shows upcoming events in the menu bar
+An unanswered alert shrinks back into the dot as its ring and stays in Today. "Pause alerts for 1
+hour" in the menu holds all alerts and the morning card, and "Resume alerts" ends it early; what came
+meanwhile is then one alert. A missing permission and meeting capture indicators are never held. Notion Calendar shows upcoming events in the menu bar
 and has a system-wide "join meeting" shortcut
 ([help](https://www.notion.com/help/notion-calendar-settings)); HyperMe puts the next meeting in
 the menu header and makes ↵ on the nudge join it and start notes.
