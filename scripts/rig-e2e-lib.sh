@@ -129,6 +129,9 @@ tests="$tests panel_chat_empty"
 # #1333: History with history off lists the failed dictations a page at a time, in a start of its
 # own (`historyoff`) whose config the run turns history off in, over a seeded store.
 tests="$tests history_off_loads_in_pages"
+# #1429: neither the app's start nor a dictation waits for the one rebuild of an old file, in a start
+# of its own (`rebuild`) over a seeded store of to-dos, whose rebuild the rig makes 40 s long.
+tests="$tests a_dictation_does_not_wait_for_the_rebuild"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
@@ -191,9 +194,10 @@ tests="$tests a_saved_report_is_where_the_panel_says"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
 # kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
-reopen_tests="relaunch_opens_hyperme_again a_settings_restart_opens_hyperme_again"
-reopen_tests="$reopen_tests the_old_panel_opens_on_the_installed_app"
+# The settings' restart is last: it gives the installed app its permissions (#1465).
+reopen_tests="relaunch_opens_hyperme_again the_old_panel_opens_on_the_installed_app"
 reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
+reopen_tests="$reopen_tests a_settings_restart_opens_hyperme_again"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
 account="google:rig"
@@ -1598,13 +1602,57 @@ relaunch_opens_hyperme_again() {
   start_installed || { not_ok relaunch_opens_hyperme_again "the installed app did not start"; return; }
   again relaunch_opens_hyperme_again press_relaunch
 }
+# runs: each copy's `start <pid>` and `exit <pid>` in the order they came (rig.rs, note_run).
+runs() { cat "$work/logs/runs.txt" 2> /dev/null; }
+# ended_first <old pid> <new pid>: the old copy's Exit ran once, then exactly one copy started, the
+# new one. A copy that was replaced without its Exit wrote no `exit` line.
+ended_first() {
+  runs | awk -v old="$1" -v new="$2" '
+    $1 == "exit" && $2 == old { exits++ }
+    $1 == "start" && exits { starts++; last = $2 }
+    $1 == "start" && $2 == new && !exits { early = 1 }
+    END { exit !(exits == 1 && starts == 1 && last == new && !early) }'
+}
+key_pressed() { [ "$(rig_post /rig/press | jq -r '.sent // empty' 2> /dev/null)" = press ]; }
+in_progress() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'recording'")" = 1 ]; }
+kept_with_its_sound() { # <dictation id>
+  [ -s "$data_dir/history/audio/$1.wav" ] && [ "$(sql "SELECT count(*) FROM dictations WHERE id = $1
+    AND audio_bytes > 44 AND (state = 'failed' OR (state = 'done' AND text <> ''))")" = 1 ]
+}
+# #1465: Restart, pressed while a dictation waits for its transcript, runs the old copy's Exit and
+# then opens one copy (AC-1, AC-2), and History has that dictation, with its sound (AC-3). Its text
+# was not there yet, so today it is a failed dictation with Retry, as after Quit; done with its
+# text is right too. The store is read, not the page: History lists every row that is not
+# `recording`, and the new copy's driver may not have got the old one's port.
 a_settings_restart_opens_hyperme_again() {
-  start_installed || { not_ok a_settings_restart_opens_hyperme_again "the installed app did not start"; return; }
+  local t=a_settings_restart_opens_hyperme_again why="" id="" old
+  allow_installed
+  start_installed || { not_ok "$t" "the installed app did not start"; return; }
+  old=$pid
   if ! restart_offered; then
-    not_ok a_settings_restart_opens_hyperme_again "no Restart HyperMe after a setting was saved"
+    not_ok "$t" "no Restart HyperMe after a setting was saved"
     return
   fi
-  again a_settings_restart_opens_hyperme_again press_restart
+  # Without a dictation the test is red, but the restart is still judged.
+  if ! until_n 30 key_pressed; then
+    why="the app takes no dictation key"
+  elif ! until_n 10 in_progress; then
+    why="no dictation in progress after the key"
+  else
+    id=$(sql "SELECT max(id) FROM dictations WHERE state = 'recording'")
+    # The key is held 1.6 s; the stand-in answers 10 s after it is let go.
+    sleep 3
+    in_progress || why="the dictation was over before Restart"
+  fi
+  if ! opens_again press_restart; then
+    why="${why:+$why; }$again_why"
+  elif ! ended_first "$old" "$pid"; then
+    why="${why:+$why; }pid $old did not run its Exit once before pid $pid, alone, started: $(runs | xargs)"
+  fi
+  if [ -n "$id" ] && ! until_n 10 kept_with_its_sound "$id"; then
+    why="${why:+$why; }dictation $id after the restart: $(sql "SELECT state || ', ' || audio_bytes || ' bytes, ' || coalesce(text, 'no text') FROM dictations WHERE id = $id")"
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
 }
 # one_panel <native|web>: a click on Hyper opens that quick panel and not the other; closed after.
 # Prints why and fails otherwise.
@@ -6227,6 +6275,98 @@ a_sign_in_without_compose_reads_drafts_as_off() {
   report a_sign_in_without_compose_reads_drafts_as_off "$why"
 }
 
+# --- #1429: the one rebuild of an old file, which nothing waits for ------------------------------
+#
+# The `rebuild` start: its first launch makes the stores; the run then makes them old ones, the to-dos'
+# of real size, with removed to-dos and dictionary words still in their files (old_stores_seeded,
+# start_app), and starts the app again. The rebuild comes a minute after the start and holds both
+# stores for REBUILD_HOLD_S more (hyperme-platform, `hold_for_the_rig`). A dictation is pressed in that
+# time, and then the removed words must go from both files.
+REBUILD_HOLD_S=40
+# How long before the stores were free the dictation must have been done: less, and it may have waited.
+REBUILD_MARGIN_S=5
+# rebuild_hold_ms_of <start>: how long that start's app holds the rebuild; empty for no hold.
+rebuild_hold_ms_of() { if [ "$1" = rebuild ]; then echo $((REBUILD_HOLD_S * 1000)); fi; }
+to_dos_store_open() { [ "$(sqlite3 "$data_dir/hyperme.sqlite3" "SELECT count(*) FROM task" 2> /dev/null)" = 0 ]; }
+# old_stores_seeded <the rig's data folder>, with the app stopped: 10,000 invented finished to-dos
+# stay and 10,000 are removed as HyperMe did before #1429, and so are 2,000 words of the dictionary:
+# many, since the app may write over a free page or two by itself. Fails when either file has none of
+# the removed words.
+old_stores_seeded() {
+  sqlite3 "$1/hyperme.sqlite3" ".timeout 5000" "
+    PRAGMA application_id = 0;
+    PRAGMA secure_delete = OFF;
+    BEGIN;
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+    INSERT INTO task (title, notes, status, created_at, finished_at, arrived_day)
+    SELECT iif(i % 2, 'kept', 'deleted') || ' errand ' || i, printf('%.*c', 300, 'x'), 'done', i, i,
+           '2026-11-25' FROM n;
+    COMMIT;
+    DELETE FROM task WHERE title LIKE 'deleted errand %';" > /dev/null || return 1
+  sqlite3 "$1/dictionary.sqlite" ".timeout 5000" "
+    PRAGMA application_id = 0;
+    PRAGMA secure_delete = OFF;
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+    INSERT INTO entry (written, position, source, created_ms) SELECT 'deleted errand ' || i, i, 'manual', i FROM n;
+    DELETE FROM entry;" > /dev/null || return 1
+  [ "$(words_left "$1")" = "$OLD_STORES" ]
+}
+OLD_STORES="hyperme.sqlite3 dictionary.sqlite"
+# words_left <data folder>: which of the two stores still have a removed word in their files. Read as
+# bytes, never through SQLite: a reader would put the rebuild off. Counted, not `grep -q`, which would
+# end `cat` early and fail the pipe under pipefail.
+words_left() {
+  local store left=""
+  for store in $OLD_STORES; do
+    if [ "$(cat "$1/$store"* 2> /dev/null | LC_ALL=C grep -ac 'deleted errand')" -gt 0 ]; then left="$left $store"; fi
+  done
+  echo "${left# }"
+}
+a_store_is_rebuilt() { [ "$(words_left "${data_dir:-$work/data}")" != "$OLD_STORES" ]; }
+both_stores_are_rebuilt() { [ -z "$(words_left "${data_dir:-$work/data}")" ]; }
+rebuild_dictated() { [ "$(newest_done_text)" = "$reply" ]; }
+# rebuild_verdict <s: pressed> <s: dictated> <s: the words gone from the first store> <to-dos left>:
+# the dictation was pressed while the stores were held, and done well before either was free.
+rebuild_verdict() {
+  if [ $(($3 - $1)) -ge "$REBUILD_HOLD_S" ]; then
+    echo "the press came before the rebuild ($1, the words gone at $3): it proves nothing"
+  elif [ $(($3 - $2)) -lt "$REBUILD_MARGIN_S" ]; then
+    echo "the dictation was done at $2, not well before the rebuild's end at $3"
+  elif [ "$4" != 10000 ]; then
+    echo "$4 to-dos after the rebuild, not 10000"
+  fi
+}
+a_dictation_does_not_wait_for_the_rebuild() {
+  local why="" pressed done_at=0 gone
+  if a_store_is_rebuilt; then
+    why="the app answered only after a rebuild: its start waited"
+  else
+    # The store was opened before the driver answered, so its minute is over 60 s from now.
+    sleep 65
+    pressed=$(date +%s)
+    if ! press; then
+      why="the rig sent no press"
+    else
+      if until_n 30 rebuild_dictated; then done_at=$(date +%s); fi
+      if [ "$done_at" = 0 ]; then
+        why="no dictation in 30 s: '$(newest_done_text)'"
+      elif ! until_n 60 a_store_is_rebuilt; then
+        why="the deleted words are still in both files"
+      else
+        gone=$(date +%s)
+        say "#   dictated $((done_at - pressed)) s after the press, the words gone after $((gone - pressed)) s"
+        if until_n 30 both_stores_are_rebuilt; then
+          why=$(rebuild_verdict "$pressed" "$done_at" "$gone" \
+            "$(sqlite3 "${data_dir:-$work/data}/hyperme.sqlite3" "SELECT count(*) FROM task WHERE title LIKE 'kept%'")")
+        else
+          why="the deleted words are still in $(words_left "${data_dir:-$work/data}")"
+        fi
+      fi
+    fi
+  fi
+  report a_dictation_does_not_wait_for_the_rebuild "$why"
+}
+
 # --- #1333: History with history off, a page at a time -------------------------------------------
 #
 # The `historyoff` start: its first launch writes the config and makes the store; the run then
@@ -6345,6 +6485,7 @@ start_of() {
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
     history_off_loads_in_pages) echo historyoff ;;
+    a_dictation_does_not_wait_for_the_rebuild) echo rebuild ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out | panel_microphone_dictates) echo chat ;;

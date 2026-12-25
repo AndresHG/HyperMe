@@ -108,7 +108,7 @@ reached() {
   (
     setup "reached-$RANDOM" > /dev/null
     HOME="$work/home"
-    mkdir -p "$HOME/Downloads" "$work/panel"
+    mkdir -p "$HOME/Downloads" "$work/panel" "$work/logs" "$work/data/history/audio"
     command sleep 60 &
     pid=$!
     printf '[providers.rig-speech]\n' > "$work/data/config.toml"
@@ -142,8 +142,22 @@ reached() {
     restart_offered() { true; }
     next=""
     scenario() { printf "[providers.rig-speech]\n" > "$data_dir/config.toml"; }
-    ends() { command kill "$pid"; wait "$pid" 2> /dev/null; }
-    opens() { command sleep 60 & next=$!; scenario; }
+    ran() { echo "$1 $2" >> "$work/logs/runs.txt"; }
+    ran start "$pid"
+    ends() { ran exit "$pid"; command kill "$pid"; wait "$pid" 2> /dev/null; }
+    opens() { command sleep 60 & next=$!; ran start "$next"; scenario; }
+    # A dictation in progress, number 7, and what the store says of it after the restart.
+    allow_installed() { :; }
+    rig_post() { echo '{"sent":"press"}'; }
+    echo sound > "$work/data/history/audio/7.wav"
+    kept=1
+    sql() {
+      case "$1" in
+        *max*) echo 7 ;;
+        *"id = 7"*) echo "$kept" ;;
+        *) echo 1 ;;
+      esac
+    }
     installed_pids() { echo "$pid"; [ -z "$next" ] || echo "$next"; }
     installed_version() { echo 99.0.0; }
     press_relaunch() { ends; opens; }
@@ -199,6 +213,13 @@ reads 0 "the old panel without the switch is red" $back "$panels; start_installe
 reads 0 "a switch lost at a relaunch is red" $back "$panels; press_relaunch() { ends; opens; has=native; }"
 reads 0 "both panels at once are red" $back "$panels; start_installed() { has=both; }"
 reads 0 "with the switch, no reader proves nothing" $back "$panels; RIG_READER=''"
+# #1465
+reads 0 "a restart that skips the old copy's Exit is red" $setting 'ends() { command kill "$pid"; wait "$pid"; }'
+reads 0 "a new copy that starts before the old one's Exit is red" $setting 'press_restart() { opens; ends; }'
+reads 0 "a second copy that started and ended is red" $setting 'press_restart() { ends; opens; ran start 1; }'
+reads 0 "a dictation the restart lost is red" $setting 'kept=0'
+reads 0 "a dictation whose sound the restart lost is red" $setting 'press_restart() { rm "$work/data/history/audio/7.wav"; ends; opens; }'
+reads 0 "no dictation in progress at Restart is red" $setting 'in_progress() { false; }'
 }
 
 # A test that reads two things fails when only one of them is there.
@@ -831,6 +852,62 @@ slow_search() { # <rows while held> <the page reads the search once let go: yes 
 verdict_is 0 "#1455: a search typed during a slow read and listed once it ends is ok" slow_search 0 yes
 verdict_is 1 "#1455: a search nothing reads is red" slow_search 0 no
 verdict_is 1 "#1455: rows on the page while one is held are red" slow_search 2 yes
+# #1429: the rebuild nothing waits for (a_dictation_does_not_wait_for_the_rebuild, start `rebuild`).
+rebuild_says() { # <pressed> <dictated> <words gone> <to-dos left>
+  setup rebuild > /dev/null
+  [ -z "$(rebuild_verdict "$@")" ]
+}
+verdict_is 0 "#1429: a dictation done while the rebuild holds the stores is ok" rebuild_says 100 104 135 10000
+verdict_is 1 "#1429: a dictation done only after the rebuild is red" rebuild_says 100 136 135 10000
+verdict_is 1 "#1429: a dictation done just as the stores were free is red" rebuild_says 100 134 135 10000
+verdict_is 1 "#1429: a rebuild that was not held is red" rebuild_says 100 103 104 10000
+verdict_is 1 "#1429: a press before the rebuild proves nothing" rebuild_says 100 104 141 10000
+verdict_is 1 "#1429: a to-do lost in the rebuild is red" rebuild_says 100 104 135 9999
+# The whole check over two old stores as the app makes them, on a clock of its own: the dictation is
+# done at once, and 35 s after the press the named stores are rebuilt, as the app's starts do. A start
+# that is taken out leaves its store as it was, and the check is red.
+rebuild_run() { # <stores rebuilt...>
+  local dir store
+  setup rebuildrun > /dev/null
+  dir="$work/data"
+  reply="Thanks, Thursday at one works."
+  rm -f "$dir"/*.sqlite* "$work/rebuilt"
+  sqlite3 "$dir/hyperme.sqlite3" "PRAGMA journal_mode = WAL; CREATE TABLE task (id INTEGER PRIMARY KEY, title TEXT NOT NULL,
+    notes TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER, arrived_day TEXT NOT NULL)" > /dev/null
+  sqlite3 "$dir/dictionary.sqlite" "CREATE TABLE entry (id INTEGER PRIMARY KEY, written TEXT NOT NULL,
+    position INTEGER NOT NULL, source TEXT NOT NULL, created_ms INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0)"
+  old_stores_seeded "$dir" || { echo "not seeded"; return 1; }
+  echo 0 > "$work/clock"
+  rebuilt=("$@")
+  date() { cat "$work/clock"; }
+  sleep() {
+    local by=$1
+    if [ "$by" != 65 ]; then by=1; fi
+    echo $(($(cat "$work/clock") + by)) > "$work/clock"
+    if [ "$(cat "$work/clock")" -ge 100 ] && [ ! -e "$work/rebuilt" ]; then
+      : > "$work/rebuilt"
+      for store in ${rebuilt[@]+"${rebuilt[@]}"}; do sqlite3 "$work/data/$store" "VACUUM"; done
+    fi
+  }
+  press() { true; }
+  forbidden_lines() { :; }
+  newest_done_text() { echo "$reply"; }
+  a_dictation_does_not_wait_for_the_rebuild > /dev/null
+  grep -v 'after the press' "$tap" | tr -s '\n ' ' '
+}
+rebuild_run_says() { # <case> <what the check prints> <stores rebuilt...>
+  local name=$1 want=$2 got
+  shift 2
+  got=$(rebuild_run "$@")
+  if [ "$got" = "$want " ]; then pass "$name"; else fail "$name (got '$got')"; fi
+}
+check=a_dictation_does_not_wait_for_the_rebuild
+rebuild_run_says "#1429: both stores rebuilt is ok" "ok $check" hyperme.sqlite3 dictionary.sqlite
+rebuild_run_says "#1429: the dictionary's rebuild not started is red" \
+  "not ok $check # the deleted words are still in dictionary.sqlite" hyperme.sqlite3
+rebuild_run_says "#1429: the to-dos' rebuild not started is red" \
+  "not ok $check # the deleted words are still in hyperme.sqlite3" dictionary.sqlite
+rebuild_run_says "#1429: no rebuild started is red" "not ok $check # the deleted words are still in both files"
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
