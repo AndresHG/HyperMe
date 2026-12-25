@@ -12,7 +12,7 @@ All notable changes to HyperMe are recorded here. The format follows
 - While HyperMe pastes a dictation, your iPhone and your other Macs are no longer offered it. What
   you copy still reaches them, also when HyperMe copies the words instead of pasting them (#1467).
 - A password you copied is no longer offered to your iPhone and your other Macs after a dictation, if
-  the app you copied it from marks it as a password (#1473).
+  the app you copied it from marks it as private. Some password managers mark all you copy (#1473).
 
 ## [0.3.4] - 2026-12-23
 

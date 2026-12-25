@@ -291,8 +291,8 @@ mod tests {
         board.clearContents();
     }
 
-    /// #1473 AC-2: the mark a password manager sets, with no data (MacPass) or an empty text
-    /// (Strongbox, Bitwarden), is still there after a paste, with the password.
+    /// #1473 AC-2: the mark a password manager sets, with no data (MacPass, Chromium) or an empty
+    /// text (Strongbox, Bitwarden), is still there after a paste, with the password.
     #[test]
     fn a_password_keeps_its_mark_when_it_is_put_back() {
         let mark = NSString::from_str(CONCEALED);
@@ -304,6 +304,8 @@ mod tests {
             } else {
                 board.setData_forType(None, &mark);
             }
+            let marked = board.types().unwrap().containsObject(&mark);
+            assert!(marked, "macOS did not add the mark; with data: {with_data}");
             let saved = items_of(&board);
 
             write_text_to(&board, "invented words", Reach::ThisMac).unwrap();
