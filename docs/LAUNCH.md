@@ -8,7 +8,7 @@ checklist so a later session can tick it off. State on 25 November 2026.
 | Item | State |
 | --- | --- |
 | Licence, MIT OR Apache-2.0 | Done (PR 22) |
-| README with pitch, status and positioning | Done; copilot-first headline chosen by the owner ([PITCH.md](PITCH.md)) |
+| README with pitch, status and positioning | Done; opens with the line the owner chose, "Your personal assistant for work: say it, and it's done" ([PITCH.md](PITCH.md#one-line)) |
 | Pitch, elevator pitch, claims ledger | Done: [PITCH.md](PITCH.md) |
 | Contributing, spec-first and test-first rules | Done (PR 22), labels added |
 | Code of conduct | Done: Contributor Covenant 2.1; reports through GitHub private reporting (owner's choice) |

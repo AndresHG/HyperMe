@@ -12,7 +12,7 @@ documents trace back to it:
 | Document | Says | Wins on |
 | --- | --- | --- |
 | `docs/PRD.md` (this file) | What, why, for whom: users, jobs, principles, features and priority, non-goals, success, privacy | Product scope and priority |
-| [VISION.md](VISION.md) | Where it is going: what HyperMe is (a personal assistant), its three pillars, the knowledge base and the direction past 0.5 | The vision and its direction |
+| [VISION.md](VISION.md) | Where it is going: what HyperMe is (a personal assistant), the knowledge base and the direction past 0.5 | The vision and its direction |
 | [ROADMAP.md](ROADMAP.md) | When: phases, their order and their gates | Order and gates |
 | `specs/<issue>-<slug>/` | How, per phase or feature: requirements (`R-n`), acceptance criteria (`AC-n`), design | Behaviour of one feature |
 | [UX.md](UX.md) | How it looks and feels | Surfaces, copy, settings layout |
@@ -26,9 +26,9 @@ this file first.
 
 ## 1. Product in one paragraph
 
-The concept is a personal assistant for your workday that you talk to: proactive, voice first, and learning over time ([VISION.md](VISION.md), owner, 22 December 2026).
+The concept is a personal assistant for your workday that you talk to ([VISION.md](VISION.md), owner, 22 December 2026).
 
-HyperMe is a small, open-source desktop copilot that you drive with your voice. You hold one
+HyperMe is a small, open-source desktop assistant that you drive with your voice. You hold one
 key and speak. If you are writing, clean text lands at your cursor, faster than you could type
 it. If you start with "Hyper, …", it answers a short question, prepares an action in your tools
 and shows it before anything leaves the app, or turns your meeting into notes and tickets. It runs on your own keys, keeps your data on your Mac, and stays light enough to
@@ -373,7 +373,7 @@ Asked in the interview of 26 November 2026. Recommendations first.
 | Q-13 | Adopt the trial and baseline checks as gates ([RESEARCH.md](RESEARCH.md) section 1.3) | Drop as gates; the Wispr comparison covers the baseline | Decided 26 November 2026: drop both; read how Handy, Omi and OpenWhispr are built for ideas only |
 | Q-17 | Does onboarding offer "Continue with ChatGPT" for answers beside the recommended keys, or only in Settings | Offer it in onboarding as an option once latency is measured; keep the recommended keys as the default | Open; decide with the phase 3 spec ([competitor research](research/2026-11-26-competitors-and-plan-sign-in.md)) |
 | DD-1 to DD-7 | Deep runs: when, what is sent, what the agent may use, how the user picks, keeping a thread, which account pays, the earlier decisions they change | As in the [research](research/2026-12-02-deep-drafts.md) | Decided 2 December 2026: as recommended, except DD-3: everything in the agent's own setup, read-only, with HyperMe still sending the relevant thread |
-| V-1 to V-14 | The vision: what HyperMe is, for whom, the pillars, the knowledge base, the direction past 0.5, the story | Interview of 22 December 2026 | Decided 22 December 2026: see [VISION.md](VISION.md). V-2 amends Q-4 (no group first); V-8 and V-9 amend M-1 and E-1 to E-12 (facts without approval from some sources); V-12 moves memory and the knowledge base to 0.6, before 1.0 |
+| V-1 to V-14 | The vision: what HyperMe is, for whom, how it behaves, the knowledge base, the direction past 0.5, the story | Interview of 22 December 2026 | Decided 22 December 2026: see [VISION.md](VISION.md). V-2 amends Q-4 (no group first); V-8 and V-9 amend M-1 and E-1 to E-12 (facts without approval from some sources); V-12 moves memory and the knowledge base to 0.6, before 1.0 |
 | Q-18 | What other people's copies of HyperMe may send about their use (telemetry, crash reports, diagnostics) | No telemetry in version 1: traces stay on the Mac, a Diagnostics view, and a **Report a problem** bundle the user previews and attaches to an issue; opt-in signals reconsidered after the first release | Decided 27 November 2026: as recommended ([research](research/2026-11-27-telemetry-and-tracing.md)) |
 
 ## 13. Contradictions found in the existing documents
