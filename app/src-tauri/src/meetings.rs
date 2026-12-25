@@ -62,6 +62,8 @@ pub struct MeetingPage {
     /// The notes could be made, but only a server on this Mac may read and none is chosen.
     pub no_server: bool,
     pub sound_gone: bool,
+    /// Some side has a file with sound in it now, so the page may say that it is kept.
+    pub has_sound: bool,
     /// Offered for deletion (R-42): `short`, `no_words`, or empty.
     pub worthless: &'static str,
     /// The summary, the decisions and the open items, without the removed ones.
@@ -74,6 +76,8 @@ pub struct MeetingPage {
     pub not_read: bool,
     /// What that try found on each side, if it got to know. `sides` are of the text shown.
     pub tried: Vec<MeetingSide>,
+    /// The language of that try, `es` or `en`; empty when it did not hear the sound to its end.
+    pub tried_in: &'static str,
     /// Its sound is the only copy of what was said, so only the user deletes it.
     pub never_read: bool,
     /// The language it is read in: `es` or `en`.
@@ -255,6 +259,13 @@ pub struct Kept {
     pub turns: Vec<Turn>,
     pub items: Vec<Item>,
     pub guests: Vec<Guest>,
+    /// Some side has a file with sound in it.
+    pub has_sound: bool,
+}
+
+/// `es` or `en`.
+fn code(language: &str) -> &'static str {
+    proposed_language(Some(language), None).code()
 }
 
 fn side(read: &ReadSide) -> MeetingSide {
@@ -326,6 +337,7 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         button,
         no_server,
         sound_gone: meeting.sound == Sound::Gone,
+        has_sound: meeting.sound == Sound::Kept && kept.has_sound,
         worthless: match meeting.ended_ms {
             Some(_) if silent => "no_words",
             Some(_) if meeting.is_short() => "short",
@@ -336,10 +348,11 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         gaps: meeting.gaps.iter().map(gap).collect(),
         not_read: meeting.not_read.is_some(),
         tried: meeting.tried.iter().map(side).collect(),
+        tried_in: meeting.tried_language.as_deref().map_or("", code),
         never_read: meeting.ended_ms.is_some()
             && meeting.sound == Sound::Kept
             && meeting.reading.is_none(),
-        language: proposed_language(Some(&meeting.start.language), None).code(),
+        language: code(&meeting.start.language),
         turns: kept.turns.iter().filter(|t| !t.erased).map(turn).collect(),
         id: listed.id,
         title: listed.title,
@@ -748,6 +761,7 @@ mod mac {
             turns: store.turns(&id).map_err(words)?,
             items: store.items(&id).map_err(words)?,
             guests: store.guests(&id).map_err(words)?,
+            has_sound: store.has_sound(&id),
         };
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
         Ok(page(&kept, &config, sign(&app, &id).as_deref()))
@@ -960,6 +974,7 @@ mod tests {
             gaps: vec![],
             not_read: None,
             tried: vec![],
+            tried_language: None,
         }
     }
 
@@ -982,6 +997,7 @@ mod tests {
             turns: vec![],
             items: vec![],
             guests: vec![],
+            has_sound: true,
         }
     }
 
@@ -1177,9 +1193,28 @@ mod tests {
         let mut again = meeting(MeetingCleanup::Cloud);
         again.sides = both(Had::Words, Had::Words).to_vec();
         again.tried = both(Had::SoundNoWords, Had::Silence).to_vec();
+        again.tried_language = Some("es-ES".into());
         let shown = page(&kept(again, failed), &config("cloud", ""), None);
         assert!(shown.sides.iter().all(|s| s.had == "words"));
         assert_eq!(shown.tried[0].had, "sound_no_words");
+        assert_eq!((shown.tried_in, shown.language), ("es", "en"));
+        assert_eq!(shown.worthless, "");
+    }
+
+    /// AC-19 (R-30): the page is told that there is sound only when a file of it is there and it
+    /// was not deleted.
+    #[test]
+    fn the_page_knows_whether_there_is_sound() {
+        for (sound, file, there) in [
+            (Sound::Kept, true, true),
+            (Sound::Kept, false, false),
+            (Sound::Gone, true, false),
+        ] {
+            let mut call = kept(meeting(MeetingCleanup::Cloud), vec![]);
+            call.meeting.sound = sound;
+            call.has_sound = file;
+            assert_eq!(page(&call, &config("cloud", ""), None).has_sound, there);
+        }
     }
 
     /// AC-19: what the store keeps of a call with one side missing and a gap in the other reaches
@@ -1224,6 +1259,7 @@ mod tests {
             turns: store.turns(&id).unwrap(),
             items: vec![],
             guests: vec![],
+            has_sound: store.has_sound(&id),
         };
         let shown = page(&kept, &config("cloud", ""), None);
         let had: Vec<_> = shown.sides.iter().map(|s| (s.side, s.had)).collect();
@@ -1236,6 +1272,7 @@ mod tests {
         assert_eq!(shown.gaps.len(), 1);
         assert_eq!(shown.turns[0].words, "See you");
         assert!(shown.tried.is_empty());
+        assert!(!shown.has_sound, "no file was ever written");
 
         let run = store.begin(&id, Step::Read, "fake", "fake", true, 6);
         let none = [TurnSide::Me, TurnSide::Them].map(|side| ReadSide {

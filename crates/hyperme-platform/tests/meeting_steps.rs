@@ -499,6 +499,39 @@ async fn another_language_reads_and_notes_again() {
     assert_eq!(place.asked().len(), 2);
 }
 
+/// AC-12, AC-19 (R-19, R-30): another language that gives no words leaves the text, the notes and
+/// the language of before, and the sound can be read again in either.
+#[tokio::test]
+async fn another_language_with_no_words_changes_nothing() {
+    use TurnSide::{Me, Them};
+    let place = Place::new("language-no-words");
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    let (words, items) = (place.words(&id), place.store.items(&id).unwrap());
+    let languages = || {
+        let meeting = place.store.meeting(&id).unwrap().unwrap();
+        (meeting.start.language, meeting.tried_language)
+    };
+    let quiet = [(Me, vec![HUSH]), (Them, vec![HUSH])];
+    place.sound(&quiet);
+    assert!(place.store.set_language(&id, "es-ES").unwrap());
+    assert!(place.steps.read_again(&id).await.is_err());
+    assert_eq!(languages(), ("en-US".into(), Some("es-ES".into())));
+    assert_eq!(place.words(&id), words);
+    assert_eq!(place.store.items(&id).unwrap(), items);
+
+    let read = || std::mem::take(&mut *place.reader.languages.lock().unwrap());
+    let _ = read();
+    place.sound(&[(Me, vec![REPORT]), (Them, vec![HUSH])]);
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(read(), ["en-US", "en-US"]);
+    assert_eq!(languages(), ("en-US".into(), None));
+    assert!(place.store.set_language(&id, "es-ES").unwrap());
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(read(), ["es-ES", "es-ES"]);
+    assert_eq!(languages(), ("es-ES".into(), None));
+}
+
 /// AC-16: with no language model the sound waits, and is read when the model arrives. The same when
 /// the recognizer cannot say if it is ready. Until then the meeting says why.
 #[tokio::test]

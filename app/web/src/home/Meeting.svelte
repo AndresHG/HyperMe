@@ -60,11 +60,12 @@
   const lastRemoved = $derived(removed.at(-1));
   const otherLanguage = $derived(view?.language === 'es' ? 'en' : 'es');
 
+  // The last try heard the sound to its end and found no words, and the text shown is of one before.
+  const noWords = $derived(read?.state === 'failed' && !!view?.tried_in && view.turns.length > 0);
   const readProblem = $derived.by(() => {
     if (!view || reading || read?.state === 'done' || read?.state === 'empty') return '';
-    // With no sound on any side there is nothing to keep.
-    const none = view.tried.length > 0 && view.tried.every((s) => s.had === 'no_file');
-    const kept = view.never_read && !none ? ' Its sound is kept until you delete the meeting.' : '';
+    const kept = view.never_read && view.has_sound ? ' Its sound is kept until you delete the meeting.' : '';
+    if (noWords) return `Read in ${LANGUAGES[view.tried_in]}, the sound gave no words. The text of before stays.`;
     if (read?.state === 'failed') return `The sound could not be read.${kept}`;
     if (view.not_read) return `The recognizer on this Mac was not ready, so the sound has not been read.${kept}`;
     return view.turns.length ? `The sound has not been read in ${LANGUAGES[view.language]} yet.` : 'The sound has not been read yet.';
@@ -77,7 +78,7 @@
   const tried = $derived.by(() => {
     if (!view || !readProblem) return [];
     // `readProblem` has said it already when there was never a text.
-    const kept = view.sound_gone || view.never_read ? '' : ' Its sound is kept.';
+    const kept = !view.has_sound || view.never_read ? '' : ' Its sound is kept.';
     return view.tried.flatMap(({ side, had }) => {
       if (had === 'sound_no_words') return [`${whose(side)} has sound, but no words were found in it.${kept}`];
       return had === 'no_file' ? [`${whose(side)} has no sound file, or an empty one.`] : [];
@@ -87,11 +88,11 @@
   // What the text does not have, one sentence each. A side that was only silent needs none.
   const missing = $derived.by(() => {
     if (!view || !closed) return [];
-    const { sides, gaps, sound_gone } = view;
+    const { sides, gaps, has_sound } = view;
     const ofSides = sides.flatMap(({ side, had }) => {
-      if (had === 'sound_no_words') return [`${whose(side)} had sound, but no words were found in it.${sound_gone ? '' : ' Its sound is kept.'}`];
+      if (had === 'sound_no_words') return [`${whose(side)} had sound, but no words were found in it.${has_sound ? ' Its sound is kept.' : ''}`];
       if (had !== 'no_file') return [];
-      const other = !sound_gone && sides.some((s) => s.side !== side && s.had !== 'no_file');
+      const other = has_sound && sides.some((s) => s.side !== side && s.had !== 'no_file');
       const kept = side === 'me' ? " The others' sound is kept." : ' Your sound is kept.';
       return [`${whose(side)} is missing from the text, because its sound file is not there.${other ? kept : ''}`];
     });
@@ -391,7 +392,7 @@
         {:else if readProblem}
           <div class="now" id="not-read">
             <p class="gap">{readProblem}</p>
-            {#if !view.sound_gone}<Button disabled={busy !== ''} onclick={readAgain}>{read?.state === 'failed' ? 'Try again' : 'Read it now'}</Button>{/if}
+            {#if !view.sound_gone}<Button disabled={busy !== ''} onclick={readAgain}>{noWords ? `Read it in ${LANGUAGES[view.language]} again` : read?.state === 'failed' ? 'Try again' : 'Read it now'}</Button>{/if}
           </div>
         {/if}
         {#each tried as sentence (sentence)}<p class="missing">{sentence}</p>{/each}

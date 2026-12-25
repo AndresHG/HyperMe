@@ -7675,7 +7675,7 @@ test('pill-event-card', async ({ page }) => {
 // HYPERME_MEETINGS=1 (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
   id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '',
-  notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, worthless: '',
+  notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, has_sound: true, worthless: '',
   steps: [
     { step: 'read', state: 'done', by: 'Apple', older: false, left_out: 0 },
     { step: 'notes', state: 'done', by: 'Groq', older: false, left_out: 0 },
@@ -7686,7 +7686,7 @@ const meeting = (over = {}) => ({
     { id: 3, kind: 'open', text: 'Buy the seeds', owner: 'Me', mine: true, due: '2026-12-01', due_said: 'Tuesday', accepted: false, quotes: [{ turn: 11, words: 'I will buy the seeds', side: 'me', at: 5000, heard: '' }] },
     { id: 4, kind: 'open', text: 'Bring 15 pots', owner: '', mine: false, due: '', due_said: '', accepted: false, quotes: [{ turn: 99, words: 'bring 15 pots', side: 'them', at: 70000, heard: 'bring 50 pots' }] },
   ],
-  sides: [{ side: 'me', had: 'words' }, { side: 'them', had: 'words' }], gaps: [], not_read: false, tried: [], never_read: false, language: 'en',
+  sides: [{ side: 'me', had: 'words' }, { side: 'them', had: 'words' }], gaps: [], not_read: false, tried: [], tried_in: '', never_read: false, language: 'en',
   turns: [{ id: 11, side: 'me', at: 5000, words: 'I will buy the seeds.' }, { id: 12, side: 'them', at: 65000, words: 'Yes, we plant tomatoes.' }],
   ...over,
 });
@@ -8059,7 +8059,7 @@ test('meeting-failed-sides', async ({ page }) => {
   await expect(page.locator('#not-read')).toContainText('Its sound is kept until you delete the meeting.');
   await expect(said).toHaveText(['Your side has sound, but no words were found in it.', "The others' side has no sound file, or an empty one."]);
   await expect(page.locator('#worthless')).toHaveCount(0);
-  await refreshMeeting(page, tried('no_file', 'no_file'));
+  await refreshMeeting(page, { ...tried('no_file', 'no_file'), has_sound: false });
   await expect(said).toHaveText(['Your side has no sound file, or an empty one.', "The others' side has no sound file, or an empty one."]);
   await expect(page.locator('#not-read')).not.toContainText('is kept');
   await refreshMeeting(page, { ...meeting({ steps: [failed[0], notes], not_read: true }), ...tried('silence', 'sound_no_words') });
@@ -8067,9 +8067,36 @@ test('meeting-failed-sides', async ({ page }) => {
   await expect(page.locator('#turns li')).toHaveCount(2);
 });
 
+// AC-19 (R-30, R-42): another language that gave no words leaves the text, the notes and the language
+// of before, and the page says so; the sound can be read again in either.
+test('meeting-other-language-no-words', async ({ page }) => {
+  const [read, notes] = meeting().steps;
+  await openMeetings(page, meeting({
+    language: 'es', steps: [{ ...read, state: 'failed' }, notes], not_read: true, tried_in: 'en',
+    tried: [{ side: 'me', had: 'silence' }, { side: 'them', had: 'silence' }],
+  }));
+  await expect(page.locator('#not-read')).toContainText('Read in English, the sound gave no words. The text of before stays.');
+  await expect(page.locator('#worthless')).toHaveCount(0);
+  await expect(page.locator('#turns li')).toHaveCount(2);
+  await expect(page.locator('#language')).toContainText('Language: Spanish');
+  await expect(page.locator('#language').getByRole('button', { name: 'Read it in English' })).toBeVisible();
+  await page.locator('#not-read').getByRole('button', { name: 'Read it in Spanish again' }).click();
+  expect(await sent(page, 'meetings_read_again')).toEqual([{ id: 'm1' }]);
+});
+
+// AC-19 (R-30): a sound that was never read is said to be kept only when there is some.
+test('meeting-no-sound-not-kept', async ({ page }) => {
+  const [read, notes] = meeting().steps;
+  const waiting = { state: 'to_read', lines: [], turns: [], sides: [], never_read: true, steps: [{ ...read, state: 'waiting' }, { ...notes, state: 'waiting' }] };
+  await openMeetings(page, meeting({ ...waiting, not_read: true }));
+  await expect(page.locator('#not-read')).toContainText('was not ready, so the sound has not been read. Its sound is kept');
+  await refreshMeeting(page, { has_sound: false });
+  await expect(page.locator('#not-read')).not.toContainText('is kept');
+});
+
 // AC-19 (R-43): with its sound gone the page says so, promises no sound and reads nothing again.
 test('meeting-sound-gone', async ({ page }) => {
-  await openMeetings(page, meeting({ sound_gone: true, sides: [{ side: 'me', had: 'sound_no_words' }, { side: 'them', had: 'words' }] }));
+  await openMeetings(page, meeting({ sound_gone: true, has_sound: false, sides: [{ side: 'me', had: 'sound_no_words' }, { side: 'them', had: 'words' }] }));
   await expect(page.locator('#steps')).toContainText('The sound of this meeting is gone. Its text and notes stay.');
   await expect(page.locator('#steps')).not.toContainText('is kept');
   await expect(page.locator('#not-read')).toHaveCount(0);
