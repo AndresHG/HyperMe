@@ -611,12 +611,12 @@ lists are `LazyVStack`s, not `List`, which builds every row on macOS
 (`--color-content-bg`, #1e1e1e in the dark scheme), and its lines, fills and text take that sheet's
 tokens too (`.sheet-frame`, `QuickSheet.svelte`), as the mockups draw them: a Draft that
 takes the panel's place has the same colours, and there is no `NSVisualEffectView` *(default, 25
-December 2026, owner may veto)*. Liquid Glass is not used, since the app supports macOS 13. The
+December 2026, owner may veto)*. Liquid Glass is not used, since the app supports macOS 14.2 (13 when this was written, #1477). The
 panel's `canBecomeKey` follows Rust's `focus_box`
 ([Apple](https://developer.apple.com/documentation/appkit/nspanel/becomeskeyonlyifneeded)).
 
 No floating-panel library is used: the ones found are small projects with few users (prior art
-notes), and the subclass needed is short. The minimum stays macOS 13 (`Package.swift`).
+notes), and the subclass needed is short. The minimum stayed macOS 13 then; it is 14.2 since #1477 (`Package.swift`).
 
 ### 7.4 Risks, and how slice 0 settles them
 
@@ -983,7 +983,7 @@ has no rules per tab to split. Swift test names carry XCTest's `test` prefix
 - **Moving the panel apart from Hyper**, or dragging Hyper by the panel's header (spec 391's
   non-goal stands; the design pass offered it as an option, and it is not recommended).
 - **Linux and Windows panels** (section 7.5).
-- **Liquid Glass**: the app supports macOS 13.
+- **Liquid Glass**: the app supports macOS 14.2 and later.
 
 ## 12. What this replaces in spec 391
 
