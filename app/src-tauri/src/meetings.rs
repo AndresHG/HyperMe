@@ -1179,7 +1179,7 @@ mod mac {
     }
 
     /// While this meeting is recorded, what the red sign says: empty when all is well.
-    fn sign(app: &AppHandle, id: &MeetingId) -> Option<String> {
+    fn sign<R: Runtime>(app: &AppHandle<R>, id: &MeetingId) -> Option<String> {
         let shown = app.try_state::<Meetings>()?.inbox.shown()?;
         let recorded = shown.meeting.filter(|meeting| meeting.id == *id)?;
         Some(cannot_hear(&recorded.sides, macos_asks()))
@@ -1214,7 +1214,7 @@ mod mac {
 
     /// Home's window is gone: a question left open deletes nothing, and the steps go on. On a thread
     /// that does not draw, since it is written down.
-    pub fn home_closed(app: &AppHandle) {
+    pub fn home_closed<R: Runtime>(app: &AppHandle<R>) {
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let Some(meetings) = app.try_state::<Meetings>() else {
@@ -1292,8 +1292,15 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_page(app: AppHandle, id: String) -> Result<MeetingPage, String> {
+        page_of(&app, MeetingId(id))
+    }
+
+    pub(super) fn page_of<R: Runtime>(
+        app: &AppHandle<R>,
+        id: MeetingId,
+    ) -> Result<MeetingPage, String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
-        let (store, id) = (&meetings.store, MeetingId(id));
+        let store = &meetings.store;
         let kept = Kept {
             meeting: store.meeting(&id).map_err(words)?.ok_or(GONE)?,
             steps: meetings.steps(&id).map_err(words)?,
@@ -1302,8 +1309,8 @@ mod mac {
             guests: store.guests(&id).map_err(words)?,
             has_sound: store.has_sound(&id),
         };
-        let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-        let sign = sign(&app, &id);
+        let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+        let sign = sign(app, &id);
         let asks_again = meetings.asked.asks_again(&id, sign.is_some());
         if asks_again {
             // The page says when it is left, `meetings_go_on`.
