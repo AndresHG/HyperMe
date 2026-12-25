@@ -16,6 +16,7 @@ pub mod intake_store;
 #[cfg(target_os = "macos")]
 pub mod keychain;
 pub mod knowledge_store;
+pub mod learning;
 pub mod log_file;
 pub mod microphone;
 pub mod native_bubble;

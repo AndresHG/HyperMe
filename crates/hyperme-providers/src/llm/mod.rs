@@ -118,7 +118,8 @@ async fn read_events(
 
 /// The error for an answer the output cap cut off (R-1d).
 fn cut_off(host: &ChatHost, model: &str) -> Error {
-    stopped(host, model, "the answer was cut off at the token limit")
+    let what = "the answer was cut off at the token limit";
+    host.error(ErrorKind::CutOff, format!("{model}: {what}"))
 }
 
 /// The error for a provider's error reported after the answer started (R-1d): it names the

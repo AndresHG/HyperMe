@@ -28,6 +28,8 @@ pub enum ErrorKind {
     Limited,
     /// A local device or OS service failed: microphone, clipboard.
     Device,
+    /// The answer reached the most it may have and stopped halfway.
+    CutOff,
     /// Anything else the provider answered.
     Other,
 }

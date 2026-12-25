@@ -226,7 +226,7 @@ pub(crate) fn kind_words(kind: ErrorKind) -> &'static str {
         ErrorKind::Busy => "the provider is busy",
         ErrorKind::Limited => "the provider's limit is reached",
         ErrorKind::Device => "a device failed",
-        ErrorKind::Other => "the provider answered with an error",
+        ErrorKind::CutOff | ErrorKind::Other => "the provider answered with an error",
     }
 }
 
