@@ -426,6 +426,20 @@ test('today takes a to-do that comes back in place', async ({ page }) => {
   expect(await looks()).toBe(1);
 });
 
+// Specs/1291-alerts AC-6 (R-9): a sync redraws an open Home, and that is not a look at Today, which would
+// let go of an alert that is up. Going to the page is one, also after a redraw.
+test('today redrawn by the app is not a look', async ({ page }) => {
+  await open(page, 'home.html#home');
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed').map((e) => e.payload));
+  await expect.poll(looks).toEqual(['today']);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'home'));
+  await expect.poll(looks).toEqual(['today', 'today-redrawn']);
+  await page.evaluate(() => { location.hash = 'history'; });
+  await expect(page.locator('#page-home')).toHaveCount(0);
+  await page.evaluate(() => { location.hash = 'home'; });
+  await expect.poll(looks).toEqual(['today', 'today-redrawn', 'today']);
+});
+
 // Specs/1291-alerts AC-15 (R-30 to R-32, R-34; #531 AC-5, AC-6): the to-dos that are not for now sit
 // under a thin line below today's, with no heading, the next to come back first, three of them and
 // "Show n more"; today's number leaves them out. Such a row is quieter, with when it returns at its

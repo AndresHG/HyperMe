@@ -103,7 +103,7 @@ pub struct HomeChanged;
 #[tauri_specta(event_name = "home://retry")]
 pub struct HomeRetry(pub crate::home::RetryEvent);
 
-/// A Home block (or `today`) was on screen, sent by the page (R-21, R-22).
+/// A Home block (or `today`, or `today-redrawn`) was on screen, sent by the page (R-21, R-22).
 #[derive(Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "home://block-viewed")]
 pub struct HomeBlockViewed(pub String);

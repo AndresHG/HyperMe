@@ -239,10 +239,11 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         use tauri_specta::Event as _;
         let app = app.clone();
         crate::events::HomeBlockViewed::listen_any(&app.clone(), move |event| {
-            if event.payload.0 != "today" {
-                return;
+            match page_look(&event.payload.0) {
+                Some(PageLook::Opened) => today_seen(&app),
+                Some(PageLook::Redrawn) => today_shown(&app),
+                None => {}
             }
-            today_seen(&app);
         });
     }
     let app = app.clone();
@@ -445,6 +446,30 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
     {
         plan_nudges(app);
     }
+    today_shown(app);
+}
+
+/// What Home's Home page says of Today with `HomeBlockViewed`.
+#[derive(Debug, PartialEq, Eq)]
+enum PageLook {
+    /// The user went to the page.
+    Opened,
+    /// HyperMe redrew it where it was, after a sync or a voice command.
+    Redrawn,
+}
+
+fn page_look(payload: &str) -> Option<PageLook> {
+    match payload {
+        "today" => Some(PageLook::Opened),
+        "today-redrawn" => Some(PageLook::Redrawn),
+        _ => None,
+    }
+}
+
+/// Today is on screen, opened or redrawn: what is new there clears. An alert that is up stays: a
+/// Home left open behind another app is redrawn by every sync, and nobody looked (specs/1291-alerts,
+/// R-9).
+fn today_shown(app: &tauri::AppHandle) {
     {
         // A read of Today that began before this look no longer sets the dot (review of PR 538).
         let mut reads = lock_reads();
