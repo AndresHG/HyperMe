@@ -629,11 +629,18 @@ fn a_check_at_the_full_size() {
         request.read(Some("google"), &text, &[]);
     }
     println!("ten reads: {:?}", start.elapsed());
-    for search in ["release invoice", "Ana budget", "ticket summary"] {
+    // What each does beside the one before it says where the time goes.
+    for (search, does, passes) in [
+        ("Ana", "addresses and phones alone", true),
+        ("release invoice", "and copies", true),
+        ("Ana budget", "copies only with what left before", true),
+        ("ticket summary", "copies of both", true),
+        ("restaurants", "copies, and words written as one", false),
+    ] {
         let start = Instant::now();
         let answer = ask(&mut request, "github", &query(search));
-        println!("the check of {search:?}: {:?}", start.elapsed());
-        assert!(answer.is_ok(), "{search}");
+        println!("the check of {search:?} ({does}): {:?}", start.elapsed());
+        assert_eq!(answer.is_ok(), passes, "{search}");
     }
 }
 

@@ -23,11 +23,11 @@
 //! should try the surname), two words that were read written as one (`MacBookPro` for MacBook Pro), and a
 //! time of day in a field, which is more than three words: our code is to make those.
 //!
-//! Its cost: most is worked out once, when a source is read; a check then goes over what was read twice,
-//! or four times when the request has sent other words before: at most three calls add one, and their six
-//! orders, in two forms each, are looked for in one pass. After ten full reads that took seconds in a
-//! build that is not optimised; `a_check_at_the_full_size` measures it in a release build. The caller
-//! (slice 6) must run `read` and `check` off the async worker, in `spawn_blocking`.
+//! Its cost: most is worked out once, when a source is read; a check then goes over what was read
+//! twice, with its marks and without. What the request has sent before is looked for in the same passes: at
+//! most three calls add a word, and there are six orders of them, in two forms each. After ten full reads
+//! that took seconds in a build that is not optimised; `a_check_at_the_full_size` measures it in a release
+//! build. The caller (slice 6) must run `read` and `check` off the async worker, in `spawn_blocking`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -285,17 +285,12 @@ impl Request {
         if self.contact(call.source, &text) {
             return Err(Stopped::Contact);
         }
-        if self.copied(call.source, std::slice::from_ref(&text)) || self.joined(call.source, &text)
-        {
-            return Err(Stopped::Copied);
-        }
         let (others, new) = self.others(&sent.words);
-        if self.others.len() + others.len() > OTHERS {
-            return Err(Stopped::TooManyWords);
-        }
-        if !others.is_empty() {
+        let fits = self.others.len() + others.len() <= OTHERS;
+        let mut compared = vec![vec![text.clone()]];
+        let mut slices = self.added.clone();
+        if fits && !others.is_empty() {
             // A copy may leave in slices too, the last one first. Each added a word, so they are few.
-            let mut slices = self.added.clone();
             slices.push([sent.words.join(" "), new]);
             // Whole, a word that left before is in its place (`from ana`, `release from mark`, `velez`);
             // without it, it does not part the rest (`release from mark`, `from velez`).
@@ -303,11 +298,17 @@ impl Request {
                 let slices: Vec<String> = slices.iter().map(|slice| slice[form].clone()).collect();
                 orders(&slices)
             });
-            if slices.len() > 1 && self.copied(call.source, &forms.concat()) {
-                return Err(Stopped::Copied);
+            if slices.len() > 1 {
+                compared.push(forms.concat());
             }
-            self.added = slices;
         }
+        if self.copied(call.source, &compared) || self.joined(call.source, &text) {
+            return Err(Stopped::Copied);
+        }
+        if !fits {
+            return Err(Stopped::TooManyWords);
+        }
+        self.added = slices;
         self.others.extend(others);
         self.sent.push(text);
         Ok(Allowed(arguments))
@@ -493,17 +494,28 @@ impl Request {
         self.his.contains_key(&folded(word))
     }
 
-    /// Whether 20 characters in a row of one of `texts` are a copy, but for his own words.
-    fn copied(&self, source: &str, texts: &[String]) -> bool {
-        let mut his: Vec<String> = texts.iter().flat_map(|text| self.his_parts(text)).collect();
-        his.push(latin(&self.said));
-        let read = elsewhere(&self.read.texts, source).map(|text| ((), text));
-        // What cannot be compared counts as one.
-        let texts = texts
+    /// Whether 20 characters in a row of a text of `groups` are a copy, but for his own words in that
+    /// group.
+    fn copied(&self, source: &str, groups: &[Vec<String>]) -> bool {
+        let mut ready: Vec<(Vec<Outgoing>, Vec<String>)> = Vec::new();
+        for texts in groups {
+            let mut his: Vec<String> = texts.iter().flat_map(|text| self.his_parts(text)).collect();
+            his.push(latin(&self.said));
+            let texts = texts
+                .iter()
+                .map(|text| Outgoing::of(std::slice::from_ref(text)));
+            // What cannot be compared counts as one.
+            match texts.collect::<Result<Vec<_>, _>>() {
+                Ok(texts) => ready.push((texts, his)),
+                Err(_) => return true,
+            }
+        }
+        let groups: Vec<(&[Outgoing], &[String])> = ready
             .iter()
-            .map(|text| Outgoing::of(std::slice::from_ref(text)));
-        let texts: Result<Vec<Outgoing>, _> = texts.collect();
-        !texts.is_ok_and(|texts| Outgoing::any_copied(&texts, read, &his).is_none())
+            .map(|(texts, his)| (texts.as_slice(), his.as_slice()))
+            .collect();
+        let read = elsewhere(&self.read.texts, source).map(|text| ((), text));
+        Outgoing::any_copied(&groups, read).is_some()
     }
 
     /// Whether `text` writes words that were read as one: `safeisblue`.

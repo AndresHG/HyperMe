@@ -273,14 +273,14 @@ impl Outgoing {
         texts: impl Iterator<Item = (K, &'t String)> + Clone,
         excused: &[String],
     ) -> Option<K> {
-        Self::any_copied(std::slice::from_ref(self), texts, excused)
+        Self::any_copied(&[(std::slice::from_ref(self), excused)], texts)
     }
 
-    /// The same for any of `all`, each by itself, in one pass over `texts`.
+    /// The same for any of several, each by itself and each group with its own excused words, in one
+    /// pass over `texts`.
     pub(crate) fn any_copied<'t, K>(
-        all: &[Outgoing],
+        groups: &[(&[Outgoing], &[String])],
         texts: impl Iterator<Item = (K, &'t String)> + Clone,
-        excused: &[String],
     ) -> Option<K> {
         // Twice: as written, since a table or a password has few letters, and by letters and digits
         // alone, since any mark may stand between words in an address (`the-first-words`).
@@ -292,18 +292,26 @@ impl Outgoing {
                     let sent = sent.plain.iter().copied();
                     sent.filter(|c| compared(*c)).collect()
                 };
-                let all: Vec<Vec<char>> = all.iter().map(compared_of).collect();
-                let mut runs: HashSet<&[char]> = all.iter().flat_map(|sent| runs(sent)).collect();
-                for text in excused {
-                    let text: Vec<char> = decoded(text).0.chars().flat_map(plain).collect();
-                    let text: Vec<char> = text.into_iter().filter(|c| compared(*c)).collect();
-                    for words in (LEAST..=MOST).flat_map(|length| text.windows(length)) {
-                        runs.remove(words);
+                let groups: Vec<(Vec<Vec<char>>, &[String])> = groups
+                    .iter()
+                    .map(|(all, excused)| (all.iter().map(compared_of).collect(), *excused))
+                    .collect();
+                let mut wanted: HashSet<&[char]> = HashSet::new();
+                for (all, excused) in &groups {
+                    let mut own: HashSet<&[char]> =
+                        all.iter().flat_map(|sent| runs(sent)).collect();
+                    for text in *excused {
+                        let text: Vec<char> = decoded(text).0.chars().flat_map(plain).collect();
+                        let text: Vec<char> = text.into_iter().filter(|c| compared(*c)).collect();
+                        for words in runs(&text) {
+                            own.remove(words);
+                        }
                     }
+                    wanted.extend(own);
                 }
                 texts
                     .clone()
-                    .find(|(_, text)| shares_run(&runs, text, compared))
+                    .find(|(_, text)| shares_run(&wanted, text, compared))
                     .map(|(from, _)| from)
             })
     }
@@ -540,6 +548,13 @@ fn shares_run(runs: &HashSet<&[char]>, text: &str, compared: fn(char) -> bool) -
     if runs.is_empty() {
         return false;
     }
+    // How the runs begin, by the low bits of two characters: nearly every place of a text begins none, and
+    // is passed over without hashing its run.
+    let pair = |run: &[char]| ((run[0] as usize & 127) << 7) | (run[1] as usize & 127);
+    let mut begins = vec![false; 1 << 14];
+    for run in runs {
+        begins[pair(run)] = true;
+    }
     let text = decoded(text).0;
     // The characters compared, and where each character of the text starts among them. Kept
     // for a stretch of the text at a time, so a long text costs little memory.
@@ -548,6 +563,10 @@ fn shares_run(runs: &HashSet<&[char]>, text: &str, compared: fn(char) -> bool) -
     let mut space_before = false;
     let hit = |letters: &[char], starts: &[usize]| {
         (0..starts.len().saturating_sub(COPIED - 1)).any(|at| {
+            let two = letters.get(starts[at]..starts[at] + 2);
+            if !two.is_some_and(|two| begins[pair(two)]) {
+                return false;
+            }
             // Further on where few of them are compared, as in a table of figures.
             let enough = starts.partition_point(|start| *start < starts[at] + LEAST);
             let end = enough.max(at + COPIED);
