@@ -209,6 +209,10 @@ rest follows spec 391 as cited.
   once and fades in there over 100 ms *(#1243; default, 24 December 2026, owner may veto)*. It was a
   cross-fade in two halves; recorded, the second came late and was not drawn in 4 hops of 16
   (run 51651939801).
+  **The 200 ms are the plan, not met in the recording** *(25 December 2026,
+  [#1441](https://github.com/AndresHG/hyperme/issues/1441), 0.4)*: on GitHub's hosted Mac, a virtual
+  one, the hop took 258 ms at the median (234 to 334, 14 takes), with nothing new drawn for 83 to
+  183 ms in its middle (run 51696597885). A real Mac is still to be measured.
 - **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
   an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
   side has at least that, it hops there, at the remembered size or the room there is.
@@ -860,6 +864,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
   QuickPanelTests::testNoAnimationAtRest,
   live::panel_fades_out]
+  These tests hold the hop's planned 200 ms, not what the screen shows: 5.2 has the measured time.
 - AC-11a (R-11, 5.3; #1251, #1235): a Draft picked while Hyper glides home, before the panel has
   followed, opens beside Hyper; a height remembered but not shown for lack of room stays remembered
   when the grip changes only the width. [check: live::panel_draft_follows_hyper,
