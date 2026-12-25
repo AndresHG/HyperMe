@@ -609,6 +609,30 @@ fn what_a_try_found_goes_with_the_sound() {
     assert_eq!(place.store.turns(&id).unwrap().len(), 1);
 }
 
+/// AC-19 (R-30): a try in another language that gave no words leaves the meeting in the language of
+/// its text, and says which one it tried. With no text there is none to go back to.
+#[test]
+fn a_try_with_no_words_goes_back_to_the_language_of_the_text() {
+    let place = Place::new("tried-language");
+    let fails = |id: &MeetingId| {
+        let run = place.begin(id, Step::Read);
+        let saved = place.store.save_not_read(&run, &SIDES, "no words");
+        assert_eq!(saved, Ok(Saved::Yes));
+        let meeting = place.store.meeting(id).unwrap().unwrap();
+        (meeting.start.language, meeting.tried_language)
+    };
+    // The meeting is in Spanish, and the text there is was read in English.
+    let id = place.meeting();
+    let run = place.begin(&id, Step::Read);
+    let words = [turn(TurnSide::Me, 0, 1_000, "words")];
+    let saved = place.store.save_reading(&run, "en-US", &SIDES, &words);
+    assert_eq!(saved, Ok(Saved::Yes));
+    assert_eq!(fails(&id), ("en-US".into(), Some("es-ES".into())));
+
+    let never_read = place.meeting();
+    assert_eq!(fails(&never_read), ("es-ES".into(), Some("es-ES".into())));
+}
+
 /// AC-19 (R-30): there is sound only when a file of some side has more than its header, so a crash
 /// that left none, or empty files, is told from a sound that is kept.
 #[test]
