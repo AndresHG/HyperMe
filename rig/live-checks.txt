@@ -56,6 +56,13 @@ live::soak
 # the panel keeps its offset to 1 pt outside the hop, hops once, and stays inside the screen; Rust
 # received one `placed` per hop with the new side, and Hyper turned to it.
 live::panel_follows_drag
+# #1239 (AC-6; spec 1049 5.2, D-10): a panel made very tall, and one made very wide, by real drags
+# of the grip, carried by Hyper to where its side is too small to use and dropped, lies on Hyper's
+# other side, at least 360 by 400, inside the usable area.
+live::panel_hops_when_unusable
+# #1243 (spec 1049 5.1, AC-11): a real click on Hyper closes the open panel, which leaves the screen
+# 80 to 500 ms later: it fades out, and does not go at once.
+live::panel_fades_out
 # Spec 1049 slice 6 (AC-6a, 5.2): Reset position with the panel open below Hyper at the top of the
 # screen; once the glide ends Rust places the panel once, and it stays inside the usable area.
 live::panel_follows_reset_position
@@ -109,6 +116,21 @@ live::panel_esc_gives_the_keyboard_back
 # Spec 1049 5.5 (slice 5): a real click in the fixture's field closes the panel and puts the caret
 # there.
 live::panel_click_outside
+# #1256: the same after ⌥Space, after a drag of Hyper with the panel open, with Hyper hidden while
+# idle, over a Draft, and over that Draft again once it came back.
+live::panel_click_outside_every_way
+# #1271 (spec 1049 R-14b): a real Esc and a real click on Hyper at about the same moment, eight
+# times: each time the window, Rust and Hyper agree on whether the panel is open, and at least twice
+# it opened again; then ⌥Space, a click on Hyper, and a real letter reaches the fixture. The race
+# itself lasts milliseconds: the unit tests of #1271 force it, this shows the app holds together.
+live::panel_closes_and_opens_again
+# #1251: a Draft picked while Hyper glides home, before the panel followed, opens beside Hyper.
+live::panel_draft_follows_hyper
+# Spec 1049 AC-12: the open panel and a grown mail row match their approved images in rig/look/.
+live::panel_look
+# Spec 1049 AC-13, R-18: real clicks on Hyper with the web panel and the native one by turns: over 60
+# ordinary opens each the native panel's first frame comes at most one frame later at the median.
+live::panel_open_ms
 # Issue 561, spec 1049 AC-9 (slice 5): with the panel opened over the fixture by a real click (not
 # key), a dictation's words are pasted into the fixture's field, not only copied.
 live::panel_dictation_pastes

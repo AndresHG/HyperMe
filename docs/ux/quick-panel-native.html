@@ -226,15 +226,13 @@
 
     <!-- timeline strip -->
     <div style="position:absolute; left:80px; top:660px; width:1280px; height:190px; background:#fff; border-radius:10px; box-shadow:0 2px 10px rgba(0,0,0,.12); padding:14px 20px;">
-      <div style="font-weight:700; font-size:13px; margin-bottom:10px;">The hop, in time (200 ms). Reduce motion: 100 ms cross-fade in place.</div>
+      <div style="font-weight:700; font-size:13px; margin-bottom:10px;">The hop, in time (120 ms, one step). Reduce motion: the same without the slide, over 100 ms.</div>
       <div style="position:relative; height:110px; margin-left:130px; width:900px;">
         <div style="position:absolute; left:0; right:0; top:0; height:18px; font-size:11px; color:#666;">
-          <span style="position:absolute; left:0">0 ms</span><span style="position:absolute; left:360px">80</span><span style="position:absolute; left:540px">120</span><span style="position:absolute; left:900px; transform:translateX(-100%); white-space:nowrap">200 ms</span>
+          <span style="position:absolute; left:0">0 ms</span><span style="position:absolute; left:540px; white-space:nowrap">120 ms</span>
         </div>
-        <div style="position:absolute; left:-122px; top:26px; width:116px; font-size:12px">Old side</div>
-        <div style="position:absolute; left:0; top:24px; width:360px; height:22px; background:#cfc6ff; border-radius:5px; font-size:11px; padding:3px 8px; color:#2c1c80">slides 16 pt away, fades out</div>
         <div style="position:absolute; left:-122px; top:58px; width:116px; font-size:12px">New side</div>
-        <div style="position:absolute; left:360px; top:56px; width:540px; height:22px; background:#7c5cff; border-radius:5px; font-size:11px; padding:3px 8px; color:#fff">slides in 16 pt, fades in</div>
+        <div style="position:absolute; left:0; top:56px; width:540px; height:22px; background:#7c5cff; border-radius:5px; font-size:11px; padding:3px 8px; color:#fff">there at once: slides in 16 pt, fades in</div>
         <div style="position:absolute; left:-122px; top:90px; width:116px; font-size:12px">Hyper</div>
         <div style="position:absolute; left:0; top:88px; width:900px; height:18px; border:1px dashed #999; border-radius:5px; font-size:11px; padding:1px 8px; color:#555">keeps moving under the pointer, unaffected</div>
       </div>

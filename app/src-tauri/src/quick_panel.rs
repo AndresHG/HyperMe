@@ -10,7 +10,7 @@
 //! Slice 2 adds the rest of interface.md that is pure: the model v1, the geometry function Swift
 //! calls during a drag and its context, and the panel's state with its handler, which talks to
 //! Swift through [`Renderer`] so it is tested with a fake. [`mac`] is the glue to the running app
-//! and the `hm_panel_*` functions, used only with `HYPERME_NATIVE_PANEL=1` (R-17a).
+//! and the `hm_panel_*` functions, not used with `HYPERME_NATIVE_PANEL=0` (R-17a).
 
 // Pure, and tested on every platform (R-16); outside macOS nothing but the tests calls it, since
 // its callers are the `mac` glue.
@@ -72,6 +72,10 @@ pub struct Tab {
 pub struct Edited {
     pub text: String,
     pub caret: u32,
+    /// The [`Ask::rev`] of the text it was typed on.
+    pub rev: u32,
+    /// Its number: Swift's edits count up ([`Ask::seen`]).
+    pub n: u32,
 }
 
 /// ↵ in the ask box: its text, and whether the ↵ is a key repeat (a held ↵, NSEvent's
@@ -81,6 +85,8 @@ pub struct Edited {
 pub struct Submit {
     pub text: String,
     pub repeat: bool,
+    /// The [`Ask::rev`] of the text it was pressed on.
+    pub rev: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -267,13 +273,13 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
 #[cfg(target_os = "macos")]
 pub const TITLE: &str = "Quick panel";
 
-/// R-17a: the environment variable that turns the native panel on until slice 7.
+/// R-17a: the environment variable whose `0` brings the web sheet back, until 0.4 removes both.
 #[cfg(target_os = "macos")]
 pub const SWITCH: &str = "HYPERME_NATIVE_PANEL";
 
-/// R-17a: the native panel only when the variable is exactly `1`.
+/// R-17a: the native panel, unless the variable is exactly `0`.
 pub fn switch_on(value: Option<&str>) -> bool {
-    value == Some("1")
+    value != Some("0")
 }
 
 /// The panel model, version 1 (interface.md, "The model, version 1"). Swift decodes it with
@@ -382,6 +388,9 @@ pub struct Ask {
     /// Moves with each change Rust makes to `text` on its own ([`panel_chat::AskBox::rev`]):
     /// Swift draws a model with a new one and may take one with the same one for late.
     pub rev: u32,
+    /// Swift's last edit in `text` ([`panel_chat::AskBox::seen`]): with a new `rev`, Swift puts
+    /// what was typed after it on `text` (#1176).
+    pub seen: u32,
 }
 
 /// The model's version.
@@ -475,6 +484,7 @@ pub fn model(
             phase: chat.ask.phase.name().to_owned(),
             line: chat.ask.line.clone(),
             rev: chat.ask.rev,
+            seen: chat.ask.seen,
         },
     }
 }
@@ -762,13 +772,29 @@ fn place_in(
     Some((to_appkit(f.frame, flip), f.side.byte(), code))
 }
 
+/// `hm_panel_close`'s cause: nothing takes the panel's place, so it fades out (5.1).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const CLOSE_FADES: u8 = 0;
+/// `hm_panel_close`'s cause: something shows in the panel's place (R-14b, R-11), so it goes at once.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const CLOSE_REPLACED: u8 = 1;
+
+/// Whether a view (its kind) shows in the native panel's place, so the panel goes at once (R-14b):
+/// a card or a pill state. An empty slot lets it fade, and the sheet is the panel opening again,
+/// which takes over from the fade.
+#[cfg(target_os = "macos")]
+pub fn takes_place(view: Option<&str>) -> bool {
+    view.is_some_and(|kind| kind != "idle" && kind != crate::sheet_panel::KIND)
+}
+
 /// The commands Rust sends the panel (interface.md, "Commands, Rust to Swift"), behind a trait so
 /// the handler is tested with a fake on every platform. Frames are AppKit's. Only the Mac opens,
 /// places and closes a panel, so elsewhere those methods are called by nothing but the tests.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub trait Renderer {
     fn geometry_context(&self, values: &[f64]);
-    fn open(&self, model: &[u8], frame: Frame, side: u8, parented: bool);
+    /// Draws `opening` in, unless it is no longer the panel that is open when this runs.
+    fn open(&self, opening: u64, model: &[u8], frame: Frame, side: u8, parented: bool);
     fn update(&self, model: &[u8]);
     fn place(&self, frame: Frame, side: u8, hop: bool);
     fn close(&self, cause: u8);
@@ -798,11 +824,12 @@ pub enum Then {
     },
     /// ↵ while the box's dictation listens: it ends, as a second microphone click.
     EndDictation,
-    /// Esc while the box's dictation listens: it is cancelled, and the keyboard goes back as
-    /// with [`Then::Escape`] (`QuickSheet.svelte`'s Esc); a second Esc closes the panel.
-    CancelDictation,
-    /// Esc in the box otherwise: the keyboard goes back, the text kept, and the panel keys are
-    /// held again, so a second Esc closes (5.4).
+    /// A click on the box's microphone (spec 391 R-16, #1329): a dictation starts into the box,
+    /// or the one it started ends; the runtime decides (`ask_mic`), as for the web box's.
+    Dictate,
+    /// Esc in the box: a dictation into it is cancelled, whatever its phase, and the keyboard goes
+    /// back, as `QuickSheet.svelte`'s Esc does. The text is kept and the panel keys are held
+    /// again, so a second Esc closes (5.4).
     Escape,
     /// ⌘↑ with no row of its own selected, or the header's "Open in HyperMe" and "n more in
     /// HyperMe": Home at the tab's place (spec 391 R-27; [`pop_out_to`]).
@@ -856,8 +883,9 @@ pub struct Panel {
     /// While the grip is dragged: Hyper's cell and the panel's frame when it was taken. Every size
     /// is laid from them, so the corner beside Hyper stays fixed whatever the way there (R-38).
     pub grip: Option<(Rect, Rect)>,
-    /// Which opening of the panel this is (`mac::open` counts them), so work started for one
-    /// opening never acts on a later one (review of slice 2, items 2 and 7).
+    /// Which opening of the panel this is: the generation of the view that opened it
+    /// (`runtime::show_when`), so work started for one opening never acts on a later one (review
+    /// of slice 2, items 2 and 7), and a close only on an older one (#1271).
     pub opening: u64,
 }
 
@@ -872,21 +900,109 @@ pub enum Opened {
     NoScreen,
 }
 
+/// The least a grip's drag shortens a side already shown short of its remembered length, in
+/// points, to count as the user's choice: the grip's own size (`QuickPanel.swift`).
+const CHOSEN_PT: f64 = 12.0;
+
+/// One side of the size a drag of the grip leaves remembered (R-41): how long it is `now`. A side
+/// that was shown shorter than its `saved` length for lack of room when the grip was taken
+/// (`from`) keeps that length, unless the drag shortened it further, by `CHOSEN_PT` or down to the
+/// `least` a panel may be: the room was not the user's choice (#1235).
+fn chosen(saved: f64, from: f64, now: f64, least: f64) -> f64 {
+    let lacked_room = from < saved - 0.5;
+    let shortened = now <= from - CHOSEN_PT || (now <= least && now < from - 0.5);
+    if lacked_room && !shortened {
+        saved.max(now)
+    } else {
+        now
+    }
+}
+
+/// Where a Draft that takes the panel's place opens (R-11): the panel's frame, unless Hyper is by
+/// now at another cell than the one `panel` was placed against. A drop or Reset position moves
+/// Hyper at once and the panel only when the glide is over; the Draft then opens beside Hyper,
+/// as any card does (`None`, #1251). While Hyper is dragged the panel is the one that is right:
+/// Hyper's place is kept at the drop. `hyper` is `None` while it is hidden.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn draft_frame(panel: &Panel, hyper: Option<Rect>) -> Option<Rect> {
+    let moved =
+        hyper.is_some_and(|h| (h.x - panel.cell.x).abs() > 0.5 || (h.y - panel.cell.y).abs() > 0.5);
+    (!panel.parented || panel.dragging || !moved).then_some(panel.frame)
+}
+
+fn guard(slot: &std::sync::Mutex<Option<Panel>>) -> std::sync::MutexGuard<'_, Option<Panel>> {
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether opening `opening` is still the panel that is open: work of an opening held up until it
+/// closed, or until a newer one opened, draws and changes nothing (#1271).
+fn still_open(panel: Option<&Panel>, opening: u64) -> bool {
+    panel.is_some_and(|p| p.open && p.opening == opening)
+}
+
+/// Closes the panel in `slot` for the view change `ended` that took the sheet away (#1271): only
+/// a panel opened before it, so a close that comes late leaves a newer opening alone. Marking it
+/// closed, `left` and queueing the commands (the box lets go, then the window goes with cause
+/// `hides`; `None` leaves it on screen, R-11) are one step under `slot`: the window's commands
+/// are in the order of the state, whatever thread opens it next. The commands `to` queues here
+/// must not take `slot`: on the main thread they run at once. Returns the panel as it was.
+pub fn close_in(
+    slot: &std::sync::Mutex<Option<Panel>>,
+    ended: u64,
+    to: &impl Renderer,
+    hides: Option<u8>,
+    left: impl FnOnce(&Panel),
+) -> Option<Panel> {
+    let mut slot = guard(slot);
+    let p = slot.as_mut().filter(|p| p.open && p.opening < ended)?;
+    let dragging = p.dragging;
+    p.open = false;
+    p.dragging = false;
+    p.pointer_over = false;
+    left(p);
+    to.focus_box(false);
+    if let Some(cause) = hides {
+        to.close(cause);
+    }
+    // Whether Hyper was being dragged is what `draft_frame` asks of it.
+    Some(Panel { dragging, ..*p })
+}
+
+/// A panel in `slot` still fading out (`fading`, changed only with `slot` held) goes at once, as
+/// something shows in its place (R-14b). Queued with `slot` held, as in [`close_in`]: a panel
+/// opened before it stays, and one opened after comes after it (#1271).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn make_way_in(
+    slot: &std::sync::Mutex<Option<Panel>>,
+    fading: &std::sync::atomic::AtomicBool,
+    to: &impl Renderer,
+) {
+    use std::sync::atomic::Ordering;
+    let slot = guard(slot);
+    if !slot.is_some_and(|p| p.open) && fading.swap(false, Ordering::SeqCst) {
+        to.close(CLOSE_REPLACED);
+    }
+}
+
 /// Opens the panel as opening `opening` in `slot` on `screen` (Hyper's place, `None` when
-/// hidden, and the usable area) at the remembered size `saved`: the panel is set first, then
-/// `still` (the view slot's check, taken under the runtime's lock, never with `slot` held) says
-/// whether the sheet is still the slot's view. A view that took the slot after the check finds the panel set and closes it; one
-/// that took it before makes this undo the open, unless the panel was opened again meanwhile.
+/// hidden, and the usable area) at the remembered size `saved`. `end_older` first closes a panel
+/// still open from before ([`close_in`]), whose own close is late; a newer opening already there
+/// is left alone (#1271). The panel is set first, then `still` (the view slot's check, taken
+/// under the runtime's lock, never with `slot` held) says whether the sheet is still the slot's
+/// view. A view that took the slot after the check finds the panel set and closes it; one that
+/// took it before makes this undo the open, unless the panel was opened again meanwhile. Undoing
+/// also takes a window off the screen that was still up for a Draft (R-11): that Draft's own
+/// [`orders_out`] no longer does, once a later opening was set.
 pub fn open_in(
     slot: &std::sync::Mutex<Option<Panel>>,
     screen: Option<(Option<Place>, Rect)>,
     opening: u64,
     saved: Size,
+    to: &impl Renderer,
+    end_older: impl FnOnce(),
     still: impl FnOnce() -> bool,
 ) -> Opened {
-    fn guard(s: &std::sync::Mutex<Option<Panel>>) -> std::sync::MutexGuard<'_, Option<Panel>> {
-        s.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
     let Some((place, area)) = screen else {
         return Opened::NoScreen;
     };
@@ -896,7 +1012,14 @@ pub fn open_in(
         opening,
         ..Panel::opened(place, area, saved, 0)
     };
-    *guard(slot) = Some(p);
+    end_older();
+    {
+        let mut slot = guard(slot);
+        if slot.is_some_and(|q| q.opening > opening) {
+            return Opened::Replaced;
+        }
+        *slot = Some(p);
+    }
     if still() {
         return Opened::Open(p);
     }
@@ -905,6 +1028,7 @@ pub fn open_in(
         .filter(|q| q.open && q.opening == opening)
     {
         q.open = false;
+        to.close(CLOSE_REPLACED);
     }
     Opened::Replaced
 }
@@ -1057,9 +1181,12 @@ impl Panel {
     ) -> Then {
         // Only a send takes Swift's words: ↵ that waits leaves the box's text and caret, so
         // dictated words land at the caret, and a late ↵ never brings a sent question back.
+        // A ↵ pressed on text Rust has changed since sends nothing: those words were not on
+        // screen yet, and the send would empty the box of them (#1176).
         let a = &chat.ask;
         match ask_enter(a.phase, submit.repeat, a.dictating, a.sending, &submit.text) {
             Enter::Wait => Then::Touch,
+            Enter::Send if submit.rev != a.rev => Then::Touch,
             Enter::EndDictation => Then::EndDictation,
             Enter::Send => {
                 let text = submit.text.trim().to_owned();
@@ -1138,6 +1265,10 @@ impl Panel {
             PanelEvent::Tab(tab) => {
                 self.show_tab(tab.n, (todo, dictations, chat), now_ms, renderer)
             }
+            // The box is on every tab, and so is its microphone.
+            PanelEvent::Intent(intent) if intent.row_id == "ask" && intent.action == "dictate" => {
+                Then::Dictate
+            }
             PanelEvent::Intent(intent) if self.tab == 2 => {
                 let act = dictations.intent(&intent.row_id, &intent.action);
                 self.dictations_then(act, (todo, dictations, chat), now_ms, renderer)
@@ -1157,16 +1288,18 @@ impl Panel {
                 Then::Nothing
             }
             PanelEvent::AskEdited(edited) => {
-                chat.ask.edited(edited.text.clone(), edited.caret);
+                let taken = chat
+                    .ask
+                    .typed(edited.text.clone(), edited.caret, edited.rev, edited.n);
+                if !taken {
+                    // For the e2e: the letter and Rust's change did cross (#1176).
+                    #[cfg(target_os = "macos")]
+                    hyperme_platform::perf_marks::mark("ask_edit_left_out");
+                }
                 Then::Touch
             }
             PanelEvent::AskSubmit(submit) => {
                 self.submit(submit, (todo, dictations, chat), now_ms, renderer)
-            }
-            // 5.4, 7.6: Esc while the box's dictation listens cancels it before the keyboard goes
-            // back; otherwise the keyboard goes back. The text is kept either way.
-            PanelEvent::AskEscape if chat.ask.phase == panel_chat::Phase::Listening => {
-                Then::CancelDictation
             }
             PanelEvent::AskEscape => Then::Escape,
             PanelEvent::AskRelease => Then::Release,
@@ -1248,8 +1381,12 @@ impl Panel {
         self.grip = matches!(grip, Grip::Drag { done: false, .. }).then_some((cell, from));
         let frame = geometry::panel_resize(cell, from, self.side, wanted, areas)?;
         self.frame = frame;
+        let least = geometry::SHEET_MIN;
         let save = match grip {
-            Grip::Drag { done: true, .. } => Some(frame.size()),
+            Grip::Drag { done: true, .. } => Some(Size {
+                width: chosen(self.saved.width, from.width, frame.width, least.width),
+                height: chosen(self.saved.height, from.height, frame.height, least.height),
+            }),
             Grip::Drag { .. } => None,
             Grip::Reset => Some(geometry::SHEET_DEFAULT),
         };
@@ -1321,6 +1458,8 @@ impl Panel {
     /// with no screen; otherwise the new frame, and whether it hopped. After a drop (`dropped`)
     /// it keeps its side (Q-3) while the panel is usable there, at `SHEET_MIN` or larger; a hop
     /// the drag already forced and the 400 ms hold put off (a flick into a corner) is made here.
+    /// With no other screen near, an axis whose side has no room at all hops alone, and the other
+    /// keeps its side (#1235).
     pub fn replace(
         &mut self,
         cell: Rect,
@@ -1598,7 +1737,7 @@ pub mod mac {
     use hyperme_platform::task_store::SqliteTaskStore;
     use tauri::AppHandle;
 
-    use super::{Frame, Panel, PanelEvent, Renderer, Then};
+    use super::{CLOSE_FADES, CLOSE_REPLACED, Frame, Panel, PanelEvent, Renderer, Then};
     use crate::panel_chat;
     use crate::panel_dictations::{self, Act, Dictation};
     use crate::panel_todo::{self, Do, TaskId, Todo, WaitFrom};
@@ -1649,8 +1788,8 @@ pub mod mac {
         f64::from_bits(FLIP.load(Ordering::Relaxed))
     }
 
-    /// R-17a: the native panel replaces the web sheet only when the app started with
-    /// `HYPERME_NATIVE_PANEL=1` (read once) and the native bubble is active.
+    /// R-17a: the native panel is the quick panel whenever the native bubble is active, unless the
+    /// app started with `HYPERME_NATIVE_PANEL=0` (read once): then it is the web sheet.
     pub fn enabled() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         let switch =
@@ -1708,12 +1847,12 @@ pub mod mac {
             let values = values.to_vec();
             self.run(move |p| p.geometry_context(&values));
         }
-        fn open(&self, model: &[u8], frame: Frame, side: u8, parented: bool) {
+        fn open(&self, opening: u64, model: &[u8], frame: Frame, side: u8, parented: bool) {
             let model = model.to_vec();
             self.run(move |p| {
                 // Closed again before the main thread got here (a card took the slot): nothing
-                // opens (R-14b).
-                if is_open() {
+                // opens (R-14b), nor when a newer opening is on its way with its own (#1271).
+                if super::still_open(panel().as_ref(), opening) {
                     p.open(&model, tuple(frame), side, parented);
                 }
             });
@@ -1726,7 +1865,16 @@ pub mod mac {
             self.run(move |p| p.place(tuple(frame), side, hop));
         }
         fn close(&self, cause: u8) {
-            self.run(move |p| p.close(cause));
+            // One that would fade goes at once when a card or a pill state shows by now (R-14b).
+            // Without the runtime's lock: the main thread must not wait for it, or a thread that
+            // held it while waiting for the main thread would never let go (#1250).
+            self.run(move |p| {
+                p.close(if crate::runtime::place_taken() {
+                    CLOSE_REPLACED
+                } else {
+                    cause
+                })
+            });
         }
         fn focus_box(&self, on: bool) {
             let app = self.0.clone();
@@ -1782,20 +1930,28 @@ pub mod mac {
         })
     }
 
-    /// Opens the native panel as the view slot's `sheet` shown at `generation` (R-14b): beside
-    /// Hyper, as its child, or with Hyper hidden where Hyper would rest, with no parent (R-14c).
+    /// Opens the native panel as the view slot's `sheet` shown at generation `opening` (R-14b):
+    /// beside Hyper, as its child, or with Hyper hidden where Hyper would rest, with no parent
+    /// (R-14c).
     /// Not under the runtime's lock; the slot is checked again after the panel is set
-    /// ([`super::open_in`]).
-    pub fn open(app: &AppHandle, generation: u64) -> super::Opened {
-        static OPENINGS: AtomicU64 = AtomicU64::new(0);
+    /// ([`super::open_in`]). Never from the main thread: its commands would run at once, ahead of
+    /// a close another thread queued before (#1271), and wait for ever for the panel's state held
+    /// here (#1176).
+    pub fn open(app: &AppHandle, opening: u64) -> super::Opened {
         let screens = crate::native_bubble::mac::screens(app);
         let screen = crate::runtime::screen(app).filter(|_| screens.is_some());
-        let opening = OPENINGS.fetch_add(1, Ordering::Relaxed) + 1;
         // 5.3: the remembered size, read on every open.
         let saved = crate::settings::quick_panel_size(app);
-        let opened = super::open_in(&PANEL, screen, opening, saved, || {
-            crate::runtime::sheet_still_shown(app, generation)
-        });
+        let opened = super::open_in(
+            &PANEL,
+            screen,
+            opening,
+            saved,
+            &Main(app.clone()),
+            // Fading, so that this opening takes over from it (5.1).
+            || close(app, opening, false),
+            || crate::runtime::sheet_still_shown(app, opening),
+        );
         let (super::Opened::Open(mut p), Some(screens)) = (opened, screens) else {
             return opened;
         };
@@ -1819,9 +1975,17 @@ pub mod mac {
             reads_dictations.then(|| (todo().dictations.next_read(), dictations_now(app)));
         // So is Chat's thread, with an answer still coming from before the close (5.7).
         let chatted = reads_chat.then(|| chat_first(app));
+        // Held until the opening is queued, so a model made after this one comes after it (#1176).
+        let mut guard = panel();
         let bytes = {
-            let mut guard = panel();
-            if let Some(q) = guard.as_mut().filter(|q| q.opening == opening) {
+            // Closed, or opened anew, while this one read: what follows is the newer opening's
+            // (its rows, its offer, its menu).
+            if !super::still_open(guard.as_ref(), opening) {
+                return super::Opened::Replaced;
+            }
+            // Opened again during its fade: Swift takes over from it (5.1).
+            FADING.store(false, Ordering::SeqCst);
+            if let Some(q) = guard.as_mut() {
                 q.tab = tab;
             }
             p.tab = tab;
@@ -1856,11 +2020,13 @@ pub mod mac {
         #[cfg(feature = "rig")]
         note_place(p.frame, false);
         main.open(
+            opening,
             &bytes,
             super::to_appkit(p.frame, flip),
             p.side.byte(),
             p.parented,
         );
+        drop(guard);
         if tab == 0 {
             // To do shown clears both parts of the ring (5.7).
             crate::sheet::shown(app, SheetTab::Today);
@@ -1884,34 +2050,45 @@ pub mod mac {
         });
     }
 
-    /// The sheet ended (`runtime::set_view`, R-14b): the native panel closes, its box letting go
-    /// first. Nothing when it is not open.
-    pub fn close(app: &AppHandle) {
-        if closed(app).is_none() {
-            return;
+    /// The sheet ended (`runtime::set_view`, R-14b) with the view change `ended`: the native
+    /// panel closes, its box letting go first. With `replaced` something takes its place and it
+    /// goes at once, one still fading out too ([`make_way`]); else it fades. Nothing else when it
+    /// is not open, or opened since.
+    pub fn close(app: &AppHandle, ended: u64, replaced: bool) {
+        let cause = if replaced {
+            CLOSE_REPLACED
+        } else {
+            CLOSE_FADES
+        };
+        if close_for(app, ended, Some(cause)).is_none() && replaced {
+            make_way(app);
         }
-        let main = Main(app.clone());
-        main.focus_box(false);
-        // Interface.md gives the cause no values yet; 0 until a slice needs them.
-        main.close(0);
     }
 
-    /// The open panel as Rust knows it is closed (the window is not touched); the panel as it
-    /// was, or `None` when it was not open.
-    fn closed(app: &AppHandle) -> Option<Panel> {
-        let mut guard = panel();
-        let p = guard.as_mut().filter(|p| p.open)?;
-        p.open = false;
-        #[cfg(feature = "rig")]
-        crate::rig::note_panel(crate::rig::PanelNote::Closed);
-        super::SHIFT_RETURN.store(false, Ordering::SeqCst);
-        p.dragging = false;
-        p.pointer_over = false;
-        // 5.5, 5.7: the box empties and New is forgotten; an answer still coming keeps going.
-        todo().chat.closed();
-        // Spec 391 R-14: it opens on this tab again today.
-        let _ = crate::sheet::closed_on(app, sheet_tab(p.tab));
-        Some(*p)
+    /// The panel closed with a fade (5.1) and nothing has shown since: it may still be on screen.
+    /// Changed with PANEL held.
+    static FADING: AtomicBool = AtomicBool::new(false);
+
+    /// A card or a pill state is about to show: a panel still fading out goes first, so the two
+    /// are never on screen together (R-14b). A held card rises right after the close.
+    pub fn make_way(app: &AppHandle) {
+        super::make_way_in(&PANEL, &FADING, &Main(app.clone()));
+    }
+
+    /// [`super::close_in`] on the panel, and what goes with it.
+    fn close_for(app: &AppHandle, ended: u64, hides: Option<u8>) -> Option<Panel> {
+        super::close_in(&PANEL, ended, &Main(app.clone()), hides, |p| {
+            // Before the close is queued: a card shown from here on ends the fade ([`make_way`]),
+            // and one shown before is found when the close runs (`Renderer::close`).
+            FADING.store(hides == Some(CLOSE_FADES), Ordering::SeqCst);
+            #[cfg(feature = "rig")]
+            crate::rig::note_panel(crate::rig::PanelNote::Closed);
+            super::SHIFT_RETURN.store(false, Ordering::SeqCst);
+            // 5.5, 5.7: the box empties and New is forgotten; an answer still coming keeps going.
+            todo().chat.closed();
+            // Spec 391 R-14: it opens on this tab again today.
+            let _ = crate::sheet::closed_on(app, sheet_tab(p.tab));
+        })
     }
 
     /// The opening whose panel closed for a Draft and is still on screen (R-11).
@@ -1920,20 +2097,19 @@ pub mod mac {
     /// R-11: a Draft takes the sheet's place. The panel closes now as Rust knows it (its events
     /// and keys go nowhere, its box lets go), but stays on screen until the page reports the
     /// Draft's first frame ([`drawn`]) or [`super::DRAFT_DRAWN_WAIT`] passed, so neither shows
-    /// alone or both for longer than a frame. Returns the frame Rust computed for the panel (top
-    /// left), where the Draft opens; `None` when the panel was not open.
-    pub fn close_for_draft(app: &AppHandle) -> Option<Rect> {
-        let p = closed(app)?;
+    /// alone or both for longer than a frame. Returns the panel as it closed, for the Draft's
+    /// place ([`super::draft_frame`]); `None` when the panel was not open.
+    pub fn close_for_draft(app: &AppHandle, ended: u64) -> Option<Panel> {
+        let p = close_for(app, ended, None)?;
         *LEAVING
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(p.opening);
-        Main(app.clone()).focus_box(false);
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(super::DRAFT_DRAWN_WAIT).await;
             leave(&app, super::Leave::Timeout(p.opening));
         });
-        Some(p.frame)
+        Some(p)
     }
 
     /// The pill's page drew the first frame of `kind` (`runtime::pill_drawn`): a Draft's orders
@@ -1944,24 +2120,30 @@ pub mod mac {
 
     /// Orders out the panel waiting to leave when [`super::orders_out`] says so; once.
     fn leave(app: &AppHandle, why: super::Leave) {
-        let out = {
-            let guard = panel();
-            let now = guard.map(|p| (p.opening, p.open));
-            let mut leaving = LEAVING
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            super::orders_out(*leaving, now, why) && leaving.take().is_some()
-        };
-        if out {
+        // Queued with the panel's state held, as in `close_in`: an opening comes after it (#1271).
+        let guard = panel();
+        let now = guard.map(|p| (p.opening, p.open));
+        let mut leaving = LEAVING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if super::orders_out(*leaving, now, why) && leaving.take().is_some() {
             hyperme_platform::perf_marks::mark(super::left_mark(why));
-            Main(app.clone()).close(0);
+            Main(app.clone()).close(CLOSE_REPLACED);
         }
     }
 
-    /// The ask box takes or lets go of the keyboard (`hm_panel_focus_box`). Nothing while closed.
+    /// The ask box takes or lets go of the keyboard (`hm_panel_focus_box`). Nothing while closed,
+    /// nor when the box's hold on the cursor changed before the main thread got here: a close
+    /// still finishing never takes it from the next opening (#1271).
     pub fn focus_box(app: &AppHandle, on: bool) {
         if is_open() {
-            Main(app.clone()).focus_box(on);
+            // On the main thread `Main::focus_box` runs at once, with its wait for a paste (#1266).
+            let main = Main(app.clone());
+            Main(app.clone()).run(move |_| {
+                if crate::runtime::ask_box_is(on) {
+                    main.focus_box(on);
+                }
+            });
         }
     }
 
@@ -2032,6 +2214,8 @@ pub mod mac {
         let Some(opening) = panel().filter(|p| p.open).map(|p| p.opening) else {
             return;
         };
+        #[cfg(feature = "rig")]
+        crate::rig::note_panel(crate::rig::PanelNote::HyperMoved);
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             if glide_ms > 0 {
@@ -2056,6 +2240,11 @@ pub mod mac {
                 let placed = p
                     .replace_for(opening, cell, &screens.areas, saved, dropped)
                     .filter(|f| super::sent_again(before, f));
+                // With the panel's state held: a close is noted after it.
+                #[cfg(feature = "rig")]
+                if let Some(f) = &placed {
+                    note_place(f.frame, f.hopped);
+                }
                 (placed, saved)
             };
             let (placed, saved) = placed;
@@ -2063,8 +2252,6 @@ pub mod mac {
             // Swift waits for this context after a screen change (it marks its copy stale).
             send_context(&main, &screens.areas, flip, saved);
             if let Some(f) = placed {
-                #[cfg(feature = "rig")]
-                note_place(f.frame, f.hopped);
                 main.place(super::to_appkit(f.frame, flip), f.side.byte(), f.hopped);
             }
         });
@@ -2075,7 +2262,7 @@ pub mod mac {
     /// To do's state while the panel shows, with what its rows act on that stays here: each
     /// waiting row's place, and each mail row's thread. Lock order: PANEL, then TODO, then the
     /// runtime's lock (`deliver` asks `claim_ask_cursor` holding both). The main thread takes
-    /// PANEL (`Renderer::open`'s `is_open`, `native_bubble`'s `side`), so neither PANEL nor TODO
+    /// PANEL (`Renderer::open`'s `still_open`, `native_bubble`'s `side`), so neither PANEL nor TODO
     /// is ever held across a wait on the main thread (`sheet_review`, Home or Settings opening:
     /// bind what is needed, let the guard go, then call; review of slice 3).
     #[derive(Default)]
@@ -2423,14 +2610,16 @@ pub mod mac {
         }
     }
 
-    /// Draws the panel's model now, and again when a ticked row folds or the offer arms.
+    /// Draws the panel's model now, and again when a ticked row folds or the offer arms. Queued
+    /// with the panel's state held, as every model is: Swift gets them in the order they were made
+    /// (#1176).
     fn draw(app: &AppHandle) {
         let now = now_ms();
+        let guard = panel();
+        let Some(p) = guard.filter(|p| p.open) else {
+            return;
+        };
         let (bytes, later) = {
-            let guard = panel();
-            let Some(p) = guard.filter(|p| p.open) else {
-                return;
-            };
             let t = todo();
             note_shift_return(&p, &t.todo, now);
             let later = [t.todo.folds_at(now), t.todo.arms_at(now)]
@@ -2443,6 +2632,7 @@ pub mod mac {
             )
         };
         Main(app.clone()).update(&bytes);
+        drop(guard);
         if let Some(at) = later {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -3024,12 +3214,18 @@ pub mod mac {
                 // The box's own dictation listens, so this is its stop (`Mic::Stop`).
                 let _ = crate::runtime::ask_mic(app, false);
             }
-            // `QuickSheet.svelte`'s Esc: the dictation is cancelled, then the keyboard goes back.
-            Then::CancelDictation => {
+            Then::Dictate => {
+                crate::runtime::touch_sheet(app);
+                // Refused (another dictation runs, or is still written): the red line says why.
+                if let Err(why) = crate::runtime::ask_mic(app, false) {
+                    ask_status(app, why, true);
+                }
+            }
+            Then::Escape => {
+                // Nothing is cancelled when no dictation is the box's own.
                 let _ = crate::runtime::ask_mic(app, true);
                 crate::runtime::ask_release(app, true);
             }
-            Then::Escape => crate::runtime::ask_release(app, true),
             Then::PopOut => {
                 let tab = panel().map_or(0, |p| p.tab);
                 // Spec 391 R-27: Chat opens on the thread shown.
@@ -3148,6 +3344,14 @@ pub mod mac {
             }
             None => {}
         }
+    }
+
+    /// The ask box's `rev` and last edit taken, which an event the rig injects carries as Swift's
+    /// would (`rig.rs`).
+    #[cfg(feature = "rig")]
+    pub fn ask_at() -> (u32, u32) {
+        let t = todo();
+        (t.chat.ask.rev, t.chat.ask.seen)
     }
 
     /// One decoded event from Swift or the rig (AC-2): handled by [`Panel::on_event`], then what
@@ -3486,18 +3690,21 @@ mod tests {
             (kind::TAB, r#"{"n":2}"#, PanelEvent::Tab(Tab { n: 2 })),
             (
                 kind::ASK_EDITED,
-                r#"{"text":"¿qué hay hoy?","caret":13}"#,
+                r#"{"text":"¿qué hay hoy?","caret":13,"rev":2,"n":7}"#,
                 PanelEvent::AskEdited(Edited {
                     text: "¿qué hay hoy?".into(),
                     caret: 13,
+                    rev: 2,
+                    n: 7,
                 }),
             ),
             (
                 kind::ASK_SUBMIT,
-                r#"{"text":"what is on","repeat":false}"#,
+                r#"{"text":"what is on","repeat":false,"rev":2}"#,
                 PanelEvent::AskSubmit(Submit {
                     text: "what is on".into(),
                     repeat: false,
+                    rev: 2,
                 }),
             ),
             (kind::ASK_FOCUS, "", PanelEvent::AskFocus),
@@ -3580,7 +3787,10 @@ mod tests {
                 r#"{"text":"hi","repeat":false,"shift":true}"#,
             ),
             (kind::ASK_EDITED, r#"{"text":"hi"}"#),
-            (kind::ASK_EDITED, r#"{"text":"hi","caret":-1}"#),
+            (
+                kind::ASK_EDITED,
+                r#"{"text":"hi","caret":-1,"rev":0,"n":1}"#,
+            ),
             // Slice 6: `done` is always sent.
             (kind::RESIZED, r#"{"w":420,"h":520}"#),
         ] {
@@ -3595,7 +3805,7 @@ mod tests {
             (kind::INTENT, r#"{"row_id":"","action":"tick"}"#),
             (kind::TAB, r#"{"n":3}"#),
             // A caret past the text (UTF-16: "😀" is two units).
-            (kind::ASK_EDITED, r#"{"text":"😀","caret":3}"#),
+            (kind::ASK_EDITED, r#"{"text":"😀","caret":3,"rev":0,"n":1}"#),
             (
                 kind::PLACED,
                 r#"{"frame":{"x":0,"y":0,"w":420,"h":520},"hyper":{"x":0,"y":0,"w":0,"h":96},"side":"above"}"#,
@@ -3654,7 +3864,8 @@ mod tests {
 
     // ---- Slice 2 ----
 
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use hyperme_core::geometry::{Edge, Point, SHEET_DEFAULT};
 
@@ -3892,6 +4103,7 @@ mod tests {
                 phase: "idle".into(),
                 line: String::new(),
                 rev: 0,
+                seen: 0,
             },
         };
         holds_golden(&model, "v1-todo.json");
@@ -4195,13 +4407,14 @@ mod tests {
         assert_eq!(menu_keys(true, todo.menu.is_some()), Some(MenuKeys::Hold));
     }
 
-    /// R-17a: the native panel only with `HYPERME_NATIVE_PANEL=1`.
+    /// R-17a: the native panel unless the app starts with `HYPERME_NATIVE_PANEL=0`, the way back to
+    /// the web sheet; any other value keeps it, so a slip leaves nobody on the old one.
     #[test]
-    fn the_switch_is_only_1() {
-        assert!(switch_on(Some("1")));
-        for off in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
-            assert!(!switch_on(off), "{off:?}");
+    fn only_0_brings_the_web_sheet_back() {
+        for on in [None, Some("1"), Some(""), Some("false"), Some("00")] {
+            assert!(switch_on(on), "{on:?}");
         }
+        assert!(!switch_on(Some("0")));
     }
 
     /// Calls the exported geometry function as Swift does; `None` when it wrote nothing.
@@ -4430,7 +4643,7 @@ mod tests {
                 .borrow_mut()
                 .push(format!("context {}", values.len()));
         }
-        fn open(&self, model: &[u8], frame: Frame, side: u8, parented: bool) {
+        fn open(&self, _: u64, model: &[u8], frame: Frame, side: u8, parented: bool) {
             let m: Model = serde_json::from_slice(model).unwrap();
             self.calls
                 .borrow_mut()
@@ -4756,6 +4969,64 @@ mod tests {
         assert_eq!(panel.saved, shown, "followed by the next drag and opening");
     }
 
+    /// #1235 (R-41): the panel shown shorter than its remembered 700 for lack of room. A drag of
+    /// the grip that changes the width, or moves by a point or two, keeps the 700; one that makes
+    /// the panel clearly shorter remembers that.
+    #[test]
+    fn a_side_short_of_room_keeps_its_remembered_length() {
+        // Dragged past the length remembered: the new one is.
+        assert_eq!(chosen(700.0, 600.0, 720.0, 400.0), 720.0);
+        let short = Rect {
+            height: 600.0,
+            ..LAPTOP
+        };
+        let open = || {
+            Panel::opened(
+                Some(Place::bottom_centre(short)),
+                short,
+                size(500.0, 700.0),
+                0,
+            )
+        };
+        let shown = open().frame.size();
+        assert!(shown.width == 500.0 && shown.height < 690.0, "{shown:?}");
+        for (dw, dh, want) in [
+            (40.0, 0.0, size(540.0, 700.0)),
+            (-1.0, -2.0, size(499.0, 700.0)),
+            (0.0, 30.0, size(500.0, 700.0)),
+            (0.0, -40.0, size(500.0, shown.height - 40.0)),
+        ] {
+            let mut panel = open();
+            let grip = drag(shown.width + dw, shown.height + dh, true);
+            let r = panel.resize(grip, &[short]).unwrap();
+            assert_eq!((r.save, panel.saved), (Some(want), want), "{dw} {dh}");
+        }
+        // Shown just over the least a panel may be, so there is no room for 12 pt less.
+        assert_eq!(chosen(700.0, 406.0, 400.0, 400.0), 400.0);
+        assert_eq!(chosen(700.0, 400.0, 400.0, 400.0), 700.0);
+    }
+
+    /// #1251 (R-11): a Draft opens at the panel's frame while Hyper is where the panel was placed
+    /// against it, or hidden; once Hyper has moved and the panel not yet, beside Hyper.
+    #[test]
+    fn a_draft_opens_beside_hyper_when_the_panel_lags_behind() {
+        let mut panel = open_panel();
+        let here = panel.cell;
+        let moved = cell(here.x - 200.0, here.y);
+        assert_eq!(draft_frame(&panel, Some(here)), Some(panel.frame));
+        assert_eq!(draft_frame(&panel, Some(moved)), None);
+        assert_eq!(draft_frame(&panel, None), Some(panel.frame));
+        // Dragged: as `close_in` hands the panel over, which ends the drag in the slot.
+        panel.dragging = true;
+        let slot = std::sync::Mutex::new(Some(panel));
+        let closed = close_in(&slot, u64::MAX, &Fake::default(), None, |_| ()).unwrap();
+        assert_eq!(draft_frame(&closed, Some(moved)), Some(panel.frame));
+        assert!(guard(&slot).is_some_and(|p| !p.dragging));
+        panel.dragging = false;
+        panel.parented = false;
+        assert_eq!(draft_frame(&panel, Some(moved)), Some(panel.frame));
+    }
+
     /// Spec 1049 5.3 (spec 391 R-40): a double-click on the grip places the panel at 420 by 520
     /// and remembers that, even where the room shows it smaller.
     #[test]
@@ -4931,6 +5202,97 @@ mod tests {
         }
     }
 
+    /// #1239 AC-5, AC-8 (D-10): the same for a panel made as wide or as tall as the laptop
+    /// allows, where the other side never holds the whole size: let go with its side too small, it
+    /// is on the other side, usable and inside the margin.
+    #[test]
+    fn a_very_wide_or_tall_panel_let_go_on_an_unusable_side_hops() {
+        let size = |width, height| Size { width, height };
+        let bottom = Place::bottom_centre(LAPTOP);
+        let (wide, tall) = (size(1488.0, 520.0), size(420.0, 785.0));
+        for (place, hyper, saved, side) in [
+            (bottom_right(), cell(100.0, 830.0), wide, PanelSide::UpRight),
+            (bottom_right(), cell(12.0, 830.0), wide, PanelSide::UpRight),
+            (bottom, cell(708.0, 60.0), tall, PanelSide::Below),
+            (bottom, cell(708.0, 45.0), tall, PanelSide::Below),
+        ] {
+            let mut panel = Panel::opened(Some(place), LAPTOP, saved, 0);
+            panel.drag_started();
+            panel.drag_ended(hyper);
+            let f = panel.replace(hyper, &[LAPTOP], saved, true).unwrap();
+            assert_eq!((f.side, f.hopped), (side, true), "{hyper:?}");
+            assert!(LAPTOP.holds(&f.frame, geometry::MARGIN), "{f:?}");
+            assert!(f.frame.width >= geometry::SHEET_MIN.width, "{f:?}");
+            assert!(f.frame.height >= geometry::SHEET_MIN.height, "{f:?}");
+            // Let go again in the same place, nothing moves.
+            let again = panel.replace(hyper, &[LAPTOP], saved, true).unwrap();
+            assert_eq!((again.frame, again.hopped), (f.frame, false));
+        }
+    }
+
+    /// #1239 AC-5, AC-7 (review): on small screens too, where the other side is usable but barely:
+    /// the panel let go on a side with a strip, or no room at all, is on the other one.
+    #[test]
+    fn on_a_small_screen_a_panel_let_go_on_a_strip_hops() {
+        for (width, height, (x, y), below, saved) in [
+            (1280.0, 706.0, (21.0, 467.7), true, (1080.0, 480.0)),
+            (1147.0, 650.0, (849.0, 473.9), true, (721.0, 611.0)),
+            (1024.0, 570.0, (530.0, 459.6), true, (891.0, 461.0)),
+            (1024.0, 545.0, (12.0, 49.0), false, (420.0, 520.0)),
+            // Up to the top and back inside the hold: worse than before #1239 (second review).
+            (1024.0, 540.0, (464.0, 469.0), true, (420.0, 520.0)),
+        ] {
+            let area = Rect {
+                x: 0.0,
+                y: 37.0,
+                width,
+                height,
+            };
+            let saved = Size {
+                width: saved.0,
+                height: saved.1,
+            };
+            let mut panel = Panel::opened(Some(Place::bottom_centre(area)), area, saved, 0);
+            let hyper = cell(x, y);
+            panel.side = if below {
+                PanelSide::Below
+            } else {
+                PanelSide::Above
+            };
+            panel.cell = hyper;
+            panel.frame.y = if below {
+                hyper.bottom() + 8.0
+            } else {
+                hyper.y - 8.0 - panel.frame.height
+            };
+            panel.drag_started();
+            panel.drag_ended(hyper);
+            let f = panel.replace(hyper, &[area], saved, true).unwrap();
+            let want = if below {
+                PanelSide::Above
+            } else {
+                PanelSide::Below
+            };
+            assert_eq!((f.side, f.hopped), (want, true), "{width} by {height}");
+            assert!(area.holds(&f.frame, geometry::MARGIN), "{f:?}");
+            assert!(f.frame.height >= geometry::SHEET_MIN.height, "{f:?}");
+        }
+    }
+
+    /// #1243 (5.1, R-14b): the panel fades only when nothing takes its place, also when a card came
+    /// between the sheet's end and the close. The numbers are interface.md's.
+    #[cfg(target_os = "macos")] // `sheet_panel` is the Mac's
+    #[test]
+    fn the_panel_fades_only_when_nothing_takes_its_place() {
+        for view in [None, Some("idle"), Some(crate::sheet_panel::KIND)] {
+            assert!(!takes_place(view), "{view:?}");
+        }
+        for view in ["card", "recording"] {
+            assert!(takes_place(Some(view)), "{view}");
+        }
+        assert_eq!((CLOSE_FADES, CLOSE_REPLACED), (0, 1));
+    }
+
     /// Spec 1049 AC-5, 5.3 (spec 391 R-38; reviews of PR 1232): every size of one drag of the grip
     /// is laid from where the panel was when the grip was taken, so past the margin (where the
     /// panel slides and its middle passes Hyper's) and back gives the frame it had, for a panel
@@ -5047,27 +5409,51 @@ mod tests {
         let slot = std::sync::Mutex::new(None::<Panel>);
         let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
         let seen = std::cell::Cell::new(false);
-        let opened = open_in(&slot, area, 1, SHEET_DEFAULT, || {
-            seen.set(
-                slot.lock()
-                    .unwrap()
-                    .is_some_and(|p| p.open && p.opening == 1),
-            );
-            true
-        });
+        let opened = open_in(
+            &slot,
+            area,
+            1,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || {
+                seen.set(
+                    slot.lock()
+                        .unwrap()
+                        .is_some_and(|p| p.open && p.opening == 1),
+                );
+                true
+            },
+        );
         assert!(seen.get(), "set before the check");
         assert_eq!(opened, Opened::Open(slot.lock().unwrap().unwrap()));
-        let replaced = open_in(&slot, area, 2, SHEET_DEFAULT, || false);
+        let replaced = open_in(
+            &slot,
+            area,
+            2,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || false,
+        );
         assert_eq!(replaced, Opened::Replaced);
         assert!(!slot.lock().unwrap().unwrap().open, "undone");
         // Opened again (5) while 4 was being checked: undoing 4 leaves 5 alone.
-        let late = open_in(&slot, area, 4, SHEET_DEFAULT, || {
-            *slot.lock().unwrap() = Some(Panel {
-                opening: 5,
-                ..open_panel()
-            });
-            false
-        });
+        let late = open_in(
+            &slot,
+            area,
+            4,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || {
+                *slot.lock().unwrap() = Some(Panel {
+                    opening: 5,
+                    ..open_panel()
+                });
+                false
+            },
+        );
         assert_eq!(late, Opened::Replaced);
         assert!(
             slot.lock()
@@ -5077,10 +5463,216 @@ mod tests {
         // Item 5: no screen, nothing set.
         let empty = std::sync::Mutex::new(None::<Panel>);
         assert_eq!(
-            open_in(&empty, None, 6, SHEET_DEFAULT, || true),
+            open_in(
+                &empty,
+                None,
+                6,
+                SHEET_DEFAULT,
+                &Fake::default(),
+                || (),
+                || true
+            ),
             Opened::NoScreen
         );
         assert!(empty.lock().unwrap().is_none());
+    }
+
+    /// A renderer that lets another thread's work in as soon as the panel's slot is free while
+    /// the commands of a close are sent (#1271).
+    struct Racing<'a> {
+        slot: &'a std::sync::Mutex<Option<Panel>>,
+        fake: &'a Fake,
+        other: RefCell<Option<Box<dyn FnOnce() + 'a>>>,
+    }
+
+    impl Racing<'_> {
+        fn let_in(&self) {
+            if self.slot.try_lock().is_ok()
+                && let Some(other) = self.other.take()
+            {
+                other();
+            }
+        }
+    }
+
+    impl Renderer for Racing<'_> {
+        fn geometry_context(&self, _: &[f64]) {}
+        fn open(&self, _: u64, _: &[u8], _: Frame, _: u8, _: bool) {}
+        fn update(&self, _: &[u8]) {}
+        fn place(&self, _: Frame, _: u8, _: bool) {}
+        fn close(&self, cause: u8) {
+            self.let_in();
+            self.fake.close(cause);
+        }
+        fn focus_box(&self, on: bool) {
+            self.let_in();
+            self.fake.focus_box(on);
+        }
+    }
+
+    /// #1271 AC-2: a close marks the panel closed and queues its commands in one step, so an
+    /// opening on another thread comes before both or after both, never between them, where its
+    /// window would go while Rust holds it for open.
+    #[test]
+    fn an_opening_never_comes_between_a_close_and_its_commands() {
+        let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
+        for hides in [Some(0), None] {
+            let slot = std::sync::Mutex::new(None::<Panel>);
+            let fake = Fake::default();
+            open_in(
+                &slot,
+                area,
+                1,
+                SHEET_DEFAULT,
+                &Fake::default(),
+                || (),
+                || true,
+            );
+            let opens = || {
+                open_in(
+                    &slot,
+                    area,
+                    3,
+                    SHEET_DEFAULT,
+                    &Fake::default(),
+                    || (),
+                    || true,
+                );
+                fake.calls.borrow_mut().push("open 3".to_owned());
+            };
+            let racing = Racing {
+                slot: &slot,
+                fake: &fake,
+                other: RefCell::new(Some(Box::new(opens))),
+            };
+            assert!(close_in(&slot, 2, &racing, hides, |_| ()).is_some());
+            racing.let_in();
+            let mut want = vec!["focus_box false", "close 0", "open 3"];
+            if hides.is_none() {
+                want.remove(1);
+            }
+            assert_eq!(*fake.calls.borrow(), want);
+            assert!(guard(&slot).is_some_and(|p| p.open && p.opening == 3));
+        }
+    }
+
+    /// #1271 AC-1: a close that comes late, for a view change older than the open panel's
+    /// opening, leaves that panel alone; the opening itself ended the older panel, first.
+    #[test]
+    fn a_late_close_leaves_a_newer_opening_alone() {
+        let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
+        let slot = std::sync::Mutex::new(None::<Panel>);
+        let fake = Fake::default();
+        let left = Cell::new(0);
+        let close = |ended, hides| {
+            close_in(&slot, ended, &fake, hides, |p| left.set(p.opening)).map(|p| p.opening)
+        };
+        open_in(
+            &slot,
+            area,
+            1,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || true,
+        );
+        // The view ended at 2; before its close got here, the panel opened again at 3.
+        let end_older = || {
+            assert_eq!(close(3, Some(0)), Some(1));
+        };
+        let opened = open_in(&slot, area, 3, SHEET_DEFAULT, &fake, end_older, || true);
+        assert!(matches!(opened, Opened::Open(p) if p.opening == 3));
+        assert_eq!(*fake.calls.borrow(), ["focus_box false", "close 0"]);
+        assert_eq!(left.get(), 1, "the older opening left once, as any close");
+        for hides in [Some(0), None] {
+            assert_eq!(close(2, hides), None);
+        }
+        assert!(guard(&slot).is_some_and(|p| p.open && p.opening == 3));
+        assert_eq!(fake.calls.borrow().len(), 2, "nothing more is sent");
+        // Its own end closes it, once.
+        assert_eq!(close(4, Some(0)), Some(3));
+        assert_eq!(close(4, Some(0)), None);
+        assert_eq!(fake.calls.borrow().len(), 4);
+    }
+
+    /// #1271 AC-4: an opening held up until a newer one is on screen changes nothing.
+    #[test]
+    fn a_late_opening_leaves_a_newer_one_alone() {
+        let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
+        let slot = std::sync::Mutex::new(None::<Panel>);
+        let newer = open_in(
+            &slot,
+            area,
+            3,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || true,
+        );
+        let late = open_in(
+            &slot,
+            area,
+            1,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || false,
+        );
+        assert_eq!(late, Opened::Replaced);
+        assert_eq!(newer, Opened::Open(guard(&slot).unwrap()));
+        // What it still has to draw and set, once held up after its own check, is dropped too.
+        let now = *guard(&slot);
+        assert!(still_open(now.as_ref(), 3));
+        assert!(!still_open(now.as_ref(), 1), "a newer one is open");
+        let closed = now.map(|p| Panel { open: false, ..p });
+        assert!(!still_open(closed.as_ref(), 3), "closed since");
+        assert!(!still_open(None, 3));
+    }
+
+    /// #1271: the panel closed for a Draft and its window is still up; Hyper is clicked and yet
+    /// another view takes the slot before that opening is checked. Undoing it takes the window
+    /// off the screen, as the Draft's own order out is refused from then on.
+    #[test]
+    fn an_opening_undone_leaves_no_window_of_an_older_one() {
+        let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
+        let slot = std::sync::Mutex::new(None::<Panel>);
+        let fake = Fake::default();
+        open_in(&slot, area, 1, SHEET_DEFAULT, &fake, || (), || true);
+        close_in(&slot, 2, &fake, None, |_| ());
+        let undone = open_in(&slot, area, 3, SHEET_DEFAULT, &fake, || (), || false);
+        assert_eq!(undone, Opened::Replaced);
+        let now = guard(&slot).map(|p| (p.opening, p.open));
+        assert!(!orders_out(Some(1), now, Leave::Timeout(1)));
+        assert_eq!(*fake.calls.borrow(), ["focus_box false", "close 1"]);
+    }
+
+    /// #1243, #1271: a card ends a fade once, before anything opened after it; a panel opened
+    /// again during its fade stays, and its next fade can still be ended.
+    #[test]
+    fn a_card_ends_a_fade_and_never_a_newer_opening() {
+        let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
+        let slot = std::sync::Mutex::new(None::<Panel>);
+        let fading = AtomicBool::new(true);
+        let fake = Fake::default();
+        open_in(&slot, area, 1, SHEET_DEFAULT, &fake, || (), || true);
+        make_way_in(&slot, &fading, &fake);
+        assert!(fake.calls.borrow().is_empty(), "the open panel stays");
+        assert!(fading.load(Ordering::SeqCst));
+        close_in(&slot, 2, &fake, None, |_| ());
+        fake.calls.borrow_mut().clear();
+        let opens = || {
+            open_in(&slot, area, 3, SHEET_DEFAULT, &fake, || (), || true);
+            fake.calls.borrow_mut().push("open 3".to_owned());
+        };
+        let racing = Racing {
+            slot: &slot,
+            fake: &fake,
+            other: RefCell::new(Some(Box::new(opens))),
+        };
+        make_way_in(&slot, &fading, &racing);
+        racing.let_in();
+        make_way_in(&slot, &fading, &fake);
+        assert_eq!(*fake.calls.borrow(), ["close 1", "open 3"]);
     }
 
     /// Spec 1049 R-8: the cursor's pixels become points by the screen's scale, so the pointer
@@ -5951,10 +6543,10 @@ mod tests {
         let mut todo = Todo::default();
         let mut d = Dictations::default();
         let mut chat = a_thread();
-        let submit = |text: &str, repeat: bool| {
+        let submit = |text: &str, repeat: bool, rev: u32| {
             decode(
                 kind::ASK_SUBMIT,
-                format!(r#"{{"text":"{text}","repeat":{repeat}}}"#).as_bytes(),
+                format!(r#"{{"text":"{text}","repeat":{repeat},"rev":{rev}}}"#).as_bytes(),
             )
             .unwrap()
         };
@@ -5962,7 +6554,7 @@ mod tests {
             panel.on_event(e, FLIP, || true, (&mut todo, &mut d, chat, 0), &fake)
         };
         assert_eq!(
-            on(&mut panel, &submit(" What now? ", false), &mut chat),
+            on(&mut panel, &submit(" What now? ", false, 0), &mut chat),
             Then::Ask {
                 text: "What now?".into(),
                 thread: None
@@ -5979,13 +6571,13 @@ mod tests {
         assert_eq!(shown.ask.text, "");
         assert_eq!(*fake.calls.borrow(), ["update tab 1"]);
         assert_eq!(
-            on(&mut panel, &submit("Again", false), &mut chat),
+            on(&mut panel, &submit("Again", false, chat.ask.rev), &mut chat),
             Then::Touch,
             "while it is on its way"
         );
         chat.carded();
         assert_eq!(
-            on(&mut panel, &submit("Then?", false), &mut chat),
+            on(&mut panel, &submit("Then?", false, chat.ask.rev), &mut chat),
             Then::Ask {
                 text: "Then?".into(),
                 thread: Some(9)
@@ -6095,16 +6687,15 @@ mod tests {
         };
         let edited = decode(
             kind::ASK_EDITED,
-            r#"{"text":"¿Y mañana?","caret":2}"#.as_bytes(),
+            r#"{"text":"¿Y mañana?","caret":2,"rev":0,"n":1}"#.as_bytes(),
         )
         .unwrap();
         assert_eq!(on(&edited, &mut chat), Then::Touch);
         assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("¿Y mañana?", 2));
         let escape = decode(kind::ASK_ESCAPE, b"").unwrap();
-        chat.ask.phase = panel_chat::Phase::Listening;
-        assert_eq!(on(&escape, &mut chat), Then::CancelDictation);
         for phase in [
             panel_chat::Phase::Idle,
+            panel_chat::Phase::Listening,
             panel_chat::Phase::Writing,
             panel_chat::Phase::Working,
         ] {
@@ -6119,13 +6710,51 @@ mod tests {
         assert!(fake.calls.borrow().is_empty(), "nothing to draw");
     }
 
+    /// #1329, AC-1 (spec 391 R-16): a click on the box's microphone is the runtime's on every
+    /// tab, also while the box listens (a second click ends it); it draws nothing, and no tab's
+    /// rows take it. Nothing while closed.
+    #[test]
+    fn the_box_s_microphone_dictates_on_every_tab() {
+        let click = intent("ask", "dictate");
+        for tab in 0..3 {
+            for phase in [panel_chat::Phase::Idle, panel_chat::Phase::Listening] {
+                let fake = Fake::default();
+                let mut panel = open_panel();
+                panel.tab = tab;
+                let mut chat = Chat::default();
+                chat.ask.phase = phase;
+                chat.ask.edited("Note: end".into(), 6);
+                let before = chat.clone();
+                let mut on = |panel: &mut Panel| {
+                    panel.on_event(
+                        &click,
+                        FLIP,
+                        || panic!("the runtime's click takes the cursor itself"),
+                        (
+                            &mut Todo::default(),
+                            &mut Dictations::default(),
+                            &mut chat,
+                            0,
+                        ),
+                        &fake,
+                    )
+                };
+                assert_eq!(on(&mut panel), Then::Dictate, "tab {tab}, {phase:?}");
+                panel.open = false;
+                assert_eq!(on(&mut panel), Then::Nothing);
+                assert_eq!(chat, before, "the box keeps its text and caret");
+                assert!(fake.calls.borrow().is_empty());
+            }
+        }
+    }
+
     /// Spec 1049 5.7, AC-7: Chat's thread is read before a switch to it draws (a click on its
     /// tab, ⌘2), and before ↵ in the box from another tab, which shows Chat; ↵ on Chat keeps the
     /// thread shown, which it continues.
     #[test]
     fn a_switch_to_chat_reads_it_first() {
         let tab = |n| decode(kind::TAB, format!(r#"{{"n":{n}}}"#).as_bytes()).unwrap();
-        let submit = decode(kind::ASK_SUBMIT, br#"{"text":"hi","repeat":false}"#).unwrap();
+        let submit = decode(kind::ASK_SUBMIT, br#"{"text":"hi","repeat":false,"rev":0}"#).unwrap();
         assert!(reads_chat_first(Some(&tab(1)), None, 0));
         assert!(!reads_chat_first(Some(&tab(2)), None, 0));
         assert!(reads_chat_first(None, Some(PanelKey::Tab(1)), 2));
@@ -6247,34 +6876,40 @@ mod tests {
         };
         let edited = decode(
             kind::ASK_EDITED,
-            r#"{"text":"Note:  end","caret":6}"#.as_bytes(),
+            r#"{"text":"Note:  end","caret":6,"rev":0,"n":1}"#.as_bytes(),
         );
         on(&mut panel, &edited.unwrap(), &mut chat);
         chat.ask.phase = panel_chat::Phase::Writing;
-        let submit = |text: &str| {
+        let submit = |text: &str, rev: u32| {
             decode(
                 kind::ASK_SUBMIT,
-                format!(r#"{{"text":"{text}","repeat":false}}"#).as_bytes(),
+                format!(r#"{{"text":"{text}","repeat":false,"rev":{rev}}}"#).as_bytes(),
             )
             .unwrap()
         };
         assert_eq!(
-            on(&mut panel, &submit("Note:  end"), &mut chat),
+            on(&mut panel, &submit("Note:  end", 0), &mut chat),
             Then::Touch
         );
         assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("Note:  end", 6));
         chat.ask.insert("The meeting moved to Friday.");
         assert_eq!(chat.ask.text, "Note: The meeting moved to Friday. end");
         chat.ask.phase = panel_chat::Phase::Idle;
+        // #1176: pressed before the dictated words were on screen, ↵ sends nothing and keeps them.
         assert_eq!(
-            on(&mut panel, &submit("Lunch?"), &mut chat),
+            on(&mut panel, &submit("Note:  end", 0), &mut chat),
+            Then::Touch
+        );
+        assert_eq!(chat.ask.text, "Note: The meeting moved to Friday. end");
+        assert_eq!(
+            on(&mut panel, &submit("Lunch?", 1), &mut chat),
             Then::Ask {
                 text: "Lunch?".into(),
                 thread: None
             }
         );
         assert!(chat.ask.sending && chat.ask.text.is_empty());
-        assert_eq!(on(&mut panel, &submit("Lunch?"), &mut chat), Then::Touch);
+        assert_eq!(on(&mut panel, &submit("Lunch?", 2), &mut chat), Then::Touch);
         assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("", 0));
     }
 

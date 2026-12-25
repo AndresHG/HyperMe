@@ -406,6 +406,14 @@ pub fn key_back(field_holds: bool, panel_is_key: bool, showing: bool) -> KeyBack
     }
 }
 
+/// What giving the keyboard back does to the native quick panel (spec 1049), key or not, when it
+/// gets to the main thread: it passes the keyboard on, unless the ask box holds it by then, as
+/// the next opening's does when a close was late (#1271).
+#[cfg(target_os = "macos")]
+pub fn native_key_back(holder: KeyHolder, panel_is_key: bool) -> KeyBack {
+    key_back(holder == KeyHolder::AskBox, panel_is_key, true)
+}
+
 /// The few panel calls `apply_sync` makes, so a test can stand in for the panel.
 pub trait PanelOps {
     fn order(&self, ordered_in: bool);
@@ -1047,6 +1055,12 @@ impl KeyHolder {
             2 => Self::EditForm,
             _ => Self::Nobody,
         }
+    }
+
+    /// Whether the ask box's hold on the cursor is `on`: the native panel is told only what is
+    /// still so when it is told (#1271).
+    pub fn ask_box_is(self, on: bool) -> bool {
+        (self == Self::AskBox) == on
     }
 
     /// `who` lets go: the holder after, which is `who`'s only if `who` held it.
@@ -2781,6 +2795,25 @@ mod tests {
         assert_eq!(key_back(false, false, true), KeyBack::Nothing);
         // The box or an Edit form still holds the keys: they stay with it.
         assert_eq!(key_back(true, true, true), KeyBack::Nothing);
+    }
+
+    /// #1271 AC-5: the box let go and the panel closed, and before that reached the main thread
+    /// the next opening's box took the cursor: neither the box nor the keyboard is taken from it.
+    /// With nobody holding it, both are, as on every close.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_late_give_back_never_takes_the_next_openings_cursor() {
+        let next = KeyHolder::AskBox;
+        assert!(!next.ask_box_is(false), "the box is not told to let go");
+        assert_eq!(native_key_back(next, true), KeyBack::Nothing);
+        assert!(next.ask_box_is(true));
+        for holder in [KeyHolder::Nobody, KeyHolder::EditForm] {
+            assert!(holder.ask_box_is(false));
+            assert!(!holder.ask_box_is(true), "nor to take what it lost");
+            assert_eq!(native_key_back(holder, true), KeyBack::PassOn);
+        }
+        // Another window is key, or none: nothing to pass on.
+        assert_eq!(native_key_back(KeyHolder::Nobody, false), KeyBack::Nothing);
     }
 
     #[derive(Default)]
