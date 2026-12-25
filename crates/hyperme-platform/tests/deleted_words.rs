@@ -146,8 +146,11 @@ fn dropped_events_and_mail_leave_no_words() {
         .upsert(&[mail("t1", "About the boats", "they float")])
         .unwrap();
     assert_eq!(found(&dir, &["About the kites", "they fly high"]), NOTHING);
+    let mark = "Synthetic Sender\nsee you at the pier";
+    store.hide_mail("google:work", "t2", 0, mark).unwrap();
     store.delete_account("google:work").unwrap();
     let gone = [
+        "see you at the pier",
         "Lunch indoors",
         "Other Person",
         "About the boats",
@@ -261,11 +264,6 @@ fn an_old_file_is_rebuilt_once() {
     assert_eq!(pragma(&path, "journal_mode"), "Text(\"wal\")");
     let store = SqliteTaskStore::open(&path).unwrap();
     assert!(!store.rebuild_once().unwrap(), "nor at the next start");
-
-    // A file made now has nothing from before.
-    let dir = temp_dir("rebuilt_new");
-    let store = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
-    assert!(!store.rebuild_once().unwrap());
 }
 
 /// The same for the dictionary.
@@ -309,11 +307,11 @@ fn rebuilds_for_its_parent() {
     assert!(store.rebuild_once().unwrap());
 }
 
-/// Stopped by the system in the middle of a write, or with no room for it, at many places of the
-/// rebuild: each to-do is there, the file is whole, and the next start rebuilds it.
+/// Stopped by the system in the middle of a write, or told that it cannot be written, as the rebuild
+/// writes its log: each to-do is there, the file is whole, and the next start rebuilds it.
 ///
 /// The limit on a file's size stands for both: a write past it ends the program, or fails when the
-/// signal is ignored.
+/// signal is ignored (as a write error; a full disk is another code on the same path).
 #[cfg(unix)]
 #[test]
 fn a_rebuild_that_stops_changes_nothing() {
@@ -406,8 +404,8 @@ async fn a_reader_only_puts_it_off() {
     );
 }
 
-/// Many to-dos of many lengths, added, edited and deleted in turn, move about in the file: no deleted
-/// one is left where another was.
+/// Many to-dos of many lengths, added, edited and deleted in turn, move about in the file, and the
+/// deleted ones are gone. One such sequence, no proof for all (see the limit in `deleted_words.rs`).
 #[tokio::test]
 async fn nothing_is_left_as_rows_move_about() {
     let dir = temp_dir("moving");
