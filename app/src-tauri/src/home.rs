@@ -716,10 +716,12 @@ mod window {
             self.exit(0);
         }
 
+        /// Not `AppHandle::restart`: on the main thread, where Settings' Restart runs, Tauri then
+        /// starts the new copy without raising `RunEvent::Exit`, so what `main` does there never
+        /// ran (#1465). This ends as Quit does; Tauri opens the new copy after Exit has run, which also
+        /// puts the user's clipboard back (#1390 AC-6).
         fn restart(&self) {
-            // Tauri's restart on the main thread sends no exit event (#1390 AC-6).
-            mac::put_back_now();
-            AppHandle::restart(self);
+            self.request_restart();
         }
     }
 
@@ -1337,6 +1339,17 @@ mod window {
             let _forced = crate::install::forced::test_copy(false);
             assert_eq!(ended(End::Restart), ["restart"]);
             assert_eq!(ended(End::Quit), ["quit"]);
+        }
+
+        /// #1465 AC-1: the app's own restart goes through Exit. Read from the source, since
+        /// Tauri's mock runtime has no exit request and a real restart would end this test;
+        /// `e2e::a_settings_restart_opens_hyperme_again` runs it.
+        #[test]
+        fn a_restart_goes_through_exit() {
+            let home = include_str!("home.rs");
+            let real = &home[home.find("impl Ender for AppHandle {").unwrap()..];
+            let real = &real[..real.find("\n    }\n").unwrap()];
+            assert!(real.contains("self.request_restart();"), "{real}");
         }
 
         /// #849 AC-3: Home's title names the dev app "HyperMe Dev"; the installed app and a test

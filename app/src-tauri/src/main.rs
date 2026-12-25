@@ -425,6 +425,9 @@ fn main() {
             tauri::RunEvent::Exit => {
                 hyperme_platform::paste::macos::put_back_now();
                 runtime::flush_exports();
+                // #1465: last, so its line says that all of the above ran.
+                #[cfg(feature = "rig")]
+                rig::note_exit();
             }
             // `hyperme://` links from outside the app: a notification, a browser, `open`
             // (#140). The bundle's Info.plist registers the scheme (scripts/bundle-macos.sh);

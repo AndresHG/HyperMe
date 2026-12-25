@@ -37,6 +37,7 @@ on:
       - "scripts/update-test.sh"
       - "scripts/bundle-macos.sh"
       - "rig/probe/guard.sh"
+      - "rig/probe/grant.sh"
       # Spec 1049, slice 1: the accessibility reader, its test, and the checks awaiting a slice.
       - "rig/probe/Reader.swift"
       - "rig/probe/test-reader.sh"

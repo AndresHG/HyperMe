@@ -194,9 +194,10 @@ tests="$tests a_saved_report_is_where_the_panel_says"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
 # kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
-reopen_tests="relaunch_opens_hyperme_again a_settings_restart_opens_hyperme_again"
-reopen_tests="$reopen_tests the_old_panel_opens_on_the_installed_app"
+# The settings' restart is last: it gives the installed app its permissions (#1465).
+reopen_tests="relaunch_opens_hyperme_again the_old_panel_opens_on_the_installed_app"
 reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
+reopen_tests="$reopen_tests a_settings_restart_opens_hyperme_again"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
 account="google:rig"
@@ -1644,13 +1645,57 @@ relaunch_opens_hyperme_again() {
   start_installed || { not_ok relaunch_opens_hyperme_again "the installed app did not start"; return; }
   again relaunch_opens_hyperme_again press_relaunch
 }
+# runs: each copy's `start <pid>` and `exit <pid>` in the order they came (rig.rs, note_run).
+runs() { cat "$work/logs/runs.txt" 2> /dev/null; }
+# ended_first <old pid> <new pid>: the old copy's Exit ran once, then exactly one copy started, the
+# new one. A copy that was replaced without its Exit wrote no `exit` line.
+ended_first() {
+  runs | awk -v old="$1" -v new="$2" '
+    $1 == "exit" && $2 == old { exits++ }
+    $1 == "start" && exits { starts++; last = $2 }
+    $1 == "start" && $2 == new && !exits { early = 1 }
+    END { exit !(exits == 1 && starts == 1 && last == new && !early) }'
+}
+key_pressed() { [ "$(rig_post /rig/press | jq -r '.sent // empty' 2> /dev/null)" = press ]; }
+in_progress() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'recording'")" = 1 ]; }
+kept_with_its_sound() { # <dictation id>
+  [ -s "$data_dir/history/audio/$1.wav" ] && [ "$(sql "SELECT count(*) FROM dictations WHERE id = $1
+    AND audio_bytes > 44 AND (state = 'failed' OR (state = 'done' AND text <> ''))")" = 1 ]
+}
+# #1465: Restart, pressed while a dictation waits for its transcript, runs the old copy's Exit and
+# then opens one copy (AC-1, AC-2), and History has that dictation, with its sound (AC-3). Its text
+# was not there yet, so today it is a failed dictation with Retry, as after Quit; done with its
+# text is right too. The store is read, not the page: History lists every row that is not
+# `recording`, and the new copy's driver may not have got the old one's port.
 a_settings_restart_opens_hyperme_again() {
-  start_installed || { not_ok a_settings_restart_opens_hyperme_again "the installed app did not start"; return; }
+  local t=a_settings_restart_opens_hyperme_again why="" id="" old
+  allow_installed
+  start_installed || { not_ok "$t" "the installed app did not start"; return; }
+  old=$pid
   if ! restart_offered; then
-    not_ok a_settings_restart_opens_hyperme_again "no Restart HyperMe after a setting was saved"
+    not_ok "$t" "no Restart HyperMe after a setting was saved"
     return
   fi
-  again a_settings_restart_opens_hyperme_again press_restart
+  # Without a dictation the test is red, but the restart is still judged.
+  if ! until_n 30 key_pressed; then
+    why="the app takes no dictation key"
+  elif ! until_n 10 in_progress; then
+    why="no dictation in progress after the key"
+  else
+    id=$(sql "SELECT max(id) FROM dictations WHERE state = 'recording'")
+    # The key is held 1.6 s; the stand-in answers 10 s after it is let go.
+    sleep 3
+    in_progress || why="the dictation was over before Restart"
+  fi
+  if ! opens_again press_restart; then
+    why="${why:+$why; }$again_why"
+  elif ! ended_first "$old" "$pid"; then
+    why="${why:+$why; }pid $old did not run its Exit once before pid $pid, alone, started: $(runs | xargs)"
+  fi
+  if [ -n "$id" ] && ! until_n 10 kept_with_its_sound "$id"; then
+    why="${why:+$why; }dictation $id after the restart: $(sql "SELECT state || ', ' || audio_bytes || ' bytes, ' || coalesce(text, 'no text') FROM dictations WHERE id = $id")"
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
 }
 # one_panel <native|web>: a click on Hyper opens that quick panel and not the other; closed after.
 # Prints why and fails otherwise.
