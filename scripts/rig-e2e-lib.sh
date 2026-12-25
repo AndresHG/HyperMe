@@ -18,6 +18,8 @@
 # the slice that will make it pass, and must report `not ok` once until that slice takes it off
 # (e2e_verdict, below).
 tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dictation_traces_the_microphone_kind a_dictation_traces_the_press_wait a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+# #1502, AC-5: with Meetings off, as in this start, Settings has nothing of it.
+tests="$tests meetings_off_has_no_settings"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
 # Rule 976 (#1150, #1151): History's correction box fits its text (#1050), and the "⋯" menus stay
@@ -1233,6 +1235,23 @@ a_setting_reaches_the_config() {
     ok "a_setting_reaches_the_config"
   else
     not_ok "a_setting_reaches_the_config" "config.toml says: $(grep -E '^retention_days' "$work/data/config.toml" 2> /dev/null)"
+  fi
+  gone_home
+}
+# #1502, AC-5: HYPERME_MEETINGS is empty in this start: the app answers that there is nothing to
+# set, and Settings, once it is up, has neither the page nor its link.
+meetings_off_has_no_settings() {
+  local said shown
+  if ! home_is_open; then open_home home; fi
+  until_n 10 privacy_selects
+  invoke meet_off meetings_settings '{}'
+  said=$(answer meet_off)
+  shown=$(js home "return !document.querySelector('.settings nav a[href=\"#privacy\"]') ? 'no Settings'
+    : document.querySelector('#meetings, .settings nav a[href=\"#meetings\"]') ? 'Meetings' : 'nothing'")
+  if [ "$said" = '{"ok":null}' ] && [ "$shown" = nothing ]; then
+    ok "meetings_off_has_no_settings"
+  else
+    not_ok "meetings_off_has_no_settings" "the app answered '$said'; Settings shows: $shown"
   fi
   gone_home
 }
