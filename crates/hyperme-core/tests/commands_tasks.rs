@@ -1395,9 +1395,7 @@ async fn every_time_in_a_reminder_is_accounted_for() {
         item[format!("{key}_iso")] = json!(iso);
         item
     };
-    let day_and = |day: &str, remind: &str| {
-        json!({"title": "Call Ana", "day": day, "day_iso": "2026-12-03", "remind": remind})
-    };
+    let day_and = |day: &str, remind: &str| json!({"title": "Call Ana", "day": day, "day_iso": "2026-12-03", "remind": remind});
     for (said, item, wanted) in [
         // Nothing filled: one clear time is the reminder.
         ("remind me at 5 to call Ana", title("Call Ana"), "26 17:00"),
@@ -1695,7 +1693,10 @@ async fn every_time_in_a_reminder_is_accounted_for() {
         .await
         .unwrap();
     assert!(
-        matches!(plan.questions.as_slice(), [Question::When { at: Some(1), .. }]),
+        matches!(
+            plan.questions.as_slice(),
+            [Question::When { at: Some(1), .. }]
+        ),
         "{:?}",
         plan.questions
     );
@@ -1793,14 +1794,17 @@ async fn no_time_in_a_reminder_asks_when() {
     .await
     .unwrap();
     assert!(
-        matches!(new.questions.as_slice(), [Question::When { at: Some(0), .. }]),
+        matches!(
+            new.questions.as_slice(),
+            [Question::When { at: Some(0), .. }]
+        ),
         "{:?}",
         new.questions
     );
     new.answer(0).unwrap();
     let late = TWO_MS + 31 * 60_000;
-    let refused = task_actions::apply(new.clone(), &store, late, TODAY, &Utc, &DayRules::default())
-        .await;
+    let refused =
+        task_actions::apply(new.clone(), &store, late, TODAY, &Utc, &DayRules::default()).await;
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(titles(&store).await, ["Send the budget"]);
     let id = apply_at_two(&store, new).await.ids[0];

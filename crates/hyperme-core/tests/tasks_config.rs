@@ -118,7 +118,11 @@ fn with_alerts(lines: &str) -> String {
     let start = DEFAULT_CONFIG.find("[alerts]").unwrap();
     let body = &DEFAULT_CONFIG[start + 1..];
     let end = start + 1 + body.find("\n[").unwrap();
-    format!("{}{lines}{}", &DEFAULT_CONFIG[..start], &DEFAULT_CONFIG[end..])
+    format!(
+        "{}{lines}{}",
+        &DEFAULT_CONFIG[..start],
+        &DEFAULT_CONFIG[end..]
+    )
 }
 
 /// Spec 1291, AC-30 (R-62): 10 minutes before, as in the calendar, and 9:00; an older file, with no

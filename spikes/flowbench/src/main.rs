@@ -656,7 +656,10 @@ async fn free_plan_run(args: &Args) -> Result<()> {
     }
     let calls: usize = todo.iter().map(|(_, _, calls)| calls).sum();
     if calls == 0 {
-        println!("Nothing left to ask. The answers are in {}", target.display());
+        println!(
+            "Nothing left to ask. The answers are in {}",
+            target.display()
+        );
         return Ok(());
     }
     let most = allowance::MOST as usize;

@@ -812,9 +812,10 @@ pub fn score(fixture: &Fixture, understood: &Understood<'_>, context: &Context) 
         tool != "add_tasks" || call.arguments["tasks"].as_array().map_or(0, Vec::len) == n
     });
     let plan = planned(fixture, call, dates, context);
-    let remind_right = fixture
-        .remind
-        .map(|want| plan.as_ref().is_some_and(|plan| reminds(plan, want, fixture)));
+    let remind_right = fixture.remind.map(|want| {
+        plan.as_ref()
+            .is_some_and(|plan| reminds(plan, want, fixture))
+    });
     let day_right = remind_right.or(fixture.day.map(|day| {
         let want = match day {
             Day::Today => Some(iso(today)),
@@ -1617,7 +1618,16 @@ mod tests {
             ReasoningWire::Effort("none".to_owned()),
         );
         let routing: Routing = Mutex::new(HashMap::new());
-        let outcome = one(&world(), &model, &fields, &context(), &fixture, &routing, None).await;
+        let outcome = one(
+            &world(),
+            &model,
+            &fields,
+            &context(),
+            &fixture,
+            &routing,
+            None,
+        )
+        .await;
         assert!(outcome.classifier_ms.is_none(), "stage 1 decides");
         assert!(!outcome.by_classifier);
         assert!(outcome.fields_ms.is_some());
@@ -1967,13 +1977,21 @@ mod tests {
         let (first, allowance, asked) = free_start(&cases, &kept, 9, answers).await;
         assert_eq!((asked, allowance.answered(), first.left), (2, 1, 2));
         assert!(allowance.over().is_some());
-        assert!(first.report.contains("| fields | 1 | 1 |"), "{}", first.report);
+        assert!(
+            first.report.contains("| fields | 1 | 1 |"),
+            "{}",
+            first.report
+        );
 
         let answers = vec![right(), tool_answer("just_dictation", "{}")];
         let (second, allowance, asked) = free_start(&cases, &kept, 9, answers).await;
         assert_eq!((asked, allowance.answered(), second.left), (2, 2, 0));
         assert_eq!(allowance.over(), None);
-        assert!(second.report.contains("| fields | 3 | 2 |"), "{}", second.report);
+        assert!(
+            second.report.contains("| fields | 3 | 2 |"),
+            "{}",
+            second.report
+        );
         assert_eq!(second.missed, ["c"]);
         std::fs::remove_file(&kept).unwrap();
     }
@@ -1988,7 +2006,11 @@ mod tests {
         assert_eq!((asked, first.left), (1, 0));
         let (second, _, asked) = free_start(&cases, &kept, 9, Vec::new()).await;
         assert_eq!((asked, second.left), (0, 0));
-        assert!(second.report.contains("| fields | 1 | 1 |"), "{}", second.report);
+        assert!(
+            second.report.contains("| fields | 1 | 1 |"),
+            "{}",
+            second.report
+        );
         std::fs::remove_file(&kept).unwrap();
     }
 

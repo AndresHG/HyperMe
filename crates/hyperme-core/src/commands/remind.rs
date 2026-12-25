@@ -370,7 +370,10 @@ pub(super) fn is_deadline(words: &str, said: &str) -> bool {
         let between = |w: &str| BETWEEN.contains(&w) || matches!(w, "de" | "del");
         let date = (at + 1..said.len()).find(|&i| !between(&said[i]));
         let is_date = |i: usize| {
-            let end = matches!(said[i].as_str(), "end" | "eod" | "fin" | "final" | "finales");
+            let end = matches!(
+                said[i].as_str(),
+                "end" | "eod" | "fin" | "final" | "finales"
+            );
             end || is_time(&said, i)
         };
         if !date.is_some_and(is_date) {
@@ -509,9 +512,8 @@ fn is_clock(words: &[String], i: usize) -> bool {
 
 /// Marks `part` as used in `words`: together where it was said so, else word by word.
 fn take(words: &[String], used: &mut [bool], part: &[String]) {
-    let whole = (0..words.len()).find(|&at| {
-        words[at..].starts_with(part) && !used[at..at + part.len()].contains(&true)
-    });
+    let whole = (0..words.len())
+        .find(|&at| words[at..].starts_with(part) && !used[at..at + part.len()].contains(&true));
     if let Some(at) = whole {
         used[at..at + part.len()].fill(true);
         return;

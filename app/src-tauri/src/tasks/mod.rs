@@ -223,10 +223,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         file.rebuild_once().map_err(|e| e.to_string())
     });
     let loaded = config(app).ok();
-    let rules = loaded
-        .as_deref()
-        .map(|c| c.day_rules())
-        .unwrap_or_default();
+    let rules = loaded.as_deref().map(|c| c.day_rules()).unwrap_or_default();
     let (commands, commands_rx) = tokio::sync::mpsc::unbounded_channel();
     let on = should_run_scheduler(loaded.as_deref());
     let alerts = Arc::new(Alerts::new(store.clone()));

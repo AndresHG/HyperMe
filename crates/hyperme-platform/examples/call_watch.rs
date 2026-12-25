@@ -17,7 +17,9 @@ fn main() {
 
         hyperme_platform::microphone::warm_up();
         let sense = MacCallSense::of_this_mac();
-        let wait = std::env::args().nth(1).map_or(0, |s| s.parse().expect("seconds"));
+        let wait = std::env::args()
+            .nth(1)
+            .map_or(0, |s| s.parse().expect("seconds"));
         std::thread::sleep(std::time::Duration::from_secs(wait));
         let watch = async {
             let mut readings = sense.subscribe();
