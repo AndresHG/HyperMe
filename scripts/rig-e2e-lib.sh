@@ -666,7 +666,7 @@ a_stalled_dictation_ends_at_its_limit() {
   sleep 12
   report a_stalled_dictation_ends_at_its_limit "$why"
 }
-# AC-1, AC-2: Esc at 16 s, with the key still down: gone within 3 s, and nothing kept.
+# AC-1, AC-2: Esc at about 15 s, with the key still down: gone within 3 s, and nothing kept.
 esc_ends_a_stalled_dictation() {
   local why="" was
   clear_pill
@@ -676,7 +676,7 @@ esc_ends_a_stalled_dictation() {
   elif ! hold 19500 || ! until_n 5 pill_kind_is recording; then
     why="the press started no dictation"
   else
-    sleep 16
+    sleep 14
     invoke stall_esc pill_hands_free '{"stop":false}'
     if ! until_n 3 pill_settled; then
       why="3 s after Esc the pill still says '$(pill_text)'"
