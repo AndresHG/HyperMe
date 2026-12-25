@@ -437,6 +437,13 @@ fn end_pick(todo: &mut Todo, chat: &mut Chat) -> bool {
     true
 }
 
+/// The panel closed (5.5, 5.7): the box empties and New is forgotten; an answer still coming keeps
+/// going. A field for a day and time goes, with the words the box kept for after it.
+fn end_box(todo: &mut Todo, chat: &mut Chat) {
+    todo.pick = None;
+    chat.closed();
+}
+
 /// A question failed ([`Chat::ask_failed`]). While the box asks for a day and time, its words go back
 /// to the box's own, which return when the field goes, and never into the field.
 fn ask_failed(todo: &mut Todo, chat: &mut Chat, text: &str, thread: Option<i64>, why: String) {
@@ -2192,12 +2199,10 @@ pub mod mac {
             #[cfg(feature = "rig")]
             crate::rig::note_panel(crate::rig::PanelNote::Closed);
             super::SHIFT_RETURN.store(false, Ordering::SeqCst);
-            // 5.5, 5.7: the box empties and New is forgotten; an answer still coming keeps going.
-            // A field for a day and time goes with the box's words.
             {
                 let mut t = todo();
-                t.todo.pick = None;
-                t.chat.closed();
+                let t = &mut *t;
+                super::end_box(&mut t.todo, &mut t.chat);
             }
             // Spec 391 R-14: it opens on this tab again today.
             let _ = crate::sheet::closed_on(app, sheet_tab(p.tab));
@@ -4424,6 +4429,33 @@ mod tests {
         send(&pick, true, &mut todo, &mut chat);
         send(&PanelEvent::Tab(Tab { n: 1 }), true, &mut todo, &mut chat);
         assert_eq!((todo.pick, chat.ask.text.as_str()), (None, "What is left"));
+    }
+
+    /// Specs/1291-alerts AC-13 (R-21): a click elsewhere ends the field and gives the box its own words
+    /// back; closing the panel ends it too, with the box empty as after any close (spec 1049 5.5), so
+    /// the next question is never read as a day.
+    #[test]
+    fn letting_the_box_go_or_closing_ends_the_field() {
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let (mut todo, mut dictations, mut chat) =
+            (todo_put_off(), Dictations::default(), Chat::default());
+        assert!(todo.pick_on(12, ("What is left".to_owned(), 4), 0));
+        chat.ask.edited("thurs".to_owned(), 5);
+        let state = (&mut todo, &mut dictations, &mut chat, 0);
+        let then = panel.on_event(&PanelEvent::AskRelease, FLIP, || true, state, &fake);
+        assert_eq!(then, Then::Release);
+        assert_eq!(todo.pick, None);
+        assert_eq!(
+            (chat.ask.text.as_str(), chat.ask.caret),
+            ("What is left", 4)
+        );
+        assert_eq!(*fake.calls.borrow(), ["update tab 0"]);
+
+        assert!(todo.pick_on(12, ("What is left".to_owned(), 4), 0));
+        chat.ask.edited("thurs".to_owned(), 5);
+        end_box(&mut todo, &mut chat);
+        assert_eq!((todo.pick, chat.ask.text.as_str()), (None, ""));
     }
 
     /// Specs/1291-alerts AC-14 (R-20): a choice is drawn at once, without its menu, so ⇧↵ straight
