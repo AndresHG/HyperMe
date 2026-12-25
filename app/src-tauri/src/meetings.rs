@@ -13,7 +13,7 @@ use std::pin::Pin;
 
 use hyperme_core::config::{Config, on_this_mac};
 use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
-use hyperme_core::meeting_card::name_of;
+use hyperme_core::meeting_card::{name_of, proposed_language};
 use hyperme_core::meeting_notes::{Guest, Kind, Owner, raw_matters, shown};
 use hyperme_core::meeting_steps::{MeetingReader, Pressed, Steps, StepsHost};
 use hyperme_core::meeting_store::{
@@ -75,6 +75,10 @@ pub struct MeetingPage {
     pub gaps: Vec<MeetingGap>,
     /// The last try to read its sound gave no reading.
     pub not_read: bool,
+    /// Its sound is the only copy of what was said, so only the user deletes it.
+    pub never_read: bool,
+    /// The language it is read in: `es` or `en`.
+    pub language: &'static str,
     pub turns: Vec<MeetingTurn>,
 }
 
@@ -332,6 +336,10 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         sides: meeting.sides.iter().map(side).collect(),
         gaps: meeting.gaps.iter().map(gap).collect(),
         not_read: meeting.not_read.is_some(),
+        never_read: meeting.ended_ms.is_some()
+            && meeting.sound == Sound::Kept
+            && meeting.reading.is_none(),
+        language: proposed_language(Some(&meeting.start.language), None).code(),
         turns: kept.turns.iter().filter(|t| !t.erased).map(turn).collect(),
         id: listed.id,
         title: listed.title,
@@ -528,9 +536,12 @@ pub use mac::*;
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::sync::{Arc, OnceLock};
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+    use hyperme_core::lang::Lang;
     use hyperme_core::meeting_access::Button;
+    use hyperme_core::meeting_card::tag;
     use hyperme_core::meeting_steps::Pressed;
     use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step};
     use hyperme_core::traits::Error;
@@ -547,6 +558,8 @@ mod mac {
 
     struct Meetings {
         store: Arc<SqliteMeetingStore>,
+        /// Those closed by Stop and delete whose question has no answer yet.
+        asked: Mutex<HashSet<MeetingId>>,
         parts: OnceLock<Parts>,
     }
 
@@ -580,6 +593,7 @@ mod mac {
             Ok(store) => {
                 app.manage(Meetings {
                     store: Arc::new(store),
+                    asked: Mutex::default(),
                     parts: OnceLock::new(),
                 });
             }
@@ -642,6 +656,48 @@ mod mac {
         });
     }
 
+    /// Notes that the question about this meeting is open, or that it got its answer.
+    fn ask(app: &AppHandle, id: &MeetingId, open: bool) {
+        let Some(meetings) = app.try_state::<Meetings>() else {
+            return;
+        };
+        let mut asked = meetings
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if open {
+            asked.insert(id.clone());
+        } else {
+            asked.remove(id);
+        }
+    }
+
+    fn waits(app: &AppHandle, id: &MeetingId) -> bool {
+        app.try_state::<Meetings>().is_some_and(|meetings| {
+            let asked = meetings
+                .asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            asked.contains(id)
+        })
+    }
+
+    /// Home's window is gone: a question left open deletes nothing, and the steps go on.
+    pub fn home_closed(app: &AppHandle) {
+        let Some(meetings) = app.try_state::<Meetings>() else {
+            return;
+        };
+        let left = std::mem::take(
+            &mut *meetings
+                .asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for id in left {
+            run_after(app, id);
+        }
+    }
+
     enum Press {
         Read,
         Notes(Button),
@@ -697,16 +753,24 @@ mod mac {
         Ok(page(&kept, &config, sign(&app, &id).as_deref()))
     }
 
-    /// Stops the recording. With `ask`, for Stop and delete (R-21), nothing is done with the sound
+    /// Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
     /// until the user answers: `meetings_delete` or `meetings_go_on`.
     #[tauri::command(async)]
     #[specta::specta]
-    pub fn meetings_stop(app: AppHandle, id: String, ask: bool) -> Result<(), String> {
+    pub fn meetings_stop(app: AppHandle, id: String, asks: bool) -> Result<(), String> {
         let id = MeetingId(id);
-        let stopped = recorder(&app).ok_or(NOT_CONNECTED)?.stop(&id);
+        let recorder = recorder(&app).ok_or(NOT_CONNECTED)?;
+        if asks {
+            ask(&app, &id, true);
+        }
+        let stopped = recorder.stop(&id);
         changed(&app);
-        stopped.map_err(words)?;
-        if !ask {
+        if let Err(e) = stopped {
+            ask(&app, &id, false);
+            return Err(words(e));
+        }
+        // Without its question, or when the window went while it stopped.
+        if !asks || !waits(&app, &id) {
             run_after(&app, id);
         }
         Ok(())
@@ -716,7 +780,9 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_go_on(app: AppHandle, id: String) {
-        run_after(&app, MeetingId(id));
+        let id = MeetingId(id);
+        ask(&app, &id, false);
+        run_after(&app, id);
     }
 
     /// The switch "Make the notes" of this meeting (R-55). `false` when nothing changed.
@@ -739,6 +805,26 @@ mod mac {
     #[specta::specta]
     pub async fn meetings_read_again(app: AppHandle, id: String) -> Result<&'static str, String> {
         press(&app, MeetingId(id), Press::Read).await
+    }
+
+    /// Reads the sound again in another language, `es` or `en` (R-19); the notes follow if they run
+    /// by themselves. `not_changed`, and nothing is read, while it is read or with no sound.
+    #[tauri::command]
+    #[specta::specta]
+    pub async fn meetings_change_language(
+        app: AppHandle,
+        id: String,
+        language: String,
+    ) -> Result<&'static str, String> {
+        let id = MeetingId(id);
+        let language = Lang::from_code(&language).ok_or("HyperMe does not read this language.")?;
+        // Before anything changes.
+        runner(&app).ok_or(NOT_CONNECTED)?;
+        let changed = open(&app)?.set_language(&id, tag(language));
+        if !changed.map_err(words)? {
+            return Ok("not_changed");
+        }
+        press(&app, id, Press::Read).await
     }
 
     /// Make notes, pressed on the page of meeting `id` whose button named `named`. Answers when it
@@ -822,6 +908,9 @@ mod mac {
         }
         let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
         let deleted = store.delete(&id, now.whole_milliseconds() as i64);
+        if deleted.is_ok() {
+            ask(&app, &id, false);
+        }
         changed(&app);
         deleted.map_err(words)
     }
@@ -1021,7 +1110,7 @@ mod tests {
         assert_eq!(shown.switch_blocked, "no_server");
     }
 
-    /// AC-19: the page is told of each side what its reading had, and nothing else.
+    /// AC-19: the page is told what the reading had on each side.
     #[test]
     fn each_side_says_what_it_had() {
         for (had, key) in [
@@ -1030,10 +1119,92 @@ mod tests {
             (Had::SoundNoWords, "sound_no_words"),
             (Had::NoFile, "no_file"),
         ] {
-            let side_of = TurnSide::Them;
-            let shown = side(&ReadSide { side: side_of, had });
-            assert_eq!((shown.side, shown.had), ("them", key));
+            let mut read = meeting(MeetingCleanup::Cloud);
+            let side = TurnSide::Them;
+            read.sides = vec![ReadSide { side, had }];
+            let shown = page(&kept(read, vec![]), &config("cloud", ""), None);
+            assert_eq!(
+                shown.sides,
+                [MeetingSide {
+                    side: "them",
+                    had: key
+                }]
+            );
         }
+    }
+
+    /// 1356: only sound that never became text is said to stay until the user deletes it. Once
+    /// there is a reading the limit he set deletes it, also when the last try failed.
+    #[test]
+    fn only_sound_never_read_stays_for_ever() {
+        use hyperme_core::meeting_keep::{KeepSound, is_due};
+        let failed = [step_line(Step::Read, StepState::Failed, true)];
+        for reading in [None, Some(1)] {
+            let read = Meeting {
+                reading,
+                ..meeting(MeetingCleanup::Cloud)
+            };
+            let deleted = is_due(&read, &failed, KeepSound::ThirtyDays, i64::MAX);
+            let shown = page(&kept(read, failed.to_vec()), &config("cloud", ""), None);
+            assert_eq!(shown.never_read, !deleted, "{reading:?}");
+        }
+    }
+
+    /// AC-19: what the store keeps of a call with one side missing and a gap in the other reaches
+    /// the page, with the text there is.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_missing_side_and_a_gap_reach_the_page() {
+        use std::sync::Arc;
+
+        use hyperme_core::meeting_store::{NewTurn, Saved};
+        use hyperme_platform::meeting_store::SqliteMeetingStore;
+        use hyperme_platform::task_store::SqliteTaskStore;
+
+        let dir = std::env::temp_dir().join(format!("hyperme-page-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+        let store = SqliteMeetingStore::open(Arc::new(tasks), dir.join("meetings")).unwrap();
+        let call = meeting(MeetingCleanup::Cloud);
+        let id = store.create(&call.start, &[Step::Read]).unwrap();
+        let gap = Gap {
+            side: TurnSide::Them,
+            from_ms: 125_000,
+            to_ms: 190_000,
+        };
+        store.end(&id, call.ended_ms.unwrap(), &[gap]).unwrap();
+        let run = store.begin(&id, Step::Read, "fake", "fake", true, 5);
+        let sides = [(TurnSide::Me, Had::NoFile), (TurnSide::Them, Had::Words)]
+            .map(|(side, had)| ReadSide { side, had });
+        let turn = NewTurn {
+            side: TurnSide::Them,
+            start_ms: 65_000,
+            end_ms: 66_000,
+            words: "See you".into(),
+        };
+        let saved = store.save_reading(&run.unwrap().unwrap(), "en-US", &sides, &[turn]);
+        assert_eq!(saved, Ok(Saved::Yes));
+
+        let kept = Kept {
+            meeting: store.meeting(&id).unwrap().unwrap(),
+            steps: store.steps(&id).unwrap(),
+            turns: store.turns(&id).unwrap(),
+            items: vec![],
+            guests: vec![],
+        };
+        let shown = page(&kept, &config("cloud", ""), None);
+        let had: Vec<_> = shown.sides.iter().map(|s| (s.side, s.had)).collect();
+        assert_eq!(had, [("me", "no_file"), ("them", "words")]);
+        let gap = &shown.gaps[0];
+        assert_eq!(
+            (gap.side, gap.from_ms, gap.to_ms),
+            ("them", 125_000, 190_000)
+        );
+        assert_eq!(shown.gaps.len(), 1);
+        assert_eq!(shown.turns[0].words, "See you");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// AC-22, AC-25: an item shows whose it is and its quote with the "no" before it; a removed one

@@ -933,6 +933,8 @@ impl StepsHost for Host {
     fn sound(&self, id: &MeetingId, side: Side) -> Result<Option<Pieces>, Error> {
         crate::meeting_reader::sound(&sound_path(&self.0, id, side))
     }
+
+    fn changed(&self, _: &MeetingId) {}
 }
 
 /// AC-16, AC-17, AC-36: a call from the streams to the end of its sound. What was recorded is what

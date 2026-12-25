@@ -60,3 +60,4 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
   Off for users: it shows only with `HYPERME_MEETINGS=1`. The recorder and the steps are not joined to it yet (`connect`); without them it lists and
   shows what is kept, and Stop, Read and Make notes say they are not ready.
+  The app's `StepsHost::changed` must call `meetings::changed`, or an open page does not follow the steps.

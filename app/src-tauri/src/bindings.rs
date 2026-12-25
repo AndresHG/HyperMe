@@ -158,6 +158,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::meetings::meetings_go_on,
         crate::meetings::meetings_switch_notes,
         crate::meetings::meetings_read_again,
+        crate::meetings::meetings_change_language,
         crate::meetings::meetings_make_notes,
         crate::meetings::meetings_accept,
         crate::meetings::meetings_remove,

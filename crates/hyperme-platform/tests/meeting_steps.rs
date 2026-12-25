@@ -69,6 +69,8 @@ struct Reader {
     broken: AtomicBool,
     fails: AtomicBool,
     hangs: AtomicBool,
+    /// The language of each side it was given.
+    languages: Mutex<Vec<String>>,
 }
 
 impl MeetingReader for Reader {
@@ -89,10 +91,11 @@ impl MeetingReader for Reader {
 
     async fn read(
         &self,
-        _: &str,
+        language: &str,
         mut sound: Pieces,
         on_heard: &mut (dyn FnMut(Heard) + Send),
     ) -> Result<(), Error> {
+        self.languages.lock().unwrap().push(language.to_owned());
         let mut at = 0;
         while let Some(piece) = sound.recv().await {
             if self.fails.load(Ordering::SeqCst) {
@@ -135,6 +138,10 @@ struct App {
     meanwhile: Mutex<Option<Meanwhile>>,
     /// Holds each answer back until it is told.
     gate: Mutex<Option<Arc<Notify>>>,
+    /// Where a page would read when it is told that something changed.
+    page: Mutex<Option<Arc<SqliteMeetingStore>>>,
+    /// The state of the reading and of the notes each time it was told.
+    shown: Mutex<Vec<[Option<StepState>; 2]>>,
 }
 
 struct Host(Arc<App>);
@@ -167,6 +174,15 @@ impl StepsHost for Host {
             }
             pieces
         }))
+    }
+
+    fn changed(&self, id: &MeetingId) {
+        if let Some(store) = &*self.0.page.lock().unwrap() {
+            let lines = store.steps(id).unwrap();
+            let state = |step: Step| lines.iter().find(|l| l.step == step).map(|l| l.state);
+            let shown = [Step::Read, Step::Notes].map(state);
+            self.0.shown.lock().unwrap().push(shown);
+        }
     }
 }
 
@@ -262,6 +278,8 @@ impl Place {
             forms: Mutex::default(),
             meanwhile: Mutex::default(),
             gate: Mutex::default(),
+            page: Mutex::default(),
+            shown: Mutex::default(),
         });
         let steps = Steps::new(store.clone(), reader.clone(), Host(app.clone()));
         Place {
@@ -368,7 +386,7 @@ impl Drop for Place {
 }
 
 use MeetingCleanup::{Cloud, Off, ThisMac};
-use StepState::{Done, Empty, Failed, Waiting};
+use StepState::{Done, Empty, Failed, Running, Waiting};
 
 /// AC-16: a reading that fails is written down, the notes wait for it, and it runs again alone;
 /// then the notes that waited are made.
@@ -397,6 +415,46 @@ async fn a_failed_reading_runs_again() {
     );
     assert_eq!(place.state(&id, Step::Read), Some(Done));
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
+}
+
+/// AC-19 (R-54): an open page is told as each step begins and as it ends, so the text shows while
+/// the notes are still being made, and a step that fails shows at once.
+#[tokio::test]
+async fn the_page_hears_of_every_step() {
+    let place = Place::new("page-hears");
+    *place.app.page.lock().unwrap() = Some(place.store.clone());
+    let shown = || -> Vec<[StepState; 2]> {
+        let shown = std::mem::take(&mut *place.app.shown.lock().unwrap());
+        shown.into_iter().map(|s| s.map(Option::unwrap)).collect()
+    };
+    place.steps.after(&place.whole()).await.unwrap();
+    assert_eq!(
+        shown(),
+        [
+            [Running, Waiting],
+            [Done, Waiting],
+            [Done, Running],
+            [Done, Done]
+        ]
+    );
+    place.reader.fails.store(true, Ordering::SeqCst);
+    assert_eq!(place.steps.after(&place.whole()).await, Err(broken()));
+    assert_eq!(shown(), [[Running, Waiting], [Failed, Waiting]]);
+}
+
+/// AC-12 (R-19): after a change of language the sound is read again in the new one, and the notes
+/// that run by themselves are made again.
+#[tokio::test]
+async fn another_language_reads_and_notes_again() {
+    let place = Place::new("language");
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    assert!(place.store.set_language(&id, "es-ES").unwrap());
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    let languages = place.reader.languages.lock().unwrap().clone();
+    assert_eq!(languages, ["en-US", "en-US", "es-ES", "es-ES"]);
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+    assert_eq!(place.asked().len(), 2);
 }
 
 /// AC-16: with no language model the sound waits, and is read when the model arrives. The same when

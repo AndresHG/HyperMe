@@ -197,11 +197,7 @@ impl TranscribeCard {
             started_ms,
             utc_offset_min,
             started_by: self.started_by,
-            language: match self.language {
-                Lang::Es => "es-ES",
-                Lang::En => "en-US",
-            }
-            .to_owned(),
+            language: tag(self.language).to_owned(),
             cleanup: self.cleanup,
             named: self.reader.as_ref().map(|r| r.service.clone()),
         }
@@ -222,6 +218,14 @@ pub fn name_of(provider: &str, endpoint: &str, config: &Config) -> String {
     match url.as_ref().and_then(|u| u.host_str()) {
         Some(host) => format!("{name} ({host})"),
         None => name.to_owned(),
+    }
+}
+
+/// The language as the recognizer and the store take it.
+pub fn tag(language: Lang) -> &'static str {
+    match language {
+        Lang::Es => "es-ES",
+        Lang::En => "en-US",
     }
 }
 

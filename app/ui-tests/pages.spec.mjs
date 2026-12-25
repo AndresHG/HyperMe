@@ -7686,7 +7686,7 @@ const meeting = (over = {}) => ({
     { id: 3, kind: 'open', text: 'Buy the seeds', owner: 'Me', mine: true, due: '2026-12-01', due_said: 'Tuesday', accepted: false, quotes: [{ turn: 11, words: 'I will buy the seeds', side: 'me', at: 5000, heard: '' }] },
     { id: 4, kind: 'open', text: 'Bring 15 pots', owner: '', mine: false, due: '', due_said: '', accepted: false, quotes: [{ turn: 99, words: 'bring 15 pots', side: 'them', at: 70000, heard: 'bring 50 pots' }] },
   ],
-  sides: [{ side: 'me', had: 'words' }, { side: 'them', had: 'words' }], gaps: [], not_read: false,
+  sides: [{ side: 'me', had: 'words' }, { side: 'them', had: 'words' }], gaps: [], not_read: false, never_read: false, language: 'en',
   turns: [{ id: 11, side: 'me', at: 5000, words: 'I will buy the seeds.' }, { id: 12, side: 'them', at: 65000, words: 'Yes, we plant tomatoes.' }],
   ...over,
 });
@@ -7704,7 +7704,7 @@ async function openMeetings(page, view = meeting(), hash = 'meetings/m1', list =
       meetings_list: list,
       meetings_page: ({ id }) => ({ ...structuredClone(window.__meeting), id }),
       meetings_accept: true, meetings_remove: true, meetings_put_back: true, meetings_make_mine: true, meetings_switch_notes: true,
-      meetings_read_again: 'ran', meetings_make_notes: 'ran',
+      meetings_read_again: 'ran', meetings_change_language: 'ran', meetings_make_notes: 'ran',
     };
   }, { view, list });
   await open(page, `home.html#${hash}`, { width: 1100, height: 900 });
@@ -7754,7 +7754,7 @@ test('meeting-recording', async ({ page }) => {
   await box.getByRole('switch').click();
   expect(await sent(page, 'meetings_switch_notes')).toEqual([{ id: 'm1', on: true }]);
   await box.getByRole('button', { name: 'Stop', exact: true }).click();
-  expect(await sent(page, 'meetings_stop')).toEqual([{ id: 'm1', ask: false }]);
+  expect(await sent(page, 'meetings_stop')).toEqual([{ id: 'm1', asks: false }]);
 });
 
 // AC-38: with cleanup Off the switch cannot be turned on, and the page says why.
@@ -7776,12 +7776,91 @@ test('meeting-stop-and-delete', async ({ page }) => {
   await expect(question).toContainText('The recording has stopped.');
   await expect(question.getByRole('button', { name: 'Keep' })).toBeFocused();
   expect(await edgeProblems(page)).toEqual([]);
-  expect(await sent(page, 'meetings_stop')).toEqual([{ id: 'm1', ask: true }]);
+  expect(await sent(page, 'meetings_stop')).toEqual([{ id: 'm1', asks: true }]);
   expect(await sent(page, 'meetings_go_on')).toEqual([]);
+  const loads = (await sent(page, 'meetings_page')).length;
   await page.keyboard.press('Escape');
   await expect(question).toHaveCount(0);
   expect(await sent(page, 'meetings_go_on')).toEqual([{ id: 'm1' }]);
+  await expect.poll(async () => (await sent(page, 'meetings_page')).length).toBe(loads + 1);
   expect(await sent(page, 'meetings_delete')).toEqual([]);
+});
+
+// AC-38 (R-21): leaving the page with that question open, or before it shows, deletes nothing, and
+// the steps go on as after Keep.
+for (const when of ['asked', 'stopping']) {
+  test(`meeting-stop-and-delete-left-${when}`, async ({ page }) => {
+    await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [] }));
+    await page.evaluate((when) => {
+      window.__mockOverrides.meetings_stop = () => (when === 'asked' ? null : new Promise((done) => (window.__finish = () => done(null))));
+    }, when);
+    await page.getByRole('button', { name: 'Stop and delete' }).click();
+    if (when === 'asked') await expect(page.getByRole('dialog', { name: 'Delete meeting' })).toBeVisible();
+    await page.evaluate(() => { location.hash = 'meetings'; });
+    await expect(page.locator('#page-meetings')).toBeVisible();
+    if (when === 'stopping') await page.evaluate(() => window.__finish());
+    await expect.poll(() => sent(page, 'meetings_go_on')).toEqual([{ id: 'm1' }]);
+    expect(await sent(page, 'meetings_delete')).toEqual([]);
+  });
+}
+
+// AC-19 (R-54): the page follows the steps while the command of the press has not returned: the
+// text shows as soon as it is there, with the notes still being made.
+test('meeting-follows-the-steps', async ({ page }) => {
+  const [read, notes] = meeting().steps;
+  const at = (r, n) => ({ steps: [{ ...read, state: r }, { ...notes, state: n }] });
+  const { lines, turns } = meeting();
+  await openMeetings(page, meeting({ state: 'to_read', lines: [], turns: [], ...at('waiting', 'waiting') }));
+  const steps = page.locator('#steps');
+  await page.evaluate(() => { window.__mockOverrides.meetings_read_again = () => new Promise(() => {}); });
+  await expect(steps).toContainText('The sound has not been read yet.');
+  await page.getByRole('button', { name: 'Read it now' }).click();
+  await expect(steps).toContainText('Reading the sound on this Mac…');
+  await refreshMeeting(page, { state: 'reading', ...at('running', 'waiting') });
+  await expect(steps).toContainText('Reading the sound on this Mac…');
+  await refreshMeeting(page, { state: 'making_notes', turns, ...at('done', 'running') });
+  await expect(steps).toContainText('Making the notes…');
+  await expect(steps).not.toContainText('Reading the sound');
+  await expect(page.locator('#turns li')).toHaveCount(2);
+  await refreshMeeting(page, { state: 'notes', lines, ...at('done', 'done') });
+  await expect(page.locator('#summary')).toContainText('The garden opens in spring.');
+  await expect(steps).not.toContainText('Making the notes…');
+});
+
+// AC-12 (R-19, R-43): the page changes the language and reads this meeting again, once for a double
+// press; with the sound gone it is not offered.
+test('meeting-change-language', async ({ page }) => {
+  await openMeetings(page);
+  await expect(page.locator('#language')).toContainText('Language: English');
+  await page.evaluate(() => { window.__mockOverrides.meetings_change_language = () => new Promise(() => {}); });
+  await page.getByRole('button', { name: 'Read it in Spanish' }).evaluate((b) => { b.click(); b.click(); });
+  await expect(page.locator('#steps')).toContainText('Reading the sound on this Mac…');
+  expect(await sent(page, 'meetings_change_language')).toEqual([{ id: 'm1', language: 'es' }]);
+  await refreshMeeting(page, { language: 'es' });
+  await expect(page.locator('#language')).toContainText('Language: Spanish');
+  await refreshMeeting(page, { sound_gone: true });
+  await expect(page.locator('#language')).toHaveCount(0);
+});
+
+// 1356: with a text there, a reading that fails promises nothing about how long the sound stays.
+test('meeting-sound-not-promised', async ({ page }) => {
+  const [read, notes] = meeting().steps;
+  await openMeetings(page, meeting({ steps: [{ ...read, state: 'failed' }, notes] }));
+  await expect(page.locator('#not-read')).toContainText('The sound could not be read.');
+  await expect(page.locator('#not-read')).not.toContainText('is kept');
+});
+
+// AC-25: an Undo that fails stays on offer.
+test('meeting-undo-fails', async ({ page }) => {
+  await openMeetings(page);
+  await page.locator('[data-item="4"]').getByRole('button', { name: 'Remove' }).click();
+  await page.evaluate(() => { window.__mockOverrides.meetings_put_back = () => { throw 'The disk is full.'; }; });
+  await page.locator('#removed').getByRole('button').click();
+  await expect(page.locator('#notice')).toContainText('The disk is full.');
+  await expect(page.locator('#removed')).toContainText('Bring 15 pots');
+  await page.evaluate(() => { window.__mockOverrides.meetings_put_back = true; });
+  await page.locator('#removed').getByRole('button').click();
+  await expect(page.locator('#removed')).toHaveCount(0);
 });
 
 // R-42: a delete is asked first and takes the meeting of this page, then the list shows.
@@ -7923,7 +8002,7 @@ test('meeting-no-server', async ({ page }) => {
 // AC-21: a step that failed runs again alone. A reading that never worked says the sound is kept.
 test('meeting-try-again', async ({ page }) => {
   const [read, notes] = meeting().steps;
-  await openMeetings(page, meeting({ state: 'read_failed', lines: [], turns: [], steps: [{ ...read, state: 'failed' }, { ...notes, state: 'waiting' }] }));
+  await openMeetings(page, meeting({ state: 'read_failed', lines: [], turns: [], never_read: true, steps: [{ ...read, state: 'failed' }, { ...notes, state: 'waiting' }] }));
   await expect(page.locator('#not-read')).toContainText('The sound could not be read. Its sound is kept until you delete the meeting.');
   await page.locator('#not-read').getByRole('button', { name: 'Try again' }).click();
   expect(await sent(page, 'meetings_read_again')).toEqual([{ id: 'm1' }]);

@@ -616,6 +616,33 @@ impl MeetingStore for SqliteMeetingStore {
         })
     }
 
+    fn set_language(&self, id: &MeetingId, language: &str) -> Result<bool, Error> {
+        self.write(|tx| {
+            let changed = tx.execute(
+                "UPDATE meeting SET language = ?2
+                 WHERE id = ?1 AND ended_ms IS NOT NULL AND sound = ?3
+                   AND NOT EXISTS (SELECT 1 FROM meeting_step
+                                   WHERE meeting = ?1 AND step = ?4 AND state = 'running')",
+                params![
+                    id.0,
+                    language,
+                    sound_text(Sound::Kept),
+                    step_text(Step::Read)
+                ],
+            )?;
+            if changed == 0 {
+                return Ok(false);
+            }
+            // So that it is read at the next launch if this one ends before it.
+            tx.execute(
+                "UPDATE meeting_step SET state = 'waiting'
+                 WHERE meeting = ?1 AND step = ?2 AND by_itself",
+                params![id.0, step_text(Step::Read)],
+            )?;
+            Ok(true)
+        })
+    }
+
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error> {
         self.write(|tx| {
             tx.execute(

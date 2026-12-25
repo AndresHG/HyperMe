@@ -17,7 +17,9 @@
     other_button: 'Your settings changed, so nothing was sent. Look at who would read it now.',
     nothing_to_read: 'There is nothing to read.',
     no_recognizer: 'The recognizer for this language is not on this Mac yet.',
+    not_changed: 'The language could not be changed now.',
   };
+  const LANGUAGES: Record<string, string> = { es: 'Spanish', en: 'English' };
   const NO_SERVER = 'Only a server on this Mac may read this meeting, and none is chosen for the notes. Choose one in Settings.';
   const CHANGED = 'The notes changed since this page showed them, so nothing was done.';
   const dueFormat = new Intl.DateTimeFormat(LOCALE, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -27,8 +29,10 @@
   let notice = $state('');
   let notesOn = $state(false);
   let now = $state(Date.now());
-  // The step this page started and waits for.
+  // The step this page started and waits for: no other press until it ends.
   let busy = $state<'' | 'read' | 'notes'>('');
+  // The same, until the store answers after the press: from then on it says where the steps are.
+  let pressed = $state<'' | 'read' | 'notes'>('');
   let stopping = $state(false);
   // The question on screen: a plain delete, or the one after Stop and delete.
   let asking = $state<'' | 'delete' | 'stopped'>('');
@@ -44,8 +48,8 @@
   const closed = $derived(!!view && !recording && view.state !== 'cut');
   const read = $derived(view?.steps.find((s) => s.step === 'read'));
   const notes = $derived(view?.steps.find((s) => s.step === 'notes'));
-  const reading = $derived(busy === 'read' || read?.state === 'running');
-  const making = $derived(busy === 'notes' || notes?.state === 'running');
+  const reading = $derived(pressed === 'read' || read?.state === 'running');
+  const making = $derived(pressed === 'notes' || notes?.state === 'running');
   const ofKind = (kind: string) => view?.lines.filter((l) => l.kind === kind) ?? [];
   const summary = $derived(ofKind('summary'));
   const decisions = $derived(ofKind('decision'));
@@ -54,13 +58,14 @@
   const others = $derived(open.filter((l) => !l.mine));
   const here = (turn: number) => view?.turns.some((t) => t.id === turn);
   const lastRemoved = $derived(removed.at(-1));
+  const otherLanguage = $derived(view?.language === 'es' ? 'en' : 'es');
 
   const readProblem = $derived.by(() => {
     if (!view || reading || read?.state === 'done' || read?.state === 'empty') return '';
-    const kept = view.sound_gone || view.turns.length ? '' : ' Its sound is kept until you delete the meeting.';
+    const kept = view.never_read ? ' Its sound is kept until you delete the meeting.' : '';
     if (read?.state === 'failed') return `The sound could not be read.${kept}`;
     if (view.not_read) return `The recognizer on this Mac was not ready, so the sound has not been read.${kept}`;
-    return 'The sound has not been read yet.';
+    return view.turns.length ? `The sound has not been read in ${LANGUAGES[view.language]} yet.` : 'The sound has not been read yet.';
   });
 
   // What the text does not have, one sentence each. A side that was only silent needs none.
@@ -87,6 +92,7 @@
       const answer = await commands.meetingsPage(id);
       if (asked !== latest) return;
       view = answer;
+      pressed = '';
       notesOn = answer.notes_by_themselves;
       failed = '';
     } catch (e) {
@@ -100,7 +106,13 @@
   const listening = on('home://refresh', (target) => {
     if (target === 'meetings') load();
   });
-  onDestroy(() => void listening.then((stop) => stop()));
+  let left = false;
+  onDestroy(() => {
+    left = true;
+    void listening.then((stop) => stop());
+    // Leaving the question of Stop and delete deletes nothing: the steps go on as after Keep.
+    if (asking === 'stopped') void goOn();
+  });
   onMount(() => void load());
 
   $effect(() => {
@@ -118,6 +130,7 @@
     try {
       // The recording is closed before the question shows (R-21).
       await commands.meetingsStop(id, thenAsk);
+      if (thenAsk && left) return void goOn();
       if (thenAsk) asking = 'stopped';
     } catch (e) {
       notice = String(e);
@@ -154,26 +167,32 @@
   });
 
   // "Keep", Esc or a click outside the question. After Stop and delete the steps waited for it.
-  function keep() {
+  async function keep() {
     const stopped = asking === 'stopped';
     asking = '';
-    if (stopped) commands.meetingsGoOn(id).catch((e) => (notice = String(e)));
+    if (!stopped) return;
+    await goOn();
+    await load();
   }
+
+  const goOn = () => commands.meetingsGoOn(id).catch((e) => (notice = String(e)));
 
   // ---- The steps ----
   async function run(step: 'read' | 'notes', press: () => Promise<string>) {
     if (busy) return;
-    busy = step;
+    busy = pressed = step;
+    latest++; // An answer asked for before the press says nothing of it.
     notice = '';
     try {
       notice = ENDS[await press()] ?? '';
     } catch (e) {
       notice = String(e);
     }
-    busy = '';
+    busy = pressed = '';
     await load();
   }
   const readAgain = () => run('read', () => commands.meetingsReadAgain(id));
+  const changeLanguage = (to: string) => run('read', () => commands.meetingsChangeLanguage(id, to));
   // The press sends what the button named, for the meeting of this page.
   const makeNotes = (named: NotesButton) => run('notes', () => commands.meetingsMakeNotes(id, named));
 
@@ -183,11 +202,12 @@
   }
 
   // ---- The lines of the notes ----
-  async function act(action: () => Promise<boolean>): Promise<boolean> {
-    if (acting) return false;
+  /** Whether it was done; `null` when it could not be tried, or failed. */
+  async function act(action: () => Promise<boolean>): Promise<boolean | null> {
+    if (acting) return null;
     acting = true;
     notice = '';
-    let done = false;
+    let done: boolean | null = null;
     try {
       done = await action();
       if (!done) notice = CHANGED;
@@ -222,7 +242,8 @@
   async function undo() {
     if (!lastRemoved || acting) return;
     const { id: item } = lastRemoved;
-    await act(() => commands.meetingsPutBack(item));
+    // After a failure it stays on offer. `false` says that there is nothing to put back.
+    if ((await act(() => commands.meetingsPutBack(item))) === null) return;
     removed = removed.filter((r) => r.id !== item);
   }
 
@@ -353,7 +374,13 @@
         {:else if readProblem}
           <div class="now" id="not-read">
             <p class="gap">{readProblem}</p>
-            {#if !view.sound_gone}<Button onclick={readAgain}>{read?.state === 'failed' ? 'Try again' : 'Read it now'}</Button>{/if}
+            {#if !view.sound_gone}<Button disabled={busy !== ''} onclick={readAgain}>{read?.state === 'failed' ? 'Try again' : 'Read it now'}</Button>{/if}
+          </div>
+        {/if}
+        {#if !reading && !view.sound_gone}
+          <div class="now" id="language">
+            <p class="gap facts">Language: {LANGUAGES[view.language]}</p>
+            <Button size="small" disabled={busy !== ''} onclick={() => changeLanguage(otherLanguage)}>Read it in {LANGUAGES[otherLanguage]}</Button>
           </div>
         {/if}
         <!-- Above the notes: they were made without what is missing. -->
@@ -382,7 +409,7 @@
                       ? `${button.name} (${button.model}), a server on this Mac, reads the text of this meeting.`
                       : `The text of this meeting, other people's words included, goes to ${button.name} (${button.model}).`}
                   </p>
-                  <div><Button variant="primary" onclick={() => makeNotes(button)}>{pressLabel(button)}</Button></div>
+                  <div><Button variant="primary" disabled={busy !== ''} onclick={() => makeNotes(button)}>{pressLabel(button)}</Button></div>
                 </div>
               </Card>
             {/each}

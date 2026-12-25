@@ -764,6 +764,8 @@ mod window {
         crate::settings::sheet_gone();
         // Spec 232, R-14: the Calendar's fetched range goes with the window.
         crate::calendar::home_closed(app);
+        // Spec 1293, R-21: a meeting whose "Delete it?" was left without an answer is kept.
+        crate::meetings::home_closed(app);
         crate::lifecycle::update_dock_icon(app, HOME);
         free_closed_window(app);
     }

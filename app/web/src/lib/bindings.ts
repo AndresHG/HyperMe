@@ -527,16 +527,21 @@ export const commands = {
 	/**  The page of one meeting. */
 	meetingsPage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<MeetingPage>("meetings_page", { id }, options),
 	/**
-	 *  Stops the recording. With `ask`, for Stop and delete (R-21), nothing is done with the sound
+	 *  Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
 	 *  until the user answers: `meetings_delete` or `meetings_go_on`.
 	 */
-	meetingsStop: (id: string, ask: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_stop", { id, ask }, options),
+	meetingsStop: (id: string, asks: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_stop", { id, asks }, options),
 	/**  The user kept the meeting after Stop and delete: its steps run as after any Stop. */
 	meetingsGoOn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_go_on", { id }, options),
 	/**  The switch "Make the notes" of this meeting (R-55). `false` when nothing changed. */
 	meetingsSwitchNotes: (id: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_switch_notes", { id, on }, options),
 	/**  Reads the sound again. Answers when it ended, with what came of the press. */
 	meetingsReadAgain: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("meetings_read_again", { id }, options),
+	/**
+	 *  Reads the sound again in another language, `es` or `en` (R-19); the notes follow if they run
+	 *  by themselves. `not_changed`, and nothing is read, while it is read or with no sound.
+	 */
+	meetingsChangeLanguage: (id: string, language: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("meetings_change_language", { id, language }, options),
 	/**
 	 *  Make notes, pressed on the page of meeting `id` whose button named `named`. Answers when it
 	 *  ended, with what came of the press: `other_button` when that meeting's button names
@@ -2561,6 +2566,10 @@ export type MeetingPage = {
 	gaps: MeetingGap[],
 	/**  The last try to read its sound gave no reading. */
 	not_read: boolean,
+	/**  Its sound is the only copy of what was said, so only the user deletes it. */
+	never_read: boolean,
+	/**  The language it is read in: `es` or `en`. */
+	language: string,
 	turns: MeetingTurn[],
 };
 
