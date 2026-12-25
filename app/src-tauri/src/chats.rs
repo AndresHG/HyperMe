@@ -1519,12 +1519,7 @@ fn inserter() -> hyperme_platform::paste::ClipboardInserter<
     hyperme_platform::paste::macos::MacPasteboard,
     hyperme_platform::paste::macos::CmdV,
 > {
-    use hyperme_platform::paste::macos::{CmdV, MacPasteboard};
-    hyperme_platform::paste::ClipboardInserter::new(
-        std::sync::Arc::new(MacPasteboard),
-        CmdV,
-        hyperme_platform::paste::RESTORE_AFTER,
-    )
+    hyperme_platform::paste::macos::inserter()
 }
 
 /// ↵ on the answer card: copies the whole answer and closes the card (R-3).

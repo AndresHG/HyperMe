@@ -28,8 +28,7 @@ use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::log_file::{self, RotatingFile};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
-use hyperme_platform::paste::macos::{CmdV, MacFocus, MacPasteboard};
-use hyperme_platform::paste::{ClipboardInserter, RESTORE_AFTER};
+use hyperme_platform::paste::macos::{MacFocus, MacPasteboard, inserter};
 use hyperme_platform::sounds::{START_SOUND, SystemSounds};
 use hyperme_platform::timing::{FileTimingLog, Names};
 use hyperme_platform::trace_store::{Labels, TraceSettings, TraceStore};
@@ -490,7 +489,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         // Spec 391, R-23, issue 561: while the ask box or a draft's Edit form holds the keyboard,
         // the words go there.
         inserter: crate::ask_box::FieldInserter::new(
-            ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER),
+            inserter(),
             {
                 let app = app.clone();
                 Arc::new(move |text: &str, panel_key| to_field(&app, text, panel_key))
@@ -4910,8 +4909,7 @@ pub fn menu_action(app: &AppHandle, id: &str) {
             tauri::async_runtime::spawn(async move {
                 // Let the menu close and focus return to the app the user was in.
                 tokio::time::sleep(Duration::from_millis(150)).await;
-                let mut inserter =
-                    ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER);
+                let mut inserter = inserter();
                 let _ = if paste {
                     inserter.paste(&text).await
                 } else {

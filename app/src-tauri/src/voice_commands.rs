@@ -1800,10 +1800,8 @@ async fn paste_or_copy(
     end: Option<End>,
 ) -> Option<(Step, CommandView)> {
     use hyperme_core::traits::Inserter;
-    use hyperme_platform::paste::macos::{CmdV, MacPasteboard};
-    use hyperme_platform::paste::{ClipboardInserter, RESTORE_AFTER};
     tokio::time::sleep(Duration::from_millis(150)).await;
-    let mut inserter = ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER);
+    let mut inserter = hyperme_platform::paste::macos::inserter();
     let front = hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
     let secure = hyperme_platform::card_keys::macos::secure_input_on();
     if crate::chats::paste_allowed(said.pid, front, secure)

@@ -79,7 +79,8 @@ EARS form. "The app" is HyperMe running on macOS.
 - R-15. When the text is ready, the app shall insert it at the cursor of the frontmost app by
   placing it on the clipboard and sending the paste shortcut.
 - R-16. After pasting, the app shall restore the clipboard contents it replaced, unless the
-  clipboard changed in the meantime.
+  clipboard changed in the meantime. It waits 2 s first, since a busy app reads the clipboard
+  late, and puts them back at once when it quits (#1390).
 - R-17. While macOS secure input is on (a password field has focus), the app shall not record and
   shall show "Not available in password fields" in the pill.
 - R-18. The app shall keep a dictation history on the Mac: the audio and the text of each

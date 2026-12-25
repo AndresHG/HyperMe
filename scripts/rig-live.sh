@@ -544,7 +544,8 @@ else
 fi
 
 fx "value $work/value.txt"
-sleep 1
+# Past the 2 s until the clipboard is put back after the last paste (#1390).
+sleep 3
 clip_after=$(pbpaste 2> /dev/null)
 report_check paste_lands paste_verdict "$work/value.txt" "$cleaned" "$seen" "$clip_before" "$clip_after"
 
@@ -1280,6 +1281,9 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #   key/      with the rig saying the native panel is key (`/rig/panels-key/native`, the moment
 #             between a field letting go and the key passing back), a dictation is only copied:
 #             the fixture's field stays empty (issue 561)
+#   late/     no panel: the fixture is busy for 1.2 s when the ⌘V comes, and still gets the words (#1390)
+#   copied/   no panel: something copied right after a paste is still there 3 s later (#1390)
+#   quit/     no panel: the app is asked to quit right after a paste; the clipboard is back (#1390)
 ask_box="$work/ask-box"
 outside_ways="$work/outside-ways"
 draft_follows="$work/draft-follows"
@@ -1310,7 +1314,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,busy,key,late,copied,quit} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1592,6 +1596,83 @@ title = \"Water the plants\""; then
       sleep 1
     fi
     rig_post /rig/panels-key/off > /dev/null
+
+    # #1390 AC-1, AC-2: the app in front is busy when the ⌘V comes and reads the clipboard late.
+    d="$ask_box/late"
+    front
+    fx "clear"
+    printf 'rig-live late %s' "$RANDOM$RANDOM" | pbcopy
+    pbpaste > "$d/clip-before.txt" 2> /dev/null
+    fx "slow-paste 1200"
+    sleep 0.5
+    was=$(done_count)
+    rig_post /rig/press > "$d/press.json"
+    until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press into a busy app"
+    until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
+    outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+    # Past the 1.2 s the app is busy and the 2 s until the clipboard is put back.
+    sleep 4
+    pbpaste > "$d/clip-after.txt" 2> /dev/null
+    fx "value $d/value.txt"
+    fx "slow-paste 0"
+    sleep 0.5
+    grep '^slow-paste ' "$flog" | tail -1 > "$d/held.txt"
+
+    # The moment the dictated words are on the clipboard; fails after about 15 s.
+    words_on_clipboard() {
+      local _
+      for _ in $(seq 300); do
+        if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then return 0; fi
+        sleep 0.05
+      done
+      return 1
+    }
+
+    # #1390 AC-3: something copied while the dictation is on the clipboard is kept.
+    d="$ask_box/copied"
+    front
+    fx "clear"
+    printf 'rig-live before %s' "$RANDOM$RANDOM" | pbcopy
+    was=$(done_count)
+    rig_post /rig/press > "$d/press.json" &
+    press_pid=$!
+    if words_on_clipboard; then
+      sleep 0.3
+      printf 'rig-live copied %s' "$RANDOM$RANDOM" > "$d/copied.txt"
+      pbcopy < "$d/copied.txt"
+      sleep 3
+      pbpaste > "$d/clip-after.txt" 2> /dev/null
+    fi
+    wait "$press_pid" 2> /dev/null
+    until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press before a copy"
+    until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
+
+    # #1390 AC-6: the app is asked to quit while the dictation is still on the clipboard. Last,
+    # since it ends the app.
+    d="$ask_box/quit"
+    front
+    fx "clear"
+    printf 'rig-live quit %s' "$RANDOM$RANDOM" | pbcopy
+    pbpaste > "$d/clip-before.txt" 2> /dev/null
+    rig_post /rig/press > "$d/press.json" &
+    press_pid=$!
+    if words_on_clipboard; then
+      on_clipboard=$(now_ms)
+      fx "quit-app $pid"
+      for _ in $(seq 200); do
+        if gone; then break; fi
+        sleep 0.05
+      done
+      echo "$(($(now_ms) - on_clipboard))" > "$d/took.txt"
+      pbpaste > "$d/clip-after.txt" 2> /dev/null
+      if gone; then
+        wait "$pid"
+        echo "$?" > "$d/code.txt"
+        pid=""
+        session=""
+      fi
+    fi
+    wait "$press_pid" 2> /dev/null
   else
     say "#   run 2e: no bubble window of the app on screen in 30 s"
   fi
@@ -1713,6 +1794,9 @@ report_check panel_closes_and_opens_again panel_again_verdict "$ask_box/again"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 report_check panel_dictation_pastes_while_busy panel_busy_paste_verdict "$ask_box/busy" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
+report_check busy_app_gets_the_dictation busy_app_paste_verdict "$ask_box/late" "$cleaned"
+report_check a_copy_after_a_dictation_is_kept copy_kept_verdict "$ask_box/copied"
+report_check quitting_puts_the_clipboard_back quit_restores_clipboard_verdict "$ask_box/quit"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
