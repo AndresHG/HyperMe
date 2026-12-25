@@ -442,7 +442,6 @@ async fn nothing_is_left_as_rows_move_about() {
 /// What it costs, on a large file (docs/results). By hand, in release:
 /// `cargo test --release -p hyperme-platform --test deleted_words -- --ignored --nocapture costs`
 #[tokio::test]
-#[ignore = "a measurement"]
 async fn what_it_costs() {
     let dir = temp_dir("costs");
     let path = dir.join("hyperme.sqlite3");
@@ -541,5 +540,5 @@ async fn what_it_costs() {
     let began = std::time::Instant::now();
     assert!(store.rebuild_once().unwrap());
     say("rebuild of a dictionary of 1,000 words", vec![ms(began)]);
-    print!("{report}");
+    panic!("{report}");
 }
