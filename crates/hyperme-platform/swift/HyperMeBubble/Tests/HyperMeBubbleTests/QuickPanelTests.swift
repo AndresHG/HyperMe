@@ -3665,6 +3665,28 @@ extension QuickPanelTests {
             XCTAssertEqual(clock.pending, 0)
         }
     }
+
+    /// #1243 (default, owner may veto): To do's count appearing or going in the same update as a switch
+    /// of tab builds the tabs again, so that switch has no motion: the new tab is there at once, and
+    /// the next switch moves again.
+    func testATabSwitchWithACountComingOrGoingHasNoMotion() throws {
+        func counted(_ n: Int?, tab: Int) -> [UInt8] {
+            todo {
+                (($0["tabs"] as? NSMutableArray)?[0] as? NSMutableDictionary)?["count"] = n.map { $0 as Any } ?? NSNull()
+                $0["tab"] = tab
+            }
+        }
+        let (c, _) = try todoPanel(counted(4, tab: 0))
+        let view = try XCTUnwrap(c.panel?.panelView)
+        for (count, tab) in [(nil, 2), (4, 0)] as [(Int?, Int)] {
+            c.apply(.update(counted(count, tab: tab)))
+            XCTAssertEqual(running(c), [], "count \(String(describing: count)), tab \(tab)")
+            XCTAssertEqual(view.tabFill.frame, view.segments[tab].frame)
+        }
+        c.apply(.update(counted(4, tab: 2)))
+        XCTAssertNotNil(view.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey), "a switch alone moves")
+        c.apply(.close(cause: 0))
+    }
 }
 
 /// What the fake geometry function was asked and what it answers: a C function captures nothing,
