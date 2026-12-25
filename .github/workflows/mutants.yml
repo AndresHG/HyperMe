@@ -48,6 +48,11 @@ on:
         required: false
         default: ""
         type: string
+      names:
+        description: "Only the mutants whose name in `cargo mutants --list` has this regex; empty for all"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -69,6 +74,7 @@ jobs:
       PR: ${{ inputs.pr }}
       FILES: ${{ inputs.files }}
       SHARD: ${{ inputs.shard }}
+      NAMES: ${{ inputs.names }}
     steps:
       - name: Check the input
         run: |
@@ -130,6 +136,7 @@ jobs:
           set --
           for f in $FILES; do set -- "$@" --file "$f"; done
           if [ -n "$SHARD" ]; then set -- "$@" --shard "$SHARD"; fi
+          if [ -n "$NAMES" ]; then set -- "$@" --re "$NAMES"; fi
           set +e
           cargo mutants --no-shuffle -vV --test-tool nextest --test-package hyperme-core --test-package hyperme-platform --in-diff "$RUNNER_TEMP/pr.diff" "$@"
           code=$?
