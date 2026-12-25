@@ -1,58 +1,58 @@
 # Apple's detector for an empty call: its memory (#1384, #1560), 25 December 2026
 
 **The problem.** The detector the owner prefers takes some 50 MB while it listens, and 2 minutes after two calls of three it had not given them back
-([the counted run](../results/2026-12-25-who-hears-a-voice.md)). The limit is 10 MB and stays. Status: a design, for the architect to read. No code of the app before that.
+([the counted run](../results/2026-12-25-who-hears-a-voice.md)). The limit is 10 MB, 10 seconds and 2 minutes after a call, and stays.
 
-**When it listens.** From the start of a call to the first voice of either side, which is seconds in most calls. Only an empty call takes the full 5 minutes (R-53).
-Whichever way below, the first 10 calls only write down times, the side heard, and yes or no.
+**The order proposed:** the trial first, outside the app (section 1). Only if the detector passes it is its memory worth solving, and then inside the app before a program (2 to 4).
+Read by the architect on 25 December: the order is right, section 4 is not approved for code. What was found is answered here.
 
-## 1. First: is it kept, or only not given back yet?
+## 1. The trial needs nothing in the app
 
-Not known. The run that failed dropped the detector without telling it that the sound had ended. The same code gave everything back once, 24 seconds after call 1.
-So the test tool gets a run, `tidy`: five calls of a minute, everything made and let go inside its own autorelease pool, in the order of Apple's header (end the sound, wait for
-the last answers, take the requests out). It writes the footprint and what the code still holds, 10 seconds and 2 minutes after each call. Then it calls
-`malloc_zone_pressure_relief`, which asks the allocator to return what is free, and writes both again.
+The first 10 calls close nothing: they only tell when the detector would have closed. HyperMe keeps the sound of a call for 30 days unless he sets less, one file for each side. So **the test tool can hear those files afterwards, on the
+owner's Mac**, and write the same things: times, the side heard, yes or no. No code in the app, no memory, no process, and if the trial fails nothing more is built.
 
-**What decides, written before the run** (limit: 10 MB more than before the first call; a load of 8 or more and it does not count):
+- **What it can't show:** the cost while a call is on (measured apart) and a detector that falls behind. Dictated parts are left out by their times. The first version keeps the raw sound, as the detector would get it. Once small files (AAC) are in, that is said beside the result.
+- **Whether somebody spoke** is told by the meeting's own text, and by the owner where they differ.
+- **It needs the owner's yes**, since it is a tool of ours over his recordings. Nothing leaves his Mac, and the repository gets totals only.
 
-| After calls 1 to 5 | Then |
+## 2. Is the memory kept, or only not given back yet?
+
+Not known. The run that failed dropped the detector without telling it that the sound had ended; call 1 gave everything back all the same. The tool's new run, `tidy`, is five calls of a minute, each in its own autorelease pool, told
+that the sound has ended and waited for. Calls 1 to 3 do nothing more. After call 3 it writes the memory by kind, calls `malloc_zone_pressure_relief`, and writes it again. Calls 4 and 5 ask for the relief at once.
+
+**What decides, written before the run** ("inside": both limits, in each of those calls; a load of 8 or more and it does not count; Apple's service is judged in `rounds`):
+
+| Result | Then |
 | --- | --- |
-| Inside at 10 seconds and at 2 minutes, all five | Ending it properly may be enough. `rounds` (three calls of 5 minutes, the old limits) has to confirm it, and runs without the relief. **No new program** |
-| Over, but inside after the relief, all five | The same, with the relief called as the detector ends, and `rounds` changed to do so. Its cost in time is measured, since it covers the whole app's memory |
-| Over even so, in any of the five | Section 3 |
+| Calls 1 to 3 inside | `rounds` (three calls of 5 minutes, the old limits), ending it properly. If it fails: `rounds` with the relief |
+| 1 to 3 over, 4 and 5 inside | `rounds` with the relief |
+| `rounds` passes, either way | **No program** |
+| 4 or 5 over, or `rounds` with the relief fails | Kept: section 4. The memory by kind says what |
 
-The relief after one call may help the next. If only calls 2 to 5 pass at 2 minutes, `rounds` settles it. The first voice makes the real listening shorter than these.
+If ending it goes into the app: today the detectors are dropped before their yes is told (`meeting_voices.rs:155`), so a slow end could turn a heard voice into a failure. It has to tell first, and wait less than the recorder's 5 seconds.
+The relief covers the whole app's memory: on the detector's thread, never during a dictation, and key-down at most 5 ms slower (spec, section 8).
 
-## 2. What we already have
+## 3. What we already have
 
-- **Apple's recognizer does not run during a call yet.** The first version records and reads afterwards; the live text (step 7) comes after his first call. So today there is no recognizer to ask at no new memory.
-- **`SpeechDetector` is ruled out**: tried beside the recognizer, as Apple asks, at its three levels and with its results asked for, it gave none on any clip, speech included
-  ([slice 0](../results/2026-12-24-meetings-slice-0.md), T-12). Why is not known.
-- **The recognizer's "no words" is not enough alone**: Spanish read as English was heard in 0 of 120 clips. It needs both languages on both sides, four at once: some 11% of a core and 90 to 100 MB, our estimate.
-- **Once the live text runs in every call**, its words can end the listening too, and the detector may no longer be needed. To look at again then, not a reason to wait.
+- **Apple's recognizer does not run during a call yet**: the first version reads afterwards, and the live text comes after his first call. There is no recognizer to ask at no new memory.
+- **`SpeechDetector` is ruled out.** Beside the recognizer, as Apple asks, at its three levels, it gave no result on any clip, speech included ([slice 0](../results/2026-12-24-meetings-slice-0.md), T-12).
+- **"No words" alone is not enough**: Spanish read as English was heard in 0 of 120 clips. Both languages on both sides would cost some 11% of a core and 90 to 100 MB, our estimate.
+- Once the live text runs in every call, this is worth asking again.
 
-## 3. If it has to be a program: HyperMe itself, started again
+## 4. If it has to be a program: HyperMe itself, started again
 
-**Which one.** We sign and ship one program, `hyperme`. It starts a second copy of itself with one argument, and `main` looks at that argument before anything else: before the logs, the
-settings, the database, the keychain and the window code. That copy does nothing but listen. Nothing more to sign, install or update, and no size but the detector's own code.
+We sign and ship one program, `hyperme`. It would start a second copy of itself with one argument, handled as `main`'s first line. Nothing more to sign or install, and no size but the detector's own code.
 
 | Question | Answer |
 | --- | --- |
-| **What it hears** | The two sides' sound, 16 kHz, which the app already has, through a pipe. It never opens the microphone or the system sound: capture stays in the app (spec, 6.1) |
-| **What it says** | For each piece: no, perhaps since, or yes until, as `VoiceDetector` already does. No sound, no text |
-| **On disk and network** | Nothing. It opens no file of ours and no log; a fault is told to the app, which writes it. It starts with an empty environment |
-| **How it ends** | At the first voice, at the end of the call or on a failure, the app closes the pipe, and ends that copy by its own process id if it is still there after a second. If the app quits or crashes, macOS closes the pipe: the copy reads the end and leaves. A thread of its own reads the pipe, so a detector that hangs does not keep it alive |
-| **If it fails or is slow** | `Said::Failed`, as with any detector: R-53 ends for that meeting and nothing closes. It is not started again in that call |
-| **What macOS asks** | Nothing is expected, since it uses no microphone and no window. To be proven before it is built in: a run on a hosted Mac, and then the signed app with the owner there |
-| **What he could see** | A second "hyperme" in Activity Monitor while it listens. No icon in the Dock |
-| **Where it goes in the code** | Behind `Voices`, in place of `VoiceThread`. The recorder and the rules do not change, and Linux and Windows can have another detector there |
+| **What it hears and says** | Both sides' sound through a pipe, from the app, which already has it. Back come no, perhaps or yes, with times. It never opens the microphone; no sound or text on disk, no network |
+| **What macOS asks** | Nothing is expected. To be proven on a hosted Mac, then in the signed app with the owner there |
+| **How it ends** | At the first voice or the end of the call the app ends it, by its own process id, and collects it. It also leaves by itself when the pipe closes **or** when its parent goes: another program started at the same moment may hold the pipe open |
+| **The wrong program at that path** | An update may have replaced the app. An older one would not know the argument and would start for real, so the copy gets `HYPERME_REQUIRE_TEST_COPY`, which stops an installed one, and must first send its version. Anything else is a failure |
+| **If it fails or hangs** | `Said::Failed`: nothing closes. Each answer has a time limit under 5 seconds. The recorder listens again every 10 seconds after a failure, so starts are limited for each meeting |
+| **Where it goes** | A `VoiceDetector` **under** `VoiceThread`, which already has the thread, the queue and the failure. One copy for both sides |
 
-**The dangers.** An argument handled too late would start a second HyperMe, with its keys and its database: the test starts the real binary and requires that no file is opened and no window made. A copy left
-behind: a test ends the app hard and requires that the copy goes within a second. The scripts that look for `hyperme` by its path (the budget's nightly check, the installer) must take the older or the parent.
+**What it must pass:** the limits of the memory, over five calls; the app, the copy and Apple's service together under 15% of a core and 400 MB; the first answer within 3 seconds, its start included. No file of HyperMe's data, logs or crashes opened, no keychain, no window.
+No copy left a second after the app is ended hard, with another child running. Sleep and wake in a call. The nightly budget check, the installer (`bundle-macos.sh`) and the test that forbids starting programs (`tool_starts_tests.rs`) know about it.
 
-**What it must pass:** the app 2 minutes after a call within 10 MB of before, over five calls; the copy and the app together at most 15% of a core and 400 MB while it listens; the first answer in the 3 seconds
-of the plan, its start included. The copy maps the whole binary (52.6 MB on disk), so its own footprint is measured, not taken from the tool's.
-
-**What it costs:** a small protocol over the pipe, the start and the end of a process, and the tests above: size L with the detector. The spec's 6.5 and 12.1 change, and its privacy table says that the sound passes between two processes of HyperMe on this Mac.
-
-**Not taken:** a small program of its own beside `hyperme` (a second thing to sign and to update, for less memory in the copy: only if the copy is too heavy), and an XPC service (macOS starts and ends it well, but it needs a bundle, a signature and a Swift or Objective-C side of its own).
+**Size L**, with changes to the spec (6.5, 12.1 and what passes between two processes on this Mac), and two reviews. Not taken: a small program or an XPC service of its own, each a second thing to sign and update.

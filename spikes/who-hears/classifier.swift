@@ -51,16 +51,21 @@ final class Ear {
         analyzer.analyze(b, atAudioFramePosition: at)
         at += AVAudioFramePosition(pcm.count)
     }
-    /// Lets go in the order Apple's header gives: end the sound, wait for the last answers, take the requests out.
+    /// Tells the analyzer that the sound has ended, waits for its last answers, and takes the requests out. A detector that failed or
+    /// never answered holds little and would look clean, so it ends the run.
     func end() {
         analyzer.completeAnalysis()
-        for h in heard where h.ended.wait(timeout: .now() + 10) == .timedOut { fail("no end after 10 s") }
+        for h in heard {
+            if h.ended.wait(timeout: .now() + 10) == .timedOut { fail("no end after 10 s") }
+            h.lock.withLock { if h.error != nil || h.windows.isEmpty { fail("it did not hear to the end: \(h.error ?? "no answer")") } }
+        }
         analyzer.removeAllRequests()
     }
 }
 
-/// A line with the time, the load, what macOS charges to this process (its footprint) and what its code still holds of it.
-func weigh(_ when: String) {
+/// MB that macOS charges to this process (its footprint), and those that `malloc` holds in use. Memory mapped by the model is in the first only.
+var busiest = 0.0
+func weigh(_ when: String) -> Double {
     var info = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
     let ok = withUnsafeMutablePointer(to: &info) {
         $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) }
@@ -69,8 +74,28 @@ func weigh(_ when: String) {
     var held = malloc_statistics_t(), load = [0.0]
     malloc_zone_statistics(nil, &held)
     getloadavg(&load, 1)
-    let mb = { (b: Double) in String(format: "%.0f", b / 1_048_576) }
-    emit("\(ISO8601DateFormatter().string(from: Date())) load \(String(format: "%.1f", load[0])) \(when): \(mb(Double(info.phys_footprint))) MB, held \(mb(Double(held.size_in_use))) MB")
+    busiest = max(busiest, load[0])
+    let mb = Double(info.phys_footprint) / 1_048_576
+    emit(String(format: "%@ load %.1f %@: %.0f MB, malloc in use %.0f MB", ISO8601DateFormatter().string(from: Date()), load[0], when, mb, Double(held.size_in_use) / 1_048_576))
+    return mb
+}
+/// Waits, looking at the load every 5 seconds.
+func rest(_ seconds: Double) {
+    let until = Date().addingTimeInterval(seconds)
+    while Date() < until {
+        var load = [0.0]
+        getloadavg(&load, 1)
+        busiest = max(busiest, load[0])
+        Thread.sleep(forTimeInterval: min(5, max(0.01, until.timeIntervalSinceNow)))
+    }
+}
+/// The same memory by kind, by macOS's own tool: what is not `malloc` shows only here.
+func kinds() {
+    let tool = Process()
+    tool.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
+    tool.arguments = ["\(getpid())"]
+    do { try tool.run() } catch { fail("no footprint tool: \(error)") }
+    tool.waitUntilExit()
 }
 
 func samples(_ path: String) -> [Float]? {
@@ -141,12 +166,13 @@ case "pace", "rounds":
         }
     }
 case "tidy":
-    // Is the memory kept, or only not given back yet? Five calls of a minute, each let go with `end`; 2 minutes later the
-    // allocator is asked to give back what it has free.
+    // Is the memory kept, or only not given back yet? Five calls of a minute, each let go with `end`. After the first three nothing
+    // else is done until the end of the third; after the other two the allocator is asked at once to give back what it has free.
     guard let a = samples(files[0]), let b = samples(files[1]) else { fail("cannot read the files") }
     let sides = [pieces(a), pieces(b)]
     try withExtendedLifetime(sides) {
-        weigh("before")
+        let before = weigh("before")
+        var over: [Bool] = []
         for call in 1...5 {
             try autoreleasepool {
                 let ears = try sides.map { _ in try Ear(labels, windows) }, start = Date()
@@ -154,17 +180,28 @@ case "tidy":
                     Thread.sleep(until: start.addingTimeInterval(0.1 * Double(n + 1)))
                     autoreleasepool { for (ear, side) in zip(ears, sides) { ear.hear(side[n]) } }
                 }
-                weigh("call \(call), hearing")
+                _ = weigh("call \(call), hearing")
                 ears.forEach { $0.end() }
             }
-            Thread.sleep(forTimeInterval: 10)
-            weigh("call \(call), 10 s after")
-            Thread.sleep(forTimeInterval: 110)
-            weigh("call \(call), 2 min after")
-            let back = malloc_zone_pressure_relief(nil, 0)
-            Thread.sleep(forTimeInterval: 5)
-            weigh("call \(call), asked for \(back / 1_048_576) MB back")
+            if call > 3 {
+                let start = Date(), back = malloc_zone_pressure_relief(nil, 0)
+                emit(String(format: "asked at once: %d MB back in %.1f ms", back / 1_048_576, Date().timeIntervalSince(start) * 1000))
+            }
+            rest(10)
+            let ten = weigh("call \(call), 10 s after")
+            rest(110)
+            let two = weigh("call \(call), 2 min after")
+            over.append(ten - before > 10 || two - before > 10)
+            if call == 3 {
+                kinds()
+                emit("asked now: \(malloc_zone_pressure_relief(nil, 0) / 1_048_576) MB back")
+                rest(5)
+                _ = weigh("after asking")
+                kinds()
+            }
         }
+        if busiest >= 8 { emit("NOT COUNTED: the load went to \(busiest)"); exit(0) }
+        emit("ended only: \(over[..<3].contains(true) ? "OVER" : "inside"); ended and asked: \(over[3...].contains(true) ? "OVER" : "inside"); load up to \(busiest)")
     }
 default: fail("hear, load, pace, rounds or tidy")
 }

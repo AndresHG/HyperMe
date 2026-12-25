@@ -61,7 +61,7 @@ call, both 10 seconds (the plan) and 2 minutes (the spec) after each; Apple's se
 python3 -B run.py rounds
 ```
 
-It broke the limit of memory on 25 December, letting go without `end`. To see why, five calls of a minute, 16 minutes
+It broke the limit of memory on 25 December, letting go without `end`. To see why, five calls of a minute, some 16 minutes
 in all (what decides: `docs/research/2026-12-25-detector-memory.md`):
 
 ```bash
