@@ -119,7 +119,10 @@ logged_gesture() {
   before=$(desktop_prompt "$work/gesture-before.tsv")
   front=$(front_app)
   # title, dock and minimise find their own point and print it, as the callers read it.
-  out=$("$gesture_bin" "$@") || status=$?
+  out=$("$gesture_bin" "$@" 2> "$work/gesture-said.txt") || status=$?
+  # What the helper says about the button (#1221) goes to the report, the rest where it went.
+  sed -n "s|^gesture: #1221: \(.*\)|#   #1221: \1: $*|p" "$work/gesture-said.txt" >> "$tap"
+  cat "$work/gesture-said.txt" >&2
   name_stuck_click "$stuck_clicks" "$*"
   [ -n "$out" ] && printf '%s\n' "$out"
   case "$1" in
@@ -358,11 +361,11 @@ report_check virtual_input input_verdict "$input" "$output" "$playing"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
-# #1221: in the first seconds of a start the left button can stay down after a click, whatever it
-# lands on, 0.3.3 included: 6 of 40 clicks 1.4 to 4.3 s after a start in run 51338850577. None of
-# the 106 clicks made 20 s or more after a start stuck (16, 10 and 80 of them in runs 51331247087,
-# 51338850577 and 51398984539); not proof, since early clicks stuck only 2 times in 80 in the last.
-# A check about something else waits this long after its start before its first real click.
+# #1221: in the first seconds of a start macOS can handle a click's release up to 661 ms late (run
+# 51431033257), and refused it when the gesture helper had ended by then: the button stayed down. The
+# helper now stays until the button is let go. None of the 106 clicks made 20 s or more after a
+# start stuck even before that. A check about something else still waits this long after its start
+# before its first real click, until nights with the new helper say it can go.
 SETTLED_S=20
 keys=""
 for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
@@ -933,6 +936,7 @@ flick_down="$flick/down.json"
 flick_up="$flick/up.json"
 flick_cold="$flick/cold.json"
 flick_cal="$flick/calendar.json"
+flick_top="$flick/top.json"
 flick_seen="$flick/seen.json"
 history_seed_sql "$(($(date +%s) * 1000))" > "$flick/seed.sql"
 flick_ready=""
@@ -1053,6 +1057,17 @@ features = [\"gmail\", \"calendar\"]"; then
     else
       calendar_why="no hour grid on Calendar in 15 s"
     fi
+    # Back from the calendar the list is new: nothing measured but the rows at its start. From 3,000
+    # down the finger leaves the list 1,000 pt short of the start and the momentum, some 1,600 pt,
+    # takes it there over rows not drawn yet (#1273). The list folds from about 700 pt on: the finger
+    # must stop above that, or no momentum runs when it does.
+    js home "location.hash = 'history'; return true" > /dev/null
+    if until_n 15 history_shown; then
+      flick_scroll_to 3000
+      flick_record "$history_recorder" main -2000 "$flick_top" || say "#   run 2f: the flick to the top was not recorded"
+    else
+      say "#   run 2f: History not shown again in 15 s"
+    fi
   fi
   stop
 else
@@ -1062,6 +1077,7 @@ fi
 [ -n "$calendar_why" ] && say "#   run 2f: calendar: $calendar_why"
 data_dir=""
 report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold" "$flick_seen"
+report_check history_flick_reaches_top flick_top_verdict "$flick_top" r1000
 report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
 
 # --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -
@@ -1094,7 +1110,7 @@ features = [\"gmail\", \"calendar\"]"; then
     say "#   run 2d: no bubble window of the app on screen in 30 s"
   else
     # #1221: the wait below must not hide the fault, so one click on the fixture's field looks for
-    # it at that moment, in every run, and the report says how it ended.
+    # it at that moment, in every run, as a check of its own (click_at_start_lets_go).
     # shellcheck disable=SC2046 # the field's "x y"
     start_click $(field_centre) "$stuck_clicks" "$work/start-click.txt"
     # The mail row's check is about the mail row, so it clicks a settled app.
@@ -1207,7 +1223,7 @@ elif [ -n "${RIG_READER:-}" ]; then
   say "#   run 2d: the rig build's driver did not answer in 60 s"
 fi
 data_dir=""
-say "#   $(start_click_verdict "$work/start-click.txt")"
+report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"
 report_check panel_mail_row_hover hover_verdict "$hover"
 report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 
