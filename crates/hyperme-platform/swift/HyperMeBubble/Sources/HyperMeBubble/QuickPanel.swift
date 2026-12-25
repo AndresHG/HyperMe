@@ -489,6 +489,8 @@ final class QuickPanelView: NSView {
     let calendar = NSDatePicker()
     /// The row the box asks about.
     private var pick: String?
+    /// The row the calendar was opened for: the click that picks a day may end the field first.
+    private var calendarRow: String?
     /// The focus ring around the box, while it has the cursor (DESIGN.md, "Focus").
     let askRing = NSView()
     /// The box's height: one line in `controlHeightLarge`, up to three.
@@ -1007,6 +1009,7 @@ final class QuickPanelView: NSView {
     /// The calendar in a menu of its own, as the panel's other choices show: it takes no keyboard
     /// from the box, and Esc or a click elsewhere closes it with nothing picked.
     @objc private func calendarPressed() {
+        calendarRow = pick
         calendar.minDate = Calendar.current.startOfDay(for: Date())
         calendar.dateValue = Date()
         calendar.setFrameSize(calendar.fittingSize)
@@ -1021,12 +1024,12 @@ final class QuickPanelView: NSView {
     /// A day of the calendar: Rust says what time of it (R-22).
     @objc private func dayPicked() {
         calendar.enclosingMenuItem?.menu?.cancelTracking()
-        guard let pick else { return }
+        guard let row = calendarRow else { return }
         var days = Calendar(identifier: .gregorian)
         days.timeZone = .current
         let day = days.dateComponents([.year, .month, .day], from: calendar.dateValue)
         guard let y = day.year, let m = day.month, let d = day.day else { return }
-        onIntent?(pick, String(format: "day:%04d-%02d-%02d", y, m, d))
+        onIntent?(row, String(format: "day:%04d-%02d-%02d", y, m, d))
     }
 
     @objc private func openPressed() { onIntent?("home", "open") }

@@ -1867,6 +1867,8 @@ final class QuickPanelTests: XCTestCase {
         view.calendar.dateValue = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 40, to: Date()))
         let day = Calendar(identifier: .gregorian)
             .dateComponents(in: .current, from: view.calendar.dateValue)
+        // The click on the day may end the field before the day is sent: it is still that row's.
+        c.apply(.update(putOff { $0["remind"] = NSNull(); $0["pick"] = NSNull() }))
         view.calendar.sendAction(view.calendar.action, to: view.calendar.target)
         XCTAssertEqual(intents, [intent("task:21", String(
             format: "day:%04d-%02d-%02d", try XCTUnwrap(day.year), try XCTUnwrap(day.month), try XCTUnwrap(day.day)))])
