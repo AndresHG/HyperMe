@@ -289,6 +289,10 @@ them (the highlight fades in 120 ms and "Click to choose" shows). Also:
 - *(Q-6, accepted)* Tab does nothing in the panel: there is no chain of focus stops. ⌘1 to ⌘3 and ⌘↑
   also work while the ask box has the cursor.
 - If the panel stops being key some other way (⌘Tab), the box lets go too.
+- *(#1493)* **The shortcut is HyperMe's alone:** the app in front does not receive ⌥Space. HyperMe
+  hears it as before (spec 391, R-6) and also registers the same chord with macOS, shared with other
+  apps, so that macOS holds the key back. Where macOS cannot (a chord with Fn, a refusal, another app
+  that holds it alone) the panel still opens, and the key may reach the app as before.
 - *(#1493; default, 25 December 2026, the owner may change it)* **⌥Space in a password field** opens
   the panel, and nothing is typed into the password. HyperMe reads nothing of that field: opening the
   panel, by any way, takes no text before the cursor and no selection from the app in front.

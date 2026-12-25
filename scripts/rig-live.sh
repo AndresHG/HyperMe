@@ -1272,7 +1272,8 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #   held-*/   ⌥Space opens the panel and closes it again; the field's text and its caret
 #             (held-caret) or selection (held-selection) are as before and the fixture received no
 #             space bar; a plain space then reaches it. held-click: the same with the panel opened
-#             by a click, the fixture key when ⌥Space closes it; the ask box's text is as it was. held-secure: the caret in
+#             by a click, the fixture key when ⌥Space closes it; the ask box's text is as it was.
+#             held-repeat: the first ⌥Space held for 1.2 s opens it once. held-secure: the caret in
 #             the password field, whose length is as it was (#1493)
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
 #   again/    eight times, a real click on Hyper and a real Esc at about the same moment, in
@@ -1315,7 +1316,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,held-caret,held-selection,held-click,held-secure,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,held-caret,held-selection,held-click,held-repeat,held-secure,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1439,9 +1440,10 @@ title = \"Water the plants\""; then
     close_panel
 
     # #1493: ⌥Space is HyperMe's alone, with a caret in the fixture's field and with text selected.
-    # `click`: opened by a click on Hyper, so the fixture is key when ⌥Space closes it. `secure`: the
+    # `click`: opened by a click on Hyper, so the fixture is key when ⌥Space closes it. `repeat`:
+    # the first press held down. `caret`: ⇧⌥Space too, which stays the app's. `secure`: the
     # caret in the password field, whose length alone is read.
-    for way in caret selection click secure; do
+    for way in caret selection click repeat secure; do
       d="$ask_box/held-$way"
       fx "clear"
       front
@@ -1452,7 +1454,11 @@ title = \"Water the plants\""; then
       fx "value $d/value-before.txt"
       fixture_state "$d" before
       from=$(wc -l < "$flog")
-      if [ "$way" = click ]; then open_panel "$d"; else "$gesture" key option_space hid; fi
+      case "$way" in
+        click) open_panel "$d" ;;
+        repeat) "$gesture" key option_space_held hid ;;
+        *) "$gesture" key option_space hid ;;
+      esac
       if until_n 10 panel_read; then
         cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
         "$gesture" key option_space hid
@@ -1464,6 +1470,13 @@ title = \"Water the plants\""; then
         "$gesture" key space hid
         sleep 1
         since "$from" > "$d/plain.txt"
+        if [ "$way" = caret ]; then
+          from=$(wc -l < "$flog")
+          "$gesture" key shift_option_space hid
+          sleep 1
+          since "$from" > "$d/shift.txt"
+          if panel_read; then echo yes; else echo no; fi > "$d/shift-panel"
+        fi
       fi
       close_panel
     done
@@ -1479,8 +1492,8 @@ title = \"Water the plants\""; then
 
     # #1256: the same after ⌥Space, which opens the panel with the cursor in the box, and after a
     # real drag of Hyper with the panel open (dragged back after).
-    # The field first holds one letter: with the texts of the checks before, the space ⌥Space types
-    # in the app in front (#1493) most likely wrapped or scrolled it, and a click at its left edge
+    # The field first holds one letter: with the texts of the checks before, the space ⌥Space typed
+    # in the app in front until #1493 most likely wrapped or scrolled it, and a click at its left edge
     # put the caret at 73 (run 51713773706).
     d="$outside_ways/shortcut"
     front

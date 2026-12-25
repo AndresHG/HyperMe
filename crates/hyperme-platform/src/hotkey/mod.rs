@@ -15,7 +15,7 @@ use hyperme_core::dictation::Event;
 use hyperme_core::traits::{Error, ErrorKind};
 
 /// Proof that this process may listen to keys pressed in other apps (T-1 AC-3 of the test-system
-/// list): [`macos::HotkeyListener::start`] takes one, and its field is private, so only
+/// list): [`macos::HotkeyListener::start`] and [`macos::HeldChord::new`] take one, and its field is private, so only
 /// [`ListenPermit::check`] makes it. A test copy of the app started without its keys switch gets
 /// none, so no listener of its can take a press meant for the installed app.
 #[derive(Debug)]
@@ -249,6 +249,26 @@ pub fn keycode_named(name: &str) -> Option<u16> {
         ("f12", 0x6F),
     ];
     KEYS.iter().find(|(n, _)| *n == name).map(|(_, code)| *code)
+}
+
+/// The key code and modifiers macOS's `RegisterEventHotKey` takes for `hotkey` (#1493), in Carbon's
+/// own modifier bits (`Events.h`). `None` for what it cannot hold: Fn, Right Option alone, a chord
+/// with Fn, or a key this build does not know.
+pub fn system_chord(hotkey: &Hotkey) -> Option<(u32, u32)> {
+    let Hotkey::Chord { modifiers, key } = hotkey else {
+        return None;
+    };
+    let mut mask = 0;
+    for modifier in modifiers {
+        mask |= match modifier {
+            Modifier::Cmd => 1 << 8,
+            Modifier::Shift => 1 << 9,
+            Modifier::Option => 1 << 11,
+            Modifier::Ctrl => 1 << 12,
+            Modifier::Fn => return None,
+        };
+    }
+    Some((keycode_named(key)?.into(), mask))
 }
 
 /// Sends `event`, and after a key-down, when its key was pressed (#1224 AC-10). The press time is

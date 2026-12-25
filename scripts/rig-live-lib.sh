@@ -951,12 +951,13 @@ panel_esc_back_verdict() {
 # panel_shortcut_held_verdict <ask-box folder>: #1493: a real ⌥Space over the fixture opens the panel
 # and a second one closes it, with a caret in its field (held-caret) and with text selected there
 # (held-selection) or the caret in its password field (held-secure), and closes one a click on Hyper
-# opened, with the fixture key (held-click). The presses left nothing in the ask box either. Each time
+# opened, with the fixture key (held-click). In held-repeat the first press is held for 1.2 s, and
+# opens it once (AC-8). ⇧⌥Space reaches the fixture and opens nothing (held-caret). The presses left nothing in the ask box either. Each time
 # the field's text and selection (of the password field, its length) are what they were and the
 # fixture received no space bar; then a plain space reaches it. Says each fault with its folder.
 panel_shortcut_held_verdict() {
   local way d s bad=0 unread=0 was
-  for way in held-caret held-selection held-click held-secure; do
+  for way in held-caret held-selection held-click held-repeat held-secure; do
     d="$1/$way"
     if ! [ -r "$d/opened.jsonl" ]; then
       echo "$way: not measured: no panel opened (no reader, no Hyper to click, or the shortcut did not open it)"
@@ -965,7 +966,7 @@ panel_shortcut_held_verdict() {
     fi
     was=$(state_of "$d/before.state" sel)
     case "$way,$was,$(state_of "$d/before.state" responder),$(state_of "$d/before.state" secure)" in
-      held-caret,3,0,text,* | held-selection,0,2,text,* | held-click,3,0,text,* | held-secure,*,secure,3) ;;
+      held-caret,3,0,text,* | held-selection,0,2,text,* | held-click,3,0,text,* | held-repeat,3,0,text,* | held-secure,*,secure,3) ;;
       *) echo "$way: not measured: the field was not ready before: $(cat "$d/before.state" 2> /dev/null)"; unread=1; continue ;;
     esac
     if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "$way: a second ⌥Space left the panel on screen"; bad=1; fi
@@ -988,12 +989,16 @@ panel_shortcut_held_verdict() {
       bad=1
     fi
     if ! got_key "$d/plain.txt" 49; then echo "$way: a plain space did not reach the fixture"; bad=1; fi
+    if [ "$way" = held-caret ]; then
+      if ! got_key "$d/shift.txt" 49; then echo "$way: ⇧⌥Space did not reach the fixture"; bad=1; fi
+      if [ "$(cat "$d/shift-panel" 2> /dev/null)" != no ]; then echo "$way: ⇧⌥Space opened the panel"; bad=1; fi
+    fi
+    if [ -r "$1/held-caret/opened.jsonl" ] &&
+      [ "$(box_value "$d/opened.jsonl")" != "$(box_value "$1/held-caret/opened.jsonl")" ]; then
+      echo "$way: the ask box's text is '$(box_value "$d/opened.jsonl")', was '$(box_value "$1/held-caret/opened.jsonl")'"
+      bad=1
+    fi
   done
-  if [ -r "$1/held-caret/opened.jsonl" ] && [ -r "$1/held-click/opened.jsonl" ] &&
-    [ "$(box_value "$1/held-caret/opened.jsonl")" != "$(box_value "$1/held-click/opened.jsonl")" ]; then
-    echo "the ask box's text changed: '$(box_value "$1/held-caret/opened.jsonl")', then '$(box_value "$1/held-click/opened.jsonl")'"
-    bad=1
-  fi
   [ "$bad" = 0 ] || return 1
   [ "$unread" = 0 ] || return 3
 }

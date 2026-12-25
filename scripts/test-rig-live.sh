@@ -1227,7 +1227,7 @@ good_folder() {
       printf 'keydown code=0\n' > "$d/keys.txt"
       ;;
     held)
-      for n in held-caret held-selection held-click held-secure; do
+      for n in held-caret held-selection held-click held-repeat held-secure; do
         mkdir -p "$d/$n"
         cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
         echo yes > "$d/$n/gone"
@@ -1238,6 +1238,9 @@ good_folder() {
       s5_state 1 1 3,0 3 | tee "$d/held-caret/before.state" > "$d/held-caret/after.state"
       s5_state 1 1 0,2 3 | tee "$d/held-selection/before.state" > "$d/held-selection/after.state"
       s5_state 1 1 3,0 3 | tee "$d/held-click/before.state" > "$d/held-click/after.state"
+      s5_state 1 1 3,0 3 | tee "$d/held-repeat/before.state" > "$d/held-repeat/after.state"
+      printf 'keydown code=49\n' > "$d/held-caret/shift.txt"
+      echo no > "$d/held-caret/shift-panel"
       s5_secure 3 | tee "$d/held-secure/before.state" > "$d/held-secure/after.state"
       ;;
     outside)
@@ -1329,6 +1332,11 @@ s5_case 1 "#1493: a space typed into the password is red" held panel_shortcut_he
 s5_case 1 "#1493: the cursor gone from the password field is red" held panel_shortcut_held_verdict "sed 's/responder=secure/responder=none/' held-secure/before.state > held-secure/after.state"
 s5_case 3 "#1493: the password field without the cursor before is not measured" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-secure/before.state'
 s5_case 3 "#1493: no panel over the password field is not measured" held panel_shortcut_held_verdict 'rm held-secure/opened.jsonl'
+s5_case 1 "#1493: a repeat of the held key that reached the fixture is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-repeat/keys.txt"
+s5_case 3 "#1493: no panel after the held key is not measured" held panel_shortcut_held_verdict 'rm held-repeat/opened.jsonl'
+s5_case 1 "#1493: repeats of the held key typed in the ask box are red" held panel_shortcut_held_verdict "echo '{\"id\":\"ask\",\"value\":\" \"}' > held-repeat/opened.jsonl"
+s5_case 1 "#1493: ⇧⌥Space held back is red" held panel_shortcut_held_verdict ': > held-caret/shift.txt'
+s5_case 1 "#1493: ⇧⌥Space that opens the panel is red" held panel_shortcut_held_verdict 'echo yes > held-caret/shift-panel'
 s5_case 1 "#1493: a plain space held back is red" held panel_shortcut_held_verdict ': > held-selection/plain.txt'
 
 s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict

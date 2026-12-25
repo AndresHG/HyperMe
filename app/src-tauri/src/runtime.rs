@@ -635,7 +635,8 @@ fn warm_commands(app: &AppHandle) {
 
 /// The quick-sheet shortcut (spec 391, R-6, QS-4): only when not turned off, and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
 /// Right Option, and is then not listened to until another is chosen in Settings). Each press
-/// opens the sheet with the cursor in the ask box, or closes it.
+/// opens the sheet with the cursor in the ask box, or closes it, and does not reach the app in
+/// front (#1493).
 fn sheet_shortcut_listener(
     permit: &global_keys::Permit,
     app: &AppHandle,
@@ -648,13 +649,15 @@ fn sheet_shortcut_listener(
     // Turned off in Settings: nothing is listened to.
     let shortcut = config.dictation.sheet_shortcut()?;
     let (tx, mut rx) = mpsc::channel(8);
-    let listener = match global_keys::listen(permit, &shortcut, tx) {
+    let listener = match global_keys::listen(permit, &shortcut, tx.clone()) {
         Ok(listener) => listener,
         Err(error) => {
             tracing::warn!("quick-sheet shortcut not listened to: {}", error.message);
             return None;
         }
     };
+    // Only once it is heard: a shortcut held back and not heard would be a dead key (#1493).
+    global_keys::hold_back(permit, app, &shortcut, tx);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {

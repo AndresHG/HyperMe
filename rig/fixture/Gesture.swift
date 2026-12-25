@@ -8,7 +8,7 @@
 //   gesture doubleclick <x> <y>
 //                              the pointer there, then two left clicks as a double-click: the
 //                              second press and release carry click state 2 (spec 1049 AC-7)
-//   gesture key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return|a|tab|cmd_2|cmd_4|option_space|space hid|session
+//   gesture key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return|a|tab|cmd_2|cmd_4|option_space|option_space_held|shift_option_space|space hid|session
 //                              one press of that key, with its modifier when it has one, at that
 //                              level (spec 1049 slice 3: the panel's keys as a hand types them;
 //                              slice 4: ⌘↵, paste again; slice 5: Tab, ⌘2 and ⌘4 in the ask box,
@@ -414,9 +414,11 @@ case "key":
     // each post (issue 960), Shift or Command on the press of ⇧↵, ⌘Z and ⌘↵ only.
     // `a`: a plain letter, typing into the app in front (spec 1049 5.4: it lets the panel keys go).
     // Slice 5: Tab, ⌘2 and ⌘4 typed in the ask box; ⌥Space, the panel's shortcut (Option on the
-    // press of the space bar), and the space bar alone (#1493).
+    // press of the space bar), the same held down for 1.2 s with its repeats, ⇧⌥Space, and the
+    // space bar alone (#1493).
     let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "left": 123, "return": 36, "shift_return": 36, "cmd_z": 6, "cmd_a": 0,
-                                      "cmd_return": 36, "a": 0, "tab": 48, "cmd_2": 19, "cmd_4": 21, "option_space": 49, "space": 49]
+                                      "cmd_return": 36, "a": 0, "tab": 48, "cmd_2": 19, "cmd_4": 21, "option_space": 49, "option_space_held": 49,
+                                      "shift_option_space": 49, "space": 49]
     guard args.count == 3, let code = codes[args[1]], ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for down in [true, false] {
@@ -432,6 +434,20 @@ case "key":
             event.post(tap: at)
         } else if down && args[1] == "option_space" {
             event.flags = .maskAlternate
+            event.post(tap: at)
+        } else if down && args[1] == "option_space_held" {
+            event.flags = .maskAlternate
+            event.post(tap: at)
+            // Repeats as a held key sends them: after 400 ms, one each 40 ms.
+            usleep(400_000)
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            for _ in 0..<20 {
+                event.flags = .maskAlternate
+                event.post(tap: at)
+                usleep(40_000)
+            }
+        } else if down && args[1] == "shift_option_space" {
+            event.flags = [.maskShift, .maskAlternate]
             event.post(tap: at)
         } else {
             event.flags = []

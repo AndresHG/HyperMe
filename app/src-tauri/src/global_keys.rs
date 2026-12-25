@@ -1,6 +1,7 @@
 //! The one way this app listens to keys pressed in other apps (#841 AC-7, card #842, #845, T-1
 //! AC-3): the dictation key, the command key and the quick-sheet shortcut start only through
-//! [`listen`], and a card's Enter and Esc are held only through [`CardTap`]. Both need a
+//! [`listen`], the shortcut is kept from the app in front only through [`hold_back`] (#1493), and
+//! a card's Enter and Esc are held only through [`CardTap`]. All need a
 //! [`Permit`], made only in this file from this process's verdict, around the platform's own
 //! permit, without which the platform's listener does not start; the listener's type is private
 //! to this file ([`Listener`]). A test copy
@@ -13,7 +14,7 @@ use hyperme_core::dictation::Event;
 use hyperme_core::traits::Error;
 use hyperme_platform::card_keys::{CardKeyTap, Held, KeyGate, Sink, macos::MacCardKeyTap};
 use hyperme_platform::hotkey::ListenPermit;
-use hyperme_platform::hotkey::macos::HotkeyListener;
+use hyperme_platform::hotkey::macos::{HeldChord, HotkeyListener};
 use tokio::sync::mpsc;
 
 use crate::install::{DEV_KEYS_SWITCH, Kind};
@@ -60,6 +61,38 @@ pub fn listen(
     events: mpsc::Sender<Event>,
 ) -> Result<Listener, Error> {
     HotkeyListener::start(&permit.0, key, events).map(Listener)
+}
+
+/// Keeps `key` from the app in front (#1493): only with a permit, and beside its listener, which
+/// is what hears it. In a password field, where a listener hears nothing, a press goes to `events`
+/// from here. Whatever fails is logged, and the key then also reaches the app, as before.
+pub fn hold_back(
+    permit: &Permit,
+    app: &tauri::AppHandle,
+    key: &Hotkey,
+    events: mpsc::Sender<Event>,
+) {
+    let Some(chord) = HeldChord::new(&permit.0, key) else {
+        tracing::info!(
+            "the quick-sheet shortcut also reaches the app in front: macOS cannot hold it"
+        );
+        return;
+    };
+    // macOS takes it on the main thread only; queued, never waited for.
+    let queued = app.run_on_main_thread(move || {
+        let pressed = move || {
+            let _ = events.try_send(Event::KeyDown);
+        };
+        if let Err(error) = chord.register(pressed) {
+            tracing::warn!(
+                "the quick-sheet shortcut also reaches the app in front: {}",
+                error.message
+            );
+        }
+    });
+    if let Err(error) = queued {
+        tracing::warn!("the quick-sheet shortcut also reaches the app in front: {error}");
+    }
 }
 
 /// The global key listeners `start` makes with this process's permit, or none, without calling
@@ -183,7 +216,7 @@ mod tests {
 
     /// T-1 AC-3, the costly case of 10 December 2026, a second net: the platform's listener
     /// already starts only with a permit, and no other file of the app names the listener, the
-    /// permit's check or the card-key tap, so `wire` cannot start the dictation key, the command
+    /// permit's check, the card-key tap or the held chord (#1493 AC-7), so `wire` cannot start the dictation key, the command
     /// key or the sheet shortcut past the check.
     #[test]
     fn only_this_file_starts_a_listener_or_holds_a_key() {
@@ -192,13 +225,20 @@ mod tests {
             if name == "global_keys.rs" {
                 continue;
             }
-            for word in ["HotkeyListener", "ListenPermit", "MacCardKeyTap"] {
+            for word in [
+                "HotkeyListener",
+                "ListenPermit",
+                "MacCardKeyTap",
+                "HeldChord",
+                "RegisterEventHotKey",
+            ] {
                 assert!(!code.contains(word), "{name} names `{word}`");
             }
         }
         let (_, here) = files.iter().find(|(n, _)| n == "global_keys.rs").unwrap();
         assert_eq!(here.matches("HotkeyListener::start(").count(), 1);
         assert_eq!(here.matches("ListenPermit::check(").count(), 1);
+        assert_eq!(here.matches("HeldChord::new(").count(), 1);
     }
 
     /// The Rust files under `dir`, `target` folders left out.
@@ -246,9 +286,14 @@ mod tests {
                 .filter(|l| !l.trim_start().starts_with("//"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            if ["ListenPermit", "HotkeyListener"]
-                .iter()
-                .any(|w| code.contains(w))
+            if [
+                "ListenPermit",
+                "HotkeyListener",
+                "HeldChord",
+                "RegisterEventHotKey",
+            ]
+            .iter()
+            .any(|w| code.contains(w))
             {
                 assert!(
                     allowed.contains(&name.as_str()),

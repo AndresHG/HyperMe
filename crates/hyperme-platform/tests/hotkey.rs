@@ -3,7 +3,7 @@
 
 use hyperme_core::config::{Hotkey, Modifier};
 use hyperme_core::dictation::Event;
-use hyperme_platform::hotkey::{Kind, Matcher, RawKey, flag, keycode, keycode_named};
+use hyperme_platform::hotkey::{Kind, Matcher, RawKey, flag, keycode, keycode_named, system_chord};
 
 fn flags_changed(code: u16, flags: u64) -> RawKey {
     RawKey {
@@ -232,4 +232,27 @@ fn only_the_installed_app_or_the_switch_gets_a_listen_permit() {
         assert!(ListenPermit::check(false, off).is_none(), "{off:?}");
     }
     assert!(ListenPermit::check(false, Some(OsStr::new("1"))).is_some());
+}
+
+/// #1493 AC-3, AC-4, AC-6: what macOS is asked to hold back is the shortcut's own key and
+/// modifiers, in Carbon's bits; what it cannot hold is not asked for, so the listener alone serves
+/// it.
+#[test]
+fn only_a_plain_chord_is_held_by_the_system() {
+    let chord = |modifiers: &[Modifier], key: &str| {
+        system_chord(&Hotkey::Chord {
+            modifiers: modifiers.to_vec(),
+            key: key.to_owned(),
+        })
+    };
+    // Events.h: cmdKey 0x100, shiftKey 0x200, optionKey 0x800, controlKey 0x1000.
+    assert_eq!(chord(&[Modifier::Option], "space"), Some((0x31, 0x800)));
+    assert_eq!(
+        chord(&[Modifier::Cmd, Modifier::Shift, Modifier::Ctrl], "a"),
+        Some((0x00, 0x1300))
+    );
+    assert_eq!(chord(&[Modifier::Option, Modifier::Fn], "space"), None);
+    assert_eq!(chord(&[Modifier::Option], "no such key"), None);
+    assert_eq!(system_chord(&Hotkey::Fn), None);
+    assert_eq!(system_chord(&Hotkey::RightOption), None);
 }
