@@ -172,9 +172,24 @@ Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_
 - Two cases the spec did not name: **Keep** on a to-do that rolled over many days gives it a day, so it
   ends the reminder; and a mail or an issue that comes back after it was finished arrives as new, so it is
   not put off any more.
-
 - A reminder answered near the due time answers the *on time* moment with it, there and then
   (`alerts::closes`, #1405), so a flight neither repeats that alert nor silences another.
+
+### 3b, its rules, built on `feat/1291-later-choices` (24 December 2026)
+
+Nothing in the app uses them yet; the pages, the keys and the list below the line come with the rest of 3b.
+
+- `crates/hyperme-core/src/commands/remind.rs`: `read` (the words of R-21 and R-43, for the field and for
+  slice 5's voice), `choices` (1 to 5 of R-20, each with its time) and `shown` (how a time is written).
+- `crates/hyperme-core/src/commands/dates.rs`: a third reading, `Reminder`. Due times and events read as before.
+- `read` says why it gave nothing: the words are not a time (`NotRead`), it is past (`Past`: the field says
+  so), or there is no time in them (`Open`: the choices ask, R-44).
+- Said here because the spec does not: "tomorrow afternoon" is 16:00 and "tomorrow evening" 20:00, as
+  "this afternoon" and "tonight" are; "at 12" with no day, after noon, is midnight, the next one to come.
+  Hours are written "09:00", as everywhere in the app, not "9:00" as in the spec's examples.
+- From its review: twelve or a small hour said with "night" ("tonight at 12", "a la 1 de la noche"), and
+  "12 de la mañana", are not guessed: `NotRead`. An hour written "05:30" is that hour, not 17:30.
+- "0 At 16:00" is the alert's own (slice 4), and the hour of a day with none stays 9:00 until slice 7.
 
 For 3b, from the review of 3a:
 
