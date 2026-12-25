@@ -744,10 +744,10 @@ test('history-scroll-no-relabel', async ({ page }) => {
 // them (#1424). So a step may lack some, 300 px or more above the view (`near`), if the next step,
 // made at once, has them all. That is 18 frames, 300 ms at 60 a second, in which a normal scroll
 // (1,000 px a second) goes 300 px; what comes into view is held to its own 8 frames. Nearer ones,
-// two late steps in a row or a late last one are reported. Measured: no late step in 6,799 on a
-// hosted Mac; on a machine kept busy on purpose, 14 in about 10,500, never two in a row and never
-// nearer than 496 px. The scroll never stops to wait for them, as a list that lost its rows would
-// get them back. An allowed step is told of in the log. Each says what the list had written to the
+// two late steps in a row or a late last one are reported. Measured in the browser's own frames, on
+// Linux: no late step in about 11,900, nor in as many on a machine kept busy on purpose, where the
+// stand-in clock's 16 ms frames had given 17 (#1478). The scroll never stops to wait for them, as a
+// list that lost its rows would get them back. An allowed step is told of in the log. Each says what the list had written to the
 // scroll by then (`wrote`).
 //
 // A write
