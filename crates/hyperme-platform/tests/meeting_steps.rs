@@ -44,8 +44,15 @@ fn broken() -> Error {
 /// A piece of sound that is an error of its source.
 const CUT: &str = "!";
 
+/// Fifteen seconds of a sound that is not silence and has no words.
+const NOISE: &str = "~";
+const NOISE_LEVEL: i16 = 2_000;
+
 /// What one piece of fake sound says: its samples are the bytes of the words.
 fn piece(words: &str) -> Vec<i16> {
+    if words == NOISE {
+        return vec![NOISE_LEVEL; 15 * 16_000];
+    }
     words.bytes().map(i16::from).collect()
 }
 
@@ -53,6 +60,7 @@ fn piece(words: &str) -> Vec<i16> {
 struct Reader {
     no_model: AtomicBool,
     fails: AtomicBool,
+    hangs: AtomicBool,
 }
 
 impl MeetingReader for Reader {
@@ -79,7 +87,14 @@ impl MeetingReader for Reader {
             if self.fails.load(Ordering::SeqCst) {
                 return Err(broken());
             }
-            let words: String = piece?.iter().map(|s| *s as u8 as char).collect();
+            if self.hangs.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            let piece = piece?;
+            if piece.first() == Some(&NOISE_LEVEL) {
+                continue;
+            }
+            let words: String = piece.iter().map(|s| *s as u8 as char).collect();
             for (settled, words) in [(false, "so far".to_owned()), (true, words)] {
                 on_heard(Heard {
                     start_ms: at,
@@ -405,6 +420,37 @@ async fn a_side_missing_or_silent() {
     assert_eq!(place.state(&silent, Step::Read), Some(Empty));
     assert_eq!(place.state(&silent, Step::Notes), Some(Empty));
     assert!(place.asked().is_empty());
+}
+
+/// AC-16: sound with no words on any side, as speech read in another language gives, is a failure
+/// and not "nobody spoke". Somebody who only listened, with a noisy room, keeps the text.
+#[tokio::test]
+async fn sound_with_no_words() {
+    let place = Place::new("noise");
+    for (them, state) in [(NOISE, Failed), ("Hello", Done)] {
+        *place.app.sound.lock().unwrap() =
+            HashMap::from([(TurnSide::Me, vec![NOISE]), (TurnSide::Them, vec![them])]);
+        let id = place.meeting(Cloud, &[Step::Read]);
+        assert_eq!(place.steps.after(&id).await.is_err(), state == Failed);
+        assert_eq!(place.state(&id, Step::Read), Some(state));
+    }
+}
+
+/// AC-16: a recognizer that hangs fails its meeting, and the next one is read.
+#[tokio::test(start_paused = true)]
+async fn a_recognizer_that_hangs_blocks_nobody() {
+    let place = Place::new("hangs");
+    let id = place.whole();
+    place.reader.hangs.store(true, Ordering::SeqCst);
+    let hour = Duration::from_secs(3_600);
+    let ended = tokio::time::timeout(hour, place.steps.after(&id)).await;
+    assert!(ended.expect("it ends by itself").is_err());
+    assert_eq!(place.state(&id, Step::Read), Some(Failed));
+
+    place.reader.hangs.store(false, Ordering::SeqCst);
+    let next = place.whole();
+    place.steps.left().await.unwrap();
+    assert_eq!(place.state(&next, Step::Read), Some(Done));
 }
 
 /// AC-21: who gets the text when the meeting closes and who at the press, for the settings of when

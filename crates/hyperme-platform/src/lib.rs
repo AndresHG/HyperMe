@@ -16,6 +16,7 @@ pub mod hotkey;
 #[cfg(target_os = "macos")]
 pub mod keychain;
 pub mod log_file;
+pub mod meeting_reader;
 pub mod meeting_store;
 pub mod microphone;
 pub mod native_bubble;

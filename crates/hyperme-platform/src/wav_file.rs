@@ -7,7 +7,7 @@
 //! says.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 pub(crate) const HEADER_BYTES: u64 = 44;
@@ -62,12 +62,46 @@ pub(crate) fn close(file: &mut File, rate: u32) -> io::Result<u64> {
 
 /// The sound in the bytes of a file, closed or not. Half a sample at the end is left out.
 pub(crate) fn samples(bytes: &[u8]) -> Vec<i16> {
-    let data = bytes.get(HEADER_BYTES as usize..).unwrap_or_default();
+    decode(bytes.get(HEADER_BYTES as usize..).unwrap_or_default())
+}
+
+fn decode(data: &[u8]) -> Vec<i16> {
     data.as_chunks::<2>()
         .0
         .iter()
         .map(|b| i16::from_le_bytes(*b))
         .collect()
+}
+
+/// Opens a file at its first sample, closed or not, to read it with [`next`]. One that is not a
+/// sound at `rate`, or has less sound than its header says, is an error: part of it is gone.
+pub(crate) fn open(path: &Path, rate: u32) -> io::Result<File> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    // Cut before its header was whole: nothing had arrived.
+    if len < HEADER_BYTES {
+        file.seek(SeekFrom::End(0))?;
+        return Ok(file);
+    }
+    let mut found = [0u8; HEADER_BYTES as usize];
+    file.read_exact(&mut found)?;
+    let ours = header(rate, 0);
+    // All but the two sizes.
+    if found[..4] != ours[..4] || found[8..40] != ours[8..40] {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+    let says = u32::from_le_bytes([found[40], found[41], found[42], found[43]]);
+    if len - HEADER_BYTES < u64::from(says) {
+        return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+    }
+    Ok(file)
+}
+
+/// The next `count` samples of a file that [`open`] opened: fewer at the end, and then none.
+pub(crate) fn next(file: &mut File, count: usize) -> io::Result<Vec<i16>> {
+    let mut bytes = Vec::with_capacity(count * 2);
+    file.take(count as u64 * 2).read_to_end(&mut bytes)?;
+    Ok(decode(&bytes))
 }
 
 #[cfg(test)]

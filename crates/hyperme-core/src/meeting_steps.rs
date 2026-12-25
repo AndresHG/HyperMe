@@ -11,6 +11,8 @@
 //!
 //! Known, and left so:
 //! - An error on one side fails the whole reading: half a call is not shown as the whole one.
+//! - A side that has sound and gave no words fails it only when no side gave any. A level cannot
+//!   tell a voice from keys or music, and somebody who only listened must not lose the text.
 //! - Whether a service may read by itself is asked only when the notes are about to run, so until
 //!   then they wait, also when no service may.
 
@@ -26,6 +28,7 @@ use crate::config::{Config, ResolvedTask, Task};
 use crate::llm::{Event, LanguageModel, Request};
 use crate::meeting_access::{Button, MayRead, who_may_read};
 use crate::meeting_notes::{self, Ask, Notes};
+use crate::meeting_reader;
 use crate::meeting_store::{
     Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, Run, Saved, Sound, Step, StepLine,
     StepState, Turn, TurnSide,
@@ -321,7 +324,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             return Ok(Pressed::NothingToRead);
         };
         let language = &meeting.start.language;
-        if !self.reader.ready(language).await? {
+        if !meeting_reader::ready(&*self.reader, language).await? {
             return Ok(Pressed::NoRecognizer);
         }
         // A press does not take this from it: reading sends nothing, so one that a crash cuts
@@ -345,7 +348,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
 
     /// The turns of every side that has a file, one side at a time.
     async fn hear(&self, meeting: &Meeting) -> Result<Vec<NewTurn>, Error> {
-        let (mut turns, mut files) = (vec![], 0);
+        let (mut turns, mut files, mut unheard) = (vec![], 0, false);
         for side in [TurnSide::Me, TurnSide::Them, TurnSide::Room] {
             let Some(sound) = self.host.sound(&meeting.id, side)? else {
                 continue;
@@ -362,13 +365,22 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
                     words: heard.words,
                 });
             };
-            self.reader
-                .read(&meeting.start.language, sound, &mut keep)
-                .await?;
+            let language = &meeting.start.language;
+            let had = meeting_reader::read_side(&*self.reader, language, sound, &mut keep).await?;
+            if had.sounds && !had.words {
+                tracing::warn!("a side of a meeting has sound and no words: {side:?}");
+                unheard = true;
+            }
         }
         // Not an empty reading, which would say that nobody spoke.
         if files == 0 {
             return Err(failed("the meeting has no sound"));
+        }
+        // Speech read in another language can give no words at all.
+        if unheard && turns.is_empty() {
+            return Err(failed(
+                "there is sound and no words: the language may be another",
+            ));
         }
         Ok(turns)
     }
