@@ -968,7 +968,7 @@ mod tests {
     }
 
     /// R-10: the lines from other pages go at the end of Now, below the user's own headings in it and
-    /// above the next part, with or without an empty line between.
+    /// above the next part.
     #[test]
     fn lines_from_other_pages_go_last_in_now() {
         let now = "---\nid: k\ntype: person\n---\n## Now\n- plays chess ^faaaaaaaaa\n### Work\n- sells tea ^fbbbbbbbbb\n";
