@@ -561,9 +561,10 @@ export const commands = {
 	meetingsMakeMine: (item: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_make_mine", { item }, options),
 	/**
 	 *  Deletes a meeting with everything of it but the accepted to-dos (R-42); the page asks once
-	 *  before calling. One that is recorded must be stopped first.
+	 *  before calling. `false` while it is still recorded: it is deleted when the recording stops,
+	 *  and nothing is done with it until then.
 	 */
-	meetingsDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_delete", { id }, options),
+	meetingsDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_delete", { id }, options),
 	/**  The Today block for Home. */
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */
@@ -2546,6 +2547,8 @@ export type MeetingPage = {
 	state: string,
 	/**  While it records, what the red sign says, if anything. */
 	sign: string,
+	/**  It is still recorded, and Delete was pressed: it is deleted when the recording stops. */
+	to_delete: boolean,
 	/**  The switch "Make the notes" of this meeting (R-55). */
 	notes_by_themselves: boolean,
 	/**  Why that switch cannot be turned on: `press`, `no_server`, or empty when it can. */

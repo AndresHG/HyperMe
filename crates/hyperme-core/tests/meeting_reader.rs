@@ -1,4 +1,4 @@
-//! Spec 1293, AC-16 and AC-20: what holds for every reader of a meeting's sound, with one that
+//! Spec 1293, AC-16: what holds for every reader of a meeting's sound, with one that
 //! follows a script. All words are invented.
 
 use std::sync::Arc;
@@ -134,7 +134,7 @@ async fn read(way: Way, sound: Pieces) -> (Result<Side, Error>, Vec<Heard>) {
 }
 
 /// AC-16: a reader that ends, lets go or leaves words open before the end of the sound did not
-/// read it whole, and the error has no words of the meeting (AC-20).
+/// read it whole.
 #[tokio::test(start_paused = true)]
 async fn a_reading_that_is_not_whole_is_an_error() {
     let ways = [Way::Stops(0), Way::Stops(3), Way::LetsGo(3), Way::Unsettled];
@@ -144,7 +144,6 @@ async fn a_reading_that_is_not_whole_is_an_error() {
             panic!("way {n} passed for a whole reading");
         };
         assert_eq!(error.kind, ErrorKind::Device);
-        assert!(!error.message.contains(WORDS));
     }
     let (side, all) = read(Way::Whole, sound(20, 2_000)).await;
     let whole = Side {

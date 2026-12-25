@@ -1,14 +1,14 @@
 //! Spec 1293: the recorder on real files and the real store, with streams that follow a script.
 //! AC-2, AC-6 to AC-9, AC-16, AC-17 and AC-36, their plain part. Every sample says when it was made.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use hyperme_core::call_sense::{AppKey, At, CallSense, Cause, ProcessUse, Reading, Senses};
 use hyperme_core::config::{Config, ResolvedTask};
 use hyperme_core::lang::Lang;
 use hyperme_core::llm::{Event, LanguageModel, Request};
-use hyperme_core::meeting::{CardId, Fault, Hearing, Left, State, Why};
+use hyperme_core::meeting::{CardId, Fault, Hearing, Left, Session, State, Why};
 use hyperme_core::meeting_card::TranscribeCard;
 use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::meeting_recorder::{
@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use super::*;
 use crate::fake_capture::{Act, FakeCapture, said_at};
 use crate::fake_reader::FakeReader;
-use crate::meeting_loop::inbox;
+use crate::meeting_loop::{Inbox, inbox};
 use crate::meeting_store::SqliteMeetingStore;
 use crate::task_store::SqliteTaskStore;
 
@@ -563,6 +563,47 @@ fn a_closed_meeting_says_nothing_to_the_next() {
     rig.assert_kept(&second, 11_000, 12_000);
 }
 
+/// AC-9, R-16: the question about system sound is left open, and macOS answers the start once the
+/// meeting has closed. That stream is closed at once, and nothing of the meeting changes.
+#[test]
+fn a_late_start_is_closed() {
+    for end in ["stop", "lock", "hold"] {
+        let (mut rig, id) = Rig::recording("late-start");
+        rig.run(1_000);
+        rig.capture.act(Act::Wait);
+        rig.capture.act(Act::Lose(Side::Them));
+        rig.run(3_000);
+        let why = match end {
+            "stop" => {
+                rig.send(Input::Stop(id.clone()));
+                Why::Stopped
+            }
+            "lock" => {
+                rig.left(Left::Locked);
+                Why::MacLeft(Left::Locked)
+            }
+            _ => {
+                rig.calls(&[]);
+                rig.run(30_100);
+                Why::Unanswered
+            }
+        };
+        rig.assert_closed(why);
+        let kept = |rig: &Rig| {
+            let sound = [Side::Me, Side::Them].map(|side| rig.sound(&id, side));
+            (rig.files(&id), sound, rig.ended(&id), rig.capture.asked())
+        };
+        let before = kept(&rig);
+
+        rig.capture.act(Act::Answer);
+        assert_eq!(rig.capture.answered_late(), 1, "{end}");
+        rig.assert_closed(why);
+        rig.run(10_000);
+        rig.assert_closed(why);
+        assert!(kept(&rig) == before, "{end}");
+    }
+}
+
 /// R-7: a stream that does not close keeps the sign red, nothing of it is kept, and its deadline
 /// closes it.
 #[test]
@@ -579,13 +620,15 @@ fn the_sign_follows_the_streams() {
     rig.assert_kept(&id, 10_000, 12_000);
 }
 
-/// R-16: the loop hangs for 8 seconds. The streams close by themselves after 5, and open again
-/// when it is back, with everything in its place.
+/// AC-9, R-16: the loop hangs for 7 seconds. The streams close by themselves after 5, and open
+/// again when it is back, with everything in its place.
 #[test]
 fn a_hung_loop_closes_the_streams() {
     let (mut rig, id) = Rig::recording("hung");
     rig.run(2_000);
-    let news = rig.blocked(8_000);
+    let mut news = rig.blocked(4_900);
+    assert!(rig.capture.is_open());
+    news.extend(rig.blocked(2_100));
     assert!(!rig.capture.is_open());
     for news in news {
         rig.send(Input::Capture(news));
@@ -593,8 +636,8 @@ fn a_hung_loop_closes_the_streams() {
     rig.run(2_000);
     rig.send(Input::Stop(id.clone()));
     let me = rig.sound(&id, Side::Me);
-    assert_eq!(me.len(), 12_000 * 16);
-    assert!(me[10_000 * 16..] == said(Side::Me, 20_000, 22_000));
+    assert_eq!(me.len(), 11_000 * 16);
+    assert!(me[9_000 * 16..] == said(Side::Me, 19_000, 21_000));
     assert_eq!(rig.gaps(&id).len(), 2);
 }
 
@@ -1022,7 +1065,7 @@ fn the_loop_keeps_the_time() {
         recorder,
         || now,
         |shown, _| {
-            if shown.card.is_none() {
+            if shown.is_some_and(|shown| shown.card.is_none()) {
                 open = None;
             }
         },
@@ -1055,11 +1098,80 @@ fn a_recorder_that_dies_shows_nothing() {
     let now = ms(rig.now);
     let recorder = taken(&mut rig);
     let thread = std::thread::spawn(move || {
-        let dies = |shown: &Shown, _| assert!(!shown.recording, "the test says so");
+        let dies = |shown: Option<&Shown>, _| {
+            assert!(
+                !shown.is_some_and(|shown| shown.recording),
+                "the test says so"
+            );
+        };
         waiting.run(recorder, || now, dies);
     });
     assert!(thread.join().is_err(), "it was recording, and died");
     assert_eq!(inbox.shown(), None);
+}
+
+/// Streams that note when they are dropped, and whether something was still to be seen then.
+struct Noted {
+    streams: FakeCapture,
+    inbox: Inbox,
+    notes: Arc<Mutex<Vec<(&'static str, bool)>>>,
+}
+
+impl MeetingCapture for Noted {
+    fn open(&mut self, session: &Session, side: Side) {
+        self.streams.open(session, side);
+    }
+    fn close(&mut self, session: Session) {
+        self.streams.close(session);
+    }
+    fn keep_open(&mut self, session: &Session) {
+        self.streams.keep_open(session);
+    }
+    fn is_open(&self) -> bool {
+        self.streams.is_open()
+    }
+}
+
+impl Drop for Noted {
+    fn drop(&mut self) {
+        let seen = self.inbox.shown().is_some();
+        self.notes.lock().unwrap().push(("streams gone", seen));
+    }
+}
+
+/// R-7: a recorder that dies lets go of its streams first; only then is nothing to be seen, and
+/// then an open page is told.
+#[test]
+fn the_sign_outlives_the_streams() {
+    let rig = Rig::new("loop-order");
+    let (inbox, waiting) = inbox();
+    inbox.give(Input::Tick).unwrap();
+    let notes = Arc::new(Mutex::new(vec![]));
+    let streams = Noted {
+        streams: rig.capture.clone(),
+        inbox: inbox.clone(),
+        notes: notes.clone(),
+    };
+    let files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
+    let sense = Arc::new(Sense(rig.often.clone()));
+    let recorder = Recorder::new(Hearing::Nothing, streams, files, rig.store.clone(), sense);
+    let (now, told) = (ms(rig.now), notes.clone());
+    let thread = std::thread::spawn(move || {
+        waiting.run(
+            recorder,
+            || now,
+            |shown, _| {
+                assert!(shown.is_none(), "the test says so");
+                let seen = inbox.shown().is_some();
+                told.lock().unwrap().push(("told", seen));
+            },
+        );
+    });
+    assert!(thread.join().is_err());
+    assert_eq!(
+        *notes.lock().unwrap(),
+        [("streams gone", true), ("told", false)]
+    );
 }
 
 /// R-7: where nothing can record, a yes is refused, no row is written, and there is nothing for a

@@ -157,8 +157,9 @@
   async function remove() {
     asking = '';
     try {
-      await commands.meetingsDelete(id);
-      if (location.hash === `#meetings/${id}`) location.hash = 'meetings';
+      // Still recorded: the page stays, and says when it goes.
+      if (!(await commands.meetingsDelete(id))) await load();
+      else if (location.hash === `#meetings/${id}`) location.hash = 'meetings';
     } catch (e) {
       notice = String(e);
     }
@@ -345,15 +346,21 @@
             <strong>Recording</strong>
             <span class="clock">{clock(now - view.started_ms)}</span>
             <span class="gap"></span>
-            <Button variant="primary" disabled={stopping} onclick={() => stop(false)}>Stop</Button>
-            <Button disabled={stopping} onclick={() => stop(true)}>Stop and delete</Button>
+            {#if !view.to_delete}
+              <Button variant="primary" disabled={stopping} onclick={() => stop(false)}>Stop</Button>
+              <Button disabled={stopping} onclick={() => stop(true)}>Stop and delete</Button>
+            {/if}
           </div>
           {#if view.sign}<p class="facts">{view.sign}</p>{/if}
-          <label class="now">
-            <span class="gap">Make the notes when it ends</span>
-            <Switch bind:checked={() => notesOn, (value) => switchNotes(value ?? false)} disabled={!notesOn && view.switch_blocked !== ''} />
-          </label>
-          {#if view.switch_blocked === 'no_server'}
+          {#if !view.to_delete}
+            <label class="now">
+              <span class="gap">Make the notes when it ends</span>
+              <Switch bind:checked={() => notesOn, (value) => switchNotes(value ?? false)} disabled={!notesOn && view.switch_blocked !== ''} />
+            </label>
+          {/if}
+          {#if view.to_delete}
+            <p role="status">This meeting will be deleted when the recording has stopped.</p>
+          {:else if view.switch_blocked === 'no_server'}
             <p class="facts">{NO_SERVER}</p>
           {:else if view.switch_blocked === 'press'}
             <p class="facts">With your settings nobody reads the text by itself. You can press Make notes here after the call.</p>
