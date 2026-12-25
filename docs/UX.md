@@ -374,7 +374,8 @@ opens and focus stays where it was.
   change the project, open in the browser). This rule comes from Raycast's action panel, where ↵
   runs the main action, ⌘↵ a second one, and ⌘K lists the rest
   ([manual](https://manual.raycast.com/action-panel)).
-- **Done card.** After an action, a small card with the result and its link stays for 5 seconds,
+- **Done card.** After an action, a small card with the result and its link stays for 10 seconds,
+  shown by a thin line that fills along its bottom (owner, 24 December 2026, issue 1361; it was 5),
   with ⌘C (copy link) and ⌘O (open). CleanShot X's quick-access overlay after a capture uses the
   same idea, with its own one-key shortcuts ([iMore](https://www.imore.com/cleanshot-x-gains-new-keyboard-shortcuts-quick-access-overlay-more)).
 - **Context, like Things.** "Create a ticket for this" means the page, mail or file in front of
