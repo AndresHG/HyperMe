@@ -140,7 +140,7 @@ finish() {
 # whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
 # two minutes, since its panel stays open about a minute. #1333's `historyoff`, no press and no
 # Google account: history is off over a store of failed dictations (start_app). #1429's `rebuild`, no
-# timed press: its second launch is over an old store of to-dos (start_app). `idle` is `chat`
+# timed press: its second launch is over old stores (start_app). `idle` is `chat`
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
 # app again on the same folder. Every start scripts the two add_tasks calls of #1027.
@@ -340,12 +340,12 @@ start_app() {
     automatic_config "$data_dir/config.toml" || { say "#   no cleanup stand-in in $data_dir/config.toml"; return 1; }
     launch "$file" || return 1
   fi
-  # #1429: `rebuild` starts again over a file with to-dos that HyperMe removed before the fix.
+  # #1429: `rebuild` starts again over files with to-dos and words that HyperMe removed before the fix.
   if [ "$1" = rebuild ]; then
     until_n 30 to_dos_store_open || { say "#   no empty store of to-dos in $data_dir"; return 1; }
     keep_keychain "$1"
     stop
-    old_to_dos_seeded "$data_dir" || { say "#   the old to-dos were not seeded in $data_dir"; return 1; }
+    old_stores_seeded "$data_dir" || { say "#   the old stores were not seeded in $data_dir"; return 1; }
     launch "$file" || return 1
   fi
   # #1333: `historyoff` starts again with history off, over a store of failed dictations.

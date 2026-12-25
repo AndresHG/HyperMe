@@ -795,23 +795,51 @@ verdict_is 1 "#1429: a dictation done just as the stores were free is red" rebui
 verdict_is 1 "#1429: a rebuild that was not held is red" rebuild_says 100 103 104 10000
 verdict_is 1 "#1429: a press before the rebuild proves nothing" rebuild_says 100 104 141 10000
 verdict_is 1 "#1429: a to-do lost in the rebuild is red" rebuild_says 100 104 135 9999
-rebuild_seed() { # a table as the store makes it, then the seed: rows left, and the words, until a rebuild
-  local dir="$scratch/rebuildseed"
-  setup rebuildseed > /dev/null
-  mkdir -p "$dir"
+# The whole check over two old stores as the app makes them, on a clock of its own: the dictation is
+# done at once, and 35 s after the press the named stores are rebuilt, as the app's starts do. A start
+# that is taken out leaves its store as it was, and the check is red.
+rebuild_run() { # <stores rebuilt...>
+  local dir store
+  setup rebuildrun > /dev/null
+  dir="$work/data"
+  reply="Thanks, Thursday at one works."
+  rm -f "$dir"/*.sqlite* "$work/rebuilt"
   sqlite3 "$dir/hyperme.sqlite3" "PRAGMA journal_mode = WAL; CREATE TABLE task (id INTEGER PRIMARY KEY, title TEXT NOT NULL,
     notes TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER, arrived_day TEXT NOT NULL)" > /dev/null
-  old_to_dos_seeded "$dir" || return 1
-  sqlite3 "$dir/hyperme.sqlite3" "SELECT count(*) FROM task; VACUUM"
-  data_dir=$dir
-  if deleted_words_gone; then echo gone; fi
+  sqlite3 "$dir/dictionary.sqlite" "CREATE TABLE entry (id INTEGER PRIMARY KEY, written TEXT NOT NULL,
+    position INTEGER NOT NULL, source TEXT NOT NULL, created_ms INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0)"
+  old_stores_seeded "$dir" || { echo "not seeded"; return 1; }
+  echo 0 > "$work/clock"
+  rebuilt=("$@")
+  date() { cat "$work/clock"; }
+  sleep() {
+    local by=$1
+    if [ "$by" != 65 ]; then by=1; fi
+    echo $(($(cat "$work/clock") + by)) > "$work/clock"
+    if [ "$(cat "$work/clock")" -ge 100 ] && [ ! -e "$work/rebuilt" ]; then
+      : > "$work/rebuilt"
+      for store in ${rebuilt[@]+"${rebuilt[@]}"}; do sqlite3 "$work/data/$store" "VACUUM"; done
+    fi
+  }
+  press() { true; }
+  forbidden_lines() { :; }
+  newest_done_text() { echo "$reply"; }
+  a_dictation_does_not_wait_for_the_rebuild > /dev/null
+  grep -v 'after the press' "$tap" | tr '\n' ' '
 }
-got=$(rebuild_seed | tr '\n' ' ')
-if [ "$got" = "10000 gone " ]; then
-  pass "#1429: the start has 10,000 to-dos and the words of the removed ones, until a rebuild"
-else
-  fail "#1429: the start has 10,000 to-dos and the words of the removed ones, until a rebuild (got '$got')"
-fi
+rebuild_run_says() { # <case> <what the check prints> <stores rebuilt...>
+  local name=$1 want=$2 got
+  shift 2
+  got=$(rebuild_run "$@")
+  if [ "$got" = "$want " ]; then pass "$name"; else fail "$name (got '$got')"; fi
+}
+check=a_dictation_does_not_wait_for_the_rebuild
+rebuild_run_says "#1429: both stores rebuilt is ok" "ok $check" hyperme.sqlite3 dictionary.sqlite
+rebuild_run_says "#1429: the dictionary's rebuild not started is red" \
+  "not ok $check #   the deleted words are still in dictionary.sqlite" hyperme.sqlite3
+rebuild_run_says "#1429: the to-dos' rebuild not started is red" \
+  "not ok $check #   the deleted words are still in hyperme.sqlite3" dictionary.sqlite
+rebuild_run_says "#1429: no rebuild started is red" "not ok $check #   the deleted words are still in both files"
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'

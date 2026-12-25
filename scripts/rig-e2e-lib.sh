@@ -5781,19 +5781,22 @@ a_sign_in_without_compose_reads_drafts_as_off() {
 
 # --- #1429: the one rebuild of an old file, which nothing waits for ------------------------------
 #
-# The `rebuild` start: its first launch makes the store; the run then makes it an old one of real
-# size, with removed to-dos still in it (old_to_dos_seeded, start_app), and starts the app again. The
-# rebuild comes a minute after the start and holds both stores, the to-dos' and the dictionary's, for
-# REBUILD_HOLD_S more (hyperme-platform, `hold_for_the_rig`). A dictation is pressed in that time.
+# The `rebuild` start: its first launch makes the stores; the run then makes them old ones, the to-dos'
+# of real size, with removed to-dos and dictionary words still in their files (old_stores_seeded,
+# start_app), and starts the app again. The rebuild comes a minute after the start and holds both
+# stores for REBUILD_HOLD_S more (hyperme-platform, `hold_for_the_rig`). A dictation is pressed in that
+# time, and then the removed words must go from both files.
 REBUILD_HOLD_S=40
 # How long before the stores were free the dictation must have been done: less, and it may have waited.
 REBUILD_MARGIN_S=5
 # rebuild_hold_ms_of <start>: how long that start's app holds the rebuild; empty for no hold.
 rebuild_hold_ms_of() { if [ "$1" = rebuild ]; then echo $((REBUILD_HOLD_S * 1000)); fi; }
 to_dos_store_open() { [ "$(sqlite3 "$data_dir/hyperme.sqlite3" "SELECT count(*) FROM task" 2> /dev/null)" = 0 ]; }
-# old_to_dos_seeded <the rig's data folder>, with the app stopped: 10,000 invented finished to-dos
-# stay and 10,000 are removed as HyperMe did before #1429; fails when their words are not in the file.
-old_to_dos_seeded() {
+# old_stores_seeded <the rig's data folder>, with the app stopped: 10,000 invented finished to-dos
+# stay and 10,000 are removed as HyperMe did before #1429, and so are 2,000 words of the dictionary:
+# many, since the app may write over a free page or two by itself. Fails when either file has none of
+# the removed words.
+old_stores_seeded() {
   sqlite3 "$1/hyperme.sqlite3" ".timeout 5000" "
     PRAGMA application_id = 0;
     PRAGMA secure_delete = OFF;
@@ -5804,15 +5807,30 @@ old_to_dos_seeded() {
            '2026-11-25' FROM n;
     COMMIT;
     DELETE FROM task WHERE title LIKE 'deleted errand %';" > /dev/null || return 1
-  deleted_words_there "$1"
+  sqlite3 "$1/dictionary.sqlite" ".timeout 5000" "
+    PRAGMA application_id = 0;
+    PRAGMA secure_delete = OFF;
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+    INSERT INTO entry (written, position, source, created_ms) SELECT 'deleted errand ' || i, i, 'manual', i FROM n;
+    DELETE FROM entry;" > /dev/null || return 1
+  [ "$(words_left "$1")" = "$OLD_STORES" ]
 }
-# Read as bytes, never through SQLite: a reader would put the rebuild off. Counted, not `grep -q`,
-# which would end `cat` early and fail the pipe under pipefail.
-deleted_words_there() { [ "$(cat "$1"/hyperme.sqlite3* | LC_ALL=C grep -ac 'deleted errand')" -gt 0 ]; }
-deleted_words_gone() { ! deleted_words_there "${data_dir:-$work/data}"; }
+OLD_STORES="hyperme.sqlite3 dictionary.sqlite"
+# words_left <data folder>: which of the two stores still have a removed word in their files. Read as
+# bytes, never through SQLite: a reader would put the rebuild off. Counted, not `grep -q`, which would
+# end `cat` early and fail the pipe under pipefail.
+words_left() {
+  local store left=""
+  for store in $OLD_STORES; do
+    if [ "$(cat "$1/$store"* 2> /dev/null | LC_ALL=C grep -ac 'deleted errand')" -gt 0 ]; then left="$left $store"; fi
+  done
+  echo "${left# }"
+}
+a_store_is_rebuilt() { [ "$(words_left "${data_dir:-$work/data}")" != "$OLD_STORES" ]; }
+both_stores_are_rebuilt() { [ -z "$(words_left "${data_dir:-$work/data}")" ]; }
 rebuild_dictated() { [ "$(newest_done_text)" = "$reply" ]; }
-# rebuild_verdict <s: pressed> <s: dictated> <s: the words gone> <to-dos left>: the dictation was
-# pressed while the stores were held, and done well before they were free.
+# rebuild_verdict <s: pressed> <s: dictated> <s: the words gone from the first store> <to-dos left>:
+# the dictation was pressed while the stores were held, and done well before either was free.
 rebuild_verdict() {
   if [ $(($3 - $1)) -ge "$REBUILD_HOLD_S" ]; then
     echo "the press came before the rebuild ($1, the words gone at $3): it proves nothing"
@@ -5824,8 +5842,8 @@ rebuild_verdict() {
 }
 a_dictation_does_not_wait_for_the_rebuild() {
   local why="" pressed done_at=0 gone
-  if deleted_words_gone; then
-    why="the app answered only after the rebuild: its start waited"
+  if a_store_is_rebuilt; then
+    why="the app answered only after a rebuild: its start waited"
   else
     # The store was opened before the driver answered, so its minute is over 60 s from now.
     sleep 65
@@ -5836,13 +5854,17 @@ a_dictation_does_not_wait_for_the_rebuild() {
       if until_n 30 rebuild_dictated; then done_at=$(date +%s); fi
       if [ "$done_at" = 0 ]; then
         why="no dictation in 30 s: '$(newest_done_text)'"
-      elif ! until_n 60 deleted_words_gone; then
-        why="the deleted words are still in the file"
+      elif ! until_n 60 a_store_is_rebuilt; then
+        why="the deleted words are still in both files"
       else
         gone=$(date +%s)
         say "#   dictated $((done_at - pressed)) s after the press, the words gone after $((gone - pressed)) s"
-        why=$(rebuild_verdict "$pressed" "$done_at" "$gone" \
-          "$(sqlite3 "${data_dir:-$work/data}/hyperme.sqlite3" "SELECT count(*) FROM task WHERE title LIKE 'kept%'")")
+        if until_n 30 both_stores_are_rebuilt; then
+          why=$(rebuild_verdict "$pressed" "$done_at" "$gone" \
+            "$(sqlite3 "${data_dir:-$work/data}/hyperme.sqlite3" "SELECT count(*) FROM task WHERE title LIKE 'kept%'")")
+        else
+          why="the deleted words are still in $(words_left "${data_dir:-$work/data}")"
+        fi
       fi
     fi
   fi
