@@ -74,5 +74,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
 - `crates/hyperme-platform/src/meeting_capture.rs` (macOS in `meeting_capture/macos.rs`): the real streams. One thread owns each stream and
   is the only one to call macOS about it; another keeps the 5-second deadline and empties the queues; the audio thread only fills them. A
-  full queue ends the stream, so lost sound is always a gap. `Dictating` is the switch for R-23, and nothing sets it yet. By hand, on a Mac:
+  full queue ends the stream, so lost sound is always a gap. System sound counts as open from its first block, also when its start has not
+  returned, and a stream that macOS does not close counts for good. A stream whose rate is wrong is lost, three times at most. The tap's
+  device no longer has `TapAutoStart`, so what slice 0 measured of system sound has to be measured again. `Dictating` is the switch for R-23, and nothing sets it yet. By hand, on a Mac:
   `cargo run --release -p hyperme-platform --example meeting_capture`, which opens nothing without its flag.
