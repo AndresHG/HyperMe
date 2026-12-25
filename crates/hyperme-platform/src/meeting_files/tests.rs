@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use hyperme_core::call_sense::{AppKey, At, CallSense, Cause, ProcessUse, Reading, Senses};
 use hyperme_core::config::{Config, ResolvedTask};
 use hyperme_core::llm::{Event, LanguageModel, Request};
-use hyperme_core::meeting::{CardId, Fault, Hearing, Left, State, Why};
+use hyperme_core::meeting::{CardId, CardKind, Fault, Hearing, Left, State, Why};
 use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::meeting_recorder::{
     Ended, Hears, Input, MeetingCapture, News, Recorder, Shown, TO_GO_ON, TO_START, Told, What,
@@ -118,6 +118,7 @@ fn pid(app: &str) -> u32 {
 }
 
 fn recorder(
+    hearing: Hearing,
     dir: &Path,
     store: &Arc<SqliteMeetingStore>,
     health: &Arc<Health>,
@@ -129,7 +130,7 @@ fn recorder(
         health: health.clone(),
     };
     Recorder::new(
-        Hearing::Nothing,
+        hearing,
         capture.clone(),
         disk,
         store.clone(),
@@ -152,7 +153,7 @@ impl Rig {
         let often = Arc::new(());
         let capture = FakeCapture::default();
         let mut rig = Rig {
-            recorder: recorder(&dir, &store, &health, &often, &capture),
+            recorder: recorder(Hearing::Nothing, &dir, &store, &health, &often, &capture),
             dir,
             store,
             health,
@@ -176,12 +177,29 @@ impl Rig {
         (rig, id)
     }
 
+    /// In a meeting where a voice would be told, and none is.
+    fn with_nobody(name: &str) -> (Rig, MeetingId) {
+        let mut rig = Rig::new(name);
+        rig.recorder = recorder(
+            Hearing::Voices,
+            &rig.dir,
+            &rig.store,
+            &rig.health,
+            &rig.often,
+            &rig.capture,
+        );
+        rig.run(2_000);
+        let id = rig.yes().unwrap();
+        (rig, id)
+    }
+
     fn send(&mut self, input: Input) {
         let now = ms(self.now);
         self.told.extend(self.recorder.handle(now, input));
         if self.shown().recording {
             let next = self.recorder.next_at().unwrap();
             assert!(next <= now + ms(1_000), "the deadline is renewed in time");
+            assert!(next > now, "it rests until then");
         }
     }
 
@@ -275,6 +293,7 @@ impl Rig {
     fn crash(&mut self) {
         self.capture = FakeCapture::default();
         self.recorder = recorder(
+            Hearing::Nothing,
             &self.dir,
             &self.store,
             &self.health,
@@ -353,7 +372,8 @@ fn said(side: Side, from: u64, to: u64) -> Vec<i16> {
         .collect()
 }
 
-/// AC-2, R-2: with no yes no stream is asked for, and nothing is left on the disk.
+/// AC-2, R-2: with no yes no stream is asked for, nothing is left on the disk, and nothing is waited
+/// for.
 #[test]
 fn nothing_without_a_yes() {
     let mut rig = Rig::new("no-yes");
@@ -367,6 +387,7 @@ fn nothing_without_a_yes() {
     rig.run(1_000);
     assert_eq!((rig.capture.asked(), rig.folders()), (0, 0));
     assert!(!rig.shown().recording);
+    assert_eq!(rig.recorder.next_at(), None);
 }
 
 /// R-9: the sound of both sides is on the disk while the meeting goes on, from the yes.
@@ -692,6 +713,96 @@ fn a_lost_side_comes_back() {
     assert!(rig.sound(&id, Side::Them) == heard);
 }
 
+/// AC-36, R-30: a gap ends where the meeting does, also when the side came back in the part that was
+/// cut, and a side lost at the very end misses nothing.
+#[test]
+fn a_gap_ends_with_the_meeting() {
+    let (mut rig, id) = Rig::recording("gap-cut");
+    rig.run(4_000);
+    rig.capture.act(Act::Wait);
+    rig.capture.act(Act::Stuck(Side::Them));
+    rig.run(1_000);
+    rig.calls(&[]);
+    rig.run(5_000);
+    rig.capture.act(Act::Answer);
+    rig.run(1_000);
+    assert_eq!(rig.shown().meeting.unwrap().sides[1].1, Hears::Sound);
+    rig.run(25_000);
+    rig.assert_closed(Why::Unanswered);
+    assert_eq!(rig.ended(&id), Some(5_000));
+    assert_eq!(
+        rig.gaps(&id),
+        [Gap {
+            side: Side::Them,
+            from_ms: 4_000,
+            to_ms: 5_000,
+        }]
+    );
+
+    let (mut rig, id) = Rig::recording("gap-none");
+    rig.run(2_000);
+    rig.send(Input::Capture(News {
+        meeting: rig.capture.meeting().unwrap(),
+        side: Side::Them,
+        what: What::Lost,
+    }));
+    rig.send(Input::Stop(id.clone()));
+    assert_eq!(rig.ended(&id), Some(2_000));
+    assert_eq!(rig.gaps(&id), []);
+}
+
+/// AC-37, R-53, 6.5: with nobody heard the notice comes at 2 minutes and the end at 5. A side that
+/// failed, even if it came back at once, ends that rule: nobody knows what was missed.
+#[test]
+fn a_side_that_failed_ends_the_start_with_nobody() {
+    let (mut rig, _) = Rig::with_nobody("nobody");
+    rig.run(119_000);
+    assert_eq!(rig.shown().card, None);
+    rig.run(2_000);
+    assert_eq!(rig.shown().card.unwrap().kind, CardKind::NobodyYet);
+    rig.run(180_000);
+    rig.assert_closed(Why::NobodyHeard);
+
+    let (mut rig, _) = Rig::with_nobody("nobody-failed");
+    rig.run(60_500);
+    rig.capture.act(Act::Stuck(Side::Them));
+    rig.run(270_000);
+    let shown = rig.shown();
+    assert_eq!((shown.state, shown.card), (State::Recording, None));
+    assert_eq!(shown.meeting.unwrap().sides[1].1, Hears::Sound);
+}
+
+/// AC-36, AC-37, 6.5: both sides are lost and one comes back. The other still fails, so the question
+/// comes 10 minutes after they failed, and it is asked for again all that time, a few seconds apart.
+#[test]
+fn one_side_back_is_not_both() {
+    let (mut rig, _) = Rig::with_nobody("one-back");
+    rig.run(60_500);
+    rig.capture.act(Act::Wait);
+    rig.capture.act(Act::Stuck(Side::Me));
+    rig.capture.act(Act::Stuck(Side::Them));
+    rig.run(5_500);
+    let sides = |rig: &Rig| rig.shown().meeting.unwrap().sides;
+    let lost = Hears::Lost;
+    assert_eq!(sides(&rig), [(Side::Me, lost), (Side::Them, lost)]);
+    rig.capture.act(Act::Answer);
+    rig.capture.act(Act::Stuck(Side::Them));
+    rig.capture.act(Act::Wait);
+    rig.run(1_000);
+    assert_eq!(sides(&rig), [(Side::Me, Hears::Sound), (Side::Them, lost)]);
+
+    let before = rig.capture.asked();
+    rig.run(60_000);
+    let asked = rig.capture.asked() - before;
+    assert!((10..=15).contains(&asked), "asked for {asked} times");
+
+    // They failed about 65 seconds after the yes.
+    rig.run(530_000);
+    assert_eq!(rig.shown().card, None);
+    rig.run(15_000);
+    assert_eq!(rig.shown().card.unwrap().kind, CardKind::StillThere);
+}
+
 /// AC-36, R-9: nothing starts on a nearly full disk, and one that fills up stops the meeting and
 /// keeps what there is.
 #[test]
@@ -736,7 +847,8 @@ fn a_refused_microphone_leaves_nothing() {
     assert_eq!(rig.folders(), 0);
 }
 
-/// R-21: Stop and delete closes first and then asks, also when it had just closed by itself.
+/// R-21: Stop and delete closes first and then asks, also when it had just closed by itself, and
+/// then a meeting that has begun since goes on.
 #[test]
 fn stop_and_delete_asks_once_closed() {
     let (mut rig, id) = Rig::recording("delete");
@@ -747,8 +859,17 @@ fn stop_and_delete_asks_once_closed() {
         rig.told.as_slice(),
         [Told::Closed(_), Told::AskDelete(asked)] if *asked == id
     ));
+    rig.told.clear();
     rig.send(Input::StopAndDelete(id.clone()));
-    assert_eq!(rig.told.last(), Some(&Told::AskDelete(id)));
+    assert_eq!(rig.told, [Told::AskDelete(id.clone())]);
+
+    let next = rig.yes().unwrap();
+    rig.run(1_000);
+    rig.told.clear();
+    rig.send(Input::StopAndDelete(id.clone()));
+    assert_eq!(rig.told, [Told::AskDelete(id)]);
+    assert_eq!(rig.shown().state, State::Recording);
+    assert_eq!(rig.shown().meeting.unwrap().id, next);
 }
 
 /// AC-8: the lock comes after the ↵, and a slow loop handles both later: it is this meeting's.
