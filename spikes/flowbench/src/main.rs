@@ -3,6 +3,7 @@
 //! Measures the time from key release to cleaned text for two pipelines, on recorded samples or
 //! on the live microphone. The plan is `docs/SPEED_TEST.md`.
 
+mod allowance;
 mod audio;
 mod cleanup;
 mod commands;
@@ -30,13 +31,14 @@ mod testserver;
 mod vocab;
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
 use tokio::time::Instant;
 
+use crate::allowance::Allowance;
 use crate::audio::Clip;
 use crate::cleanup::{ChatCleanup, CleanupProvider};
 use crate::fake::{FakeCleanup, FakeSpeech};
@@ -205,6 +207,17 @@ struct Args {
     /// per run
     #[arg(long)]
     commands: bool,
+
+    /// --commands inside Groq's free plan (specs/1291-alerts, AC-26): the default classifier's
+    /// model for both stages and no other, requests spaced, and a clean stop when the allowance
+    /// is used up. Started again, it goes on from there. Cases: --commands-file, else
+    /// remind.json and commands.json
+    #[arg(
+        long,
+        requires = "commands",
+        conflicts_with_all = ["classifier", "fields", "runs", "pace_ms", "openrouter_route"]
+    )]
+    free_plan: bool,
 
     /// Command cases for --commands, --stage2 and --split; repeat for several files (--commands
     /// reads the first)
@@ -463,6 +476,9 @@ async fn main() -> Result<()> {
     if !args.stage2.is_empty() {
         return stage2_run(&args).await;
     }
+    if args.free_plan {
+        return free_plan_run(&args).await;
+    }
     if args.commands {
         return commands_run(&args).await;
     }
@@ -611,27 +627,126 @@ async fn commands_run(args: &Args) -> Result<()> {
         .first()
         .cloned()
         .unwrap_or_else(|| crate_dir().join("commands.json"));
-    let fixtures = commands::load(&file, &world)?;
-    let now = match commands::said_at(&file)? {
+    score_commands(args, &world, &file, None).await?;
+    Ok(())
+}
+
+/// `--commands --free-plan`: says what it will ask, then asks what is left of each file.
+async fn free_plan_run(args: &Args) -> Result<()> {
+    let world = commands::World::new()?;
+    let files = if args.commands_file.is_empty() {
+        vec![
+            crate_dir().join("remind.json"),
+            crate_dir().join("commands.json"),
+        ]
+    } else {
+        args.commands_file.clone()
+    };
+    // Answers of another commit are not mixed in.
+    let commit = report::commit().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let target = crate_dir().join("target");
+    let mut todo = Vec::new();
+    for file in files {
+        let kept = target.join(format!("free-plan-{}-{commit}.jsonl", stem(&file)));
+        let calls = commands::calls_left(&world, &commands::load(&file, &world)?, &kept)?;
+        println!("{}: about {calls} calls left", file.display());
+        if calls > 0 {
+            todo.push((file, kept, calls));
+        }
+    }
+    let calls: usize = todo.iter().map(|(_, _, calls)| calls).sum();
+    if calls == 0 {
+        println!("Nothing left to ask. The answers are in {}", target.display());
+        return Ok(());
+    }
+    let most = allowance::MOST as usize;
+    let gap = allowance::GAP.as_secs();
+    println!(
+        "Only {}, for both stages.\n\
+About {calls} calls, and one more for each invalid answer. This start makes {most} at most, one \
+every {gap} s: about {} minutes.\n\
+The key must be from a Groq account on the FREE plan. flowbench cannot tell: on a paid plan \
+these calls are charged.\n\
+The first call goes in {gap} s. Ctrl-C stops the run; the answers so far are kept.\n",
+        args.classifier,
+        (calls.min(most) as u64 * gap).div_ceil(60),
+    );
+    let allowance = Allowance::new(allowance::GAP, allowance::WAIT, allowance::MOST);
+    let mut left = 0;
+    for (file, kept, calls) in &todo {
+        if allowance.over().is_some() {
+            left += calls;
+            continue;
+        }
+        let free = commands::Free {
+            allowance: &allowance,
+            kept,
+        };
+        let ran = score_commands(args, &world, file, Some(free)).await?;
+        if ran.left > 0 {
+            left += commands::calls_left(&world, &commands::load(file, &world)?, kept)?;
+        } else {
+            // All that the build before a change has to be asked: a case that is right is no worse.
+            let missed = target.join(format!("free-plan-{}-missed.json", stem(file)));
+            std::fs::write(&missed, commands::only(file, &ran.missed)?)?;
+            println!("{} not right: {}", ran.missed.len(), missed.display());
+        }
+    }
+    println!("{} calls answered in this start.", allowance.answered());
+    if let Some(why) = allowance.over() {
+        println!("Stopped: {why}.");
+    }
+    if left > 0 {
+        println!(
+            "About {left} calls are left. The answers so far are kept: the same command, a day \
+later and on the same commit, goes on from there."
+        );
+    }
+    Ok(())
+}
+
+/// A file's name without its extension.
+fn stem(file: &Path) -> String {
+    let stem = file.file_stem().unwrap_or_default();
+    stem.to_string_lossy().into_owned()
+}
+
+/// Scores the cases of `file`, and writes the report.
+async fn score_commands(
+    args: &Args,
+    world: &commands::World,
+    file: &Path,
+    free: Option<commands::Free<'_>>,
+) -> Result<commands::Ran> {
+    let fixtures = commands::load(file, world)?;
+    let now = match commands::said_at(file)? {
         Some(now) => now,
         None => commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
     };
     let classifier = commands::chat_model(&args.classifier)?;
-    let (fields, skipped) = commands::candidates(&args.fields)?;
+    let specs = match free {
+        Some(_) => std::slice::from_ref(&args.classifier),
+        None => &args.fields[..],
+    };
+    let (fields, skipped) = commands::candidates(specs)?;
     for line in &skipped {
         println!("Not run: {line}");
     }
     let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
     let header = commands::header()?;
-    let body = commands::run(commands::Options {
-        world: &world,
+    let ran = commands::run(commands::Options {
+        world,
         fixtures: &fixtures,
         classifier: &classifier,
         fields: &fields,
         prices: &prices,
         skipped: &skipped,
-        runs: args.runs,
-        pace: Duration::from_millis(args.pace_ms),
+        runs: if free.is_some() { 1 } else { args.runs },
+        pace: match free {
+            Some(_) => Duration::ZERO,
+            None => Duration::from_millis(args.pace_ms),
+        },
+        free,
         stt_ms: &args.stt_ms,
         now,
         time_zone: time_zone(),
@@ -640,11 +755,15 @@ async fn commands_run(args: &Args) -> Result<()> {
         dictionary: String::new(),
     })
     .await?;
-    let content = header + &body;
+    let content = header + &ran.report;
     println!("\n{content}");
-    let path = report::write_new(&crate_dir().join("target"), "command-models", &content)?;
+    let name = match free {
+        Some(_) => format!("free-plan-{}", stem(file)),
+        None => "command-models".to_owned(),
+    };
+    let path = report::write_new(&crate_dir().join("target"), &name, &content)?;
     println!("Written to {}", path.display());
-    Ok(())
+    Ok(ran)
 }
 
 /// `--check-cases`: every case loads and reaches stage 2; no request is sent.

@@ -417,7 +417,8 @@ so; a command that worked before read as a reminder; a to-do that disappears.
 3. `tasks/it.rs`: what "it" is, in R-42's order, from what the app saw: the alert, and what was said.
 4. The card says the time: "Put off to 17:00", or "Call Ana · reminder Thu 3 Dec, 09:00" for a new to-do.
 5. Voice commands use the app's clock, as the to-dos do, so that a test can move it.
-6. AC-26's 40 phrases and what runs them, not run: it is paid.
+6. AC-26's 40 phrases and what runs them inside Groq's free plan (`flowbench --commands --free-plan`), not run:
+   the owner starts it.
 
 Readings taken where the spec left a choice open:
 
@@ -456,7 +457,7 @@ Readings taken where the spec left a choice open:
 **Known and left:**
 
 - Nothing here has been compiled or run: the unit tests, the E2E tests `remind_me_by_voice`,
-  `remind_me_of_it` and `later_with_no_time_asks` (start `cards`) and AC-26's paid run wait for a Mac.
+  `remind_me_of_it` and `later_with_no_time_asks` (start `cards`) and AC-26's run wait for a Mac.
 - With "remind me", a word of time that is not one ("the 3rd draft", "may", "the Monday report") asks when.
 - "After lunch" and "after the meeting" are not seen as a time: the to-do is added with no reminder and no question.
 - The hour of a day given with none is `remind::day_hour` for voice and typed words. A day picked in the

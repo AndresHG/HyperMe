@@ -363,28 +363,60 @@ Anthropic key.
 
 **Reminders by voice** (`specs/1291-alerts`, AC-26): `remind.json` holds 40 invented phrases, 20
 in each language, said on a Thursday at 14:00. The criterion is 38 of 40 right, and no case of
-`commands.json` worse than before the change. Paid, so only when the owner has said yes. It asks
-the app's default model for commands (`[models.default]`), an open one, on Groq:
+`commands.json` worse than before the change. It asks only the app's default model for commands
+(`[models.default]`), on Groq, inside the free plan, and the owner starts it. **The key must be from
+a Groq account on the free plan:** flowbench cannot tell, and on a paid plan the calls are charged.
+
+The "after", from this folder, once everything is committed and built (`CARGO_INCREMENTAL=0 cargo
+build --release`):
 
 ```bash
 ( while printf 'Paste the GROQ_API_KEY key and press Enter (not shown): '
   IFS= read -rs key || exit 1; echo; [ -z "$key" ]; do :; done; export GROQ_API_KEY="$key"
-for cases in remind commands; do
-  target/release/flowbench --commands --runs 1 --commands-file "$cases.json" \
-    --classifier groq:openai/gpt-oss-20b:low --fields groq:openai/gpt-oss-20b:low || exit 1
-done )
+target/release/flowbench --commands --free-plan )
 ```
 
-That is 95 calls for the fields (40 and 55), one more for each invalid answer asked again, and one
-to the classifier for each case no keyword decides (none of the 40). For the "before", build the
-commit before the change and run its `commands.json` the same day: 55 more. Another model is one
-more `--fields`, with its maker's own API and key, and as many calls again. Write the counts to
-`docs/results/<date>-remind-me-phrases.md`.
+It prints the calls and the minutes before the first one, which waits 25 s, so there is time to
+press Ctrl-C. In all about 112 calls: 40 for `remind.json`, and for `commands.json` 55 and about 17
+to the classifier, for the cases no keyword decides. Each invalid answer adds one. A start makes 70
+calls at most, 25 s apart, so it takes **two starts on two days**: about 30 minutes, then about 18.
+The same command goes on from where it stopped, as long as the commit is the same: the answers are
+kept in `target/free-plan-*.jsonl` (ids, verdicts and numbers, never the words).
 
-The 95 calls and the 55 of the "before" cost about USD 0.05 at most, at Groq's public price for
-`gpt-oss-20b` in the app's catalogue (USD 0.075 per million tokens in and 0.30 out, checked
-2026-11-26). That counts 2,500 tokens in per call, the most of the range below, and 300 out, which
-is a guess, not a measure.
+A refusal for the limit is waited out once, 65 s. If the second try is refused too, the run ends: it
+says how many calls were answered, keeps them and writes the report. It never tries another model or
+provider.
+
+The allowance: 100 requests a day and 8,000 tokens a minute, as the app's own free key had on 18
+December 2026 (`docs/research/2026-12-18-command-stage-split.md`). Groq's
+[rate limits page](https://console.groq.com/docs/rate-limits), read on 25 December 2026, gives the
+same two, 10 requests a minute and 200,000 tokens a day, but calls them the Developer plan's; its
+free row could not be confirmed. So the pace is cautious: 2.4 requests a minute, and 30 of the day's
+100 left for the app, whose dictation uses the same allowance if the key is of the same account.
+
+The "before" needs only the cases that were not right: a case that is right now is no worse. The run
+writes them to `target/free-plan-commands-missed.json`. In December 8 to 11 of the 55 were missed
+(`docs/results/2026-12-07-command-bench-slice2.md`; those counts cannot be the "before", because the
+prompts changed since and the cases are not named). If there is any, build the commit before the
+change once, then ask it those, on a day with calls left:
+
+```bash
+git worktree add --detach ../../../voice-before 3c95e72
+( cd ../../../voice-before/spikes/flowbench && CARGO_INCREMENTAL=0 cargo build --release )
+```
+
+```bash
+( while printf 'Paste the GROQ_API_KEY key and press Enter (not shown): '
+  IFS= read -rs key || exit 1; echo; [ -z "$key" ]; do :; done; export GROQ_API_KEY="$key"
+../../../voice-before/spikes/flowbench/target/release/flowbench --commands --runs 1 \
+  --pace-ms 75000 --commands-file target/free-plan-commands-missed.json \
+  --classifier groq:openai/gpt-oss-20b:low --fields groq:openai/gpt-oss-20b:low )
+```
+
+For ten cases that is 10 to 30 calls and about 13 minutes. That older build has no `--free-plan`: at
+the limit it marks the case failed and goes on to the next, asking none twice. Then remove the
+worktree (`git worktree remove ../../../voice-before`). Write the counts to
+`docs/results/<date>-remind-me-phrases.md`.
 
 Claude Haiku 5.5 and Sonnet 5.5 take no thinking budget (`budget_tokens` is refused); the
 smallest thinking is the `low` effort. `openai:gpt-6-luna:none` is the app's Chat Completions
