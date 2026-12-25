@@ -185,6 +185,21 @@ for t in $relaunch $setting $update; do
   reads 0 "$t: the copy that opened ended at once" "$t" 'opens() { command sleep 60 & next=$!; scenario; }; sleep() { [ "$1" != 5 ] || { command kill "$next"; wait "$next"; }; }'
 done
 reads 0 "a restart into the old version is no update" $update 'installed_version() { echo 0.3.4; }'
+
+# Spec 1293 AC-8: an update pressed during a meeting, on an app that holds it back until the end.
+waits=update_waits_for_a_meeting
+held='version=0.3.4; reinstall_old() { :; }; installed_version() { echo "$version"; }; menu_line() { :; }
+  menu_says() { true; }; meet_begin() { echo m1; }; meet_recording() { true; }
+  invoke() { version=99.0.0; ends; opens; };'
+reads 1 "an update that waits for the meeting is ok" $waits "$held"
+reads 0 "no meeting proves nothing" $waits "$held meet_begin() { :; }"
+reads 0 "an app that is new already proves nothing" $waits "$held version=99.0.0"
+reads 0 "a menu that does not say why is red" $waits "$held menu_says() { false; }"
+reads 0 "an app replaced during the meeting is red" $waits "$held"' menu_line() { case "$1" in Install*) version=99.0.0 ;; esac; }'
+reads 0 "a restart during the meeting is red" $waits "$held"' menu_line() { case "$1" in Install*) ends; opens ;; esac; }'
+reads 0 "a recording that stopped is red" $waits "$held"' menu_line() { case "$1" in Install*) meet_recording() { false; } ;; esac; }'
+reads 0 "an update that never goes on is red" $waits "$held invoke() { :; }"
+reads 0 "a restart after the meeting into the old version is red" $waits "$held invoke() { ends; opens; }"
 }
 
 # A test that reads two things fails when only one of them is there.

@@ -188,6 +188,8 @@ tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_cop
 # kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
 reopen_tests="relaunch_opens_hyperme_again a_settings_restart_opens_hyperme_again"
 reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
+# Spec 1293 AC-8, here because a test copy has no updates.
+reopen_tests="$reopen_tests update_waits_for_a_meeting"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
 account="google:rig"
@@ -1577,6 +1579,54 @@ the_install_button_updates_and_opens_hyperme_again() {
     # The menu's line says what stopped an update ("Update failed: …").
     tray_open update-after > "$work/panel/after.txt" 2>&1
     not_ok "$t" "$again_why; the menu: $(cat "$work/panel/after.txt" "$work/panel/chose.json" 2> /dev/null)"
+  elif [ "$(installed_version)" != "$UPDATE_TO" ]; then
+    not_ok "$t" "it opened again as $(installed_version), not $UPDATE_TO"
+  else
+    ok "$t"
+  fi
+}
+# Spec 1293 AC-8 (R-17): Install pressed while a meeting is recorded. The menu says why nothing
+# happens, the same process goes on recording and the app on disk is the old one; once the meeting is
+# stopped, with nothing else pressed, HyperMe is updated and opens again.
+UPDATE_WAITS="The update waits until the meeting ends"
+# menu_says <line>: the menu, opened, has that line and it cannot be pressed. It is closed again,
+# since the app changes no line of an open one.
+menu_says() {
+  local said=1
+  if tray_open update-says > "$work/panel/update.txt"; then
+    jq -se --arg t "$1" 'any(.[]; .role == "AXMenuItem" and .title == $t and .enabled == false)' \
+      "$work/panel/tray.jsonl" > /dev/null 2>&1
+    said=$?
+  fi
+  real_gesture key escape hid
+  sleep 1
+  return "$said"
+}
+# not_updated <version>: that one is still on disk, and the process that was started still records.
+not_updated() { [ "$(installed_version)" = "$1" ] && [ "$(installed_pids)" = "$pid" ] && meet_recording; }
+end_meeting() { invoke meet_end meetings_stop "{\"id\":\"$1\",\"asks\":false}"; }
+update_waits_for_a_meeting() {
+  local t=update_waits_for_a_meeting old id
+  # The switch is this test's alone: the ones before it run with Meetings off.
+  if ! reinstall_old || ! start_installed HYPERME_MEETINGS=1; then
+    not_ok "$t" "the installed app did not start"
+    return
+  fi
+  mkdir -p "$work/panel"
+  old=$(installed_version)
+  id=$(meet_begin)
+  if [ -z "$id" ]; then
+    not_ok "$t" "no meeting began: $(rig_get /rig/meeting) $(cat "$work/meet.refused" 2> /dev/null)"
+  elif [ "$old" = "$UPDATE_TO" ] || ! not_updated "$old"; then
+    not_ok "$t" "nothing to update while it records: version $old, $(rig_get /rig/meeting)"
+  elif ! menu_line "Check for updates…" || ! press_install; then
+    not_ok "$t" "no update to press in the menu: $(cat "$work/panel/update.txt" "$work/panel/chose.json" 2> /dev/null)"
+  elif ! until_n 10 menu_says "$UPDATE_WAITS"; then
+    not_ok "$t" "the menu does not say '$UPDATE_WAITS': $(cat "$work/panel/update-says-tray.jsonl" 2> /dev/null)"
+  elif ! sleep 5 || ! not_updated "$old"; then
+    not_ok "$t" "the meeting did not hold the update back: version $(installed_version), $(rig_get /rig/meeting)"
+  elif ! opens_again end_meeting "$id"; then
+    not_ok "$t" "after the meeting: $again_why"
   elif [ "$(installed_version)" != "$UPDATE_TO" ]; then
     not_ok "$t" "it opened again as $(installed_version), not $UPDATE_TO"
   else
