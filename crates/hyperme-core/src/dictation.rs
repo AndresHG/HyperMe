@@ -603,11 +603,15 @@ where
         };
         let id = kept.dictation.id;
         let history = &mut self.parts.history;
-        let _ = if retried == Some(id) {
+        let ended = if retried == Some(id) {
             history.failed(id, "Cancelled")
         } else {
             history.undo_over(id)
         };
+        // With history off this deletes it; what fails here goes at the next launch.
+        if let Err(error) = ended {
+            tracing::warn!("a cancelled dictation, its Undo over: {error}");
+        }
     }
 
     /// One dictation; `command_key`: started with the command key, so it is a command whatever
