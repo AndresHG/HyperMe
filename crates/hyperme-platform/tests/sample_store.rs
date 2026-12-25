@@ -96,18 +96,30 @@ fn samples_are_deleted_one_or_all() {
 }
 
 /// AC-8 (R-9): a temporary file left by an interrupted write is ignored: the JSON files stay
-/// readable and the next save goes through.
+/// readable and the next save goes through. Delete all takes it, since it holds dictated words.
 #[test]
 fn a_left_over_temporary_file_breaks_nothing() {
     let dir = temp_dir("interrupted");
     let mut store = SampleStore::open(&dir).unwrap();
     store.save(&facts(1, "en"), b"one", "One.").unwrap();
-    std::fs::write(dir.join("gold.json.tmp"), "{ half a fi").unwrap();
+    let left = [
+        "gold.json.tmp",
+        ".gold.json.a1B2c3D4e5.tmp",
+        ".en-h2.wav.a1B2c3D4e5.tmp",
+    ];
+    for file in left {
+        std::fs::write(dir.join(file), "{ half a fi").unwrap();
+    }
+    std::fs::write(dir.join(".notes.tmp"), "the user's").unwrap();
     let mut store = SampleStore::open(&dir).unwrap();
     assert!(store.has(1));
     store.save(&facts(2, "en"), b"two", "Two.").unwrap();
     assert_eq!(json(&dir, "gold.json").as_object().unwrap().len(), 2);
-    assert!(!dir.join("gold.json.tmp").exists());
+    store.delete_all().unwrap();
+    for file in left {
+        assert!(!dir.join(file).exists(), "{file}");
+    }
+    assert!(dir.join(".notes.tmp").exists());
 }
 
 // #370: a file that does not parse is reported by kind and place, never with its text, which is

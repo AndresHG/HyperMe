@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use crate::config::{Config, ConfigError};
+use crate::safe_write;
 
 /// What tells one version of the file from the next without reading it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,12 +128,7 @@ impl ConfigFile {
         let updated = change(&text)?;
         let config = Arc::new(Config::parse(&updated, &self.path)?);
         warn_unknown_once(&config);
-        let temp = self.path.with_extension("toml.new");
-        std::fs::write(&temp, &updated).map_err(|source| ConfigError::Io {
-            path: temp.clone(),
-            source,
-        })?;
-        std::fs::rename(&temp, &self.path).map_err(|e| self.io(e))?;
+        safe_write::replace(&self.path, updated.as_bytes()).map_err(|e| self.io(e))?;
         *cache = self.stamp().map(|stamp| Cached {
             stamp,
             text: updated.into(),
@@ -179,9 +175,7 @@ pub enum Migrated {
 /// line naming the keys moved.
 pub fn migrate_models_at(path: &Path) -> Migrated {
     migrate_models_with(path, &|path, text| {
-        let temp = path.with_extension("toml.new");
-        std::fs::write(&temp, text)?;
-        std::fs::rename(&temp, path)
+        safe_write::replace(path, text.as_bytes())
     })
 }
 
@@ -219,10 +213,7 @@ pub fn raise_max_length_at(path: &Path) -> bool {
     let Some(raised) = crate::config::raise_max_length(&text) else {
         return false;
     };
-    let temp = path.with_extension("toml.new");
-    std::fs::write(&temp, raised)
-        .and_then(|()| std::fs::rename(&temp, path))
-        .is_ok()
+    safe_write::replace(path, raised.as_bytes()).is_ok()
 }
 
 /// Keeps the file as it was before `[models]` beside it, as `config.toml.before-models`, only
@@ -319,7 +310,6 @@ mod tests {
                 .unwrap()
                 .contains("saved-model")
         );
-        assert!(!path.with_extension("toml.new").exists());
     }
 
     /// A change whose result does not parse writes nothing.
@@ -393,11 +383,20 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
         // The new file cannot be written: the old one stays whole.
-        let path = temp("length-unwritable");
-        std::fs::write(&path, old).unwrap();
-        std::fs::create_dir_all(path.with_extension("toml.new")).unwrap();
-        assert!(!raise_max_length_at(&path));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let folder = temp("length-unwritable");
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join("config.toml");
+            std::fs::write(&path, old).unwrap();
+            let mode = |m| std::fs::set_permissions(&folder, PermissionsExt::from_mode(m)).unwrap();
+            mode(0o555);
+            let raised = raise_max_length_at(&path);
+            mode(0o755);
+            assert!(!raised);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        }
     }
 
     /// #1233 AC-7: an installed copy's file is raised on disk once.

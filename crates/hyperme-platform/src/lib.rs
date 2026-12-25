@@ -14,6 +14,7 @@ pub mod history;
 pub mod hotkey;
 #[cfg(target_os = "macos")]
 pub mod keychain;
+pub mod knowledge_store;
 pub mod log_file;
 pub mod microphone;
 pub mod native_bubble;

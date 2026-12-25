@@ -1,0 +1,631 @@
+//! New pages and merges (spec 12, AC-10, the parts that need no index).
+
+use hyperme_core::knowledge::change::Change;
+use hyperme_core::knowledge::fact::{Before, Fact, FactKind, Now, Page, by_hand, tell, undo};
+use hyperme_core::knowledge::merge::{Stayed, merge, new_page, stayed};
+use hyperme_core::knowledge::page::{
+    Applied, Kind, Part, PartEdit, apply, apply_part, facts, header,
+};
+
+const ALEX: &str = "---\nid: alex\ntype: person\naliases: [Lexi]\nemail:\n  - alex@acme.example\ncolour: blue\n---\n# Alex Example\n\n*mine*\n\n## Now\n- plays chess ^faaaaaaaaa\n\n## History\n- worked at [[Globex]] ^fbbbbbbbbb\n";
+const A: &str = "---\nid: a\ntype: person\naliases: Lexi\nemail: ALEX@acme.example\n---\n# A. Example\n\nMet in Lisbon.\n\n## Now\n- prefers calls · told ^fccccccccc\n- typed in a hurry\n### Work\n- [ ] sends it ^fddddddddd\n\n## History\n- was away ^feeeeeeeee\n\n## Notes\n- likes tea\n";
+
+fn page<'a>(id: &'a str, path: &'a str, text: &'a str) -> Page<'a> {
+    Page { id, path, text }
+}
+
+/// The page a merge keeps, after the change.
+#[track_caller]
+fn after(text: &str, change: &Change) -> String {
+    let changed = |done| match done {
+        Ok(Applied::Changed(new)) => new,
+        other => panic!("{other:?}"),
+    };
+    // The heading is there with its first line, and stays with lines of the user's.
+    let part = |text: String, part: &PartEdit| match (apply_part(&text, part), &part.part) {
+        (Ok(Applied::Already), Part::Heading(_) | Part::LastLine) => text,
+        (done, _) => changed(done),
+    };
+    let text = change
+        .edits
+        .iter()
+        .fold(text.to_owned(), |t, e| changed(apply(&t, &e.edit)));
+    let text = change.parts.iter().fold(text, |t, e| part(t, &e.edit));
+    for part in &change.parts {
+        assert_eq!(apply_part(&text, &part.edit), Ok(Applied::Already));
+    }
+    text
+}
+
+/// AC-10: a merge keeps every fact, name, address and word of the user's, and undone it gives both
+/// pages back to the byte.
+#[test]
+fn merge_undone() {
+    for windows in [false, true] {
+        let form = |t: &str| {
+            if windows {
+                t.replace('\n', "\r\n")
+            } else {
+                t.to_owned()
+            }
+        };
+        let (alex, a) = (form(ALEX), form(A));
+        let change = merge(
+            page("alex", "people/Alex Example.md", &alex),
+            page("a", "people/A. Example.md", &a),
+            "c1",
+            "",
+        )
+        .unwrap();
+        let one = after(&alex, &change);
+        let head = header(&one).unwrap();
+        assert_eq!(head.id, "alex");
+        assert_eq!(head.aliases.as_slice(), ["Lexi", "A. Example"]);
+        assert_eq!(head.email.as_slice(), ["alex@acme.example"]);
+        let (mut all, had) = (facts(&one), [facts(&alex), facts(&a)].concat());
+        all.sort_by(|x, y| x.0.cmp(&y.0));
+        assert_eq!(
+            all,
+            had.into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        let own = "\n## From A. Example\n\nMet in Lisbon.\n\n- typed in a hurry\n### Work\n\n\n## Notes\n- likes tea\n";
+        assert!(one.ends_with(&form(own)), "{one:?}");
+        assert!(one.contains("colour: blue") && change.gone_pages[0].text == a);
+
+        let back = undo(&change, "c2", "");
+        assert_eq!(after(&one, &back), alex);
+        assert_eq!(
+            (&back.new_pages, back.gone_pages.len()),
+            (&change.gone_pages, 0)
+        );
+        // An undo undone is the merge again.
+        let again = undo(&back, "c3", "");
+        assert_eq!(after(&alex, &again), one);
+        assert_eq!(
+            (&again.gone_pages, again.new_pages.len()),
+            (&change.gone_pages, 0)
+        );
+    }
+}
+
+/// AC-10: the headings a merge makes go with it, unless the user wrote under them since.
+#[test]
+fn a_merge_undone_leaves_no_heading() {
+    let bare = "---\nid: alex\ntype: person\n---\n# Alex Example";
+    let past = "\n\n## History\n- was here ^faaaaaaaaa\n";
+    let other = "---\nid: a\ntype: person\n---\n## Now\n- likes tea ^fbbbbbbbbb\n\n## History\n- lived abroad ^fccccccccc\n\n## Notes\nmine\n";
+    for keep in [
+        bare.to_owned(),
+        format!("{bare}\n"),
+        format!("{bare}{past}"),
+        format!("{bare}\n\n"),
+    ] {
+        for keep in [keep.clone(), keep.replace('\n', "\r\n")] {
+            let on = page("alex", "people/Alex Example.md", &keep);
+            let change = merge(on, page("a", "people/A.md", other), "c1", "").unwrap();
+            let one = after(&keep, &change);
+            assert_eq!(after(&one, &undo(&change, "c2", "")), keep, "{one:?}");
+            let theirs = one.replace("- likes tea", "- typed since\n- likes tea");
+            let back = after(&theirs, &undo(&change, "c2", ""));
+            assert!(
+                back.contains("## Now") && back.contains("- typed since"),
+                "{back:?}"
+            );
+        }
+    }
+}
+
+/// AC-10: what the user wrote round a heading the merge made is as it was when the merge is undone.
+#[test]
+fn a_merge_undone_leaves_what_was_written_since() {
+    let other = "---\nid: a\ntype: person\n---\n## Now\n- likes tea ^fbbbbbbbbb\n";
+    let head = "---\nid: alex\ntype: person\n---\n# Alex Example";
+    let tea = "- likes tea ^fbbbbbbbbb\n";
+    let work = "### Work\n- leads sales ^fddddddddd\n";
+    let past = "## History\n- was here ^fddddddddd\n";
+    for (keep, from, to, want) in [
+        // Under it, below a smaller heading.
+        (
+            format!("{head}\n"),
+            tea,
+            format!("{tea}{work}"),
+            format!("{head}\n\n## Now\n{work}"),
+        ),
+        // Right below its line, on a page whose last line had no ending.
+        (
+            head.to_owned(),
+            tea,
+            format!("{tea}{past}"),
+            format!("{head}\n{past}"),
+        ),
+        (
+            head.to_owned(),
+            tea,
+            format!("{tea}## Notes\nmine\n"),
+            format!("{head}\n## Notes\nmine\n"),
+        ),
+        // Below copies of facts of other pages, which are under it too.
+        (
+            format!("{head}\n"),
+            tea,
+            format!("{tea}### From other pages\n- a copy ^fccccccccc\n{work}"),
+            format!("{head}\n\n## Now\n### From other pages\n- a copy ^fccccccccc\n{work}"),
+        ),
+        (
+            format!("{head}\n"),
+            tea,
+            format!("{tea}### From other pages\n- a copy ^fccccccccc\n"),
+            format!("{head}\n\n## Now\n### From other pages\n- a copy ^fccccccccc\n"),
+        ),
+        // The empty line above it typed over.
+        (
+            format!("{head}\n"),
+            "\n\n## Now\n- likes tea ^fbbbbbbbbb\n",
+            format!("\nA friend\n## Now\n{tea}## Notes\n"),
+            format!("{head}\nA friend\n## Notes\n"),
+        ),
+    ] {
+        for form in ["\n", "\r\n"] {
+            let form = |t: &str| t.replace('\n', form);
+            let keep = form(&keep);
+            let on = page("alex", "people/Alex Example.md", &keep);
+            let change = merge(on, page("a", "people/A.md", other), "c1", "").unwrap();
+            let one = after(&keep, &change);
+            let theirs = one.replace(&form(from), &form(&to));
+            assert_ne!(theirs, one);
+            let back = after(&theirs, &undo(&change, "c2", ""));
+            assert_eq!(back, form(&want));
+        }
+    }
+}
+
+/// AC-10: a line typed right below the other page's text, or over the empty line above it, is not
+/// joined to the line above when that text goes.
+#[test]
+fn what_is_typed_below_the_other_text_stays_a_line() {
+    let other = "---\nid: a\ntype: person\n---\nMet in Lisbon.\n";
+    let head = "---\nid: alex\ntype: person\n---";
+    let was = format!("{head}\n## History\n- was here ^fccccccccc");
+    for (keep, from, to, want) in [
+        (
+            was.clone(),
+            "Lisbon.\n",
+            "Lisbon.\ntyped last",
+            format!("{was}\ntyped last"),
+        ),
+        // A page that is a header alone.
+        (
+            head.to_owned(),
+            "Lisbon.\n",
+            "Lisbon.\nmore\n",
+            format!("{head}\nmore\n"),
+        ),
+        (
+            format!("{head}\nmine\n"),
+            "\n## From A\n\nMet in Lisbon.\n",
+            "typed over\n## From A\n\nMet in Lisbon.\nbelow\n",
+            format!("{head}\nmine\ntyped over\nbelow\n"),
+        ),
+    ] {
+        let on = page("alex", "people/Alex Example.md", &keep);
+        let change = merge(on, page("a", "people/A.md", other), "c1", "").unwrap();
+        let one = after(&keep, &change);
+        let theirs = one.replace(from, to);
+        assert_ne!(theirs, one);
+        assert_eq!(after(&theirs, &undo(&change, "c2", "")), want, "{theirs:?}");
+    }
+}
+
+/// AC-10, R-16: a merged line the user moved is named also when the page was read back before the
+/// undo, which gives the line an id of its own and counts it as told. The kept page's own line, given
+/// one too, is not.
+#[test]
+fn a_merged_line_read_back_is_named() {
+    let keep = "---\nid: k\ntype: person\n---\n## Now\n- plays chess ^faaaaaaaaa\n- mine\n";
+    let other = "---\nid: g\ntype: person\n---\nMet in Lisbon.\n\n## Now\n- b two ^fbbbbbbbbb\n- typed there #private\n";
+    let on = page("k", "people/K.md", keep);
+    let change = merge(on, page("g", "people/G.md", other), "c1", "").unwrap();
+    let one = after(keep, &change);
+    let chess = "- plays chess ^faaaaaaaaa\n";
+    let end = one.find("\n## From G").unwrap();
+    for (typed, cut, want) in [
+        ("- typed there #private\n", false, vec!["typed there"]),
+        (
+            "- Met in Lisbon.\n- typed there #private\n",
+            true,
+            vec!["Met in Lisbon.", "typed there"],
+        ),
+        ("- b two\n", true, vec!["b two"]),
+    ] {
+        let theirs = if cut { &one[..end + 1] } else { &one };
+        let theirs = theirs.replacen(chess, &format!("{chess}{typed}- sails\n"), 1);
+        let before = Before {
+            page: "k",
+            facts: &facts(&one),
+            now: Now::Read,
+        };
+        let mut n = 0;
+        let read = by_hand(&[before], &[page("k", "people/K.md", &theirs)], || {
+            n += 1;
+            format!("fnew00000{n}")
+        });
+        assert_eq!(read.edits.len(), want.len() + 2, "{typed}");
+        let mut left = theirs;
+        for edit in read.edits.iter().chain(&undo(&change, "c2", "").edits) {
+            if let Ok(Applied::Changed(new)) = apply(&left, &edit.edit) {
+                left = new;
+            }
+        }
+        let named = stayed(&undo(&change, "c2", ""), &left);
+        let new = named.iter().filter(|s| s.line.contains(" ^fnew"));
+        let (came, since): (Vec<_>, Vec<_>) = new.partition(|s| s.brought);
+        let words = |all: Vec<&Stayed<'_>>| -> Vec<_> {
+            let read = all.iter().filter_map(|s| Fact::read(s.line));
+            read.map(|f| f.words).collect()
+        };
+        assert_eq!(words(came), want, "{left}");
+        assert_eq!(words(since), ["sails"], "{left}");
+    }
+}
+
+/// AC-10: any two pages, made of parts at random, are as they were to the byte once their merge is
+/// undone, also when the undo is done twice over, as after a crash. What the user wrote in between is
+/// on lines of its own, and no fact of theirs stops being one. Whatever they wrote, copied or moved,
+/// each line that was not there before the merge is named, and no other.
+#[test]
+fn any_merge_undone() {
+    let mut seed = 20_261_224_u64;
+    let mut roll = |n: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).unwrap() % n
+    };
+    // More of them by hand: `KB_MERGES=100000`.
+    let cases = std::env::var("KB_MERGES").map_or(1_000, |n| n.parse().unwrap());
+    let mut made = 0;
+    for case in 0..cases {
+        let mut text = |id: &str, fact: char| {
+            let mut text = format!("---\nid: {id}\ntype: person\n");
+            text += [
+                "",
+                "aliases: [Lexi] # mine\n",
+                "email:\n  - alex@acme.example\n",
+            ][roll(3)];
+            text += "---\n";
+            let parts = [
+                format!("# Page {id}\n"),
+                "Met in Lisbon.\n".to_owned(),
+                format!(
+                    "## Now\n- likes tea ^{fact}aaaaaaaaa\n- mine\n### Work\n- sells ^{fact}bbbbbbbbb\n"
+                ),
+                "## Now\n".to_owned(),
+                format!("## History\n- was away ^{fact}ccccccccc\n"),
+                "## Notes\nCafé 🙂\n".to_owned(),
+                "```\n## Now\n```\n".to_owned(),
+            ];
+            for part in parts {
+                if roll(3) == 0 {
+                    text += &"\n".repeat(roll(3));
+                    text += &part;
+                }
+            }
+            text += &"\n".repeat(roll(3));
+            if roll(3) == 0 {
+                text.truncate(text.trim_end().len());
+            }
+            if roll(4) == 0 {
+                text.replace('\n', "\r\n")
+            } else {
+                text
+            }
+        };
+        let (keep, gone) = (text("k", 'k'), text("g", 'g'));
+        let on = page("k", "people/K.md", &keep);
+        let Some(change) = merge(on, page("g", "people/G.md", &gone), "c1", "") else {
+            panic!("{case} {keep:?} {gone:?}");
+        };
+        let step_on = |mut text: String, change: &Change, typed: bool| {
+            let next = |done| match done {
+                Ok(Applied::Changed(new)) => Some(new),
+                Ok(Applied::Already) => None,
+                // Under another heading since: the store refuses the whole undo.
+                Ok(Applied::Theirs) if typed => None,
+                other => panic!("{case} {other:?} {keep:?} {gone:?}"),
+            };
+            for edit in &change.edits {
+                text = next(apply(&text, &edit.edit)).unwrap_or(text);
+            }
+            for edit in &change.parts {
+                text = next(apply_part(&text, &edit.edit)).unwrap_or(text);
+            }
+            text
+        };
+        let step = |text: String, change: &Change| step_on(text, change, false);
+        let one = step(keep.clone(), &change);
+        let mut theirs = one.clone();
+        let end = if keep.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut typed = Vec::new();
+        for n in 0..1 + roll(3) {
+            let line = match roll(8) {
+                0 => "## History".to_owned(),
+                1 => format!("## Mine {n}"),
+                2 => format!("### Mine {n}"),
+                3 => "### From other pages".to_owned(),
+                4 => format!("typed {n}"),
+                5 => "- likes tea".to_owned(),
+                6 => "x Met in Lisbon.".to_owned(),
+                _ => format!("- typed {n} ^u{n}aaaaaaaa"),
+            };
+            let ends: Vec<_> = theirs.match_indices('\n').map(|(at, _)| at + 1).collect();
+            // Below the header, and often at the end.
+            let from = theirs.match_indices("---").nth(1).unwrap().0;
+            let ends: Vec<_> = ends.into_iter().filter(|at| *at > from).collect();
+            let at = ends.get(roll(ends.len() + 2)).copied();
+            let at = at.unwrap_or(theirs.len());
+            let (before, after) = theirs.split_at(at);
+            let gap = if before.ends_with('\n') { "" } else { end };
+            let more = if after.is_empty() && roll(2) == 0 {
+                ""
+            } else {
+                end
+            };
+            theirs = format!("{before}{gap}{line}{more}{after}");
+            typed.push(line);
+        }
+        let left = step_on(theirs.clone(), &undo(&change, "c2", ""), true);
+        let show = || format!("{case} {keep:?} {gone:?}\n{theirs}\n=>\n{left}");
+        for line in typed.iter().map(String::as_str).chain(keep.lines()) {
+            let count = |t: &str| t.lines().filter(|l| *l == line).count();
+            let least = count(&keep) + typed.iter().filter(|t| *t == line).count();
+            assert!(count(&left) >= least, "{line:?} {}", show());
+        }
+        let body = |t: &str| t.match_indices("---").nth(1).unwrap().0 + 3;
+        let mut before: Vec<_> = keep[body(&keep)..].lines().map(str::trim).collect();
+        let mut new: Vec<_> = left[body(&left)..].lines().map(str::trim).collect();
+        new.retain(|l| {
+            let known = before.iter().position(|b| b == l);
+            let empty = l.is_empty() || *l == "```";
+            let part = matches!(*l, "## Now" | "## History");
+            known.map(|at| before.swap_remove(at)).is_none() && !empty && !part
+        });
+        let named: Vec<_> = stayed(&undo(&change, "c2", ""), &left)
+            .iter()
+            .map(|s| s.line)
+            .collect();
+        // Of two lines with the same words, either may be named.
+        let words = |l: &str| Fact::read(l).map_or_else(|| l.to_owned(), |f| f.words);
+        let mut new: Vec<_> = new.into_iter().map(words).collect();
+        let mut named: Vec<_> = named.into_iter().map(words).collect();
+        new.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(named, new, "{}", show());
+        let own = |t: &str| -> Vec<_> {
+            let of = |id: &String| id.starts_with(['k', 'u']);
+            let own = facts(t).into_iter().filter(|(id, _)| of(id));
+            own.map(|(id, p)| (id, p.section, p.line)).collect()
+        };
+        let still = own(&left);
+        assert!(own(&theirs).iter().all(|f| still.contains(f)), "{}", show());
+        made += usize::from(one != keep);
+        let back = undo(&change, "c2", "");
+        let two = step(one.clone(), &back);
+        assert_eq!(two, keep, "{case} {gone:?} {one:?}");
+        assert_eq!(stayed(&back, &two), [], "{case}");
+        assert_eq!(step(two.clone(), &back), keep, "{case} twice {gone:?}");
+        assert_eq!(
+            step(two, &undo(&back, "c3", "")),
+            one,
+            "{case} again {gone:?}"
+        );
+    }
+    assert!(made * 5 > cases * 4, "{made}");
+}
+
+/// AC-10: nothing is added inside a block of code the user left open.
+#[test]
+fn nothing_goes_into_open_code() {
+    let keep = format!("{ALEX}\n```\nopen\n");
+    let other = "---\nid: a\ntype: person\n---\nMet in Lisbon\n";
+    let on = page("alex", "people/Alex Example.md", &keep);
+    let change = merge(on, page("a", "people/A.md", other), "c1", "").unwrap();
+    let end = change.parts.last().unwrap();
+    assert_eq!(apply_part(&keep, &end.edit), Ok(Applied::Hidden));
+}
+
+/// AC-10: what is not two people or two companies is not merged, nor a page with itself, nor two
+/// that say one fact differently.
+#[test]
+fn not_merged() {
+    let alex = page("alex", "people/Alex Example.md", ALEX);
+    let other = |text: &str| merge(alex, page("a", "people/A.md", text), "c1", "").is_some();
+    assert!(other(A));
+    assert!(!other(&A.replace("id: a\n", "id: alex\n")));
+    assert!(!other(&A.replace("type: person", "type: organisation")));
+    assert!(!other(&A.replace("type: person", "type: [")));
+    assert!(!other(&A.replace("fccccccccc", "faaaaaaaaa")));
+    let project = |id: &str| format!("---\nid: {id}\ntype: context\n---\n# P\n");
+    let (p, q) = (project("p"), project("q"));
+    assert_eq!(
+        merge(
+            page("p", "contexts/P.md", &p),
+            page("q", "contexts/Q.md", &q),
+            "c1",
+            ""
+        ),
+        None
+    );
+}
+
+/// AC-10: names and texts that would break the page: quotes, no header key yet, a block of code
+/// never closed, no line ending at the end.
+#[test]
+fn merge_of_awkward_pages() {
+    let bare = "---\nid: alex\ntype: person\n---\n# Alex";
+    let a = "---\nid: a\ntype: person\naliases: ['A: \"the\" one', 'no']\n---\nx\n~~~~\ncode ^fccccccccc\n";
+    let change = merge(
+        page("alex", "people/Alex.md", bare),
+        page("a", "people/A.md", a),
+        "c1",
+        "",
+    )
+    .unwrap();
+    let one = after(bare, &change);
+    assert_eq!(
+        header(&one).unwrap().aliases.as_slice(),
+        ["A", "A: \"the\" one", "no"]
+    );
+    assert_eq!(after(&one, &undo(&change, "c2", "")), bare);
+    let fact = Fact {
+        id: "f0q7r4c9ze".into(),
+        words: "plays chess".into(),
+        ..Fact::default()
+    };
+    let (_, edits) = tell(
+        &fact,
+        None,
+        page("alex", "people/Alex.md", &one),
+        "2026-12-24",
+    );
+    assert!(
+        matches!(apply(&one, &edits[0].edit), Ok(Applied::Changed(_))),
+        "{one}"
+    );
+}
+
+/// AC-10: a new page is what the user said yes to and no more, in a file any Mac can hold; telling
+/// and undoing make none and take none away.
+#[test]
+fn nothing_new_without_a_yes() {
+    let new = new_page(
+        "p1",
+        Kind::Person,
+        " Ana  N\u{fa}\u{f1}ez ",
+        Some("ana@acme.example"),
+    )
+    .unwrap();
+    assert_eq!(new.path, "people/Ana N\u{fa}\u{f1}ez.md");
+    assert_eq!(
+        new.text,
+        "---\nid: p1\ntype: person\nemail: [\"ana@acme.example\"]\n---\n# Ana N\u{fa}\u{f1}ez\n"
+    );
+    let odd = new_page("p2", Kind::Organisation, "../A/B: C", None).unwrap();
+    assert_eq!(odd.path, "organisations/-A-B- C.md");
+    assert_eq!(header(&odd.text).unwrap().aliases.as_slice(), ["../A/B: C"]);
+    let long = new_page("p3", Kind::Context, &"\u{f1}".repeat(300), None).unwrap();
+    assert!(long.path.len() < 230);
+    for (kind, name) in [
+        (Kind::Person, " .. "),
+        (Kind::Meeting, "Weekly"),
+        (Kind::Me, "me"),
+    ] {
+        assert_eq!(new_page("p4", kind, name, None), None);
+    }
+
+    let fact = Fact {
+        id: "f0q7r4c9ze".into(),
+        words: "met [[Somebody New]]".into(),
+        kind: Some(FactKind::Event),
+        ..Fact::default()
+    };
+    let (_, edits) = tell(
+        &fact,
+        None,
+        page("alex", "people/Alex.md", ALEX),
+        "2026-12-24",
+    );
+    assert!(edits.iter().all(|e| e.page == "alex"));
+    let told = Change {
+        id: "c1".into(),
+        new_pages: vec![new],
+        edits,
+        ..Change::default()
+    };
+    let back = undo(&told, "c2", "");
+    assert!(back.new_pages.is_empty() && back.gone_pages.is_empty());
+}
+
+/// AC-10: nothing the user wrote is dropped without a trace: a title of its own, their own keys and
+/// the comments beside the ones that change.
+#[test]
+fn merge_keeps_what_is_beside() {
+    let alex = ALEX.replace("aliases: [Lexi]", "aliases: [Lexi] # since school");
+    let a = A.replace("# A. Example", "# Alexandra Example").replace(
+        "email: ALEX@acme.example",
+        "email: old@acme.example # do not use\nbirthday: 3 May",
+    );
+    let on = |id, path, text| Page { id, path, text };
+    let keep = on("alex", "people/Alex Example.md", alex.as_str());
+    let change = merge(keep, on("a", "people/A. Example.md", &a), "c1", "").unwrap();
+    let one = after(&alex, &change);
+    for kept in [
+        "since school",
+        "do not use",
+        "birthday: 3 May",
+        "Alexandra Example",
+    ] {
+        assert!(one.contains(kept), "{kept}: {one}");
+    }
+    let head = header(&one).unwrap();
+    assert_eq!(
+        head.aliases.as_slice(),
+        ["Lexi", "A. Example", "Alexandra Example"]
+    );
+    assert_eq!(after(&one, &undo(&change, "c2", "")), alex);
+
+    // A title that is a sentence is text, not a name.
+    let said = a.replace(
+        "# Alexandra Example",
+        "# Alexandra, whom I met in Lisbon in 2019",
+    );
+    let change = merge(keep, on("a", "people/A. Example.md", &said), "c1", "").unwrap();
+    let one = after(&alex, &change);
+    assert_eq!(header(&one).unwrap().aliases.as_slice().len(), 2);
+    assert!(one.contains("whom I met in Lisbon in 2019"));
+    // One id twice with different words has to be settled first (R-16).
+    let twice = A.replace("## History\n", "## History\n- something else ^fccccccccc\n");
+    assert_eq!(
+        merge(keep, on("a", "people/A. Example.md", &twice), "c1", ""),
+        None
+    );
+}
+
+/// AC-10: a header is read by its lines: a key of the user's that ends like one of ours stays whole,
+/// and so does a # in a name.
+#[test]
+fn merge_reads_a_header_by_its_lines() {
+    let own = "subtype: person\nnote: |\n  type: person\n  ```\nwork_email: x@a.example\n";
+    let a = A.replacen("type: person\n", &format!("{own}type: person\n"), 1);
+    let alex = ALEX.replace(
+        "aliases: [Lexi]",
+        "aliases: [\"C# guru\", F#, Lexi, Rock 'n Roll] # note",
+    );
+    let on = |id, path, text| Page { id, path, text };
+    let keep = on("alex", "people/Alex Example.md", alex.as_str());
+    let change = merge(keep, on("a", "people/A. Example.md", &a), "c1", "").unwrap();
+    let one = after(&alex, &change);
+    assert!(one.contains(own.trim_end()), "{one}");
+    assert_eq!(
+        header(&one).unwrap().aliases.as_slice(),
+        ["C# guru", "F#", "Lexi", "Rock 'n Roll", "A. Example"]
+    );
+    assert_eq!(one.matches("guru").count(), 1, "{one}");
+    assert_eq!(one.matches("Lexi").count(), 1, "{one}");
+    assert!(one.contains("] # note\n"), "{one}");
+    assert_eq!(one.matches("```").count() % 2, 0, "{one}");
+
+    let said = A.replace("# A. Example", "# Met in Lisbon");
+    let change = merge(keep, on("a", "people/A. Example.md", &said), "c1", "").unwrap();
+    let one = after(&alex, &change);
+    assert!(
+        !header(&one)
+            .unwrap()
+            .aliases
+            .as_slice()
+            .contains(&"Met in Lisbon".to_owned())
+    );
+    assert!(one.contains("Met in Lisbon"));
+}
