@@ -381,6 +381,11 @@ commit before the change and run its `commands.json` the same day: 55 more. Anot
 more `--fields`, with its maker's own API and key, and as many calls again. Write the counts to
 `docs/results/<date>-remind-me-phrases.md`.
 
+The 95 calls and the 55 of the "before" cost about USD 0.05 at most, at Groq's public price for
+`gpt-oss-20b` in the app's catalogue (USD 0.075 per million tokens in and 0.30 out, checked
+2026-11-26). That counts 2,500 tokens in per call, the most of the range below, and 300 out, which
+is a guess, not a measure.
+
 Claude Haiku 5.5 and Sonnet 5.5 take no thinking budget (`budget_tokens` is refused); the
 smallest thinking is the `low` effort. `openai:gpt-6-luna:none` is the app's Chat Completions
 path, as a baseline for the Responses rows.

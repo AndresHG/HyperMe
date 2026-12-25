@@ -115,9 +115,9 @@ Not here: the tools a command calls on a connector
   owner's yes (`docs/results/2026-12-07-command-bench-slice2.md`). A lesson, not yet a rule.
 - The words decide a reminder, not the model: without "remind me" and its like nothing is one, a time the
   model puts under `due` still is one, and the hour is the reader's (`commands/remind.rs`); the model's
-  counts only for words the reader cannot read. A time the model leaves out is read from the user's words, or
-  asked (`remind::find`). The model may answer `it`, and the Mac says which to-do
-  that is (`tasks/it.rs`). Its 40 phrases are `spikes/flowbench/remind.json`, not run yet
+  counts only for words the reader cannot read. Every time said is the reminder, the due date
+  or a part of the to-do's name; with one left over the card asks when (`remind::left_out`). The model may
+  answer `it`, and the Mac says which to-do that is (`tasks/it.rs`). Its 40 phrases are `spikes/flowbench/remind.json`, not run yet
   ([spec 1291](../../specs/1291-alerts/spec.md), AC-26).
 - One name check: typed text and dictation both decide "is this a command?" with
   `hyperme_core::commands::route::route`; never a second parser (#617).

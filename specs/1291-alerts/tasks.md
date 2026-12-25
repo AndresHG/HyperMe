@@ -427,12 +427,20 @@ Readings taken where the spec left a choice open:
   says: its `remind` is then read as a day or a due time, as before.
 - The words are read by HyperMe. Only words it cannot read take the model's value, as due dates do, and the card
   shows the time. A time already past, or words that were not said, open the choices.
-- A time said with "remind me" that the model leaves out is never lost in silence: with no reminder and no due
-  time, HyperMe reads the user's words itself. One clear time is the reminder. Two times, several to-dos, a
-  time not read whole, how long something takes, or a date that may be the to-do's own ("prepare Thursday's
-  demo") ask when. With no word of time the to-do is added as before.
-- "Remind me on Thursday to send the slides due Friday" with only the due time from the model asks when, and
-  keeps Friday as the due date. "Remind me to send the slides by Friday" has one time, a deadline, and asks nothing.
+- **Every time in a "remind me" command is accounted for**: it is the reminder, it is the due date, or it is a part
+  of the to-do's name. HyperMe works out what it would save, takes those words out of the command, and if
+  anything that looks like a time is left, or the time saved is only a part of one, it asks when. This runs
+  whatever the model filled. A needless question costs less than a wrong hour.
+- With no time from the model, one to-do and one clear time in the words, that time is the reminder. "Remind me to
+  prepare Thursday's demo" asks, because Thursday may be either; "remind me tomorrow to prepare Thursday's
+  demo" does not.
+- A day and an hour in two fields are one time, wherever they were said. "Remind me by Friday" is due on
+  Friday, with no reminder. A deadline word counts only right before the date, or with an article or "on"
+  between: "para cenar mañana" is no deadline.
+- With several to-dos and a time left over, it asks for each.
+- "It" is never a to-do of the morning card: that card draws more than those whose time has come, so after it "it" is
+  the last one by voice, or a question. A to-do done meanwhile is not "it" either.
+- A second click within half a second of a choice card showing does nothing, as on Later.
 - "Later" with a to-do that is not on the list yet asks first, and adds it with the answer. Esc adds nothing.
 - The card has the choices 1 to 5. "Pick a day and time" is not there: a to-do that is not saved yet has nothing
   for that field to open on, and the user can say the time.
@@ -449,7 +457,8 @@ Readings taken where the spec left a choice open:
 
 - Nothing here has been compiled or run: the unit tests, the E2E tests `remind_me_by_voice`,
   `remind_me_of_it` and `later_with_no_time_asks` (start `cards`) and AC-26's paid run wait for a Mac.
-- With "remind me", a word of time that is not one ("the 3rd draft", "may") asks when, if the model gave no time.
+- With "remind me", a word of time that is not one ("the 3rd draft", "may", "the Monday report") asks when.
+- "After lunch" and "after the meeting" are not seen as a time: the to-do is added with no reminder and no question.
 - The hour of a day given with none is `remind::day_hour` for voice and typed words. A day picked in the
   calendar takes `Reminder::on`'s own. Slice 7's setting must reach both.
 
