@@ -451,6 +451,23 @@ mod window {
         ending: End,
         /// That restart is the one into an update, which waits for a meeting (spec 1293, R-17).
         updating: bool,
+        /// History was asked about a quit, and the correction has not changed state since. A
+        /// question that was cancelled counts too: the page does not say so.
+        quit_asked: bool,
+    }
+
+    impl HomeState {
+        /// History is to ask about this ending. `false` when an update would take over a quit that
+        /// the user asked for: it applies on the next start anyway.
+        fn asks(&mut self, how: End, updating: bool) -> bool {
+            if updating && self.quit_asked {
+                return false;
+            }
+            self.ending = how;
+            self.updating = updating;
+            self.quit_asked = how == End::Quit;
+            true
+        }
     }
 
     type State = Mutex<HomeState>;
@@ -698,10 +715,8 @@ mod window {
             finish(app, how);
             return;
         };
-        {
-            let mut state = state(app);
-            state.ending = how;
-            state.updating = updating;
+        if !state(app).asks(how, updating) {
+            return;
         }
         let _ = app.show();
         let _ = window.unminimize();
@@ -766,7 +781,9 @@ mod window {
     #[tauri::command]
     #[specta::specta]
     pub fn home_draft_changed<R: tauri::Runtime>(app: AppHandle<R>, changed: bool) {
-        state(&app).correction_changed = changed;
+        let mut state = state(&app);
+        state.correction_changed = changed;
+        state.quit_asked = false;
     }
 
     /// #375, AC-3, AC-4, AC-7: History's Save (once saved) or Discard ends HyperMe as asked, by a
@@ -1510,6 +1527,29 @@ mod window {
                 let held = state(app.handle()).correction_changed;
                 assert_eq!(held, changed, "report {n}");
             }
+        }
+
+        /// Spec 1293 AC-8 (R-17), #375 AC-8: an update that is ready while History asks about a
+        /// quit leaves it a quit. The user's own later choice still replaces it, and once the
+        /// correction was saved or dropped the update may ask about the next one.
+        #[test]
+        fn an_update_never_takes_over_a_quit() {
+            let app = tauri::test::mock_app();
+            app.manage(State::default());
+            let app = app.handle();
+            assert!(state(app).asks(End::Quit, false));
+            assert!(!state(app).asks(End::Restart, true));
+            assert_eq!(state(app).ending, End::Quit);
+            assert!(!state(app).updating);
+
+            home_draft_changed(app.clone(), false);
+            home_draft_changed(app.clone(), true);
+            assert!(state(app).asks(End::Restart, true));
+            assert_eq!(state(app).ending, End::Restart);
+
+            assert!(state(app).asks(End::Quit, false));
+            assert!(state(app).asks(End::Restart, false), "Settings' Restart");
+            assert_eq!(state(app).ending, End::Restart);
         }
 
         /// #634, AC-3: Quit asks only while Home is open with a correction the page reported

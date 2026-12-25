@@ -10,6 +10,7 @@
 //! says updates are off, and a click does nothing. Generic over the runtime only so tests drive
 //! the real menu item and plugin choice through Tauri's mock runtime.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use tauri::menu::MenuItem;
@@ -22,6 +23,8 @@ use crate::update::{self, Action, Next, State};
 pub struct Updates<R: Runtime> {
     item: MenuItem<R>,
     inner: Mutex<(State, Option<Update>)>,
+    /// HyperMe quits, and that is final: no step is taken any more. Set and read under `inner`.
+    quits: AtomicBool,
     /// What [`Next::Install`] installs.
     downloaded: Mutex<Option<(Update, Vec<u8>)>>,
 }
@@ -56,6 +59,7 @@ pub fn menu_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
     app.manage(Updates {
         item: item.clone(),
         inner: Mutex::new((state, None)),
+        quits: AtomicBool::new(false),
         downloaded: Mutex::default(),
     });
     Ok(item)
@@ -199,7 +203,7 @@ fn next_step<R: Runtime>(app: &AppHandle<R>, meeting_open: impl FnOnce() -> bool
     let updates = app.state::<Updates<R>>();
     let (next, line) = {
         let mut inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if !matches!(inner.0, State::Waiting(_)) {
+        if updates.quits.load(Ordering::Relaxed) || !matches!(inner.0, State::Waiting(_)) {
             return None;
         }
         let next = update::goes_on(&inner.0, meeting_open());
@@ -266,15 +270,15 @@ pub fn restart_waits(app: &AppHandle) -> bool {
     next_step(app, || crate::meetings::holds_update(app)).is_none()
 }
 
-/// HyperMe quits. To be called before the meetings close, since that would go on with the update.
+/// HyperMe quits: an update that waits, or whose download or install ends meanwhile, goes no
+/// further, so the quit does not become a restart. To be called before the meetings close, which
+/// can take seconds and would go on with the update.
 pub fn quits<R: Runtime>(app: &AppHandle<R>) {
     let Some(updates) = app.try_state::<Updates<R>>() else {
         return;
     };
-    let mut inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(state) = update::on_quit(&inner.0) {
-        inner.0 = state;
-    }
+    let _inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    updates.quits.store(true, Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -362,7 +366,7 @@ mod tests {
     }
 
     /// Spec 1293 AC-8 (R-17): while a meeting is open the menu's line says that the update waits;
-    /// when it closes the step is taken once, whoever asks, and a quit leaves none to take.
+    /// when it closes the step is taken once, whoever asks.
     #[test]
     fn a_step_waits_for_the_meeting_and_is_taken_once() {
         let _forced = forced::test_copy(false);
@@ -379,10 +383,27 @@ mod tests {
         assert_eq!(next_step(app.handle(), || false), Some(Next::Install));
         assert_eq!(item.text().unwrap(), "Installing update…");
         assert_eq!(next_step(app.handle(), || false), None, "taken");
+    }
 
-        wait(app.handle(), Next::Restart);
-        quits(app.handle());
-        assert_eq!(next_step(app.handle(), || false), None, "HyperMe quits");
+    /// Spec 1293 AC-8 (R-17): a quit is final. Nothing that waits for the meeting goes on as the
+    /// quit closes it, and a download or an install that ends during the quit neither replaces the
+    /// app nor restarts it.
+    #[test]
+    fn a_quit_never_becomes_a_restart() {
+        let _forced = forced::test_copy(false);
+        for (at_quit, next) in [
+            (State::Waiting(Next::Install), Next::Install),
+            (State::Waiting(Next::Restart), Next::Restart),
+            (State::Downloading(Some(90)), Next::Install),
+            (State::Installing, Next::Restart),
+        ] {
+            let app = app();
+            menu_item(app.handle()).unwrap();
+            set(app.handle(), at_quit.clone(), None);
+            quits(app.handle());
+            wait(app.handle(), next);
+            assert_eq!(next_step(app.handle(), || false), None, "{at_quit:?}");
+        }
     }
 
     /// #750 AC-2, the second line: asked directly, a test copy's check and install change

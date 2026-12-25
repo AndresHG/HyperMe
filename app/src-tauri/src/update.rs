@@ -123,16 +123,6 @@ pub fn doing(next: Next) -> State {
     }
 }
 
-/// Where it stands when HyperMe quits, which also closes the meeting: nothing waits any more, so
-/// the quit neither replaces the app nor becomes a restart. `None` when nothing waited.
-pub fn on_quit(state: &State) -> Option<State> {
-    match state {
-        State::Waiting(Next::Install) => Some(State::Idle),
-        State::Waiting(Next::Restart) => Some(State::Installed),
-        _ => None,
-    }
-}
-
 /// The share downloaded so far, from the bytes so far and the total when the server sent one.
 pub fn percent(done: u64, total: Option<u64>) -> Option<u8> {
     let total = total.filter(|t| *t > 0)?;
@@ -291,17 +281,6 @@ mod tests {
             assert!(!line.enabled);
             assert_eq!(on_click(&state), Action::Nothing);
         }
-    }
-
-    /// Spec 1293 AC-8 (R-17): a quit closes the meeting, and that close must not go on with the
-    /// update: the app stays as it is on disk, and HyperMe does not come back.
-    #[test]
-    fn a_quit_lets_go_of_what_waits() {
-        for next in [Next::Install, Next::Restart] {
-            let left = on_quit(&State::Waiting(next)).expect("it waited");
-            assert_eq!(goes_on(&left, false), None, "{next:?}");
-        }
-        assert_eq!(on_quit(&State::Installing), None);
     }
 
     /// #750 AC-2: a test copy's line says updates are off, and a click never checks or installs.
