@@ -634,6 +634,31 @@ async fn the_sides_of_a_failed_reading_are_of_that_try() {
     assert_eq!(place.words(&id), words);
 }
 
+/// AC-19 (R-30, R-42): a reading with no words never hides a text there was, nor its notes: it
+/// fails, and the next one that finds words is shown. With no text before, nobody spoke.
+#[tokio::test]
+async fn a_reading_with_no_words_hides_no_text() {
+    use TurnSide::{Me, Them};
+    let place = Place::new("hides");
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    let (words, items) = (place.words(&id), place.store.items(&id).unwrap());
+    assert!(!words.is_empty() && !items.is_empty());
+
+    place.sound(&[(Me, vec![HUSH]), (Them, vec![HUSH])]);
+    assert!(place.steps.read_again(&id).await.is_err());
+    assert_eq!(place.state(&id, Step::Read), Some(Failed));
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+    assert_eq!(place.words(&id), words);
+    assert_eq!(place.store.items(&id).unwrap(), items);
+    assert_eq!(place.tried(&id), [(Me, Had::Silence), (Them, Had::Silence)]);
+
+    place.sound(&[(Me, vec![REPORT]), (Them, vec![HUSH])]);
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(place.words(&id), [(Me, REPORT.to_owned())]);
+    assert!(place.tried(&id).is_empty());
+}
+
 /// AC-19 (R-30, R-42): files with nothing in them are an empty meeting only when it is known to
 /// have lasted under 20 seconds. One that ends where it starts was closed after a crash, and
 /// nobody knows how long it was.

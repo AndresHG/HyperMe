@@ -129,6 +129,7 @@ mod tests {
             gaps: vec![],
             not_read: None,
             tried: vec![],
+            tried_language: None,
         }
     }
 
