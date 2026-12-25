@@ -570,7 +570,8 @@ Balanced by time, from the log of one green run of PR 1484 (25 December 2026, ma
 | 2 | `tabturn` to `stall` | 45 | 15.3 min | 19 min |
 
 The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); setting up and building
-take about 4 minutes in each job. A new start goes in the half with less time.
+take about 4 minutes in each job. A new start goes in the half with less time. The table is older than
+`giveway` and the meetings' 14 tests (`meetings`), both in the first half: their time is still to measure.
 
 What read the whole run is read in each half: its Google record, its Keychain count, its packets and
 the tools the app started. The first half's check is `the_first_half_saw_nothing_forbidden`, the

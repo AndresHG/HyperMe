@@ -1963,7 +1963,7 @@ pub const CHOOSING_FOR: std::time::Duration = std::time::Duration::from_secs(15)
 
 /// The longest between the two presses of a double click, as macOS has it by default.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl AlertUp {
     /// The to-dos a press of Later is about: those it shows now and, for a click, only those the

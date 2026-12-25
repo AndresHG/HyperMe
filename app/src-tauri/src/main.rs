@@ -1389,6 +1389,20 @@ mod tests {
         assert!(adds.is_empty(), "{adds:?}");
     }
 
+    /// Spec 1293 (review of its join with the alerts): "Transcribe?" leaves by a click that may be the
+    /// first of two, so the alert that waited for its place waits a little more, from before the
+    /// panel is empty. Otherwise the second click answers an alert that nobody read.
+    #[test]
+    fn no_alert_rises_under_the_click_that_answers_a_meeting() {
+        let runtime = include_str!("runtime.rs");
+        for path in ["fn close_meeting_card(", "fn dismiss_card_when("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            let waits = body.find("wait_out_a_double_click(app)").expect(path);
+            assert!(waits < body.find("settle_when(app").expect(path), "{path}");
+        }
+    }
+
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
     /// activates the app, and the bubble only clears its Resizable bit
     /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an

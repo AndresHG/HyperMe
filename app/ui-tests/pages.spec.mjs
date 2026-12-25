@@ -4510,6 +4510,27 @@ test('pill-meeting-card', async ({ page }) => {
   expect(await closed()).toBe(1);
 });
 
+// Spec 1293, R-3: the card in its other language still holds its keys, with no new event, and says
+// so; another meeting's card names none until its own event.
+test('pill-meeting-card-keys', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 300 });
+  const show = (serial, language, other_language) => page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'meeting', serial, title: 'Transcribe?', language, other_language, who_reads: 'Nobody else gets the text.', keys: true,
+  });
+  const keys = page.locator('#card kbd');
+  const hint = page.locator('#card .hint');
+  await show(5, 'In Spanish', 'English');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(keys).toHaveText(['⌘K', '↵', 'esc']);
+  await show(5, 'In English', 'Spanish');
+  await expect(page.locator('#card .line.strong')).toHaveText('In English');
+  await expect(keys).toHaveText(['⌘K', '↵', 'esc']);
+  await expect(hint).toHaveCount(0);
+  await show(6, 'In English', 'Spanish');
+  await expect(hint).toHaveText('Click to confirm');
+  await expect(keys).toHaveCount(0);
+});
+
 // Spec 271, AC-1 and AC-2 (page half), as amended by spec 391 R-29 and AC-13: the answer card
 // shows its question and up to four lines, "Open in Chat ⌘O" whatever the answer's length, and
 // the keys as buttons; Copy and Paste wait for the whole answer; a failure offers Retry and Paste
@@ -9117,7 +9138,6 @@ test('meetings-hold-the-player', async ({ page }) => {
   await expect(details.locator('.player button')).toBeDisabled();
   await expect(details.locator('input[type="range"]')).toBeDisabled();
   await expect(details.getByRole('status')).toHaveText(why);
-  await page.keyboard.press('Alt+Space');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(details.locator('.clock')).toHaveText('0:00 / 0:12');
   await expect(details.locator('.player button')).toHaveAttribute('aria-label', 'Play');
@@ -9125,8 +9145,18 @@ test('meetings-hold-the-player', async ({ page }) => {
 
   await meetingIs('to_read');
   await expect(details.getByRole('status')).toHaveCount(0);
-  await page.keyboard.press('Alt+Space');
-  await expect(details.locator('.player button')).toHaveAttribute('aria-label', 'Pause');
+  const play = details.locator('.player button');
+  await play.focus();
+  await page.keyboard.press('Space');
+  await expect(play).toHaveAttribute('aria-label', 'Pause');
+
+  // The key that has just played it: the focus was on the button when the recording began.
+  await meetingIs('recording');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Alt+Meta+ArrowRight');
+  await expect(details.locator('.clock')).toHaveText('0:00 / 0:12');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
 });
 
 // R-22: with Meetings off, as for everybody today, Home asks nothing about meetings and plays.

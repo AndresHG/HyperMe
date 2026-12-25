@@ -1880,6 +1880,16 @@ impl Drop for ToCome {
     }
 }
 
+/// "Transcribe?" is about to leave, maybe by the first click of a double click (spec 1293): no alert
+/// that waited for its place rises under the second one, which would answer it unread.
+fn wait_out_a_double_click(app: &AppHandle) {
+    let to_come = ToCome::new(app);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(pill::DOUBLE_CLICK).await;
+        drop(to_come);
+    });
+}
+
 /// The pointer on the card touches it for as long as somebody is there (spec 1291 R-6). Asked only
 /// when the alert is, with a card in its place.
 fn pointer_on_card(app: &AppHandle) {
@@ -2058,6 +2068,7 @@ pub(crate) fn meeting_card_shows(app: &AppHandle, serial: u64) -> bool {
 
 /// Takes it away, if it is still that one.
 pub(crate) fn close_meeting_card(app: &AppHandle, serial: u64) {
+    wait_out_a_double_click(app);
     settle_when(app, |shared| {
         pill::shows_meeting(shared.card.card(), serial)
     });
@@ -3382,6 +3393,10 @@ fn dismiss_card_when(
     };
     for step in [dropped, parked].into_iter().flatten() {
         crate::voice_commands::dropped(app, step);
+    }
+    let meeting = matches!(lock(app).card.card(), Some(pill::Card::Meeting(_)));
+    if meeting {
+        wait_out_a_double_click(app);
     }
     settle_when(app, |shared| shown(shared) && shared.card.answers(serial));
     true

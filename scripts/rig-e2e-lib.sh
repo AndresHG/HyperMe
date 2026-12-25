@@ -9075,7 +9075,7 @@ meeting_is_read_after_fault() {
 
 # AC-20: recording and reading a meeting send nothing at all. Make notes, once pressed, sends the
 # text to the notes' model and to nobody else, with no sound in it, and the page shows the notes.
-# That no packet goes beyond the stand-ins is the_google_stand_in_saw_nothing_forbidden's.
+# That no packet goes beyond the stand-ins is the end check of the half: nothing_forbidden's.
 meeting_sound_never_leaves() { meet_report meeting_sound_never_leaves "$(meeting_sound_never_leaves_fault)"; }
 meeting_sound_never_leaves_fault() {
   local id traffic asked speech bodies body words
