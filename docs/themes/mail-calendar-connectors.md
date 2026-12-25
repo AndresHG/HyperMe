@@ -120,6 +120,11 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   or his dictated text. From `~/Library/Logs/HyperMe/warnings.log` it may read only the
   calendar lines and the `mail recheck` line, both of which carry counts and codes only. A
   diagnosis is done from the code. Any count from his data needs his yes each time.
+- **An account whose sync a tool stops never says "Works"** (#1362, design gate of 24 December
+  2026): its state is "Mail is not updating", in the list, on its page and in Setup check, which
+  does not count it as needing the user (`account_rows` in `connector_settings.rs`). Rust sends
+  one entry per tool that stops or narrows a sync (`SyncOff::lines`), and the page shows it in
+  that tool's own row. A sync that is only narrowed keeps "Works".
 - **The calendar's hour grid never scrolls, yet a scroll is smooth**
   ([#1191](https://github.com/AndresHG/hyperme/issues/1191), spec 232 R-3c, D-10): a trackpad
   scroll moves the drawn window by the point (`drag` in `CalendarGrid.svelte`), shifting `start`
