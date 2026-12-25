@@ -1791,8 +1791,9 @@ an_event_of_several_days_is_one_bar() {
     # "Wed 9 Dec": its own ends, also one outside the week.
     words=$(jq -rn --arg f "$first" --arg l "$last" \
       '[$f, $l] | map(strptime("%Y-%m-%d") | mktime | gmtime | (strftime("%a ") + (.[2] | tostring) + strftime(" %b"))) | join(" – ")')
-    if [ "$first" = "$last" ] || [ -z "$first" ]; then
-      why="the store has the event on \"$own\", not over several days"
+    # The seed's four days, 9 to 12 December, moved together (rig/google/two-threads.toml).
+    if ! jq -en --arg f "$first" --arg l "$last" '[$f, $l] | map(strptime("%Y-%m-%d") | mktime) | .[1] - .[0] == 3 * 86400' > /dev/null 2>&1; then
+      why="the store has the event on \"$own\", not over four days"
     elif [ "$(echo "$got" | jq -c 'map(.[:4])')" != "$want" ]; then
       why="the bars [first day, last day, cut before, cut after] are $got, not $want"
     elif ! echo "$got" | jq -e --arg w "Rig trip · $words, All day" '.[0][4] | startswith($w)' > /dev/null; then

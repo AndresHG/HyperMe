@@ -25,8 +25,9 @@ export function keyOf(item: GridItem): string {
   return item.event ? item.event.key : `task/${item.task?.id ?? ''}`;
 }
 
-/** The key an item is selected by: its day and its key. An event over several days has the same
- * key in each of them, and each copy is a stop of its own for ↑ and ↓ (R-22a). */
+/** The key an item is selected by: its day and its key. A timed event over several days
+ * has the same key in each of them, and each copy is a stop of its own for ↑ and ↓ (R-22a); in Week
+ * an all-day one is one bar, by its first day there (#1378). */
 export function selOf(day: string, item: GridItem): string {
   return `${day}/${keyOf(item)}`;
 }
