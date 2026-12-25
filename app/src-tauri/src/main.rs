@@ -1566,6 +1566,28 @@ mod tests {
         assert!(close.contains("pill::shows_command(shared.card.card(), serial)"));
     }
 
+    /// Spec 1291 R-23 (review of slice 4): once a put-off or its undo is written, nothing that fails
+    /// after it says it was not.
+    #[test]
+    fn a_written_put_off_is_never_called_not_put_off() {
+        let source = include_str!("tasks/put_off.rs");
+        for (head, write) in [
+            (
+                "pub async fn put_off(",
+                "store.revert(steps, false).await.map_err(e)?;",
+            ),
+            (
+                "pub async fn put_back(",
+                "undo_all(back.undo, store).await?;",
+            ),
+        ] {
+            let (_, after) = body(source, head).split_once(write).expect(write);
+            for leaves in [".await?", "map_err(", "n)?;", "return Err"] {
+                assert!(!after.contains(leaves), "{head} {leaves}");
+            }
+        }
+    }
+
     /// #1361 AC-6: the done card's clock closes only the card it saw, under the lock that changes
     /// the panel, so never an alert or another command's card.
     #[test]

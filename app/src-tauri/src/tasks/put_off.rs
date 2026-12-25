@@ -127,8 +127,12 @@ pub async fn put_off(
         .then_some(today);
     // One transaction, as an undo's: a to-do changed since it was read stops all of it.
     store.revert(steps, false).await.map_err(e)?;
-    // As they are stored now: the undo stops if one changes again.
-    let written = open_tasks(store, ids).await?;
+    // Written: nothing from here on may say that it was not. As they are stored now, so that the
+    // undo stops if one changes again; unread, there is nothing ⌘Z can bring back, and it says so.
+    let written = open_tasks(store, ids).await.unwrap_or_else(|why| {
+        tracing::warn!("a put-off has no undo: {why}");
+        Vec::new()
+    });
     let undo: Vec<Undo> = before
         .into_iter()
         .filter_map(|(id, before)| {
@@ -141,14 +145,16 @@ pub async fn put_off(
             })
         })
         .collect();
-    if let Some(day) = moved {
-        store
-            .count(day, DayCounter::Moved, undo.len() as u32)
-            .map_err(e)?;
-    }
+    let counted = moved.filter(|day| {
+        let counted = store.count(*day, DayCounter::Moved, undo.len() as u32);
+        if let Err(why) = &counted {
+            tracing::warn!("a put-off is not in the day's count: {why}");
+        }
+        counted.is_ok()
+    });
     Ok(PutBack {
         undo,
-        moved,
+        moved: counted,
         to: reminder.map(|r| remind::shown(&r, now, zone)),
         titles: tasks.into_iter().map(|t| t.title).collect(),
     })
@@ -175,7 +181,10 @@ pub async fn put_back(store: &SqliteTaskStore, back: PutBack) -> Result<(), Undo
     let n = back.undo.len() as u32;
     task_actions::undo_all(back.undo, store).await?;
     if let Some(day) = back.moved {
-        store.uncount(day, DayCounter::Moved, n)?;
+        // They are back: a count that fails does not say otherwise.
+        if let Err(why) = store.uncount(day, DayCounter::Moved, n) {
+            tracing::warn!("an undone put-off is still in the day's count: {why}");
+        }
     }
     Ok(())
 }
