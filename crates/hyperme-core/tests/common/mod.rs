@@ -375,6 +375,9 @@ pub struct FakeHistory {
     next: Arc<Mutex<DictationId>>,
     /// Every write fails, as with a full disk (spec 235, AC-2).
     broken: bool,
+    /// How long the first append of a dictation holds its thread, and each one after it (#1485):
+    /// a disk that does not answer, and one slower than the sound.
+    pub append_blocks: (Duration, Duration),
 }
 
 impl FakeHistory {
@@ -386,6 +389,7 @@ impl FakeHistory {
             transcripts: Arc::default(),
             next: Arc::default(),
             broken: false,
+            append_blocks: Default::default(),
         }
     }
 
@@ -421,6 +425,8 @@ impl History for FakeHistory {
     }
 
     fn append(&mut self, id: DictationId, pcm: &[i16]) -> Result<(), Error> {
+        let (first, rest) = self.append_blocks;
+        std::thread::sleep(if self.samples(id) == 0 { first } else { rest });
         self.audio
             .lock()
             .unwrap()
