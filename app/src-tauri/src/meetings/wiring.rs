@@ -179,7 +179,8 @@ fn heard<R: Runtime>(app: &AppHandle<R>, told: &[Told], gone: bool) {
     changed(app);
 }
 
-/// HyperMe quits: a meeting that is recorded closes at once (R-12).
+/// HyperMe quits: a meeting that is recorded closes at once (R-12). One to be deleted that a
+/// recorder that hangs did not close goes at the next launch.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     let Some(meetings) = app.try_state::<Meetings>() else {
         return;
@@ -189,6 +190,7 @@ pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     let _ = meetings
         .inbox
         .give_and_wait(Input::MacLeft { left, at: now() });
+    meetings.keep_deletes();
 }
 
 /// Deletes the sound that is due (R-40), on a thread that neither draws nor records. For after the
@@ -277,11 +279,8 @@ mod tests {
         id
     }
 
-    /// AC-17, AC-38 (R-21): Delete was pressed while the recorder hung. When it closes the meeting
-    /// at last, the meeting and its sound go.
-    #[test]
-    fn a_late_close_deletes_the_meeting() {
-        let dir = folder("late");
+    /// The meetings, open in `dir`, with one whose Delete was pressed while it is recorded.
+    fn to_delete(dir: &Path) -> (tauri::App<tauri::test::MockRuntime>, MeetingId) {
         let sound = dir.join("meetings");
         let app = tauri::test::mock_app();
         crate::bindings::events().mount_events(app.handle());
@@ -296,6 +295,34 @@ mod tests {
             .asked
             .delete(&id, || true, || panic!("not while it is recorded"));
         assert_eq!(pressed, Ok(false));
+        (app, id)
+    }
+
+    /// AC-17, AC-38 (R-21): Delete was pressed and HyperMe quits before the recorder closed the
+    /// meeting. The next launch deletes it with its sound.
+    #[test]
+    fn a_quit_keeps_the_delete() {
+        let dir = folder("quit");
+        let sound = dir.join("meetings");
+        let (app, id) = to_delete(&dir);
+        quit(app.handle());
+        drop(app);
+
+        let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+        let store = SqliteMeetingStore::open(tasks, sound.clone()).unwrap();
+        assert!(store.all().unwrap().is_empty());
+        assert!(!sound_path(&sound, &id, TurnSide::Me).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC-17, AC-38 (R-21): Delete was pressed while the recorder hung. When it closes the meeting
+    /// at last, the meeting and its sound go.
+    #[test]
+    fn a_late_close_deletes_the_meeting() {
+        let dir = folder("late");
+        let sound = dir.join("meetings");
+        let (app, id) = to_delete(&dir);
+        let meetings = app.state::<Meetings>();
         meetings.store.end(&id, 2_000, &[]).unwrap();
         let closed = Told::Closed(Ended {
             meeting: Some(id.clone()),

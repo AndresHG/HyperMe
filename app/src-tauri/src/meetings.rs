@@ -487,7 +487,7 @@ enum Wait {
 /// The meetings of Stop and delete whose question has no answer yet, and those that are to be
 /// deleted. Their steps wait, those that were running too: a question until it is answered or Home
 /// closes, a Delete until it is done or the user presses to read the meeting or make its notes.
-/// The next launch knows of neither.
+/// The next launch knows of neither, but for a Delete that `quit` writes down.
 #[derive(Debug, Default)]
 pub struct Asked(Mutex<HashMap<MeetingId, Wait>>);
 
@@ -519,6 +519,13 @@ impl Asked {
 
     pub fn to_delete(&self, id: &MeetingId) -> bool {
         self.all().get(id) == Some(&Wait::Delete)
+    }
+
+    /// Those to be deleted that are not deleted yet.
+    pub fn deletes(&self) -> Vec<MeetingId> {
+        let all = self.all();
+        let deletes = all.iter().filter(|(_, wait)| **wait == Wait::Delete);
+        deletes.map(|(id, _)| id.clone()).collect()
     }
 
     /// Runs `stop`, with the question of Stop and delete open from before it when it `asks`. It stays
@@ -592,8 +599,8 @@ impl Asked {
                 |said| matches!(said, Told::Closed(ended) if ended.meeting.as_ref() == Some(id)),
             )
         };
-        let mut over: Vec<MeetingId> = self.all().keys().cloned().collect();
-        over.retain(|id| self.to_delete(id) && (gone || closed(id)));
+        let mut over = self.deletes();
+        over.retain(|id| gone || closed(id));
         for id in &over {
             // One that fails goes on waiting, and the page offers Delete again.
             let _ = self.delete(id, || false, || delete(id));
@@ -737,9 +744,22 @@ mod mac {
         }
 
         pub(super) fn delete(&self, id: &MeetingId) -> Result<(), Error> {
-            let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
-            self.store.delete(id, now.whole_milliseconds() as i64)
+            self.store.delete(id, now_ms())
         }
+
+        /// HyperMe quits: what is still to be deleted is written down for the next launch.
+        pub(super) fn keep_deletes(&self) {
+            for id in self.asked.deletes() {
+                if let Err(e) = self.store.to_delete(&id, now_ms()) {
+                    tracing::warn!("a meeting to be deleted was not written down: {:?}", e.kind);
+                }
+            }
+        }
+    }
+
+    fn now_ms() -> i64 {
+        let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
+        now.whole_milliseconds() as i64
     }
 
     const OFF: &str = "Meetings is not on.";

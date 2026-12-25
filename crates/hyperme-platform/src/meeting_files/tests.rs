@@ -1013,6 +1013,27 @@ async fn the_order_at_launch() {
     assert_eq!(*done.borrow(), ["record", "delete"]);
 }
 
+/// AC-17, AC-38 (R-21): Delete was pressed on a meeting whose recorder hung, and HyperMe quit. The
+/// next launch finds it with no end: it goes with its sound before anything is closed or read.
+#[tokio::test]
+async fn a_delete_written_down_at_quit_is_done_at_launch() {
+    let (mut rig, id) = Rig::recording("quit-delete");
+    rig.run(3_000);
+    rig.store.to_delete(&id, STARTED_MS + 3_000).unwrap();
+    drop(taken(&mut rig));
+
+    let root = rig.dir.join("meetings");
+    assert!(root.join(&id.0).exists());
+    let tasks = SqliteTaskStore::open(&rig.dir.join("hyperme.sqlite3")).unwrap();
+    let store = Arc::new(SqliteMeetingStore::open(Arc::new(tasks), root.clone()).unwrap());
+    let gone = || !root.join(&id.0).exists() && store.left_open().unwrap().is_empty();
+    assert!(gone());
+    assert!(store.left_to_do().unwrap().is_empty());
+    let steps = Steps::new(store.clone(), Arc::new(Reader), Host(root.clone()));
+    launch(&root, &*store, &steps, |_files| assert!(gone()), || {}).await;
+    assert!(gone() && store.all().unwrap().is_empty());
+}
+
 /// Takes the recorder out of the rig, for the loop to own.
 fn taken(rig: &mut Rig) -> Recorder<FakeCapture, Disk> {
     let other = recorder(&rig.dir, &rig.store, &rig.health, &rig.often, &rig.capture);
