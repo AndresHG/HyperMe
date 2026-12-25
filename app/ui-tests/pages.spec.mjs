@@ -370,7 +370,7 @@ test('settings-privacy-voice-edits', async ({ page }) => {
 test('settings-privacy-providers', async ({ page }) => {
   await page.addInitScript(() => {
     const groq = { name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false };
-    const speech = { ...groq, role: 'speech', name: 'Speechmatics', model: 'standard' };
+    const speech = { ...groq, role: 'speech', name: 'Speechmatics', model: 'melia-1' };
     window.__mockSettingsPatch = { destinations: [speech, { ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
   });
   await open(page, 'home.html#home');
