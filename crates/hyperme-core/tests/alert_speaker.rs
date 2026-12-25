@@ -124,6 +124,9 @@ impl Mac {
     fn ask(&mut self) {
         let wanted = wanted(&self.tasks, &self.meetings, &self.rows, &Utc);
         self.rows = reconcile(&self.rows, &wanted, self.now);
+        let open =
+            |key: &String| (self.rows.iter()).any(|r| r.key == *key && r.state == State::Open);
+        self.asked.retain(open);
         // Again until nothing changes, as the app does after each show.
         for _ in 0..4 {
             let now = Now {
@@ -136,7 +139,7 @@ impl Mac {
             for key in &said.let_go {
                 self.rows = close(&self.rows, key, State::LetGo, self.now);
             }
-            // One mark for each to-do or meeting, as the app keeps them.
+            // One mark for each to-do, whichever of its moments it is, as the app keeps them.
             self.marks
                 .retain(|m| !said.unmark.iter().any(|key| about(key) == *m));
             // A moment asks for its mark once as it waits, however often this is asked.
