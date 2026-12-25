@@ -1,11 +1,12 @@
 //! New pages and merges (spec 12, AC-10, the parts that need no index).
 
-use hyperme_core::knowledge::change::Change;
+use hyperme_core::knowledge::change::{Change, PageEdit};
 use hyperme_core::knowledge::copies::{Names, by_hand};
 use hyperme_core::knowledge::fact::{Before, Fact, FactKind, Now, Page, tell, undo};
 use hyperme_core::knowledge::merge::{Stayed, merge, new_page, stayed};
 use hyperme_core::knowledge::page::{
-    Applied, Kind, Part, PartEdit, Section, apply, apply_part, facts, header, known,
+    Applied, Kind, LineEdit, Part, PartEdit, Placed, Section, apply, apply_part, facts, header,
+    known,
 };
 
 const ALEX: &str = "---\nid: alex\ntype: person\naliases: [Lexi]\nemail:\n  - alex@acme.example\ncolour: blue\n---\n# Alex Example\n\n*mine*\n\n## Now\n- plays chess ^faaaaaaaaa\n\n## History\n- worked at [[Globex]] ^fbbbbbbbbb\n";
@@ -665,4 +666,56 @@ fn a_merge_with_lines_from_other_pages() {
     assert_eq!(at("fbbbbbbbbb"), [Section::Others], "{one}");
     assert!(one.contains("- mine\n"));
     assert_eq!(after(&one, &undo(&change, "c2", "")), keep);
+}
+
+/// AC-10, R-16: a fact at home on the page that is kept stays there, without its line from the other
+/// page; two that say it differently, or have it in different parts, are not merged.
+#[test]
+fn a_fact_on_both_pages() {
+    let of = |id: &str, lines: &str| format!("---\nid: {id}\ntype: person\n---\n{lines}\n");
+    let line = "- plays chess ^faaaaaaaaa";
+    let now = format!("## Now\n{line}");
+    let copy = format!("## Now\n### From other pages\n{line}");
+    let merged = |keep: &str, gone: &str| {
+        let (keep, gone) = (of("k", keep), of("g", gone));
+        let keep = page("k", "people/K.md", &keep);
+        let change = merge(keep, page("g", "people/G.md", &gone), "c1", "")?;
+        Some(known(&after(keep.text, &change)))
+    };
+    let home = Placed {
+        section: Section::Now,
+        line: line.to_owned(),
+    };
+    let home = Some(vec![("faaaaaaaaa".to_owned(), home)]);
+    assert_eq!(merged(&now, &copy), home);
+    assert_eq!(merged(&now, &now), home);
+    assert_eq!(merged(&copy.replace("chess", "go"), &now), None);
+    assert_eq!(merged(&now, &now.replace("Now", "History")), None);
+}
+
+/// AC-10: a line that an undo takes from another page is not one that it left on this one.
+#[test]
+fn a_line_taken_from_another_page_is_not_left_here() {
+    let line = "- plays chess ^faaaaaaaaa";
+    let undo = |page: &str| Change {
+        edits: vec![PageEdit {
+            page: page.into(),
+            path: "people/Alex Example.md".into(),
+            edit: LineEdit {
+                fact: "faaaaaaaaa".into(),
+                from: Some(Placed {
+                    section: Section::Now,
+                    line: line.into(),
+                }),
+                to: None,
+            },
+        }],
+        ..Change::default()
+    };
+    assert_eq!(stayed(&undo("sam"), ALEX), []);
+    let left = Stayed {
+        line,
+        brought: true,
+    };
+    assert_eq!(stayed(&undo("alex"), ALEX), [left]);
 }

@@ -5,6 +5,7 @@ use hyperme_core::knowledge::change::{Change, PageEdit};
 use hyperme_core::knowledge::copies::{self, Names, spread};
 use hyperme_core::knowledge::fact::{
     Before, ByHand, Fact, FactKind, Now, Page, fingerprint, may_replace, strike, tell, undo,
+    undo_what_stands,
 };
 use hyperme_core::knowledge::page::{
     Applied, LineEdit, Placed, Section, apply, copies as lines_from_others, facts, known,
@@ -2841,4 +2842,49 @@ fn a_hidden_line_is_kept_before_the_past() {
         done.keep,
         [("alex".to_owned(), "f8d1x0m4rt".to_owned(), line)]
     );
+}
+
+/// R-14: of a change's lines, those that are as it left them or already gone are undone; one written
+/// over since, or on a page that is not there now, stays and is given back.
+#[test]
+fn only_what_stands_is_undone() {
+    let line = |id: &str| format!("- plays chess ^{id}");
+    let edit = |page: &str, id: &str| PageEdit {
+        page: page.into(),
+        path: format!("people/{page}.md"),
+        edit: LineEdit {
+            fact: id.into(),
+            from: None,
+            to: Some(Placed {
+                section: Section::Now,
+                line: line(id),
+            }),
+        },
+    };
+    let [stands, over, gone, away] = ["faaaaaaaaa", "fbbbbbbbbb", "fccccccccc", "fddddddddd"];
+    let change = Change {
+        id: "c1".into(),
+        edits: vec![
+            edit("alex", stands),
+            edit("alex", over),
+            edit("alex", gone),
+            edit("sam", away),
+        ],
+        ..Change::default()
+    };
+    let text = format!(
+        "---\nid: alex\ntype: person\n---\n## Now\n{}\n- plays go ^{over}\n",
+        line(stands)
+    );
+    let (undo, left) = undo_what_stands(&change, &[page(&text)], "c2", "");
+    let undone: Vec<_> = undo.edits.iter().map(|e| e.edit.fact.as_str()).collect();
+    assert_eq!(undone, [gone, stands]);
+    assert_eq!(left, [away, over]);
+}
+
+/// R-10: under a heading of lines from other pages there are no facts of the page, in History either.
+#[test]
+fn history_has_no_lines_from_other_pages() {
+    let text = "---\nid: alex\ntype: person\n---\n## History\n### From other pages\n- plays chess ^faaaaaaaaa\n";
+    assert_eq!(known(text), []);
 }
