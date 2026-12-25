@@ -108,7 +108,7 @@ reached() {
   (
     setup "reached-$RANDOM" > /dev/null
     HOME="$work/home"
-    mkdir -p "$HOME/Downloads" "$work/panel"
+    mkdir -p "$HOME/Downloads" "$work/panel" "$work/logs" "$work/data/history/audio"
     command sleep 60 &
     pid=$!
     printf '[providers.rig-speech]\n' > "$work/data/config.toml"
@@ -142,8 +142,22 @@ reached() {
     restart_offered() { true; }
     next=""
     scenario() { printf "[providers.rig-speech]\n" > "$data_dir/config.toml"; }
-    ends() { command kill "$pid"; wait "$pid" 2> /dev/null; }
-    opens() { command sleep 60 & next=$!; scenario; }
+    ran() { echo "$1 $2" >> "$work/logs/runs.txt"; }
+    ran start "$pid"
+    ends() { ran exit "$pid"; command kill "$pid"; wait "$pid" 2> /dev/null; }
+    opens() { command sleep 60 & next=$!; ran start "$next"; scenario; }
+    # A dictation in progress, number 7, and what the store says of it after the restart.
+    allow_installed() { :; }
+    rig_post() { echo '{"sent":"press"}'; }
+    echo sound > "$work/data/history/audio/7.wav"
+    kept=1
+    sql() {
+      case "$1" in
+        *max*) echo 7 ;;
+        *"id = 7"*) echo "$kept" ;;
+        *) echo 1 ;;
+      esac
+    }
     installed_pids() { echo "$pid"; [ -z "$next" ] || echo "$next"; }
     installed_version() { echo 99.0.0; }
     press_relaunch() { ends; opens; }
@@ -185,6 +199,13 @@ for t in $relaunch $setting $update; do
   reads 0 "$t: the copy that opened ended at once" "$t" 'opens() { command sleep 60 & next=$!; scenario; }; sleep() { [ "$1" != 5 ] || { command kill "$next"; wait "$next"; }; }'
 done
 reads 0 "a restart into the old version is no update" $update 'installed_version() { echo 0.3.4; }'
+# #1465
+reads 0 "a restart that skips the old copy's Exit is red" $setting 'ends() { command kill "$pid"; wait "$pid"; }'
+reads 0 "a new copy that starts before the old one's Exit is red" $setting 'press_restart() { opens; ends; }'
+reads 0 "a second copy that started and ended is red" $setting 'press_restart() { ends; opens; ran start 1; }'
+reads 0 "a dictation the restart lost is red" $setting 'kept=0'
+reads 0 "a dictation whose sound the restart lost is red" $setting 'press_restart() { rm "$work/data/history/audio/7.wav"; ends; opens; }'
+reads 0 "no dictation in progress at Restart is red" $setting 'in_progress() { false; }'
 }
 
 # A test that reads two things fails when only one of them is there.

@@ -1075,6 +1075,7 @@ pub fn begin() {
         &home,
     )
     .and_then(|scenario| {
+        note_run(&scenario.logs_dir, "start");
         prepare(&scenario)?;
         Ok(scenario)
     });
@@ -1089,6 +1090,29 @@ pub fn begin() {
             eprintln!("REFUSED: HyperMe rig: {why}");
             std::process::exit(REFUSED_EXIT);
         }
+    }
+}
+
+/// #1465 AC-1, AC-2: adds `<what> <pid>` to `runs.txt` in the scenario's log folder: `start`
+/// before a copy opens any other file of the run, `exit` once `RunEvent::Exit` has done its work.
+/// The order of the lines says whether a copy ended by its normal way before the next one began,
+/// and how many began.
+fn note_run(logs: &Path, what: &str) {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(logs);
+    let runs = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs.join("runs.txt"));
+    if let Ok(mut runs) = runs {
+        let _ = runs.write_all(format!("{what} {}\n", std::process::id()).as_bytes());
+    }
+}
+
+/// Called last in `RunEvent::Exit`: this copy's `exit` line, under a scenario only.
+pub fn note_exit() {
+    if let Some(scenario) = scenario() {
+        note_run(&scenario.logs_dir, "exit");
     }
 }
 

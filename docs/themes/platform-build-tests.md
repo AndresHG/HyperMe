@@ -645,7 +645,9 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   `scripts/update-test.sh reopen`, the end to end job's last step, installs the same build at
   /Applications on the runner and runs the command behind "Relaunch HyperMe", clicks a setting's
   "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
-  process. The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
+  process. The setting's restart must also run the old copy's `RunEvent::Exit` before the new one
+  starts, read from `runs.txt` (`rig::note_run`), and keep a dictation in progress with its sound
+  (#1465); for that the step gives the installed copy its permissions (`rig/probe/grant.sh`). The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
   made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
   release's, and the job puts that key's public half in place of the release's.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front

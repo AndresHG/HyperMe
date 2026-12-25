@@ -1,0 +1,13 @@
+# shellcheck shell=bash
+# Gives an app bundle the permissions HyperMe asks for, as a hosted runner's image grants its own
+# tools: rows in both TCC databases. Sourced by rig/probe/run-permissions.sh and
+# scripts/update-test.sh, each behind rig/probe/guard.sh; never on a person's Mac.
+grant() { # bundle-identifier
+  local now
+  now=$(date +%s)
+  for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+    for service in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent kTCCServiceScreenCapture kTCCServiceMicrophone; do
+      sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$1', 0, 2, 4, 1, 'UNUSED', 0, $now);" 2>&1
+    done
+  done
+}
