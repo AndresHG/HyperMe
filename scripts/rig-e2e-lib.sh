@@ -6921,7 +6921,7 @@ half_of_start() {
     main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
     paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
     tabturn | panel-twelve | websheet | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
-    idle | size | update | cards | hidden | countdown | stall) echo 2 ;;
+    rebuild | idle | size | update | cards | hidden | countdown | stall) echo 2 ;;
     *) return 1 ;;
   esac
 }
