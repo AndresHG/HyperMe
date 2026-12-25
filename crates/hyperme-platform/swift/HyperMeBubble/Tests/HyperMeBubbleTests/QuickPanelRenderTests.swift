@@ -286,18 +286,17 @@ final class QuickPanelRenderTests: XCTestCase {
         ("top-left", 1), ("top-right", 3), ("bottom-left", 4), ("bottom-right", 6),
     ]
 
-    /// A hop from Hyper's up-left to its up-right: its start (sliding out on the old side,
-    /// halfway), middle (sliding in on the new side, halfway) and end (at rest on the new side).
+    /// A hop from Hyper's up-left to its up-right, on the new side all along (#1441): its start (a
+    /// quarter in), middle (halfway in) and end (at rest).
     private static let hopTimes: [(name: String, t: TimeInterval)] = [
-        ("start", QuickPanelHop.out / 2), ("middle", QuickPanelHop.out + QuickPanelHop.into / 2),
-        ("end", QuickPanelHop.out + QuickPanelHop.into),
+        ("start", QuickPanelHop.into / 4), ("middle", QuickPanelHop.into / 2), ("end", QuickPanelHop.into),
     ]
 
-    /// The hop at `t` as the screen shows it: the panel at rest on the side it is on then, drawn at
-    /// the hop's opacity and moved away from Hyper inside the panel's own window, which clips it.
+    /// The hop at `t` as the screen shows it: the panel at rest on its new side, drawn at the
+    /// hop's opacity and moved away from Hyper inside the panel's own window, which clips it.
     private func hopFrame(_ t: TimeInterval, size: CGSize) throws -> CGImage {
         let look = QuickPanelHop.look(at: t)
-        let side: UInt8 = look.arrived ? 3 : 1
+        let side: UInt8 = 3
         let image = try render(try Self.todo(), size: size, side: side)
         let away = QuickPanelHop.away(from: 1, to: 3, on: side)
         let context = try XCTUnwrap(CGContext(

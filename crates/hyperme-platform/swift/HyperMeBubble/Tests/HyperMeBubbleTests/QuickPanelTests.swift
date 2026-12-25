@@ -3025,8 +3025,8 @@ extension QuickPanelTests {
         XCTAssertEqual((json["frame"] as? NSDictionary)?["x"] as? Double, answer.minX - 10)
         XCTAssertEqual(bubble.state.sheetSide, .upRight, "Hyper turns at once (R-54)")
         XCTAssertTrue(c.hopping)
-        XCTAssertEqual(panel.frame, frame, "the old panel leaves from where it was")
-        clock.advance(QuickPanelHop.out + QuickPanelHop.into)
+        XCTAssertEqual(panel.frame, answer.offsetBy(dx: -10, dy: -5), "on its new side at once (#1441)")
+        clock.advance(QuickPanelHop.into)
         XCTAssertFalse(c.hopping)
         XCTAssertEqual(panel.frame, answer.offsetBy(dx: -10, dy: -5))
         XCTAssertTrue(panel.parent === bubble.panel, "still Hyper's child")
@@ -3037,8 +3037,8 @@ extension QuickPanelTests {
 
     /// 5.3 (spec 391 R-38): the grip is in the corner farthest from Hyper: by the side beside it,
     /// and straight above or below on the side the panel leans to (top left when centred, as
-    /// `geometry::layout`), drawn in that corner whatever the size. After a hop it moves to the
-    /// new far corner when the panel shows on the new side, not before.
+    /// `geometry::layout`), drawn in that corner whatever the size. A hop moves it to the new far
+    /// corner with the panel.
     func testGripCornerFollowsTheSide() throws {
         let bubble = makeBubble()
         let (c, panel) = try movingPanel(bubble: bubble)
@@ -3071,8 +3071,6 @@ extension QuickPanelTests {
 
         c.apply(.place(
             frame: NSRect(x: hyper.minX - 368, y: hyper.maxY + 8, width: 360, height: 400), side: 1, hop: true))
-        XCTAssertEqual(grip.corner, .bottomRight, "not before the panel shows on its new side")
-        clock.advance(QuickPanelHop.out)
         XCTAssertEqual(grip.corner, .topLeft)
         XCTAssertEqual(grip.frame.minX, view.bounds.minX)
         XCTAssertEqual(grip.frame.maxY, view.bounds.maxY)
@@ -3299,43 +3297,67 @@ extension QuickPanelTests {
         }
     }
 
-    /// AC-11 (5.2): a hop takes 200 ms: the panel slides 16 pt away from Hyper and fades out over
-    /// the first 80 ms, then shows on the new side, sliding in 16 pt and fading in over 120 ms,
-    /// eased. Rust's place with `hop` runs it too, and `placed` goes at its start.
+    /// AC-11 (5.2, #1441): the hop is one step: the panel is on its new side at once, and its content
+    /// slides in 16 pt and fades in there over 120 ms. In two halves the second one waited for a timer
+    /// that came late, and for 80 to 180 ms the screen showed no panel. Rust's place with `hop` runs
+    /// it too, and `placed` goes at its start. The grip's reset springs 180 ms.
     func testHopTimings() throws {
-        XCTAssertEqual(QuickPanelHop.out, 0.08)
         XCTAssertEqual(QuickPanelHop.into, 0.12)
         XCTAssertEqual(QuickPanelHop.distance, 16)
         XCTAssertEqual(QuickPanelHop.spring, 0.18)
         let right = frame.offsetBy(dx: 524, dy: 0)
         let (c, panel) = try movingPanel(side: 1)
+        let timers = clock.delays.count
         c.apply(.place(frame: right, side: 3, hop: true))
+        XCTAssertEqual(panel.frame, right, "no time on the old side")
         XCTAssertEqual(events.map(\.kind), [10])
         XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
-        let away = try XCTUnwrap(hopMotion(panel))
-        XCTAssertEqual(away.duration, QuickPanelHop.out)
-        XCTAssertEqual(clock.delays.last, QuickPanelHop.out)
-        XCTAssertEqual(controlPoints(away.timingFunction), Tokens.Motion.easing)
-        XCTAssertEqual(number(part(away, "opacity")?.fromValue), 1)
-        XCTAssertEqual(number(part(away, "opacity")?.toValue), 0)
-        XCTAssertEqual(number(part(away, "transform.translation.x")?.toValue), -16, "away from Hyper")
-        XCTAssertEqual(number(part(away, "transform.translation.y")?.toValue), 0)
-        clock.advance(QuickPanelHop.out - 0.001)
-        XCTAssertEqual(panel.frame, frame)
-        clock.advance(0.001)
-        XCTAssertEqual(panel.frame, right)
-        let back = try XCTUnwrap(hopMotion(panel))
-        XCTAssertEqual(back.duration, QuickPanelHop.into)
-        XCTAssertEqual(clock.delays.last, QuickPanelHop.into)
-        XCTAssertEqual(number(part(back, "opacity")?.fromValue), 0.01, "never from nothing, as the opening (#1243)")
-        XCTAssertEqual(number(part(back, "opacity")?.toValue), 1)
-        XCTAssertEqual(number(part(back, "transform.translation.x")?.fromValue), 16, "from away on the new side")
-        XCTAssertEqual(number(part(back, "transform.translation.x")?.toValue), 0)
+        let into = try XCTUnwrap(hopMotion(panel))
+        XCTAssertEqual(into.duration, QuickPanelHop.into)
+        XCTAssertEqual(controlPoints(into.timingFunction), Tokens.Motion.easing)
+        XCTAssertEqual(number(part(into, "opacity")?.fromValue), 0.01, "never from nothing, as the opening (#1243)")
+        XCTAssertEqual(number(part(into, "opacity")?.toValue), 1)
+        XCTAssertEqual(number(part(into, "transform.translation.x")?.fromValue), 16, "from away on the new side")
+        XCTAssertEqual(number(part(into, "transform.translation.x")?.toValue), 0)
+        XCTAssertEqual(number(part(into, "transform.translation.y")?.fromValue), 0)
+        XCTAssertFalse(panel.hasShadow, "none while it fades")
+        XCTAssertEqual(Array(clock.delays.dropFirst(timers)), [QuickPanelHop.into], "one timer, its end")
         clock.advance(QuickPanelHop.into)
         XCTAssertNil(hopMotion(panel))
         XCTAssertFalse(c.hopping)
-        XCTAssertEqual(clock.now, 0.2, accuracy: 1e-9)
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(clock.pending, 0)
         c.apply(.close(cause: 0))
+    }
+
+    /// 5.2 "Drop" (#1441): Hyper let go while the hop still shows, with and without Reduce motion:
+    /// `placed` says where the panel is, on its new side, and the hop ends there.
+    func testADropDuringAHopSaysWhereThePanelIs() throws {
+        for reduced in [false, true] {
+            let bubble = makeBubble()
+            let (c, panel) = try movingPanel(
+                bubble: bubble, geometry: fakeGeometryFunction, reduced: reduced)
+            c.setGeometryContext([1, 982, 420, 520, 1, 0, 0, 1512, 913])
+            let hyper = bubble.panel.frame
+            let right = NSRect(x: hyper.maxX + 18, y: hyper.minY, width: 400, height: 500)
+            fakeGeometry = FakeGeometry(hopFrom: 1, frame: right, side: 3)
+            let start = NSPoint(x: hyper.midX, y: hyper.midY)
+            bubble.pressBegan(at: start)
+            bubble.beginDrag()
+            bubble.sampleDrag(at: start)
+            clock.advance(0.016)
+            XCTAssertTrue(c.hopping)
+            XCTAssertEqual(panel.frame, right)
+            events = []
+            bubble.pressEnded(at: start)
+            let said = try XCTUnwrap(object(try XCTUnwrap(events.first { $0.kind == 10 }).json))
+            XCTAssertEqual(said["side"] as? String, "up_right")
+            XCTAssertEqual((said["frame"] as? NSDictionary)?["x"] as? Double, right.minX)
+            clock.advance(QuickPanelHop.into)
+            XCTAssertFalse(c.hopping)
+            XCTAssertNil(hopMotion(panel))
+            c.apply(.close(cause: 0))
+        }
     }
 
     /// AC-11 (5.2, #1243): with Reduce motion the hop is one step: the panel is on its new side at
@@ -3366,7 +3388,7 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
-    /// 5.8: after a hop and its 200 ms nothing runs, no animation and no timer, and the panel is
+    /// 5.8: after a hop and its 120 ms nothing runs, no animation and no timer, and the panel is
     /// whole again (opaque, its content unmoved, its shadow back). Closed during a hop, it lands
     /// at once and leaves nothing running.
     func testNoAnimationAtRestAfterAHop() throws {

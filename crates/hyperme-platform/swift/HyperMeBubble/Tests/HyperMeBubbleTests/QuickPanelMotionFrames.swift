@@ -103,6 +103,10 @@ final class QuickPanelMotionFrames: XCTestCase {
     /// And in each take: one that shows no motion is a jump a person would see, whatever the others
     /// show. Of a 100 ms motion the skips above may leave one frame.
     private static func fewestInTake(reduced: Bool) -> Int { reduced ? 1 : 2 }
+    /// A hop's longest time in ms from its first change to the first frame with the panel at its new
+    /// place (#1441). In two halves it took 117 to 250 in 16 takes; the hop with Reduce motion, one
+    /// step, took 0 to 34 (run 51696597885).
+    private static let longestGone = 70
     /// From this take on the main thread notes how the panel's content looks (`Look`), and asks once
     /// for a screenshot on the way.
     private static let looksFrom = 7
@@ -249,7 +253,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                 let motions: [(name: String, lasts: TimeInterval, command: PanelCommand)] = [
                     ("open", reduced ? QuickPanelShow.reduced : QuickPanelShow.open, opened),
                     // From `aside`, so the window moves as in any hop, inside what is recorded.
-                    ("hop", reduced ? QuickPanelHop.reduced : QuickPanelHop.out + QuickPanelHop.into,
+                    ("hop", reduced ? QuickPanelHop.reduced : QuickPanelHop.into,
                      .place(frame: frame, side: 1, hop: true)),
                     ("tab", reduced ? QuickPanelMotion.reducedFade : Tokens.Motion.base, .update(chat)),
                     ("close", reduced ? QuickPanelShow.reduced : QuickPanelShow.close, .close(cause: 0)),
@@ -311,16 +315,13 @@ final class QuickPanelMotionFrames: XCTestCase {
                         // With Reduce motion a tab's content changes at once. What fades is the tab
                         // bar's fill, 11 to 12 of 255 from its track, so it takes a finer comparison.
                         if motion.name == "open" { empty = first }
-                        // A hop leaves and comes back, so what it shows is read in its second half. With
-                        // Reduce motion it only arrives: read from its first change, and only where
-                        // the panel was not before, so its old place losing the shadow or the panel
-                        // is no motion, and whole at once is a flash.
-                        let steps = motion.name == "hop" && reduced
-                        let part = steps ? newPixels : panelPixels
-                        let half = motion.name != "hop" ? shots : steps
-                            ? try Self.changed(shots, from: first, in: part)
-                            : try Self.secondHalf(shots, empty: try XCTUnwrap(empty), in: part)
-                        let onItsWay = motion.name == "hop"
+                        // A hop only arrives (#1243, #1441): read from its first change, and only
+                        // where the panel was not before, so its old place losing the shadow or the
+                        // panel is no motion, and whole at once is a flash.
+                        let hops = motion.name == "hop"
+                        let part = hops ? newPixels : panelPixels
+                        let half = hops ? try Self.changed(shots, from: first, in: part) : shots
+                        let onItsWay = hops
                             ? try Self.arriving(half, empty: try XCTUnwrap(empty), in: part)
                             : try Self.moving(
                                 shots, from: first, in: part, lasts: motion.lasts,
@@ -328,6 +329,12 @@ final class QuickPanelMotionFrames: XCTestCase {
                         moving[name, default: 0] += onItsWay.count
                         XCTAssertGreaterThanOrEqual(
                             onItsWay.count, Self.fewestInTake(reduced: reduced), "\(name) take \(n): it shows no motion")
+                        // The panel gone from its old place and not yet at the new one is a blink.
+                        if hops, let left = try Self.changed(shots, from: first, in: panelPixels).first?.ms,
+                           let arrived = onItsWay.first {
+                            XCTAssertLessThanOrEqual(
+                                arrived - left, Self.longestGone, "\(name) take \(n): the panel was gone")
+                        }
                         // The finer measure for every switch: the fill alone may flash.
                         let back = try Self.goingBack(half, in: part, faint: motion.name == "tab")
                         XCTAssertEqual(back, [], "\(name) take \(n): it shows its end, then goes back")
@@ -418,18 +425,7 @@ final class QuickPanelMotionFrames: XCTestCase {
         return found
     }
 
-    /// A hop's frames after the one where the panel was most gone: nearest to the `empty` screen.
-    private static func secondHalf(_ shots: [Shot], empty: CGImage, in panel: CGRect) throws -> [Shot] {
-        let bare = OffscreenRender.pixels(try XCTUnwrap(empty.cropping(to: panel)))
-        let far = try shots.map { shot in
-            zip(OffscreenRender.pixels(try XCTUnwrap(shot.image.cropping(to: panel))), bare)
-                .reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
-        }
-        guard let gone = far.indices.min(by: { far[$0] < far[$1] }) else { return [] }
-        return Array(shots[(gone + 1)...])
-    }
-
-    /// When the frames of a hop's second half were shown that have the panel part-way in: unlike the
+    /// When the frames of a hop were shown that have the panel part-way in: unlike the
     /// `empty` screen and unlike where it settled.
     private static func arriving(_ half: [Shot], empty: CGImage, in panel: CGRect) throws -> [Int] {
         guard let last = half.last else { return [] }
