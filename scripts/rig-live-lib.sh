@@ -677,7 +677,7 @@ fade_verdict() { # <folder>
 # Reset position to after it; <folder>/log.json the panel's notes from just before it. Green when
 # Rust sent exactly one `place`, no earlier than RESET_EARLY_MS before Hyper's last move (the
 # glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the
-# hop's 200 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
+# hop's 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
 # measured (3) with no frames, no clock or usable area in them, a Hyper that did not glide, or a
 # panel that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
 RESET_EARLY_MS=20
