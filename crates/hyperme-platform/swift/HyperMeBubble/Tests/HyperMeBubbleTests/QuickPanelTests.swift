@@ -3360,6 +3360,27 @@ extension QuickPanelTests {
         }
     }
 
+    /// 5.2, #1235, #1441: a side with no room sends the panel back while its hop still shows: it is in
+    /// the last place at once, with one timer, and lands once.
+    func testAHopDuringAHopEndsInTheLastPlace() throws {
+        let (c, panel) = try movingPanel(side: 1)
+        c.apply(.place(frame: frame.offsetBy(dx: 524, dy: 0), side: 3, hop: true))
+        clock.advance(QuickPanelHop.into / 2)
+        c.apply(.place(frame: frame, side: 1, hop: true))
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertEqual(events.compactMap { object($0.json)?["side"] as? String }, ["up_right", "up_left"])
+        XCTAssertEqual(clock.pending, 1, "the first hop's end is cancelled")
+        clock.advance(QuickPanelHop.into / 2)
+        XCTAssertTrue(c.hopping, "the second hop has its whole time")
+        XCTAssertFalse(panel.hasShadow)
+        clock.advance(QuickPanelHop.into / 2)
+        XCTAssertFalse(c.hopping)
+        XCTAssertNil(hopMotion(panel))
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
+    }
+
     /// AC-11 (5.2, #1243): with Reduce motion the hop is one step: the panel is on its new side at
     /// once and fades in there over 100 ms, with nothing sliding and no timer before it shows. In two
     /// halves the second one waited for a timer that came late.
