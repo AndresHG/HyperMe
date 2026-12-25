@@ -1,9 +1,9 @@
 # HyperMe pitch and positioning
 
-**Status: 24 December 2026**, for 0.3.4. The owner chose the line and the three pillars that day
-([VISION.md](VISION.md), V-15 and V-16). The line replaces "the open-source voice copilot for your
-workday" (25 November 2026). The English wording below is a proposal until he approves it, and the
-README and the repository description keep the old line until then. The name HyperMe stays.
+**Status: 24 December 2026**, for 0.3.4. The owner chose the line that day ([VISION.md](VISION.md),
+V-15). It replaces "the open-source voice copilot for your workday" (25 November 2026). The English
+line and the README's opening are approved (25 December 2026, as the coordinator relayed it). The
+name HyperMe stays.
 
 Every claim here must be earned before it appears in the README or a launch post. The
 [ledger](#claims-ledger) says which ones are earned today. What is not built yet is always written
@@ -15,24 +15,23 @@ The owner's choice, in Spanish:
 
 > **Tu asistente personal para el trabajo: lo dices y está hecho.**
 
-In English (proposed):
+In English (approved):
 
 > **Your personal assistant for work: say it, and it's done.**
 
-Right below it (proposed):
+Right below it (approved):
 
-> Open source, light, and on your own keys. Today it writes what you say, runs your commands and
-> keeps your day in view. Learning your work comes next.
+> Open source, light, and on your own keys. For Mac.
 
-Two alternatives for the English line:
+The alternatives for the English line, for the record:
 
 | Line | For | Against |
 | --- | --- | --- |
-| **Your personal assistant for work: say it, and it's done.** (preferred) | The same two halves, in the same order, as the line he chose. Says what it is, then what you get | "Done" promises more than today's ready commands cover (see the ledger) |
+| **Your personal assistant for work: say it, and it's done.** (chosen) | The same two halves, in the same order, as the line he chose. Says what it is, then what you get | "Done" promises more than today's ready commands cover (see the ledger) |
 | The personal assistant for work that you talk to. | Promises nothing that is not there today | Loses "it's done", the half that sets it apart from dictation |
 | Say it, and it's done. Your personal assistant for work. | The strongest opening when read aloud | A reader who stops after the first sentence does not know what it is |
 
-Repository description, once the line is approved:
+Repository description:
 
 > Your personal assistant for work: say it, and it's done. Open source, light, on your own keys.
 > For Mac.
@@ -60,17 +59,17 @@ such launches score far higher ([RESEARCH.md](RESEARCH.md) section 1.4):
 867 ms at the 90th percentile over the 30 days to 9 December 2026
 ([results](results/2026-12-10-budgets-30-days.md)). One Mac, one speaker.
 
-## Three pillars
+## What you can do with it
 
-The owner's words: "Voice first, learns and proactive" (24 December 2026).
-
-| Pillar | What works today (0.3.4) | What comes |
+| What you can do | What works today (0.3.4) | What comes |
 | --- | --- | --- |
-| **Voice first.** One key for everything you say | Dictation in any app, in English and Spanish, up to 5 minutes. "Hyper, …" on the same key: to-dos, short answers, edits of the text you select, tickets in GitHub and Linear, calendar events, draft replies to mail | 0.5: Hyper as an agent. A ready command goes first; if there is none, Hyper works it out with what you have connected; if the task is big, it proposes handing it to your own Claude Code. After 1.0: spoken answers, and "Hyper" with no key |
-| **Learns.** It knows your work better with time | Only your words: the personal dictionary learns names and spellings from your corrections. It does not learn facts, people or projects yet | 0.6: a knowledge base in a folder on your Mac, with facts, decisions, people, companies and projects. You can ask it, read it and undo what it learned |
-| **Proactive.** It tells you before you ask, and leaves the work ready | A morning card with your day and the mail that waits for you; a card 2 minutes before a meeting and 10 minutes before a to-do with a time | 0.4: after a meeting you agreed to transcribe, notes, decisions and proposed to-dos and tickets. 0.6: a card that prepares the next meeting with what Hyper knows |
+| **Write by speaking** | Dictation in any app, in English and Spanish, up to 5 minutes. The personal dictionary learns names and spellings from your corrections | |
+| **Say it and it happens**, on the same key | "Hyper, …": to-dos, short answers, edits of the text you select, tickets in GitHub and Linear, calendar events, draft replies to mail | 0.5: Hyper as an agent. A ready command goes first; if there is none, Hyper works it out with what you have connected; if the task is big, it proposes handing it to your own Claude Code. After 1.0: spoken answers, and "Hyper" with no key |
+| **Start the day knowing what waits** | A morning card with your day and the mail that waits for you; a card 2 minutes before a meeting and 10 minutes before a to-do with a time | 0.6: a card that prepares the next meeting with what Hyper knows |
+| **Leave a meeting with the work written down** | Nothing yet | 0.4: after a meeting you agreed to transcribe, notes, decisions and proposed to-dos and tickets |
+| **Ask what was agreed, and with whom** | Nothing yet: it knows your words, not facts, people or projects | 0.6: a knowledge base in a folder on your Mac, with facts, decisions, people, companies and projects. You can ask it, read it and undo what it learned |
 
-Learning is the weakest pillar today. Public text says so, as "what comes", and never as
+Knowing your work is the weakest part today. Public text says so, as "what comes", and never as
 something HyperMe already does.
 
 ## What has to work every time
@@ -123,7 +122,7 @@ Facts about Wispr Flow are from the research of 24 November 2026 and the compari
 | Handy (MIT) | Light Tauri dictation, local models only | Cloud streaming and cleanup for Wispr-level speed and quality; commands, to-dos, mail and calendar |
 | OpenWhispr (MIT) | Electron app with dictation, commands, meetings | Native and light; previewed actions; no meetings yet |
 | VoiceInk, FluidVoice (GPL-3.0) | Native Swift dictation | Permissive licence; cross-platform core |
-| SpeakoFlow, OpenTypeless (MIT) | Small Tauri apps that stream to cloud speech | Measured against Wispr Flow, then a copilot on top |
+| SpeakoFlow, OpenTypeless (MIT) | Small Tauri apps that stream to cloud speech | Measured against Wispr Flow; commands, to-dos, mail and calendar on top |
 
 Star counts and feature claims are from the research of 24 November 2026
 ([RESEARCH.md](RESEARCH.md) section 1, [FIELD.md](FIELD.md)) and should be checked again before
@@ -145,8 +144,7 @@ release or an enforced rule backs it; the evidence names it.
 | --- | --- | --- |
 | "Say it, and it's done" | **Partly.** True for dictation and for the ready commands; a ticket, an event or a draft is done after your Enter. A request with no ready command is not done yet. Say what it does right below the line, and never "anything you ask". Do not say commands are instant: the card took 1585 ms at the median, over its 1000 ms target | [0.3.4 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.4), [budgets-30-days](results/2026-12-10-budgets-30-days.md). Wider: Hyper's agent, 0.5 |
 | "Your personal assistant for work" | **A description, not a measure** (owner, V-1 and V-15). It holds while the text beside it lists only what exists: dictation, commands, to-dos, mail and calendar | [CHANGELOG](../CHANGELOG.md) |
-| "Proactive" | **Partly.** Since 0.2.0, the morning card and the card before a to-do with a time; since 0.3.0, the waiting mail on the morning card. The card before a meeting is in 0.3.4 and two automatic tests cover its time and its words, but no release note names it and no record shows it on screen. Name those pieces instead of the bare word | [0.2.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.2.0), [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0); for the meeting card, `nudges_come_two_minutes_before_meetings_and_ten_before_due_times` and `a_nudge_card_says_what_and_when` in `app/src-tauri/src/tasks/tests.rs`. Wider: after a meeting, 0.4; preparing one, 0.6 |
-| "It learns" | **Not earned**, but for words: the dictionary learns names and spellings from your corrections (0.1). Always written as what comes | The knowledge base, 0.6 |
+| "It brings you things before you ask" | **Partly.** Since 0.2.0, the morning card and the card before a to-do with a time; since 0.3.0, the waiting mail on the morning card. The card before a meeting is in 0.3.4 and two automatic tests cover its time and its words, but no release note names it and no record shows it on screen. Name those pieces instead of the general promise | [0.2.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.2.0), [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0); for the meeting card, `nudges_come_two_minutes_before_meetings_and_ten_before_due_times` and `a_nudge_card_says_what_and_when` in `app/src-tauri/src/tasks/tests.rs`. Wider: after a meeting, 0.4; preparing one, 0.6 |
 | "As good as Wispr Flow" | **Earned on the owner's samples**: 9.1 edits per 100 characters against Wispr Flow's 11.6 (26 of 30 dictionary names right), measured in November. The names part of the 0.1 gate was not met: Wispr Flow got the owner's internal names right and HyperMe did not; the owner closed 0.1 on his daily use. One speaker; not yet on anyone else's voice. Not measured against Wispr Flow again since | [cleanup-levels](results/2026-11-27-cleanup-levels.md), [wispr-comparison](results/2026-11-26-wispr-comparison.md). Wider: samples from other speakers |
 | "As fast as Wispr Flow" | **Partly.** Our 563 ms median in daily use is under Wispr's own 700 ms budget, and close to the 529 ms its own history reported on the owner's 50 clips, but the clips and the start points differ | [budgets-30-days](results/2026-12-10-budgets-30-days.md), [wispr-comparison](results/2026-11-26-wispr-comparison.md). Earned by both timed on the same key presses. The side-by-side baseline was dropped by the owner on 26 November 2026 (PRD Q-13, [#5](https://github.com/AndresHG/hyperme/issues/5)), so this stays partly earned |
 | "Sub-second, key release to text" | **Earned in daily use, with the default providers**: 563 ms median and 867 ms at the 90th percentile over 30 days; 531 and 842 ms with Speechmatics and Groq in the 7 days to 21 December (44 dictations). Other choices can be slower: the two dictations with AssemblyAI and Anthropic took over 2 s. One Mac, networks not recorded, before 0.3.4 | [budgets-30-days](results/2026-12-10-budgets-30-days.md), [perf-fluidity](results/2026-12-21-perf-fluidity.md) |
@@ -156,6 +154,7 @@ release or an enforced rule backs it; the evidence names it.
 | "Dictate for up to 5 minutes" | **Earned since 0.3.4**, with a countdown in the last 10 seconds, and pasted in paragraphs | [0.3.4 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.4) |
 | "Mail stays draft-only; nothing is created or sent outside the app without a preview" | **Earned by design since 0.3.0**: HyperMe reads Gmail and saves drafts, never sends (a rule kept in code: the Google preset never runs a send, reply or forward tool, and never asks for the send scope); tickets and events wait for Enter on a preview card. Dictation audio and text, and mail content asked about, still go to your own providers, as the privacy boundary says | [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0); `CLAUDE.md`; [mail theme](themes/mail-calendar-connectors.md). Keep it true; a break is a vulnerability |
 | "Your meetings become notes and to-dos" | Not earned: no meetings yet | 0.4 |
+| "It knows your work" | **Not earned**, but for words: the dictionary learns names and spellings from your corrections (0.1). Always written as what comes | The knowledge base, 0.6 |
 | "Ask for anything", "hands big tasks to Claude Code" | Not earned: not built | 0.5 |
 
 ## Name

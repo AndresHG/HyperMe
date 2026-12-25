@@ -1,6 +1,6 @@
 # HyperMe
 
-HyperMe is a lightweight, open-source copilot for your daily work on the desktop. One
+HyperMe is a lightweight, open-source personal assistant for your daily work on the desktop. One
 always-on-top overlay that takes voice in and gets work done ("voice to done"): dictation, quick
 commands ("create a ticket for this in GitHub"), short answers, a daily task list, email drafts
 and meeting notes. Mac first; Linux and Windows later.
