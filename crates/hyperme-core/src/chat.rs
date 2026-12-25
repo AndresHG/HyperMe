@@ -7,6 +7,8 @@
 //! when the user added one (R-16). A call to anything else is never run (R-17). The first word
 //! must arrive within the deadline (R-24); after it the answer streams to its end.
 //!
+//! The rounds themselves are the loop Chat shares with the agent, [`crate::agent::run`].
+//!
 //! The model sits behind [`AnswerModel`]; its HTTP client lives in `hyperme-providers`. What the
 //! tools return comes from the app through [`ToolRunner`].
 
@@ -15,8 +17,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use time::{Date, Duration as Days};
-use tokio::sync::mpsc::{self, UnboundedSender};
+use tokio::sync::mpsc::UnboundedSender;
 
+use crate::agent::{self, NotOffered, Outcome, Params};
 use crate::brief::Meeting;
 use crate::commands::day::DayRows;
 use crate::commands::keywords::{KeywordTable, Stage1};
@@ -24,7 +27,7 @@ use crate::commands::stages::Context;
 use crate::commands::tools::{Tool, ToolRegistry};
 use crate::lang::{self, Lang};
 use crate::tasks::{Source, Status, Task};
-use crate::traits::{Error, ErrorKind};
+use crate::traits::Error;
 
 /// The read tool for the day's titles and times (R-15).
 pub const DAY_CONTEXT: &str = "day_context";
@@ -201,15 +204,16 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
             tools.push(&day);
         }
         tools.extend(self.search.iter().copied());
-        self.run(
+        let ended = agent::run(
+            self.model,
             request(question),
             &tools,
-            day_offered,
+            self.params(false),
             runner,
             on_text,
-            false,
         )
-        .await
+        .await;
+        outcome(ended, day_offered)
     }
 
     /// Answers a request about mail (spec 381 R-22, R-23): `messages` built by
@@ -220,155 +224,49 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
         messages: Vec<Message>,
         on_text: impl FnMut(&str),
     ) -> AnswerOutcome {
-        self.run(messages, &[], false, &NoTools, on_text, true)
-            .await
+        let ended = agent::run(
+            self.model,
+            messages,
+            &[],
+            self.params(true),
+            &NoTools,
+            on_text,
+        )
+        .await;
+        outcome(ended, false)
     }
 
-    /// The rounds of one answer: the model streams, the offered tools it calls run, and the
-    /// last round offers none. `about_mail`: a provider's failure keeps its kind and the model's
-    /// name only, never its words, which may quote the request and so the mail (spec 381 R-30).
-    async fn run(
-        &self,
-        mut messages: Vec<Message>,
-        tools: &[&Tool],
-        day_offered: bool,
-        runner: &impl ToolRunner,
-        mut on_text: impl FnMut(&str),
-        about_mail: bool,
-    ) -> AnswerOutcome {
-        let deadline = tokio::time::Instant::now() + self.deadline;
-        let (mut text, mut day_called) = (String::new(), false);
-        let (mut tokens_in, mut tokens_out) = (0, 0);
-        for round in 0..MAX_ROUNDS {
-            // The last round lets the model call no tool, so it must answer.
-            let last = round + 1 == MAX_ROUNDS;
-            let offered: &[&Tool] = if last { &[] } else { tools };
-            let round_start = text.len();
-            let (sender, mut events) = mpsc::unbounded_channel();
-            let (produced, calls, reasoning) = {
-                let produce = async {
-                    if last {
-                        self.model.stream_last(&messages, tools, sender).await
-                    } else {
-                        self.model.stream(&messages, offered, sender).await
-                    }
-                };
-                tokio::pin!(produce);
-                let mut produced: Option<Result<(), Error>> = None;
-                let mut calls = Vec::new();
-                let mut reasoning = Vec::new();
-                loop {
-                    // Until the first word, the deadline from release holds, tool rounds
-                    // included; after it, each piece must follow the last within `idle`.
-                    let started = !text.is_empty();
-                    let until = if started {
-                        tokio::time::Instant::now() + self.idle
-                    } else {
-                        deadline
-                    };
-                    let next = tokio::time::timeout_at(until, events.recv());
-                    tokio::select! {
-                        result = &mut produce, if produced.is_none() => produced = Some(result),
-                        event = next => match event {
-                            Err(_) if started => return AnswerOutcome::Failed(Error {
-                                kind: ErrorKind::Network,
-                                message: "the answer stopped coming".to_owned(),
-                            }),
-                            Err(_) => return AnswerOutcome::TooLong,
-                            Ok(None) => break,
-                            Ok(Some(AnswerEvent::Text(piece))) => {
-                                on_text(&piece);
-                                text.push_str(&piece);
-                            }
-                            Ok(Some(AnswerEvent::ToolCall { id, name, arguments })) => {
-                                calls.push((id, name, arguments));
-                            }
-                            Ok(Some(AnswerEvent::Usage { tokens_in: i, tokens_out: o })) => {
-                                tokens_in += i;
-                                tokens_out += o;
-                            }
-                            Ok(Some(AnswerEvent::Reasoning(item))) => reasoning.push(item),
-                        },
-                    }
-                }
-                let produced = match produced {
-                    Some(result) => result,
-                    None => produce.await,
-                };
-                (produced, calls, reasoning)
-            };
-            if let Err(error) = produced {
-                if about_mail {
-                    return AnswerOutcome::Failed(Error {
-                        kind: error.kind,
-                        message: format!(
-                            "The answers model ({}) failed ({})",
-                            self.model.model(),
-                            crate::mail::kind_words(error.kind)
-                        ),
-                    });
-                }
-                return AnswerOutcome::Failed(error);
-            }
-            if calls.is_empty() {
-                break;
-            }
-            // The round goes back as one turn: its thinking first, then its calls, then their
-            // results, so a client can group them as its API needs (spec 560, R-14, R-14a).
-            messages.extend(reasoning.into_iter().map(Message::Reasoning));
-            // What the model wrote before its calls belongs to the same turn. Blank lines alone
-            // are not sent: the Messages API refuses a text block of whitespace.
-            if !text[round_start..].trim().is_empty() {
-                messages.push(Message::Assistant(text[round_start..].to_owned()));
-            }
-            let mut results = Vec::new();
-            for (id, name, arguments) in calls {
-                let Some(tool) = offered.iter().find(|t| t.name == name) else {
-                    // With no tool offered (a request about mail), the name is the model's and
-                    // may be the mail's: it is not repeated (spec 381 R-30).
-                    let message = if tools.is_empty() {
-                        "the answers model asked for a tool, and this request offers none"
-                            .to_owned()
-                    } else {
-                        format!("the answers model asked for {name}, which a question cannot use")
-                    };
-                    return AnswerOutcome::Failed(Error {
-                        kind: ErrorKind::Other,
-                        message,
-                    });
-                };
-                let content = if !tool.accepts(&arguments) {
-                    "The arguments did not fit the tool's schema; answer without it.".to_owned()
-                } else {
-                    day_called |= name == DAY_CONTEXT;
-                    match tokio::time::timeout(self.idle, runner.run(&name, &arguments)).await {
-                        Ok(Ok(content)) => content,
-                        Ok(Err(why)) => format!("The tool failed: {why}"),
-                        Err(_) => "The tool took too long; answer without it.".to_owned(),
-                    }
-                };
-                messages.push(Message::ToolCall {
-                    id: id.clone(),
-                    name,
-                    arguments,
-                });
-                results.push(Message::ToolResult { id, content });
-            }
-            messages.extend(results);
+    /// What Chat asks of the shared loop: today's values (spec 922 R-8). A call to a tool that
+    /// was not offered ends the answer (R-17), and text shows as it arrives.
+    fn params(&self, about_mail: bool) -> Params {
+        Params {
+            rounds: MAX_ROUNDS,
+            deadline: self.deadline,
+            idle: self.idle,
+            not_offered: NotOffered::End,
+            early_text: true,
+            about_mail,
         }
-        if text.trim().is_empty() {
-            return AnswerOutcome::Failed(Error {
-                kind: ErrorKind::Other,
-                message: "the model returned no answer".to_owned(),
-            });
-        }
-        AnswerOutcome::Answered {
+    }
+}
+
+/// The loop's outcome in Chat's words.
+fn outcome(ended: Outcome, day_offered: bool) -> AnswerOutcome {
+    match ended {
+        Outcome::Answered {
             text,
-            day_offered,
-            day_called,
+            ran,
             tokens_in,
             tokens_out,
-        }
+        } => AnswerOutcome::Answered {
+            text,
+            day_offered,
+            day_called: ran.iter().any(|name| name == DAY_CONTEXT),
+            tokens_in,
+            tokens_out,
+        },
+        Outcome::Failed(error) => AnswerOutcome::Failed(error),
+        Outcome::TooLong => AnswerOutcome::TooLong,
     }
 }
 
