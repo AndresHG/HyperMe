@@ -1303,8 +1303,10 @@ test('history-deleted-one-stays-away', async ({ page }) => {
   await page.keyboard.press('Meta+Backspace');
   await page.keyboard.press('Enter');
   await expect(page.locator('#list .row')).toHaveCount(0);
-  await page.evaluate(async () => { window.__release(); await new Promise((r) => setTimeout(r, 100)); });
-  await expect(page.locator('#list .row')).toHaveCount(0);
+  // One that ends meanwhile is listed, alone.
+  await page.evaluate(async () => { window.__add(); window.__release(); await new Promise((r) => setTimeout(r, 100)); });
+  await expect(page.locator('.row[data-id="2"]')).toBeVisible();
+  await expect(page.locator('#list .row')).toHaveCount(1);
 });
 
 // #1347: a dictation that ends while the first page is still being read is listed, once, whether
