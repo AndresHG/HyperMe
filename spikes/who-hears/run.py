@@ -185,10 +185,12 @@ def cost(out):
 
 
 def held(rounds, before, aned):
-    """The limits of the classifier's three calls in one process (spec section 8, and the plan's 10 MB), written before the run."""
+    """The limits of the classifier's three calls in one process, written before the run: section 8 of the spec, the plan's 10 MB
+    10 seconds after a call, and the same 2 minutes after it, for the spec's "the same as before it"."""
     why = [f"call {n + 1}: {r['core']:.1f}% of a core" for n, r in enumerate(rounds) if r["core"] > 15]
     why += [f"call {n + 1}: {r['peak']:.0f} MB at most" for n, r in enumerate(rounds) if r["peak"] > 400]
-    why += [f"call {n + 1}: {r['after'] - before:.0f} MB more, 2 minutes after it" for n, r in enumerate(rounds) if r["after"] - before > 10]
+    for key, when in (("ten", "10 seconds"), ("after", "2 minutes")):
+        why += [f"call {n + 1}: {r[key] - before:.0f} MB more, {when} after it" for n, r in enumerate(rounds) if r[key] - before > 10]
     return why + ([f"Apple's service: {rounds[-1]['aned'] - aned:.0f} MB more at the end"] if rounds[-1]["aned"] - aned > 10 else [])
 
 
@@ -203,24 +205,22 @@ def rounds(out):
     while run.poll() is None:
         phase, rows = phases[-1] if phases else None, list(ps())
         mine = next(((t, footprint(p)) for p, t, _, _ in rows if p == run.pid), None)
-        if phase and mine and mine[1] is not None:
+        if phase and phase is phases[-1] and mine and mine[1] is not None:  # taken inside one phase, whole
             phase[1].append((time.time(), *mine, *[sum(v) for v in zip((0, 0), *[(t, m) for _, t, m, c in rows if c == "aned"])]))
             load.append(os.getloadavg()[0])
         time.sleep(.5)
-    if run.returncode or [p for p, _ in phases] != ["ready"] + ["hearing", "released"] * 3 or not all(s for _, s in phases):
+    if run.returncode or [p for p, _ in phases] != ["ready"] + ["loading", "hearing", "released"] * 3 or not phases[0][1] or any(not s for p, s in phases if p in ("hearing", "released")):
         raise SystemExit("the three calls did not end well: nothing is judged")
     _, _, before, _, aned = phases[0][1][-1]
     got = []
-    for (_, on), (_, off) in zip(phases[1::2], phases[2::2]):
-        ten = next(s for s in off if s[0] - off[0][0] >= 10)
+    for (_, loads), (_, on), (_, off) in zip(phases[1::3], phases[2::3], phases[3::3]):
+        ten, two = (next(s for s in off if s[0] - off[0][0] >= wait) for wait in (10, 120))
         got.append(dict(core=100 * (on[-1][1] - on[0][1] + on[-1][3] - on[0][3]) / (on[-1][0] - on[0][0]),
-                        peak=max(s[2] + max(0, s[4] - aned) for s in on), ten=ten[2], after=off[-1][2], aned=off[-1][4]))
+                        peak=max(s[2] + max(0, s[4] - aned) for s in loads + on), ten=ten[2], after=two[2], aned=two[4]))
     print(f"before: {before:.0f} MB, Apple's service {aned:.0f} MB; load {min(load):.1f} to {max(load):.1f}")
     for n, r in enumerate(got):
         print(f"call {n + 1}: {r['core']:.1f}% of a core, {r['peak']:.0f} MB at most; after 10 s {r['ten']:.0f} MB, after 2 minutes {r['after']:.0f} MB, Apple's service {r['aned']:.0f} MB")
-    print("limits broken:", "; ".join(held(got, before, aned)) or "none")
-    if max(load) >= 8:
-        print("NOT TO BE USED: the load went to 8 or over")
+    print("NOT COUNTED: the load went to 8 or over" if max(load) >= 8 else "limits broken: " + ("; ".join(held(got, before, aned)) or "none"))
 
 
 def judge(out):

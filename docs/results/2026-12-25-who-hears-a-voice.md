@@ -58,25 +58,29 @@ any side in 5 minutes. One missed clip is not one closed call. Do the misses com
 | Turns, through the codec or not | Missed | Could be up to (one-sided, 95%) |
 | --- | --- | --- |
 | Of 1 to 2 seconds, through the codec | 3 of 47 | 16% |
+| The same, English only | 3 of 24 | 29% |
+| The same, English and real voices only | 3 of 20 | 34% |
 | All the others: longer, or not through it | 0 of 153 | 2% |
 
 - **For a wrong close**, everybody on both sides would have to say only things of a second or two for 5 minutes, and have every
-  one missed. One longer turn was enough each time, 100 of 100. The 10 starts with speech were all kept.
+  one missed. One longer turn was enough each time, 100 of 100. The 10 starts with speech
+  were kept too, but they say little here: they do not go through the codec, and all three misses do.
 - **The three misses are of three people**, and each of them was heard in other clips. Nobody was missed in all of theirs.
-- **But low answers do go together.** Some people get lower ones than others, more than chance gives (p = 0.02, on 160 clips of real
-  voices). The lowest one got 0.09 and 0.37 in two short turns, where the line is 0.2. So the chances of several misses cannot be multiplied as if
+- **But there is some sign that low answers go together.** Some people get lower ones than others, more than chance would give (p = 0.02 to 0.06,
+  by how it is counted, on 160 clips of real voices). The lowest one got 0.09 and 0.37 in two short turns, where the line is 0.2. So the chances of several misses cannot be multiplied as if
   they were independent.
-- **The danger left**: somebody with a low voice who says only a word or two, on the other side of the call, while the owner's side
-  says nothing. If such a voice is missed one time in two, five of those in a row are all missed 3 times in 100.
+- **The danger left**: a voice that is low, far or under noise, on the other side of the call, that says only a word or two at a time while the owner's side
+  says nothing. The three misses were one of each. A voice that is always under the line is missed every time, and how many such there are is not known.
   Whispers, and voices lower than these, were not tested.
 
 What it brings: it took no typing for a voice, and of the music only what is sung, 12 of 40. It heard a voice in the real rooms before anybody spoke in 1 of 30.
 
-**The trial.** On his first 10 calls it only writes down when it would have closed: times, and yes or no; no sound and no
-text, on his Mac only. **0.4 does not wait for them**, unlike in the plan; closing for real is asked of him afterwards, with the numbers. The
-last two are defaults that he can veto. Before it is built in, its processor time and memory are measured again on a quiet Mac, above all whether it gives the
+**The trial.** On his first 10 calls it only writes down when it would have closed: times, which side was heard, and yes or no; no sound and no
+text, on his Mac only. The plan's pass mark stays: the reading after each call is the check, one missed voice and it stays off, and at least one of the 10 is a start with
+nobody that it would have closed. Closing for real is asked of him afterwards, with the numbers. **Whether 0.4 waits for it is his to say again**: the
+proposal is that it does not, but on 24 December he said that the rule comes back before 0.4 is released, and until he answers that stands. Before it is built in, its processor time and memory are measured again on a quiet Mac, above all whether it gives the
 memory back: `run.py rounds`, three calls in one process, held to section 8 of the spec (15% of a core, 400 MB) and to at most 10 MB more than
-before the first, 2 minutes after each. If it breaks one, the numbers go to him first.
+before the first, 10 seconds after each, as in the plan, and also 2 minutes after, as the spec asks of a meeting that has closed. Apple's service may have 10 MB more at the end. If it breaks one, the numbers go to him first.
 
 ## What he would have accepted with the careful level
 

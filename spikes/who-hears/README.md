@@ -54,7 +54,7 @@ python3 -B run.py make && python3 -B run.py tune && python3 -B run.py cost && py
 
 After the run, for the classifier only: three calls of 5 minutes in one process, 2 minutes apart, 21 minutes in all on a
 quiet Mac (a load of 8 or more and it does not count). Held to: 15% of a core, 400 MB, and at most 10 MB more than before the first
-call, 2 minutes after each:
+call, both 10 seconds (the plan) and 2 minutes (the spec) after each; Apple's service (`aned`) at most 10 MB more at the end:
 
 ```bash
 python3 -B run.py rounds

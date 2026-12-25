@@ -99,18 +99,24 @@ case "pace", "rounds":
     let sides = [pieces(a), pieces(b)]
     emit("ready")
     Thread.sleep(forTimeInterval: 2)
-    // `rounds` is three calls in one process, as in an app that stays open, with 2 minutes after each.
-    for _ in 0..<(args[2] == "rounds" ? 3 : 1) {
-        var ears = try sides.map { _ in try Ear(labels, windows) }
-        emit("hearing")
-        let start = Date()
-        for n in 0..<min(sides[0].count, sides[1].count) {
-            Thread.sleep(until: start.addingTimeInterval(0.1 * Double(n + 1)))
-            autoreleasepool { for (ear, side) in zip(ears, sides) { ear.hear(side[n]) } }
+    // `rounds` is three calls in one process, as in an app that stays open, with over 2 minutes after each.
+    let calls = args[2] == "rounds" ? 3 : 1
+    // The sound stays in memory to the end: let go earlier, it would hide as much of what the classifier keeps.
+    try withExtendedLifetime(sides) {
+        for _ in 0..<calls {
+            try autoreleasepool {
+                if calls > 1 { emit("loading") }
+                let ears = try sides.map { _ in try Ear(labels, windows) }
+                emit("hearing")
+                let start = Date()
+                for n in 0..<min(sides[0].count, sides[1].count) {
+                    Thread.sleep(until: start.addingTimeInterval(0.1 * Double(n + 1)))
+                    autoreleasepool { for (ear, side) in zip(ears, sides) { ear.hear(side[n]) } }
+                }
+            }
+            emit("released")
+            Thread.sleep(forTimeInterval: calls > 1 ? 125 : 12)
         }
-        ears = []
-        emit("released")
-        Thread.sleep(forTimeInterval: args[2] == "rounds" ? 123 : 12)
     }
 default: fail("hear, load, pace or rounds")
 }

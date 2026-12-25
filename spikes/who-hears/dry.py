@@ -48,9 +48,9 @@ def rule():
     yield same("tuning: then the one that says yes more easily", run.pick([tuned(30, 4), tuned(30, 4)]), 0)
     cost = dict(first=[2999.0] * 10, core=15, peak=400, before=20, after=30)
     good = dict(soft=[60, 60], far=[60, 60], normal=[39, 40], noise=[39, 40], talk=[10, 10], zeros=[0, 10], empty=[1, 10])
-    call = lambda **k: {**dict(core=15, peak=400, after=64, aned=15), **k}
+    call = lambda **k: {**dict(core=15, peak=400, ten=64, after=64, aned=15), **k}
     yield same("three calls: at each limit it is in", run.held([call()] * 3, 54, 5), [])
-    yield same("three calls: one over in each and it says so", len(run.held([call(core=16), call(after=65), call(peak=401, aned=16)], 54, 5)), 4)
+    yield same("three calls: one over in each and it says so", len(run.held([call(core=16), call(ten=65, after=65), call(peak=401, aned=16)], 54, 5)), 5)
     yield same("limits: at each limit it is in", run.broken(good, cost), [])
     for k, v in dict(soft=[59, 60], far=[59, 60], normal=[38, 40], noise=[38, 40], talk=[9, 10], zeros=[1, 10], empty=[2, 10]).items():
         yield same(f"limits: one more wrong in {k} and it is out", len(run.broken({**good, k: v}, cost)), 1)
