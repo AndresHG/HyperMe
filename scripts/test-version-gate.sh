@@ -482,6 +482,27 @@ EOF
 run_gate
 expect "AC-2 R-2 takes an end-to-end test by its e2e:: name, defined in scripts/rig-e2e-lib.sh" R-2 green
 
+# Issue 1496, AC-3: the gate on the reports of the end-to-end run's two halves.
+mv "$REP/scripts/e2e.tap" "$work/e2e.tap"
+for half in 1 2; do
+  mkdir -p "$REP/e2e-${half}of2"
+  echo "$C" > "$REP/e2e-${half}of2/commit"
+done
+printf '# e2e\nok another_test\n# exit 0\n' > "$REP/e2e-1of2/e2e.tap"
+cp "$work/e2e.tap" "$REP/e2e-2of2/e2e.tap"
+fresh
+write_ledger <<'EOF'
+| 0.3.2 | A new fault | #2 | none | `e2e::a_made_up_e2e_test` |
+EOF
+run_gate
+expect "1496 AC-3 R-2 reads a test of the second half" R-2 green
+cp "$work/e2e.tap" "$REP/e2e-1of2/e2e.tap"
+rm "$REP/e2e-2of2/e2e.tap"
+run_gate
+only_red "1496 AC-3 R-2 is red when a half left no report, even for a test of the other" R-2
+rm -r "$REP/e2e-1of2" "$REP/e2e-2of2"
+mv "$work/e2e.tap" "$REP/scripts/e2e.tap"
+
 fresh
 write_ledger <<'EOF'
 | 0.3.2 | A new fault | #2 | none | `e2e::an_e2e_test_that_does_not_exist` |

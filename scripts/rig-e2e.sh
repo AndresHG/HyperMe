@@ -3,16 +3,19 @@
 # the embedded WebDriver server of its two driver plugins (tauri-plugin-wdio-webdriver), with curl
 # over the W3C endpoints as the probe did (rig/probe/run-driver.sh); no Node.
 #
-#   bash scripts/rig-e2e.sh <rig build with the driver> <work folder>
+#   bash scripts/rig-e2e.sh <rig build with the driver> <work folder> [<half>]
+#
+# <half> (1 or 2; issue 1496) runs that half of the tests only (tests_of in scripts/rig-e2e-lib.sh),
+# as e2e.yml's two jobs do; without it, by hand, every test runs.
 #
 # The build is `cargo build -p hyperme-app --features rig,custom-protocol` with
 # TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)". It starts with a scenario (rig.rs): its
 # own folders, speech and cleanup on loopback stand-ins, the Keychain in memory, one scripted key
 # press, and the stand-in Google connector with one account signed in (spec 975); the driver is
 # registered only under that scenario. A packet capture runs for the whole run (AC-32). Writes <work folder>/e2e.tap for
-# scripts/rig-ledger.sh (`# e2e`, one line per test, `# exit N` last), so its tests are named
+# scripts/rig-ledger.sh (`# e2e`, `# part <k> of 2` for a half, one line per test, `# exit N` last), so its tests are named
 # `e2e::<test>`, and prints the same lines. Exits non-zero when any test is not ok, or when a test
-# listed in scripts/rig-e2e-lib.sh did not report exactly once (e2e_verdict). A test on
+# of the run, listed in scripts/rig-e2e-lib.sh, did not report exactly once (e2e_verdict). A test on
 # rig/awaiting-checks.txt was added red before the slice that makes it pass: it must report
 # `not ok` once, and its `ok` is red until that slice takes it off the list. The tests themselves
 # are in that file, which scripts/test-rig-e2e.sh checks offline.
@@ -31,8 +34,8 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-e2e.sh
 
-if [ $# -ne 2 ]; then
-  echo "usage: bash scripts/rig-e2e.sh <rig build with the driver> <work folder>" >&2
+if [ $# -ne 2 ] && [ $# -ne 3 ]; then
+  echo "usage: bash scripts/rig-e2e.sh <rig build with the driver> <work folder> [<half>]" >&2
   exit 2
 fi
 # Absolute, as a restart would start it (current_exe), so the Restart test can look for it.
@@ -71,7 +74,9 @@ session=""
 baseline=0
 # shellcheck source=scripts/rig-e2e-lib.sh
 . "$root/scripts/rig-e2e-lib.sh"
+if [ $# -eq 3 ]; then tests=$(tests_of "$3") || exit 2; fi
 echo "# e2e" > "$tap"
+if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi
 
 trap 'stop; capture_stop' EXIT
 finish() {
