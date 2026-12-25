@@ -13,11 +13,13 @@ failures=0
 
 printf '#!/bin/sh\ncat "%s/names-list"\n' "$work" > "$work/nm"
 printf '#!/bin/sh\ncat "%s/build"\n' "$work" > "$work/vtool"
-# Knows three names: the process tap (macOS 14.2), AudioObjectGetPropertyData and NSString.
+# Knows four names: the process tap (macOS 14.2), objc_copyImageHeaders (27.0),
+# AudioObjectGetPropertyData and NSString.
 cat > "$work/clang" <<'C'
 #!/bin/sh
 [ -z "${CLANG_SAYS:-}" ] || { echo "$CLANG_SAYS"; exit "${CLANG_EXIT:-1}"; }
 for arg; do case "$arg" in -mmacosx-version-min=*) min=${arg#*=} ;; *.m) file=$arg ;; esac; done
+[ -z "${CLANG_LOST:-}" ] || ! grep -q AudioObjectGetPropertyData "$file" || { echo "names:99999:1: error: lost"; exit 1; }
 [ -z "${CLANG_DIES_ON:-}" ] || ! grep -q "$CLANG_DIES_ON" "$file" || { echo "Killed: 9"; exit 137; }
 awk -v min="$min" '
   /^@import MachO.dyld;/ { dyld = 1 }
@@ -27,6 +29,7 @@ awk -v min="$min" '
   /AudioHardwareCreateProcessTap/ {
     split(min, m, "."); if (m[1] * 100 + m[2] < 1402) print "names:" n ":30: warning: only available on macOS 14.2 or newer [-Wunguarded-availability]"; next }
   /AudioObjectGetPropertyData|NSString/ { next }
+  /objc_copyImageHeaders/ { print "names:" n ":30: warning: only available on macOS 27.0 or newer [-Wunguarded-availability]"; next }
   # Of a module not imported, only the first name is an error, and it says which module.
   /_dyld_/ { if (!dyld && !seen++) { print "names:" n ":30: error: declaration of X must be imported from module \047MachO.dyld\047 before it is required"; bad = 1 }; next }
   { print "names:" n ":30: error: use of undeclared identifier"; bad = 1 }
@@ -60,6 +63,7 @@ private='                 (undefined) external ___chkstk_darwin (from libSystem)
 dyld='                 (undefined) external __dyld_get_image_header (from libSystem)'
 dyld2='                 (undefined) external __dyld_image_count (from libSystem)'
 other='                 (undefined) external _os_sync_wait_on_address (from libSystem)'
+objc='                 (undefined) external _objc_copyImageHeaders (from libobjc)'
 swift='                 (undefined) external _$sSS5countSivg (from libswiftCore)'
 
 expect 1 "a function newer than the minimum is red, and named" "  AudioHardwareCreateProcessTap" 13.0 "$old" "$private" "$tap"
@@ -67,14 +71,18 @@ expect 0 "the same function is fine at 14.2" "newer than macOS 14.2: 2 names ask
 expect 0 "linked weakly it is not needed at launch" "1 names asked, 0 of" 13.0 "$old" "$weak"
 expect 0 "the runtimes' own names are counted, not asked" "2 names asked, 2 of the runtimes not" 13.0 "$old" "$class" "$private" "$swift"
 expect 0 "a module clang names is added, for all its names" "4 names asked, 0 of" 13.0 "$old" "$class" "$dyld" "$dyld2"
+expect 1 "a public name that looks like the runtimes' own is asked too" "  objc_copyImageHeaders" 14.2 "$old" "$objc"
 expect 3 "a name in no known header is not measured, and named" "  os_sync_wait_on_address" 13.0 "$old" "$other"
 expect 1 "one newer beside an unknown one is still red" "  AudioHardwareCreateProcessTap" 13.0 "$tap" "$other"
 expect 3 "no minimum in the binary is not measured" "no minimum macOS" "" "$old"
 expect 3 "no names is not measured" "no name needed at launch" 13.0 "$weak"
-expect 3 "only runtime names is not measured" "only runtime names" 13.0 "$private"
+expect 3 "only runtime names is not measured" "clang knows no name" 13.0 "$private"
 export CLANG_DIES_ON=AudioObjectGetPropertyData
 expect 3 "a clang that dies on the real question is not measured" "clang failed: Killed: 9" 13.0 "$old" "$tap"
 unset CLANG_DIES_ON
+export CLANG_LOST=1
+expect 3 "a clang that names a line it was not asked is not measured, not asked for ever" "not asked" 13.0 "$old"
+unset CLANG_LOST
 export CLANG_SAYS="fatal error: module CoreAudio not found"
 expect 3 "a clang without the SDK is not measured" "could not read the SDK" 13.0 "$old"
 export CLANG_SAYS="nothing to say" CLANG_EXIT=0

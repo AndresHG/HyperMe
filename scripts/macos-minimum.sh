@@ -8,9 +8,9 @@
 #   sh scripts/macos-minimum.sh <binary>
 #
 # It reads the minimum (`minos`) and the names needed at launch from the binary, and asks clang,
-# with the SDK's own headers, which of them are newer. The compilers' and runtimes' own names are in
-# no public header (`runtime` below; swiftc checks Swift's); any other name clang does not know is
-# "not measured", and named, never passed over. Before that it asks about a function known to be newer
+# with the SDK's own headers, which of them are newer. A name clang does not know is "not measured",
+# and named, never passed over, unless it is one of the compilers' and runtimes' own, which no
+# public header declares (`runtime` below; swiftc checks Swift's). Before that it asks about a function known to be newer
 # than macOS 13, so a clang or an SDK that answers nothing cannot pass.
 #
 # Exit codes: 0 nothing newer; 1 something is; 2 a wrong call; 3 not measured.
@@ -45,6 +45,7 @@ ask() {
       done < "$work/names" | awk '{ sub(/needs_[a-z]+/, "needs_" NR); print }'
     } > "$work/ask.m"
     failed=0
+    asking=$(wc -l < "$work/names")
     # shellcheck disable=SC2086 # two words by default: xcrun clang
     $clang -fsyntax-only -fmodules -fmodules-cache-path="$work/modules" -ferror-limit=0 \
       -Wno-everything -Wunguarded-availability "-mmacosx-version-min=$1" "$work/ask.m" \
@@ -60,7 +61,8 @@ ask() {
       awk 'FILENAME == ARGV[1] { gone[$1]; next } (FNR in gone)' "$work/lines" "$work/names" >> "$work/unknown"
       awk 'FILENAME == ARGV[1] { gone[$1]; next } !(FNR in gone)' "$work/lines" "$work/names" > "$work/known"
       mv "$work/known" "$work/names"
-      [ -s "$work/lines" ] || pass=newer
+      if [ ! -s "$work/lines" ]; then pass=newer
+      elif [ "$(wc -l < "$work/names")" -ge "$asking" ]; then not_measured "clang names lines it was not asked"; fi
     else
       [ "$failed" = 0 ] || not_measured "clang failed on names it knew before"
       sed -n 's/^names:\([0-9]*\):.*warning:.*\[-Wunguarded-availability.*/\1/p' "$work/said" | sort -un > "$work/lines"
@@ -84,8 +86,7 @@ awk '/ external / && !/weak external/ { for (i = 1; i < NF; i++) if ($i == "exte
 [ -s "$work/needed" ] || not_measured "no name needed at launch in $1"
 # The compilers' and runtimes' own names.
 runtime='^(_\$s|_swift_|__swift|_objc_|__objc_empty_cache$|___objc_personality_v0$|_OBJC_EHTYPE_id$|_OBJC_(META)?CLASS_\$__Tt|__Unwind_|__tlv_|___[a-z]*_chk$|___stack_chk_|___chkstk_darwin$)'
-sed 's/ .*//' "$work/needed" | sort -u > "$work/every"
-grep -vE "$runtime" "$work/every" > "$work/wanted" || not_measured "only runtime names in $1"
+sed 's/ .*//' "$work/needed" | sort -u > "$work/wanted"
 # The frameworks by name; the system's own headers come from Darwin and ObjectiveC.
 { echo Darwin; echo ObjectiveC; echo CommonCrypto; sed 's/.* //' "$work/needed" | grep -vE '^lib' | sort -u; } > "$work/imports"
 
@@ -95,11 +96,13 @@ if [ -s "$work/newer" ]; then
   sed 's/^_/  /' "$work/newer" >&2
   exit 1
 fi
-if [ -s "$work/unknown" ]; then
+asked=$(wc -l < "$work/names" | tr -d ' ')
+[ "$asked" -gt 0 ] || not_measured "clang knows no name of $1"
+grep -vE "$runtime" "$work/unknown" > "$work/strange" || true
+if [ -s "$work/strange" ]; then
   echo "clang knows none of these; add their header or module:" >&2
-  sed 's/^_/  /' "$work/unknown" >&2
+  sed 's/^_/  /' "$work/strange" >&2
   not_measured "whether they are newer than macOS $minimum"
 fi
-asked=$(wc -l < "$work/names" | tr -d ' ')
-total=$(wc -l < "$work/every" | tr -d ' ')
+total=$(wc -l < "$work/wanted" | tr -d ' ')
 echo "Nothing needed at launch is newer than macOS $minimum: $asked names asked, $((total - asked)) of the runtimes not."
