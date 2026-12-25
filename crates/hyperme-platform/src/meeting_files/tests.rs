@@ -705,6 +705,40 @@ fn a_microphone_with_only_zeros_is_told() {
     assert_eq!(me(&rig), Hears::OnlyZeros);
 }
 
+/// AC-14, AC-36, R-23, R-30: a dictation of any length says nothing of the microphone: neither that
+/// it gives only zeros, nor that it was heard. Its time does not count for the 10 seconds, and it
+/// is silence in the file, with no gap.
+#[test]
+fn a_long_dictation_says_nothing_of_the_microphone() {
+    let mut rig = Rig::new("dictation");
+    rig.capture.act(Act::Dictates(Side::Me));
+    let id = rig.yes().unwrap();
+    let me = |rig: &Rig| rig.shown().meeting.unwrap().sides[0].1;
+    rig.run(30_000);
+    assert_eq!(me(&rig), Hears::NothingYet);
+
+    rig.capture.act(Act::Sounds(Side::Me));
+    rig.run(1_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    rig.capture.act(Act::Zeros(Side::Me));
+    rig.run(8_000);
+    rig.capture.act(Act::Dictates(Side::Me));
+    rig.run(30_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    // Zeros again, and still dead: 8 seconds before and 3 after.
+    rig.capture.act(Act::Sounds(Side::Me));
+    rig.capture.act(Act::Zeros(Side::Me));
+    rig.run(3_000);
+    assert_eq!(me(&rig), Hears::OnlyZeros);
+
+    rig.send(Input::Stop(id.clone()));
+    let mut heard = vec![0; 30_000 * 16];
+    heard.extend(said(Side::Me, 40_000, 41_000));
+    heard.extend(vec![0; 41_000 * 16]);
+    assert!(rig.sound(&id, Side::Me) == heard);
+    assert!(rig.gaps(&id).is_empty());
+}
+
 /// AC-36, R-30: sound that was missing for a second or more is a gap, though the side came back
 /// before it was lost.
 #[test]

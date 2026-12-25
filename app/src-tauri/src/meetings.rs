@@ -708,6 +708,7 @@ mod mac {
     use hyperme_core::meeting_steps::Pressed;
     use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step, StepLine};
     use hyperme_core::traits::Error;
+    use hyperme_platform::meeting_capture::Dictating;
     use hyperme_platform::meeting_loop::Inbox;
     use hyperme_platform::meeting_store::SqliteMeetingStore;
     use hyperme_platform::presence::MacClock;
@@ -786,6 +787,13 @@ mod mac {
     pub fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| crate::quick_panel::switch_on(std::env::var(SWITCH).ok().as_deref()))
+    }
+
+    /// What the dictation and the recording of a meeting tell each other (R-22, R-23); `None` while
+    /// the switch is off.
+    pub fn dictating() -> Option<Dictating> {
+        static ONE: OnceLock<Dictating> = OnceLock::new();
+        on().then(|| ONE.get_or_init(Dictating::default).clone())
     }
 
     /// The one store of the app; `None` while the switch is off.

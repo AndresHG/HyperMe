@@ -77,5 +77,11 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   full queue ends the stream, so lost sound is always a gap. System sound counts as open from its first block, also when its start has not
   returned, and a stream that macOS does not stop counts until
   it has ended after all. A stream whose rate is 5% off for 6 seconds is lost; after three, one a minute is tried. The tap's
-  device no longer has `TapAutoStart`, so what slice 0 measured of system sound has to be measured again. `Dictating` is the switch for R-23, and nothing sets it yet. By hand, on a Mac:
+  device no longer has `TapAutoStart`, so what slice 0 measured of system sound has to be measured again. By hand, on a Mac:
   `cargo run --release -p hyperme-platform --example meeting_capture`, which opens nothing without its flag.
+- `crates/hyperme-platform/src/meeting_capture/dictating.rs`: a dictation beside a meeting (R-22, R-23). `Beside` goes around the
+  dictation's microphone and writes down when it records; `Heard` goes around its output and does not mute it while a meeting is recorded.
+  Both are put in place in `runtime.rs` (`wire`) and only hand on with Meetings off. A key-down sets numbers and takes no lock; a dictation
+  with no end is over 30 seconds after its longest. The capture hands on what was dictated as `What::Dictated`, which the recorder
+  writes as silence and which says nothing of the microphone. "Or a call is on" (R-22) still needs the call sensor to say so when nothing is recorded.
+- `app/web/src/home/player.svelte.ts`, `hold`: while the list says that a meeting is recorded, History plays nothing and says why.

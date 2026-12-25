@@ -131,9 +131,11 @@ pub struct News {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum What {
-    /// Mono at [`RATE`]; `from` is the moment of its first sample. On the user's own side,
-    /// dictation is already silence (R-23).
+    /// Mono at [`RATE`]; `from` is the moment of its first sample.
     Sound { from: At, pcm: Vec<i16> },
+    /// The user dictated for so many samples: they are written as silence (R-23), and say nothing
+    /// of the microphone.
+    Dictated { from: At, samples: usize },
     /// This side has stopped. The recorder asks for it again.
     Lost,
     /// macOS refuses the microphone: there is nothing to record.
@@ -631,7 +633,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         let Some(track) = open.tracks.iter_mut().find(|t| t.side == news.side) else {
             return;
         };
-        let (from, pcm) = match news.what {
+        let (from, pcm, dictated) = match news.what {
             What::Refused => {
                 return self.rule(Event::MustStop(Fault::StreamsRefused), told);
             }
@@ -643,7 +645,8 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                 }
                 return self.rule(Event::CannotHear(true), told);
             }
-            What::Sound { from, pcm } => (from.min(self.now), pcm),
+            What::Sound { from, pcm } => (from.min(self.now), pcm, false),
+            What::Dictated { from, samples } => (from.min(self.now), vec![0; samples], true),
         };
         // Nothing from before the yes (R-2).
         let early = samples_in(open.start.saturating_sub(from));
@@ -665,7 +668,10 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             });
         }
         track.until = track.until.max(from + length_of(pcm.len() as u64));
-        if let Some(last) = pcm.iter().rposition(|sample| *sample != 0) {
+        if dictated {
+            // As if this time had not passed.
+            track.sounded += length_of(pcm.len() as u64);
+        } else if let Some(last) = pcm.iter().rposition(|sample| *sample != 0) {
             track.heard = true;
             track.sounded = from + length_of(last as u64 + 1);
         }

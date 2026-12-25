@@ -235,6 +235,7 @@ impl Rig {
         of_side
             .filter_map(|n| match &n.what {
                 What::Sound { from, pcm } => Some((*from, pcm.clone())),
+                What::Dictated { from, samples } => Some((*from, vec![0; *samples])),
                 What::Lost | What::Refused => None,
             })
             .collect()
@@ -638,7 +639,7 @@ fn dictated_words_are_silent_on_his_side_only() {
             rig.mac.say(stream, ms(10_000 + block * 100), ms(100), 0.5);
         }
     }
-    rig.dictating.start(ms(10_400));
+    rig.dictating.start(ms(10_400), Duration::from_secs(300));
     rig.dictating.end(ms(10_500));
     rig.mac.at(ms(12_000));
     wait("all of it is handed on", || {
