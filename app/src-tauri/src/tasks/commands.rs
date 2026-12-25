@@ -272,7 +272,7 @@ pub async fn remind(
 }
 
 /// The choices of "Remind me later" now, each with its time (specs/1291-alerts, R-20).
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn tasks_remind_choices(app: tauri::AppHandle) -> Result<Vec<RemindChoice>, String> {
     let (_, rules) = state(&app)?;
