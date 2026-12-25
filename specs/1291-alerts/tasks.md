@@ -273,6 +273,8 @@ From the review of 3a, for 3b (what is still open of them is in the next section
   - Holding ↵ on a row below the line in the panel can pick Bring back now by the key's own repeat.
   - While HyperMe is paused, an open Home shows a to-do that came back only at the next plan.
   - Home's ⌘Z, after a later put-off of the same to-do in the panel, undoes the panel's first.
+- A sync, the roll-over or a voice command redraws an open Home from scratch, so what is being typed there is lost,
+  and Hyper's mark for what waited clears, as before this slice. The alert that is up stays (`today-redrawn`).
 
 ## Slice 6: meetings with Google's reminders
 
