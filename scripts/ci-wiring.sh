@@ -13,6 +13,8 @@
 #     converted_to_draft is refused: the run it starts would cancel the one under way.
 #     Only `pull_request` is read for this: a Mac job started by a push to a topic branch or by
 #     another event is not flagged;
+#   - e2e.yml does not run one job for each half scripts/rig-e2e-lib.sh lists (issue 1496): the
+#     tests of a half with no job would be missing, and nothing would be red;
 #   - a scripts/test-*.sh is run by no workflow (its script would be tested by nobody).
 #
 #   sh scripts/ci-wiring.sh [--root <dir>]
@@ -207,6 +209,15 @@ done
 printf '%s\n' "$report" | while IFS= read -r n; do
   [ -z "$n" ] || printf '%s' "$names" | grep -qxF -- "$n" || echo "ci-wiring: master-report.yml follows '$n', which no workflow is named"
 done | grep . && gaps=$((gaps + 1))
+
+# shellcheck disable=SC2016 # bash's and Ruby's own text
+halves=$(bash -c '. "$1" && echo "$halves"' halves "$root/scripts/rig-e2e-lib.sh" 2> /dev/null || true)
+run=$(ruby -ryaml -e 't = File.read(ARGV[0])
+  d = YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(t) : YAML.load(t)
+  puts d["jobs"]["e2e"]["strategy"]["matrix"]["half"].join(" ")' "$wf/e2e.yml" 2> /dev/null || true)
+if [ -z "$halves" ] || [ "$run" != "$halves" ]; then
+  gap "e2e.yml runs the halves '$run', not '$halves' (halves in scripts/rig-e2e-lib.sh)"
+fi
 
 for t in "$root"/scripts/test-*.sh; do
   b=$(basename "$t")
