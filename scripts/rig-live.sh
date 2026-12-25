@@ -1263,6 +1263,8 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             from the grip is slice 6's)
 #   release/  a real letter typed with the panel open reaches the fixture and lets the panel keys
 #             go ("Click to choose"); a ↓ after it reaches the fixture too (5.4)
+#   remind/   real ↓ ⇧↵ 2 put the to-do below the line and ⌘Z brings it back; ⇧↵ 6, "thursday" and
+#             ↵ put it off by the field, and ⌘Z again; none of it reaches the fixture (spec 1291)
 #   box/      a click in the ask box gives it the cursor; letters land in it and not in the
 #             fixture; ⌘2 shows Chat with the text kept and the cursor still in the box; Tab and
 #             ⌘4 do nothing; Esc lets the box go (the fixture key again) and keeps its text; a
@@ -1310,7 +1312,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,remind,box,escape,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1369,6 +1371,51 @@ title = \"Water the plants\""; then
       sleep 1
       since "$from" > "$d/keys.txt"
     fi
+    close_panel
+
+    # Spec 1291 AC-13, AC-14: Remind me later with the keys, by a choice and by the field. Each time
+    # the panel opens afresh, with nothing selected; the last ⌘Z leaves the to-do as it was.
+    d="$ask_box/remind"
+    # remind_choices <menu name>: real ↓ to the to-do, then ⇧↵; the menu kept by that name.
+    remind_choices() {
+      local downs k
+      downs=$(panel_downs "$d/opened.jsonl" "$(panel_row "$d/opened.jsonl" task)") || return 1
+      for k in ${downs//,/ } shift_return; do
+        "$gesture" key "$k" hid
+        sleep 0.4
+      done
+      until_n 5 menu_read
+      cp "$work/panel/menu.jsonl" "$d/$1.jsonl" 2> /dev/null
+    }
+    front
+    from=$(wc -l < "$flog")
+    if open_panel "$d" && remind_choices menu; then
+      "$gesture" key 2 hid
+      sleep 1.5
+      keep "$d" put
+      "$gesture" key cmd_z hid
+      sleep 1.5
+      keep "$d" undone
+    fi
+    close_panel
+    if open_panel "$d" && remind_choices menu2; then
+      "$gesture" key 6 hid
+      sleep 1
+      keep "$d" field
+      # Only into the box: with no field open the words would go to whatever has the keyboard.
+      if box_has_cursor "$d/field.jsonl"; then
+        "$gesture" type thursday hid
+        sleep 0.5
+        keep "$d" typed
+        "$gesture" key return hid
+        sleep 1.5
+        keep "$d" thursday
+        "$gesture" key cmd_z hid
+        sleep 1.5
+        keep "$d" restored
+      fi
+    fi
+    since "$from" > "$d/keys.txt"
     close_panel
 
     # AC-10, #1107: the ask box takes the cursor and gives it back.
@@ -1704,6 +1751,7 @@ data_dir=""
 fx "clear"
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
+report_check panel_remind_keys panel_remind_keys_verdict "$ask_box/remind"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"

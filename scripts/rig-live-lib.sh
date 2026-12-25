@@ -896,6 +896,38 @@ panel_keys_release_verdict() {
   return "$bad"
 }
 
+# panel_remind_keys_verdict <folder>: spec 1291 AC-13, AC-14 (R-20, R-21, R-23): real ↓ to a to-do,
+# ⇧↵ and `2` put it below the line (put), and ⌘Z brings it back (undone); again ⇧↵ and `6` give the
+# ask box the cursor (field), "thursday" lands in it (typed), ↵ puts the to-do off to that day
+# (thursday) and ⌘Z brings it back (restored); none of these keys reach the fixture. Says each fault.
+panel_remind_keys_verdict() {
+  local d=$1 bad=0 row n got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  row=$(panel_row "$d/opened.jsonl" task) || { echo "no to-do in the panel after a click on Hyper"; return 1; }
+  for n in menu menu2; do
+    if ! jq -e 'select(.role == "AXMenuItem") | .title // "" | select(startswith("In 1 hour"))' "$d/$n.jsonl" > /dev/null 2>&1; then
+      echo "a real ⇧↵ on $row did not show the choices ($n)"
+      bad=1
+    fi
+  done
+  if ! panel_has "$d/put.jsonl" "back:$row"; then echo "a real 2 did not put $row below the line"; bad=1; fi
+  for n in undone restored; do
+    if ! panel_has "$d/$n.jsonl" "row:$row" || panel_has "$d/$n.jsonl" "back:$row"; then echo "a real ⌘Z did not bring $row back ($n)"; bad=1; fi
+  done
+  if ! box_has_cursor "$d/field.jsonl"; then echo "a real 6 did not give the box the cursor"; bad=1; fi
+  if [ "$(box_value "$d/typed.jsonl")" != thursday ]; then echo "the box holds '$(box_value "$d/typed.jsonl")', not the day typed"; bad=1; fi
+  got=$(panel_text "$d/thursday.jsonl" "back:$row")
+  case "$got" in *09:00) ;; *) echo "after ↵ on thursday $row comes back at '$got', not at 09:00"; bad=1 ;; esac
+  if ! [ -r "$d/keys.txt" ]; then
+    echo "no log of the fixture's keys (keys.txt)"
+    bad=1
+  elif [ -s "$d/keys.txt" ]; then
+    echo "the fixture received the panel's keys: $(tr '\n' ' ' < "$d/keys.txt")"
+    bad=1
+  fi
+  return "$bad"
+}
+
 # panel_ask_box_cursor_verdict <folder>: AC-10, #1107: a click in the ask box gives it the cursor;
 # two letters land in it, not in the fixture; ⌘2 shows Chat with the text and the cursor kept; Tab
 # and ⌘4 change nothing; Esc lets the box go (text kept, the fixture key again); a second Esc

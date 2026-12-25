@@ -262,6 +262,9 @@ From the review of 3a, for 3b (what is still open of them is in the next section
   `put_off_from_home`, `put_off_to_a_chosen_day`, `put_off_from_the_panel`, `put_off_below_the_line`,
   `put_off_comes_back_once`, `a_due_time_by_voice_brings_it_back`. The Rust, the Swift and the E2E tests
   have not run yet.
+- **Open until a night run is green:** `live::panel_remind_keys`, the menu and the field with real keys. The
+  E2E tests press the menu through accessibility. A real click on a day of the small calendar has no check:
+  the calendar sits inside a menu, and where its days are on screen is not known until a Mac has shown it.
 - Left: the approved images (`today-put-off`, `panel-todo-put-off`), made on a hosted Mac; the choices on
   the alert itself (slice 4); by voice (slice 5).
 - Known and left, rare: after a change of zone ⌘Z may say "Edited since"; a reminder answered at 15:55 also
