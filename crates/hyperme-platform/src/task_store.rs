@@ -224,6 +224,7 @@ const MIGRATIONS: &[&str] = &[
     // does not hold. `meeting_side`: what a reading found on each side, and as reading 0 the last
     // try that gave none. `meeting_gap`: when a side was lost while it was recorded. `not_read`:
     // why the last try to read gave no reading. `tried_language`: the language of that try.
+    // `asked_delete`: 1 while the question of Stop and delete has no answer.
     // `meeting_sweep`: a row while deleted words may still be in the file's unused space.
     // `IF NOT EXISTS`: as in 15. A later migration that makes `task` anew turns `foreign_keys` off
     // first, or every `meeting_item.task` is lost.
@@ -243,6 +244,7 @@ const MIGRATIONS: &[&str] = &[
         not_read       TEXT,
         tried_language TEXT,
         to_delete_ms   INTEGER,
+        asked_delete   INTEGER NOT NULL DEFAULT 0,
         sound          TEXT    NOT NULL DEFAULT 'kept',
         revision       INTEGER NOT NULL DEFAULT 0,
         guests_partial INTEGER NOT NULL DEFAULT 0,

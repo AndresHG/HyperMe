@@ -1702,3 +1702,53 @@ fn every_meeting_is_listed() {
     place.store.delete(&gone, 10_000).unwrap();
     assert_eq!(place.store.all().unwrap(), [new, old]);
 }
+
+/// AC-17 (R-21): the question of Stop and delete is written while the meeting is recorded, and is
+/// open after a restart, however the recording closed. Nothing of the meeting is deleted for it.
+#[test]
+fn an_open_question_outlives_a_restart() {
+    let mut place = Place::new("asked");
+    let (id, other) = (place.recorded(&[Step::Read]), place.meeting());
+    place.store.ask_delete(&id).unwrap();
+    place.relaunch();
+    assert_eq!(
+        place.store.asked_delete().unwrap(),
+        std::slice::from_ref(&id)
+    );
+    place.store.end(&id, 8_000, &[]).unwrap();
+    place.relaunch();
+    assert_eq!(
+        place.store.asked_delete().unwrap(),
+        std::slice::from_ref(&id)
+    );
+    assert!(place.sound(&id).join("me.wav").exists());
+    assert_eq!(place.step(&id, Step::Read).state, StepState::Waiting);
+    assert!(place.store.meeting(&other).unwrap().is_some());
+}
+
+/// AC-17 (R-21): Keep takes the question back, also for the next launch, and the steps are as they
+/// were.
+#[test]
+fn a_kept_meeting_is_not_asked_about_again() {
+    let mut place = Place::new("asked-kept");
+    let id = place.meeting();
+    let steps = place.store.steps(&id).unwrap();
+    place.store.ask_delete(&id).unwrap();
+    place.store.keep(&id).unwrap();
+    place.relaunch();
+    assert!(place.store.asked_delete().unwrap().is_empty());
+    assert_eq!(place.store.steps(&id).unwrap(), steps);
+}
+
+/// AC-17 (R-21, R-42): Delete, the answer to the question, wins over it at the next launch.
+#[test]
+fn a_delete_after_the_question_is_done_by_the_next_launch() {
+    let mut place = Place::new("asked-deleted");
+    let id = place.meeting();
+    place.store.ask_delete(&id).unwrap();
+    place.store.to_delete(&id, 9_000).unwrap();
+    place.relaunch();
+    assert!(place.store.asked_delete().unwrap().is_empty());
+    assert_eq!(place.store.meeting(&id).unwrap(), None);
+    assert!(!place.sound(&id).exists());
+}
