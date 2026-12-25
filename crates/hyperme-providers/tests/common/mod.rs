@@ -106,31 +106,9 @@ pub async fn serve(
 pub async fn serve_greeting(
     reject_with: Option<u16>,
     greeting: Vec<Reply>,
-    reply: impl FnMut(&Got) -> Vec<Reply> + Send + 'static,
-) -> (String, JoinHandle<Seen>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    serve_on(listener, reject_with, greeting, reply)
-}
-
-/// [`serve_greeting`] whose side of the connection holds 64 KB unread (#1481). Left to itself Linux
-/// took 14 MB, so a server that stopped reading was never noticed.
-pub fn serve_small(
-    greeting: Vec<Reply>,
-    reply: impl FnMut(&Got) -> Vec<Reply> + Send + 'static,
-) -> (String, JoinHandle<Seen>) {
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.set_recv_buffer_size(64 * 1024).unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    serve_on(socket.listen(1).unwrap(), None, greeting, reply)
-}
-
-#[allow(clippy::result_large_err)]
-fn serve_on(
-    listener: tokio::net::TcpListener,
-    reject_with: Option<u16>,
-    greeting: Vec<Reply>,
     mut reply: impl FnMut(&Got) -> Vec<Reply> + Send + 'static,
 ) -> (String, JoinHandle<Seen>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("ws://{}/v2", listener.local_addr().unwrap());
     let handle = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();

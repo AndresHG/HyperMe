@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Got, Reply, serve_small, started_then};
+use common::{Got, Reply, serve, serve_greeting, started_then};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::dictation::{Engine, Event, Parts, Settings, Status, fixed};
 use hyperme_core::fallback::Fallback;
@@ -24,7 +24,7 @@ use tokio::time::{Instant, timeout};
 
 /// One second of audio.
 const SECOND: usize = 24_000;
-/// More seconds of audio (14 MB) than the client's buffer and the server's small one hold.
+/// More seconds of audio than the buffers of both ends hold (14 MB; Linux grows them to 10 MB).
 const SECONDS: usize = 300;
 
 /// The speech the app builds for `provider`, at `endpoint`, with no fallback.
@@ -48,16 +48,21 @@ fn speech(provider: &str, model: &str, endpoint: &str) -> Speech {
     Fallback::alone(Arc::new(any::speech(&config, &keys).unwrap()))
 }
 
-/// A Speechmatics server that reads up to the first audio and then nothing.
-async fn stalled_speechmatics() -> Speech {
-    let (base, _server) = serve_small(
-        Vec::new(),
-        started_then(|got| match got {
-            Got::Binary(_) => vec![Reply::Stall],
+/// A Speechmatics server that reads up to the first audio, says so and then reads nothing.
+async fn stalled_speechmatics() -> (Speech, mpsc::UnboundedReceiver<()>) {
+    let (first, heard) = mpsc::unbounded_channel();
+    let (base, _server) = serve(
+        None,
+        started_then(move |got| match got {
+            Got::Binary(_) => {
+                let _ = first.send(());
+                vec![Reply::Stall]
+            }
             _ => vec![],
         }),
-    );
-    speech("speechmatics", "melia-1", &base)
+    )
+    .await;
+    (speech("speechmatics", "melia-1", &base), heard)
 }
 
 /// What happened, and when, on the real clock.
@@ -178,7 +183,7 @@ struct Dictation {
 }
 
 impl Dictation {
-    /// A dictation on the stalled server, begun, with no longest length but `max_length`.
+    /// A dictation of at most `max_length` whose server has taken the first second and stalled.
     async fn begin(max_length: Duration) -> Self {
         let (events, events_rx) = mpsc::channel(64);
         let (status_tx, status) = mpsc::unbounded_channel();
@@ -186,9 +191,10 @@ impl Dictation {
         settings.min_hold = Duration::ZERO;
         settings.max_length = max_length;
         let (log, kept) = (Log::default(), Arc::default());
+        let (speech, mut heard) = stalled_speechmatics().await;
         let parts = Parts {
             mic: Mic(Arc::clone(&log)),
-            providers: fixed(stalled_speechmatics().await, NoCleanup),
+            providers: fixed(speech, NoCleanup),
             inserter: NoPaste,
             focus: NoFocus,
             history: Kept(Arc::clone(&kept)),
@@ -196,6 +202,9 @@ impl Dictation {
         };
         tokio::spawn(Engine::new(parts, settings, status_tx).run(events_rx));
         events.send(Event::KeyDown).await.unwrap();
+        // Until the session is open the audio waits in memory, and nothing can stall.
+        events.send(Event::Audio(vec![3; SECOND])).await.unwrap();
+        heard.recv().await.expect("the server heard nothing");
         Dictation {
             events,
             status,
@@ -263,7 +272,7 @@ async fn a_release_ends_a_stalled_dictation_with_its_audio_kept() {
     };
     assert!(retry, "{message}");
     assert!(message.contains("the connection dropped"), "{message}");
-    assert_eq!(*d.kept.lock().unwrap(), SECONDS * SECOND);
+    assert_eq!(*d.kept.lock().unwrap(), (1 + SECONDS) * SECOND);
     // And the next one starts.
     d.events.send(Event::KeyDown).await.unwrap();
     d.until(AT_ONCE, |s| *s == Status::Recording).await;
@@ -311,11 +320,12 @@ async fn every_provider_gives_up_on_a_stalled_send() {
             _ => vec![],
         }
     };
-    let (openai, _a) = serve_small(Vec::new(), stall_on("input_audio_buffer.append"));
+    let (openai, _a) = serve(None, stall_on("input_audio_buffer.append")).await;
     let model = "assemblyai-stt-3-7-realtime";
     let begin = json!({"type": "Begin", "id": "test", "expires_at": 0,
         "configuration": {"model": model}});
-    let (assemblyai, _b) = serve_small(vec![Reply::Json(begin)], stall_on("no message"));
+    let (assemblyai, _b) =
+        serve_greeting(None, vec![Reply::Json(begin)], stall_on("no message")).await;
     let gives_up = async |speech: Speech| {
         let mut session = speech.open().await.unwrap();
         let sending = async {
@@ -330,7 +340,7 @@ async fn every_provider_gives_up_on_a_stalled_send() {
             .expect_err("the server took nothing")
     };
     let errors: [Error; 3] = tokio::join!(
-        gives_up(stalled_speechmatics().await),
+        gives_up(stalled_speechmatics().await.0),
         gives_up(speech("openai-speech", "gpt-live-transcribe", &openai)),
         gives_up(speech("assemblyai", model, &assemblyai)),
     )
