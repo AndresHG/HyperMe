@@ -146,6 +146,8 @@ tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_ans
 tests="$tests deep_ask_answered_by_voice deep_ask_lets_go_of_the_keyboard"
 # Slice 7b: the project's own tool servers.
 tests="$tests deep_servers_start_only_on_a deep_servers_changed_ask_again"
+# #1587: a recording that stops by itself is said over a Draft and over a deep task that runs.
+tests="$tests deep_draft_form_under_a_stopped_recording deep_draft_run_under_a_stopped_recording"
 # Spec 1291 AC-11: they move the clock on, so only those that start HyperMe again come after it.
 tests="$tests deep_draft_gives_way_to_a_join deep_draft_lands_under_a_join deep_ask_keeps_its_words_under_a_join"
 # The last of its start: each ends HyperMe and starts it again.
@@ -7013,6 +7015,56 @@ deep_ask_keeps_its_words_under_a_join() {
   why=$(ask_ends "$why" "$mark")
   deep_clear
   report "$t" "$why"
+}
+# #1587, spec 1293 AC-5: a recording that stops because nothing red shows says so at once over a Draft
+# whose Edit form is open, touched just now; put away, the form is back with every word.
+deep_draft_form_under_a_stopped_recording() {
+  local t=deep_draft_form_under_a_stopped_recording why="" typed="Friday at noon is better."
+  if [ -z "$(meet_begin)" ]; then why="no meeting began: $(rig_get /rig/meeting)"; fi
+  [ -n "$why" ] || why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft panel 20 s after Draft: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "Edit"
+    until_n 5 form_open || why="no Edit form: $(pill_text)"
+    form_type "$typed"
+    meet sign/fails > /dev/null
+    meet icon/gone > /dev/null
+    until_n 15 meet_closed || why="${why:-it goes on with nothing red on the screen: $(rig_get /rig/meeting)}"
+    until_n 5 meet_told "Recording stopped" || why="${why:-it is not said over the form: $(pill_text)}"
+    clear_pill
+    until_n 10 form_open || why="${why:-the form is not back: $(pill_text)}"
+    [ "$(form_text)" = "$typed" ] || why="${why:-the form came back with '$(form_text)'}"
+  fi
+  deep_clear
+  meet_report "$t" "$why"
+}
+# The same over a deep task that runs, while the user dictates: the dictation is whole, then it is
+# said, the run lives on under it, and its card is back after it.
+deep_draft_run_under_a_stopped_recording() {
+  local t=deep_draft_run_under_a_stopped_recording why="" was
+  if [ -z "$(meet_begin)" ]; then why="no meeting began: $(rig_get /rig/meeting)"; fi
+  [ -n "$why" ] || why=$(deep_running)
+  if [ -z "$why" ]; then
+    was=$(newest_done)
+    # The red icon alone keeps it going, so it stops 5 s after that goes too.
+    meet sign/fails > /dev/null
+    why=$(deep_hold)
+    until_fast 30 dictating || why="${why:-no dictation 3 s after the press}"
+    meet icon/gone > /dev/null
+    until_n 9 meet_closed || why="${why:-it did not stop while the key was held: $(rig_get /rig/meeting)}"
+    sleep 1
+    if meet_told "Recording stopped"; then why="${why:-it came over the dictation}"; fi
+    dictating || why="${why:-not measured: no dictation any more a second after it stopped}"
+    until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
+    until_n 20 meet_told "Recording stopped" || why="${why:-it is not said after the dictation: $(pill_text)}"
+    if deep_quiet; then why="${why:-the run ended under it}"; fi
+    clear_pill
+    until_n 10 pill_button "Stop" || why="${why:-the running card is not back: $(pill_text)}"
+    press_pill "Stop"
+    until_n 5 deep_back || why="${why:-the quick draft is not back after Stop: $(pill_text)}"
+  fi
+  deep_clear
+  meet_report "$t" "$why"
 }
 # --- Spec 1291 slice 3b: Remind me later in Home and the quick panel ------------------------------
 # state_verdict (<what> <wanted> <got>)...: each is exactly as wanted. Says each fault.

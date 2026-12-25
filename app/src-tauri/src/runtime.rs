@@ -107,6 +107,9 @@ struct Shared {
     gave_way: Option<pill::Card>,
     /// The card on screen came back after an alert: it holds no keys (spec 1291 R-6).
     came_back: bool,
+    /// The notice that a recording stopped, until the user answers it (spec 1293), and whether it
+    /// was on the panel.
+    stopped: Option<(pill::Card, bool)>,
     /// "<provider> keeps failing", waiting for the dictation to end (specs/96, R-28).
     fallback_notice: Option<pill::Card>,
     /// How many of [`ToCome`] there are.
@@ -333,6 +336,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         card_touched: Instant::now(),
         gave_way: None,
         came_back: false,
+        stopped: None,
         fallback_notice: None,
         to_come: 0,
         command: pill::CommandSlot::default(),
@@ -1828,6 +1832,72 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
     }
 }
 
+/// Says that a recording stopped, or did not start (spec 1293). It shows as soon as it may
+/// ([`pill::stopped_may_show`]), leaves its mark until then, and is back after whatever takes its
+/// place, until the user answers it. Looked at each moment while it waits: what it waits for ends
+/// in many ways, and none may leave it unsaid.
+pub fn say_stopped(app: &AppHandle, card: pill::Card) {
+    let waits_already = lock(app).stopped.replace((card, false)).is_some();
+    if !show_stopped(app) {
+        own_marked(app, &pill::OwnCard::stopped());
+    }
+    if waits_already {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(BUSY_POLL).await;
+            if lock(&app).stopped.is_none() {
+                return;
+            }
+            show_stopped(&app);
+        }
+    });
+}
+
+/// Shows the notice of [`say_stopped`] if it waits and may show now. Whether it did.
+fn show_stopped(app: &AppHandle) -> bool {
+    let may = |shared: &Shared| {
+        let Some((_, seen)) = &shared.stopped else {
+            return false;
+        };
+        let kind = shared.view.as_ref().map(|v| v.kind);
+        // What the user has just asked for, or is reading, comes first; it is over soon.
+        let soon = shared.command_pending.is_some()
+            || shared.edited.is_some()
+            || shared.to_come > 0
+            || (shared.view.as_ref())
+                .is_some_and(|v| v.kind != "card" && v.hide_after_ms.is_some());
+        let typing = key_holder() != pill::KeyHolder::Nobody
+            && crate::tasks::input().key < pill::TYPING_PAUSE;
+        !shared.busy
+            && !soon
+            && kind != Some(crate::sheet_panel::KIND)
+            && !crate::native_bubble::mac::dragging()
+            && pill::stopped_may_show(
+                shared.card.card(),
+                *seen,
+                typing,
+                draft_parked(shared),
+                shared.gave_way.is_some(),
+            )
+    };
+    let card = {
+        let shared = lock(app);
+        shared
+            .stopped
+            .as_ref()
+            .map(|(card, _)| card.clone())
+            .filter(|_| may(&shared))
+    };
+    let Some(card) = card else {
+        return false;
+    };
+    let own = Some(pill::OwnCard::stopped());
+    show_card_as(app, card, false, false, own, may, |_| {}) == CardFate::Shown
+}
+
 /// What is on the panel, for [`say_alert`] (specs/1291-alerts, R-6). `morning_due`: today's morning
 /// card is about to rise (R-12); one that waits under an alert is read here.
 fn alert_conditions(shared: &Shared, morning_due: bool) -> hyperme_core::alerts::Conditions {
@@ -2133,7 +2203,17 @@ fn own_answered(app: &AppHandle, serial: Option<u64>) -> bool {
         match alert_up(&shared).cloned() {
             // Written down while it is still on screen, so it cannot rise again in between.
             Some(up) => Err(up),
-            None => Ok(shared.own.take()),
+            None => {
+                let own = shared.own.take();
+                if own.as_ref().is_some_and(pill::OwnCard::is_stopped) {
+                    // One that came meanwhile still waits.
+                    let shared = &mut *shared;
+                    let on = shared.card.card();
+                    shared.stopped.take_if(|(card, _)| Some(&*card) == on);
+                    shared.card_touched = Instant::now();
+                }
+                Ok(own)
+            }
         }
     };
     let own = match own {
@@ -2313,16 +2393,19 @@ fn show_card_as(
     may: impl FnOnce(&Shared) -> bool,
     shown: impl FnOnce(u64),
 ) -> CardFate {
+    let stopped = own.as_ref().is_some_and(pill::OwnCard::is_stopped);
     let generation = {
         let mut shared = lock(app);
         if !may(&shared) {
             return CardFate::Refused;
         }
         let is_alert = own.as_ref().is_some_and(pill::OwnCard::is_alert);
+        // What it takes the place of comes back after it.
+        let borrows = is_alert || stopped;
         // A command's step is armed a moment before its card shows: an alert would end it. The step
         // of a Draft on screen is parked with it below (spec 1291 R-6).
         let armed = shared.command.current();
-        if is_alert && armed.is_some_and(|s| !pill::shows_command(shared.card.card(), s)) {
+        if borrows && armed.is_some_and(|s| !pill::shows_command(shared.card.card(), s)) {
             return CardFate::Refused;
         }
         // Spec 577 R-8f: held also while a Draft shows or is parked. Not an alert, which waits as
@@ -2336,7 +2419,7 @@ fn show_card_as(
         let meeting = matches!(card, pill::Card::Morning(_))
             && (shared.own.as_ref()).is_some_and(pill::OwnCard::names_a_meeting);
         let holds = holds || meeting;
-        if let Some(own) = own.as_ref().filter(|_| holds && !is_alert && !update) {
+        if let Some(own) = own.as_ref().filter(|_| holds && !borrows && !update) {
             shared.held.push((card, own.clone()));
             return CardFate::Held;
         }
@@ -2386,6 +2469,9 @@ fn show_card_as(
         };
         if !update {
             shared.question_card = question;
+            if let Some((_, seen)) = shared.stopped.as_mut().filter(|_| stopped) {
+                *seen = true;
+            }
             let text = !is_alert && shared.gave_way.take_if(|text| *text == card).is_some();
             let draft = matches!(&card, pill::Card::Command(view)
                 if shared.restoring.as_ref().is_some_and(|(serial, _)| *serial == view.serial));
@@ -2394,11 +2480,11 @@ fn show_card_as(
             }
             // An edit's text gives its place to the alert, and is back whole after it (spec 1291
             // R-6): kept until the show that brings it back, so nothing in between loses it.
-            if is_alert && shared.card.card().is_some_and(pill::Card::is_text) {
+            if borrows && shared.card.card().is_some_and(pill::Card::is_text) {
                 shared.gave_way = shared.card.card().cloned();
             }
             // So does the morning card, and waits as any that rises on its own (R-12).
-            if is_alert
+            if borrows
                 && let Some(own) = &replaced_own
                 && let Some(card @ pill::Card::Morning(_)) = shared.card.card().cloned()
             {
@@ -2537,7 +2623,8 @@ fn show_card_as(
     shadow(app, pill::wants_shadow("card"));
     // An edit's card (spec 151), a draft's Edit form (spec 381) and a Draft in the sheet's frame
     // (spec 577 R-8) stay until the user answers them.
-    if timed || !card.lingers() {
+    // So does the notice that a recording stopped (spec 1293).
+    if timed || stopped || !card.lingers() {
         return CardFate::Shown;
     }
     let app = app.clone();
@@ -4674,7 +4761,9 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
             sheet_ended,
             !replaced,
             shared.busy,
-            shared.panel.card_message.is_some() || shared.gave_way.is_some(),
+            shared.panel.card_message.is_some()
+                || shared.gave_way.is_some()
+                || shared.stopped.is_some(),
             draft_parked(&shared),
             shared.draft_writes.run_view().is_some(),
             shared.fallback_notice.is_some(),
@@ -4699,8 +4788,12 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
 /// card kept (Q-1), then a draft a command's card parked (Q-3), back in its Edit form with the
 /// edits but without the keyboard until it is clicked, so a timer never takes the user's typing
 /// (reviews of PR 568), then an edit's text an alert took the place of (spec 1291 R-6), then a
-/// waiting fallback notice. Returns whether something showed.
+/// waiting fallback notice. Before them all, that a recording stopped (spec 1293). Returns whether
+/// something showed.
 fn after_kept_panel(app: &AppHandle) -> bool {
+    if show_stopped(app) {
+        return true;
+    }
     enum Rises {
         Message(View),
         Draft(Box<(pill::CommandView, Option<crate::voice_commands::Step>)>),

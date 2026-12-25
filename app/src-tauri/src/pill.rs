@@ -1693,6 +1693,8 @@ pub fn alert_place(
 ) -> hyperme_core::alerts::Place {
     use hyperme_core::alerts::Place;
     let done = matches!(card, Some(Card::Command(view)) if view.step == CommandStep::Done);
+    // It stays until it is answered, so a meeting to join passes it, and it is back after.
+    let stays = own.is_some_and(OwnCard::is_stopped);
     match card {
         None => Place::Free,
         Some(_) if own.is_some_and(OwnCard::is_alert) => Place::Free,
@@ -1709,12 +1711,44 @@ pub fn alert_place(
         },
         Some(card) => Place::Card {
             // Nor a second text: only one is kept.
-            untouched: if card.lingers() || done || (text_waits && card.is_text()) {
+            untouched: if !stays && (card.lingers() || done || (text_waits && card.is_text())) {
                 std::time::Duration::ZERO
             } else {
                 untouched
             },
         },
+    }
+}
+
+/// How long the user has typed nothing in a Draft's form or a deep task's question before the notice
+/// that a recording stopped takes its place.
+#[cfg(target_os = "macos")]
+pub const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the notice that a recording stopped may take the place of `card` (spec 1293): losing part
+/// of a meeting without knowing is lost data, so it does not wait for a card that can stay. A Draft,
+/// a deep task's card and an edit's text give way, since they come back whole, unless the user is
+/// `typing` in them or their place to wait is taken (`parked`, `text_waits`). Any other command's
+/// card, an answer and "Transcribe?" would be lost, and go by themselves soon. Once it was `seen`, it
+/// only comes back to an empty panel.
+#[cfg(target_os = "macos")]
+pub fn stopped_may_show(
+    card: Option<&Card>,
+    seen: bool,
+    typing: bool,
+    parked: bool,
+    text_waits: bool,
+) -> bool {
+    match card {
+        None => true,
+        Some(_) if seen => false,
+        Some(Card::Command(view)) if view.sheet_frame => {
+            let comes_back =
+                view.working == Some(Working::Deep) || (view.draft.is_some() && !parked);
+            comes_back && !typing
+        }
+        Some(Card::Command(_) | Card::Meeting(_) | Card::Answer(_)) => false,
+        Some(card) => !(text_waits && card.is_text()),
     }
 }
 
@@ -2111,7 +2145,8 @@ pub struct OwnCard {
     /// What the alert is about (spec 1291), and the to-dos the morning card is the alert of
     /// (R-12). `None` for the other cards that rise on their own.
     pub alert: Option<AlertUp>,
-    /// It is back after an alert took its place: it holds no keys (spec 1291 R-6).
+    /// It holds no keys: it is back after an alert took its place (spec 1291 R-6), or is the notice
+    /// that a recording stopped.
     pub back: bool,
 }
 
@@ -2194,6 +2229,8 @@ pub fn alert_mark(key: &str) -> (String, hyperme_core::waiting_mark::WaitingKind
 
 /// The key of the alert of a to-do or a meeting ([`OwnCard::moments`]).
 const MOMENTS: &str = "card:moments";
+/// The key of the notice that a recording stopped ([`OwnCard::stopped`]).
+const STOPPED: &str = "card:recording";
 
 impl OwnCard {
     /// The morning card: its items are in Today. `moments`: the to-dos' moments it is the alert of
@@ -2239,6 +2276,21 @@ impl OwnCard {
     /// Whether it is the alert of a to-do or a meeting, and not a card that stands for one.
     pub fn is_alert(&self) -> bool {
         self.key == MOMENTS
+    }
+
+    /// The notice that a recording stopped, or did not start (spec 1293). It takes clicks only, so it
+    /// takes no key from what the user is typing.
+    pub fn stopped() -> Self {
+        OwnCard {
+            key: STOPPED.to_owned(),
+            missed: Some(hyperme_core::waiting_mark::WaitingKind::Meeting),
+            alert: None,
+            back: true,
+        }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.key == STOPPED
     }
 
     /// Whether it is an alert that names a meeting: the morning card waits for it (spec 1291 R-12).
@@ -5267,6 +5319,40 @@ mod draft_card_tests {
         assert_eq!((freed(true), freed(false)), (Some(Freed::Kept), None));
     }
 
+    /// Spec 1293: the notice that a recording stopped takes at once the place of what comes back
+    /// whole, never of what would be lost or of what the user types in.
+    #[test]
+    fn a_stopped_recording_is_said_over_a_draft_and_a_deep_task() {
+        let shows = |card: &Card, typing, parked| {
+            stopped_may_show(Some(card), false, typing, parked, false)
+        };
+        let mut run = crate::mail_draft::writing();
+        run.working = Some(Working::Deep);
+        let run = Card::Command(run);
+        let draft = card(true, "Hi");
+        assert!(stopped_may_show(None, true, false, true, true));
+        assert!(shows(&draft, false, false) && shows(&run, false, true));
+        assert!(!shows(&draft, true, false) && !shows(&run, true, false));
+        // Only one Draft can wait: a second would be lost.
+        assert!(!shows(&draft, false, true));
+        for lost in [
+            crate::mail_draft::writing(),
+            crate::mail_draft::saving(),
+            crate::mail_draft::failed_view("No draft", "offline", true),
+        ] {
+            assert!(!shows(&Card::Command(lost), false, false));
+        }
+        let text = super::edited_card("Short.");
+        assert!(stopped_may_show(Some(&text), false, false, false, false));
+        assert!(!stopped_may_show(Some(&text), false, false, false, true));
+        // Seen once, it covers nothing any more.
+        for on in [&draft, &run, &text] {
+            assert!(!stopped_may_show(Some(on), true, false, false, false));
+        }
+        let own = OwnCard::stopped();
+        assert!(own.is_stopped() && own.back && !own.is_alert() && own.missed.is_some());
+    }
+
     /// Spec 507 AC-3, spec 27 R-23: a card's second button takes its step by the command's serial,
     /// once, and only from the card on the panel.
     #[test]
@@ -5348,6 +5434,20 @@ mod draft_card_tests {
             }));
             assert_eq!(place(&Card::Command(run.clone()), false), draft(held));
         }
+        // The notice that a recording stopped stays, so a meeting to join passes it (spec 1293).
+        let stopped = OwnCard::stopped();
+        let notice = Card::Alert(AlertView {
+            title: "Recording stopped".into(),
+            detail: String::new(),
+            action: "Open".into(),
+            link: None,
+            copy: None,
+            later: None,
+        });
+        assert_eq!(
+            alert_place(Some(&notice), Some(&stopped), false, false, untouched),
+            Place::Card { untouched }
+        );
         let lingers = Place::Card {
             untouched: std::time::Duration::ZERO,
         };

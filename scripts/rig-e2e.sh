@@ -152,7 +152,7 @@ finish() {
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
 # app again on the same folder. Spec 507's `deep`, no press: the small stand-in for Claude Code
 # (fake_agent, built beside the app) in deep/agent, an invented project in deep/project, and Gmail
-# saving without asking. `deepred`, no press: the same with the invented mails, project and agent of
+# saving without asking; Meetings is on as in `meetings` (#1587). `deepred`, no press: the same with the invented mails, project and agent of
 # the red team (rig/deep/attacks.json).
 # Spec 1293's `meetings`, one press and no Google account: Meetings is on (HYPERME_MEETINGS), its
 # streams and recognizer are made up, and the cleanup stand-in answers with notes a request that
@@ -205,7 +205,7 @@ scenario() {
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
-    if [ "$1" = meetings ]; then echo 'meetings = true'; fi
+    if [ "$1" = meetings ] || [ "$1" = deep ]; then echo 'meetings = true'; fi
     if [ "$1" = stall ]; then printf 'hide_hyper = true\nmax_length_s = 18\n'; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
@@ -437,7 +437,8 @@ launch() {
   local meetings="" idle_ms idle_env=() hold_ms
   unset HYPERME_NATIVE_PANEL
   if [ "$started" = websheet ] || [ "${web_panel:-}" = 1 ]; then export HYPERME_NATIVE_PANEL=0; fi
-  if [ "$started" = meetings ]; then meetings=1; fi
+  # `deep` too: a recording that stops while a deep task runs (#1587).
+  if [ "$started" = meetings ] || [ "$started" = deep ]; then meetings=1; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")

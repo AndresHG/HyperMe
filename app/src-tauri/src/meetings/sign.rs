@@ -27,7 +27,7 @@ use tokio::sync::oneshot;
 use super::Place as AskedIn;
 use super::mac::{Meetings, delete, go_on, keep, macos_asks, stop};
 use crate::permission_notice::mac::microphone_off;
-use crate::pill::{AlertView, Card, OwnCard};
+use crate::pill::{AlertView, Card};
 use crate::{icon, native_bubble};
 
 /// How often it is drawn and looked at.
@@ -137,11 +137,12 @@ pub(super) fn say(title: &str, line: &str) {
     });
 }
 
-/// Shows it beside Hyper, apart from the caller: a card waits for the main thread.
+/// Shows it beside Hyper, over a Draft or a deep task too, apart from the caller: a card waits for the
+/// main thread.
 pub(super) fn alert(card: AlertView) {
     let Some(app) = APP.get() else { return };
     tauri::async_runtime::spawn_blocking(move || {
-        crate::runtime::rise_on_its_own(app, Card::Alert(card), OwnCard::alert("meeting"));
+        crate::runtime::say_stopped(app, Card::Alert(card));
     });
 }
 
