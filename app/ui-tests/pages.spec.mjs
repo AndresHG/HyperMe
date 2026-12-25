@@ -1265,6 +1265,24 @@ for (const history of [false, true]) for (const count of [0, 1]) test(`history-$
   await expect(rows).toHaveCount(1);
 });
 
+// #1347: a search that finds nothing still finds nothing when a dictation ends; once it is
+// cleared, the dictation is there.
+test('history-search-with-no-match-lists-no-new-one', async ({ page }) => {
+  await failedHistory(page, 0, true);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#more')).toHaveText('No dictations yet.');
+  await page.locator('#search').fill('zzz');
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+  const asked = (await invokes(page, 'home_page')).length;
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect.poll(async () => (await invokes(page, 'home_page')).length).toBe(asked + 1);
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+  await expect(page.locator('#list .row')).toHaveCount(0);
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+  await page.locator('#search').fill('');
+  await expect(page.locator('#list .row')).toHaveCount(1);
+});
+
 // #1347: of two reads for two changes, the first with nothing yet and the second with the
 // dictation, the second one's row is listed. And a read that still has the row the user deletes
 // meanwhile does not bring it back.
