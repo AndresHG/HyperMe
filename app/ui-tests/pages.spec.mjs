@@ -768,7 +768,15 @@ async function historyScroller(page, words = WIDE) {
     window.__asked = -Infinity;
     main.addEventListener('scroll', () => window.__heard.push(performance.now()), { passive: true });
     Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(to) { window.__writes.push({ to, when: performance.now(), quiet: performance.now() - (window.__heard.at(-1) ?? -Infinity), unheard: window.__asked > (window.__heard.at(-1) ?? -Infinity) }); d.set.call(this, to); } });
-    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    // The frames the browser draws, for the page too: the stand-in clock makes each a 16 ms timer,
+    // which goes on while nothing is drawn (#1478).
+    const { builtins } = globalThis.__pwClock;
+    window.requestAnimationFrame = (f) => builtins.requestAnimationFrame(f);
+    window.cancelAnimationFrame = (id) => builtins.cancelAnimationFrame(id);
+    const frame = () => new Promise((r, fail) => {
+      const none = setTimeout(() => fail(new Error('the browser drew no frame for 5 s')), 5000);
+      requestAnimationFrame(() => { clearTimeout(none); setTimeout(r); });
+    });
     const top = () => main.getBoundingClientRect().top;
     const entries = () => [...document.querySelectorAll('#list .day, #list .row')].map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
     const holes = (all) => all.slice(1).filter((r, i) => Math.abs(r.top - all[i].bottom) > 1).length;
