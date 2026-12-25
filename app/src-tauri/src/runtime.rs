@@ -28,7 +28,7 @@ use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::log_file::{self, RotatingFile};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
-use hyperme_platform::paste::macos::{MacFocus, MacPasteboard, inserter};
+use hyperme_platform::paste::macos::{MacFocus, inserter};
 use hyperme_platform::sounds::{START_SOUND, SystemSounds};
 use hyperme_platform::timing::{FileTimingLog, Names};
 use hyperme_platform::trace_store::{Labels, TraceSettings, TraceStore};
@@ -404,6 +404,11 @@ pub fn refresh_usage(app: &AppHandle) {
     });
 }
 
+/// The places of the queue that sound and keys share (#1485): about 21 minutes of 20 ms blocks,
+/// twice the longest length a user can set, and 1,024 that `Pipeline::push` leaves to the keys. Its
+/// memory is taken as it fills, 63 MB at most.
+const QUEUE: usize = 65_536;
+
 fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String> {
     let dir = data_dir(app);
     let config = config(app).map_err(|e| format!("Config: {e}"))?;
@@ -432,9 +437,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     }
     open_history(&history, &dir, &config);
 
-    let (events, events_rx) = mpsc::channel(1024);
-    // The microphone's frames pass through a task that feeds the level meter.
-    let (mic_tx, mic_rx) = mpsc::channel(1024);
+    let (events, events_rx) = mpsc::channel(QUEUE);
     // The gate's measuring build (spec 391, slice 1a) runs beside the owner's copy and sends the
     // presses of both keys nowhere. Since T-1 a test copy starts no key listener unless started
     // with `HYPERME_DEV_KEYS=1`, so its idle costs leave out the listeners' event taps.
@@ -479,7 +482,8 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     } else {
         Duration::ZERO
     };
-    let mic = CpalMicrophone::with_settings(mic_tx, SAMPLE_RATE, microphones, last_microphone);
+    let mic =
+        CpalMicrophone::with_settings(events.clone(), SAMPLE_RATE, microphones, last_microphone);
     // The first dictation would otherwise build the stream on key-down (#441); only with the
     // permission granted, so a launch never prompts.
     mic.prepare(hyperme_platform::permissions::microphone().granted());
@@ -535,11 +539,13 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let dictionary_updates = engine.dictionary_updates();
     let (pasted_tx, pasted_rx) = mpsc::unbounded_channel();
     engine.tell_pasted(pasted_tx);
+    let (sound_tx, sound_rx) = mpsc::channel(4);
+    engine.tell_sound(sound_tx);
     tauri::async_runtime::spawn(after_paste(app.clone(), pasted_rx));
     // The first dictation would otherwise start Core Audio on key-down (#250).
     hyperme_platform::microphone::warm_up();
     tauri::async_runtime::spawn(engine.run(events_rx));
-    tauri::async_runtime::spawn(forward_audio(app.clone(), mic_rx, events.clone()));
+    tauri::async_runtime::spawn(show_levels(app.clone(), sound_rx));
     tauri::async_runtime::spawn(show_statuses(app.clone(), status_rx));
     if let Some(taps) = std::env::var("HYPERME_PERF_TAPS")
         .ok()
@@ -634,7 +640,8 @@ fn warm_commands(app: &AppHandle) {
 
 /// The quick-sheet shortcut (spec 391, R-6, QS-4): only when not turned off, and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
 /// Right Option, and is then not listened to until another is chosen in Settings). Each press
-/// opens the sheet with the cursor in the ask box, or closes it.
+/// opens the sheet with the cursor in the ask box, or closes it, and does not reach the app in
+/// front (#1493).
 fn sheet_shortcut_listener(
     permit: &global_keys::Permit,
     app: &AppHandle,
@@ -646,7 +653,7 @@ fn sheet_shortcut_listener(
     }
     // Turned off in Settings: nothing is listened to.
     let shortcut = config.dictation.sheet_shortcut()?;
-    let (tx, mut rx) = mpsc::channel(8);
+    let (tx, heard) = mpsc::channel(8);
     let listener = match global_keys::listen(permit, &shortcut, tx) {
         Ok(listener) => listener,
         Err(error) => {
@@ -654,12 +661,18 @@ fn sheet_shortcut_listener(
             return None;
         }
     };
+    // Held back from the app in front too, and acted on whichever tells of the press (#1493).
+    let held = global_keys::hold_back(permit, app, &shortcut);
     let app = app.clone();
+    // Opening the panel waits for the main thread, so it has a task of its own: `each_press` must
+    // take each report as it comes.
+    let (pressed, mut presses) = mpsc::channel(8);
+    tauri::async_runtime::spawn(global_keys::each_press(heard, held, move || {
+        let _ = pressed.try_send(());
+    }));
     tauri::async_runtime::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            if event == Event::KeyDown {
-                sheet_shortcut(&app);
-            }
+        while presses.recv().await.is_some() {
+            sheet_shortcut(&app);
         }
     });
     Some(listener)
@@ -685,6 +698,7 @@ fn sheet_shortcut(app: &AppHandle) {
                     label: ASK.to_owned(),
                     hide_after_ms: None,
                     retry: false,
+                    undo: None,
                 };
                 // The native panel's box already took the cursor (`ask_take_cursor`).
                 if sheet_still_shown(app, generation) && !crate::quick_panel::mac::enabled() {
@@ -747,8 +761,17 @@ pub fn rig_press(app: &AppHandle, hold: Duration) -> bool {
     true
 }
 
+/// #1486: an Esc an end-to-end test asks for (`POST /rig/esc`), sent where the key listener sends
+/// it. False before the app listens.
+#[cfg(feature = "rig")]
+pub fn rig_esc(app: &AppHandle) -> bool {
+    let events = lock(app).events.clone();
+    events.is_some_and(|events| events.try_send(Event::Esc).is_ok())
+}
+
 /// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
-/// a key-down `at` after the call and its key-up `hold` later, in order. With `mark`, each
+/// a key-down `at` after the call and its key-up `hold` later, in order, dropped as the listener's
+/// are when the queue is full (#1485). With `mark`, each
 /// key-down is stamped `press` in the `HYPERME_PERF_LOG` file. `perf_taps` and a rig scenario's
 /// keys (spec 671, R-27) both send theirs here.
 async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duration)>, mark: bool) {
@@ -759,10 +782,10 @@ async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duratio
         if mark {
             hyperme_platform::perf_marks::mark("press");
         }
-        let _ = events.send(Event::KeyDown).await;
-        let _ = events.send(Event::PressedAt(pressed)).await;
+        let _ = events.try_send(Event::KeyDown);
+        let _ = events.try_send(Event::PressedAt(pressed));
         tokio::time::sleep(hold).await;
-        let _ = events.send(Event::KeyUp).await;
+        let _ = events.try_send(Event::KeyUp);
     }
 }
 
@@ -1131,20 +1154,14 @@ fn field_watcher() -> &'static hyperme_platform::field_watcher::MacFieldWatcher 
     WATCHER.get_or_init(Default::default)
 }
 
-/// Passes each frame on to the state machine and sends the level to the pill (R-4).
-async fn forward_audio(
-    app: AppHandle,
-    mut frames: mpsc::Receiver<Event>,
-    events: mpsc::Sender<Event>,
-) {
+/// Sends the level of a dictation's sound to the pill (R-4).
+async fn show_levels(app: AppHandle, mut sound: mpsc::Receiver<Vec<i16>>) {
     let mut last = Instant::now() - LEVEL_EVERY;
     let mut bubble = crate::native_bubble::LevelGate::default();
-    while let Some(event) = frames.recv().await {
-        if let Event::Audio(frame) = &event
-            && last.elapsed() >= LEVEL_EVERY
-        {
+    while let Some(frame) = sound.recv().await {
+        if last.elapsed() >= LEVEL_EVERY {
             last = Instant::now();
-            let level = pill::level(frame);
+            let level = pill::level(&frame);
             // Spec 391, R-48, R-51: while Hyper draws the dictation, hands-free included, the
             // page draws no bars, so it gets no level (review of PR 506).
             if pill::page_wants_level(crate::native_bubble::mac::draws_dictation()) {
@@ -1156,9 +1173,6 @@ async fn forward_audio(
             if crate::native_bubble::mac::active() {
                 bubble_level(&app, &mut bubble, level);
             }
-        }
-        if events.send(event).await.is_err() {
-            return;
         }
     }
 }
@@ -2062,6 +2076,7 @@ fn show_card_as(
                 label: String::new(),
                 hide_after_ms: None,
                 retry: false,
+                undo: None,
             }),
         );
         // A card in the sheet's place (a command from the ask box): what was held while the
@@ -2405,6 +2420,11 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 Some(pill::CardAnswer::CommandSecond) => {
                     if let Some(serial) = command {
                         card_command_second(app.clone(), serial);
+                    }
+                }
+                Some(pill::CardAnswer::CommandThird) => {
+                    if let Some(serial) = command {
+                        card_command_third(app.clone(), serial);
                     }
                 }
                 Some(pill::CardAnswer::Pick(n)) => {
@@ -2751,10 +2771,12 @@ fn act_on_card(app: &AppHandle, serial: Option<u64>) {
     settle_for(app, serial);
     // Spec 151, R-18, R-19: the edited text the card holds goes to the clipboard.
     if let Some(text) = copy {
-        use hyperme_platform::paste::Pasteboard;
-        if let Err(error) = MacPasteboard.write_text(&text) {
-            set_status(app, &format!("Copy: {error}"));
-        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = inserter().copy(&text).await {
+                set_status(&app, &format!("Copy: {error}"));
+            }
+        });
         return;
     }
     match link.as_deref() {
@@ -3082,7 +3104,8 @@ fn arm_command_card(
     }
 }
 
-/// What a command card's answer leads to: the next card, or the card goes.
+/// What a command card's answer leads to: the next card, or the card goes. What took its place
+/// meanwhile (the sheet, a dictation, a newer card) stays (#1567, review).
 fn next_command_card(
     app: &AppHandle,
     next: Option<(crate::voice_commands::Step, pill::CommandView)>,
@@ -3091,7 +3114,11 @@ fn next_command_card(
         Some((step, view)) => arm_command_card(app, step, view),
         // A summary ends on the answer card, which lives on as any answer's (spec 381 R-22).
         None if lock(app).question_card => {}
-        None => settle(app),
+        None => settle_when(app, |shared| {
+            // "Writing a draft…" holds no step either, and always ends in a card of its own.
+            pill::command_card_left(shared.card.card(), shared.command.current())
+                && !writing_shown(shared)
+        }),
     }
 }
 
@@ -3113,7 +3140,16 @@ pub fn command_serial(app: &AppHandle) -> Option<u64> {
 /// Returns the view's generation, for [`card_still_shown`].
 pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) -> u64 {
     show_card(app, pill::Card::Command(view), false);
-    lock(app).generation
+    let mut shared = lock(app);
+    // #1567: the selected text goes with its own card. A step still held whose card is no longer on
+    // screen is under this one; a dictation may have refused this one, and then its card stays.
+    if let Some(serial) = shared.command.current()
+        && !pill::shows_command(shared.card.card(), serial)
+        && let Some(step) = shared.command.step_for_mut(serial)
+    {
+        crate::voice_commands::forget_text(step);
+    }
+    shared.generation
 }
 
 /// Whether the view shown at `generation` is still the one on the panel: nothing has replaced it
@@ -3146,6 +3182,19 @@ pub fn card_command_second(app: AppHandle, serial: u64) {
     settle(&app);
     tauri::async_runtime::spawn(async move {
         let next = crate::voice_commands::second(&app, step).await;
+        next_command_card(&app, next);
+    });
+}
+
+/// A command card's third button, or ⇧↵: Include the selected text (#1567).
+#[tauri::command]
+#[specta::specta]
+pub fn card_command_third(app: AppHandle, serial: u64) {
+    let Some(step) = lock(&app).command.take_for(serial) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let next = crate::voice_commands::third(&app, step).await;
         next_command_card(&app, next);
     });
 }
@@ -3399,6 +3448,7 @@ pub fn demo(app: &AppHandle, which: &str) {
             label: label.to_owned(),
             hide_after_ms: None,
             retry: false,
+            undo: None,
         },
     );
 }
@@ -4548,17 +4598,18 @@ pub fn pill_hands_free(app: AppHandle, stop: bool) {
     }
 }
 
-/// A click on the pill: Retry when it offers Retry (R-31); on the bead, Settings for now;
+/// A click on the pill: Retry when it offers Retry (R-31), or Undo (#1486); on the bead, Settings for now;
 /// nothing while hands-free, whose buttons have their own command; otherwise the state goes
 /// away.
 #[tauri::command]
 #[specta::specta]
 pub fn pill_clicked(app: AppHandle) {
-    let (retry, idle, locked, events) = {
+    let (retry, undo, idle, locked, events) = {
         let shared = lock(&app);
         let kind = shared.view.as_ref().map(|v| v.kind);
         (
             shared.view.as_ref().is_some_and(|v| v.retry),
+            shared.view.as_ref().and_then(|v| v.undo),
             // The bead, or its hover label (spec 391, R-3).
             crate::bubble::click_is_bead(kind),
             kind == Some("locked"),
@@ -4573,8 +4624,12 @@ pub fn pill_clicked(app: AppHandle) {
         return;
     }
     settle(&app);
-    if retry && let Some(events) = events {
-        let _ = events.try_send(Event::Retry(None));
+    let asked = match undo {
+        Some(id) => Some(Event::Undo(id)),
+        None => retry.then_some(Event::Retry(None)),
+    };
+    if let (Some(event), Some(events)) = (asked, events) {
+        let _ = events.try_send(event);
     }
 }
 
@@ -4612,6 +4667,7 @@ fn open_sheet(app: &AppHandle, in_box: bool) -> Option<u64> {
         label: String::new(),
         hide_after_ms: None,
         retry: false,
+        undo: None,
     };
     let generation = show_when(app, view, |shared| {
         !shared.busy && shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND)
@@ -4851,6 +4907,8 @@ fn follow_for_home(app: &AppHandle, status: &Status) {
             Status::Done { .. }
                 | Status::Copied { .. }
                 | Status::Failed { retry: true, .. }
+                // #1486: kept as cancelled.
+                | Status::CancelledKept { .. }
                 // Spec 151, R-28: an edit kept in the history.
                 | Status::Replaced { .. }
                 | Status::Edited { .. }
@@ -5037,6 +5095,8 @@ impl History for SharedHistory {
     }
 
     fn append(&mut self, id: DictationId, pcm: &[i16]) -> Result<(), Error> {
+        #[cfg(feature = "rig")]
+        crate::rig::hold_loop_now();
         self.inner().store()?.append(id, pcm)
     }
 
@@ -5054,6 +5114,14 @@ impl History for SharedHistory {
 
     fn failed(&mut self, id: DictationId, message: &str) -> Result<(), Error> {
         self.inner().store()?.failed(id, message)
+    }
+
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        self.inner().store()?.cancelled(id)
+    }
+
+    fn undo_over(&mut self, id: DictationId) -> Result<(), Error> {
+        self.inner().store()?.undo_over(id)
     }
 
     fn discard(&mut self, id: DictationId) -> Result<(), Error> {
@@ -5112,6 +5180,34 @@ mod tests {
         assert!(!menu_moves_keys(Some(crate::sheet_panel::KIND), true));
         assert!(!menu_moves_keys(None, false));
         assert!(!menu_moves_keys(Some("card"), false));
+    }
+
+    /// #1565: the app's code never writes the clipboard past `inserter()`, whose copy first drops
+    /// what HyperMe still has to put back; written past it, the text of an edited-text card can
+    /// be taken for a voice edit's late copy, and the clipboard put back over it.
+    #[test]
+    fn every_copy_goes_through_the_inserter() {
+        // Built here, so this test's own text never matches.
+        let write = [".write_", "text("].concat();
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut read = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    assert!(
+                        !text.contains(&write),
+                        "{} writes the clipboard itself",
+                        path.display()
+                    );
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 20, "only {read} files read");
     }
 
     /// Issue 561 (spec 1049 AC-10): words for the app are only copied while either of HyperMe's
@@ -5579,6 +5675,7 @@ mod tests {
             label: "Mac mic silent · used headset".into(),
             hide_after_ms: Some(4000),
             retry: false,
+            undo: None,
         };
         let sheet = Some(crate::sheet_panel::KIND);
         let (on_sheet, _) = kept_words(sheet, &Change::Keep, Some(line()), &done, false, true);

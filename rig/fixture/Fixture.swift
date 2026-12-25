@@ -14,7 +14,7 @@
 //   text len=<n>             the text field's text changed (its text is read by `value`)
 //   secure len=<n>           the secure field changed: its length only, never its text
 //   state <tag> active=<0|1> key=<0|1> front=<pid> responder=<text|secure|none> sel=<loc>,<len>
-//         text=<n> secure=<n>
+//         text=<n> secure=<n> secureinput=<0|1>   (whether macOS keeps keys from listeners now)
 //   mark <word>              written as asked, so the job can say which stretch it watches
 //   slow-paste sent=<n> read=<n>  a held ⌘V (below): the clipboard's change count when the key came
 //                                 and when the field was let read it
@@ -40,6 +40,7 @@
 // rig/probe/guard.sh), as the probe's fixture does.
 
 import AppKit
+import Carbon.HIToolbox
 
 let env = ProcessInfo.processInfo.environment
 // Two independent checks (rig/probe/guard.sh): the variables, and the machine. NSUserName reads
@@ -171,7 +172,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
             }
         case "state":
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-            write("state \(rest) active=\(NSApp.isActive ? 1 : 0) key=\(window.isKeyWindow ? 1 : 0) front=\(front) responder=\(responder()) sel=\(selection()) text=\(field.stringValue.count) secure=\(secure.stringValue.count)")
+            write("state \(rest) active=\(NSApp.isActive ? 1 : 0) key=\(window.isKeyWindow ? 1 : 0) front=\(front) responder=\(responder()) sel=\(selection()) text=\(field.stringValue.count) secure=\(secure.stringValue.count) secureinput=\(IsSecureEventInputEnabled() ? 1 : 0)")
         case "value":
             try? field.stringValue.write(toFile: rest, atomically: true, encoding: .utf8)
         case "clear":
