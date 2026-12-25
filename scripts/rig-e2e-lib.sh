@@ -74,6 +74,9 @@ tests="$tests the_no_key_card_opens_the_key_box"
 # #1086 (the owner, again "Sí, con botón"): "Commands could not start" opens Advanced at the
 # Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
 tests="$tests the_could_not_start_card_opens_advanced"
+# Spec 12 AC-12 and AC-14: "Hyper, remember …", in a start of its own (`knowledge`) with
+# HYPERME_KNOWLEDGE on, in this order: the first makes the page the other two write on.
+tests="$tests remember_unknown_name remember_a_fact remember_something_private"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -899,6 +902,108 @@ key_box_shown() {
   [ "$(js home "const p = document.querySelector('#commands');
     return !!p && p.classList.contains('on') && !!p.querySelector('input[aria-label=' + JSON.stringify($(jq -n --arg n "$scored_name key" '$n')) + ']')")" = true ]
 }
+# --- "Hyper, remember …" (spec 12, AC-12 and AC-14) ---
+
+# known <page>: that page of the start's knowledge folder; nothing when it is not there.
+known() { cat "${data_dir:-$work/data}/Knowledge/$1" 2> /dev/null; }
+known_has() { known "$1" | grep -qF -- "$2"; }
+known_lacks() { ! known_has "$1" "$2"; }
+# card_press <label>: the first button of the pill's card with those words in it, whatever key it
+# shows beside them.
+card_press() {
+  [ "$(js pill "const b = [...document.querySelectorAll('button')].find(b => b.textContent.includes($(jq -n --arg t "$1" '$t')) && !b.disabled);
+    if (b) b.click(); return !!b")" = true ]
+}
+# model_requests: how many the stand-in has answered, over every model.
+model_requests() { rig_get /rig/requests | jq '[.. | numbers] | add // 0' 2> /dev/null; }
+# remember_said <words>: types them, as the ask box does.
+remember_said() {
+  invoke remember sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$1" '$t')}"
+  answer remember > /dev/null
+}
+
+# AC-12 and R-25: an unknown name saves nothing before the user picks; the page is then made of the
+# kind they say.
+remember_unknown_name() {
+  local why=""
+  remember_said "Hyper, remember that Alex Example likes tea"
+  if ! until_n 15 page_has pill "Who or what is"; then
+    why="the card read: $(pill_text)"
+  elif grep -rqF "likes tea" "${data_dir:-$work/data}/Knowledge" 2> /dev/null; then
+    why="it was saved before a pick"
+  else
+    shot pill remember-asks
+    if ! until_n 5 card_press "New page: Alex Example" || ! until_n 10 page_has pill "What is"; then
+      why="New page did not ask what it is: $(pill_text)"
+    elif ! until_n 5 card_press "A person" || ! until_n 10 known_has "people/Alex Example.md" "- likes tea"; then
+      why="no page with the fact after the pick; the card read: $(pill_text)"
+    elif ! until_n 5 page_has pill "Remembered"; then
+      why="the card did not say it was remembered: $(pill_text)"
+    fi
+  fi
+  clear_pill
+  report remember_unknown_name "$why"
+}
+# AC-12 and R-14: a known name is saved with one model request, the card shows the words, the page
+# and Undo, and Undo takes it back, on the card and, with the older fact it replaced (R-13), on the
+# Commands page.
+remember_a_fact() {
+  local why="" before after words="prefers a call" page="people/Alex Example.md"
+  before=$(model_requests)
+  remember_said "Hyper, remember that Alex Example prefers a call"
+  if ! until_n 15 known_has "$page" "- $words"; then
+    why="the fact is not on the page; the card read: $(pill_text)"
+  elif ! until_n 5 page_has pill "On: Alex Example" || ! page_has pill "$words"; then
+    why="the card does not show the words and the page: $(pill_text)"
+  else
+    after=$(model_requests)
+    if [ "$((${after:-0} - ${before:-0}))" != 1 ]; then
+      why="it took $((${after:-0} - ${before:-0})) model requests, not one"
+    elif ! card_press "Undo" || ! until_n 10 known_lacks "$page" "$words"; then
+      why="Undo on the card left the fact on the page"
+    fi
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    remember_said "Hyper, remember that Alex Example prefers a call"
+    until_n 15 known_has "$page" "- $words"
+    if until_n 5 page_has pill "Replaces: likes tea"; then shot pill remember-replaces; fi
+    if ! until_n 5 card_press "Replaces: likes tea" || ! until_n 10 page_has pill "Replaced: likes tea"; then
+      why="no key replaced the older fact: $(pill_text)"
+    fi
+    shot pill remember-saved
+    clear_pill
+  fi
+  if [ -z "$why" ]; then
+    until_n 10 command_ended_as "$words" "done"
+    if ! open_home home || ! until_n 15 undo_on_page "$words" || ! until_n 10 known_lacks "$page" "$words"; then
+      why="Undo on the Commands page left the fact on the page (it ended $(command_ended "$words"))"
+    elif ! until_n 10 command_ended_as "$words" undone; then
+      why="the command did not end as undone: $(command_ended "$words")"
+    elif ! known "$page" | sed '/^## History/,$d' | grep -qF "likes tea"; then
+      why="the older fact is not current again"
+    fi
+    gone_home
+  fi
+  report remember_a_fact "$why"
+}
+# AC-14 and R-81: something private is saved at once with its mark, and the card says what it does.
+remember_something_private() {
+  local why="" page="people/Alex Example.md"
+  remember_said "Hyper, remember that Alex Example is on sick leave"
+  if ! until_n 15 known_has "$page" "is on sick leave"; then
+    why="the fact is not on the page; the card read: $(pill_text)"
+  elif ! known "$page" | grep -F "is on sick leave" | grep -qF "#private"; then
+    why="the line has no private mark"
+  elif ! until_n 5 page_has pill "not used in drafts or summaries"; then
+    why="the card does not say what private means: $(pill_text)"
+  else
+    shot pill remember-private
+  fi
+  clear_pill
+  report remember_something_private "$why"
+}
+
 the_no_key_card_opens_the_key_box() {
   local asked why=""
   if ! keyless_pick; then
@@ -5779,6 +5884,7 @@ start_of() {
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
+    remember_unknown_name | remember_a_fact | remember_something_private) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;

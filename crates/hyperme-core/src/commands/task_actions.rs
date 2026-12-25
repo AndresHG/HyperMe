@@ -138,6 +138,9 @@ pub enum Undo {
         created_at: i64,
         finished_at: Option<i64>,
     },
+    /// Take back these changes of the knowledge folder, the last one first (spec 12, R-14): the
+    /// folder's own log has what they did. No task is concerned, so [`undo`] has nothing to do.
+    Remembered(Vec<String>),
 }
 
 /// Why ⌘Z did nothing.
@@ -488,6 +491,7 @@ async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Res
             created_at,
             finished_at,
         }],
+        Undo::Remembered(_) => return Err(UndoError::NothingLeft),
     };
     match store.revert(steps, force).await {
         Ok(0) => Err(UndoError::NothingLeft),

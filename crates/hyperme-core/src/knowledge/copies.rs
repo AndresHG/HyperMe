@@ -207,7 +207,7 @@ fn links(words: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The words as they are read, with each link as what it shows.
-pub(super) fn shown(words: &str) -> String {
+pub fn shown(words: &str) -> String {
     without_links(words, |_| true)
 }
 

@@ -529,7 +529,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     // Spec 27, slice 6: voice commands.
     engine.commands(Some(
         hyperme_core::commands::handler::Commands::from_config(
-            &config,
+            &crate::remember_card::with_keywords(Arc::clone(&config)),
             Arc::new(crate::voice_commands::AppCommands(app.clone())),
         ),
     ));

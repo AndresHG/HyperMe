@@ -2002,3 +2002,34 @@ async fn the_rescues_classifier_does_not_note_again() {
     assert_eq!(classifier.asked().len(), 1, "the rescue ran");
     assert_eq!(seen.into_inner().unwrap(), ["offered"]);
 }
+
+/// Spec 12, R-24: the request that offers `remember` also has the days around today with their
+/// weekdays. Without the tool there is no such line (spec 1037, AC-3).
+#[tokio::test]
+async fn only_remember_gets_the_days_around_today() {
+    use hyperme_core::knowledge::remember::{NAME, keywords};
+    let mut on = world();
+    on.registry = on.registry.with_remember();
+    on.table = KeywordTable::new(&[keywords()]);
+    let task = call("add_tasks", json!({"tasks": [{"title": "Tea"}]}));
+    let fact = call(NAME, json!({"sentence": "likes tea"}));
+    for (world, said, answer, has) in [
+        (world(), "remind me to buy tea", task, false),
+        (on, "remember that Alex likes tea", fact, true),
+    ] {
+        let (classifier, fields) = (Fake::default(), Fake::answering(vec![answer]));
+        let understood = stages(&world, &classifier, &fields)
+            .understand(said, &context())
+            .await;
+        assert!(
+            matches!(understood, Understood::Call { .. }),
+            "{understood:?}"
+        );
+        let asked = &fields.asked()[0];
+        assert_eq!(asked.system.contains("The days around today: "), has);
+        assert_eq!(asked.system.contains("Monday 2026-11-23, "), has);
+        assert_eq!(asked.tools.contains(&NAME.to_owned()), has);
+        // "Remember to buy tea" is a task.
+        assert!(asked.tools.contains(&"add_tasks".to_owned()));
+    }
+}

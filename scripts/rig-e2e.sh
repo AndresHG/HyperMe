@@ -124,7 +124,8 @@ finish() {
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
 # the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
-# typed command shows "Commands have no key" (#1086). #1146's `keysave`, no press: the same
+# typed command shows "Commands have no key" (#1086). Spec 12's `knowledge`, no press and no Google
+# account: HYPERME_KNOWLEDGE on, and the calls of "remember". #1146's `keysave`, no press: the same
 # Automatic config, whose scored stand-in's key its one test saves on the Language model page.
 # Spec 1049's `dictations` (AC-7, slice 4), no timed press and no Google account: its test presses
 # three times (/rig/press); the speech stand-in answers the first two sessions with the short and
@@ -245,6 +246,14 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Spec 12 (`knowledge`): what the model calls for each sentence of its three tests.
+    if [ "$1" = knowledge ]; then
+      for fact in "likes tea" "prefers a call" "is on sick leave"; do
+        case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac
+        printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
+          "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
+      done
+    fi
     # #1345: the first day and due time a task gets, for the undo on the Commands page.
     printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
       '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
@@ -281,7 +290,7 @@ scenario() {
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
     # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
     # `cards`' or `size`'s.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != size ]; then
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != size ] && [ "$1" != knowledge ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -345,15 +354,17 @@ launch() {
   # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
   # `websheet` keeps the web sheet: the switch is on only when it is exactly 1.
-  local native=1 idle_ms idle_env=()
+  local native=1 idle_ms idle_env=() knowledge=""
   if [ "$started" = websheet ]; then native=""; fi
+  # Spec 12: the knowledge base is off everywhere else, as it is for users.
+  if [ "$started" = knowledge ]; then knowledge=1; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
   if [ -n "$idle_ms" ]; then idle_env=("HYPERME_RIG_SHEET_IDLE_MS=$idle_ms"); fi
   # #1301: stand-ins for the tools the app starts, none of which may run.
   other_tools "$work/other-tools" "$work/other-tools.txt"
-  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_KNOWLEDGE=$knowledge HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   driver_up || return 1
   baseline=$(windows)

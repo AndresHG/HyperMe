@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use time::{Date, Month, PrimitiveDateTime};
+use time::{Date, Duration, Month, PrimitiveDateTime};
 
 use super::change::Detail;
 use super::copies::shown;
@@ -12,11 +12,39 @@ use super::fact::{Fact, FactKind, is_date, one_line};
 use super::link::{Linked, Name, is_user};
 use super::who::words;
 use crate::commands::dates::{FILLER, said_in, weekday};
+use crate::commands::keywords::KeywordRow;
 use crate::commands::tools::{object, text, when};
 
 pub const NAME: &str = "remember";
 pub const DESCRIPTION: &str =
     "Keep a fact the user asks to remember about a person, a company, a project or themselves.";
+
+/// The keywords that lead to it. "Remember to call Alex" is a task, so the model picks between the two.
+/// The app adds the row only while the knowledge base is on: with it off no word reads otherwise.
+pub fn keywords() -> KeywordRow {
+    let words = [
+        "remember",
+        "recuerda",
+        "acuérdate de que",
+        "don't forget that",
+        "no olvides que",
+    ];
+    KeywordRow {
+        command: NAME.to_owned(),
+        description: "remember a fact about a person, a company, a project or the user".to_owned(),
+        words: words.map(str::to_owned).to_vec(),
+        tools: vec![NAME.to_owned(), "add_tasks".to_owned()],
+        opens: true,
+    }
+}
+
+/// The days around today with their weekdays, for the request that offers the tool: without them a
+/// model puts "on Monday" a week off at times (docs/results/2026-12-24-knowledge-days.md).
+pub fn days(today: Date) -> String {
+    let days = (-7..=14).filter_map(|n| today.checked_add(Duration::days(n)));
+    let days: Vec<_> = days.map(|day| format!("{} {day}", day.weekday())).collect();
+    format!("The days around today: {}.", days.join(", "))
+}
 
 /// Only the sentence must be there: without a name a card asks, and without `sensitive` the fact is
 /// private (R-25, R-26).
