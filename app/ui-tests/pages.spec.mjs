@@ -892,6 +892,17 @@ for (const [name, late] of [['late', 2000], ['never', Infinity]]) test(`history-
   else expect(await jump, 'rows in view after the jump').toBe(true);
 });
 
+// #1478: the scroll tests count the frames the browser draws, not the stand-in clock's 16 ms timers. A
+// browser that draws none is red, and says so.
+test('history-scroll-up-counts-drawn-frames', async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const jump = page.evaluate(async () => {
+    globalThis.__pwClock.builtins.requestAnimationFrame = () => 0;
+    await window.__scrollTo(9000);
+  });
+  await expect(jump).rejects.toThrow('the browser drew no frame');
+});
+
 // #1424: rows far above the view may lack in one step of a scroll, not in the next one too, and near
 // it in none: a row that never comes is told of at each step, before its place is in view.
 for (const [name, from, late, told] of [['late once', 590, [1], 0], ['late twice, not in a row', 590, [1, 3], 0], ['late twice in a row', 590, [1, 2], 2], ['late once, near the view', 250, [1], 1], ['never there', 590, Array.from({ length: 30 }, (_, i) => i + 1), null]]) test(`history-scroll-up-rows-above-the-view ${name}`, async ({ page }) => {
