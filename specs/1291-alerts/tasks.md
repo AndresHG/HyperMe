@@ -1,7 +1,7 @@
 # Slices: alerts and "Remind me later"
 
 Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
-for. Slices 1, 2a, 3a and 6a are planned here; each later one is planned when it is next.
+for. Slices 1 to 5 and 6a are planned here; each later one is planned when it is next.
 
 **Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
 (`feat/1276-hyper-rules`), and merges after it. **1b is built on `feat/1291-alert-at-the-hour`**, on
@@ -438,6 +438,15 @@ Readings taken where the spec left a choice open:
 - "Remind me of the budget" with no such to-do says that no task matches and adds none, as any other change.
 - The day's count of moved to-dos does not count those put off by voice, as it does not count a day given by voice.
 - Offline nothing changes: the words are saved as a to-do, with "Check the date".
+
+**Known and left:**
+
+- Nothing here has been compiled or run: the unit tests, the E2E tests `remind_me_by_voice`,
+  `remind_me_of_it` and `later_with_no_time_asks` (start `cards`) and AC-26's paid run wait for a Mac.
+- "Remind me to call Ana on Thursday" whose time the model leaves out of its answer adds the to-do with no
+  reminder; its card then shows none. AC-26 counts how often that happens.
+- The hour of a day given with none is `remind::day_hour` for voice and typed words. A day picked in the
+  calendar takes `Reminder::on`'s own. Slice 7's setting must reach both.
 
 ## Slice 6: meetings with Google's reminders
 

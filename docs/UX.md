@@ -486,6 +486,9 @@ A to-do put off with **Remind me later**, or planned for another day, stays in t
 thin line and with no heading ([spec 1291](../specs/1291-alerts/spec.md), R-20 to R-34). It is quieter,
 says at its end when it comes back, and a click on it offers new times and Bring back now. When it comes
 back it is the first of today's. Home and the quick panel show three of them and say how many more.
+By voice, "Hyper, remind me to call Ana on Thursday" adds one put off until then, and "Hyper, remind me of
+it on Thursday" puts off the one just seen or said; the card asks which to-do, or when, if that is not
+clear.
 
 ### The command bar
 
