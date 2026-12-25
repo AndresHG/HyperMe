@@ -73,8 +73,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
   [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
   first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run;
-  Remind me later is built in Home, the quick panel (3a, 3b) and on the alert itself (slice 4), not yet run
-  on a Mac, and the voice is not;
+  Remind me later is built in Home, the quick panel (3a, 3b) and on the alert itself (slice 4), and so are
+  the Alerts group in Settings and the menu's pause (slice 7), none yet run on a Mac, and the voice is not;
   so are the reading, storage and rules of Google's reminders (6a), whose card is still to do; the rest
   is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
@@ -92,6 +92,10 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   and speaks when it can.
   An edit's text left alone for 2 minutes gives its place to the alert, a Draft only to a meeting that is
   about to start, and both come back as they were. The morning card is the alert of the to-dos on it.
+
+  When they come is `[alerts]` in the config (`config/sections.rs`), kept by the store so that every write
+  plans by it. A value it cannot read counts as that row's default: a bad one must not silence alerts. The
+  pause's end is kept in the store, and `alerts::paused` alone says whether it still runs.
 
   Put-off to-dos sit below the active ones with a small separation and no sections. What a row can do
   to its reminder is in one place, `app/src-tauri/src/tasks/put_off.rs`, which Home's `tasks_act` and the

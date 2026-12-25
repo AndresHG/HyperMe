@@ -450,9 +450,9 @@ go and the join stays (R-53). A day Google withholds keeps its cached events who
    (AC-29): `examples/test_account.rs check` asserts it, and `docs/results/` records it. The committed shape
    (`tests/fixtures/live-shapes/list_events.json`) gains the new keys from that run.
 2. Done in 2c-i: a calendar moment shows its meeting, with Open Today and never Join.
-3. With slice 7: the stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
+3. Written with slice 7: the stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
    `e2e::calendar_reminder_alerts` is written on them.
-4. With slice 7: its Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The
+4. Written with slice 7: its Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The
    store keeps every pop-up, those of 5 minutes or less too, so a setting needs no new sync.
 
 Each its own issue, rare and with little harm (the join alert still comes):
@@ -494,3 +494,17 @@ Readings taken where the spec leaves a choice open:
 - A pause that ends with the Mac locked leaves the morning card for the unlock.
 - The group is in General, after the everyday rows. The third row offers whole hours from 06:00 to 12:00; another
   hour written in the file is kept and shown.
+
+Written, and neither compiled nor run: no build was allowed on the Mac it was written on.
+
+- The end-to-end checks: `alert_settings` in the start `cards`; `pause_alerts` in one of its own (`pause`), since
+  a start has the Mac's clock and one set back ends a pause; `calendar_reminder_alerts` in another (`calendar`),
+  whose seed is `rig/google/reminders.toml`. The test gives each event its time with `/rig/google/event`.
+- **The stand-in's reminders are the documented shape, not a seen one.** They are in its answer only when a seed
+  has them, so `fake_shapes_match_live` holds until AC-29's real answer is committed.
+- To do: `settings-alerts` needs its approved images, and the other images of General may change; both from a
+  hosted Mac.
+- To do, with slice 5: a day typed or said with no hour ("Thursday") still comes back at 9:00.
+  `commands/remind.rs` passes "at 9" to the reader of dates; it must pass `DayRules::no_hour`. The choices
+  Tomorrow and Monday and a day of the calendar already follow the row.
+- The migration's number, 19, is provisional: whoever merges second takes the next.

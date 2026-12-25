@@ -295,7 +295,7 @@ The **menu-bar menu** grows by phase but stays at 8 rows or fewer:
 | Paste last dictation ⌃⌥V | 1 |
 | Open HyperMe (the Home window) ⌥⌘Space | 2 |
 | Start meeting notes / Stop | 5 |
-| Pause Hyper for 1 hour (no nudges, no jobs; dictation still works) | 4 |
+| **Pause alerts for 1 hour** (no alert or morning card; dictation still works); **Resume alerts** while it runs | 4 |
 | Settings… ⌘, | 1 |
 | Quit HyperMe ⌘Q | 1 |
 
@@ -518,6 +518,11 @@ seconds close them too. A choice puts off all the to-dos the alert shows, never 
 a card says "Put off to 16:50" with ⌘Z for 10 seconds. Pick a day and time opens the quick panel with the
 cursor in its box, and the alert is back if the panel closes without a day.
 
+**When they come** (R-62): Settings, General, has one Alerts group with three rows. **To-dos with a time**:
+10 minutes before, at the time, 5, 15 or 30 before, or off; a reminder the user asked for comes even with it
+off. **Meetings**: as in Google Calendar, only 2 minutes before, or off. **A day with no hour means**: 9:00.
+Each reaches the next alerts at once.
+
 ```
 +--------------------------------------------------+
 | Send the numbers                                 |
@@ -555,8 +560,9 @@ The morning card is drafted in [spec 92](../specs/92-daily-tasks/spec.md), with 
 [ux/daily-cards.svg](ux/daily-cards.svg). The evening card in the same mockup is deferred (owner,
 26 November 2026).
 
-An unanswered alert shrinks back into the dot as its ring and stays in Today. "Pause Hyper for 1
-hour" in the menu holds all alerts; meeting capture indicators are never held. Notion Calendar shows upcoming events in the menu bar
+An unanswered alert shrinks back into the dot as its ring and stays in Today. "Pause alerts for 1
+hour" in the menu holds all alerts and the morning card, and "Resume alerts" ends it early; what came
+meanwhile is then one alert. A missing permission and meeting capture indicators are never held. Notion Calendar shows upcoming events in the menu bar
 and has a system-wide "join meeting" shortcut
 ([help](https://www.notion.com/help/notion-calendar-settings)); HyperMe puts the next meeting in
 the menu header and makes ↵ on the nudge join it and start notes.
