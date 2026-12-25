@@ -342,7 +342,7 @@ pub enum CardEvent {
 /// Where a held card's events go. Called on the tap's thread: it must return at once.
 pub type Sink = Arc<dyn Fn(CardEvent) + Send + Sync>;
 
-/// While this lives, the keys are held; dropping it removes the tap.
+/// While this lives, the keys are held; dropping it lets them go.
 pub trait Held: Send {}
 
 /// What can hold a card's keys: the macOS event tap, or a test's fake.
