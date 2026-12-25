@@ -36,6 +36,8 @@
 # Claude through the Messages API in issue #547; OpenRouter and Gemini's OpenAI-compatible API
 # pass `tools` through by their docs (not measured here). A server on this Mac varies with its
 # model, so it is not marked.
+# `json_schema = true` marks a model that can hold an answer to a JSON schema, by its provider's
+# documentation: the notes of a meeting ask for one. Without it they ask for JSON in words.
 # `[[providers.x.models.commands]]` is a command score this project measured (spec 1037, R-13):
 # the split of stages 2 and 3 ("joined" is the only one read), the level, the answers right, p50
 # and p90 of the two stages, the cost per command and the results file.
@@ -119,6 +121,7 @@ hide_models = ["whisper", "guard", "tts", "orpheus", "playai", "distil"]
 [[providers.groq.models]]
 id = "openai/gpt-oss-20b"
 tools = true
+json_schema = true
 price_input_per_million_usd = 0.075
 price_output_per_million_usd = 0.30
 prices_checked = "2026-11-26"
@@ -152,6 +155,7 @@ hide_models = ["embedding", "whisper", "tts", "transcribe", "audio", "realtime",
 [[providers.openai.models]]
 id = "gpt-6-luna"
 tools = true
+json_schema = true
 price_input_per_million_usd = 0.10
 price_output_per_million_usd = 0.50
 prices_checked = "2026-12-05"
@@ -163,6 +167,7 @@ reasoning_off = "none"
 [[providers.openai.models]]
 id = "gpt-6.1-terra"
 tools = true
+json_schema = true
 price_input_per_million_usd = 1.00
 price_output_per_million_usd = 5.00
 prices_checked = "2026-12-05"
@@ -185,6 +190,7 @@ list_models = true
 [[providers.openrouter.models]]
 id = "openai/gpt-6-luna"
 tools = true
+json_schema = true
 price_input_per_million_usd = 0.10
 price_output_per_million_usd = 0.50
 prices_checked = "2026-11-26"
@@ -196,6 +202,7 @@ reasoning_off = "none"
 [[providers.openrouter.models]]
 id = "google/gemini-3.5-flash-lite"
 tools = true
+json_schema = true
 price_input_per_million_usd = 0.30
 price_output_per_million_usd = 2.50
 prices_checked = "2026-11-26"
@@ -249,6 +256,7 @@ roles = ["cleanup", "tasks"]
 [[providers.anthropic.models]]
 id = "claude-haiku-5-5"
 tools = true
+json_schema = true
 price_input_per_million_usd = 0.10
 price_output_per_million_usd = 0.50
 prices_checked = "2026-12-05"
@@ -270,6 +278,7 @@ source = "docs/results/2026-12-18-command-split.md"
 [[providers.anthropic.models]]
 id = "claude-sonnet-5-5"
 tools = true
+json_schema = true
 price_input_per_million_usd = 2.00
 price_output_per_million_usd = 10.00
 prices_checked = "2026-12-05"

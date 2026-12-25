@@ -110,6 +110,9 @@ mod mail_summary;
 // Spec 381 slice 6, AC-17: the marker-word test over every store and log.
 #[cfg(all(test, target_os = "macos"))]
 mod mail_privacy_tests;
+// Spec 1293: the Meetings section; what a page shows is pure and tested everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod meetings;
 #[cfg(target_os = "macos")]
 mod native_bubble;
 #[cfg(target_os = "macos")]
@@ -334,6 +337,13 @@ fn main() {
                     }
                 });
             }
+            // Spec 1293, R-5: "Start meeting", only with Meetings on.
+            #[cfg(target_os = "macos")]
+            if meetings::on()
+                && let Err(e) = meetings::ask::add_item(app.handle(), &menu.menu)
+            {
+                tracing::warn!("could not add Start meeting: {e}");
+            }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             // After start, which installs the log.
@@ -364,6 +374,12 @@ fn main() {
                 app.handle(),
                 native_bubble::mac::watch_presence(app.handle()),
             );
+            // Spec 1293: Meetings, behind its switch; it keeps its rows beside the to-dos.
+            #[cfg(target_os = "macos")]
+            {
+                meetings::sign::install(app.handle(), meetings::on());
+                meetings::init(app.handle(), meetings::on());
+            }
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());
@@ -426,6 +442,7 @@ fn main() {
                 open_links(_app, links.ready());
             }
             tauri::RunEvent::Exit => {
+                meetings::quit(_app);
                 runtime::flush_exports();
                 // #1465: last, so its line says that all of the above ran.
                 #[cfg(feature = "rig")]
@@ -1288,6 +1305,26 @@ mod tests {
             let sent = body.find(queued).expect("the model queued");
             let let_go = body.find("drop(guard)").expect("let go");
             assert!(held < sent && sent < let_go, "{head}");
+        }
+        // Spec 1364 AC-7, AC-13: Hyper's place reaches Swift before the pill's, and an activity or
+        // a move is queued with the recording's pill still held, so neither overtakes the other.
+        let bubble = include_str!("native_bubble.rs");
+        let place = &bubble[bubble.find("fn place(app: &AppHandle").expect("place")..];
+        let place = &place[..place.find("\n    }\n").expect("end of fn")];
+        assert!(
+            place.find("super::command(").unwrap() < place.find("runtime::pill_moved(").unwrap()
+        );
+        for (head, held, queued) in [
+            ("fn pill_moved(", "pill", "run_on_main_thread("),
+            ("fn bubble_activity(", "recording", "apply(app);"),
+        ] {
+            let body = &runtime[runtime.find(head).expect(head)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            let taken = body
+                .find(&format!("let mut {held} = RECORDING_PILL"))
+                .expect("the pill held by a name");
+            assert!(taken < body.rfind(queued).expect("queued"), "{head}");
+            assert!(!body.contains(&format!("drop({held})")), "{head}");
         }
         let back = &runtime[runtime
             .find("fn native_key_back()")

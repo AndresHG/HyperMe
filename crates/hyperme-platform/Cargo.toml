@@ -30,8 +30,13 @@ serde_json.workspace = true
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # The task store's local dates (task_store.rs), as in hyperme-core.
 time.workspace = true
-# time: the macOS clock's timer (presence.rs).
-tokio = { workspace = true, features = ["sync", "time"] }
+# time: the macOS clock's timer (presence.rs). macros: select! (meeting_reader.rs), no new crate.
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+# The free space of the disk (meeting_files.rs, spec 1293 R-9), which std does not tell, with no
+# `unsafe` of ours. Already in the tree at this version; Apache-2.0 OR MIT.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25.0"
@@ -43,10 +48,16 @@ objc2 = "0.6.5"
 security-framework = "3.7.0"
 # Notification blocks for presence.rs; already in the tree through Tauri, MIT.
 block2 = "0.6.2"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSTimeZone"] }
-# Core Audio's mute switch on the default output (output_mute.rs, #221). Already in the tree
-# through cpal, with the same features, MIT.
-objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "objc2", "objc2-foundation"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSLocale", "NSNotification", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSTimeZone", "NSUUID", "NSValue"] }
+# Core Audio's mute switch on the default output (output_mute.rs, #221), and system sound
+# (meeting_capture/macos.rs, #1293). Already in the tree through cpal, with the same features, MIT.
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "HostTime", "block2", "dispatch2", "objc2", "objc2-core-audio-types", "objc2-foundation"] }
+# The buffers and the format of system sound (meeting_capture/macos.rs, #1293): types of the crate
+# above. Already in the tree at this version, through it and cpal; Zlib OR Apache-2.0 OR MIT.
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+# The queue on which Core Audio's notices about other apps arrive (call_sense/macos.rs, #1293).
+# Already in the tree at this version, through the app and cpal; MIT OR Apache-2.0 OR Zlib.
+dispatch2 = "0.3.1"
 # The battery level for R-33a (power.rs, #117): IOKit's power sources and their change
 # notification, so no polling. objc2's own bindings, MIT OR Apache-2.0 OR Zlib, like the
 # objc2 crates above; objc2-core-foundation is already in the tree through them.
@@ -55,8 +66,9 @@ objc2-core-audio = { version = "0.3.2", default-features = false, features = ["s
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "ps", "libc", "pwr_mgt"] }
 # CFNotificationCenter: the input-source change on the distributed center, delivered at once
 # while HyperMe is in the background (ax.rs, #480); a feature of the same crate.
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFPreferences", "CFRunLoop", "CFString"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSEvent", "NSGraphicsContext", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSView", "NSWindow", "NSWorkspace"] }
+# `block2`: what the red sign of a meeting runs on the main run loop (meeting_sign.rs, #1293).
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "CFArray", "CFBase", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFPreferences", "CFRunLoop", "CFString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
 
 # Builds and links the native bubble's Swift package on macOS (build.rs; spec 391, D-8): runs
 # `swift build` and links the Swift runtime and compatibility libraries. MIT OR Apache-2.0,
@@ -66,7 +78,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 swift-rs = { version = "=1.0.9", features = ["build"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+# test-util: a paused clock, for the time limit of a meeting's notes (tests/meeting_steps.rs).
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
 # T-8's upgrade check (tests/upgrade/check.rs) reads each fixture's config.toml as plain TOML, to
 # compare the invented settings whatever the current Config calls them. Already in the tree
 # through hyperme-core, same version.

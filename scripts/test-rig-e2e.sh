@@ -1728,6 +1728,263 @@ if [ "$(grep -c '^\[models.commands\]' <<< "$auto_config")" = 0 ] && grep -q '^#
 else
   fail "automatic_config makes the rig's config Automatic, with the scored stand-in: $(tr '\n' ' ' <<< "$auto_config")"
 fi
+# Spec 1293: what the meetings' tests say must not have happened. Each is red with its one fault.
+# meet_with <stand-ins to change> <function and arguments>: what it says, empty when all is well.
+meet_with() {
+  (
+    setup "meet-$RANDOM" > /dev/null
+    mkdir -p "$work/logs" "$(meet_folder)"
+    state='{"open":false,"recording":false,"meeting":null,"asked":0,"expired":0,"readings":4}'
+    requests='{"rig":2}'
+    rows="0 1"
+    meetings=0
+    rig_get() {
+      case $1 in
+        /rig/meeting) echo "$state" ;;
+        /rig/requests) echo "$requests" ;;
+        /rig/speech-starts) echo '[]' ;;
+      esac
+    }
+    task_db() { case $1 in *"FROM meeting") echo "$meetings" ;; *) echo "$rows" ;; esac; }
+    meet_open() { true; }
+    meet_unlisted() { true; }
+    # A route that is carried out, and one test's end: what the report says of it.
+    status=200
+    curl() { printf '%s\n%s' '{}' "$status"; }
+    gone_home() { :; }
+    meet_steps_over() { true; }
+    clear_pill() { :; }
+    # The sign, in the window server's list and to the accessibility reader.
+    pid=42 level=100 on=1 name="Meeting sign" label="Recording. 1:05"
+    # A picture is a file with how much red it has.
+    rw() {
+      case $1 in
+        list) [ "$on" = unread ] || printf '7\t42\tHyperMe\t%s\t%s\t10\t20\t120\t30\t%s\n' "$level" "$on" "$name" ;;
+        reds) cat "$2" 2> /dev/null ;;
+        compare) if cmp -s "$2" "$3"; then echo "diff 0 1000"; else echo "diff 500 1000"; fi ;;
+      esac
+    }
+    reader() {
+      case $1 in
+        tray) echo '{"role":"AXMenuBarItem","frame":[100,0,30,24]}' ;;
+        *) jq -cn --arg l "$label" '{label: $l}' ;;
+      esac
+    }
+    shoots=yes picture=200
+    screencapture() {
+      [ "$shoots" = yes ] || return 1
+      echo "$picture" > "${*: -1}"
+    }
+    mkdir -p "$work/panel"
+    sign_red() { meet_sign_red || echo "not red"; }
+    # icon_now <check> <red in it now> [does the capture work]: against one taken before with 10.
+    icon_now() {
+      picture=10
+      meet_icon before || echo "no picture before"
+      picture=$2 shoots=${3:-yes}
+      "$1" before || echo "no"
+    }
+    # What the pill's page says, what its card says, and whether the button was there to click.
+    page="nothing was recorded. the red sign could not be shown." card='"Transcribe?"' click=true
+    js() {
+      local want
+      case $2 in
+        *"b.click()"*) echo "$click" ;;
+        *"c.innerText"*) echo "$card" ;;
+        *"innerText.toLowerCase"*)
+          want=$(sed 's/.*includes(//; s/)$//' <<< "$2" | jq -r .)
+          case $page in *"$want"*) echo true ;; *) echo false ;; esac
+          ;;
+      esac
+    }
+    sleep() { :; }
+    told() { meet_told "Nothing was recorded" || echo "not told"; }
+    answers() { meet_answer Transcribe || echo "not pressed"; }
+    RIG_READER=reader
+    sign_up() { meet_sign_up || echo "no sign"; }
+    sign_gone() { meet_sign_gone || echo "a sign, or nothing to tell by"; }
+    sign_at() { [ "$(meet_sign_seconds)" = "$1" ] || echo "not $1 s"; }
+    report() { [ -z "$2" ] || echo "$2"; }
+    routed() { meet "$@" > /dev/null; status=200; meet_report t ""; }
+    closed() { meet_closed || echo "not closed by the app"; }
+    eval "$1"
+    shift
+    "$@"
+  )
+}
+meet_says_of() { # <1 a fault, 0 none> <what> <stand-ins to change> <function and arguments>
+  local expected=$1 what=$2 said got=0
+  shift 2
+  said=$(meet_with "$@")
+  if [ -n "$said" ]; then got=1; fi
+  if [ "$got" = "$expected" ]; then pass "meetings: $what"; else fail "meetings: $what (it said: '$said')"; fi
+}
+left="2 requests, 0 speech sessions"
+# Each stand-in is run inside `meet_with`.
+# shellcheck disable=SC2016
+{
+meet_says_of 0 "nothing happened without a yes" : meet_untouched 0 0
+meet_says_of 1 "a stream asked for with no yes is seen" 'state=${state/\"asked\":0/\"asked\":1}' meet_untouched 0 0
+meet_says_of 1 "an open stream is seen" 'state=${state/\"open\":false/\"open\":true}' meet_untouched 0 0
+meet_says_of 1 "a meeting written with no yes is seen" 'meetings=1' meet_untouched 0 0
+meet_says_of 1 "an app that does not answer proves nothing" 'state=""' meet_untouched 0 0
+meet_says_of 0 "a route that is carried out is no fault" : routed start
+meet_says_of 1 "a route that is refused is red" 'status=503' routed start
+meet_says_of 1 "a route that gives no answer is red" 'status=000' routed say/them words
+meet_says_of 0 "streams that the app closed are closed" : closed
+meet_says_of 1 "streams that only their deadline closed are seen" 'state=${state/\"expired\":0/\"expired\":1}' closed
+meet_says_of 0 "a deadline of an earlier test is not this one's" 'state=${state/\"expired\":0/\"expired\":1}; echo 1 > "$work/meet.expired"' closed
+meet_says_of 0 "the sign on the screen is found" : sign_up
+meet_says_of 1 "a sign that is not on the screen is not found" 'on=0' sign_up
+meet_says_of 0 "a sign that went is gone" 'on=0' sign_gone
+meet_says_of 1 "a sign that stays is seen" : sign_gone
+meet_says_of 1 "a sign that stays is seen in a list without names" 'name=""' sign_gone
+meet_says_of 1 "a sign beside Hyper that stays is seen in it too" 'name="" level=20' sign_gone
+meet_says_of 1 "windows that cannot be read prove nothing" 'on=unread' sign_gone
+meet_says_of 0 "a red sign is red" : sign_red
+meet_says_of 1 "a grey sign is not red" 'picture=0' sign_red
+meet_says_of 1 "a sign with no picture is not red, whatever an old one shows" 'echo 200 > "$work/panel/meet-sign.png"; shoots=no' sign_red
+meet_says_of 0 "a red icon is red" : icon_now meet_icon_red 200
+meet_says_of 1 "an icon as before is not red" : icon_now meet_icon_red 10
+meet_says_of 1 "an icon with no picture is not red, whatever an old one shows" 'echo 200 > "$work/panel/icon-now.png"' icon_now meet_icon_red 200 no
+meet_says_of 0 "an icon as before is as before" : icon_now meet_icon_as 10
+meet_says_of 1 "an icon that stays red is not as before" : icon_now meet_icon_as 200
+meet_says_of 1 "an icon with no picture is not as before, whatever an old one shows" 'echo 10 > "$work/panel/icon-now.png"' icon_now meet_icon_as 10 no
+meet_says_of 0 "why nothing was recorded is read" : told
+meet_says_of 1 "another alert is not it" 'page="recording stopped. the red sign could not be shown."' told
+meet_says_of 1 "another reason is not it" 'page="nothing was recorded. there is not enough room on the disk."' told
+meet_says_of 1 "a page that says nothing tells nothing" 'page=""' told
+meet_says_of 0 "a button of the card is pressed" : answers
+meet_says_of 1 "a card without the button is not pressed" 'click=false' answers
+meet_says_of 1 "a card that is not up is not pressed" 'card="\"\""' answers
+meet_says_of 1 "a page that gives no answer is not a press" 'click=""' answers
+meet_says_of 1 "a page that gives no card is not a press" 'card=""' answers
+meet_says_of 0 "the time on the sign is read" : sign_at 65
+meet_says_of 1 "a sign that does not say it records has no time" 'label="Stopped. 1:05"' sign_at 65
+meet_says_of 0 "nothing came of a no" 'on=0' meet_nothing_since "0 0 0"
+meet_says_of 1 "a sign after a no is seen" : meet_nothing_since "0 0 0"
+meet_says_of 1 "sound kept after a no is seen" 'on=0; echo x > "$(meet_folder)/x"' meet_nothing_since "0 0 0"
+meet_says_of 1 "a stream asked for after a no is seen" 'on=0; state=${state/\"asked\":0/\"asked\":2}' meet_nothing_since "0 0 0"
+meet_says_of 1 "counts that could not be read prove nothing" 'on=0' meet_nothing_since "0 0"
+meet_says_of 0 "a deleted meeting left nothing" : meet_left m1 4 "$left"
+meet_says_of 1 "a row left of a deleted meeting is seen" 'rows="1 1"' meet_left m1 4 "$left"
+meet_says_of 1 "its folder left is seen" 'mkdir -p "$(meet_folder m1)"' meet_left m1 4 "$left"
+meet_says_of 1 "a deleted meeting on the list is seen" 'meet_unlisted() { false; }' meet_left m1 4 "$left"
+meet_says_of 1 "a deleted meeting that is read is seen" 'state=${state/\"readings\":4/\"readings\":5}' meet_left m1 4 "$left"
+meet_says_of 1 "a deleted meeting that is sent is seen" 'requests="{\"rig\":3}"' meet_left m1 4 "$left"
+meet_says_of 1 "requests that cannot be read prove nothing" 'requests=""' meet_left m1 4 "$left"
+meet_says_of 1 "words left in the store are seen" 'echo "x $MEET_DELETED x" > "$work/data/hyperme.sqlite3"' meet_left m1 4 "$left"
+}
+# #1356: the test of old sound over a real folder and a stand-in for the app, which looks at each
+# change of the setting. `app` is what it does wrong, if anything.
+old_sound() { # <app>
+  (
+    app=$1
+    setup "oldsound-$1" > /dev/null
+    mkdir -p "$(meet_folder m1)" "$(meet_folder other)"
+    echo x > "$(meet_folder m1)/me.wav"
+    echo x > "$(meet_folder other)/me.wav"
+    echo kept > "$work/row"
+    echo today > "$work/age"
+    meet_begin() { echo m1; }
+    meet_says() { :; }
+    meet_stop() { true; }
+    meet_text_is() { true; }
+    meet_steps_over() { true; }
+    meet_kept() { cat "$work/row"; }
+    meet_make_old() { echo old > "$work/age"; echo 1; }
+    meet_report() { if [ -z "$2" ]; then echo ok; else echo "$2"; fi; }
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    meet_keep_sound() {
+      if [ "$app" = eager ]; then echo gone > "$work/row"; fi
+      if [ "$app" != never ] && [ "$(cat "$work/age")" = old ]; then
+        if [ "$app" != once ] || [ "$(cat "$work/row")" = kept ]; then rm -rf "$(meet_folder m1)" 2> /dev/null; fi
+        if [ "$app" = all ] && [ ! -e "$(meet_folder m1)" ]; then rm -rf "$(meet_folder other)" 2> /dev/null; fi
+        echo gone > "$work/row"
+      fi
+      true
+    }
+    page_has() {
+      local says=""
+      if [ "$(cat "$work/row")" = gone ]; then
+        says=$MEET_SOUND_GONE
+        if [ -e "$(meet_folder m1)" ] && [ "$app" != lies ]; then says=$MEET_LEFT; fi
+      fi
+      [ "$2" = "$says" ]
+    }
+    old_meeting_sound_goes_and_a_failure_is_said
+  )
+}
+for case in "well|ok" "never|at 31 days its sound is 'kept'" "eager|sound of today was deleted" \
+  "lies|the page does not say that its sound could not be deleted" \
+  "once|it was not tried again: 1 files are left" "all|other meetings had 1 files, and now 0"; do
+  said=$(old_sound "${case%%|*}")
+  if [ "$said" = "${case#*|}" ]; then pass "#1356: old sound, app '${case%%|*}'"; else fail "#1356: old sound, app '${case%%|*}' (it said: '$said')"; fi
+done
+# #1502: the test of the meetings' settings, with a stand-in for the app and its page. `app` is what
+# it does wrong, if anything.
+meet_choices() { # <app>
+  (
+    app=$1
+    setup "choices-$1" > /dev/null
+    mkdir -p "$(meet_folder m1)"
+    echo x > "$(meet_folder m1)/me.wav"
+    echo 0 > "$work/sent"
+    printf 'cleanup = "off"\nkeep_sound = "30-days"\nmake_notes = true\n' > "$work/data/config.toml"
+    saves() { sed "s/^$1 = .*/$1 = \"$2\"/" "$work/data/config.toml" > "$work/toml" && mv "$work/toml" "$work/data/config.toml"; }
+    meet_settings() { true; }
+    shot() { :; }
+    invoke() { :; }
+    answer() { echo '{"ok":null}'; }
+    rig_get() { echo '{}'; }
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    page_has() { true; }
+    meet_open() { true; }
+    meet_text() { cat "$work/text"; }
+    echo "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" > "$work/text"
+    meet_step() { if grep -q '^cleanup = "cloud"' "$work/data/config.toml"; then echo "done"; fi; }
+    meet_sent() { cat "$work/sent"; }
+    meet_traffic() { cat "$work/sent"; }
+    meet_quiet() { [ "$(meet_traffic)" = "$1" ]; }
+    meet_tick() {
+      local to=true
+      if meet_in_config make_notes true; then to=false; fi
+      sed "s/^make_notes = .*/make_notes = $to/" "$work/data/config.toml" > "$work/toml" && mv "$work/toml" "$work/data/config.toml"
+    }
+    meet_whole() {
+      if meet_in_config cleanup cloud && { meet_in_config make_notes true || [ "$app" = always ]; } \
+        || { meet_in_config cleanup off && [ "$app" = sends ]; }; then echo $(($(cat "$work/sent") + 1)) > "$work/sent"; fi
+      echo m1
+    }
+    deletes() { rm -f "$(meet_folder m1)/me.wav"; }
+    meet_pick() {
+      if [ "$1" = "$MEET_WRITES" ]; then
+        [ "$app" = forgets ] || saves cleanup "$2"
+      elif [ "$app" = eager ]; then deletes; touch "$work/asks"
+      elif [ "$app" = early ]; then saves keep_sound "$2"; touch "$work/asks"
+      elif [ "$app" != silent ]; then touch "$work/asks"
+      fi
+    }
+    meet_asks() { [ -e "$work/asks" ]; }
+    meet_press() {
+      saves keep_sound until-notes
+      if [ "$app" != keeps ]; then deletes; fi
+      if [ "$app" = text ]; then : > "$work/text"; fi
+    }
+    meet_report() { if [ -z "$2" ]; then echo ok; else echo "$2"; fi; }
+    the_meeting_settings_are_followed
+  )
+}
+for case in "well|ok" "forgets|Cloud was not saved" "silent|a limit that is met already does not ask" \
+  "eager|sound was deleted before the yes" "early|the limit was saved before the yes" \
+  "keeps|1 files of its sound are left" "text|its text went with the sound: ''" \
+  "always|with the notes' switch off something was sent: 1, then 2" \
+  "sends|with Off something was sent: 1, then 2"; do
+  said=$(meet_choices "${case%%|*}")
+  if [ "$said" = "${case#*|}" ]; then pass "#1502: meeting settings, app '${case%%|*}'"; else fail "#1502: meeting settings, app '${case%%|*}' (it said: '$said')"; fi
+done
 # PR 1091's run 50417365391: after automatic_config the config names the cleanup stand-in's port
 # twice, and the end check read `auto`'s Keychain count as none. The rig's reads still reach it.
 auto_url=$(

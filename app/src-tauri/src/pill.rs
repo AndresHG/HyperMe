@@ -173,12 +173,18 @@ pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
     }
 }
 
+/// Whether what is on the panel stays while a dictation runs: the sheet or a card (issue 561). The
+/// words of the last dictation do not.
+pub fn stays(kind: Option<&str>) -> bool {
+    matches!(kind, Some("sheet" | "card"))
+}
+
 /// The pill for a dictation's status with `kind` on the panel (issue 561): the sheet or a card
 /// stays, whether or not Hyper is shown (owner, 6 December 2026, Q-2: "Sheet stays"); otherwise
 /// [`change_with`]. A dictation's own result (a command's, question's or edit's card) takes the
 /// panel through its card, not through this; its message goes to [`dictation_message`].
 pub fn dictation_panel(status: &Status, kind: Option<&str>, hyper_shown: bool) -> Change {
-    if matches!(kind, Some("sheet" | "card")) {
+    if stays(kind) {
         Change::Keep
     } else {
         change_with(status, hyper_shown)
@@ -211,7 +217,7 @@ pub fn dictation_message(status: &Status) -> Option<View> {
 /// Whether the provider fallback notice (spec 96, R-28) waits instead of showing: during a
 /// dictation, and while the sheet or a card is on the panel, which it would replace (issue 561).
 pub fn notice_waits(busy: bool, kind: Option<&str>) -> bool {
-    busy || matches!(kind, Some("sheet" | "card"))
+    busy || stays(kind)
 }
 
 /// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
@@ -894,6 +900,23 @@ pub enum CommandStep {
     Notice,
 }
 
+/// "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
+/// `hyperme_core::meeting_card`, and so is what is started.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "MeetingCard")]
+pub struct MeetingView {
+    /// Which card this is: a click and a key answer only this one.
+    pub serial: u64,
+    pub title: String,
+    pub language: String,
+    /// The button that changes it.
+    pub other_language: String,
+    pub who_reads: String,
+    /// Whether it may hold its keys: not beside a dictation nor right after one (R-3).
+    pub keys: bool,
+}
+
 /// A voice command's card (spec 27, slice 6): what was understood, and what the keys do.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -1324,7 +1347,7 @@ pub fn on_ready(
     kind: Option<&str>,
     own_writing_shown: bool,
 ) -> Ready {
-    let taken = matches!(kind, Some("sheet" | "card")) && !own_writing_shown;
+    let taken = stays(kind) && !own_writing_shown;
     match view.draft.as_mut() {
         Some(draft) if busy || taken => {
             draft.restored = true;
@@ -1588,6 +1611,12 @@ pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
     matches!(card, Some(Card::Command(view)) if view.serial == serial)
 }
 
+/// Whether "Transcribe?" with this serial is the card on the panel.
+#[cfg(target_os = "macos")]
+pub fn shows_meeting(card: Option<&Card>, serial: u64) -> bool {
+    matches!(card, Some(Card::Meeting(view)) if view.serial == serial)
+}
+
 /// What a key on a card does.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1612,6 +1641,10 @@ pub enum CardAnswer {
     CommandMain,
     /// A command card's second action: Paste as text.
     CommandSecond,
+    /// The yes to "Transcribe?" with this serial (spec 1293, R-3).
+    Transcribe(u64),
+    /// ⌘K on it: the other language.
+    MeetingLanguage(u64),
     /// A pick on a command's choice card, 1 to 3.
     Pick(u8),
     /// ⌘K on a draft's card: its actions (spec 381 R-18).
@@ -1735,6 +1768,8 @@ pub enum Card {
     Answer(AnswerView),
     #[cfg(target_os = "macos")]
     Command(CommandView),
+    #[cfg(target_os = "macos")]
+    Meeting(MeetingView),
 }
 
 /// A card that rises on its own (spec 391, R-30): the morning card, a nudge, a job that failed
@@ -1882,6 +1917,8 @@ impl Card {
             Card::Command(view) if view.keys_until.is_some_and(|until| now_ms >= until.get()) => {
                 vec![]
             }
+            Card::Meeting(view) if !view.keys => vec![],
+            Card::Meeting(_) => vec![CardKey::Return, CardKey::CmdK, CardKey::Escape],
             Card::Command(view) => {
                 let mut keys = match view.step {
                     CommandStep::Done => vec![CardKey::CmdZ],
@@ -1932,6 +1969,8 @@ impl Card {
             Card::Command(view) => {
                 !(view.sheet_frame && (view.draft.is_some() || view.working.is_some()))
             }
+            // The recorder closes it, after its own 20 s (spec 1293, R-2).
+            Card::Meeting(_) => false,
             _ => true,
         }
     }
@@ -1966,6 +2005,8 @@ impl Card {
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (Card::Meeting(view), CardKey::Return) => Some(CardAnswer::Transcribe(view.serial)),
+            (Card::Meeting(view), CardKey::CmdK) => Some(CardAnswer::MeetingLanguage(view.serial)),
             (Card::Command(view), _) if view.draft.as_ref().is_some_and(|d| d.editing) => None,
             (Card::Command(view), CardKey::Return)
                 if view.draft.as_ref().is_some_and(|d| !d.ready) =>
@@ -2013,6 +2054,15 @@ impl Card {
             Card::Answer(_) => (
                 CARD_WIDTH,
                 2.0 * CARD_PAD + CARD_TITLE + (ANSWER_LINES as f64 + 1.0) * CARD_LINE + CARD_KEYS,
+            ),
+            // The language, who reads the text, the reminder and Copy message.
+            #[cfg(target_os = "macos")]
+            Card::Meeting(view) => (
+                CARD_WIDTH,
+                2.0 * CARD_PAD
+                    + CARD_TITLE
+                    + (3 + text_lines(&view.who_reads)) as f64 * CARD_LINE
+                    + CARD_KEYS,
             ),
             // Spec 27: a line per thing understood, a row per choice (`.task` in the page).
             #[cfg(target_os = "macos")]
@@ -4286,6 +4336,38 @@ mod draft_card_tests {
         assert_eq!(replaced_draft(Some(&ticket()), Some(4), None, None), None);
         let on_screen = replaced_draft(Some(&Card::Command(back)), Some(4), None, None);
         assert!(on_screen.is_some_and(|view| view.draft.unwrap().restored));
+    }
+
+    /// Spec 1293 AC-4 (R-3): "Transcribe?" beside a dictation or right after one holds no key, so no
+    /// ↵ is a yes; when it holds them ↵ is the yes to that card alone. Only the recorder closes it.
+    #[test]
+    fn ac4_1293_transcribe_holds_its_keys_only_when_it_may() {
+        use hyperme_platform::card_keys::CardKey;
+        let card = |keys| {
+            Card::Meeting(super::MeetingView {
+                serial: 3,
+                title: "Transcribe?".into(),
+                language: "Language: Spanish".into(),
+                other_language: "Change to English".into(),
+                who_reads: "No service gets the text unless you press Make notes.".into(),
+                keys,
+            })
+        };
+        assert!(card(false).keys(0).is_empty());
+        assert_eq!(card(false).answer(CardKey::Return, 0), None);
+        let answer = |key| card(true).answer(key, 0);
+        assert_eq!(
+            answer(CardKey::Return),
+            Some(super::CardAnswer::Transcribe(3))
+        );
+        assert_eq!(
+            answer(CardKey::CmdK),
+            Some(super::CardAnswer::MeetingLanguage(3))
+        );
+        assert_eq!(answer(CardKey::Escape), Some(super::CardAnswer::Dismiss));
+        assert!(!card(true).lingers());
+        assert!(super::shows_meeting(Some(&card(true)), 3));
+        assert!(!super::shows_meeting(Some(&card(true)), 4));
     }
 
     /// Spec 577 AC-9 (R-8e): a card he called parks a Draft quietly (an edit's text, a question's

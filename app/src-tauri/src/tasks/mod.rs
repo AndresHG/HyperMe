@@ -562,6 +562,9 @@ impl Ui for AppUi {
     fn gone(&self, id: &str) {
         crate::runtime::withdraw_alert(&self.0, id);
     }
+    fn day_began(&self) {
+        crate::meetings::tidy(&self.0);
+    }
     fn sync_ended(&self, job: &str) {
         // ⌘R may start again, and an open Calendar reloads (spec 232, R-17, R-19).
         crate::calendar::sync_ended(&self.0, job);
