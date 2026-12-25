@@ -432,7 +432,7 @@ The hour's limits come from T-1 (3 to 7% for Apple's service, 150 to 230 MB, 1 t
 
 | Piece | What it does | Built in |
 | --- | --- | --- |
-| **Fake system sound** | An invented recording goes in where the tap comes out, with a script: a side that goes silent, a gap. *Me* uses the replay microphone that exists | Slice 1b, first |
+| **Fake streams** | Invented sound goes in where the streams come out, for both sides, *me* and the others, with a script: a phrase, a side that goes silent, a gap, a start that comes late | Slice 1b, first |
 | **Fake recognizer** | Gives scripted turns, a missing model, a refusal, a confidence for each language | Slice 1b, first |
 | **The rig's clock** | Hours pass in a moment. It is 1291's slice 1a; whichever comes first builds it | Slice 1a or 1291 |
 | **A small call app** | Takes and releases the microphone and plays sound on command. An extension of `rig/fixture` | Slice 1a, with `CallSense` |
@@ -642,7 +642,7 @@ The architect read this order on 24 December 2026 and asked for nine changes, al
 
 | Need | What exists here | What is done |
 | --- | --- | --- |
-| Microphone | `microphone/mod.rs` picks the device and recovers; `replay.rs` | The choice of device is shared as it is. The recovery sends dictation's own events, so sharing it means changing the live dictation path: a pull request of its own, two reviews. A meeting has a stream of its own: dictation's pauses between uses. In tests, *me* comes from `replay.rs`; only the fake for system sound is new |
+| Microphone | `microphone/mod.rs` picks the device and recovers; `replay.rs` | The choice of device is shared as it is. The recovery sends dictation's own events, so sharing it means changing the live dictation path: a pull request of its own, two reviews. A meeting has a stream of its own: dictation's pauses between uses. In tests, both sides come from the fake streams (`fake_capture.rs`), not from `replay.rs` |
 | Sleep, wake, lock | `presence.rs` | Used as it is. Log out and another user's session are not heard there today: new work |
 | Knowing a call is on | Nothing. Spec 1291 plans `CallSense` | One piece for both (6.1) |
 | Sound files, repair, age and size limits | `history.rs` | They are private to the dictations' store. The writer, the repair and the limits are taken out into a piece of their own, with the rate and the numbers as parameters, and history uses it from then on: a change to dictation's code, with two reviews |
