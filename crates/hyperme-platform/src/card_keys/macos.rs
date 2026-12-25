@@ -161,6 +161,12 @@ fn on_key(shared: &Shared, sink: &Sink, key: KeyIn, lost: impl Fn() -> bool) -> 
             sink(CardEvent::Key(key));
             CallbackResult::Drop
         }
+        Verdict::Tell(key) => {
+            if !stopped {
+                sink(CardEvent::Key(key));
+            }
+            CallbackResult::Keep
+        }
         // Let go between the gate and here: the key goes to the app.
         Verdict::Take(_) => CallbackResult::Keep,
         Verdict::Swallow => {
@@ -186,13 +192,21 @@ fn run(
     sink: Sink,
     ready: std::sync::mpsc::Sender<Result<(), String>>,
 ) {
+    let mut seen = vec![CGEventType::KeyDown, CGEventType::KeyUp];
+    if shared.gate().hears_clicks() {
+        seen.extend([
+            CGEventType::LeftMouseDown,
+            CGEventType::RightMouseDown,
+            CGEventType::OtherMouseDown,
+        ]);
+    }
     let tap = {
         let (shared, sink) = (shared.clone(), sink.clone());
         CGEventTap::new(
             CGEventTapLocation::Session,
             CGEventTapPlacement::HeadInsertEventTap,
             CGEventTapOptions::Default,
-            vec![CGEventType::KeyDown, CGEventType::KeyUp],
+            seen,
             move |_proxy, event_type, event| {
                 // A panic would unwind into the system's callback and abort the app: the event
                 // passes through instead.
@@ -213,6 +227,9 @@ fn run(
                                 != 0,
                         },
                         CGEventType::KeyUp => KeyIn::Up { code },
+                        CGEventType::LeftMouseDown
+                        | CGEventType::RightMouseDown
+                        | CGEventType::OtherMouseDown => KeyIn::Click,
                         CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
                             // Slow, or secure input came on: never take keys behind the user's
                             // back, and never turn the tap on again.
@@ -363,6 +380,19 @@ mod tests {
             1,
             "nothing sent after letting go"
         );
+    }
+
+    /// Specs/1291-alerts AC-20 (R-24): a click is told to the card that asks for it and always goes
+    /// where it was going; the keys stay held. Once let go, nothing is told.
+    #[test]
+    fn a_click_is_told_and_passes() {
+        let shared = shared(&[CardKey::Digit(1), CardKey::Click]);
+        let (sink, seen) = recorder();
+        assert!(!dropped(&on_key(&shared, &sink, KeyIn::Click, || true)));
+        assert!(!shared.stop.load(Ordering::SeqCst));
+        shared.let_go();
+        assert!(!dropped(&on_key(&shared, &sink, KeyIn::Click, || false)));
+        assert_eq!(*seen.lock().unwrap(), [CardEvent::Key(CardKey::Click)]);
     }
 
     /// Typing anything else sends Released once and stops the tap; the event passes through.
