@@ -877,6 +877,38 @@ impl ToolRunner for Says {
     }
 }
 
+/// The text the model gets back for one read that ends with `result`, under `params`.
+async fn told(params: Params, result: Result<&str, &str>) -> String {
+    let model = Scripted::new(vec![
+        vec![say("Looking. "), call(LOOK, json!({}))],
+        vec![say("Done.")],
+    ]);
+    let runner = Says(result.map(str::to_owned).map_err(str::to_owned));
+    let messages = vec![Message::User("x".to_owned())];
+    run(&model, messages, &[&look()], params, &runner, |_| {}).await;
+    let seen = model.seen.lock().unwrap();
+    let content = seen[1].0.iter().find_map(|message| match message {
+        Message::ToolResult { content, .. } => Some(content.clone()),
+        _ => None,
+    });
+    content.expect("a tool result")
+}
+
+/// AC-3 (R-10): only the agent's failed read has its tool's name before it. One that worked goes
+/// back as it is, and Chat's failed one as it always did (AC-1, R-8).
+#[tokio::test(start_paused = true)]
+async fn only_the_agents_failed_read_is_named() {
+    assert_eq!(told(agent(), Ok("found it")).await, "found it");
+    assert_eq!(
+        told(agent(), Err("no connection")).await,
+        "look_up: The tool failed: no connection"
+    );
+    assert_eq!(
+        told(params(), Err("no connection")).await,
+        "The tool failed: no connection"
+    );
+}
+
 /// R-20: what a read returns is fenced as data, a failure's words too, and cut to the limit, with
 /// a note outside the fence that says it is a part.
 #[tokio::test]
