@@ -57,6 +57,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   events and the time and says what to do; it opens nothing. Slice 1c-2 puts streams and cards on it.
 - `crates/hyperme-core/src/meeting_store.rs` and `crates/hyperme-platform/src/meeting_store.rs`: what stays of a meeting, in the to-dos' database
   (migration 16) with the sound beside it. A step saves only if the meeting has not changed since it began.
+  A deletion writes the id in `meeting_gone` first; from then on the meeting is not read, shown or worked on, and a launch finishes what failed.
 - `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
   Off for users: it shows only with `HYPERME_MEETINGS=1`, and without it nothing opens, starts or is deleted.
 - `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` is where the real streams go; until

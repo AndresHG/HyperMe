@@ -94,6 +94,11 @@ fn turn_in(r: &Row<'_>) -> rusqlite::Result<Turn> {
     })
 }
 
+/// The meetings that nobody asked to delete. One in `meeting_gone` that still has its row is a
+/// deletion that failed half way: it is read, shown and worked on no more, and the next launch
+/// deletes it. Whatever shows a meeting or runs a step of it looks here, not in `meeting`.
+const HERE: &str = "(SELECT * FROM meeting WHERE id NOT IN (SELECT id FROM meeting_gone))";
+
 /// The lines of the notes that `which` picks, a clause over `meeting_item i`, `meeting m` and the
 /// owner `p`, with their quotes. `value` is its `?1`.
 fn items_in(db: &Connection, which: &str, value: &str) -> rusqlite::Result<Vec<Item>> {
@@ -101,7 +106,7 @@ fn items_in(db: &Connection, which: &str, value: &str) -> rusqlite::Result<Vec<I
         .prepare(&format!(
             "SELECT i.id, i.meeting, i.state, i.kind, i.text, i.owner, p.is_user, i.owner_said,
                     i.due_said, i.due_day
-             FROM meeting_item i JOIN meeting m ON m.id = i.meeting
+             FROM meeting_item i JOIN {HERE} m ON m.id = i.meeting
                   LEFT JOIN meeting_person p ON p.id = i.owner
              WHERE {which}"
         ))?
@@ -239,8 +244,10 @@ fn older_words(tx: &Transaction<'_>, id: &MeetingId, steps: &[Step]) -> rusqlite
 fn may_save(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<Saved> {
     let now: Option<u32> = tx
         .query_row(
-            "SELECT m.revision FROM meeting m JOIN meeting_step s ON s.meeting = m.id
-             WHERE m.id = ?1 AND s.step = ?2 AND s.run = ?3 AND s.state = 'running'",
+            &format!(
+                "SELECT m.revision FROM {HERE} m JOIN meeting_step s ON s.meeting = m.id
+                 WHERE m.id = ?1 AND s.step = ?2 AND s.run = ?3 AND s.state = 'running'"
+            ),
             params![run.meeting.0, step_text(run.step), run.number],
             |r| r.get(0),
         )
@@ -353,12 +360,14 @@ impl SqliteMeetingStore {
                 [],
             )
             .map_err(failed)?;
-            if let Err(e) = sweep(&db) {
+        }
+        // The rows before the sweep, which takes their words out of the file.
+        let rows = store.finish_rows();
+        let swept = sweep(&store.tasks.db());
+        for done in [rows, swept, store.finish_deletions()] {
+            if let Err(e) = done {
                 tracing::warn!("{e}");
             }
-        }
-        if let Err(e) = store.finish_deletions() {
-            tracing::warn!("{e}");
         }
         Ok(store)
     }
@@ -406,6 +415,35 @@ impl SqliteMeetingStore {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(e)),
             _ => Ok(()),
         }
+    }
+
+    /// Deletes the row of a meeting in `meeting_gone`, with all that hangs from it.
+    fn delete_row(&self, id: &str) -> Result<(), Error> {
+        self.write(|tx| {
+            let there = tx.execute(
+                "DELETE FROM meeting WHERE id = ?1 AND id IN (SELECT id FROM meeting_gone)",
+                [id],
+            )?;
+            if there == 1 {
+                to_sweep(tx)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Tries every row that a deletion left, also after one that fails.
+    fn finish_rows(&self) -> Result<(), Error> {
+        let left: Vec<String> = self
+            .tasks
+            .db()
+            .prepare("SELECT id FROM meeting WHERE id IN (SELECT id FROM meeting_gone)")
+            .and_then(|mut found| found.query_map([], |r| r.get(0))?.collect())
+            .map_err(failed)?;
+        let mut done = Ok(());
+        for id in left {
+            done = self.delete_row(&id).and(done);
+        }
+        done
     }
 
     /// Tries every folder, also after one that fails.
@@ -496,9 +534,11 @@ impl MeetingStore for SqliteMeetingStore {
         let db = self.tasks.db();
         let found = db
             .query_row(
-                "SELECT started_ms, utc_offset_min, started_by, language, cleanup, ended_ms,
-                        sound, reading, title, named_provider, named_endpoint, not_read
-                 FROM meeting WHERE id = ?1",
+                &format!(
+                    "SELECT started_ms, utc_offset_min, started_by, language, cleanup, ended_ms,
+                            sound, reading, title, named_provider, named_endpoint, not_read
+                     FROM {HERE} WHERE id = ?1"
+                ),
                 [&id.0],
                 |r| {
                     Ok(Meeting {
@@ -566,7 +606,9 @@ impl MeetingStore for SqliteMeetingStore {
     fn left_open(&self) -> Result<Vec<MeetingId>, Error> {
         self.tasks
             .db()
-            .prepare("SELECT id FROM meeting WHERE ended_ms IS NULL ORDER BY started_ms, id")
+            .prepare(&format!(
+                "SELECT id FROM {HERE} WHERE ended_ms IS NULL ORDER BY started_ms, id"
+            ))
             .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect())
             .map_err(failed)
     }
@@ -574,7 +616,9 @@ impl MeetingStore for SqliteMeetingStore {
     fn all(&self) -> Result<Vec<MeetingId>, Error> {
         self.tasks
             .db()
-            .prepare("SELECT id FROM meeting ORDER BY started_ms DESC, id")
+            .prepare(&format!(
+                "SELECT id FROM {HERE} ORDER BY started_ms DESC, id"
+            ))
             .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect())
             .map_err(failed)
     }
@@ -582,12 +626,12 @@ impl MeetingStore for SqliteMeetingStore {
     fn left_to_do(&self) -> Result<Vec<MeetingId>, Error> {
         self.tasks
             .db()
-            .prepare(
-                "SELECT id FROM meeting m WHERE ended_ms IS NOT NULL AND EXISTS
+            .prepare(&format!(
+                "SELECT id FROM {HERE} m WHERE ended_ms IS NOT NULL AND EXISTS
                     (SELECT 1 FROM meeting_step WHERE meeting = m.id AND by_itself
                        AND state IN ('waiting', 'running', 'cut_off'))
-                 ORDER BY started_ms DESC, id",
-            )
+                 ORDER BY started_ms DESC, id"
+            ))
             .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect())
             .map_err(failed)
     }
@@ -665,15 +709,17 @@ impl MeetingStore for SqliteMeetingStore {
     ) -> Result<Option<Run>, Error> {
         self.write(|tx| {
             let begun = tx.execute(
-                "INSERT INTO meeting_step (meeting, step, state, service, model, at_ms, reading,
-                                           run, by_itself)
-                 SELECT id, ?2, 'running', ?3, ?4, ?5, reading, 1, ?6 FROM meeting
-                 WHERE id = ?1 AND ended_ms IS NOT NULL
-                   AND (NOT ?6 OR EXISTS (SELECT 1 FROM meeting_step
-                                          WHERE meeting = ?1 AND step = ?2 AND by_itself))
-                   AND (?2 != ?7 OR sound = ?8)
-                 ON CONFLICT DO UPDATE SET state = 'running', service = ?3, model = ?4, at_ms = ?5,
-                     reading = excluded.reading, run = run + 1, by_itself = ?6",
+                &format!(
+                    "INSERT INTO meeting_step (meeting, step, state, service, model, at_ms, reading,
+                                               run, by_itself)
+                     SELECT id, ?2, 'running', ?3, ?4, ?5, reading, 1, ?6 FROM {HERE}
+                     WHERE id = ?1 AND ended_ms IS NOT NULL
+                       AND (NOT ?6 OR EXISTS (SELECT 1 FROM meeting_step
+                                              WHERE meeting = ?1 AND step = ?2 AND by_itself))
+                       AND (?2 != ?7 OR sound = ?8)
+                     ON CONFLICT DO UPDATE SET state = 'running', service = ?3, model = ?4,
+                         at_ms = ?5, reading = excluded.reading, run = run + 1, by_itself = ?6"
+                ),
                 params![
                     id.0,
                     step_text(step),
@@ -718,7 +764,8 @@ impl MeetingStore for SqliteMeetingStore {
         let mut lines = db
             .prepare(
                 "SELECT step, state, service, model, from_older_words, left_out, by_itself
-                 FROM meeting_step WHERE meeting = ?1",
+                 FROM meeting_step
+                 WHERE meeting = ?1 AND meeting NOT IN (SELECT id FROM meeting_gone)",
             )
             .and_then(|mut found| {
                 found
@@ -855,7 +902,7 @@ impl MeetingStore for SqliteMeetingStore {
         self.tasks
             .db()
             .prepare(&format!(
-                "SELECT {TURN} FROM meeting_turn t JOIN meeting m ON m.id = t.meeting AND m.reading = t.reading
+                "SELECT {TURN} FROM meeting_turn t JOIN {HERE} m ON m.id = t.meeting AND m.reading = t.reading
                  WHERE m.id = ?1 ORDER BY t.start_ms, t.position"
             ))
             .and_then(|mut found| found.query_map([&id.0], turn_in)?.collect())
@@ -1118,7 +1165,9 @@ impl MeetingStore for SqliteMeetingStore {
     fn with_sound(&self) -> Result<Vec<MeetingId>, Error> {
         self.tasks
             .db()
-            .prepare("SELECT id FROM meeting WHERE sound = ?1 ORDER BY started_ms, id")
+            .prepare(&format!(
+                "SELECT id FROM {HERE} WHERE sound = ?1 ORDER BY started_ms, id"
+            ))
             .and_then(|mut found| {
                 found
                     .query_map([sound_text(Sound::Kept)], |r| r.get(0).map(MeetingId))?
@@ -1161,20 +1210,21 @@ impl MeetingStore for SqliteMeetingStore {
     }
 
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {
+        // First the wish, alone: whatever fails after it, the meeting is not `HERE` any more, and
+        // the next launch goes on with it.
         self.write(|tx| {
-            if tx.execute("DELETE FROM meeting WHERE id = ?1", [&id.0])? == 1 {
-                tx.execute(
-                    "INSERT INTO meeting_gone (id, deleted_ms) VALUES (?1, ?2)",
-                    params![id.0, now_ms],
-                )?;
-                to_sweep(tx)?;
-            }
+            tx.execute(
+                "INSERT OR IGNORE INTO meeting_gone (id, deleted_ms)
+                 SELECT id, ?2 FROM meeting WHERE id = ?1",
+                params![id.0, now_ms],
+            )?;
             Ok(())
         })?;
-        // Neither waits for the other: a folder that stays must not keep the words, nor a busy
-        // file the sound.
+        let row = self.delete_row(&id.0);
+        // None waits for another: a folder that stays must not keep the words, nor a busy file the
+        // sound.
         let sound = self.delete_sound(&id.0);
-        sweep(&self.tasks.db()).and(sound)
+        row.and(sweep(&self.tasks.db())).and(sound)
     }
 }
 

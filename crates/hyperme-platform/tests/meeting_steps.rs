@@ -479,6 +479,29 @@ async fn a_language_changed_as_the_reading_begins() {
     assert_eq!(place.state(&id, Step::Read), Some(Done));
 }
 
+/// AC-17: the user deleted a meeting whose steps were all to do, and the deletion failed half way.
+/// The next launch runs none of them, so its sound is not read and its text goes to nobody.
+#[tokio::test]
+async fn a_meeting_that_was_to_be_deleted_runs_no_step() {
+    let mut place = Place::new("to-delete");
+    let id = place.whole();
+    let db = rusqlite::Connection::open(place.dir.join("hyperme.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER stays BEFORE DELETE ON meeting
+         BEGIN SELECT raise(ABORT, 'the test says so'); END",
+    )
+    .unwrap();
+    drop(db);
+    assert!(place.store.delete(&id, 9_000).is_err());
+    place.relaunch();
+    place.steps.left().await.unwrap();
+    place.steps.after(&id).await.unwrap();
+    let pressed = place.steps.read_again(&id).await;
+    assert_eq!(pressed, Ok(Pressed::NothingToRead));
+    assert!(place.reader.languages.lock().unwrap().is_empty());
+    assert!(place.asked().is_empty());
+}
+
 /// AC-16: with no language model the sound waits, and is read when the model arrives. The same when
 /// the recognizer cannot say if it is ready. Until then the meeting says why.
 #[tokio::test]

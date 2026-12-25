@@ -409,6 +409,8 @@ pub trait MeetingStore: Send + Sync {
     /// reading.
     fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error>;
     /// Deletes everything of a meeting but its id and the date (R-42). Accepted to-dos stay.
-    /// Running it twice does no harm.
+    /// Running it twice does no harm. The wish is kept before anything goes: after an error the
+    /// meeting is no longer read, shown or worked on, and the next launch deletes the rest. Only
+    /// when the wish itself cannot be written does the meeting stay as it was.
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error>;
 }
