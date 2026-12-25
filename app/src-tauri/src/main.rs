@@ -20,6 +20,9 @@ mod bubble_place;
 // Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
 #[cfg(any(target_os = "macos", test))]
 mod calendar;
+// The one sensor of who uses the microphone (specs 1291 and 1293).
+#[cfg(target_os = "macos")]
+mod call_sense;
 #[cfg(target_os = "macos")]
 mod chats;
 #[cfg(target_os = "macos")]
@@ -358,6 +361,9 @@ fn main() {
             // Spec 391: the bubble's hover label and right-click menu.
             #[cfg(target_os = "macos")]
             bubble::mac::install(app.handle());
+            // Who uses the microphone: before its readers, the alerts first.
+            #[cfg(target_os = "macos")]
+            tauri::Manager::manage(app, call_sense::make());
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(

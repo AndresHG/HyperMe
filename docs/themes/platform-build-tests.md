@@ -532,7 +532,9 @@ waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read a
 store fail. Both are in `rig/clock.rs`, with `/rig/presence/<event>` (who is at the Mac),
 `/rig/untouched/<s>` (a card left alone that much longer) and `/rig/card-return/<keep|send>` (↵ pressed
 for a card that has changed since). `/rig/google/event/<id>/<s>` (an event of the stand-in's calendar moved
-to that time, seen at the next sync) is in `rig.rs` and `rig/google.rs`. In a release the app's clock (`tasks::AppClock`) is `MacClock`
+to that time, seen at the next sync) is in `rig.rs` and `rig/google.rs`. Who uses the microphone is
+scripted too (`rig/call.rs`): nobody, until `/rig/call/start/<app>/<s>` says that an app has used it for
+that many seconds, and `/rig/call/end/<app>` that it let go. In a release the app's clock (`tasks::AppClock`) is `MacClock`
 itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
 pages) still reads the real clock, and a clock set back plans again what it already showed.
 

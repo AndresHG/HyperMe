@@ -1,0 +1,17 @@
+//! The one sensor of which apps use the microphone (specs/1293-meetings, R-11), for alerts
+//! (specs/1291-alerts, R-60) and for meetings, each with its own rule on top.
+
+use std::sync::Arc;
+
+use hyperme_core::call_sense::CallSense;
+
+/// The sensor. `setup` makes it once and the app manages it as `Arc<dyn CallSense>` for as long as
+/// it runs, with meetings off too; it reads nothing before its first reader. A rig build has a
+/// scripted one, never the real one: what the machine's other programs do must not reach a test.
+pub(crate) fn make() -> Arc<dyn CallSense> {
+    #[cfg(not(feature = "rig"))]
+    let sense = hyperme_platform::call_sense::macos::MacCallSense::of_this_mac();
+    #[cfg(feature = "rig")]
+    let sense = crate::rig::call::ScriptedCalls;
+    Arc::new(sense)
+}

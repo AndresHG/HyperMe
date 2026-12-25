@@ -1,0 +1,128 @@
+//! The scripted sensor of a rig build (specs/1291-alerts, slice 8): nobody uses the microphone
+//! until a test says so. The app has it in place of the Mac's (`call_sense::make`).
+
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use hyperme_core::call_sense::{AppKey, AppUse, At, CallSense, Reading, Since};
+use serde_json::json;
+use tokio::sync::watch;
+
+static READINGS: LazyLock<watch::Sender<Arc<Reading>>> =
+    LazyLock::new(|| watch::Sender::new(Arc::new(Reading::Apps(Vec::new()))));
+
+/// The longest ago a call may have started: a day.
+const LONGEST: u64 = 86_400;
+
+pub(crate) struct ScriptedCalls;
+
+impl CallSense for ScriptedCalls {
+    fn subscribe(&self) -> watch::Receiver<Arc<Reading>> {
+        READINGS.subscribe()
+    }
+
+    /// Nothing more is sent: a script loses no notice.
+    fn check_often(&self) -> Box<dyn Send + Sync> {
+        Box::new(())
+    }
+}
+
+/// The moment now, on the clock of the readings: the Mac's, moved with `/rig/clock`.
+pub(crate) fn now() -> At {
+    hyperme_platform::call_sense::macos::now() + super::clock::ahead()
+}
+
+/// Sends a reading with `app` using the microphone since `since`, or letting it go now.
+fn send(app: AppKey, since: Option<At>) {
+    READINGS.send_modify(|reading| {
+        let mut apps = match &**reading {
+            Reading::Apps(apps) => apps.clone(),
+            Reading::Unreadable { .. } => Vec::new(),
+        };
+        // As the Mac's: one that let go is named once.
+        apps.retain(|a| a.microphone.is_some() && a.app != app);
+        apps.push(AppUse {
+            app,
+            microphone: since.map(|at| Since { at, seen: true }),
+            sound: None,
+            microphone_last_seen: Some(now()),
+            released: since.is_none().then(now),
+        });
+        apps.sort_by(|a, b| a.app.cmp(&b.app));
+        *reading = Arc::new(Reading::Apps(apps));
+    });
+}
+
+/// The routes of a call; `None` for any other request.
+///
+/// - `POST /rig/call/start/<bundle id>/<s>`: that app has used the microphone for that many
+///   seconds. 202, `{"call": <bundle id>, "seconds": <s>}`; 400 when `<s>` is no whole number up to a day.
+/// - `POST /rig/call/end/<bundle id>`: it lets go of it now. 202, `{"call": <bundle id>, "ended":
+///   true}`; 404 when it was not using it.
+pub(super) fn request(line: &str) -> Option<(&'static str, String)> {
+    let path = line.strip_prefix("POST /rig/call/")?.split(' ').next()?;
+    let (what, rest) = path.split_once('/')?;
+    match what {
+        "start" => {
+            let (app, ago) = rest.split_once('/')?;
+            let ago = ago.parse::<u64>().ok().filter(|&s| s <= LONGEST);
+            let Some(ago) = ago.filter(|_| !app.is_empty()) else {
+                let why = "not an app and a whole number of seconds up to a day";
+                return Some(("400 Bad Request", json!({"error": why}).to_string()));
+            };
+            let since = now().saturating_sub(Duration::from_secs(ago));
+            send(AppKey::Bundle(app.to_owned()), Some(since));
+            let answer = json!({"call": app, "seconds": ago});
+            Some(("202 Accepted", answer.to_string()))
+        }
+        "end" => {
+            let app = AppKey::Bundle(rest.to_owned());
+            let uses = READINGS.borrow().app(&app).map(|a| a.microphone);
+            if uses.flatten().is_none() {
+                return Some(("404 Not Found", json!({"call": rest}).to_string()));
+            }
+            send(app, None);
+            let answer = json!({"call": rest, "ended": true});
+            Some(("202 Accepted", answer.to_string()))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spec 1291 slice 8, AC-32: the sensor of a rig build names nobody until a call starts, says
+    /// since when, and names the app that let go once; a refused request changes nothing.
+    #[test]
+    fn a_scripted_call_starts_and_ends() {
+        let clock = &crate::rig::clock::MOVING;
+        let _still = clock.lock().unwrap_or_else(|p| p.into_inner());
+        let post = |path: &str| request(&format!("POST {path} HTTP/1.1"));
+        let sense = crate::call_sense::make();
+        let mut readings = sense.subscribe();
+        assert_eq!(**readings.borrow_and_update(), Reading::Apps(Vec::new()));
+
+        for bad in ["/com.example.Talk/soon", "/com.example.Talk/86401", "//5"] {
+            let answer = post(&format!("/rig/call/start{bad}")).unwrap();
+            assert_eq!(answer.0, "400 Bad Request", "{bad}");
+        }
+        let end = "/rig/call/end/com.example.Talk";
+        assert_eq!(post(end).unwrap().0, "404 Not Found");
+        assert!(post("/rig/call/pause/com.example.Talk").is_none());
+        assert!(request("GET /rig/call/end/com.example.Talk HTTP/1.1").is_none());
+        assert!(!readings.has_changed().unwrap());
+
+        let start = post("/rig/call/start/com.example.Talk/90").unwrap();
+        assert_eq!(start.0, "202 Accepted");
+        let app = AppKey::Bundle("com.example.Talk".into());
+        let since = |reading: &Reading| reading.app(&app).map(|a| a.microphone);
+        let at = since(&readings.borrow_and_update()).unwrap().unwrap().at;
+        assert!(now() - at >= Duration::from_secs(90));
+
+        assert_eq!(post(end).unwrap().0, "202 Accepted");
+        assert_eq!(since(&readings.borrow_and_update()), Some(None));
+        assert_eq!(post(end).unwrap().0, "404 Not Found");
+    }
+}
