@@ -160,6 +160,79 @@ fn size_limit_deletes_oldest_and_failed_last() {
     assert_eq!(audio_files(&dir), 2);
 }
 
+/// #1486 AC-11: cancelled dictations make room before pasted ones; cancelling one deletes
+/// nothing, itself least of all, though the store is over its limit.
+#[test]
+fn size_limit_deletes_cancelled_first() {
+    let dir = temp_dir("size-cancelled");
+    let (mut store, clock) = open_store(&dir, on(Retention::Unlimited, 1));
+    dictate(&mut store, "One.", 10_000);
+    clock.fetch_add(1000, Ordering::SeqCst);
+    dictate(&mut store, "Two.", 10_000);
+    clock.fetch_add(1000, Ordering::SeqCst);
+    let cancelled = store.begin(None).unwrap();
+    store.append(cancelled, &tone(10_000)).unwrap();
+    store.cancelled(cancelled).unwrap();
+    assert_eq!(store.items().unwrap().len(), 3);
+    assert_eq!(store.audio(cancelled).unwrap(), tone(10_000));
+    let item = store.item(cancelled).unwrap().unwrap();
+    assert_eq!(
+        (item.state.as_str(), item.message.as_deref(), item.has_audio),
+        ("failed", Some("Cancelled"), true)
+    );
+
+    store.cleanup().unwrap();
+    let kept: Vec<_> = store.items().unwrap().into_iter().map(|i| i.text).collect();
+    assert_eq!(kept, [Some("Two.".to_owned()), Some("One.".to_owned())]);
+}
+
+/// #1486 AC-10, AC-11: an Undo that failed is a failed dictation, deleted last again.
+#[test]
+fn a_failed_undo_is_kept_as_a_failed_dictation() {
+    let dir = temp_dir("size-undo-failed");
+    let (mut store, clock) = open_store(&dir, on(Retention::Unlimited, 1));
+    let id = store.begin(None).unwrap();
+    store.append(id, &tone(10_000)).unwrap();
+    store.cancelled(id).unwrap();
+    store.failed(id, "connection dropped").unwrap();
+    for text in ["One.", "Two."] {
+        clock.fetch_add(1000, Ordering::SeqCst);
+        dictate(&mut store, text, 10_000);
+    }
+    let kept: Vec<_> = store.items().unwrap().into_iter().map(|i| i.text).collect();
+    assert_eq!(kept, [Some("Two.".to_owned()), None]);
+}
+
+/// #1486 AC-3 (R-28): with history off, a cancelled dictation keeps its sound only while Undo is
+/// offered; one left by a quit in that time goes at the next clean-up.
+#[test]
+fn history_off_keeps_a_cancelled_dictation_only_for_undo() {
+    let dir = temp_dir("off-cancelled");
+    let (mut store, _) = open_store(&dir, off());
+    let mut cancel = || {
+        let id = store.begin(None).unwrap();
+        store.append(id, &tone(300)).unwrap();
+        store.cancelled(id).unwrap();
+        assert_eq!(store.audio(id).unwrap(), tone(300));
+        id
+    };
+    let (over, left) = (cancel(), cancel());
+    store.undo_over(over).unwrap();
+    assert!(store.audio(over).is_err());
+    assert!(store.audio(left).is_ok());
+    store.cleanup().unwrap();
+    assert!(store.items().unwrap().is_empty());
+    assert_eq!(audio_files(&dir), 0);
+
+    let dir = temp_dir("on-cancelled");
+    let (mut store, _) = open_store(&dir, on(Retention::Days(30), 1024));
+    let id = store.begin(None).unwrap();
+    store.append(id, &tone(300)).unwrap();
+    store.cancelled(id).unwrap();
+    store.undo_over(id).unwrap();
+    assert!(store.audio(id).is_ok(), "stays in History");
+}
+
 /// AC-15 (R-28): with history off, no audio or text remains after a successful dictation, and
 /// nothing remains of a cancelled one.
 #[test]
