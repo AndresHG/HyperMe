@@ -236,7 +236,7 @@ impl Speaker {
     /// or is not due.
     fn card_late(&mut self, now: &Now, up: &[String]) -> Option<Duration> {
         let c = &now.conditions;
-        if !c.morning_due || c.away {
+        if !c.morning_due || c.away || c.paused {
             self.card_due = None;
         } else if up.is_empty() && !c.busy && !c.panel_open && c.place == Place::Free {
             self.card_due.get_or_insert(now.instant);

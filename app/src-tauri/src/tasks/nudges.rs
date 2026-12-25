@@ -42,6 +42,10 @@ pub struct Said {
     pub let_go: Vec<String>,
     /// The card to have on screen, and what it is about; `None` for none.
     pub alert: Option<(AlertView, AlertUp)>,
+    /// The morning card on screen had its time as the to-dos' alert, and goes (R-12).
+    pub over: bool,
+    /// What is up holds no keys (R-13).
+    pub clicks: bool,
     pub mark: Vec<String>,
     pub unmark: Vec<String>,
     /// Ask again after this.
@@ -149,10 +153,17 @@ impl Alerts {
         Said {
             let_go: said.let_go,
             alert,
+            over: said.over,
+            clicks: said.clicks,
             mark: said.mark,
             unmark: said.unmark,
             again: said.again,
         }
+    }
+
+    /// The to-dos' moments that wait now, for the morning card (R-12).
+    pub fn waiting_todos(&self, now: UtcDateTime) -> Vec<String> {
+        alerts::waiting_todos(&self.kept().plan.rows, now)
     }
 
     /// The moments `keys` were answered or let go: written down now.

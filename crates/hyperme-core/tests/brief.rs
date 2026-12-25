@@ -113,7 +113,9 @@ fn the_morning_card_shows_five_tasks_in_order_and_counts_the_rest() {
 /// so are never among the "n more".
 #[test]
 fn the_to_dos_the_card_is_the_alert_of_come_first() {
-    let snapshot: Vec<Task> = (1..=7).map(|id| planned(id, &format!("Task {id}"))).collect();
+    let snapshot: Vec<Task> = (1..=7)
+        .map(|id| planned(id, &format!("Task {id}")))
+        .collect();
     let sources = Sources {
         alerting: vec![7, 6],
         ..ready_sources()

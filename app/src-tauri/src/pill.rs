@@ -1446,20 +1446,21 @@ pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bo
 }
 
 /// What holds the alert's place (spec 1291 R-6), last touched `untouched` ago. `parked`: a Draft is
-/// parked already. A card that goes back into the dot by itself has not to give way: the alert
-/// rises when it goes.
+/// parked already. `own`: how the card rose on its own, if it did; a morning card that did not is
+/// the answer to a question. A card that goes back into the dot by itself has not to give way: the
+/// alert rises when it goes.
 #[cfg(target_os = "macos")]
 pub fn alert_place(
     card: Option<&Card>,
-    alert_up: bool,
+    own: Option<&OwnCard>,
     parked: bool,
     untouched: std::time::Duration,
 ) -> hyperme_core::alerts::Place {
     use hyperme_core::alerts::Place;
     match card {
         None => Place::Free,
-        Some(_) if alert_up => Place::Free,
-        Some(Card::Morning(_)) => Place::Morning,
+        Some(_) if own.is_some_and(OwnCard::is_alert) => Place::Free,
+        Some(Card::Morning(_)) if own.is_some() => Place::Morning,
         Some(Card::Command(view)) if view.sheet_frame => Place::Draft {
             untouched,
             // Nor does one of a Draft's other states, or a second Draft: only one is parked.
@@ -1790,8 +1791,11 @@ pub struct OwnCard {
     /// elsewhere (a connector's OK is a waiting item) or it has no place in the sheet (a failed
     /// job, which Settings shows).
     pub missed: Option<hyperme_core::waiting_mark::WaitingKind>,
-    /// What the alert is about (spec 1291). `None` for the other cards that rise on their own.
+    /// What the alert is about (spec 1291), and the to-dos the morning card is the alert of
+    /// (R-12). `None` for the other cards that rise on their own.
     pub alert: Option<AlertUp>,
+    /// It is back after an alert took its place: it holds no keys (spec 1291 R-6).
+    pub back: bool,
 }
 
 /// The alert on screen (`hyperme_core::alerts`, spec 1291). It is never held, and leaves no mark
@@ -1818,23 +1822,45 @@ pub fn alert_mark(key: &str) -> (String, hyperme_core::waiting_mark::WaitingKind
     (format!("card:{}", hyperme_core::alerts::about(key)), kind)
 }
 
+/// The key of the alert of a to-do or a meeting ([`OwnCard::moments`]).
+const MOMENTS: &str = "card:moments";
+
 impl OwnCard {
-    /// The morning card: its items are in Today.
-    pub fn morning() -> Self {
+    /// The morning card: its items are in Today. `moments`: the to-dos' moments it is the alert of
+    /// (spec 1291 R-12). It takes clicks until `runtime::say_alert` has looked who is there.
+    pub fn morning(moments: Vec<String>) -> Self {
         OwnCard {
             key: "card:morning".to_owned(),
             missed: Some(hyperme_core::waiting_mark::WaitingKind::Task),
-            alert: None,
+            alert: (!moments.is_empty()).then_some(AlertUp {
+                keys: moments,
+                joins: None,
+                clicks: true,
+            }),
+            back: false,
         }
     }
 
     /// The alert of a to-do or a meeting.
     pub fn moments(up: AlertUp) -> Self {
         OwnCard {
-            key: "card:moments".to_owned(),
+            key: MOMENTS.to_owned(),
             missed: None,
             alert: Some(up),
+            back: false,
         }
+    }
+
+    /// Whether it is the alert of a to-do or a meeting, and not a card that stands for one.
+    pub fn is_alert(&self) -> bool {
+        self.key == MOMENTS
+    }
+
+    /// Whether it is an alert that names a meeting: the morning card waits for it (spec 1291 R-12).
+    pub fn names_a_meeting(&self) -> bool {
+        use hyperme_core::alerts::task_of;
+        let mut keys = self.alert.iter().flat_map(|up| &up.keys);
+        self.is_alert() && keys.any(|key| task_of(key).is_none())
     }
 
     /// The alert that a job failed twice (spec 92, R-36), or that a connector needs an OK
@@ -1844,6 +1870,7 @@ impl OwnCard {
             key: format!("card:{key}"),
             missed: None,
             alert: None,
+            back: false,
         }
     }
 
@@ -4667,13 +4694,18 @@ mod draft_card_tests {
     fn what_gives_way_to_an_alert() {
         use hyperme_core::alerts::Place;
         let untouched = std::time::Duration::from_secs(150);
-        let place = |card: &Card, parked| alert_place(Some(card), false, parked, untouched);
+        let place = |card: &Card, parked| alert_place(Some(card), None, parked, untouched);
         let draft = |editing| Place::Draft { untouched, editing };
-        assert_eq!(alert_place(None, false, true, untouched), Place::Free);
+        assert_eq!(alert_place(None, None, true, untouched), Place::Free);
         let text = edited_card("Dear all");
         assert_eq!(place(&text, false), Place::Card { untouched });
+        let own = OwnCard::moments(AlertUp {
+            keys: vec!["task:7:on-time:2026-11-27T16:00".to_owned()],
+            joins: None,
+            clicks: false,
+        });
         assert_eq!(
-            alert_place(Some(&text), true, false, untouched),
+            alert_place(Some(&text), Some(&own), false, untouched),
             Place::Free
         );
         assert_eq!(place(&card(true, "Hi"), false), draft(false));
@@ -4716,7 +4748,7 @@ mod own_card_tests {
     #[test]
     fn cards_that_rise_on_their_own_and_what_they_leave() {
         use super::alert_mark;
-        assert_eq!(OwnCard::morning().missed, Some(WaitingKind::Task));
+        assert_eq!(OwnCard::morning(Vec::new()).missed, Some(WaitingKind::Task));
         assert_eq!(OwnCard::alert("job:sync").missed, None);
         let up = super::AlertUp {
             keys: vec!["meeting:1000:join:google:work:e1".to_owned()],
@@ -4724,8 +4756,18 @@ mod own_card_tests {
             clicks: false,
         };
         let own = OwnCard::moments(up.clone());
+        assert!(own.is_alert() && own.names_a_meeting());
         assert_eq!((own.missed, own.alert), (None, Some(up)));
-        assert_eq!(OwnCard::morning().alert, None);
+        // R-12: the morning card is an alert only of the to-dos that wait, and never names a
+        // meeting.
+        assert_eq!(OwnCard::morning(Vec::new()).alert, None);
+        let to_do = "task:7:on-time:2026-11-27T16:00".to_owned();
+        let own = OwnCard::morning(vec![to_do.clone()]);
+        assert!(!own.is_alert() && !own.names_a_meeting());
+        assert_eq!(
+            own.alert.map(|up| (up.keys, up.clicks)),
+            Some((vec![to_do], true))
+        );
         for moment in ["join", "calendar:30"] {
             assert_eq!(
                 alert_mark(&format!("meeting:1000:{moment}:google:work:e1")),
@@ -4754,7 +4796,7 @@ mod own_card_tests {
             cards.iter().cloned().enumerate().collect()
         };
         let cards = [
-            OwnCard::morning(),
+            OwnCard::morning(Vec::new()),
             OwnCard::alert("needs-ok:google:work:gmail"),
         ];
         let all = |_: &str| true;
