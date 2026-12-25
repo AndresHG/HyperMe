@@ -11,8 +11,10 @@ Read by the architect on 25 December: the order is right, section 4 is not appro
 The first 10 calls close nothing: they only tell when the detector would have closed. HyperMe keeps the sound of a call for 30 days unless he sets less, one file for each side. So **the test tool can hear those files afterwards, on the
 owner's Mac**, and write the same things: times, the side heard, yes or no. No code in the app, no memory, no process, and if the trial fails nothing more is built.
 
-- **What it can't show:** the cost while a call is on (measured apart) and a detector that falls behind. Dictated parts are left out by their times. The first version keeps the raw sound, as the detector would get it. Once small files (AAC) are in, that is said beside the result.
-- **Whether somebody spoke** is told by the meeting's own text, and by the owner where they differ.
+- **What it can't show:** the cost while a call is on (measured apart), and the live path: sound in pieces, holes, hang-up, sleep, a detector that falls behind. So once built, it first runs **in the app closing nothing** for a few calls, and its answers are compared with the tool's on the same files. How many is the owner's to say.
+- Dictated parts are left out by their times: the file has silence there, and the live detector gets nothing. The first version keeps the raw sound, as the detector would get it. Once small files (AAC) are in, that is said beside the result.
+- **Whether somebody spoke** is told by the meeting's own text, and **the owner confirms every call that the tool would have closed**: the text can miss the same voice, above all in the other language.
+- One of the 10 has to be a start with nobody. HyperMe offers to delete an empty meeting (R-42), so he keeps that one. Other 5-minute stretches of the calls can be judged too, told apart from the 10.
 - **It needs the owner's yes**, since it is a tool of ours over his recordings. Nothing leaves his Mac, and the repository gets totals only.
 
 ## 2. Is the memory kept, or only not given back yet?
@@ -20,14 +22,17 @@ owner's Mac**, and write the same things: times, the side heard, yes or no. No c
 Not known. The run that failed dropped the detector without telling it that the sound had ended; call 1 gave everything back all the same. The tool's new run, `tidy`, is five calls of a minute, each in its own autorelease pool, told
 that the sound has ended and waited for. Calls 1 to 3 do nothing more. After call 3 it writes the memory by kind, calls `malloc_zone_pressure_relief`, and writes it again. Calls 4 and 5 ask for the relief at once.
 
-**What decides, written before the run** ("inside": both limits, in each of those calls; a load of 8 or more and it does not count; Apple's service is judged in `rounds`):
+**What decides, written before the run. The first row that fits wins** ("inside": both limits, in each of those calls; a load of 8 or more and it does not count; Apple's service is judged in `rounds`):
 
 | Result | Then |
 | --- | --- |
 | Calls 1 to 3 inside | `rounds` (three calls of 5 minutes, the old limits), ending it properly. If it fails: `rounds` with the relief |
 | 1 to 3 over, 4 and 5 inside | `rounds` with the relief |
+| 4 or 5 over, but after call 3 within 10 MB of before once asked | Asked too early. The relief some seconds after the end, inside the 10-second limit, in `rounds` |
 | `rounds` passes, either way | **No program** |
-| 4 or 5 over, or `rounds` with the relief fails | Kept: section 4. The memory by kind says what |
+| Over after call 3 even when asked, or `rounds` fails with the relief at its best moment | Kept: section 4. The memory by kind says what |
+
+`rounds` has no relief yet: it is added when this run says at which moment.
 
 If ending it goes into the app: today the detectors are dropped before their yes is told (`meeting_voices.rs:155`), so a slow end could turn a heard voice into a failure. It has to tell first, and wait less than the recorder's 5 seconds.
 The relief covers the whole app's memory: on the detector's thread, never during a dictation, and key-down at most 5 ms slower (spec, section 8).
