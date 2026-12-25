@@ -1,7 +1,8 @@
 # Hyper's animations: what there is, what others do (23 December 2026)
 
 Input for the redesign of Hyper's movement. The ideas are in motion in
-[`docs/ux/hyper-round-7.html`](../ux/hyper-round-7.html); nothing here is decided. The inventory was
+[`docs/ux/hyper-round-7.html`](../ux/hyper-round-7.html); what the owner chose is at the end, and the approved spec is
+[spec 1276](../../specs/1276-hyper-moves/spec.md). The inventory was
 read from the code at `94e4474`. The app was not run.
 
 ## What there is today

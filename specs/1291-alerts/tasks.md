@@ -1,11 +1,11 @@
 # Slices: alerts and "Remind me later"
 
 Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
-for. Only slice 1 is planned here; each later one is planned when it is next.
+for. Slices 1, 2a, 3a and 6a are planned here; each later one is planned when it is next.
 
-**Slice 1 has not started. It starts when the coordinator says, from `master` after spec 1276's
-quiet part** (built and reviewed on `feat/1276-hyper-rules`), since both touch the presence stream
-(coordinator, 24 December 2026). Read against `master` at 79b41cb;
+**Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
+(`feat/1276-hyper-rules`), and merges after it. **1b is built on `feat/1291-alert-at-the-hour`**, on
+top of 1a (24 December 2026); its E2E tests have not run on a Mac yet. Read against `master` at 79b41cb;
 code is named by function, since lines move.
 
 ## Slice 1: an alert at the hour, and one for a to-do set late
@@ -53,17 +53,18 @@ come up at some later, odd time.
   drops a late moment. **The call that plans again on wake:** `Scheduler::event`, on `Woke`,
   `ClockChanged` and `ZoneChanged`, calls a new `Runner::plan_alerts` before `recompute`. Today
   nothing there plans: `recompute` sets only the jobs' times, and `plan_nudges` runs at start,
-  after a job and after an edit. `DailyRunner` implements it with the function `plan_nudges` uses.
+  after a job and after an edit. `plan_alerts` returns the open moments, and `Command::PlanAlerts`
+  replaces `SetNudges`: `plan_nudges` only asks for a plan, so the scheduler alone writes its list.
 - `crates/hyperme-platform/src/task_store.rs`: table `alert` in the next free migration (16 today;
   look again before merging), and reconcile in one transaction with the write that caused it: add,
   done, drop, move, undo, and the sync's writes. Closed rows go after 30 days.
 - `app/src-tauri/src/tasks/nudges.rs`: `nudges_for` and its `due_at` go; the card's words stay, plus
-  those of *on time*. `mod.rs`: `plan_nudges` reads `open_now` and every cached meeting. It keeps in
+  those of *on time*. The new `Alerts` plans from the open to-dos and every cached meeting. It keeps in
   memory the last plan **and the to-dos and meetings it was made from**: the rows hold no titles, so
   with the store failing the card takes its words from there. A store that fails from the start has
   nothing to say, and planning tries again at the next event.
 - `app/src-tauri/src/tasks/runner.rs`: `plan_alerts`; the `Nudge` job finds its card by the moment's
-  key, in the store or, when that fails, in what `plan_nudges` kept.
+  key, in the store or, when that fails, in what `Alerts` kept.
 - `app/src-tauri/src/pill.rs` and `runtime.rs`: `OwnCard::nudge` takes the key; `own_left` and
   `own_answered` say how the card left (pressed, ran out, cut short) and with which key, so that
   row is closed. The mark's kinds do not change.
@@ -118,3 +119,153 @@ of 1a, so no test waits for real minutes. Each reads the words of the card.
   `runtime.rs` and `pill.rs` too: one writer at a time, and the coordinator says who.
 - Out of this slice: the Later choices, the list below the line, Google's reminders, one alert for
   several, and anything missed while locked or away (slices 2 to 6).
+
+## Slice 2: nothing is lost
+
+Three pull requests, each of use without the next. Only 2a is planned in detail.
+
+| # | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 2a | Syncs run beside the scheduler's loop, and one that never ends is ended | the slow-server clause of AC-6 | 1b |
+| 2b | The pure rules: `alerts::view`, which moments are one alert, what a press answers, each moment's 60 seconds | the `alerts::` checks of AC-6, AC-8 and AC-34 | 1b |
+| 2c | The app shows that view: `runtime.rs`, `pill.rs`, the morning card, away and nobody there, `POST /rig/presence/<event>` | the rest of AC-6 to AC-11, AC-34, AC-35 | 2b, and the native panel's pull requests and spec 1276's quiet part on `master`: they edit the same files |
+
+### 2a, built on `feat/1291-syncs-beside-the-loop` (24 December 2026)
+
+Before it, the loop awaited each sync, and the calls to a server have no limit of their own: a server
+that took a call and never answered stopped every alert, the morning card and the roll-over until
+HyperMe was opened again.
+
+- `crates/hyperme-core/src/scheduler.rs`: `Runner::sync` gives the reading of the server, which the
+  loop waits for beside its commands, events and timer; `Runner::synced` shows what it brought, in
+  the loop, so the scheduler stays the one writer of its table. One sync at a time, in the order
+  asked. One asked for while it runs itself runs once more after. After `SYNC_LIMIT` (5 minutes) it
+  counts as failed, and the next runs. A sleep or a change of the clock in the middle of one stops
+  it and is no failure: it runs again at once, or on the unlock if the Mac is locked.
+- `app/src-tauri/src/tasks/runner.rs`: the reading is a task of its own, since a Keychain question
+  blocks its thread. One stopped while it blocks goes on to its end, and the next waits for it.
+- The check: `e2e::a_slow_sync_does_not_hold_alerts`, in the start `slow`, whose calendar answers after
+  25 seconds. It has not run on a Mac yet.
+
+## Slice 3: Remind me later
+
+Two pull requests, so the rules can be reviewed while the panel's files are busy. Neither ships before
+2c: a reminder that came with the lid shut would never speak.
+
+| # | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 3a | Storage and rules: when a to-do comes back, which list it is in, which of its moments are planned, what clears a reminder, and the undo | AC-18, AC-19, the `alerts::` checks of AC-17 | 2b |
+| 3b | What the user sees: the choices in Home and the quick panel, the thin line and the list below it, Bring back now, the marks, the lists read again when a reminder comes | AC-12 to AC-16, the E2E test of AC-17 | 2c and 3a |
+
+### 3a, built on `feat/1291-put-off-storage` (24 December 2026)
+
+Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_off`.
+
+- `crates/hyperme-core/src/tasks.rs`: `Reminder`; `Task::put_off` and `Task::bring_back` give the change
+  to write, and `Task::before` what undoes it; `TaskUpdate::given_for` is what a day or a due time given
+  by the user does to the reminder (R-23). `belongs_to`, `order_today` and `order_later` take the time.
+- `crates/hyperme-core/src/alerts.rs`: the *reminder* moment, and what it silences (R-2, R-5).
+  `follow_zone` keeps the local hour of one still ahead (R-15).
+- `crates/hyperme-platform/src/task_store.rs`: `remind_at` and `remind_local` (migration 17, a number that
+  may change: whoever merges second takes the next), `WANTED` with the same rule as `belongs_to`, and the
+  reminder written again when a plan finds another zone.
+- Two cases the spec did not name: **Keep** on a to-do that rolled over many days gives it a day, so it
+  ends the reminder; and a mail or an issue that comes back after it was finished arrives as new, so it is
+  not put off any more.
+- A reminder answered near the due time answers the *on time* moment with it, there and then
+  (`alerts::closes`, #1405), so a flight neither repeats that alert nor silences another.
+
+### 3b, its rules, built on `feat/1291-later-choices` (24 December 2026)
+
+Nothing in the app uses them yet; the pages, the keys and the list below the line come with the rest of 3b.
+
+- `crates/hyperme-core/src/commands/remind.rs`: `read` (the words of R-21 and R-43, for the field and for
+  slice 5's voice), `choices` (1 to 5 of R-20, each with its time) and `shown` (how a time is written).
+- `crates/hyperme-core/src/commands/dates.rs`: a third reading, `Reminder`. Due times and events read as before.
+- `read` says why it gave nothing: the words are not a time (`NotRead`), it is past (`Past`: the field says
+  so), or there is no time in them (`Open`: the choices ask, R-44).
+- Said here because the spec does not: "tomorrow afternoon" is 16:00 and "tomorrow evening" 20:00, as
+  "this afternoon" and "tonight" are; "at 12" with no day, after noon, is midnight, the next one to come.
+  Hours are written "09:00", as everywhere in the app, not "9:00" as in the spec's examples.
+- From its review: twelve or a small hour said with "night" ("tonight at 12", "a la 1 de la noche"), and
+  "12 de la mañana", are not guessed: `NotRead`. An hour written "05:30" is that hour, not 17:30.
+- "0 At 16:00" is the alert's own (slice 4), and the hour of a day with none stays 9:00 until slice 7.
+
+For 3b, from the review of 3a:
+
+- `later_days` in `tasks/today.rs` still groups by day under the Later heading, and has no words for a
+  to-do that comes back today.
+- First #1345: an undo kept as JSON loses "there was no due time", so it could leave a put-off to-do with a
+  due time it never had, and silent.
+- Chat's day (`day_context` in `chat.rs`) still lists a put-off to-do under its day (R-34).
+- On the morning card, a to-do that is back loses its "due 16:00" or "overdue" (`pill.rs`); Home keeps it.
+- After a change of zone, the undo of an older command on a put-off to-do answers "Edited since", since the
+  guard compares the instant.
+- A reminder answered at 15:55 also silences a due time then changed to 16:03, as R-2 is written. Decide
+  whether a due time just given should alert.
+
+## Slice 6: meetings with Google's reminders
+
+Two parts. The first needs no Mac; the second is what a person sees.
+
+| # | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 6a | Reading the reminders, keeping them, the moments and what an alert shows of them | the `alerts::` checks of AC-27 and AC-28 | 3a, which it is built on |
+| 6b | One real answer of the test account, the card's words, the machine check | AC-29 and the E2E test of AC-27 | 6a; 2b for one alert with several |
+
+### 6a, built on `feat/1291-calendar-reminders` (24 December 2026)
+
+**What Google documents** (read 24 December 2026). HyperMe reads the calendar with the `list_events`
+tool of Google's calendar server, not with the Calendar API, and the two differ:
+
+- The tool, [`list_events`](https://developers.google.com/workspace/calendar/api/v3/reference/mcp/tools_list/list_events):
+  `defaultReminders` (`method`, `minutes`) beside `events`; on each event `useDefaultReminders`,
+  `overrideReminders` (the same shape), `eventType` (`FOCUS_TIME`, `OUT_OF_OFFICE`, `WORKING_LOCATION`,
+  `BIRTHDAY`, ...) and, on an attendee, `self` and `responseStatus`. "If false and overrideReminders is
+  empty, the event has no reminders." With no `eventType` asked for, it leaves out working locations and
+  birthdays by itself.
+- The API, [`Event`](https://developers.google.com/workspace/calendar/api/v3/reference/events) and
+  [`events.list`](https://developers.google.com/workspace/calendar/api/v3/reference/events/list):
+  `reminders.useDefault`, `reminders.overrides[]`, 5 at most, 0 to 40320 minutes. Not what HyperMe reads.
+
+**Whether the real answer carries them is not proven.** HyperMe sends only `startTime`, `endTime`,
+`pageSize` and `pageToken`; it asks for no fields, so nothing it sends leaves the reminders out. Until now it
+dropped them. A real `get_event` had `useDefaultReminders`; nobody has looked for them in a real `list_events`.
+If they are missing, everything stays as today: the join alert alone (R-53).
+
+**Built**
+
+- `crates/hyperme-core/presets/google.toml` and `sync.rs`: an event's `popups` (minutes, pop-ups only, 7 days at
+  most, each once), `response` and `kind`. An event that uses the defaults gets those of its page.
+- `alerts.rs`: a moment at each pop-up more than 5 minutes ahead, until the moment to join. Its key is
+  `meeting:<start>:calendar:<minutes>:<account>:<id>`. `meetings_ahead` leaves out what R-52 names. One meeting in
+  two accounts speaks at the reminders of both.
+- `alerts/view.rs`: only a *join* gives ↵ its Join (R-8), a meeting with two reminders waiting is named once, and
+  only a *join* passes a Draft (R-6): `May::Joins`.
+- `task_store.rs`: `popups`, `response` and `kind` on `events`, in migration 18. **The number is provisional:
+  whoever merges second takes the next.** `popups` is null when Google did not say and empty for none.
+
+**Decided by the spec:** a sync answer without the fields replaces what was known, so the open calendar moments
+go and the join stays (R-53). A day Google withholds keeps its cached events whole, reminders too.
+
+**Not compiled here:** `hyperme-app`. Only three literals in its tests changed, by reading: `Event` in
+`app/src-tauri/src/calendar.rs` and in `tasks/tests.rs`, and `Meeting` in `tasks/tests.rs`.
+
+### 6b, still to do
+
+1. First, one real `list_events` answer of the test account, with a default reminder and an event of its own
+   (AC-29): `examples/test_account.rs check` asserts it, and `docs/results/` records it. The committed shape
+   (`tests/fixtures/live-shapes/list_events.json`) gains the new keys from that run.
+2. `tasks/nudges.rs`: `nudge_card` finds a meeting by `join_key` only, so today a calendar moment comes and **shows
+   nothing**. Use `alerts::is_about`, with "In 30 min · 10:00" and Open Today, never Join, for one that is not
+   the join. If 2b has moved the app to `view`, the words are what is left.
+3. The stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
+   `e2e::calendar_reminder_alerts` is written on them.
+4. Slice 7's Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The store keeps
+   every pop-up, those of 5 minutes or less too, so a setting needs no new sync.
+
+Each its own issue, rare and with little harm (the join alert still comes):
+
+- An event just made by voice has no reminders until the next sync, since the answer to `create_event` has
+  no defaults.
+- A reminder exactly 7 days ahead of an event just after midnight can be read too late, and is let go.

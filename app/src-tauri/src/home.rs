@@ -718,7 +718,8 @@ mod window {
 
         /// Not `AppHandle::restart`: on the main thread, where Settings' Restart runs, Tauri then
         /// starts the new copy without raising `RunEvent::Exit`, so what `main` does there never
-        /// ran (#1465). This ends as Quit does; Tauri opens the new copy after Exit has run.
+        /// ran (#1465). This ends as Quit does; Tauri opens the new copy after Exit has run, which also
+        /// puts the user's clipboard back (#1390 AC-6).
         fn restart(&self) {
             self.request_restart();
         }
