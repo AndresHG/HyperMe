@@ -55,7 +55,13 @@ pub fn millis(time: Duration) -> i64 {
 /// [`MeetingCapture::open`] and [`MeetingCapture::keep_open`] and ends it in
 /// [`MeetingCapture::close`]. It asks it from a thread of its own, for the streams that are open
 /// and before it keeps one that macOS has just answered with.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// Two rules for that thread:
+/// - It asks and keeps the stream under the lock that [`MeetingCapture::close`] takes. Else the
+///   close comes between the two, and the stream stays on.
+/// - Each start has a number, and an answer to any but the side's last one is closed. Else a side
+///   asked for again after a hang has two streams, and the close knows of one.
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Lease {
     until: Option<At>,
 }
