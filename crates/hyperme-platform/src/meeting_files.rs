@@ -25,6 +25,9 @@ use crate::wav_file::{self, HEADER_BYTES};
 /// cut takes this much more.
 const SLACK: u64 = RATE as u64 / 20;
 const HELD: &str = "held-";
+/// In the folder of a meeting while it is being cut, or when that failed: the sample to cut from,
+/// 8 bytes.
+const CUT_FROM: &str = "cut-from";
 
 fn failed(what: impl Display) -> Error {
     Error {
@@ -182,7 +185,12 @@ impl Track {
 #[derive(Debug)]
 pub struct SoundFiles {
     root: PathBuf,
+    /// The folder of the open meeting.
+    folder: PathBuf,
     tracks: Vec<Track>,
+    /// Closing does nothing and fails.
+    #[cfg(test)]
+    cannot_close: bool,
 }
 
 impl SoundFiles {
@@ -190,8 +198,11 @@ impl SoundFiles {
     pub fn new(root: PathBuf) -> Result<Self, Error> {
         std::fs::create_dir_all(&root).map_err(failed)?;
         Ok(SoundFiles {
+            folder: root.clone(),
             root,
             tracks: Vec::new(),
+            #[cfg(test)]
+            cannot_close: false,
         })
     }
 
@@ -216,8 +227,12 @@ impl MeetingFiles for SoundFiles {
     }
 
     fn begin(&mut self, id: &MeetingId, sides: &[Side]) -> Result<(), Error> {
-        std::fs::create_dir_all(self.root.join(&id.0)).map_err(failed)?;
         self.tracks.clear();
+        if let Err(e) = delete_held(&self.root) {
+            tracing::warn!("held sound of an earlier meeting is still there: {e}");
+        }
+        self.folder = self.root.join(&id.0);
+        std::fs::create_dir_all(&self.folder).map_err(failed)?;
         for side in sides {
             let path = sound_path(&self.root, id, *side);
             self.tracks.push(Track {
@@ -245,8 +260,23 @@ impl MeetingFiles for SoundFiles {
     }
 
     fn close(&mut self, cut_from: Option<Duration>) -> Result<(), Error> {
+        // Written first, so that a cut that fails or is cut short can still be made later.
+        let cut_file = self.folder.join(CUT_FROM);
+        if let Some(from) = cut_from
+            && let Err(e) = std::fs::write(&cut_file, samples_in(from).to_le_bytes())
+        {
+            tracing::warn!("where to cut a meeting was not written down: {e}");
+        }
+        #[cfg(test)]
+        if self.cannot_close {
+            self.tracks.clear();
+            return Err(failed("the test says so"));
+        }
         let done = self.each(|track| track.close(cut_from.map(cut_at)));
         self.tracks.clear();
+        if done.is_ok() && cut_from.is_some() {
+            let _ = std::fs::remove_file(cut_file);
+        }
         done
     }
 }
@@ -262,52 +292,81 @@ fn free(_: &Path) -> Option<u64> {
     None
 }
 
-/// Once, at launch, before anything is recorded or the steps left are run: deletes every held file
-/// that a crash left, and closes the meetings it cut, at their last sound (R-13, R-16). Tries every
-/// folder, also after one that fails.
-pub fn close_left_open(root: &Path, store: &dyn MeetingStore) -> Result<(), Error> {
-    let folders = match std::fs::read_dir(root) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        folders => folders.map_err(failed)?,
-    };
+/// Deletes every held file under `root` but those of the open meeting, which has none yet. Tries
+/// all, also after one that fails.
+fn delete_held(root: &Path) -> io::Result<()> {
     let mut done = Ok(());
-    for folder in folders {
-        let folder = folder.map_err(failed)?.path();
-        if folder.is_dir() {
-            done = done.and(close_folder(&folder, store));
+    for folder in std::fs::read_dir(root)? {
+        let folder = folder?.path();
+        if !folder.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(folder)? {
+            let file = file?;
+            if file.file_name().to_string_lossy().starts_with(HELD) {
+                done = done.and(std::fs::remove_file(file.path()));
+            }
         }
     }
     done
 }
 
-fn close_folder(folder: &Path, store: &dyn MeetingStore) -> Result<(), Error> {
-    let name = |path: &Path| path.file_name()?.to_str().map(str::to_owned);
-    let mut done = Ok(());
-    let mut sides = Vec::new();
-    for file in std::fs::read_dir(folder).map_err(failed)? {
-        let path = file.map_err(failed)?.path();
-        if name(&path).is_some_and(|name| name.starts_with(HELD)) {
-            done = done.and(std::fs::remove_file(&path).map_err(failed));
-        } else if path.extension().is_some_and(|e| e == "wav") {
-            sides.push(path);
-        }
-    }
-    let Some(id) = name(folder).map(MeetingId) else {
-        return done;
+/// Once, at launch, before anything is recorded or the steps left are run: deletes every held file
+/// that was left, and closes the meetings with no end, at the end the rules gave or else at their
+/// last sound (R-13, R-16). Tries every meeting, also after one that fails.
+pub fn close_left_open(root: &Path, store: &dyn MeetingStore) -> Result<(), Error> {
+    let mut done = match delete_held(root) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(e)),
+        _ => Ok(()),
     };
-    let Some(meeting) = store.meeting(&id)?.filter(|m| m.ended_ms.is_none()) else {
-        return done;
+    for id in store.left_open()? {
+        done = done.and(close_one(root, &id, store));
+    }
+    done
+}
+
+/// One that cannot be cut keeps no end, so that nobody reads it, and is tried again at the next
+/// launch.
+fn close_one(root: &Path, id: &MeetingId, store: &dyn MeetingStore) -> Result<(), Error> {
+    let Some(meeting) = store.meeting(id)? else {
+        return Ok(());
+    };
+    let cut_file = root.join(&id.0).join(CUT_FROM);
+    let cut_from = match std::fs::read(&cut_file) {
+        Ok(bytes) => {
+            let bytes: [u8; 8] = bytes.try_into().map_err(|_| failed("no end to cut at"))?;
+            Some(u64::from_le_bytes(bytes))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(failed(e)),
     };
     let mut longest = 0;
-    for path in sides {
-        let closed = wav_file::reopen(&path).and_then(|mut file| wav_file::close(&mut file, RATE));
-        match closed {
-            Ok(bytes) => longest = longest.max(bytes.saturating_sub(HEADER_BYTES) / 2),
-            Err(e) => done = done.and(Err(failed(e))),
+    for side in [Side::Me, Side::Them, Side::Room] {
+        match close_side(&sound_path(root, id, side), cut_from) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            len => longest = longest.max(len.map_err(failed)?),
         }
     }
-    let length = i64::try_from(length_of(longest).as_millis()).unwrap_or(0);
-    done.and(store.end(&id, meeting.start.started_ms + length))
+    let length = length_of(cut_from.unwrap_or(longest)).as_millis();
+    let length = i64::try_from(length).unwrap_or(0);
+    store.end(id, meeting.start.started_ms + length)?;
+    match cut_from {
+        Some(_) => std::fs::remove_file(cut_file).map_err(failed),
+        None => Ok(()),
+    }
+}
+
+/// Answers with its length in samples.
+fn close_side(path: &Path, cut_from: Option<u64>) -> io::Result<u64> {
+    let mut file = wav_file::reopen(path)?;
+    if let Some(from) = cut_from {
+        let end = HEADER_BYTES + from.saturating_sub(SLACK) * 2;
+        if file.metadata()?.len() > end {
+            file.set_len(end)?;
+        }
+    }
+    let bytes = wav_file::close(&mut file, RATE)?;
+    Ok(bytes.saturating_sub(HEADER_BYTES) / 2)
 }
 
 #[cfg(test)]

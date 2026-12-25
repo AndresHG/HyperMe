@@ -2,7 +2,7 @@
 //! AC-2, AC-6 to AC-9, AC-16 and AC-36, their plain part. Every sample says when it was made.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hyperme_core::call_sense::{AppKey, At, CallSense, Cause, ProcessUse, Reading, Senses};
 use hyperme_core::meeting::{CardId, Fault, Hearing, Left, State, Why};
@@ -23,29 +23,49 @@ const STARTED_MS: i64 = 1_000_000;
 const STEP: u64 = 100;
 const CUT: u64 = 50;
 
-/// The real files, on a disk whose free space the test says.
+/// What the test says of the disk.
+#[derive(Default)]
+struct Health {
+    free: AtomicU64,
+    cannot_write: AtomicBool,
+    cannot_close: AtomicBool,
+}
+
+/// The real files, on a disk that fails when the test says so.
 struct Disk {
     files: SoundFiles,
-    free: Arc<AtomicU64>,
+    health: Arc<Health>,
+}
+
+impl Disk {
+    fn writes(&self) -> Result<(), Error> {
+        match self.health.cannot_write.load(Ordering::SeqCst) {
+            true => Err(failed("the test says so")),
+            false => Ok(()),
+        }
+    }
 }
 
 impl MeetingFiles for Disk {
     fn free(&self) -> Option<u64> {
-        Some(self.free.load(Ordering::SeqCst))
+        Some(self.health.free.load(Ordering::SeqCst))
     }
     fn begin(&mut self, id: &MeetingId, sides: &[Side]) -> Result<(), Error> {
         self.files.begin(id, sides)
     }
     fn write(&mut self, side: Side, from: Duration, pcm: &[i16]) -> Result<(), Error> {
+        self.writes()?;
         self.files.write(side, from, pcm)
     }
     fn hold(&mut self, from: Duration) -> Result<(), Error> {
         self.files.hold(from)
     }
     fn join_hold(&mut self) -> Result<(), Error> {
+        self.writes()?;
         self.files.join_hold()
     }
     fn close(&mut self, cut_from: Option<Duration>) -> Result<(), Error> {
+        self.files.cannot_close = self.health.cannot_close.load(Ordering::SeqCst);
         self.files.close(cut_from)
     }
 }
@@ -65,7 +85,7 @@ impl CallSense for Sense {
 struct Rig {
     dir: PathBuf,
     store: Arc<SqliteMeetingStore>,
-    free: Arc<AtomicU64>,
+    health: Arc<Health>,
     often: Arc<()>,
     capture: FakeCapture,
     recorder: Recorder<FakeCapture, Disk>,
@@ -94,13 +114,13 @@ fn pid(app: &str) -> u32 {
 fn recorder(
     dir: &Path,
     store: &Arc<SqliteMeetingStore>,
-    free: &Arc<AtomicU64>,
+    health: &Arc<Health>,
     often: &Arc<()>,
     capture: &FakeCapture,
 ) -> Recorder<FakeCapture, Disk> {
     let disk = Disk {
         files: SoundFiles::new(dir.join("meetings")).unwrap(),
-        free: free.clone(),
+        health: health.clone(),
     };
     Recorder::new(
         Hearing::Nothing,
@@ -121,14 +141,15 @@ impl Rig {
         let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
         let store = SqliteMeetingStore::open(Arc::new(tasks), dir.join("meetings")).unwrap();
         let store = Arc::new(store);
-        let free = Arc::new(AtomicU64::new(2 * TO_START));
+        let health = Arc::new(Health::default());
+        health.free.store(2 * TO_START, Ordering::SeqCst);
         let often = Arc::new(());
         let capture = FakeCapture::default();
         let mut rig = Rig {
-            recorder: recorder(&dir, &store, &free, &often, &capture),
+            recorder: recorder(&dir, &store, &health, &often, &capture),
             dir,
             store,
-            free,
+            health,
             often,
             capture,
             senses: Senses::new(At::ZERO),
@@ -215,6 +236,10 @@ impl Rig {
 
     fn yes(&mut self) -> Option<MeetingId> {
         let card = self.ask();
+        self.yes_to(card)
+    }
+
+    fn yes_to(&mut self, card: CardId) -> Option<MeetingId> {
         self.send(Input::Yes {
             card,
             start: NewMeeting {
@@ -246,7 +271,7 @@ impl Rig {
         self.recorder = recorder(
             &self.dir,
             &self.store,
-            &self.free,
+            &self.health,
             &self.often,
             &self.capture,
         );
@@ -328,18 +353,7 @@ fn nothing_without_a_yes() {
     rig.run(21_000);
     assert_eq!(rig.shown().card, None);
     // Late: the card is gone.
-    rig.send(Input::Yes {
-        card: old,
-        start: NewMeeting {
-            started_ms: STARTED_MS,
-            utc_offset_min: 0,
-            started_by: StartedBy::Card,
-            language: "es-ES".into(),
-            cleanup: MeetingCleanup::Off,
-            named: None,
-        },
-        steps: vec![],
-    });
+    assert_eq!(rig.yes_to(old), None);
     rig.run(1_000);
     assert_eq!((rig.capture.asked(), rig.folders()), (0, 0));
     assert!(!rig.shown().recording);
@@ -615,16 +629,16 @@ fn a_lost_side_comes_back() {
 #[test]
 fn a_full_disk() {
     let mut rig = Rig::new("disk");
-    rig.free.store(TO_START - 1, Ordering::SeqCst);
+    rig.health.free.store(TO_START - 1, Ordering::SeqCst);
     assert_eq!(rig.yes(), None);
     rig.assert_closed(Why::Fault(Fault::DiskFull));
     assert_eq!(rig.last_ended().meeting, None);
     assert_eq!((rig.capture.asked(), rig.folders()), (0, 0));
 
-    rig.free.store(TO_START, Ordering::SeqCst);
+    rig.health.free.store(TO_START, Ordering::SeqCst);
     let id = rig.yes().unwrap();
     rig.run(3_000);
-    rig.free.store(TO_GO_ON - 1, Ordering::SeqCst);
+    rig.health.free.store(TO_GO_ON - 1, Ordering::SeqCst);
     rig.run(1_000);
     rig.assert_closed(Why::Fault(Fault::DiskFull));
     // The disk is looked at before the piece of that moment.
@@ -657,4 +671,141 @@ fn stop_and_delete_asks_once_closed() {
     ));
     rig.send(Input::StopAndDelete(id.clone()));
     assert_eq!(rig.told.last(), Some(&Told::AskDelete(id)));
+}
+
+/// AC-8: the lock comes after the ↵, and a slow loop handles both later: it is this meeting's.
+#[test]
+fn a_lock_right_after_the_yes_counts() {
+    let mut rig = Rig::new("lock-after-yes");
+    let card = rig.ask();
+    rig.blocked(2_000);
+    let id = rig.yes_to(card).unwrap();
+    rig.send(Input::MacLeft {
+        left: Left::Locked,
+        at: ms(11_000),
+    });
+    rig.assert_closed(Why::MacLeft(Left::Locked));
+    rig.assert_kept(&id, 10_000, 10_000);
+}
+
+/// AC-8, R-12: told late, the Mac was left when it was left. What came after is cut, and the hours
+/// asleep are not part of the meeting.
+#[test]
+fn the_mac_was_left_earlier() {
+    let (mut rig, id) = Rig::recording("left-sound");
+    rig.run(5_000);
+    let left = Input::MacLeft {
+        left: Left::Asleep,
+        at: ms(14_000),
+    };
+    rig.send(left);
+    rig.assert_closed(Why::MacLeft(Left::Asleep));
+    rig.assert_kept(&id, 10_000, 14_000 - CUT);
+    assert_eq!(rig.ended(&id), Some(4_000));
+
+    let (mut rig, id) = Rig::recording("left-asleep");
+    rig.run(4_000);
+    rig.now += 8 * 3_600_000;
+    rig.send(Input::MacLeft {
+        left: Left::Asleep,
+        at: ms(14_000),
+    });
+    rig.assert_closed(Why::MacLeft(Left::Asleep));
+    rig.assert_kept(&id, 10_000, 14_000);
+    assert_eq!(rig.ended(&id), Some(4_000));
+}
+
+/// AC-36: a stream opened again that needs 2 seconds to speak is given them.
+#[test]
+fn a_slow_side_is_asked_for_once() {
+    let (mut rig, _) = Rig::recording("slow");
+    rig.run(2_000);
+    rig.capture.act(Act::Slow);
+    rig.capture.act(Act::Lose(Side::Them));
+    rig.run(1_000);
+    assert_eq!(rig.shown().meeting.unwrap().sides[1].1, Hears::Lost);
+    rig.run(3_000);
+    assert_eq!(rig.shown().meeting.unwrap().sides[1].1, Hears::Sound);
+    assert_eq!(rig.capture.asked(), 3);
+}
+
+/// AC-6, R-13: the files could not be cut. The meeting has no end, so nobody reads it, until the
+/// next launch cuts it where the rules said.
+#[test]
+fn a_cut_that_fails_is_made_at_the_next_launch() {
+    let (mut rig, id) = Rig::recording("no-cut");
+    rig.run(20_000);
+    rig.health.cannot_close.store(true, Ordering::SeqCst);
+    rig.calls(&[CHROME, TEAMS]);
+    rig.run(5_000);
+    rig.assert_closed(Why::AnotherCall);
+    assert_eq!(rig.ended(&id), None);
+    assert!(rig.store.left_to_do().unwrap().is_empty());
+
+    rig.crash();
+    rig.assert_kept(&id, 10_000, 30_000 - CUT);
+    assert_eq!(rig.ended(&id), Some(20_000));
+    assert_eq!(rig.store.left_to_do().unwrap(), [id]);
+}
+
+/// 6.5: sound that cannot be written, or a hold that cannot be joined, stops the meeting, which
+/// keeps what it has.
+#[test]
+fn files_that_fail_stop_the_meeting() {
+    let (mut rig, id) = Rig::recording("no-write");
+    rig.run(3_000);
+    rig.health.cannot_write.store(true, Ordering::SeqCst);
+    rig.run(1_000);
+    rig.assert_closed(Why::Fault(Fault::NotWritten));
+    rig.assert_kept(&id, 10_000, 13_000);
+
+    let (mut rig, id) = Rig::recording("no-join");
+    rig.run(5_000);
+    rig.calls(&[]);
+    rig.run(20_000);
+    rig.health.cannot_write.store(true, Ordering::SeqCst);
+    rig.keep_going();
+    rig.assert_closed(Why::Fault(Fault::NotWritten));
+    rig.assert_kept(&id, 10_000, 15_000 - CUT);
+}
+
+/// R-16: a meeting does not keep the stream of the one before it alive.
+#[test]
+fn each_meeting_has_its_own_deadline() {
+    let (mut rig, first) = Rig::recording("deadlines");
+    rig.run(1_000);
+    let old = rig.capture.meeting().unwrap();
+    rig.capture.act(Act::Cling);
+    rig.send(Input::Stop(first.clone()));
+    let second = rig.yes().unwrap();
+    assert!(rig.capture.is_open_for(old));
+    rig.run(7_000);
+    assert!(!rig.capture.is_open_for(old));
+    assert!(rig.capture.is_open_for(rig.capture.meeting().unwrap()));
+    rig.assert_kept(&first, 10_000, 11_000);
+    assert!(rig.sound(&second, Side::Me) == said(Side::Me, 11_000, 18_000));
+}
+
+/// R-13: a held file that could not be deleted goes when the next meeting begins.
+#[test]
+fn a_held_file_left_goes_at_the_next_start() {
+    let (mut rig, id) = Rig::recording("held-left");
+    rig.run(1_000);
+    rig.calls(&[]);
+    rig.run(1_000);
+    rig.health.cannot_close.store(true, Ordering::SeqCst);
+    rig.send(Input::Stop(id.clone()));
+    assert!(rig.files(&id).contains(&"held-me.wav".to_owned()));
+    rig.yes().unwrap();
+    assert!(!rig.files(&id).iter().any(|name| name.starts_with(HELD)));
+}
+
+/// AC-9: killed between the row and its folder, the meeting is closed all the same.
+#[test]
+fn a_row_with_no_folder_is_closed() {
+    let (mut rig, id) = Rig::recording("no-folder");
+    std::fs::remove_dir_all(rig.dir.join("meetings").join(&id.0)).unwrap();
+    rig.crash();
+    assert_eq!(rig.ended(&id), Some(0));
+    assert!(rig.store.left_open().unwrap().is_empty());
 }

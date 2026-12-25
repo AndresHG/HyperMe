@@ -272,6 +272,8 @@ pub trait MeetingStore: Send + Sync {
     fn end(&self, id: &MeetingId, ended_ms: i64) -> Result<(), Error>;
     /// `None` when there is none or it was deleted.
     fn meeting(&self, id: &MeetingId) -> Result<Option<Meeting>, Error>;
+    /// The meetings with no end: the one that is recorded, and those a crash cut.
+    fn left_open(&self) -> Result<Vec<MeetingId>, Error>;
     /// The closed meetings with a step that runs by itself and has not ended, the newest first. One
     /// that is running counts, since its run may have been dropped: who runs it knows.
     fn left_to_do(&self) -> Result<Vec<MeetingId>, Error>;

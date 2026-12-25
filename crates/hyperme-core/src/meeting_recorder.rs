@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use crate::call_sense::{AppKey, At, CallSense, Reading};
 use crate::meeting::{
-    Card, CardId, Consent, Do, Event, Fault, Hearing, Kind, Left, Meeting, MeetingNo, Session,
-    Side, Sides, State, Why,
+    Card, CardId, CardKind, Consent, Do, Event, Fault, Hearing, Kind, Left, Meeting, MeetingNo,
+    Session, Side, Sides, State, Why,
 };
 use crate::meeting_store::{MeetingId, MeetingStore, NewMeeting, StartedBy, Step};
 use crate::traits::Error;
@@ -33,8 +33,9 @@ pub const TO_GO_ON: u64 = 300_000_000;
 pub const DEADLINE: Duration = Duration::from_secs(5);
 /// How often that is called, and the disk and the sides are looked at.
 const BEAT: Duration = Duration::from_secs(1);
-/// A side with no frames for this long is lost, whether or not anybody said so (6.5).
-const NO_FRAMES: Duration = Duration::from_secs(3);
+/// A side with no frames for this long is lost, whether or not anybody said so, and is asked for
+/// again (6.5). After a device change a stream took 2 to 3 seconds to its first frame.
+const NO_FRAMES: Duration = Duration::from_secs(4);
 
 /// How many samples a time holds.
 pub fn samples_in(time: Duration) -> u64 {
@@ -55,9 +56,10 @@ pub trait MeetingCapture {
     fn open(&mut self, session: &Session, side: Side);
     /// Closes every stream, and stops waiting for those still being opened.
     fn close(&mut self, session: Session);
-    /// The recorder is alive. Without it for [`DEADLINE`], the streams close by themselves, from a
-    /// thread of their own, and each side is told as [`What::Lost`].
-    fn keep_open(&mut self);
+    /// The recorder is alive and records this meeting. Without it for [`DEADLINE`], the streams of
+    /// that meeting close by themselves, from a thread of their own, and each side is told as
+    /// [`What::Lost`]. Each meeting has its own deadline: one never keeps another's stream open.
+    fn keep_open(&mut self, session: &Session);
     /// Whether any stream is open or being opened now. The truth, not what was asked for (R-7).
     fn is_open(&self) -> bool;
 }
@@ -94,7 +96,8 @@ pub trait MeetingFiles {
     fn hold(&mut self, from: Duration) -> Result<(), Error>;
     /// The held sound joins the rest.
     fn join_hold(&mut self) -> Result<(), Error>;
-    /// Deletes the held sound and everything from `cut_from` on, and closes the files.
+    /// Deletes the held sound and everything from `cut_from` on, and closes the files. After an
+    /// error the meeting stays with no end in the store, and the next launch cuts it there.
     fn close(&mut self, cut_from: Option<Duration>) -> Result<(), Error>;
 }
 
@@ -116,7 +119,9 @@ pub enum Input {
     StopNow(CardId),
     Stop(MeetingId),
     StopAndDelete(MeetingId),
-    /// `at` is when it happened: one from before this meeting does not end it.
+    /// `at` is when it happened, and the meeting ends there. One from before this meeting's card
+    /// does not end it. To be given before anything else that waits: after a sleep, a tick would
+    /// find the hours that passed.
     MacLeft {
         left: Left,
         at: At,
@@ -138,7 +143,8 @@ pub enum Told {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
-    /// `None` when it could not start and left nothing.
+    /// `None` when it could not start and left nothing. When its files could not be closed it has
+    /// no end in the store, and no step runs before the next launch closes it.
     pub meeting: Option<MeetingId>,
     pub why: Why,
     /// When a side was lost, for the page (R-30).
@@ -186,6 +192,8 @@ struct Track {
     lost: bool,
     /// The end of its last piece.
     until: At,
+    /// When its stream was last asked for: a new one needs time to speak.
+    asked: At,
 }
 
 /// The meeting whose streams are open.
@@ -222,6 +230,10 @@ pub struct Recorder<C, F> {
     card: Option<Card>,
     /// What the card of the yes being handled said.
     yes: Option<(NewMeeting, Vec<Step>)>,
+    /// When the last "Transcribe?" was shown.
+    asked: At,
+    /// When the Mac was left, while that is being handled.
+    left: Option<At>,
     open: Option<Open>,
     /// The last meeting that was written down.
     last: Option<MeetingId>,
@@ -253,6 +265,8 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             beat: At::ZERO,
             card: None,
             yes: None,
+            asked: At::ZERO,
+            left: None,
             open: None,
             last: None,
         }
@@ -290,6 +304,11 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
 
     /// Takes what happened at `now`, on the clock of [`At`]. What was due by then happens first.
     pub fn handle(&mut self, now: At, input: Input) -> Vec<Told> {
+        // The Mac was left then, however late it is told.
+        let now = match &input {
+            Input::MacLeft { at, .. } => now.min(*at),
+            _ => now,
+        };
         self.now = now.max(self.now);
         let mut told = Vec::new();
         self.rule(Event::Tick, &mut told);
@@ -315,7 +334,9 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                 told.push(Told::AskDelete(id));
                 return told;
             }
-            Input::MacLeft { left, at } if self.open.as_ref().is_none_or(|o| o.start <= at) => {
+            // Not the start, which is when the yes was handled: the Mac may be left before that.
+            Input::MacLeft { left, at } if self.open.is_none() || self.asked <= at => {
+                self.left = Some(at);
                 Event::MacLeft(left)
             }
             Input::NoSign(id) if self.is_open(&id) => Event::MustStop(Fault::NoSign),
@@ -327,6 +348,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         };
         self.rule(event, &mut told);
         self.yes = None;
+        self.left = None;
         told
     }
 
@@ -353,7 +375,12 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
 
     fn carry_out(&mut self, order: Do, told: &mut Vec<Told>) -> Result<(), Fault> {
         match order {
-            Do::Show(card) => self.card = Some(card),
+            Do::Show(card) => {
+                self.card = Some(card);
+                if card.kind == CardKind::Transcribe {
+                    self.asked = self.now;
+                }
+            }
             Do::Hide(id) => self.card = self.card.filter(|card| card.id != id),
             Do::Open(consent) => return self.open(consent),
             Do::Hold { from } => {
@@ -416,7 +443,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         for side in sides {
             self.capture.open(&session, *side);
         }
-        self.capture.keep_open();
+        self.capture.keep_open(&session);
         self.beat = self.now + BEAT;
         self.last = Some(id.clone());
         self.open = Some(Open {
@@ -431,6 +458,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                     heard: false,
                     lost: false,
                     until: self.now,
+                    asked: self.now,
                 })
                 .collect(),
             gaps: Vec::new(),
@@ -452,10 +480,11 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             return ended;
         };
         self.capture.close(open.session);
+        // What came after the Mac was left and before this was told.
+        let left = self.left.filter(|at| *at < self.now);
+        let cut_from = cut_from.into_iter().chain(left).min();
         let since_start = |at: At| at.saturating_sub(open.start);
-        if let Err(e) = self.files.close(cut_from.map(since_start)) {
-            tracing::warn!("the sound of a meeting was not closed well: {e}");
-        }
+        let closed = self.files.close(cut_from.map(since_start));
         let end = since_start(cut_from.unwrap_or(self.now));
         let ended_ms = open.started_ms + i64::try_from(end.as_millis()).unwrap_or(i64::MAX / 2);
         let no_sound = open.tracks.iter().all(|t| t.until == open.start);
@@ -464,8 +493,9 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             self.last = None;
             return ended;
         }
-        if let Err(e) = self.store.end(&open.id, ended_ms) {
-            tracing::warn!("the end of a meeting was not written down: {e}");
+        // With an end in the store its sound would be read, and it may still hold what had to go.
+        if let Err(e) = closed.and_then(|()| self.store.end(&open.id, ended_ms)) {
+            tracing::warn!("a meeting was not closed well, and waits for the next launch: {e}");
         }
         let lost = open.tracks.iter().filter(|t| t.lost).map(|t| Gap {
             side: t.side,
@@ -503,16 +533,15 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         let late = self.now >= self.beat + BEAT;
         self.beat = self.now + BEAT;
         let Some(open) = &mut self.open else { return };
-        self.capture.keep_open();
+        self.capture.keep_open(&open.session);
         if late {
             open.awake = self.now;
         }
         let before = open.lost();
         for track in &mut open.tracks {
-            if self.now > track.until.max(open.awake) + NO_FRAMES {
+            if self.now > track.until.max(track.asked).max(open.awake) + NO_FRAMES {
                 track.lost = true;
-            }
-            if track.lost {
+                track.asked = self.now;
                 self.capture.open(&open.session, track.side);
             }
         }
@@ -538,8 +567,11 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                 return self.rule(Event::MustStop(Fault::StreamsRefused), told);
             }
             What::Lost => {
-                track.lost = true;
-                self.capture.open(&open.session, news.side);
+                // One that is lost again before it spoke waits for its turn.
+                if !std::mem::replace(&mut track.lost, true) {
+                    track.asked = self.now;
+                    self.capture.open(&open.session, news.side);
+                }
                 return self.rule(Event::CannotHear(true), told);
             }
             What::Sound { from, pcm } => (from.min(self.now), pcm),
