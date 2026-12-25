@@ -69,7 +69,6 @@ final class QuickPanelRenderTests: XCTestCase {
             ("todo", try todo()),
             // Nothing to do: Rust sends no count (5.7, "only when there is a number").
             ("todo-empty", try emptyTodo()),
-            // The mail row grown, as when the keys select it (5.6).
             // Two to-dos put off below the thin line, and one above grown to show Remind me later
             // (specs/1291-alerts, AC-15).
             ("todo-put-off", try model("v1-todo-put-off.json") {
@@ -77,6 +76,7 @@ final class QuickPanelRenderTests: XCTestCase {
                 $0["selected"] = "task:12"
                 ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["placeholder": "Ask Hyper", "line": ""])
             }),
+            // The mail row grown, as when the keys select it (5.6).
             ("todo-mail-grown", try todo { $0["selected"] = "mail:14" }),
             // The GitHub offer in its row's note place (5.6), on its own: nothing selected and ↵
             // not yet able to answer it.
