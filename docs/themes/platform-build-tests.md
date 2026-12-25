@@ -463,9 +463,11 @@ the script. Its logs go to `~/Library/Logs/HyperMe Dev` since T-1 (#843).
 a branch whose files are newer than master's is opened with `open --env HYPERME_DEV_DATA=<absolute path>`:
 its data goes there and its logs and crash files in its `logs`, so the shared `HyperMe Dev` folder stays
 readable by the other copies. A path that is, holds or is inside a folder of HyperMe or HyperMe Dev is
-refused with exit status 3. The installed app ignores the variable. The keychain does not move: the
-copy still reads the "HyperMe Dev" entries. Neither does what macOS and WebKit keep by the bundle's
-identifier, nor a file saved to Downloads.
+refused with exit status 3, and so is a folder with a link to one in it. The installed app ignores the
+variable. What does not move: the keychain (the dev app reads its own entries, a test copy by its place
+the installed app's, read only); what macOS and WebKit keep by the bundle's identifier; a file saved to
+Downloads; the developer's log files that a variable names; and `hyperme-quality`, a separate tool, which
+reads the installed app's folder unless told otherwise. New code finds the folder with `runtime::data_dir`.
 
 **The dev app's first run** ([#849](https://github.com/AndresHG/hyperme/issues/849), after the
 owner's run of 10 December 2026). Its name comes from one place, `install::app_name` ("HyperMe

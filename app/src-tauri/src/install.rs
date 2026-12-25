@@ -8,7 +8,7 @@
 //! bundle with an identifier of its own (`HyperMe Dev.app`, built by `scripts/bundle-macos.sh
 //! --dev`) is a test copy wherever it is, `~/Applications` included.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Whether `executable` is a test copy: a bare binary outside any `.app` bundle, anything inside
@@ -231,7 +231,11 @@ pub fn real_folders(home: &Path) -> Vec<PathBuf> {
 /// `None` for a relative path or one with `..`, which no caller may use.
 #[cfg(target_os = "macos")]
 fn resolved(path: &Path) -> Option<PathBuf> {
-    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
         return None;
     }
     let mut existing = path;
@@ -245,16 +249,28 @@ fn resolved(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Whether `inner` is `outer` or is inside it: by its text without case, since APFS ignores case
-/// and `hyperme dev` is `HyperMe Dev` (review 2 of PR 932), and by the folder's identity on the
-/// disk, which another name of the same place (`/System/Volumes/Data/Users`) cannot hide.
+/// Where `path` is on the disk: the identity of its deepest existing part, and the names after it
+/// without case, since APFS ignores case and `hyperme dev` is `HyperMe Dev` (review 2 of PR 932).
+/// Another name of the same place (`/System/Volumes/Data/Users`) has the same identity.
+#[cfg(target_os = "macos")]
+fn place(path: &Path) -> (Option<(u64, u64)>, Vec<String>) {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut rest = Vec::new();
+    for at in path.ancestors() {
+        if let Ok(found) = std::fs::metadata(at) {
+            return (Some((found.dev(), found.ino())), rest);
+        }
+        let name = at.file_name().unwrap_or_default();
+        rest.push(name.to_string_lossy().to_lowercase());
+    }
+    (None, rest)
+}
+
+/// Whether `inner` is `outer` or is inside it.
 #[cfg(target_os = "macos")]
 fn holds(outer: &Path, inner: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    let folded = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
-    let identity = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
-    folded(inner).starts_with(folded(outer))
-        || identity(outer).is_some_and(|it| inner.ancestors().any(|a| identity(a) == Some(it)))
+    let outer = place(outer);
+    inner.ancestors().any(|at| place(at) == outer)
 }
 
 /// `folder` with its links followed, or why not: it must be an absolute path that is not, is not
@@ -296,6 +312,30 @@ pub fn own_data() -> Option<&'static Path> {
     OWN_DATA.get().map(PathBuf::as_path)
 }
 
+/// The home folder of the account that runs this, whatever `$HOME` says.
+#[cfg(target_os = "macos")]
+fn account_home() -> Option<PathBuf> {
+    use hyperme_core::tools::{Tool, command};
+    // name:password:uid:gid:class:change:expire:full name:home:shell
+    let out = command(Tool::Id).arg("-P").output().ok()?;
+    let entry = String::from_utf8(out.stdout).ok()?;
+    entry.trim_end().rsplit(':').nth(1).map(PathBuf::from)
+}
+
+/// The folders a test copy's own may not touch: the real ones under `$HOME` and under the
+/// account's home, which the app falls back to when `$HOME` is empty.
+#[cfg(target_os = "macos")]
+fn kept_away(home: Option<PathBuf>, account: Option<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let mut real = Vec::new();
+    for home in [home, account] {
+        let home = home.filter(|h| h.is_absolute());
+        real.extend(real_folders(
+            &home.ok_or("cannot be checked without a home folder")?,
+        ));
+    }
+    Ok(real)
+}
+
 /// Called by `main`'s head before anything names a folder: takes the folder in [`DEV_DATA`] for a
 /// test copy and makes it. An error is a refusal to start, never another folder.
 #[cfg(target_os = "macos")]
@@ -303,9 +343,16 @@ pub fn take_own_data() -> Result<(), String> {
     let Some(asked) = std::env::var_os(DEV_DATA).filter(|_| running_test_copy()) else {
         return Ok(());
     };
-    let home = home().ok_or("cannot be checked without a home folder")?;
-    let own = apart_from(Path::new(&asked), &real_folders(&home))?;
-    std::fs::create_dir_all(&own).map_err(|e| format!("cannot be made: {e}"))?;
+    let real = kept_away(home(), account_home())?;
+    let own = apart_from(Path::new(&asked), &real)?;
+    let unusable = |e: std::io::Error| format!("cannot be used: {e}");
+    std::fs::create_dir_all(&own).map_err(unusable)?;
+    // A link in it, such as `logs` or `config.toml`, may not lead to a real folder either.
+    for entry in std::fs::read_dir(&own).map_err(unusable)? {
+        // Followed first: a link to a file that is not there yet is refused here.
+        let path = std::fs::canonicalize(entry.map_err(unusable)?.path()).map_err(unusable)?;
+        apart_from(&path, &real)?;
+    }
     let _ = OWN_DATA.set(own);
     Ok(())
 }
