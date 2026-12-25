@@ -693,3 +693,203 @@ fn no_words_left_among_many_that_wait() {
     no_byte_of(&home, "signs");
     assert_eq!(home.store().waiting().unwrap().len(), 82);
 }
+
+fn log(home: &Home) -> Vec<String> {
+    let log = std::fs::read_to_string(home.0.join("kb/.hyperme/log.jsonl")).unwrap();
+    log.split_inclusive('\n').map(str::to_owned).collect()
+}
+
+fn learns(home: &Home, text: &str, facts: &[(&str, &str, bool)], change: &str) {
+    let (asked, facts) = home.read(text, facts);
+    home.store().keep(&asked, &facts, change, AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+}
+
+/// AC-8b: each page is as it was without that line, and each line of the log that did not have the fact
+/// is the same bytes in the same place.
+#[test]
+fn the_rest_is_the_same_bytes() {
+    let home = after_a_read();
+    learns(
+        &home,
+        "m2 Acme moves its date",
+        &[("Acme", "moves its date", false)],
+        "c2",
+    );
+    write(&home, ANA, |page| {
+        page + "\n## Notes\n\n\nmet in Lisbon  \n\n"
+    });
+    let (mut pages, before) = (home.texts(), log(&home));
+    forgets(&home, &plan(&home, "m100000000")).unwrap();
+    for text in pages.values_mut() {
+        *text = text.replace(&format!("{LINE}\n"), "");
+    }
+    assert_eq!(home.texts(), pages);
+    let after = log(&home);
+    assert_eq!(
+        after.len(),
+        before.len() + 2,
+        "what was forgotten, and that it is done"
+    );
+    let others = before
+        .iter()
+        .zip(&after)
+        .filter(|(was, _)| !was.contains("m100000000"));
+    let others: Vec<_> = others.collect();
+    assert!(others.iter().any(|(was, _)| was.contains("moves its date")));
+    assert!(others.iter().all(|(was, now)| was == now));
+}
+
+/// AC-8b: the same words of the same one, on the page as another fact, are not "taken back before":
+/// that fact stays, with all the log has of it.
+#[test]
+fn the_same_words_on_the_page_stay() {
+    let home = home();
+    learns(&home, TEXT, &MIXED[..1], "c1");
+    write(&home, ANA, |page| {
+        page.replace(LINE, "- signs the lease (2026-03-03) ^m100000000")
+    });
+    learns(
+        &home,
+        "m2 Ana Ruiz is there",
+        &[("Ana Ruiz", SIGNS, false)],
+        "c2",
+    );
+    assert!(home.page(ANA).contains("^m200000000"));
+    let shown = plan(&home, "m100000000");
+    assert_eq!((&*shown.words, shown.before), ("signs the lease", 0));
+    assert!(stays(&shown).contains(&("Ana Ruiz", SIGNS)));
+    forgets(&home, &shown).unwrap();
+    assert!(home.page(ANA).contains("^m200000000") && !home.page(ANA).contains("lease"));
+    let rows = learned::list(&home.folder()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (&*rows[0].words, &*rows[0].said),
+        (SIGNS, "m2 Ana Ruiz is there")
+    );
+}
+
+/// AC-8h: the same few words in another mail are that mail's own. Those of the same passage go from
+/// the other fact it gave.
+#[test]
+fn few_words_go_only_with_their_passage() {
+    let home = home();
+    for (text, about, words, change) in [
+        ("m1 Ana Ruiz agreed", "Ana Ruiz", "accepts", "c1"),
+        ("m2 Acme agreed", "Acme", "has a price", "c2"),
+    ] {
+        let (asked, mut facts) = home.read(text, &[(about, words, false)]);
+        facts[0].1.quote = "yes, agreed".to_owned();
+        home.store().keep(&asked, &facts, change, AT).unwrap();
+        home.store().finish(&mut home.folder(), AT).unwrap();
+    }
+    let shown = plan(&home, "m100000000");
+    assert_eq!(shown.sources, Vec::<String>::new());
+    forgets(&home, &shown).unwrap();
+    let rows = learned::list(&home.folder()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].said, "yes, agreed");
+
+    let home = kb_home::home();
+    let two = [
+        ("Ana Ruiz", "accepts", false),
+        ("Ana Ruiz", "is calm", false),
+    ];
+    learns(&home, "m1 agreed", &two, "c1");
+    let shown = plan(&home, "m100000000");
+    assert_eq!(shown.sources, ["is calm"]);
+    forgets(&home, &shown).unwrap();
+    no_byte_of(&home, "m1 agreed");
+    let rows = learned::list(&home.folder()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (&*rows[0].words, &*rows[0].said),
+        ("is calm", "(forgotten)")
+    );
+}
+
+/// AC-8g: a page that cannot be read may have it: it is named, and nothing changes.
+#[test]
+fn a_page_that_cannot_be_read_stops_it() {
+    let home = after_a_read();
+    std::fs::write(
+        home.0.join("kb/people/Lee.md"),
+        b"---\nid: lee\n---\n\xff\xfe",
+    )
+    .unwrap();
+    let before = files(&home.0);
+    let why = look(&mut home.folder(), &mut home.store(), "m100000000", at(NOW));
+    let why = why.unwrap_err().to_string();
+    assert_eq!(why, "Not forgotten: Lee cannot be read");
+    assert_eq!(files(&home.0), before);
+}
+
+/// AC-8f: a merge that is undone brings back the other facts to the page they were on.
+#[test]
+fn undoing_a_merge_brings_back_the_others() {
+    let home = after_a_read();
+    let was = home.page(ANA);
+    let kept = "---\nid: anita\ntype: person\naliases: [Ana Ruiz]\n---\n# Anita\n";
+    std::fs::write(home.0.join("kb/people/Anita.md"), kept).unwrap();
+    joins(&home, "people/Anita.md", ANA, "join");
+    assert!(home.page("people/Anita.md").contains("^old0000ana"));
+    forgets(&home, &plan(&home, "m100000000")).unwrap();
+    let join = home.folder().change("join").unwrap().unwrap();
+    home.folder().commit(&undo(&join, "u1", AT)).unwrap();
+    assert_eq!(home.page(ANA), was.replace(&format!("{LINE}\n"), ""));
+    assert!(!home.page("people/Anita.md").contains("^old0000ana"));
+    no_byte_of(&home, "signs");
+}
+
+/// AC-8f: the forgotten fact had ended an older one. Undo of the fact that came in just after it does not
+/// take the older one for its own, and leaves it in History.
+#[test]
+fn undo_of_the_next_one_leaves_what_it_did_not_end() {
+    let home = home();
+    let two = [MIXED[0], ("Ana Ruiz", "likes email", false)];
+    let (asked, mut facts) = home.read(TEXT, &two);
+    facts[0].1.ends = Some("old0000ana".to_owned());
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let in_history = |page: &str| {
+        let history = page.split_once("## History");
+        history.is_some_and(|(_, history)| history.contains("^old0000ana"))
+    };
+    assert!(in_history(&home.page(ANA)), "{}", home.page(ANA));
+    forgets(&home, &plan(&home, "m100000000")).unwrap();
+    let row = learned::list(&home.folder()).unwrap().remove(0);
+    assert_eq!(row.words, "likes email");
+    learned::undo(&mut home.folder(), &row, at(NOW)).unwrap();
+    let page = home.page(ANA);
+    assert!(in_history(&page) && !page.contains("likes email"), "{page}");
+}
+
+/// AC-8: what the user had made of it by hand, before it was taken back, is looked for too.
+#[test]
+fn finds_the_words_of_an_older_version() {
+    let home = home();
+    learns(&home, TEXT, &MIXED[..1], "c1");
+    write(&home, ANA, |page| {
+        page.replace(LINE, "- signs the lease today (2026-03-03) ^m100000000")
+    });
+    let row = learned::list(&home.folder()).unwrap().remove(0);
+    learned::wrong(&mut home.folder(), &row, at("2026-03-04T10:00:00.5Z")).unwrap();
+    for path in [ANA, ACME] {
+        write(&home, path, |page| {
+            let lines = page.split_inclusive('\n');
+            lines.filter(|line| !line.contains("^m100000000")).collect()
+        });
+    }
+    write(&home, ACME, |page| {
+        page + "\n## Notes\nHe signs the lease today.\n"
+    });
+    learns(
+        &home,
+        "m2 Ana Ruiz is there",
+        &[("Ana Ruiz", SIGNS, false)],
+        "c2",
+    );
+    let shown = plan(&home, "m200000000");
+    assert_eq!(shown.before, 1);
+    assert_eq!(stays(&shown), [("Acme", "He signs the lease today.")]);
+}

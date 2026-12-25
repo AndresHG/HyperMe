@@ -205,6 +205,7 @@ pub fn look<D: Disk>(
         }
     }
     let before = Known::read(&changes, |id| forgot.before.iter().any(|b| b == id));
+    known.versions.extend(before.versions);
     known.said.extend(before.said);
     known.sources.extend(before.sources);
     let words = known.words();
