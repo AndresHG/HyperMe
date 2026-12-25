@@ -1681,7 +1681,7 @@ meet_choices() { # <app>
     meet_open() { true; }
     meet_text() { cat "$work/text"; }
     echo "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" > "$work/text"
-    meet_step() { if grep -q '^cleanup = "cloud"' "$work/data/config.toml"; then echo done; fi; }
+    meet_step() { if grep -q '^cleanup = "cloud"' "$work/data/config.toml"; then echo "done"; fi; }
     meet_sent() { cat "$work/sent"; }
     meet_traffic() { cat "$work/sent"; }
     meet_quiet() { [ "$(meet_traffic)" = "$1" ]; }
