@@ -99,7 +99,13 @@ impl Clock for RigClock {
     }
 }
 
-/// The two routes of slice 1a; `None` for any other request.
+/// The furthest back a test puts the last touch of a card: ten minutes.
+const LONGEST_UNTOUCHED: u64 = 600;
+
+/// The serial `POST /rig/card-return/keep` read, for the ↵ of `send`.
+static KEPT: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+
+/// The routes of spec 1291's tests; `None` for any other request.
 ///
 /// - `POST /rig/clock/<ms>`: sets [`RigClock`] that many milliseconds ahead of the Mac's clock (0
 ///   sets it back), then posts the wake, which reaches the scheduler and Hyper through the one
@@ -116,6 +122,13 @@ impl Clock for RigClock {
 ///   `displays-off` and `displays-on` go on the presence stream as if macOS had sent them;
 ///   `nobody`, `pointer` and `key` are what [`input`] reads: nobody at the Mac, or the first touch
 ///   of somebody. 202, `{"presence": <event>}`; 400 for any other word, 503 before the stream runs.
+/// - `POST /rig/untouched/<s>` (AC-11): the card on screen was last touched that many seconds
+///   longer ago. 202, `{"untouched": <s>}`; 400 when it is no whole number up to 600, 503 before
+///   the app listens.
+/// - `POST /rig/card-return/<keep|send>` (AC-8): `keep` remembers the card on screen, `send` is ↵
+///   pressed for that card, as its keys hand it over, whatever is on screen by then. 202,
+///   `{"card_return": <word>}`; 400 for any other word, 409 with no card, or none kept, 503
+///   before the app listens.
 pub(super) fn request(
     line: &str,
     app: Option<&tauri::AppHandle>,
@@ -156,6 +169,36 @@ pub(super) fn request(
             Some(Err(hands)) => *HANDS.lock().unwrap_or_else(|p| p.into_inner()) = hands,
         }
         return Some(("202 Accepted", json!({"presence": event}).to_string()));
+    }
+    if let Some(by) = word("POST /rig/untouched/") {
+        let by = by.parse::<u64>().ok().filter(|&s| s <= LONGEST_UNTOUCHED);
+        let Some(by) = by else {
+            return Some(bad("not a whole number of seconds up to 600"));
+        };
+        let Some(app) = app else {
+            return Some(not_yet());
+        };
+        crate::runtime::rig_untouched(app, std::time::Duration::from_secs(by));
+        return Some(("202 Accepted", json!({"untouched": by}).to_string()));
+    }
+    if let Some(what) = word("POST /rig/card-return/") {
+        if !matches!(what, "keep" | "send") {
+            return Some(bad("neither keep nor send"));
+        }
+        let Some(app) = app else {
+            return Some(not_yet());
+        };
+        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+        if what == "keep" {
+            *kept = crate::runtime::rig_card_serial(app);
+        }
+        let Some(serial) = *kept else {
+            return Some(("409 Conflict", json!({"why": "no card"}).to_string()));
+        };
+        if what == "send" {
+            crate::runtime::rig_card_return(app, serial);
+        }
+        return Some(("202 Accepted", json!({"card_return": what}).to_string()));
     }
     if let Some(state) = word("POST /rig/task-store-fault/") {
         let on = match state {
@@ -242,6 +285,16 @@ mod tests {
             post("/rig/presence/locked").unwrap().0,
             "503 Service Unavailable"
         );
+        for bad in [
+            "/rig/untouched/601",
+            "/rig/untouched/-1",
+            "/rig/card-return/esc",
+        ] {
+            assert_eq!(post(bad).unwrap().0, "400 Bad Request", "{bad}");
+        }
+        for early in ["/rig/untouched/130", "/rig/card-return/keep"] {
+            assert_eq!(post(early).unwrap().0, "503 Service Unavailable", "{early}");
+        }
         assert!(post("/rig/clock-ahead/5").is_none());
         assert!(request("GET /rig/clock/5 HTTP/1.1", None).is_none());
     }

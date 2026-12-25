@@ -496,6 +496,7 @@ pub mod mac {
     /// Whether anybody can see Hyper (spec 1276, R-4), kept while there is no bubble yet too.
     static AWAKE: Mutex<Awake> = Mutex::new(Awake::new());
     static SHOWN: AtomicBool = AtomicBool::new(false);
+    static DRAGGING: AtomicBool = AtomicBool::new(false);
     static SPOT: Mutex<Option<Spot>> = Mutex::new(None);
     /// The saved places (R-9), read once at install and written on each drop and reset.
     static PLACES: Mutex<Places> = Mutex::new(Places::empty());
@@ -856,9 +857,22 @@ pub mod mac {
         handle(app, Event::Click);
     }
 
+    /// The user drags Hyper: no alert rises meanwhile (spec 1291 R-6).
+    pub fn dragging() -> bool {
+        DRAGGING.load(Ordering::Relaxed)
+    }
+
     fn handle(app: &AppHandle, event: Event) {
         #[cfg(feature = "gate391")]
         crate::gate391::event(app, event);
+        // A click ends it too: were a drag's end ever lost, no alert would speak again.
+        if matches!(
+            event,
+            Event::DragStarted | Event::DragEnded { .. } | Event::Click
+        ) && DRAGGING.swap(matches!(event, Event::DragStarted), Ordering::Relaxed) != dragging()
+        {
+            crate::tasks::alerts_changed();
+        }
         // Not the pointer's entry: Hyper can come under a pointer that nobody moves.
         if matches!(
             event,

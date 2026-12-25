@@ -43,8 +43,10 @@ pub struct Conditions {
     pub panel_open: bool,
     /// Hyper works on something the user asked for.
     pub working: bool,
-    /// The user dictates, or drags Hyper.
+    /// The user dictates.
     pub busy: bool,
+    /// The user drags Hyper: held as while dictating, but its end leaves an alert its keys (R-13).
+    pub dragging: bool,
     /// The morning card is about to rise, or waits under an alert that took its place.
     pub morning_due: bool,
     /// A Draft is parked, whatever stands in its place now, the alert itself too.
@@ -95,7 +97,7 @@ pub fn may_say(now: &Conditions) -> May {
     if now.away || now.paused || now.panel_open || now.working {
         return May::Nothing;
     }
-    if now.busy {
+    if now.busy || now.dragging {
         return May::WhatIsUp;
     }
     let draft = now.draft_parked || matches!(now.place, Place::Draft { .. });
@@ -208,8 +210,19 @@ fn waits(row: &Row, now: UtcDateTime) -> bool {
     row.state == State::Open && row.at <= now && row.until.is_none_or(|until| until > now)
 }
 
+/// The to-dos' moments that wait at `now`, whatever Hyper may say: those the morning card is the
+/// alert of when it rises (R-12).
+pub fn waiting_todos(rows: &[Row], now: UtcDateTime) -> Vec<String> {
+    next(rows)
+        .into_iter()
+        .filter(|row| waits(row, now) && task_of(&row.key).is_some())
+        .map(|row| row.key.clone())
+        .collect()
+}
+
 /// When what waits changes by itself: the next moment that comes, or that has nothing left to say.
-/// With an alert up its [`Airtime::next_end`] counts too, and with one held, [`LEFT_ALONE`].
+/// With an alert up its [`Airtime::next_end`] counts too, and with one held, [`LEFT_ALONE`]:
+/// [`super::Speaker::say`] asks for both.
 pub fn next_change(rows: &[Row], now: UtcDateTime) -> Option<UtcDateTime> {
     rows.iter()
         .filter(|r| r.state == State::Open)

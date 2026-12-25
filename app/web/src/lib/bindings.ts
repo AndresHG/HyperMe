@@ -589,7 +589,10 @@ export const commands = {
 	 *  sheet could not open still goes away.
 	 */
 	sheetClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_close", undefined, options),
-	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */
+	/**
+	 *  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). The same
+	 *  for a card, a key in it too, which gives way to an alert after them (spec 1291 R-6).
+	 */
 	sheetTouched: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_touched", undefined, options),
 	/**
 	 *  Text typed in the box and sent with ↵ (R-23). Plain text goes straight to Chat (#617, AC-4),

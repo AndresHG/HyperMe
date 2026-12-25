@@ -4643,6 +4643,23 @@ test('pill-edited-card-keys', async ({ page }) => {
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
 });
 
+// Spec 1291, R-6: the pointer or a key on a card tells Rust it is in use, at most once a second, so
+// it does not give way to an alert; with no card nothing is sent.
+test('pill-card-touched', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  await page.mouse.move(10, 10);
+  await page.evaluate(() => window.__mockEmit('card', { kind: 'alert', title: 'Edited text', detail: 'Shorter text.', action: 'Copy', link: null, copy: 'Shorter text.' }));
+  await expect(page.locator('#card .text')).toBeVisible();
+  expect(await invokes(page, 'sheet_touched')).toHaveLength(0);
+  await page.mouse.move(100, 40);
+  await page.mouse.move(120, 50);
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(1);
+  // The page's clock stands still (open), and the limit is by that clock.
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:01+01:00'));
+  await page.keyboard.press('a');
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(2);
+});
+
 // Issue 692: a missing permission is named on Hyper's card, one card for several, and its Fix
 // opens Setup check. The words are permission_notice.rs `card` (its tests pin the same text).
 for (const [name, title, detail] of [

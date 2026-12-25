@@ -928,6 +928,57 @@ panel_remind_keys_verdict() {
   return "$bad"
 }
 
+# alert_keys_kept <folder> <moment> <key…>: the alert's words at that moment (<moment>.txt) say it takes
+# clicks only, and the keys pressed then reached the fixture (<moment>-keys.txt).
+alert_keys_kept() {
+  local d=$1 n=$2 bad=0 k
+  shift 2
+  if ! grep -q "Click to confirm" "$d/$n.txt" 2> /dev/null; then
+    echo "$n: the alert is not up, taking clicks only: '$(head -c 200 "$d/$n.txt" 2> /dev/null)'"
+    bad=1
+  fi
+  for k in "$@"; do
+    if ! got_key "$d/$n-keys.txt" "$k"; then echo "$n: the key $k did not reach the fixture"; bad=1; fi
+  done
+  return "$bad"
+}
+# alert_key_taken <folder>: with the alert holding its keys, a real ↵ joined the meeting (joined) and
+# did not reach the fixture (taken-keys.txt).
+alert_key_taken() {
+  local d=$1 bad=0
+  if ! [ -r "$d/taken-keys.txt" ]; then
+    echo "no alert that takes ↵: no log of the fixture's keys (taken-keys.txt)"
+    return 1
+  fi
+  if got_key "$d/taken-keys.txt" 36; then echo "the ↵ for the alert reached the fixture"; bad=1; fi
+  if [ "$(cat "$d/joined" 2> /dev/null)" != 1 ]; then echo "the ↵ for the alert joined '$(cat "$d/joined" 2> /dev/null)' meetings, not 1"; bad=1; fi
+  return "$bad"
+}
+# first_key_verdict <folder>: spec 1291 AC-7 (R-13): with nobody there, a real ↵ and Esc reach the
+# fixture and leave the alert up (alone); once a key was the first touch, ↵ still does (keyed); after
+# a pointer first, ↵ is the alert's. No meeting is joined before that (early). Says each fault.
+first_key_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  alert_keys_kept "$d" alone 36 53 || bad=1
+  alert_keys_kept "$d" keyed 36 || bad=1
+  if [ "$(cat "$d/early" 2> /dev/null)" != 0 ]; then echo "a key joined a meeting with nobody there"; bad=1; fi
+  alert_key_taken "$d" || bad=1
+  return "$bad"
+}
+# enter_after_dictation_verdict <folder>: spec 1291 AC-35 (R-13): a meeting's time to join came during a
+# dictation: the words were pasted (outcome.txt), and the real ↵ after them reached the fixture and
+# joined nothing (after, early); 40 s later another alert takes ↵. Says each fault.
+enter_after_dictation_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -qx pasted "$d/outcome.txt" 2> /dev/null; then echo "the dictation was not pasted: '$(cat "$d/outcome.txt" 2> /dev/null)'"; bad=1; fi
+  alert_keys_kept "$d" after 36 || bad=1
+  if [ "$(cat "$d/early" 2> /dev/null)" != 0 ]; then echo "the ↵ after the dictation joined the meeting"; bad=1; fi
+  alert_key_taken "$d" || bad=1
+  return "$bad"
+}
+
 # panel_ask_box_cursor_verdict <folder>: AC-10, #1107: a click in the ask box gives it the cursor;
 # two letters land in it, not in the fixture; ⌘2 shows Chat with the text and the cursor kept; Tab
 # and ⌘4 change nothing; Esc lets the box go (text kept, the fixture key again); a second Esc

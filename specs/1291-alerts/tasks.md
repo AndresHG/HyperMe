@@ -167,22 +167,81 @@ its minute under a locked screen, was let go for good.
   `everything_held_rises_as_one`, `alert_time_adds_up`. They have not run on a Mac yet.
 - The button that closes an alert still says Later, and answers it as Esc does, until slice 4.
 
-**2c-ii, still to do:**
+**2c-ii, built on `feat/1291-alerts-give-way` (25 December 2026): what gives way, and what comes back.**
+Nothing of it has been compiled or run on a Mac yet, but for the rules in `hyperme-core`.
 
-- A card or a Draft nobody touched for 2 minutes gives way to a meeting and is back after it (R-6). Until
-  then the alert waits until it leaves, with the mark lit. `alert_conditions` says so with `untouched: 0`.
-- The morning card as the to-dos' alert (R-12, AC-9), and its return after a meeting that took its place.
-- Dragging Hyper counts as busy.
-- The other checks of AC-6 to AC-9, AC-11 and AC-35: `a_mixed_alert`, `alerts_at_once`,
-  `a_joining_moment_takes_no_old_press`, `keys_after_a_dictation`, `alert_answers_the_first_key`,
-  `morning_card_counts_as_the_alert`, `an_alert_never_covers_an_answer`,
-  `a_join_passes_a_draft_and_no_word_is_lost`, and the two of `rig-live.sh`.
-- AC-10, on a Mac that really sleeps.
-- HyperMe closed and opened again with an alert waiting, end to end: only the rule and the store are tested.
+- A meeting has one mark, and joining it takes the mark away, whichever of its moments lit it (#1532).
+- An edit's text left alone for 2 minutes gives its place to the alert, and a Draft to a *join* (R-6). Each is
+  back after it as it was, with no keys. `Speaker::say` says when to ask again, so nothing polls.
+- The morning card is the alert of the to-dos on it (R-12, AC-9): the ones that wait come first, they have
+  their minute there, a meeting takes its place, and it is back after with what was left of that minute.
+- Dragging Hyper counts as busy: the time stops and nothing new rises.
+- AC-34's rule, `idle_reads_nothing` in `crates/hyperme-core/tests/scheduler.rs`.
+- End to end, in the start `cards`: `a_mixed_alert`, `alerts_at_once`, `a_joining_moment_takes_no_old_press`,
+  `alert_answers_the_first_key`, `keys_after_a_dictation`, `an_alert_outlives_a_restart` and
+  `morning_card_counts_as_the_alert`; in a new start, `giveway`: `an_alert_never_covers_an_answer` and
+  `a_join_passes_a_draft_and_no_word_is_lost`. In the start `slow`: `a_redraw_of_home_keeps_the_alert`, where
+  a calendar sync redraws an open Home while an alert is up (AC-6, R-9). Live: `first_key_goes_to_the_app` and
+  `enter_after_a_dictation_goes_to_the_app`.
+- For them, in `rig/clock.rs`: `POST /rig/untouched/<s>`, so no test waits 2 minutes, and
+  `POST /rig/card-return/<keep|send>`, a late ↵ for a card that has changed.
+
+Readings taken where the spec left a choice open:
+
+- What counts as a touch is a key, a click, or the pointer on the card while somebody uses the Mac. The
+  2 minutes start again when the user answered the alert over a card or a Draft, and not when that alert
+  was cut short or had its minute, nor when a Draft was parked by the quick panel: it gives its place
+  again as soon as something waits.
+- A card that goes by itself after 30 or 60 seconds (an answer, a preview, a fault) never reaches 2 minutes.
+  It keeps its place, and the alert rises when it goes.
+- A Draft that is being written or saved, or that failed, never gives way; nor does a second Draft while one
+  is parked, or a second edited text while one waits.
+- The morning card is the alert only of the to-dos it draws; one it only counts, or has no room for, keeps
+  its own alert, and so does one that an update of the card takes off it.
+  The answer to "what is on today?" looks the same and is an ordinary card.
+- With such to-dos the card stays for their minute with somebody there, not for its usual time. Back after a
+  meeting, it holds no keys.
+- A morning card that comes while an alert names a meeting waits behind it. It takes the place of an alert of
+  to-dos only.
+- A morning card is late one minute after it could have risen: nothing in its place, no dictation, no drag,
+  no panel, somebody at the Mac. A card left alone for 2 minutes counts as nothing in its place. Then it
+  holds nothing back.
+- An alert that rises after a drag keeps its keys: a drag is not a dictation.
+
+Known and left, each rare:
+
+- When its to-dos are all answered, or let go, while a meeting has its place, the morning card comes back and
+  goes at once.
+- When a dictation or a command takes the place while the morning card waits, the card is not shown again;
+  its mark stays, and its to-dos alert by themselves.
+- The text of an edit that gave way is kept in memory: quitting HyperMe then loses it, as it does on screen.
+- A second edited text left open while a first one waits holds the alerts and the morning card back until the
+  user closes it; what waits lights Hyper's mark.
+- A Draft that finished out of sight more than 2 minutes ago can be covered by a *join* as soon as it first
+  shows; it is back after it, whole.
+
+Left for later, from the reviews:
+
+- The wheel over a card, and VoiceOver on it, are not touches.
+- A click carries no serial, as a key does (#545), so one meant for the card before acts on the next.
+- A morning card that rises over an edit's text takes its place, and the text is not kept.
+- An *ahead* moment on the morning card whose time comes: the *on-time* one waits until the card has gone.
+- Reply on the morning card's mail answers its to-dos too. To decide: whether R-12's "its press" means that.
+- A drag whose end is lost keeps alerts from rising until the next click or drag of Hyper.
+- A workday with no unlock (the Mac left open overnight) has no morning card until 09:30, and its first
+  reminder after 06:00 can be 60 seconds late.
+
+**Left of slice 2:**
+
+- The Mac: compiling, the tests of `app/src-tauri`, `pages::pill-card-touched`, the end to end and live checks.
+- AC-10, on a Mac that really sleeps, and AC-34's idle measurement in `docs/results`.
+- Parts of AC-9 and AC-11 have only a rule's test and no end to end one: a morning card a dictation held
+  back, or that rose with nobody there, or was cut short; an alert over a Draft that was parked by the
+  panel; a ticket's preview; and a drag.
 - A live check of the real last input (`presence::last_input`) and of the lost-unlock guard
-  (`native_bubble`'s `check_away`): the rig build replaces the first and leaves out the second.
-- AC-34's `job::idle_reads_nothing`, which the spec names and nobody has written, and its idle
-  measurement in `docs/results`.
+  (`native_bubble`'s `check_away`). The rig cannot reach them: a rig build reads a pretend hand and returns
+  early from the guard. The missing piece is a switch that gives one start the real input and the real state
+  of the lock, and, for the guard, a way to drop one unlock.
 
 ## Slice 3: Remind me later
 

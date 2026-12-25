@@ -30,8 +30,9 @@ pub trait Ui: Send + Sync {
     /// they are. Nobody looked, so nothing typed in Home and no alert goes.
     fn came_back(&self);
     /// The morning card, built now. `update` is true when a sync filled in a card already
-    /// shown today (R-18); the view replaces it only if it is still on screen.
-    fn morning(&self, card: &MorningCard, update: bool);
+    /// shown today (R-18); the view replaces it only if it is still on screen. `moments`: the
+    /// to-dos' that wait; the card is the alert of those it shows (spec 1291 R-12).
+    fn morning(&self, card: &MorningCard, update: bool, moments: Vec<String>);
     /// What the alert shows may have changed (spec 1291, section 5): it is worked out again.
     fn alerts(&self);
     /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
@@ -153,12 +154,13 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
 
     /// The morning card from the store and the caches, never the network (R-18). A part
     /// whose sync has not yet gone through shows "Updating…"; `synced` is a sync job that just
-    /// did, before the scheduler saved it.
+    /// did, before the scheduler saved it. `alerting`: the to-dos it lists first.
     async fn morning_card(
         &self,
         now: UtcDateTime,
         shown_ms: i64,
         synced: Option<&str>,
+        alerting: Vec<TaskId>,
     ) -> Result<MorningCard, String> {
         let (today, day_began_ms) = self.today(now);
         let snapshot = self
@@ -289,6 +291,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
             yesterday,
             mail,
             mail_off: feeds.mail_off,
+            alerting,
         };
         Ok(brief::morning(&snapshot, &now_view, &sources))
     }
@@ -304,7 +307,23 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
             .morning_at(today)
             .map_err(|e| e.to_string())?
             .unwrap_or_else(|| ms(now));
-        self.morning_card(now, shown, None).await
+        self.morning_card(now, shown, None, Vec::new()).await
+    }
+
+    /// The morning card with the to-dos whose moment waits first, shown (spec 1291 R-12).
+    async fn show_morning(
+        &self,
+        now: UtcDateTime,
+        shown_ms: i64,
+        synced: Option<&str>,
+        update: bool,
+    ) -> Result<(), String> {
+        use hyperme_core::alerts::task_of;
+        let moments = self.alerts.waiting_todos(now);
+        let alerting = moments.iter().filter_map(|key| task_of(key)).collect();
+        let card = self.morning_card(now, shown_ms, synced, alerting).await?;
+        self.ui.morning(&card, update, moments);
+        Ok(())
     }
 }
 
@@ -351,8 +370,7 @@ impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U
                 self.store
                     .mark_morning(today, ms(now))
                     .map_err(|e| e.to_string())?;
-                let card = self.morning_card(now, ms(now), None).await?;
-                self.ui.morning(&card, false);
+                self.show_morning(now, ms(now), None, false).await?;
                 self.ui.refresh();
             }
             JobKind::Nudge => {
@@ -392,8 +410,7 @@ impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U
         let now = self.clock.now();
         let (today, _) = self.today(now);
         if let Some(shown) = self.store.morning_at(today).map_err(|e| e.to_string())? {
-            let card = self.morning_card(now, shown, Some(&job.name)).await?;
-            self.ui.morning(&card, true);
+            self.show_morning(now, shown, Some(&job.name), true).await?;
         }
         self.ui.refresh();
         Ok(())

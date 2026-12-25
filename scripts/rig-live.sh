@@ -1762,6 +1762,102 @@ report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/pas
 report_check panel_dictation_pastes_while_busy panel_busy_paste_verdict "$ask_box/busy" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
 
+# --- Run 2i: an alert and the keys of the app in front (spec 1291 slice 2c, AC-7, AC-35, R-13) -----
+
+# A start of its own, no Google account, the fixture in front, every ↵ and Esc real (HID). Who is at
+# the Mac is told by the rig (`/rig/presence/`), as is the time (`/rig/clock/`). The alerts are
+# meetings, so an ↵ one takes is a link opened (`/rig/opened`) and never a window over the fixture.
+#   first/      nobody there: ↵ and Esc reach the fixture and the alert stays (alone); told that a key
+#               came first, ↵ still does (keyed); another alert, told the pointer came first, takes ↵
+#   dictation/  a time to join during a dictation: its words are pasted, ↵ reaches the fixture and
+#               the alert stays (after); 40 s later another alert takes ↵
+alert_keys="$work/alert-keys"
+mkdir -p "$alert_keys"/{first,dictation}
+data_dir="$work/alert-keys/data"
+# alert_press <folder> <moment> <key…>: those real keys, the fixture's log of them and the alert's
+# words after them. 3 s first and last: a card that rises as somebody types holds no keys.
+alert_press() {
+  local d=$1 n=$2 from k
+  shift 2
+  sleep 3
+  from=$(wc -l < "$flog")
+  for k in "$@"; do
+    "$gesture" key "$k" hid
+    sleep 1
+  done
+  up_now "$title" > "$d/$n.txt"
+  tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
+  sleep 3
+}
+if HYPERME_NO_WALKTHROUGH=1 start_app alert-keys "data_dir = \"$data_dir\"
+logs_dir = \"$work/alert-keys/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""; then
+  # shellcheck disable=SC2034 # read by the lib's alert_now
+  alert_ahead=0
+  sleep "$SETTLED_S" # #1221
+  alert_begin
+  "$gesture" move 5 5
+  start=$(alert_due 5)
+  said=$(for n in 0 1 2 3; do alert_meeting "Call $n" $((start + n * 900)); done)
+  if [ -n "$said" ]; then say "#   run 2i: $said"; fi
+
+  # AC-7: the first key of somebody who comes back.
+  d="$alert_keys/first"
+  echo yes > "$d/started"
+  title="Call 0"
+  front
+  presence nobody
+  alert_at $((start - 118)) "$title"
+  alert_press "$d" alone return escape
+  presence key
+  # The room is looked at every 10 s.
+  sleep 12
+  alert_press "$d" keyed return
+  links_opened "$title" > "$d/early"
+  clear_pill
+  title="Call 1"
+  presence nobody
+  alert_at $((start + 782)) "$title"
+  presence pointer
+  sleep 12
+  alert_press "$d" taken return
+  links_opened "$title" > "$d/joined"
+  clear_pill
+
+  # AC-35: the ↵ that sends what was dictated.
+  d="$alert_keys/dictation"
+  echo yes > "$d/started"
+  title="Call 2"
+  front
+  fx "clear"
+  alert_go $((start + 1679))
+  rig_post /rig/press > "$d/press.json"
+  until_n 45 alert_up "$title" || say "#   run 2i: no alert 45 s after the press"
+  until_n 5 newest_traced || say "#   run 2i: the dictation's trace was not written 5 s after the alert"
+  outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+  alert_press "$d" after return
+  links_opened "$title" > "$d/early"
+  clear_pill
+  sleep 40
+  title="Call 3"
+  alert_at $((start + 2582)) "$title"
+  alert_press "$d" taken return
+  links_opened "$title" > "$d/joined"
+  clear_pill
+  stop
+else
+  stop
+  say "#   run 2i: the rig build's driver did not answer in 60 s"
+fi
+data_dir=""
+fx "clear"
+report_check first_key_goes_to_the_app first_key_verdict "$alert_keys/first"
+report_check enter_after_a_dictation_goes_to_the_app enter_after_dictation_verdict "$alert_keys/dictation"
+
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
 # The same start for the web panel (native_panel=0) and the native one, OPEN_MS_STARTS times each,

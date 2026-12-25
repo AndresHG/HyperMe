@@ -1232,6 +1232,17 @@ good_folder() {
       printf '{"id":"ask","value":"thursday","focused":true}\n' > "$d/typed.jsonl"
       : > "$d/keys.txt"
       ;;
+    first | dictation)
+      echo yes > "$d/started"
+      for n in alone keyed after; do
+        echo '"Call 0 in 2 min Join Click to confirm"' > "$d/$n.txt"
+        printf 'keydown code=36\nkeydown code=53\n' > "$d/$n-keys.txt"
+      done
+      echo pasted > "$d/outcome.txt"
+      echo 0 > "$d/early"
+      echo 1 > "$d/joined"
+      : > "$d/taken-keys.txt"
+      ;;
     box)
       printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"","focused":true}\n' > "$d/focused.jsonl"
       printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"aa","focused":true}\n' > "$d/typed.jsonl"
@@ -1296,6 +1307,20 @@ s5_case 1 "5.4: the ↓ after the letter held by the panel is red" release panel
 s5_case 1 "5.4: no Click to choose after the letter is red" release panel_keys_release_verdict ': > letgo.jsonl'
 s5_case 1 "5.4: no log of the fixture's keys is red" release panel_keys_release_verdict 'rm keys.txt'
 
+s5_case 0 "1291 AC-7: the first keys reach the fixture, and after the pointer ↵ joins" first first_key_verdict
+s5_case 3 "1291 AC-7: an app that did not start is not measured" first first_key_verdict 'rm started'
+s5_case 1 "1291 AC-7: an Esc the alert took is red" first first_key_verdict "echo 'keydown code=36' > alone-keys.txt"
+s5_case 1 "1291 AC-7: an alert the keys put away is red" first first_key_verdict 'echo nothing > alone.txt'
+s5_case 1 "1291 AC-7: an alert with keys after a first key is red" first first_key_verdict 'echo Call 0 > keyed.txt'
+s5_case 1 "1291 AC-7: a meeting joined with nobody there is red" first first_key_verdict 'echo 1 > early'
+s5_case 1 "1291 AC-7: an ↵ that never joins is red" first first_key_verdict 'echo 0 > joined'
+s5_case 1 "1291 AC-7: an ↵ that joins and reaches the fixture is red" first first_key_verdict "echo 'keydown code=36' > taken-keys.txt"
+s5_case 0 "1291 AC-35: the ↵ after a dictation reaches the fixture, and 40 s later joins" dictation enter_after_dictation_verdict
+s5_case 3 "1291 AC-35: an app that did not start is not measured" dictation enter_after_dictation_verdict 'rm started'
+s5_case 1 "1291 AC-35: a dictation only copied is red" dictation enter_after_dictation_verdict 'echo copied > outcome.txt'
+s5_case 1 "1291 AC-35: an ↵ the alert took is red" dictation enter_after_dictation_verdict ': > after-keys.txt'
+s5_case 1 "1291 AC-35: a meeting joined by that ↵ is red" dictation enter_after_dictation_verdict 'echo 1 > early'
+s5_case 1 "1291 AC-35: no alert that takes ↵ later is red" dictation enter_after_dictation_verdict 'rm taken-keys.txt'
 s5_case 0 "1291: ⇧↵ 2 and ⇧↵ 6 thursday ↵ put a to-do off, ⌘Z brings it back, none in the fixture" remind panel_remind_keys_verdict
 s5_case 3 "1291: no panel opened is not measured" remind panel_remind_keys_verdict 'rm opened.jsonl'
 s5_case 1 "1291: no choices after ⇧↵ is red" remind panel_remind_keys_verdict ': > menu2.jsonl'
@@ -1641,6 +1666,8 @@ verdict_for() {
     a_real_key_press_is_timed) echo press_wait_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
+    first_key_goes_to_the_app) echo first_key_verdict ;;
+    enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
     panel_remind_keys) echo panel_remind_keys_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;

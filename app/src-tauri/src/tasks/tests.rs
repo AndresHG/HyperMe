@@ -32,6 +32,8 @@ struct FakeUi {
     /// How often a put-off to-do was back.
     came_back: Mutex<usize>,
     cards: Mutex<Vec<(MorningCard, bool)>>,
+    /// The moments that waited at each card.
+    moments: Mutex<Vec<Vec<String>>>,
     /// How often it was told that the alert may have changed.
     alerts: Mutex<usize>,
     ended: Mutex<Vec<String>>,
@@ -44,7 +46,8 @@ impl Ui for Arc<FakeUi> {
     fn came_back(&self) {
         *self.came_back.lock().unwrap() += 1;
     }
-    fn morning(&self, card: &MorningCard, update: bool) {
+    fn morning(&self, card: &MorningCard, update: bool, moments: Vec<String>) {
+        self.moments.lock().unwrap().push(moments);
         self.cards.lock().unwrap().push((card.clone(), update));
     }
     fn alerts(&self) {
@@ -288,6 +291,25 @@ fn the_morning_card_shows_before_the_syncs_with_updating_parts() {
     assert_eq!(card.yesterday.map(|y| y.done), Some(3));
     assert_eq!(store.morning_at(day(FRI)).unwrap(), Some(ms(at)));
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
+}
+
+/// Spec 1291 AC-9 (R-12): the to-dos whose moment waits when the card rises come first on it, and
+/// their moments are handed over with it; one whose time is still to come is not among them.
+#[test]
+fn the_morning_card_is_the_alert_of_what_waits() {
+    let store = store("morning_alert");
+    block_on(store.add(due_task("Send the report", 12, 0))).unwrap();
+    let missed = block_on(store.add(due_task("Call Ana", 9, 5))).unwrap();
+    let mut s = setup(store, local(FRI, 9, 0), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    s.runner.clock = FixedClock(local(FRI, 9, 20));
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    assert_eq!(s.ui.cards.lock().unwrap()[0].0.top[0].title, "Call Ana");
+    let moments = s.ui.moments.lock().unwrap();
+    let ids: Vec<_> = (moments[0].iter())
+        .filter_map(|key| hyperme_core::alerts::task_of(key))
+        .collect();
+    assert_eq!(ids, [missed]);
 }
 
 /// R-17: with no calendar or mail connected, those parts are simply empty, never

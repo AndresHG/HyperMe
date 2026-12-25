@@ -598,15 +598,15 @@ impl Ui for AppUi {
     fn came_back(&self) {
         today_moved(&self.0);
     }
-    fn morning(&self, card: &MorningCard, update: bool) {
-        let view = crate::pill::Card::Morning(crate::pill::morning_view_in(
-            card,
-            crate::runtime::card_room(&self.0),
-        ));
+    fn morning(&self, card: &MorningCard, update: bool, moments: Vec<String>) {
+        let view = crate::pill::morning_view_in(card, crate::runtime::card_room(&self.0));
+        let shown = crate::pill::moments_shown(card, &view, moments);
+        let own = crate::pill::OwnCard::morning(shown);
+        let view = crate::pill::Card::Morning(view);
         if update {
-            crate::runtime::show_card(&self.0, view, true);
+            crate::runtime::redraw_morning(&self.0, view, own);
         } else {
-            crate::runtime::rise_on_its_own(&self.0, view, crate::pill::OwnCard::morning());
+            crate::runtime::rise_on_its_own(&self.0, view, own);
         }
     }
     fn alerts(&self) {
@@ -628,6 +628,19 @@ pub(crate) fn plan_nudges(app: &tauri::AppHandle) {
     }
 }
 
+/// Whether today's morning card is still to rise and its time has come (specs/1291-alerts, R-12):
+/// the to-dos wait for it. Not while its job builds it: an alert of to-dos that rises in that moment
+/// gives its place to the card.
+pub(crate) fn morning_due(app: &tauri::AppHandle) -> bool {
+    let (Ok(tasks), Ok(config)) = (tasks_on(app), config(app)) else {
+        return false;
+    };
+    let now = AppClock.now();
+    let (today, _) = today_of(&AppClock, &tasks.rules, now);
+    hyperme_core::schedule::on_presence(&config.tasks.morning(), now, &AppClock)
+        && tasks.store.morning_at(today) == Ok(None)
+}
+
 /// Something the alert depends on changed: the plan, who is there, what is on the panel, a
 /// dictation (specs/1291-alerts, section 5). Any thread, any lock held; many at once are one.
 pub(crate) fn alerts_changed() {
@@ -638,7 +651,7 @@ static ALERTS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The one place that decides what alert is up, for the life of the app: asked by
 /// [`alerts_changed`], and by its own wait only while an alert is up, or one waits for a work of
-/// Hyper's or for a panel that refused it (R-70).
+/// Hyper's, for a panel that refused it, or for a card left alone or late to rise (R-70).
 async fn keep_the_alert(app: tauri::AppHandle, alerts: Arc<Alerts>) {
     let mut again: Option<std::time::Duration> = None;
     loop {

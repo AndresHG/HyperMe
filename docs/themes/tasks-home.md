@@ -90,6 +90,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   place, `keep_the_alert`: anything that may change what is up calls `tasks::alerts_changed()` and
   decides nothing itself. What came with the lid shut, during a dictation or with nobody there waits,
   and speaks when it can.
+  An edit's text left alone for 2 minutes gives its place to the alert, a Draft only to a meeting that is
+  about to start, and both come back as they were. The morning card is the alert of the to-dos on it.
 
   Put-off to-dos sit below the active ones with a small separation and no sections. What a row can do
   to its reminder is in one place, `app/src-tauri/src/tasks/put_off.rs`, which Home's `tasks_act` and the

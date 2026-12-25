@@ -5,6 +5,7 @@
   // a click; the keys each button names come with the card keys.
   import { commands, type Card } from '../lib/ipc';
   import DraftPanel from './DraftPanel.svelte';
+  import { touches } from './touches';
 
   // `keys` (card keys, owner 29 November 2026): `held` while the card answers to ↵ and Esc,
   // `click` once the user typed in their app (or the card rose mid-typing), `unavailable` when
@@ -12,10 +13,14 @@
   let { card, keys = null }: { card: Card | null; keys?: string | null } = $props();
   const held = $derived(keys === 'held');
   const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
+  // Spec 1291, R-6: a card nobody touched for two minutes gives way to an alert.
+  const touched = touches();
   // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
   const mainKey = (step: string) => (step === 'done' ? '⌘Z' : '↵');
+  const onCard = () => card && touched();
 </script>
 
+<svelte:window onpointermove={onCard} onpointerdown={onCard} onkeydown={onCard} />
 {#if card?.kind === 'command' && card.sheet_frame}
   <!-- Spec 577 R-1, R-2, D-2: a Draft and its states are the draft panel; every other card stays a card. -->
   <DraftPanel {card} {keys} />
