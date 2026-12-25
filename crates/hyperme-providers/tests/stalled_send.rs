@@ -204,7 +204,9 @@ impl Dictation {
         events.send(Event::KeyDown).await.unwrap();
         // Until the session is open the audio waits in memory, and nothing can stall.
         events.send(Event::Audio(vec![3; SECOND])).await.unwrap();
-        heard.recv().await.expect("the server heard nothing");
+        timeout(Duration::from_secs(10), heard.recv())
+            .await
+            .expect("the server heard nothing");
         Dictation {
             events,
             status,
