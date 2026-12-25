@@ -2030,6 +2030,41 @@ async fn a_network_that_only_trickles_ends_by_itself() {
     assert!(released.elapsed() >= ms(77_000) && released.elapsed() < ms(78_000));
 }
 
+/// #1511: on that network a Retry ends by itself too, from the pill or from History: 75 s and the
+/// length of the sound, with the item kept for another.
+#[tokio::test(start_paused = true)]
+async fn a_retry_on_a_network_that_only_trickles_ends_by_itself() {
+    let log = Log::new();
+    let mut speech = FakeSpeech::new(&log, "words that never arrive");
+    speech.slower = 450;
+    let cleanup = FakeCleanup::new(&log, "Never.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    live_frames(&h, 0, 100).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Idle).await;
+    for retry in [
+        Event::Retry(None),
+        Event::Retry(Some(1)),
+        Event::Retry(None),
+    ] {
+        let asked = tokio::time::Instant::now();
+        h.send(retry.clone()).await;
+        let seen = h.until(&Status::Idle).await;
+        assert!(
+            seen.iter()
+                .any(|s| matches!(s, Status::Failed { retry: true, .. })),
+            "{retry:?}: {seen:?}"
+        );
+        let took = asked.elapsed();
+        assert!(
+            took >= ms(77_000) && took < ms(78_000),
+            "{retry:?}: {took:?}"
+        );
+    }
+}
+
 /// #1481 AC-1: the app puts sound and keys in one queue (256 here) and drops a key that finds it full
 /// (`try_send`). After a stall of 30 s, more blocks than it holds, a release and Esc still get in.
 #[tokio::test(start_paused = true)]
