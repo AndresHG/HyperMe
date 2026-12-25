@@ -10,10 +10,13 @@ use hyperme_core::scheduler::Nudge;
 use hyperme_platform::task_store::AlertPlan;
 
 use super::*;
-use crate::pill::{AlertUp, AlertView};
+use crate::pill::{AlertUp, AlertView, LaterView};
 
 /// Where "Open Today" on a card goes.
 pub const TODAY_LINK: &str = "hyperme://home/today";
+
+/// How long Today may take to show once opened ([`Alerts::asks_when`]).
+const ASKS_FOR: Duration = Duration::from_secs(10);
 
 /// The alerts of this run of the app, over the store's rows.
 pub struct Alerts {
@@ -31,6 +34,8 @@ struct Kept {
     speaker: Speaker,
     /// The last plan could not reach the store: said once in Diagnostics.
     failing: bool,
+    /// When Today was opened to ask when the alert's to-dos come back (R-25), until it shows.
+    asks_when: Option<Instant>,
     /// When [`Alerts::came_back`] was last asked, Unix ms.
     asked_ms: Option<i64>,
 }
@@ -112,13 +117,15 @@ impl Alerts {
         reminders.any(|r| r.is_ahead(since) && !r.is_ahead(now_ms))
     }
 
-    /// What the alert should be now, with `up` the moments of the one on screen.
+    /// What the alert should be now, with `up` the moments of the one on screen. `rules`: what the
+    /// choices of Later, while they are open ([`Conditions::choosing`]), count days by.
     pub fn say(
         &self,
         up: &[String],
         conditions: Conditions,
         input: Input,
         time: &dyn PlanTime,
+        rules: &DayRules,
     ) -> Said {
         let mut kept = self.kept();
         let Kept { plan, speaker, .. } = &mut *kept;
@@ -136,17 +143,32 @@ impl Alerts {
                 Enter::Join(meeting) => alerts::join_link(meeting),
                 Enter::OpenToday => None,
             };
+            let ahead = alerts::only_ahead(&view);
+            let todos: Vec<_> = view.todos.iter().map(|task| task.id).collect();
+            let later = (!todos.is_empty()).then(|| LaterView {
+                todos: todos.clone(),
+                choices: if conditions.choosing {
+                    let due = ahead.and_then(|task| alerts::due_at(task, time));
+                    alert_choices(due.map(|due| alerts::hour(due, time)), at, time, rules)
+                } else {
+                    Vec::new()
+                },
+            });
             let card = AlertView {
                 title: words.title,
                 detail: words.detail,
                 action: if join.is_some() { "Join" } else { "Open Today" }.to_owned(),
                 link: Some(join.unwrap_or(TODAY_LINK).to_owned()),
                 copy: None,
+                later,
             };
             let up = AlertUp {
                 joins: join.map(|_| alerts::joins(&view)),
+                ahead: ahead.and_then(alerts::ahead_key),
                 keys: view.keys,
                 clicks: said.clicks,
+                todos,
+                choosing: None,
             };
             (card, up)
         });
@@ -180,9 +202,22 @@ impl Alerts {
         }
     }
 
+    /// Today opens now to ask when the alert's to-dos come back: that look at it lets nothing go
+    /// (R-25).
+    pub fn asks_when(&self) {
+        self.kept().asks_when = Some(Instant::now());
+    }
+
     /// The user opened Today: what the alert showed is let go (R-9). Returns whether any was.
     pub fn looked(&self, now: UtcDateTime) -> bool {
-        let shown = self.kept().speaker.looked();
+        let shown = {
+            let mut kept = self.kept();
+            let asks = kept.asks_when.take();
+            if asks.is_some_and(|at| at.elapsed() < ASKS_FOR) {
+                return false;
+            }
+            kept.speaker.looked()
+        };
         self.left(&shown, State::LetGo, now);
         !shown.is_empty()
     }

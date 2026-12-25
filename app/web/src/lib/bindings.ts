@@ -224,8 +224,14 @@ export const commands = {
 	pillCard: (options?: InvokeOptions) => __TAURI_INVOKE<PillCard_Serialize | null>("pill_card", undefined, options),
 	/**  "Open Today" on the card: Home at Today, and the card goes back into the dot (R-19). */
 	cardOpenToday: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_open_today", undefined, options),
-	/**  "Later" on the card. */
+	/**  "Later" on the morning card, "Close" on an alert. */
 	cardDismiss: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_dismiss", undefined, options),
+	/**  "Later" on an alert (spec 1291 R-24): its choices open. `todos`: those of the card clicked. */
+	cardLater: (todos: number[], options?: InvokeOptions) => __TAURI_INVOKE<void>("card_later", { todos }, options),
+	/**  A click on a choice of Later, by its digit. */
+	cardLaterPick: (todos: number[], choice: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_later_pick", { todos, choice }, options),
+	/**  "Back" on the choices of Later: the alert as it was. */
+	cardLaterBack: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_later_back", undefined, options),
 	/**
 	 *  Reply on a mail of the morning card (spec 381 R-5): that thread in Gmail in the browser.
 	 *  The card goes back into the dot; nothing reaches a model and nothing is created.
@@ -719,6 +725,8 @@ export type AlertCard_Deserialize = {
 	 *  R-18, R-19).
 	 */
 	copy?: string | null,
+	/**  Later, on an alert with to-dos (specs/1291-alerts, R-24). */
+	later?: LaterView | null,
 };
 
 /**
@@ -737,6 +745,8 @@ export type AlertCard_Serialize = {
 	 *  R-18, R-19).
 	 */
 	copy: string | null,
+	/**  Later, on an alert with to-dos (specs/1291-alerts, R-24). */
+	later: LaterView | null,
 };
 
 /**
@@ -2326,6 +2336,14 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
+/**  Later on an alert: the to-dos it puts off, and its choices while they are open. */
+export type LaterView = {
+	/**  The to-dos this card names: a click sends them back, so it never puts off another's. */
+	todos: number[],
+	/**  Empty while closed. */
+	choices: RemindChoice[],
+};
+
 /**
  *  A learned row, for its mark and Undo: `heard` is empty for a learned word with no
  *  misspelling.
@@ -2873,12 +2891,12 @@ export type RangeView_Serialize = {
 	freshness: string,
 };
 
-/**  One choice of "Remind me later" as a menu shows it (R-20). */
+/**  One choice of "Remind me later" as a menu or an alert shows it (specs/1291-alerts, R-20). */
 export type RemindChoice = {
-	/**  The digit that picks it, 1 to 5. */
+	/**  The digit that picks it: 1 to 5, and on an alert 0 and 6 too. */
 	key: number,
 	label: string,
-	/**  When that is: "15:30", "Thu 24, 09:00". */
+	/**  When that is: "15:30", "Thu 24, 09:00". Empty for the two only an alert has. */
 	at: string,
 };
 

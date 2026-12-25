@@ -262,6 +262,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
                         action: "Fix".to_owned(),
                         link: None,
                         copy: None,
+                        later: None,
                     },
                 };
                 crate::runtime::rise_on_its_own(
@@ -447,6 +448,13 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
         plan_nudges(app);
     }
     today_shown(app);
+}
+
+/// Today opens now for "Pick a day and time" on an alert ([`Alerts::asks_when`]).
+pub(crate) fn asks_when(app: &tauri::AppHandle) {
+    if let Ok(tasks) = tasks_on(app) {
+        tasks.alerts.asks_when();
+    }
 }
 
 /// What Home's Home page says of Today with `HomeBlockViewed`.

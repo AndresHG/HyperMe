@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::panel_chat::{self, Chat};
 use crate::panel_dictations::{self, Act, Dictations};
-use crate::panel_todo::{self, Do, Todo};
+use crate::panel_todo::{self, Do, TaskId, Todo};
 
 /// The panel's tabs, To do, Chat and Dictations (section 5.7); `tab{n}` counts from 0.
 pub const TABS: u8 = 3;
@@ -562,9 +562,7 @@ pub fn model(
             caret: chat.ask.caret,
             phase: chat.ask.phase.name().to_owned(),
             line: match pick {
-                Some(p) if chat.ask.line.is_empty() => {
-                    format!("When to remind you of {}", p.title)
-                }
+                Some(p) if chat.ask.line.is_empty() => p.line.clone(),
                 _ => chat.ask.line.clone(),
             },
             rev: chat.ask.rev,
@@ -1155,12 +1153,14 @@ impl Panel {
         todo: &mut Todo,
         (dictations, chat): (&Dictations, &Chat),
         read: Option<panel_todo::List>,
+        asks: &[(TaskId, String)],
         now_ms: u64,
     ) -> Model {
         todo.opened();
         if let Some(list) = read {
             todo.read(list, now_ms);
         }
+        todo.asks_when(asks, now_ms);
         self.model(todo, dictations, chat, now_ms)
     }
 
@@ -1912,6 +1912,20 @@ pub mod mac {
         super::native(switch, crate::native_bubble::mac::active())
     }
 
+    /// The to-dos, with their titles, that the next opening asks about.
+    static ASKS: Mutex<Vec<(TaskId, String)>> = Mutex::new(Vec::new());
+
+    fn lock_asks() -> MutexGuard<'static, Vec<(TaskId, String)>> {
+        ASKS.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The next opening shows To do with its field asking when `about` come back
+    /// (specs/1291-alerts, R-25); none for an opening that did not come.
+    pub fn asks_when(about: Vec<(TaskId, String)>) {
+        *lock_asks() = about;
+    }
+
     /// The native panel shows now.
     pub fn is_open() -> bool {
         panel().is_some_and(|p| p.open)
@@ -2070,10 +2084,11 @@ pub mod mac {
         let (super::Opened::Open(mut p), Some(screens)) = (opened, screens) else {
             return opened;
         };
+        let asks = std::mem::take(&mut *lock_asks());
         // 5.7: To do while the ring is on and the first time each day, else the last tab.
         let tab = crate::tasks::today_now(app).map_or(0, |today| {
             panel_todo::opening_tab(
-                crate::home::today_new(app),
+                !asks.is_empty() || crate::home::today_new(app),
                 crate::sheet::last_closed().map(|l| (native_tab(l.tab), l.day)),
                 today,
             )
@@ -2124,7 +2139,7 @@ pub mod mac {
             }
             MENU_LET_GO.store(false, Ordering::SeqCst);
             let now = now_ms();
-            let model = p.opening_model(&mut t.todo, (&t.dictations, &t.chat), list, now);
+            let model = p.opening_model(&mut t.todo, (&t.dictations, &t.chat), list, &asks, now);
             note_shift_return(&p, &t.todo, now);
             super::model_bytes(&model)
         };
@@ -2143,6 +2158,10 @@ pub mod mac {
         );
         drop(guard);
         if tab == 0 {
+            // Opened from an alert to ask when, it lets nothing go (specs/1291-alerts, R-25).
+            if !asks.is_empty() {
+                crate::tasks::asks_when(app);
+            }
             // To do shown clears both parts of the ring (5.7).
             crate::sheet::shown(app, SheetTab::Today);
             crate::sheet::shown(app, SheetTab::Waiting);
@@ -3205,16 +3224,18 @@ pub mod mac {
                 }
             }
             Do::Remind {
-                task,
+                tasks,
                 action,
                 value,
-            } => match crate::tasks::tasks_act(app.clone(), task, action.to_owned(), value).await {
+            } => match crate::tasks::remind(app, &tasks, action, value.as_deref()).await {
                 Ok(_) => {
                     let picked = {
                         let mut t = todo();
                         let t = &mut *t;
-                        t.todo.put_off(task);
-                        t.todo.pick.as_ref().is_some_and(|p| p.task == task)
+                        if let Some(first) = tasks.first() {
+                            t.todo.put_off(*first);
+                        }
+                        t.todo.pick.as_ref().is_some_and(|p| p.tasks == tasks)
                             && super::end_pick(&mut t.todo, &mut t.chat)
                     };
                     if picked {
@@ -3225,7 +3246,7 @@ pub mod mac {
                     Ok(())
                 }
                 Err(why) => {
-                    todo().todo.not_put_off(task, why);
+                    todo().todo.not_put_off(&tasks, why);
                     draw(app);
                     return;
                 }
@@ -4402,14 +4423,14 @@ mod tests {
             send(&words, true, &mut todo, &mut chat),
             (
                 Then::Todo(Do::Remind {
-                    task: 12,
+                    tasks: vec![12],
                     action: "remind_words",
                     value: Some("today at 1".to_owned()),
                 }),
                 0
             )
         );
-        todo.not_put_off(12, "That time has already passed".to_owned());
+        todo.not_put_off(&[12], "That time has already passed".to_owned());
         let shown = model(0, &todo, &Dictations::default(), &chat, 0, true);
         assert_eq!(shown.note.as_deref(), Some("That time has already passed"));
         assert_eq!(shown.ask.placeholder, PICK_PLACEHOLDER);
@@ -4473,7 +4494,7 @@ mod tests {
         });
         let state = (&mut todo, &mut dictations, &mut chat, 0);
         let then = panel.on_event(&choice, FLIP, || true, state, &fake);
-        assert!(matches!(then, Then::Todo(Do::Remind { task: 12, .. })));
+        assert!(matches!(then, Then::Todo(Do::Remind { tasks, .. }) if tasks == [12]));
         assert_eq!(*fake.calls.borrow(), ["update tab 0"]);
         assert_eq!(todo.remind_view(0), None);
     }
@@ -4754,6 +4775,7 @@ mod tests {
             &mut todo,
             (&Dictations::default(), &Chat::default()),
             Some(list(vec![task(2, "New row")])),
+            &[],
             10,
         );
         let titles: Vec<&str> = opened.rows.iter().map(|r| r.title.as_str()).collect();
@@ -4766,10 +4788,34 @@ mod tests {
             &mut todo,
             (&Dictations::default(), &Chat::default()),
             None,
+            &[],
             20,
         );
         assert_eq!(kept.rows[0].title, "New row");
         assert_eq!(kept.selected, None);
+
+        // Opened from an alert, the box asks when at once (specs/1291-alerts AC-20, R-25); the next
+        // opening asks nothing.
+        let mut open = |asks: &[(TaskId, String)]| {
+            let chat = Chat::default();
+            let shown = panel.opening_model(
+                &mut todo,
+                (&Dictations::default(), &chat),
+                None,
+                asks,
+                30,
+            );
+            (shown.pick, shown.ask.line, shown.ask.placeholder)
+        };
+        assert_eq!(
+            open(&[(2, "New row".to_owned())]),
+            (
+                Some("task:2".to_owned()),
+                "When to remind you of New row".to_owned(),
+                PICK_PLACEHOLDER.to_owned()
+            )
+        );
+        assert_eq!(open(&[]).0, None);
     }
 
     /// Spec 1049 5.4, 5.6 (AC-8): while the ⋯ menu shows (⇧↵, or Swift's `menu_opened` on a

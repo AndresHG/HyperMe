@@ -307,7 +307,8 @@ fn let_go(ends: &impl Ends, step: Step) {
         Step::Notice(_)
         | Step::Fix { .. }
         | Step::Mail { said: None, .. }
-        | Step::Event { said: None, .. } => {}
+        | Step::Event { said: None, .. }
+        | Step::PutOff(_) => {}
     }
 }
 
@@ -364,6 +365,9 @@ pub enum Step {
         step: crate::event_card::Step,
         said: Option<Said>,
     },
+    /// Later on an alert put its to-dos off: ⌘Z brings them back for 5 seconds. No command, so
+    /// nothing was said and nothing ends (specs/1291-alerts, R-23).
+    PutOff(crate::tasks::PutBack),
 }
 
 impl Step {
@@ -392,6 +396,7 @@ impl Step {
             | Step::Fix { words: said, .. }
             | Step::Mail { said, .. }
             | Step::Event { said, .. } => said.as_ref(),
+            Step::PutOff(_) => None,
         }
     }
 }
@@ -1608,6 +1613,13 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         } => Some(undo_done(app, undo, said, confirmed).await),
         Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
         Step::Event { step, said } => crate::event_card::main(app, step, said).await,
+        Step::PutOff(back) => match crate::tasks::put_back_now(app, back).await {
+            Ok(()) => {
+                crate::tasks::today_moved(app);
+                None
+            }
+            Err(why) => Some(notice_for(None, "Not undone", &why)),
+        },
         Step::Unclear { command, said } => try_again(app, command, said).await,
         step @ Step::Undone { .. } => match pasting(step) {
             Ok((said, end)) => paste_or_copy(app, said, end).await,
@@ -2221,6 +2233,19 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         write: None,
     };
     (Step::Unclear { command, said }, view)
+}
+
+/// The card after a choice of Later on an alert: what was put off and to when, with ⌘Z, or why not
+/// (specs/1291-alerts, R-23).
+pub(crate) fn put_off_card(put: Result<crate::tasks::PutBack, String>) -> (Step, CommandView) {
+    match put {
+        Ok(back) => {
+            let title = format!("Put off to {}", back.to.as_deref().unwrap_or_default());
+            let card = done_card(&title, vec![hyperme_core::alerts::names(&back.titles)]);
+            (Step::PutOff(back), card)
+        }
+        Err(why) => notice_for(None, "Not put off", &why),
+    }
 }
 
 fn done_card(title: &str, lines: Vec<String>) -> CommandView {

@@ -849,6 +849,34 @@ pub struct AlertView {
     /// Text the main button copies instead, for an edit that could not be pasted (spec 151,
     /// R-18, R-19).
     pub copy: Option<String>,
+    /// Later, on an alert with to-dos (specs/1291-alerts, R-24).
+    pub later: Option<LaterView>,
+}
+
+/// Later on an alert: the to-dos it puts off, and its choices while they are open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct LaterView {
+    /// The to-dos this card names: a click sends them back, so it never puts off another's.
+    pub todos: Vec<i64>,
+    /// Empty while closed.
+    pub choices: Vec<RemindChoice>,
+}
+
+/// One choice of "Remind me later" as a menu or an alert shows it (specs/1291-alerts, R-20).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct RemindChoice {
+    /// The digit that picks it: 1 to 5, and on an alert 0 and 6 too.
+    pub key: u8,
+    pub label: String,
+    /// When that is: "15:30", "Thu 24, 09:00". Empty for the two only an alert has.
+    pub at: String,
+}
+
+impl AlertView {
+    /// The choices of Later, while they are open.
+    pub fn choices(&self) -> &[RemindChoice] {
+        (self.later.as_ref()).map_or(&[], |later| later.choices.as_slice())
+    }
 }
 
 /// Lines a card's text takes at the callout size, at most [`EDIT_LINES`]: about 46 characters
@@ -875,6 +903,7 @@ pub fn edited_card(text: &str) -> Card {
         action: "Copy".to_owned(),
         link: None,
         copy: Some(text.to_owned()),
+        later: None,
     })
 }
 
@@ -1671,6 +1700,12 @@ pub enum CardAnswer {
     Pick(u8),
     /// ⌘K on a draft's card: its actions (spec 381 R-18).
     CommandMore,
+    /// ⌘K on an alert with to-dos: the choices of Later (spec 1291 R-24).
+    Later,
+    /// A digit of those choices.
+    PutOff(u8),
+    /// Esc from them: back to the alert.
+    LaterBack,
 }
 
 /// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
@@ -1813,7 +1848,7 @@ pub struct OwnCard {
 
 /// The alert on screen (`hyperme_core::alerts`, spec 1291). It is never held, and leaves no mark
 /// of its own: its moments stay open until they are answered or let go.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AlertUp {
     /// The moments it shows. Esc, Close and Open Today answer them all (R-7).
     pub keys: Vec<String>,
@@ -1822,6 +1857,47 @@ pub struct AlertUp {
     pub joins: Option<Vec<String>>,
     /// It holds no keys (R-13).
     pub clicks: bool,
+    /// The to-dos Later puts off; empty once it did, so a second press puts off nothing.
+    pub todos: Vec<i64>,
+    /// The moment "At 16:00" lets go, when Later offers it (R-20).
+    pub ahead: Option<String>,
+    /// Since when the choices of Later are open (R-24).
+    pub choosing: Option<std::time::Instant>,
+}
+
+/// The choices of Later close by themselves after this long (spec 1291 R-24).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const CHOOSING_FOR: std::time::Duration = std::time::Duration::from_secs(15);
+
+impl AlertUp {
+    /// The to-dos a press of Later is about: those it shows now and, for a click, only those the
+    /// card that was clicked `named` (R-7).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn later(&self, named: Option<&[i64]>) -> Vec<i64> {
+        let mut todos = self.todos.clone();
+        todos.retain(|id| named.is_none_or(|named| named.contains(id)));
+        todos
+    }
+
+    /// How much longer the choices of Later stay open; `None` when they are closed.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn choosing_left(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        CHOOSING_FOR
+            .checked_sub(now.saturating_duration_since(self.choosing?))
+            .filter(|left| !left.is_zero())
+    }
+}
+
+/// Whether the alert on screen, `on`, keeps the keys it has when it is drawn again as `new`;
+/// `holding`: it has them now. They are held anew when ↵ would do something else, so a press meant
+/// for what was there does not act (spec 1291 R-9), and when the choices of Later open. When they
+/// close, or Later comes or goes, only if the user has typed nothing since (R-24).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn alert_keeps_keys(on: &AlertView, new: &AlertView, holding: bool) -> bool {
+    let (was, is) = (!on.choices().is_empty(), !new.choices().is_empty());
+    let same = was == is && on.later.is_some() == new.later.is_some();
+    let opens = is && !was;
+    (&on.action, &on.link) == (&new.action, &new.link) && !opens && (same || !holding)
 }
 
 /// The mark a moment leaves when it waits unseen or was let go: a to-do or a meeting has one,
@@ -1845,10 +1921,10 @@ impl OwnCard {
         OwnCard {
             key: "card:morning".to_owned(),
             missed: Some(hyperme_core::waiting_mark::WaitingKind::Task),
-            alert: (!moments.is_empty()).then_some(AlertUp {
+            alert: (!moments.is_empty()).then(|| AlertUp {
                 keys: moments,
-                joins: None,
                 clicks: true,
+                ..AlertUp::default()
             }),
             back: false,
         }
@@ -1956,6 +2032,15 @@ impl Card {
     pub fn keys(&self, now_ms: u64) -> Vec<hyperme_platform::card_keys::CardKey> {
         use hyperme_platform::card_keys::CardKey;
         match self {
+            // Spec 1291 R-24: the digits only while the choices are open, and a click then closes
+            // them. ⌘K stays the card's, so one held down is not typing.
+            Card::Alert(alert) if !alert.choices().is_empty() => (alert.choices().iter())
+                .map(|choice| CardKey::Digit(choice.key))
+                .chain([CardKey::Escape, CardKey::CmdK, CardKey::Click])
+                .collect(),
+            Card::Alert(alert) if alert.later.is_some() => {
+                vec![CardKey::Return, CardKey::CmdK, CardKey::Escape]
+            }
             Card::Morning(_) | Card::Alert(_) => vec![CardKey::Return, CardKey::Escape],
             Card::Answer(_) => vec![
                 CardKey::Return,
@@ -2064,6 +2149,12 @@ impl Card {
             (Card::Answer(_), CardKey::CmdReturn) => Some(CardAnswer::PasteAnswer),
             (Card::Answer(_), CardKey::CmdO) => Some(CardAnswer::OpenChat),
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
+            (Card::Alert(alert), key) if !alert.choices().is_empty() => match key {
+                CardKey::Digit(n) => Some(CardAnswer::PutOff(n)),
+                CardKey::Escape => Some(CardAnswer::LaterBack),
+                _ => None,
+            },
+            (Card::Alert(_), CardKey::CmdK) => Some(CardAnswer::Later),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
             (Card::Command(view), _) if view.draft.as_ref().is_some_and(|d| d.editing) => None,
@@ -2111,6 +2202,7 @@ impl Card {
                 2.0 * CARD_PAD
                     + CARD_TITLE
                     + alert.detail.lines().count().max(1) as f64 * CARD_LINE
+                    + alert.choices().len() as f64 * CARD_ROW
                     + CARD_KEYS,
             ),
             // One size while it streams, so the panel never jumps (R-2): four lines and "More".
@@ -2213,6 +2305,7 @@ pub fn fallback_notice(config: &Config, role: Role, commands: &ResolvedTask) -> 
         action: "Open".to_owned(),
         link: Some(format!("hyperme://settings/providers/{}", role.section())),
         copy: None,
+        later: None,
     })
 }
 
@@ -2254,6 +2347,7 @@ pub fn limit_notice(config: &Config, notice: hyperme_core::fallback::LimitNotice
             Role::Cleanup.section()
         )),
         copy: None,
+        later: None,
     })
 }
 
@@ -2773,6 +2867,7 @@ mod tests {
             action: "Fix".into(),
             link: None,
             copy: None,
+            later: None,
         });
         assert_eq!(answer_leaves(Some(&alert), true), None);
     }
@@ -2788,6 +2883,7 @@ mod tests {
             action: "Fix".into(),
             link: None,
             copy: None,
+            later: None,
         });
         assert_eq!(
             answer_replaced(Some(&answer(7, false)), &alert),
@@ -3706,6 +3802,7 @@ mod level_tests {
             action: "Fix".into(),
             link: Some("hyperme://settings/connectors/google:personal".into()),
             copy: None,
+            later: None,
         });
         assert_eq!(
             alert.size(),
@@ -4193,6 +4290,7 @@ mod draft_card_tests {
             action: "Open".into(),
             link: None,
             copy: None,
+            later: None,
         });
         assert!(!focus_after(Some(&card_view), Some(&morning)));
         assert!(!focus_after(Some(&card_view), None));
@@ -4443,6 +4541,7 @@ mod draft_card_tests {
             action: "Fix".into(),
             link: None,
             copy: None,
+            later: None,
         });
         assert!(!parks_quietly(&alert));
     }
@@ -4735,8 +4834,7 @@ mod draft_card_tests {
         assert_eq!(place(&text, false), Place::Card { untouched });
         let own = OwnCard::moments(AlertUp {
             keys: vec!["task:7:on-time:2026-11-27T16:00".to_owned()],
-            joins: None,
-            clicks: false,
+            ..AlertUp::default()
         });
         assert_eq!(
             alert_place(Some(&text), Some(&own), false, true, untouched),
@@ -4791,8 +4889,7 @@ mod own_card_tests {
         assert_eq!(OwnCard::alert("job:sync").missed, None);
         let up = super::AlertUp {
             keys: vec!["meeting:1000:join:google:work:e1".to_owned()],
-            joins: None,
-            clicks: false,
+            ..super::AlertUp::default()
         };
         let own = OwnCard::moments(up.clone());
         assert!(own.is_alert() && own.names_a_meeting());
@@ -4869,12 +4966,116 @@ mod own_card_tests {
                 action: "Join".into(),
                 link: None,
                 copy: None,
+                later: None,
             })
             .size()
             .1
         };
         let one = card("10:00–10:30");
         assert_eq!(card("10:00–10:30\nAlso: Call Ana") - one, super::CARD_LINE);
+    }
+
+    fn alert(todos: &[i64], choices: &[u8]) -> super::AlertView {
+        let choices = (choices.iter())
+            .map(|key| super::RemindChoice {
+                key: *key,
+                label: "In 1 hour".into(),
+                at: "16:50".into(),
+            })
+            .collect();
+        super::AlertView {
+            title: "Send the numbers".into(),
+            detail: "Due at 16:00 · in 10 min".into(),
+            action: "Open Today".into(),
+            link: None,
+            copy: None,
+            later: (!todos.is_empty()).then(|| super::LaterView {
+                todos: todos.to_vec(),
+                choices,
+            }),
+        }
+    }
+
+    /// Spec 1291 AC-20 (R-7, R-24): ⌘K opens Later, only on an alert with to-dos; the digits are the
+    /// card's only while the choices are open, those it offers and no other, and then ↵ does nothing
+    /// and Esc goes back; each choice is a row.
+    #[test]
+    fn later_takes_its_digits_only_while_open() {
+        use super::{CARD_ROW, Card, CardAnswer};
+        use hyperme_platform::card_keys::CardKey;
+        let card = |todos: &[i64], choices: &[u8]| Card::Alert(alert(todos, choices));
+        let meeting = card(&[], &[]);
+        assert_eq!(meeting.keys(0), [CardKey::Return, CardKey::Escape]);
+        let closed = card(&[7], &[]);
+        assert_eq!(
+            closed.keys(0),
+            [CardKey::Return, CardKey::CmdK, CardKey::Escape]
+        );
+        assert_eq!(closed.answer(CardKey::CmdK, 0), Some(CardAnswer::Later));
+        assert_eq!(closed.answer(CardKey::Escape, 0), Some(CardAnswer::Dismiss));
+        assert_eq!(closed.answer(CardKey::Digit(2), 0), None);
+
+        let open = card(&[7], &[0, 2]);
+        assert_eq!(
+            open.keys(0),
+            [
+                CardKey::Digit(0),
+                CardKey::Digit(2),
+                CardKey::Escape,
+                CardKey::CmdK,
+                CardKey::Click
+            ]
+        );
+        for (key, answer) in [
+            (CardKey::Digit(0), Some(CardAnswer::PutOff(0))),
+            (CardKey::Digit(2), Some(CardAnswer::PutOff(2))),
+            (CardKey::Escape, Some(CardAnswer::LaterBack)),
+            (CardKey::Return, None),
+            (CardKey::CmdK, None),
+            (CardKey::Click, None),
+        ] {
+            assert_eq!(open.answer(key, 0), answer, "{key:?}");
+        }
+        assert_eq!(open.size().1 - closed.size().1, 2.0 * CARD_ROW);
+    }
+
+    /// Spec 1291 AC-20, AC-22 (R-7, R-24), and "costly failure": a click puts off only to-dos its own
+    /// card named and the alert still has; the choices are open for 15 seconds.
+    #[test]
+    fn a_press_of_later_is_about_the_card_that_was_pressed() {
+        let now = std::time::Instant::now();
+        let up = super::AlertUp {
+            todos: vec![7, 8],
+            choosing: Some(now),
+            ..super::AlertUp::default()
+        };
+        assert_eq!(up.later(None), [7, 8], "a key of this very card");
+        assert_eq!(up.later(Some(&[8, 9])), [8]);
+        assert!(up.later(Some(&[9])).is_empty());
+        let left = |ms| up.choosing_left(now + std::time::Duration::from_millis(ms));
+        assert_eq!(left(5_000), Some(std::time::Duration::from_secs(10)));
+        assert_eq!((left(15_000), left(60_000)), (None, None));
+        assert_eq!(super::AlertUp::default().choosing_left(now), None);
+    }
+
+    /// Spec 1291 AC-20 (R-9, R-24): the keys are held anew when ↵ would do something else and when
+    /// the choices open; when they close, only if the user typed nothing since.
+    #[test]
+    fn when_an_alert_holds_its_keys_anew() {
+        use super::alert_keeps_keys as keeps;
+        let (closed, open) = (alert(&[7], &[]), alert(&[7], &[1, 2]));
+        for holding in [true, false] {
+            assert!(keeps(&closed, &closed, holding) && keeps(&open, &open, holding));
+            assert!(!keeps(&closed, &open, holding), "opened");
+            let join = super::AlertView {
+                action: "Join".into(),
+                ..closed.clone()
+            };
+            assert!(!keeps(&closed, &join, holding), "↵ joins now");
+        }
+        assert!(!keeps(&open, &closed, true), "Esc, or 15 seconds");
+        assert!(keeps(&open, &closed, false), "a letter: it takes clicks");
+        assert!(!keeps(&closed, &alert(&[], &[]), true), "no Later any more");
     }
 
     /// #707, AC-2 and AC-3: a stream closes, and its note lands on, only the card it showed last

@@ -1776,6 +1776,7 @@ fn alert_conditions(shared: &Shared, morning_due: bool) -> hyperme_core::alerts:
     let parked = draft_parked(shared);
     let own = shared.own.as_ref();
     let up = own.is_some_and(pill::OwnCard::is_alert);
+    let choosing = alert_up(shared).and_then(|up| up.choosing_left(Instant::now()));
     let untouched = shared.card_touched.elapsed();
     let text_waits = shared.gave_way.is_some();
     let place = pill::alert_place(shared.card.card(), own, parked, text_waits, untouched);
@@ -1794,6 +1795,7 @@ fn alert_conditions(shared: &Shared, morning_due: bool) -> hyperme_core::alerts:
         working: on_its_way && !up,
         busy: shared.busy,
         dragging: crate::native_bubble::mac::dragging(),
+        choosing: choosing.is_some(),
         morning_due: morning_due || held.any(|(card, _)| matches!(card, pill::Card::Morning(_))),
         draft_parked: parked,
         place,
@@ -1857,12 +1859,19 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
         (alert_conditions(&shared, due), up, card)
     };
     let keys = up.as_ref().map(|up| up.keys.as_slice()).unwrap_or_default();
-    let said = alerts.say(
+    let rules = crate::tasks::state(app).map(|(_, rules)| rules);
+    let mut said = alerts.say(
         keys,
         conditions,
         crate::tasks::input(),
         &crate::tasks::AppClock,
+        &rules.unwrap_or_default(),
     );
+    // Open choices close by themselves (R-24): asked again then.
+    let open = up.as_ref().filter(|_| conditions.choosing);
+    if let Some(left) = open.and_then(|up| up.choosing_left(Instant::now())) {
+        said.again = Some(said.again.map_or(left, |again| again.min(left)));
+    }
     if !said.let_go.is_empty() {
         crate::tasks::alert_left(app, &said.let_go, State::LetGo);
     }
@@ -1878,7 +1887,7 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
         alert_up(shared) == up.as_ref()
             && may_say(&alert_conditions(shared, due)) == may_say(&conditions)
     };
-    let Some((card, want)) = said.alert else {
+    let Some((card, mut want)) = said.alert else {
         if let Some(up) = &up {
             if on_screen.is_some() || said.over {
                 settle_when(app, |shared| alert_up(shared) == Some(up));
@@ -1888,6 +1897,7 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
         }
         return said.again;
     };
+    want.choosing = (open.filter(|_| !card.choices().is_empty())).and_then(|up| up.choosing);
     let card = pill::Card::Alert(card);
     if let Some(up) = up.as_ref().filter(|_| on_screen.is_some()) {
         let changes = up.keys != want.keys || on_screen.as_ref() != Some(&card);
@@ -1904,15 +1914,15 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
             return said.again;
         }
     }
-    // Its keys are held anew when ↵ would do something else, so a press meant for what was there
-    // does not act (R-9).
-    let action = |card: &pill::Card| match card {
-        pill::Card::Alert(alert) => (alert.action.clone(), alert.link.clone()),
-        _ => Default::default(),
-    };
-    let keep_keys = on_screen.as_ref().map(action) == Some(action(&card));
+    let holding = lock(app).card.keys().holding();
+    let (mut keep_keys, mut by_click) = (false, false);
+    if let (Some(pill::Card::Alert(on)), pill::Card::Alert(new)) = (&on_screen, &card) {
+        // The user opened or closed the choices with a click while dictating: drawn all the same.
+        by_click = conditions.busy && on.choices().is_empty() != new.choices().is_empty();
+        keep_keys = by_click || pill::alert_keeps_keys(on, new, holding);
+    }
     let own = pill::OwnCard::moments(want);
-    match show_card_as(app, card, keep_keys, false, Some(own), same, |_| {}) {
+    match show_card_as(app, card, keep_keys, by_click, Some(own), same, |_| {}) {
         // Asked again at once: its time on screen starts there.
         CardFate::Shown => Some(Duration::ZERO),
         // Something took the panel meanwhile, and asks when it is done. Asked once more all the
@@ -2570,7 +2580,9 @@ pub(crate) static RIG_CLOCK_AHEAD: std::sync::atomic::AtomicU64 =
 
 /// A key the card took, or the keys let go or lost.
 fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {
-    use hyperme_platform::card_keys::CardEvent;
+    use hyperme_platform::card_keys::{CardEvent, CardKey};
+    // A click on the card itself is the page's to answer.
+    let elsewhere = event == CardEvent::Key(CardKey::Click) && !pointer_over_pill(app);
     // One read under one lock, let go before anything is called, since each call locks again (a
     // held guard froze the app, live check of PR 470): whether the key's card is still the one
     // on screen, what the key does on it, and its command's serial. A key for a card replaced
@@ -2586,6 +2598,15 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
             return;
         }
         match &event {
+            // Spec 1291 R-24: a click elsewhere closes the choices of Later, and the keys go with
+            // them, as after any other key.
+            CardEvent::Key(CardKey::Click) => {
+                let closes = elsewhere && close_choices(&mut shared);
+                if closes {
+                    shared.card.keys().let_go();
+                }
+                (None, None, closes)
+            }
             CardEvent::Key(key) => {
                 shared.card_touched = Instant::now();
                 let now = unix_ms();
@@ -2601,6 +2622,7 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
             }
             CardEvent::Released | CardEvent::Lost => {
                 shared.card.keys().let_go();
+                close_choices(&mut shared);
                 (None, None, false)
             }
         }
@@ -2661,6 +2683,9 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                         card_command_more(app.clone(), serial);
                     }
                 }
+                Some(pill::CardAnswer::Later) => later_choices(app, Some(serial), None, true),
+                Some(pill::CardAnswer::LaterBack) => later_choices(app, Some(serial), None, false),
+                Some(pill::CardAnswer::PutOff(n)) => put_off_alert(app, Some(serial), None, n),
                 None if stray => {
                     let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
                 }
@@ -3046,7 +3071,139 @@ fn join_meeting(app: &AppHandle, serial: Option<u64>) -> bool {
     true
 }
 
-/// "Later" on the card.
+/// The alert on screen, for a press of Later by a key of its card `serial` or a click (`None`).
+fn later_on(shared: &mut Shared, serial: Option<u64>) -> Option<&mut pill::AlertUp> {
+    if !shared.card.answers(serial) {
+        return None;
+    }
+    let own = shared.own.as_mut().filter(|own| own.is_alert())?;
+    own.alert.as_mut()
+}
+
+/// The choices of Later close, if they are open: `keep_the_alert` draws the alert as it was.
+/// Returns whether they were.
+fn close_choices(shared: &mut Shared) -> bool {
+    let up = shared.own.as_mut().and_then(|own| own.alert.as_mut());
+    let was = up.and_then(|up| up.choosing.take()).is_some();
+    if was {
+        crate::tasks::alerts_changed();
+    }
+    was
+}
+
+/// Later opens its choices in the alert, or Back closes them (spec 1291 R-24). `named`: the to-dos
+/// the card that was clicked showed; with none of them in this alert it does nothing.
+fn later_choices(app: &AppHandle, serial: Option<u64>, named: Option<&[i64]>, open: bool) {
+    {
+        let mut shared = lock(app);
+        let Some(up) = later_on(&mut shared, serial) else {
+            return;
+        };
+        if open && up.later(named).is_empty() {
+            return;
+        }
+        up.choosing = open.then(Instant::now);
+        shared.card_touched = Instant::now();
+    }
+    // The key that asked was the card's: it is no reason for the new keys to start released.
+    hyperme_platform::card_keys::forget_typing();
+    crate::tasks::alerts_changed();
+}
+
+/// A choice of Later (spec 1291 R-20, R-23, R-25): it puts off the to-dos of the alert, as the Done
+/// card then says, and no meeting. One that came just after the choices closed still counts. A
+/// second one before the card changed does nothing.
+fn put_off_alert(app: &AppHandle, serial: Option<u64>, named: Option<&[i64]>, choice: u8) {
+    use crate::tasks::{AT_ITS_TIME, PICK_A_TIME, When};
+    let (todos, ahead) = {
+        let mut shared = lock(app);
+        let Some(up) = later_on(&mut shared, serial) else {
+            return;
+        };
+        let todos = up.later(named);
+        if todos.is_empty() || (choice == AT_ITS_TIME && up.ahead.is_none()) {
+            return;
+        }
+        if choice != PICK_A_TIME {
+            up.todos.clear();
+        }
+        let ahead = up.ahead.clone();
+        shared.card_touched = Instant::now();
+        (todos, ahead)
+    };
+    hyperme_platform::card_keys::forget_typing();
+    match choice {
+        // Nothing is written to the to-do: it speaks at its time, as it would have.
+        AT_ITS_TIME => {
+            if let Some(ahead) = ahead {
+                crate::waiting_mark::answered(app, &pill::alert_mark(&ahead).0);
+                crate::tasks::alert_left(app, &[ahead], hyperme_core::alerts::State::LetGo);
+            }
+        }
+        PICK_A_TIME => pick_a_time(app, todos),
+        choice => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let put = crate::tasks::put_off_now(&app, &todos, When::Choice(choice)).await;
+                let (step, view) = crate::voice_commands::put_off_card(put);
+                arm_command_card(&app, step, view);
+                // After the card: the alert is not drawn once more without its to-dos first.
+                crate::tasks::put_off_changed(&app);
+                // An open Home shows them moved.
+                crate::tasks::today_moved(&app);
+            });
+        }
+    }
+}
+
+/// "Pick a day and time" on an alert (spec 1291 R-25): the quick panel on its to-dos with the field
+/// ready, and the alert is back if it closes without a day; or Home's Today beside the alert where
+/// there is no native panel. Nothing is answered or let go.
+fn pick_a_time(app: &AppHandle, todos: Vec<i64>) {
+    if !crate::quick_panel::mac::enabled() {
+        later_choices(app, None, None, false);
+        crate::tasks::asks_when(app);
+        crate::home::open(app, "today");
+        return;
+    }
+    let app = app.clone();
+    // Its read of To do waits for the store: never on the key's or the main thread.
+    tauri::async_runtime::spawn(async move {
+        let about = crate::tasks::still_open(&app, &todos).await;
+        if about.is_empty() {
+            return;
+        }
+        crate::quick_panel::mac::asks_when(about);
+        if open_sheet(&app, true).is_some() {
+            let _ = ask_take_cursor(&app);
+        }
+        // Not opened (a dictation just began): the next opening asks nothing.
+        crate::quick_panel::mac::asks_when(Vec::new());
+    });
+}
+
+/// "Later" on an alert (spec 1291 R-24): its choices open. `todos`: those of the card clicked.
+#[tauri::command]
+#[specta::specta]
+pub fn card_later(app: AppHandle, todos: Vec<i64>) {
+    later_choices(&app, None, Some(&todos), true);
+}
+
+/// A click on a choice of Later, by its digit.
+#[tauri::command]
+#[specta::specta]
+pub fn card_later_pick(app: AppHandle, todos: Vec<i64>, choice: u8) {
+    put_off_alert(&app, None, Some(&todos), choice);
+}
+
+/// "Back" on the choices of Later: the alert as it was.
+#[tauri::command]
+#[specta::specta]
+pub fn card_later_back(app: AppHandle) {
+    later_choices(&app, None, None, false);
+}
+
+/// "Later" on the morning card, "Close" on an alert.
 #[tauri::command]
 #[specta::specta]
 pub fn card_dismiss(app: AppHandle) {

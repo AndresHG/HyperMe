@@ -18,6 +18,10 @@
   // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
   const mainKey = (step: string) => (step === 'done' ? '⌘Z' : '↵');
   const onCard = () => card && touched();
+  // Spec 1291: the to-dos an alert's Later puts off, and its choices while they are open.
+  const later = $derived(card?.kind === 'alert' ? card.later : null);
+  const todos = $derived(later?.todos ?? []);
+  const choices = $derived(later?.choices ?? []);
 </script>
 
 <svelte:window onpointermove={onCard} onpointerdown={onCard} onkeydown={onCard} />
@@ -99,9 +103,21 @@
         <div class="line strong">{line}</div>
       {/each}
     {/if}
+    <!-- Spec 1291, R-24: the choices of Later, in the alert. A click names the to-dos this card
+         showed, so it never puts off another alert's. -->
+    {#each choices as choice (choice.key)}
+      <button class="task pick" onclick={() => commands.cardLaterPick(todos, choice.key)}>
+        <kbd>{choice.key}</kbd><span>{choice.label}</span>{#if choice.at}<em>{choice.at}</em>{/if}
+      </button>
+    {/each}
     <div class="keys">
-      <button class="main" onclick={() => commands.cardAction()}>{card.action}{#if held}<kbd>↵</kbd>{/if}</button>
-      <button onclick={() => commands.cardDismiss()}>{card.copy ? 'Close' : 'Later'}{#if held}<kbd>esc</kbd>{/if}</button>
+      {#if choices.length}
+        <button onclick={() => commands.cardLaterBack()}>Back{#if held}<kbd>esc</kbd>{/if}</button>
+      {:else}
+        <button class="main" onclick={() => commands.cardAction()}>{card.action}{#if held}<kbd>↵</kbd>{/if}</button>
+        {#if card.later}<button onclick={() => commands.cardLater(todos)}>Later{#if held}<kbd>⌘K</kbd>{/if}</button>{/if}
+        <button onclick={() => commands.cardDismiss()}>Close{#if held}<kbd>esc</kbd>{/if}</button>
+      {/if}
       {#if hint}<span class="hint">{hint}</span>{/if}
     </div>
   {:else if card}

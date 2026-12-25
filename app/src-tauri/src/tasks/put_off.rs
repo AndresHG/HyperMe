@@ -4,19 +4,36 @@
 
 use hyperme_core::commands::remind::{self, NoReminder};
 use hyperme_core::commands::task_actions::{self, Undo, UndoError};
-use hyperme_core::tasks::{Reminder, TaskGuard};
+use hyperme_core::tasks::{Reminder, RevertStep, TaskGuard};
 use hyperme_platform::task_store::DayCounter;
 
 use super::*;
 
-/// One choice of "Remind me later" as a menu shows it (R-20).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-pub struct RemindChoice {
-    /// The digit that picks it, 1 to 5.
-    pub key: u8,
-    pub label: String,
-    /// When that is: "15:30", "Thu 24, 09:00".
-    pub at: String,
+pub use crate::pill::RemindChoice;
+
+/// "0 At 16:00", first on an alert of one to-do ahead of its time (R-20).
+pub const AT_ITS_TIME: u8 = 0;
+/// "6 Pick a day and time": it needs a field, so an alert opens the quick panel for it (R-25).
+pub const PICK_A_TIME: u8 = 6;
+
+/// The choices as an alert shows them, `ahead` the hour of its one to-do still ahead of its time.
+pub fn alert_choices(
+    ahead: Option<String>,
+    now: UtcDateTime,
+    zone: &dyn Zone,
+    rules: &DayRules,
+) -> Vec<RemindChoice> {
+    let choice = |key, label: String| RemindChoice {
+        key,
+        label,
+        at: String::new(),
+    };
+    let mut choices = remind_choices(now, zone, rules);
+    if let Some(hour) = ahead {
+        choices.insert(0, choice(AT_ITS_TIME, format!("At {hour}")));
+    }
+    choices.push(choice(PICK_A_TIME, "Pick a day and time".to_owned()));
+    choices
 }
 
 /// When a to-do comes back, as its row is told.
@@ -49,26 +66,30 @@ pub fn remind_choices(now: UtcDateTime, zone: &dyn Zone, rules: &DayRules) -> Ve
         .collect()
 }
 
-/// What puts one to-do back as it was.
+/// What was put off, and what puts it back as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PutBack {
-    undo: Undo,
-    /// The day whose log counted it as moved.
+    undo: Vec<Undo>,
+    /// The day whose log counted them as moved.
     moved: Option<Date>,
+    /// When they come back, as the choices show it; `None` when brought back.
+    pub to: Option<String>,
+    pub titles: Vec<String>,
 }
 
-/// Puts to-do `id` off to `when`, or brings it back; what is written is returned with its undo.
+/// Puts the to-dos `ids` off to `when`, or brings them back, all of them or none; what is written is
+/// returned with its undo. One that is finished by now is left out, unless there is no other.
 /// Putting off past today counts as moved, as Tomorrow did.
 pub async fn put_off(
     store: &SqliteTaskStore,
-    id: TaskId,
+    ids: &[TaskId],
     when: When,
     now: UtcDateTime,
     zone: &(dyn Zone + Sync),
     rules: &DayRules,
 ) -> Result<PutBack, String> {
     let e = |e: hyperme_core::tasks::TaskError| e.to_string();
-    let task = open_task(store, id).await?;
+    let tasks = open_tasks(store, ids).await?;
     let reminder = match when {
         When::Now => None,
         When::Choice(key) => Some(
@@ -86,54 +107,81 @@ pub async fn put_off(
         )?),
         When::Day(day) => Some(Reminder::on(day, None, zone)),
     };
-    let change = match reminder {
-        Some(reminder) => task.put_off(reminder, now, zone, rules).ok_or(PAST)?,
-        None => task.bring_back(now, zone, rules),
-    };
+    let mut before = Vec::new();
+    let mut steps = Vec::new();
+    for task in &tasks {
+        let change = match reminder {
+            Some(reminder) => task.put_off(reminder, now, zone, rules).ok_or(PAST)?,
+            None => task.bring_back(now, zone, rules),
+        };
+        before.push((task.id, task.before(&change)));
+        steps.push(RevertStep::Restore {
+            task: TaskGuard::of(task),
+            before: change,
+            unblock: None,
+        });
+    }
     let (today, _) = today_of(zone, rules, now);
     let moved = reminder
         .is_some_and(|r| rules.day_of(r.local_in(zone)) > today)
         .then_some(today);
-    let before = task.before(&change);
-    store.update(id, change).await.map_err(e)?;
-    // As it is stored now: the undo stops if it changes again.
-    let written = open_task(store, id).await?;
+    // One transaction, as an undo's: a to-do changed since it was read stops all of it.
+    store.revert(steps, false).await.map_err(e)?;
+    // As they are stored now: the undo stops if one changes again.
+    let written = open_tasks(store, ids).await?;
+    let undo: Vec<Undo> = before
+        .into_iter()
+        .filter_map(|(id, before)| {
+            let written = written.iter().find(|t| t.id == id)?;
+            Some(Undo::Restore {
+                written: Box::new(TaskGuard::of(written)),
+                before,
+                unblock: None,
+                remove: None,
+            })
+        })
+        .collect();
     if let Some(day) = moved {
-        store.count(day, DayCounter::Moved, 1).map_err(e)?;
+        store
+            .count(day, DayCounter::Moved, undo.len() as u32)
+            .map_err(e)?;
     }
     Ok(PutBack {
-        undo: Undo::Restore {
-            written: Box::new(TaskGuard::of(&written)),
-            before,
-            unblock: None,
-            remove: None,
-        },
+        undo,
         moved,
+        to: reminder.map(|r| remind::shown(&r, now, zone)),
+        titles: tasks.into_iter().map(|t| t.title).collect(),
     })
 }
 
-async fn open_task(
+/// The to-dos `ids` still open, in that order; an error when none is.
+pub(super) async fn open_tasks(
     store: &SqliteTaskStore,
-    id: TaskId,
-) -> Result<hyperme_core::tasks::Task, String> {
+    ids: &[TaskId],
+) -> Result<Vec<hyperme_core::tasks::Task>, String> {
     let open = store.open().await.map_err(|e| e.to_string())?;
-    open.into_iter()
-        .find(|t| t.id == id)
-        .ok_or_else(|| "This task is already done or dropped".to_owned())
+    let tasks: Vec<_> = (ids.iter())
+        .filter_map(|id| open.iter().find(|t| t.id == *id).cloned())
+        .collect();
+    if tasks.is_empty() {
+        return Err("This task is already done or dropped".to_owned());
+    }
+    Ok(tasks)
 }
 
-/// ⌘Z after [`put_off`]: the to-do is as it was, with the reminder, day and roll-overs it had. One
-/// changed since is left alone, as a voice command's is.
+/// ⌘Z after [`put_off`]: the to-dos are as they were, with the reminder, day and roll-overs they
+/// had. With one changed since nothing is, as with a voice command's.
 pub async fn put_back(store: &SqliteTaskStore, back: PutBack) -> Result<(), UndoError> {
-    task_actions::undo(back.undo, store).await?;
+    let n = back.undo.len() as u32;
+    task_actions::undo_all(back.undo, store).await?;
     if let Some(day) = back.moved {
-        store.uncount(day, DayCounter::Moved, 1)?;
+        store.uncount(day, DayCounter::Moved, n)?;
     }
     Ok(())
 }
 
 /// What was put off or brought back in this run of the app, the last one last: Home and the quick
-/// panel undo by to-do.
+/// panel undo by to-do, several put off together by the first.
 static PUT_BACKS: std::sync::Mutex<Vec<(TaskId, PutBack)>> = std::sync::Mutex::new(Vec::new());
 
 pub(super) fn keep_put_back(id: TaskId, back: PutBack) {

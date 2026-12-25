@@ -4643,6 +4643,48 @@ test('pill-edited-card-keys', async ({ page }) => {
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
 });
 
+// Specs/1291-alerts AC-20, AC-21 (R-7, R-20, R-24): an alert with to-dos has Later (⌘K) beside
+// Close; open, its choices are rows with their digits, "At 16:00" first as 0, and only Back is left.
+// Each click names the to-dos the card showed. With no to-do there is no Later.
+test('pill-alert-later', async ({ page }) => {
+  const choices = [
+    [0, 'At 16:00', ''], [1, 'In 30 minutes', '16:20'], [2, 'In 1 hour', '16:50'], [3, 'In 3 hours', '18:50'],
+    [4, 'Tomorrow', 'Sat 28, 09:00'], [5, 'Monday', 'Mon 30, 09:00'], [6, 'Pick a day and time', ''],
+  ].map(([key, label, at]) => ({ key, label, at }));
+  const show = (later) => page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'alert', title: 'Send the numbers', detail: 'Due at 16:00 · in 10 min', action: 'Open Today', link: null, copy: null, later,
+  });
+  // pill.rs `Card::size`: the alert, and 32 pt for each choice.
+  const height = 40 + 24 + 20 + 42;
+  await open(page, 'pill.html', { width: 360, height });
+  await show({ todos: [7], choices: [] });
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const buttons = page.locator('#card .keys button');
+  await expect(buttons).toHaveText(['Open Today↵', 'Later⌘K', 'Closeesc']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await buttons.nth(1).click();
+  expect(await invokes(page, 'card_later')).toEqual([{ todos: [7] }]);
+
+  await page.setViewportSize({ width: 360, height: height + 7 * 32 });
+  await show({ todos: [7], choices });
+  const rows = page.locator('#card .task.pick');
+  await expect(rows).toHaveCount(7);
+  await expect(rows.nth(0).locator('kbd')).toHaveText('0');
+  await expect(rows.nth(0).locator('span')).toHaveText('At 16:00');
+  await expect(rows.nth(0).locator('em')).toHaveCount(0);
+  await expect(rows.nth(2)).toHaveText(/^\s*2\s*In 1 hour\s*16:50\s*$/);
+  await expect(buttons).toHaveText(['Backesc']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await rows.nth(2).click();
+  expect(await invokes(page, 'card_later_pick')).toEqual([{ todos: [7], choice: 2 }]);
+  await buttons.nth(0).click();
+  expect(await invokes(page, 'card_later_back')).toHaveLength(1);
+  expect(await invokes(page, 'card_dismiss')).toHaveLength(0);
+
+  await show(null);
+  await expect(buttons).toHaveText(['Open Today↵', 'Closeesc']);
+});
+
 // Spec 1291, R-6: the pointer or a key on a card tells Rust it is in use, at most once a second, so
 // it does not give way to an alert; with no card nothing is sent.
 test('pill-card-touched', async ({ page }) => {

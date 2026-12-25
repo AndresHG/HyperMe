@@ -201,10 +201,74 @@ async fn closed_at_source(
 /// A to-do was put off or brought back: an open native panel shows it moved, its alert goes or
 /// comes, and one rolled over too often no longer waits. The page that asked reads itself again; a
 /// `home://refresh` would redraw it from scratch.
-fn put_off_changed(app: &tauri::AppHandle) {
+pub fn put_off_changed(app: &tauri::AppHandle) {
     crate::quick_panel::mac::todo_changed(app);
     plan_nudges(app);
     crate::waiting_mark::refresh(app);
+}
+
+/// Puts the to-dos `ids` off, or brings them back, together. The caller keeps the undo, and says
+/// [`put_off_changed`].
+pub async fn put_off_now(
+    app: &tauri::AppHandle,
+    ids: &[TaskId],
+    when: When,
+) -> Result<PutBack, String> {
+    let (store, rules) = state(app)?;
+    put_off(&store, ids, when, AppClock.now(), &AppClock, &rules).await
+}
+
+/// Those of the to-dos `ids` still open, with their titles.
+pub async fn still_open(app: &tauri::AppHandle, ids: &[TaskId]) -> Vec<(TaskId, String)> {
+    let Ok((store, _)) = state(app) else {
+        return Vec::new();
+    };
+    let tasks = open_tasks(&store, ids).await.unwrap_or_default();
+    tasks.into_iter().map(|t| (t.id, t.title)).collect()
+}
+
+/// ⌘Z on the Done card of an alert's Later (specs/1291-alerts, R-23), or why it did not work.
+pub async fn put_back_now(app: &tauri::AppHandle, back: PutBack) -> Result<(), String> {
+    use hyperme_core::commands::task_actions::UndoError;
+    let (store, _) = state(app)?;
+    put_back(&store, back).await.map_err(|why| match why {
+        UndoError::EditedSince | UndoError::NothingLeft => CHANGED_SINCE.to_owned(),
+        UndoError::Store(why) => why.to_string(),
+    })?;
+    put_off_changed(app);
+    Ok(())
+}
+
+/// What a row's action of "Remind me later" asks for; `None` for any other action.
+fn when_of(action: &str, value: Option<&str>) -> Result<Option<When>, String> {
+    Ok(match (action, value) {
+        ("remind", Some(key)) => Some(When::Choice(
+            key.parse::<u8>()
+                .map_err(|_| format!("{key} is not a choice"))?,
+        )),
+        ("remind_words", Some(words)) => Some(When::Words(words.to_owned())),
+        ("remind_day", Some(day)) => Some(When::Day(
+            parse_day(day).ok_or(format!("{day} is not a day"))?,
+        )),
+        ("bring_back", _) => Some(When::Now),
+        _ => None,
+    })
+}
+
+/// A row's action of "Remind me later" on the to-dos `ids`, one or several asked about together
+/// (R-25), with the undo kept under the first. Whether `action` was one.
+pub async fn remind(
+    app: &tauri::AppHandle,
+    ids: &[TaskId],
+    action: &str,
+    value: Option<&str>,
+) -> Result<bool, String> {
+    let (Some(when), Some(first)) = (when_of(action, value)?, ids.first()) else {
+        return Ok(false);
+    };
+    keep_put_back(*first, put_off_now(app, ids, when).await?);
+    put_off_changed(app);
+    Ok(true)
 }
 
 /// The choices of "Remind me later" now, each with its time (specs/1291-alerts, R-20).
@@ -262,19 +326,7 @@ pub async fn tasks_act(
         put_off_changed(&app);
         return Ok(None);
     }
-    let when = match (action.as_str(), value.as_deref()) {
-        ("remind", Some(key)) => Some(When::Choice(
-            key.parse::<u8>()
-                .map_err(|_| format!("{key} is not a choice"))?,
-        )),
-        ("remind_words", Some(words)) => Some(When::Words(words.to_owned())),
-        ("remind_day", Some(text)) => Some(When::Day(day(text)?)),
-        ("bring_back", _) => Some(When::Now),
-        _ => None,
-    };
-    if let Some(when) = when {
-        keep_put_back(id, put_off(&store, id, when, now, &AppClock, &rules).await?);
-        put_off_changed(&app);
+    if remind(&app, &[id], &action, value.as_deref()).await? {
         return Ok(None);
     }
     let action = match (action.as_str(), value) {

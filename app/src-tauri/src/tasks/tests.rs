@@ -1078,9 +1078,18 @@ fn due_task(title: &str, h: u8, m: u8) -> NewTask {
 /// What the app is told to do at `at`, somebody at the Mac and nothing in the way, with `up` on
 /// screen.
 fn said(s: &Setup, up: &[String], at: UtcDateTime) -> Said {
+    said_with(s, up, at, false)
+}
+
+/// [`said`], with the choices of Later open or not.
+fn said_with(s: &Setup, up: &[String], at: UtcDateTime, choosing: bool) -> Said {
     use hyperme_core::alerts::{Conditions, Input};
-    let input = Input::default();
-    (s.runner.alerts).say(up, Conditions::default(), input, &FixedClock(at))
+    let conditions = Conditions {
+        choosing,
+        ..Conditions::default()
+    };
+    let (input, rules) = (Input::default(), DayRules::default());
+    (s.runner.alerts).say(up, conditions, input, &FixedClock(at), &rules)
 }
 
 /// The keys of the alert there should be at `at`, with none on screen; empty for none.
@@ -1109,6 +1118,8 @@ fn an_alert_card_says_what_and_when() {
         ("Join", Some("https://meet.example/abc"))
     );
     assert_eq!(up.joins.as_ref(), Some(&up.keys));
+    // Spec 1291 R-7: with no to-do there is no Later.
+    assert_eq!((card.later, up.todos), (None, vec![]));
 
     let (card, up) = said(&s, &[], local(FRI, 15, 50)).alert.unwrap();
     assert_eq!(card.title, "Send the numbers");
@@ -1118,6 +1129,39 @@ fn an_alert_card_says_what_and_when() {
         ("Open Today", Some(TODAY_LINK))
     );
     assert_eq!(up.joins, None);
+}
+
+/// Spec 1291 AC-20, AC-21 (R-7, R-20, R-24): Later names the to-do of its card; while its choices
+/// are open the card has them, with "At 16:00" as 0 on the alert ahead, which lets that moment go,
+/// and without it at the time itself.
+#[test]
+fn later_on_an_alert_has_its_choices_while_open() {
+    let store = store("alert_later");
+    let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+    let mut s = setup(store, local(FRI, 15, 50), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    let shown = |s: &Setup, at, open| {
+        let up = alert_keys(s, at);
+        let (card, up) = said_with(s, &up, at, open).alert.unwrap();
+        let later = card.later.unwrap();
+        assert_eq!((later.todos, up.todos), (vec![id], vec![id]));
+        let keys: Vec<u8> = later.choices.iter().map(|c| c.key).collect();
+        (keys, later.choices, up.ahead)
+    };
+    let ahead = local(FRI, 15, 50);
+    assert!(shown(&s, ahead, false).0.is_empty());
+    let (keys, choices, key) = shown(&s, ahead, true);
+    assert_eq!(keys, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(choices[0].label, "At 16:00");
+    assert_eq!(choices[2].at, "16:50");
+    let key = key.unwrap();
+    assert!(key.contains("ahead"), "{key}");
+    let on_time = local(FRI, 16, 0);
+    s.runner.clock = FixedClock(on_time);
+    block_on(s.runner.plan_alerts());
+    let (keys, _, key) = shown(&s, on_time, true);
+    assert_eq!((keys, key), (vec![1, 2, 3, 4, 5, 6], None));
 }
 
 /// Spec 1291, section 5 and AC-34: every plan and every moment that comes asks for the alert, with
@@ -1263,6 +1307,9 @@ fn a_look_at_today_is_written_down() {
     );
     let up = alert_keys(&s, local(FRI, 15, 51));
     said(&s, &up, local(FRI, 15, 51));
+    // R-25: opened to ask when the to-do comes back, it lets nothing go; the next look does.
+    s.runner.alerts.asks_when();
+    assert!(!s.runner.alerts.looked(local(FRI, 15, 52)));
     assert!(s.runner.alerts.looked(local(FRI, 15, 52)));
     assert!(!s.runner.alerts.looked(local(FRI, 15, 52)));
     assert!(alert_keys(&s, local(FRI, 15, 52)).is_empty());
@@ -2559,7 +2606,7 @@ fn each_choice_puts_off_and_undoes() {
         (local(30, 9, 0), 30, 1),
     ]) {
         let when = When::Choice(choice.key);
-        let back = block_on(put_off(&store, id, when, now, &clock, &rules)).unwrap();
+        let back = block_on(put_off(&store, &[id], when, now, &clock, &rules)).unwrap();
         let task = read();
         assert_eq!(task.remind.unwrap().at, ms(at), "{}", choice.label);
         assert_eq!((task.day, task.rolled), (Some(day(planned)), 0));
@@ -2569,8 +2616,93 @@ fn each_choice_puts_off_and_undoes() {
         assert_eq!(read(), before, "{}", choice.label);
         assert_eq!(store.day_log(day(THU)).unwrap().moved, 0);
     }
-    assert!(block_on(put_off(&store, id, When::Choice(6), now, &clock, &rules)).is_err());
+    let six = When::Choice(PICK_A_TIME);
+    assert!(block_on(put_off(&store, &[id], six, now, &clock, &rules)).is_err());
     assert_eq!(read(), before);
+}
+
+/// Specs/1291-alerts AC-21 (R-20): on an alert, "At 16:00" comes first as 0 when its one to-do is
+/// ahead of its time, 6 comes last, and the numbers between them never change.
+#[test]
+fn an_alerts_choices_keep_their_numbers() {
+    let now = local(THU, 15, 50);
+    let (clock, rules) = (FixedClock(now), DayRules::default());
+    let shown = |ahead: Option<&str>| {
+        alert_choices(ahead.map(str::to_owned), now, &clock, &rules)
+            .into_iter()
+            .map(|c| (c.key, c.label, c.at))
+            .collect::<Vec<_>>()
+    };
+    let plain = shown(None);
+    let keys: Vec<u8> = plain.iter().map(|(key, ..)| *key).collect();
+    assert_eq!(keys, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(plain[1], (2, "In 1 hour".to_owned(), "16:50".to_owned()));
+    assert_eq!(plain[5].1, "Pick a day and time");
+    let ahead = shown(Some("16:00"));
+    assert_eq!(ahead[0], (0, "At 16:00".to_owned(), String::new()));
+    assert_eq!(ahead[1..], plain[..]);
+}
+
+/// Specs/1291-alerts AC-22 (R-7, R-23): several are put off together, each with its own day kept or
+/// not, and one undo brings all of them back; with one changed since, none. One finished meanwhile
+/// is left out and the rest are put off.
+#[test]
+fn several_are_put_off_and_back_together() {
+    let store = store("several");
+    let rules = DayRules::default();
+    let now = local(THU, 15, 0);
+    let clock = FixedClock(now);
+    let mut undated = task("Call Ana", day(THU), day(THU));
+    undated.day = None;
+    let ids = [
+        block_on(store.add(undated)).unwrap(),
+        block_on(store.add(task("Send the budget", day(THU), day(THU)))).unwrap(),
+        block_on(store.add(task("Book the ferry", day(THU), day(THU)))).unwrap(),
+    ];
+    let read = || ids.map(|id| block_on(store.task(id)).unwrap().unwrap());
+    let off = |when| block_on(put_off(&store, &ids, when, now, &clock, &rules)).unwrap();
+    let moved = || store.day_log(day(THU)).unwrap().moved;
+    let before = read();
+
+    let back = off(When::Choice(4));
+    assert_eq!(
+        back.titles,
+        ["Call Ana", "Send the budget", "Book the ferry"]
+    );
+    assert!(back.to.as_deref().is_some_and(|to| to.ends_with("09:00")));
+    let put = read();
+    let friday = ms(local(FRI, 9, 0));
+    assert_eq!(put.each_ref().map(|t| t.remind.unwrap().at), [friday; 3]);
+    let days = put.each_ref().map(|t| t.day);
+    assert_eq!(days, [None, Some(day(FRI)), Some(day(FRI))]);
+    assert_eq!(moved(), 3);
+    block_on(put_back(&store, back)).unwrap();
+    assert_eq!((read(), moved()), (before, 0));
+
+    let back = off(When::Choice(2));
+    let rename = Act::Rename("Book the late ferry".into());
+    block_on(act(&store, ids[2], rename, day(THU), ms(now))).unwrap();
+    let edited = read();
+    assert_eq!(
+        block_on(put_back(&store, back)),
+        Err(hyperme_core::commands::task_actions::UndoError::EditedSince)
+    );
+    assert_eq!(read(), edited, "none of them");
+
+    block_on(act(&store, ids[0], Act::Done, day(THU), ms(now))).unwrap();
+    let back = off(When::Choice(3));
+    assert_eq!(back.titles, ["Send the budget", "Book the late ferry"]);
+
+    // The Done card an alert shows then: what and to when, with ⌘Z.
+    use crate::voice_commands::{Step, put_off_card};
+    let (step, card) = put_off_card(Ok(back));
+    assert_eq!(card.title, "Put off to 18:00");
+    assert_eq!(card.lines, ["Send the budget, Book the late f…"]);
+    assert_eq!(card.step, crate::pill::CommandStep::Done);
+    assert!(step.said().is_none() && matches!(step, Step::PutOff(_)));
+    let (step, card) = put_off_card(Err("The store is busy".to_owned()));
+    assert_eq!((card.title.as_str(), card.main), ("Not put off", None));
+    assert!(matches!(step, Step::Notice(None)));
 }
 
 /// Specs/1291-alerts AC-13 (R-21, R-22): the field takes words in English and Spanish and a day of
@@ -2590,7 +2722,7 @@ fn typed_words_and_a_day_put_off() {
         (words("jueves a las 5"), local(THU, 17, 0)),
         (When::Day(day(FRI)), local(FRI, 9, 0)),
     ] {
-        block_on(put_off(&store, id, when.clone(), now, &clock, &rules)).unwrap();
+        block_on(put_off(&store, &[id], when.clone(), now, &clock, &rules)).unwrap();
         assert_eq!(read().remind.unwrap().at, ms(at), "{when:?}");
     }
     let kept = read();
@@ -2600,7 +2732,7 @@ fn typed_words_and_a_day_put_off() {
         (words("the blue one"), NOT_A_TIME),
         (words(""), NOT_A_TIME),
     ] {
-        let refused = block_on(put_off(&store, id, when.clone(), now, &clock, &rules));
+        let refused = block_on(put_off(&store, &[id], when.clone(), now, &clock, &rules));
         assert_eq!(refused, Err(why.to_owned()), "{when:?}");
     }
     assert_eq!(read(), kept);
@@ -2618,7 +2750,7 @@ fn bring_back_now_puts_it_first_in_today() {
     let id = block_on(store.add(task("Book the room", day(FRI), day(THU)))).unwrap();
     let read = || block_on(store.task(id)).unwrap().unwrap();
     let before = read();
-    let bring = || block_on(put_off(&store, id, When::Now, now, &clock, &rules)).unwrap();
+    let bring = || block_on(put_off(&store, &[id], When::Now, now, &clock, &rules)).unwrap();
 
     let back = bring();
     let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
@@ -2664,7 +2796,7 @@ fn the_lists_are_read_again_when_a_todo_comes_back() {
         let when = When::Choice(2);
         block_on(put_off(
             &store,
-            id,
+            &[id],
             when,
             at,
             &FixedClock(at),
