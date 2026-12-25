@@ -309,10 +309,11 @@ keyboard by itself, and `KeyHolder` and `FieldInserter::field_has_keyboard` (`as
 the native box as they count the web one. The text field holds the box's text, and Swift reports
 every edit to Rust (`ask_edited`), so Rust's copy never drifts from the screen, an edit and a
 change of Rust's that cross on the way both kept (#1176); Rust inserts
-dictated words at the caret (`ask_text`), the text stays across an Esc that lets the keyboard go,
-and Rust clears it when the panel closes. The ↵ phases of spec 391 R-23 (↵ waits while "Writing…" or a
-question runs, a held ↵ counts once, ↵ while listening ends the dictation) are Rust rules
-(section 7.6).
+dictated words at the caret (`ask_text`); with the cursor in the box, a click beside its text puts
+the caret at the nearest letter and never selects the text, which the next letter would replace
+(#1329); the text stays across an Esc that lets the keyboard go, and Rust clears it when the panel
+closes. The ↵ phases of spec 391 R-23 (↵ waits while "Writing…" or a question runs, a held ↵ counts
+once, ↵ while listening ends the dictation) are Rust rules (section 7.6).
 
 ### 5.6 Rows
 

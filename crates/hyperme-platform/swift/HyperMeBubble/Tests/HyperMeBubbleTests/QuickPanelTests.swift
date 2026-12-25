@@ -2576,7 +2576,7 @@ extension QuickPanelTests {
         let panel = try XCTUnwrap(c.panel)
         type(editor, words)
         panel.layoutIfNeeded()
-        let box = field.bounds
+        let area = field.bounds
         func event(_ kind: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(
                 with: kind, location: field.convert(point, to: nil), modifierFlags: [], timestamp: 0,
@@ -2591,10 +2591,10 @@ extension QuickPanelTests {
             field.mouseDown(with: try event(.leftMouseDown, point))
             while NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil {}
         }
-        let left = NSPoint(x: 3, y: box.midY)
+        let left = NSPoint(x: 3, y: area.midY)
         // Left of the first letter, and above and below the line, past its last letter.
-        let past = box.maxX - QuickPanelAskCell.trailing - 10
-        for (point, caret) in [(left, 0), (NSPoint(x: past, y: 2), 28), (NSPoint(x: past, y: box.maxY - 2), 28)] {
+        let past = area.maxX - QuickPanelAskCell.trailing - 10
+        for (point, caret) in [(left, 0), (NSPoint(x: past, y: 2), 28), (NSPoint(x: past, y: area.maxY - 2), 28)] {
             editor.setSelectedRange(NSRange(location: 5, length: 0))
             events = []
             try press(point)
@@ -2606,8 +2606,15 @@ extension QuickPanelTests {
         type(editor, "x")
         XCTAssertEqual(editor.string, "x" + words, "a letter after the click loses none of the words")
         try press(left)
-        field.mouseDragged(with: try event(.leftMouseDragged, NSPoint(x: past, y: box.midY)))
+        field.mouseDragged(with: try event(.leftMouseDragged, NSPoint(x: past, y: area.midY)))
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 29), "a drag from the margin selects")
+        // Words that land while the button is down are not selected by the rest of the drag.
+        try press(left)
+        c.apply(.update(box("Hi. " + editor.string, 4, 1, seen: field.sent)))
+        XCTAssertEqual(editor.string, "Hi. x" + words)
+        field.mouseDragged(with: try event(.leftMouseDragged, NSPoint(x: past, y: area.midY)))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 4, length: 0), "the drag ended")
+        c.apply(.update(box("x" + words, 0, 2, seen: field.sent)))
         // An accent or an input method's text is unfinished: a click beside it leaves it alone.
         editor.setSelectedRange(NSRange(location: 29, length: 0))
         editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))

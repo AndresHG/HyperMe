@@ -339,6 +339,8 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
         if let editor {
             if editor.string != now.text {
                 applying = true
+                // A drag under way would select words Rust has just put in, and a letter replace them.
+                dragAnchor = nil
                 editor.string = now.text
                 editor.selectedRange = NSRange(location: caret, length: 0)
                 applying = false
@@ -385,11 +387,46 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        dragAnchor = nil
         guard mayTakeCursor() else {
             onRequest?()
             return
         }
-        super.mouseDown(with: event)
+        guard let editor = currentEditor() as? NSTextView else { return super.mouseDown(with: event) }
+        // Beside the text (the editor takes a click on it), with the cursor in the box: AppKit would
+        // select the whole text, and the next letter replace it. The caret goes to the nearest letter.
+        guard !editor.hasMarkedText() else { return }
+        let at = index(of: event, in: editor)
+        dragAnchor = at
+        editor.setSelectedRange(NSRange(location: at, length: 0))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let from = dragAnchor, let editor = currentEditor() as? NSTextView, !editor.hasMarkedText() else {
+            return super.mouseDragged(with: event)
+        }
+        // Text may have been deleted since the press.
+        let end = (editor.string as NSString).length
+        let a = min(from, end)
+        let b = min(index(of: event, in: editor), end)
+        editor.setSelectedRange(NSRange(location: min(a, b), length: abs(a - b)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragAnchor = nil
+        super.mouseUp(with: event)
+    }
+
+    /// Where a click in the box beside its text was pressed, while the button is down: a drag
+    /// selects from there.
+    private var dragAnchor: Int?
+
+    /// The place in the text nearest to the pointer, on the lines that show.
+    private func index(of event: NSEvent, in editor: NSTextView) -> Int {
+        let shown = editor.visibleRect
+        let point = editor.convert(event.locationInWindow, from: nil)
+        return editor.characterIndexForInsertion(at: NSPoint(
+            x: min(max(point.x, shown.minX), shown.maxX - 1), y: min(max(point.y, shown.minY), shown.maxY - 1)))
     }
 }
 
