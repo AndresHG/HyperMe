@@ -30,6 +30,8 @@ const WRITER: &str = "writer";
 pub enum StoreError {
     /// The folder is not there or cannot be read: nothing counts as deleted (R-7).
     NoFolder,
+    /// The place of the folder, by its name, has other files, so it is not made there (R-1).
+    NotOurs(String),
     /// Another Mac writes this folder (R-6).
     ReadOnly,
     /// Not a page of the folder: outside it, reached by a link, or of another name (R-1).
@@ -58,6 +60,10 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NoFolder => write!(f, "the knowledge folder is not there"),
+            Self::NotOurs(name) => write!(
+                f,
+                "your folder {name} has other files in it, and HyperMe keeps what it knows in a folder of that name. Move or rename yours first"
+            ),
             Self::ReadOnly => write!(f, "another Mac writes this knowledge folder"),
             Self::NotAPage(path) => write!(f, "{path} is not a page of the knowledge folder"),
             Self::BrokenHeader(path) => write!(f, "the header of {path} cannot be read"),
@@ -205,12 +211,32 @@ impl<D: Disk> KnowledgeStore<D> {
     }
 
     /// Makes the folder and its parts, for the first use only: a folder that is gone later is
-    /// never made again (R-7).
+    /// never made again (R-7). One with other files in it is not ours, and is left as it is: on
+    /// most Macs `~/HyperMe` and `~/hyperme` are the same folder, and facts must not land in
+    /// somebody's copy of a repository. `.hyperme/` marks ours, so it is made first.
     pub fn create(&mut self) -> Result<(), StoreError> {
-        for folder in FOLDERS.iter().chain([&OWN]) {
+        if !is_real_dir(&self.root.join(OWN)) && self.has_other_files()? {
+            let name = self.root.file_name().unwrap_or_default();
+            return Err(StoreError::NotOurs(name.to_string_lossy().into_owned()));
+        }
+        for folder in [&OWN].into_iter().chain(&FOLDERS) {
             std::fs::create_dir_all(self.root.join(folder)).map_err(StoreError::Disk)?;
         }
         Ok(())
+    }
+
+    /// Whether something is where the folder goes. Finder's own file does not count.
+    fn has_other_files(&self) -> Result<bool, StoreError> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            entries => entries.map_err(StoreError::Disk)?,
+        };
+        for entry in entries {
+            if entry.map_err(StoreError::Disk)?.file_name() != ".DS_Store" {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The pages of the folder, by path inside it. Links are not followed (R-1).
