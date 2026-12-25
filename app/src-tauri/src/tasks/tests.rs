@@ -32,7 +32,7 @@ struct FakeUi {
     /// How often a put-off to-do was back.
     came_back: Mutex<usize>,
     cards: Mutex<Vec<(MorningCard, bool)>>,
-    /// The moments each card is the alert of.
+    /// The moments that waited at each card.
     moments: Mutex<Vec<Vec<String>>>,
     /// How often it was told that the alert may have changed.
     alerts: Mutex<usize>,
@@ -294,7 +294,7 @@ fn the_morning_card_shows_before_the_syncs_with_updating_parts() {
 }
 
 /// Spec 1291 AC-9 (R-12): the to-dos whose moment waits when the card rises come first on it, and
-/// it is their alert; one whose time is still to come is not among them.
+/// their moments are handed over with it; one whose time is still to come is not among them.
 #[test]
 fn the_morning_card_is_the_alert_of_what_waits() {
     let store = store("morning_alert");

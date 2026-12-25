@@ -663,6 +663,17 @@ pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
     view
 }
 
+/// Those of the to-dos' moments `keys` that the card drawn as `view` shows (spec 1291 R-12): on a
+/// short screen it drops the last ones, which keep their own alert, as one it only counts does.
+pub fn moments_shown(card: &MorningCard, view: &CardView, mut keys: Vec<String>) -> Vec<String> {
+    let shown = &card.top[..view.tasks.len().min(card.top.len())];
+    keys.retain(|key| {
+        let task = hyperme_core::alerts::task_of(key);
+        shown.iter().any(|line| Some(line.id) == task)
+    });
+    keys
+}
+
 /// The morning card's and the day answer's line while the mail pull is off because a tool is
 /// switched Off (issue #745, AC-3; words on card #794).
 pub const MAIL_OFF: &str = "Mail is not updating: check its tools in Settings";
@@ -1839,6 +1850,21 @@ impl OwnCard {
             }),
             back: false,
         }
+    }
+
+    /// The morning card on screen, or held, is drawn again as `new`: it stays the alert only of the
+    /// to-dos that one is about, and the others' moments, still open, wait (spec 1291 R-12). By the
+    /// to-do, whose moment may have become its next.
+    pub fn redrawn(&mut self, new: &OwnCard) {
+        use hyperme_core::alerts::task_of;
+        let still = |key: &String| {
+            let mut keys = new.alert.iter().flat_map(|up| &up.keys);
+            keys.any(|k| task_of(k) == task_of(key))
+        };
+        if let Some(up) = &mut self.alert {
+            up.keys.retain(still);
+        }
+        self.alert.take_if(|up| up.keys.is_empty());
     }
 
     /// The alert of a to-do or a meeting.
@@ -3871,6 +3897,11 @@ mod mail_card_tests {
 
         let tiny = morning_view_in(&card(), Some(100.0));
         assert_eq!(tiny.tasks.len(), 3);
+        // Spec 1291 R-12: it is the alert of the to-dos it shows, not of the fourth, nor of one it
+        // only counts.
+        let key = |id| format!("task:{id}:on-time:2026-12-02T09:00");
+        let waiting = [3, 4, 9].map(key).to_vec();
+        assert_eq!(super::moments_shown(&card(), &tiny, waiting), [key(3)]);
         assert_eq!(tiny.todos_more.as_deref(), Some("6 more"));
         let part = tiny.mail_part.as_ref().unwrap();
         assert_eq!(part.rows.len(), 3);
@@ -4769,6 +4800,16 @@ mod own_card_tests {
             own.alert.map(|up| (up.keys, up.clicks)),
             Some((vec![to_do], true))
         );
+        // Drawn again without a to-do, it is no longer its alert; with none left, an ordinary card.
+        let key = |id, moment| format!("task:{id}:{moment}:2026-11-27T16:00");
+        let mut own = OwnCard::morning(vec![key(7, "ahead"), key(8, "on-time")]);
+        own.redrawn(&OwnCard::morning(vec![
+            key(7, "on-time"),
+            key(9, "on-time"),
+        ]));
+        assert_eq!(own.alert.as_ref().unwrap().keys, [key(7, "ahead")]);
+        own.redrawn(&OwnCard::morning(Vec::new()));
+        assert_eq!(own.alert, None);
         for moment in ["join", "calendar:30"] {
             assert_eq!(
                 alert_mark(&format!("meeting:1000:{moment}:google:work:e1")),

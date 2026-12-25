@@ -599,14 +599,14 @@ impl Ui for AppUi {
         today_moved(&self.0);
     }
     fn morning(&self, card: &MorningCard, update: bool, moments: Vec<String>) {
-        let view = crate::pill::Card::Morning(crate::pill::morning_view_in(
-            card,
-            crate::runtime::card_room(&self.0),
-        ));
+        let view = crate::pill::morning_view_in(card, crate::runtime::card_room(&self.0));
+        let shown = crate::pill::moments_shown(card, &view, moments);
+        let own = crate::pill::OwnCard::morning(shown);
+        let view = crate::pill::Card::Morning(view);
         if update {
-            crate::runtime::show_card(&self.0, view, true);
+            crate::runtime::redraw_morning(&self.0, view, own);
         } else {
-            crate::runtime::rise_on_its_own(&self.0, view, crate::pill::OwnCard::morning(moments));
+            crate::runtime::rise_on_its_own(&self.0, view, own);
         }
     }
     fn alerts(&self) {

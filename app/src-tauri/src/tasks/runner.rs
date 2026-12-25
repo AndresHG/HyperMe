@@ -30,8 +30,8 @@ pub trait Ui: Send + Sync {
     /// they are. Nobody looked, so nothing typed in Home and no alert goes.
     fn came_back(&self);
     /// The morning card, built now. `update` is true when a sync filled in a card already
-    /// shown today (R-18); the view replaces it only if it is still on screen. `moments`: those of
-    /// the to-dos on it that wait, which a new card is the alert of (spec 1291 R-12).
+    /// shown today (R-18); the view replaces it only if it is still on screen. `moments`: the
+    /// to-dos' that wait; the card is the alert of those it shows (spec 1291 R-12).
     fn morning(&self, card: &MorningCard, update: bool, moments: Vec<String>);
     /// What the alert shows may have changed (spec 1291, section 5): it is worked out again.
     fn alerts(&self);
@@ -319,11 +319,9 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         update: bool,
     ) -> Result<(), String> {
         use hyperme_core::alerts::task_of;
-        let mut moments = self.alerts.waiting_todos(now);
+        let moments = self.alerts.waiting_todos(now);
         let alerting = moments.iter().filter_map(|key| task_of(key)).collect();
         let card = self.morning_card(now, shown_ms, synced, alerting).await?;
-        // One it only counts, or shows as mail, keeps its own alert.
-        moments.retain(|key| card.top.iter().any(|line| task_of(key) == Some(line.id)));
         self.ui.morning(&card, update, moments);
         Ok(())
     }

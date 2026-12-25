@@ -1748,6 +1748,12 @@ pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
     show_card_as(app, card, update, false, None, |_| true, |_| {});
 }
 
+/// The morning card a sync filled in (R-18), if one is still on screen or held; `own` says which
+/// to-dos it is still the alert of (spec 1291 R-12).
+pub fn redraw_morning(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
+    show_card_as(app, card, true, false, Some(own), |_| true, |_| {});
+}
+
 /// A card that rises on its own (spec 391, R-30): held while the sheet is open, ringing the
 /// bubble instead (R-53); otherwise shown, and if it cannot show now (a dictation records) or
 /// leaves without an answer, it stays as its mark (R-31).
@@ -2202,7 +2208,7 @@ fn show_card_as(
         let meeting = matches!(card, pill::Card::Morning(_))
             && (shared.own.as_ref()).is_some_and(pill::OwnCard::names_a_meeting);
         let holds = holds || meeting;
-        if let Some(own) = own.as_ref().filter(|_| holds && !is_alert) {
+        if let Some(own) = own.as_ref().filter(|_| holds && !is_alert && !update) {
             shared.held.push((card, own.clone()));
             return CardFate::Held;
         }
@@ -2215,6 +2221,9 @@ fn show_card_as(
                 .find(|(c, _)| std::mem::discriminant(c) == std::mem::discriminant(&card))
         {
             held.0 = card;
+            if let Some(own) = &own {
+                held.1.redrawn(own);
+            }
             return CardFate::Refused;
         }
         // An update replaces only a card of the same kind still on screen: a morning card a
@@ -2240,6 +2249,8 @@ fn show_card_as(
         let replaced_own = if update {
             if is_alert {
                 shared.own = own;
+            } else if let (Some(on), Some(own)) = (&mut shared.own, &own) {
+                on.redrawn(own);
             }
             None
         } else {
