@@ -1721,6 +1721,19 @@ if [ "$counted" = ynnnnnnny ]; then
 else
   fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnny)"
 fi
+# #1481: a stalled dictation is right only ended on time, with its audio, by the stall itself.
+gone="the connection dropped: nothing went through for 10 s"
+stalls=""
+for got in "9 10 432000 $gone" "9 13 432000 $gone" "9 10 96000 $gone" "9 10 900000 $gone" "9 10 432000 busy" "9 10 0 $gone"; do
+  # shellcheck disable=SC2086 # the first three words are arguments of their own
+  set -- $got
+  if (setup stalls > /dev/null; stalled_verdict "$1" "$2" "$3" "${got#* * * }" > /dev/null); then stalls="${stalls}y"; else stalls="${stalls}n"; fi
+done
+if [ "$stalls" = ynnnnn ]; then
+  pass "#1481: a stalled dictation passes only ended on time, all its audio kept, as a stall"
+else
+  fail "#1481: a stalled dictation passes only ended on time, all its audio kept, as a stall ($stalls, not ynnnnn)"
+fi
 # What the countdown tests keep of each dictation: how it ended and how long the insert took.
 inserts=$(
   setup inserts > /dev/null

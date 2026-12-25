@@ -119,7 +119,8 @@ finish() {
 # `tabturn`, no press, no Google account and no task, with the day starting 2 to 3 minutes after
 # the scenario is written (the opening tab at a new day, AC-7). `hidden`, no timed press (two of its tests press, /rig/press), with Hyper hidden ("Show while
 # idle" off, AC-10b) and the length limit as 0.3.2 wrote it (#1233). `countdown` (#1233), Hyper
-# hidden: one press held past a limit of 30 s, then a double tap left to reach it. Spec 1037's
+# hidden: one press held past a limit of 30 s, then a double tap left to reach it. `stall` (#1481),
+# no timed press and a limit of 18 s: its tests hold the key while speech reads nothing. Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
@@ -181,6 +182,7 @@ scenario() {
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
+    if [ "$1" = stall ]; then echo 'max_length_s = 18'; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
     # `tabturn`'s starts 2 to 3 minutes from now: its panel is closed across the turn, so it needs

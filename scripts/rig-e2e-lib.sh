@@ -168,6 +168,10 @@ tests="$tests an_old_length_limit_is_raised"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
+# #1481 AC-1, AC-2: speech stops reading in the middle of a dictation, in a start of its own
+# (`stall`, a limit of 18 s): the release, Esc and the limit still end it.
+tests="$tests a_stalled_dictation_ends_at_the_release a_stalled_dictation_ends_at_its_limit"
+tests="$tests esc_ends_a_stalled_dictation"
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
 # System Settings and a save panel come to the front.
 tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
@@ -593,6 +597,95 @@ a_dictation_at_its_limit_counts_down() {
 # The same hands-free, 30 s after the first ended: the pill keeps its hands-free look.
 a_hands_free_dictation_counts_down() {
   counts_down a_hands_free_dictation_counts_down locked countdown-hands-free 2
+}
+
+# --- Issue 1481: speech stops reading in the middle of a dictation --------------------------------
+# A Mac's loopback buffers take 11.6 s of sound before a send waits (554 KB, measured on
+# 25 December 2026), and the app gives a send up after 10 s more: 16 and 18 s fall between.
+
+# speech_stall <on|off>: the rig's speech stall (rig.rs `SPEECH_STALL`); fails when the rig did not
+# take it.
+speech_stall() {
+  [ "$(rig_post "/rig/speech-stall/$1" | jq -r '.speech_stalls | tostring' 2> /dev/null)" = "$([ "$1" = on ] && echo true || echo false)" ]
+}
+# hold <ms>: a press of the dictation key held that long.
+hold() { [ "$(rig_post "/rig/press/$1" | jq -r '.sent // empty' 2> /dev/null)" = press ]; }
+pill_kind_is() { [ "$(pill_view_now | jq -r '.ok.kind // empty' 2> /dev/null)" = "$1" ]; }
+# stalled_verdict <seconds asked> <seconds until the pill left recording> <audio bytes kept>
+# <message>: recording ended when asked, the audio kept lasts as long (48000 bytes a second), and
+# the connection was given up on as stalled, so the send did wait. Says each fault.
+stalled_verdict() {
+  local bad=0
+  if [ "$2" -gt $(($1 + 3)) ]; then echo "recording ended after $2 s, not $1"; bad=1; fi
+  if [ "${3:-0}" -lt $((($1 - 1) * 48000)) ] || [ "${3:-0}" -gt $((($1 + 2) * 48000)) ]; then
+    echo "$((${3:-0} / 48000)) s of audio kept, not $1"
+    bad=1
+  fi
+  case "$4" in *"nothing went through"*) ;; *) echo "it failed with '$4', not as a stalled connection"; bad=1 ;; esac
+  return "$bad"
+}
+# stalled_ends <hold in ms> <the second recording must end at>: one dictation under the stall, its
+# id left in $stalled. Prints why and fails when it did not end as a dropped connection does.
+stalled_ends() {
+  local was began took
+  clear_pill
+  was=$(newest_failed)
+  if ! speech_stall on; then echo "the rig took no speech stall"; return 1; fi
+  began=$(date +%s)
+  if ! hold "$1" || ! until_n 5 pill_kind_is recording; then echo "the press started no dictation"; return 1; fi
+  if ! until_n 30 pill_kind_is working; then echo "the pill still says recording"; return 1; fi
+  took=$(($(date +%s) - began))
+  if ! until_n 30 newer_failed "${was:-0}"; then echo "no failed dictation was kept"; return 1; fi
+  stalled=$(newest_failed)
+  stalled_verdict "$2" "$took" "$(sql "SELECT audio_bytes FROM dictations WHERE id = $stalled")" \
+    "$(sql "SELECT message FROM dictations WHERE id = $stalled")"
+}
+# AC-1, AC-2: the key goes up at 16 s, when the buffers are full and a send waits. Then speech reads
+# again, and Retry gives that dictation's words.
+a_stalled_dictation_ends_at_the_release() {
+  local t=a_stalled_dictation_ends_at_the_release why=""
+  if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+  # Not in a subshell: it leaves the dictation's id in $stalled.
+  stalled_ends 16000 16 > "$work/stalled.txt" || why=$(cat "$work/stalled.txt")
+  speech_stall off > /dev/null
+  if [ -z "$why" ]; then
+    invoke stall_retry home_retry "{\"id\":$stalled}"
+    answer stall_retry > /dev/null
+    until_n 60 dictation_done "$stalled" \
+      || why="after Retry dictation $stalled is '$(dictation_state "$stalled")', not done"
+  fi
+  until_n 20 pill_settled
+  report "$t" "$why"
+}
+# AC-1: the key stays down past the limit of 18 s, which ends the recording.
+a_stalled_dictation_ends_at_its_limit() {
+  local why=""
+  stalled_ends 30000 18 > "$work/stalled.txt" || why=$(cat "$work/stalled.txt")
+  speech_stall off > /dev/null
+  # The key goes up at 30 s, before the next test's press.
+  sleep 12
+  report a_stalled_dictation_ends_at_its_limit "$why"
+}
+# AC-1, AC-2: Esc at 16 s, with the key still down: gone within 3 s, and nothing kept.
+esc_ends_a_stalled_dictation() {
+  local why="" was
+  clear_pill
+  was=$(sql "SELECT count(*) FROM dictations")
+  if ! speech_stall on; then
+    why="the rig took no speech stall"
+  elif ! hold 19500 || ! until_n 5 pill_kind_is recording; then
+    why="the press started no dictation"
+  else
+    sleep 16
+    invoke stall_esc pill_hands_free '{"stop":false}'
+    if ! until_n 3 pill_settled; then
+      why="3 s after Esc the pill still says '$(pill_text)'"
+    elif [ "$(sql "SELECT count(*) FROM dictations")" != "$was" ]; then
+      why="Esc kept the dictation"
+    fi
+  fi
+  speech_stall off > /dev/null
+  report esc_ends_a_stalled_dictation "$why"
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -5907,6 +6000,8 @@ start_of() {
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
     the_ask_box_waits_out_a_paste) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
+    a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
+    esc_ends_a_stalled_dictation) echo stall ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
