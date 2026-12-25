@@ -6938,7 +6938,7 @@ later_on_several() {
 }
 # AC-22 (R-7, R-16, R-23): ⌘Z on the Done card, by its button, brings the three back as they were,
 # with no alert of them, and the meeting is up again; Close ends it. Then a dictation in the Done
-# card's 5 seconds: its words are pasted, the to-do stays put off, and the meeting is back after both.
+# card's 10 seconds: its words are pasted, the to-do stays put off, and the meeting is back after both.
 later_done_card() {
   local t=later_done_card why start before undone back gone=no inserts at kept pasted after asked title
   remind_begin

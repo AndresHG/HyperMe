@@ -365,7 +365,7 @@ pub enum Step {
         step: crate::event_card::Step,
         said: Option<Said>,
     },
-    /// Later on an alert put its to-dos off: ⌘Z brings them back for 5 seconds. No command, so
+    /// Later on an alert put its to-dos off: ⌘Z brings them back for 10 seconds. No command, so
     /// nothing was said and nothing ends (specs/1291-alerts, R-23).
     PutOff(crate::tasks::PutBack),
 }

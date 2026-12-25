@@ -515,7 +515,7 @@ click shows the choices in the alert itself: 1 to 5 are times, 6 is **Pick a day
 to-do's own time when the alert came before it. Esc goes back. The digits are the alert's only while the
 choices are open: another key or a click elsewhere closes them and reaches the app it was for, and 15
 seconds close them too. A choice puts off all the to-dos the alert shows, never a meeting, which stays up;
-a card says "Put off to 16:50" with ⌘Z for 5 seconds. Pick a day and time opens the quick panel with the
+a card says "Put off to 16:50" with ⌘Z for 10 seconds. Pick a day and time opens the quick panel with the
 cursor in its box, and the alert is back if the panel closes without a day.
 
 ```

@@ -360,6 +360,9 @@ Readings taken where the spec left a choice open:
 - ⌘Z brings the to-dos back as they were and does not raise their alert again: their moments have passed
   (AC-17). Only a meeting that was up comes back.
 - 0 changes nothing in the to-do, so there is no Done card and no ⌘Z.
+- The Done card is #1361's: 10 seconds, and again in full after a dictation. A meeting that waits behind it
+  does not make it leave sooner: #1361's AC-5 names the dictation's own message and a parked Draft, and here the
+  meeting is back after both (AC-22), so the click on Undo is still there after the dictation.
 - After any other key, or a click elsewhere, the alert takes clicks only until it leaves (R-13). After Esc or
   the 15 seconds it holds its keys anew.
 - ⌘K with the choices open does nothing. A choice that arrives just after they closed still counts; a second
