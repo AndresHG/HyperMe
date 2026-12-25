@@ -3933,7 +3933,12 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         )
     };
     match freed {
-        Some(pill::Freed::Held) => rise_held(app),
+        // A held card may no longer apply, and then the panel is still free for what waited behind
+        // it, a deep task's run or question included; with the card up this does nothing.
+        Some(pill::Freed::Held) => {
+            rise_held(app);
+            after_kept_panel(app);
+        }
         Some(pill::Freed::Kept) if !after_kept_panel(app) => rise_held_when_free(app),
         Some(pill::Freed::Kept) | None => {}
     }
