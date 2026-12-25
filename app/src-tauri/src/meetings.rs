@@ -8,7 +8,7 @@
 //! It is off for users until the rest of the piece is there: [`SWITCH`].
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -58,6 +58,8 @@ pub struct MeetingPage {
     pub state: &'static str,
     /// While it records, what the red sign says, if anything.
     pub sign: String,
+    /// It is still recorded, and Delete was pressed: it is deleted when the recording stops.
+    pub to_delete: bool,
     /// The switch "Make the notes" of this meeting (R-55).
     pub notes_by_themselves: bool,
     /// Why that switch cannot be turned on: `press`, `no_server`, or empty when it can.
@@ -324,6 +326,7 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
     let lines = kept.items.iter();
     MeetingPage {
         sign: sign.unwrap_or_default().to_owned(),
+        to_delete: false,
         notes_by_themselves: line_of(&kept.steps, Step::Notes).is_some_and(|line| line.by_itself),
         switch_blocked: blocked(&meeting.start, config),
         steps: kept.steps.iter().filter_map(|l| step(l, config)).collect(),
@@ -472,27 +475,50 @@ pub fn to_do(item: &Item, title: &str, today: Date, now_ms: i64) -> Result<NewTa
     })
 }
 
-/// The meetings of Stop and delete whose question has no answer yet. Their steps wait, those that
-/// were running too. One that is left here only waits, until a press, Home closing or the next
-/// launch.
+/// Why the steps of a meeting wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    /// The question of Stop and delete has no answer yet.
+    Question,
+    /// Delete was pressed, and it is not deleted yet.
+    Delete,
+}
+
+/// The meetings of Stop and delete whose question has no answer yet, and those that are to be
+/// deleted. Their steps wait, those that were running too: a question until it is answered or Home
+/// closes, a Delete until it is done or the user presses to read the meeting or make its notes.
+/// The next launch knows of neither.
 #[derive(Debug, Default)]
-pub struct Asked(Mutex<HashSet<MeetingId>>);
+pub struct Asked(Mutex<HashMap<MeetingId, Wait>>);
 
 impl Asked {
-    fn all(&self) -> MutexGuard<'_, HashSet<MeetingId>> {
+    fn all(&self) -> MutexGuard<'_, HashMap<MeetingId, Wait>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Does not undo a Delete.
     pub fn ask(&self, id: &MeetingId) {
-        self.all().insert(id.clone());
+        self.all().entry(id.clone()).or_insert(Wait::Question);
     }
 
-    pub fn answered(&self, id: &MeetingId) {
+    /// The question was answered with Keep, or left. Does not undo a Delete: a page that was left
+    /// says this late.
+    pub fn kept(&self, id: &MeetingId) {
+        self.all()
+            .retain(|other, wait| other != id || *wait == Wait::Delete);
+    }
+
+    /// Nothing holds this meeting any more.
+    pub fn free(&self, id: &MeetingId) {
         self.all().remove(id);
     }
 
     pub fn waits(&self, id: &MeetingId) -> bool {
-        self.all().contains(id)
+        self.all().contains_key(id)
+    }
+
+    pub fn to_delete(&self, id: &MeetingId) -> bool {
+        self.all().get(id) == Some(&Wait::Delete)
     }
 
     /// Runs `stop`, with the question of Stop and delete open from before it when it `asks`. It stays
@@ -527,19 +553,52 @@ impl Asked {
 
     /// Those left without an answer, which wait no more.
     pub fn left(&self) -> HashSet<MeetingId> {
-        std::mem::take(&mut *self.all())
+        let mut all = self.all();
+        let left = all.iter().filter(|(_, wait)| **wait == Wait::Question);
+        let left = left.map(|(id, _)| id.clone()).collect();
+        all.retain(|_, wait| *wait == Wait::Delete);
+        left
     }
 
-    /// Delete was pressed. That is the answer, also when `delete` fails: closing Home then must
-    /// not send the text of a meeting the user wanted gone. Steps that run wait until it is done.
+    /// Delete was pressed: runs `delete`, or answers `false` while the meeting is `recorded`, and
+    /// then [`Asked::told`] deletes it. Its steps wait until it is gone, also when `delete` fails:
+    /// the text of a meeting the user wanted gone must not be sent.
     pub fn delete(
         &self,
         id: &MeetingId,
+        recorded: impl FnOnce() -> bool,
         delete: impl FnOnce() -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let deleted = delete();
-        self.answered(id);
-        deleted
+    ) -> Result<bool, Error> {
+        // Before looking, so that a recorder that closes it now finds it here.
+        self.all().insert(id.clone(), Wait::Delete);
+        if recorded() {
+            return Ok(false);
+        }
+        delete()?;
+        self.free(id);
+        Ok(true)
+    }
+
+    /// What the recorder said: runs `delete` for those to be deleted that closed, or for all of them
+    /// when the recorder is `gone`, and answers as [`Asked::to_run`].
+    pub fn told(
+        &self,
+        told: &[Told],
+        gone: bool,
+        delete: impl Fn(&MeetingId) -> Result<(), Error>,
+    ) -> Vec<MeetingId> {
+        let closed = |id: &MeetingId| {
+            told.iter().any(
+                |said| matches!(said, Told::Closed(ended) if ended.meeting.as_ref() == Some(id)),
+            )
+        };
+        let mut over: Vec<MeetingId> = self.all().keys().cloned().collect();
+        over.retain(|id| self.to_delete(id) && (gone || closed(id)));
+        for id in &over {
+            // One that fails goes on waiting, and the page offers Delete again.
+            let _ = self.delete(id, || false, || delete(id));
+        }
+        self.to_run(told)
     }
 }
 
@@ -676,6 +735,11 @@ mod mac {
             }
             Ok(steps)
         }
+
+        pub(super) fn delete(&self, id: &MeetingId) -> Result<(), Error> {
+            let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
+            self.store.delete(id, now.whole_milliseconds() as i64)
+        }
     }
 
     const OFF: &str = "Meetings is not on.";
@@ -758,8 +822,9 @@ mod mac {
     async fn press(app: &AppHandle, id: MeetingId, what: Press) -> Result<&'static str, String> {
         let runner = runner(app).ok_or(OFF)?;
         if let Some(meetings) = app.try_state::<Meetings>() {
-            // Whoever presses this keeps the meeting: a question left with no answer has one.
-            meetings.asked.answered(&id);
+            // Whoever presses this keeps the meeting: a question left with no answer has one, and a
+            // Delete that failed is taken back.
+            meetings.asked.free(&id);
         }
         let run = tauri::async_runtime::spawn(async move {
             match what {
@@ -808,7 +873,11 @@ mod mac {
             guests: store.guests(&id).map_err(words)?,
         };
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-        Ok(page(&kept, &config, sign(&app, &id).as_deref()))
+        let sign = sign(&app, &id);
+        Ok(MeetingPage {
+            to_delete: sign.is_some() && meetings.asked.to_delete(&id),
+            ..page(&kept, &config, sign.as_deref())
+        })
     }
 
     /// Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
@@ -832,7 +901,7 @@ mod mac {
     pub fn meetings_go_on(app: AppHandle, id: String) {
         let id = MeetingId(id);
         if let Some(meetings) = app.try_state::<Meetings>() {
-            meetings.asked.answered(&id);
+            meetings.asked.kept(&id);
         }
         run_after(&app, id);
     }
@@ -950,20 +1019,17 @@ mod mac {
     }
 
     /// Deletes a meeting with everything of it but the accepted to-dos (R-42); the page asks once
-    /// before calling. One that is recorded must be stopped first.
+    /// before calling. `false` while it is still recorded: it is deleted when the recording stops,
+    /// and nothing is done with it until then.
     #[tauri::command(async)]
     #[specta::specta]
-    pub fn meetings_delete(app: AppHandle, id: String) -> Result<(), String> {
+    pub fn meetings_delete(app: AppHandle, id: String) -> Result<bool, String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
         let id = MeetingId(id);
-        if sign(&app, &id).is_some() {
-            return Err("Stop the recording first.".to_owned());
-        }
-        let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
-        let now_ms = now.whole_milliseconds() as i64;
+        let recorded = || sign(&app, &id).is_some();
         let deleted = meetings
             .asked
-            .delete(&id, || meetings.store.delete(&id, now_ms));
+            .delete(&id, recorded, || meetings.delete(&id));
         changed(&app);
         deleted.map_err(words)
     }
@@ -1017,8 +1083,9 @@ mod tests {
         }
     }
 
-    /// AC-38 (R-21): Delete was pressed and failed. Home then closes, and no step runs, so the text
-    /// goes nowhere; a question left without an answer still lets them run.
+    /// AC-38 (R-21): Delete was pressed and failed, perhaps while the sound is read. Its steps go on
+    /// waiting, also when Home closes, so the text goes nowhere; a question left without an answer
+    /// still lets them run.
     #[test]
     fn a_delete_that_fails_runs_no_step() {
         let (pressed, left) = (MeetingId("m1".into()), MeetingId("m2".into()));
@@ -1029,12 +1096,49 @@ mod tests {
             kind: ErrorKind::Device,
             message: "no".into(),
         };
-        let failed = asked.delete(&pressed, || {
+        let delete = || {
             assert!(asked.waits(&pressed), "its steps wait while it is deleted");
             Err(error.clone())
-        });
-        assert_eq!(failed, Err(error));
-        assert_eq!(asked.left(), HashSet::from([left]));
+        };
+        let failed = asked.delete(&pressed, || false, delete);
+        assert_eq!(failed, Err(error.clone()));
+        assert_eq!(asked.left(), HashSet::from([left.clone()]));
+        assert!(asked.waits(&pressed) && !asked.waits(&left));
+    }
+
+    /// AC-38 (R-21): Delete while the recorder hangs. The page is left and Home closes, and then the
+    /// recorder closes the meeting, or dies: it is deleted without another question, and no step of
+    /// it runs. Another one that is recorded is left alone.
+    #[test]
+    fn a_delete_waits_for_the_recorder() {
+        let [id, other] = ["m1", "m2"].map(|id| MeetingId(id.into()));
+        let closed = |id: &MeetingId| {
+            Told::Closed(Ended {
+                meeting: Some(id.clone()),
+                why: Why::Stopped,
+            })
+        };
+        for dies in [false, true] {
+            let asked = Asked::default();
+            let deleted = Mutex::new(vec![]);
+            let delete = |id: &MeetingId| {
+                deleted.lock().unwrap().push(id.clone());
+                Ok(())
+            };
+            asked.ask(&id);
+            assert_eq!(asked.delete(&id, || true, || delete(&id)), Ok(false));
+            asked.kept(&id);
+            assert!(asked.left().is_empty());
+            assert!(asked.waits(&id));
+            let ran = asked.told(&[closed(&other)], false, delete);
+            assert_eq!(ran, std::slice::from_ref(&other));
+            assert!(deleted.lock().unwrap().is_empty());
+
+            let told = if dies { vec![] } else { vec![closed(&id)] };
+            assert!(asked.told(&told, dies, delete).is_empty());
+            assert_eq!(*deleted.lock().unwrap(), std::slice::from_ref(&id));
+            assert!(!asked.waits(&id));
+        }
     }
 
     /// AC-38 (R-21): the steps of a meeting that closes run, however it closed, but not while the

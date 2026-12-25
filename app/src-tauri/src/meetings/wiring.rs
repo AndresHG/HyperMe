@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use hyperme_core::config::{Config, ResolvedTask};
 use hyperme_core::meeting::{Hearing, Left};
 use hyperme_core::meeting_keep::delete_old_sound;
-use hyperme_core::meeting_recorder::{Input, MeetingCapture, Recorder};
+use hyperme_core::meeting_recorder::{Input, MeetingCapture, Recorder, Told};
 use hyperme_core::meeting_steps::{Pieces, Steps, StepsHost};
 use hyperme_core::meeting_store::{MeetingId, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -155,17 +155,28 @@ fn record<R: Runtime>(
     let sense = Arc::new(MacCallSense::of_this_mac());
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();
-    let started = waiting.start(recorder, now, move |_shown, told| {
-        if let Some(meetings) = app.try_state::<Meetings>() {
-            for id in meetings.asked.to_run(&told) {
-                run_after(&app, id);
-            }
-        }
-        changed(&app);
+    let started = waiting.start(recorder, now, move |shown, told| {
+        heard(&app, &told, shown.is_none());
     });
     if let Err(e) = started {
         tracing::warn!("meetings: the recorder did not start: {e}");
     }
+}
+
+/// What the recorder said, or that it is `gone`: the meetings that closed are deleted, if that is
+/// what the user pressed, or their steps run.
+fn heard<R: Runtime>(app: &AppHandle<R>, told: &[Told], gone: bool) {
+    if let Some(meetings) = app.try_state::<Meetings>() {
+        let delete = |id: &MeetingId| {
+            meetings.delete(id).inspect_err(|e| {
+                tracing::warn!("a meeting that closed was not deleted: {:?}", e.kind);
+            })
+        };
+        for id in meetings.asked.told(told, gone, delete) {
+            run_after(app, id);
+        }
+    }
+    changed(app);
 }
 
 /// HyperMe quits: a meeting that is recorded closes at once (R-12).
@@ -208,9 +219,12 @@ fn delete_due<R: Runtime>(app: &AppHandle<R>, store: &SqliteMeetingStore) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Mutex;
 
     use hyperme_core::config_file::ConfigFile;
+    use hyperme_core::meeting::Why;
+    use hyperme_core::meeting_recorder::Ended;
     use hyperme_core::meeting_store::{
         Had, MeetingCleanup, MeetingStore, NewMeeting, ReadSide, Sound, StartedBy, Step,
     };
@@ -236,35 +250,75 @@ mod tests {
         assert_eq!(*heard.lock().unwrap(), ["\"meetings\""]);
     }
 
+    /// A new folder for one test.
+    fn folder(name: &str) -> PathBuf {
+        let name = format!("hyperme-app-meetings-{}-{name}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("meetings")).unwrap();
+        dir
+    }
+
+    /// One with no end and no step left, with a second of sound under `sound`.
+    fn begun(store: &SqliteMeetingStore, sound: &Path, started_ms: i64) -> MeetingId {
+        let start = NewMeeting {
+            started_ms,
+            utc_offset_min: 60,
+            started_by: StartedBy::Card,
+            language: "en-US".into(),
+            cleanup: MeetingCleanup::Off,
+            named: None,
+        };
+        let id = store.create(&start, &[]).unwrap();
+        let file = sound_path(sound, &id, TurnSide::Me);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // A header and one second of silence.
+        std::fs::write(file, vec![0u8; 44 + 2 * 16_000]).unwrap();
+        id
+    }
+
+    /// AC-17, AC-38 (R-21): Delete was pressed while the recorder hung. When it closes the meeting
+    /// at last, the meeting and its sound go.
+    #[test]
+    fn a_late_close_deletes_the_meeting() {
+        let dir = folder("late");
+        let sound = dir.join("meetings");
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        app.manage(ConfigFile::new(dir.join("config.toml")));
+        let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+        let launch = open(app.handle(), tasks, sound.clone());
+        launch.expect("the store opened").join().unwrap();
+
+        let meetings = app.state::<Meetings>();
+        let id = begun(&meetings.store, &sound, 1_000);
+        let pressed = meetings
+            .asked
+            .delete(&id, || true, || panic!("not while it is recorded"));
+        assert_eq!(pressed, Ok(false));
+        meetings.store.end(&id, 2_000, &[]).unwrap();
+        let closed = Told::Closed(Ended {
+            meeting: Some(id.clone()),
+            why: Why::Stopped,
+        });
+        heard(app.handle(), &[closed], false);
+        assert_eq!(meetings.store.meeting(&id).unwrap(), None);
+        assert!(!sound_path(&sound, &id, TurnSide::Me).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// AC-16, AC-17: with the switch on, a launch opens the store, deletes the sound of an old
     /// meeting that was read, and closes one that has no end without touching its sound. With
     /// nothing that records, Stop says so. No step is left, so no recognizer is asked.
     #[test]
     fn the_switch_opens_the_meetings() {
-        let dir = std::env::temp_dir().join(format!("hyperme-app-meetings-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = folder("switch");
         let sound = dir.join("meetings");
-        std::fs::create_dir_all(&sound).unwrap();
         let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
         let before = SqliteMeetingStore::open(tasks.clone(), sound.clone()).unwrap();
         let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
         let now_ms = now.whole_milliseconds() as i64;
-        let [old, cut] = [1_000, now_ms].map(|started_ms| {
-            let start = NewMeeting {
-                started_ms,
-                utc_offset_min: 60,
-                started_by: StartedBy::Card,
-                language: "en-US".into(),
-                cleanup: MeetingCleanup::Off,
-                named: None,
-            };
-            let id = before.create(&start, &[]).unwrap();
-            let file = sound_path(&sound, &id, TurnSide::Me);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            // A header and one second of silence.
-            std::fs::write(file, vec![0u8; 44 + 2 * 16_000]).unwrap();
-            id
-        });
+        let [old, cut] = [1_000, now_ms].map(|at| begun(&before, &sound, at));
         before.end(&old, 2_000, &[]).unwrap();
         let run = before.begin(&old, Step::Read, "fake", "fake", false, 3_000);
         let me = ReadSide {

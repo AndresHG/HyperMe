@@ -1,14 +1,14 @@
 //! Spec 1293: the recorder on real files and the real store, with streams that follow a script.
 //! AC-2, AC-6 to AC-9, AC-16, AC-17 and AC-36, their plain part. Every sample says when it was made.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use hyperme_core::call_sense::{AppKey, At, CallSense, Cause, ProcessUse, Reading, Senses};
 use hyperme_core::config::{Config, ResolvedTask};
 use hyperme_core::lang::Lang;
 use hyperme_core::llm::{Event, LanguageModel, Request};
-use hyperme_core::meeting::{CardId, Fault, Hearing, Left, State, Why};
+use hyperme_core::meeting::{CardId, Fault, Hearing, Left, Session, State, Why};
 use hyperme_core::meeting_card::TranscribeCard;
 use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::meeting_recorder::{
@@ -22,7 +22,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::fake_capture::{Act, FakeCapture, said_at};
-use crate::meeting_loop::inbox;
+use crate::meeting_loop::{Inbox, inbox};
 use crate::meeting_store::SqliteMeetingStore;
 use crate::task_store::SqliteTaskStore;
 
@@ -1064,7 +1064,7 @@ fn the_loop_keeps_the_time() {
         recorder,
         || now,
         |shown, _| {
-            if shown.card.is_none() {
+            if shown.is_some_and(|shown| shown.card.is_none()) {
                 open = None;
             }
         },
@@ -1097,11 +1097,80 @@ fn a_recorder_that_dies_shows_nothing() {
     let now = ms(rig.now);
     let recorder = taken(&mut rig);
     let thread = std::thread::spawn(move || {
-        let dies = |shown: &Shown, _| assert!(!shown.recording, "the test says so");
+        let dies = |shown: Option<&Shown>, _| {
+            assert!(
+                !shown.is_some_and(|shown| shown.recording),
+                "the test says so"
+            );
+        };
         waiting.run(recorder, || now, dies);
     });
     assert!(thread.join().is_err(), "it was recording, and died");
     assert_eq!(inbox.shown(), None);
+}
+
+/// Streams that note when they are dropped, and whether something was still to be seen then.
+struct Noted {
+    streams: FakeCapture,
+    inbox: Inbox,
+    notes: Arc<Mutex<Vec<(&'static str, bool)>>>,
+}
+
+impl MeetingCapture for Noted {
+    fn open(&mut self, session: &Session, side: Side) {
+        self.streams.open(session, side);
+    }
+    fn close(&mut self, session: Session) {
+        self.streams.close(session);
+    }
+    fn keep_open(&mut self, session: &Session) {
+        self.streams.keep_open(session);
+    }
+    fn is_open(&self) -> bool {
+        self.streams.is_open()
+    }
+}
+
+impl Drop for Noted {
+    fn drop(&mut self) {
+        let seen = self.inbox.shown().is_some();
+        self.notes.lock().unwrap().push(("streams gone", seen));
+    }
+}
+
+/// R-7: a recorder that dies lets go of its streams first; only then is nothing to be seen, and
+/// then an open page is told.
+#[test]
+fn the_sign_outlives_the_streams() {
+    let rig = Rig::new("loop-order");
+    let (inbox, waiting) = inbox();
+    inbox.give(Input::Tick).unwrap();
+    let notes = Arc::new(Mutex::new(vec![]));
+    let streams = Noted {
+        streams: rig.capture.clone(),
+        inbox: inbox.clone(),
+        notes: notes.clone(),
+    };
+    let files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
+    let sense = Arc::new(Sense(rig.often.clone()));
+    let recorder = Recorder::new(Hearing::Nothing, streams, files, rig.store.clone(), sense);
+    let (now, told) = (ms(rig.now), notes.clone());
+    let thread = std::thread::spawn(move || {
+        waiting.run(
+            recorder,
+            || now,
+            |shown, _| {
+                assert!(shown.is_none(), "the test says so");
+                let seen = inbox.shown().is_some();
+                told.lock().unwrap().push(("told", seen));
+            },
+        );
+    });
+    assert!(thread.join().is_err());
+    assert_eq!(
+        *notes.lock().unwrap(),
+        [("streams gone", true), ("told", false)]
+    );
 }
 
 /// R-7: where nothing can record, a yes is refused, no row is written, and there is nothing for a

@@ -10,6 +10,7 @@
 //! is nothing for a sign to show.
 
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -86,31 +87,22 @@ impl Inbox {
             .map_err(|_| not_ready())
     }
 
-    /// What is to be seen now; `None` before anything happened.
+    /// What is to be seen now; `None` before anything happened, and once the recorder is gone.
     pub fn shown(&self) -> Option<Shown> {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         seen.clone()
     }
 }
 
-/// Leaves nothing to be seen when the thread ends, by a panic too: nothing is recorded any more,
-/// and the sign and the page must not say that it is.
-struct Cleared(Seen);
-
-impl Drop for Cleared {
-    fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-}
-
 impl Waiting {
     /// Records from now on, on a thread of its own that ends with the last [`Inbox`]. `now` is the
-    /// clock of [`At`]. `on` is called there after each change, so it must not wait for the inbox.
+    /// clock of [`At`]. `on` is called there after each change, so it must not wait for the inbox;
+    /// the last time with `None`, when the recorder is gone, after a panic too.
     pub fn start<C, F>(
         self,
         recorder: Recorder<C, F>,
         now: impl Fn() -> At + Send + 'static,
-        on: impl FnMut(&Shown, Vec<Told>) + Send + 'static,
+        on: impl FnMut(Option<&Shown>, Vec<Told>) + Send + 'static,
     ) -> Result<(), Error>
     where
         C: MeetingCapture + Send + 'static,
@@ -127,9 +119,25 @@ impl Waiting {
         self,
         mut recorder: Recorder<C, F>,
         now: impl Fn() -> At,
-        mut on: impl FnMut(&Shown, Vec<Told>),
+        mut on: impl FnMut(Option<&Shown>, Vec<Told>),
     ) {
-        let _cleared = Cleared(self.seen.clone());
+        let record = AssertUnwindSafe(|| self.record(&mut recorder, now, &mut on));
+        let ended = catch_unwind(record);
+        // In this order: the sign shows for as long as a stream may be open (R-7).
+        drop(recorder);
+        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        on(None, vec![]);
+        if let Err(panic) = ended {
+            resume_unwind(panic);
+        }
+    }
+
+    fn record<C: MeetingCapture, F: MeetingFiles>(
+        &self,
+        recorder: &mut Recorder<C, F>,
+        now: impl Fn() -> At,
+        on: &mut impl FnMut(Option<&Shown>, Vec<Told>),
+    ) {
         let mut waiting = VecDeque::new();
         let mut last = None;
         loop {
@@ -160,7 +168,7 @@ impl Waiting {
                 let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
                 *seen = Some(shown.clone());
                 drop(seen);
-                on(&shown, told);
+                on(Some(&shown), told);
                 last = Some(shown);
             }
             if let Some(done) = done {

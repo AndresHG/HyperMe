@@ -7674,7 +7674,7 @@ test('pill-event-card', async ({ page }) => {
 // Spec 1293: Meetings, with invented calls only. `home_sections` lists it only with
 // HYPERME_MEETINGS=1 (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
-  id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '',
+  id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false,
   notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, worthless: '',
   steps: [
     { step: 'read', state: 'done', by: 'Apple', older: false, left_out: 0 },
@@ -7703,7 +7703,7 @@ async function openMeetings(page, view = meeting(), hash = 'meetings/m1', list =
       ],
       meetings_list: list,
       meetings_page: ({ id }) => ({ ...structuredClone(window.__meeting), id }),
-      meetings_accept: true, meetings_remove: true, meetings_put_back: true, meetings_make_mine: true, meetings_switch_notes: true,
+      meetings_accept: true, meetings_remove: true, meetings_put_back: true, meetings_make_mine: true, meetings_switch_notes: true, meetings_delete: true,
       meetings_read_again: 'ran', meetings_change_language: 'ran', meetings_make_notes: 'ran',
     };
   }, { view, list });
@@ -7801,6 +7801,27 @@ test('meeting-stop-and-delete-late', async ({ page }) => {
   expect(await sent(page, 'meetings_go_on')).toEqual([]);
   await question.getByRole('button', { name: 'Keep' }).click();
   await expect.poll(() => sent(page, 'meetings_go_on')).toEqual([{ id: 'm1' }]);
+});
+
+// AC-38 (R-21): Delete while the recorder still hangs. The page stays, says in words that the meeting
+// will be deleted, and asks nothing more; leaving it does not take the Delete back.
+test('meeting-delete-waits-for-the-recorder', async ({ page }) => {
+  await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [] }));
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_stop = () => Promise.reject('The recording did not answer in time.');
+    window.__mockOverrides.meetings_delete = () => ((window.__meeting = { ...window.__meeting, to_delete: true }), false);
+  });
+  await page.getByRole('button', { name: 'Stop and delete' }).click();
+  await page.getByRole('dialog', { name: 'Delete meeting' }).getByRole('button', { name: 'Delete meeting' }).click();
+  const recording = page.locator('#recording');
+  await expect(recording).toContainText('This meeting will be deleted when the recording has stopped.');
+  await expect(recording.getByRole('button')).toHaveCount(0);
+  await expect(recording.getByRole('switch')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.evaluate(() => { location.hash = 'meetings'; });
+  await expect(page.locator('#page-meetings')).toBeVisible();
+  expect(await sent(page, 'meetings_delete')).toEqual([{ id: 'm1' }]);
+  expect(await sent(page, 'meetings_go_on')).toEqual([]);
 });
 
 // AC-38 (R-21): leaving the page with that question open, or before it shows, deletes nothing, and

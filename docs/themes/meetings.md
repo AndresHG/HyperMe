@@ -62,6 +62,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   Off for users: it shows only with `HYPERME_MEETINGS=1`, and without it nothing opens, starts or is deleted.
 - `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` is where the real streams go; until
   then it gives none, so every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
-  begins and no request goes out (`StepsHost::waits`), also when its steps were already running. The card, the red sign and the icon are not there yet.
+  begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
+  A Delete pressed while the recorder hangs is kept, in memory only, and done when the recorder closes the meeting or dies. The card, the red sign and the icon are not there yet.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
