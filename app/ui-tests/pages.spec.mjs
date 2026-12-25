@@ -519,7 +519,7 @@ test('settings-work-it-out', async ({ page }) => {
 
   await page.addInitScript(() => (window.__fit = 'mac'));
   await show('commands');
-  await expect(row).toContainText('on this Mac, so what it reads stays here');
+  await expect(row).toContainText('runs on this Mac, so the events stay here; only the search words and days go to Google');
 });
 
 // Spec 391, R-6, AC-1, AC-17 (QS-4, owner, 4 December 2026): Settings → Shortcuts has the
