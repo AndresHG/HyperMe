@@ -6,3 +6,5 @@ these bytes, so the installed app keeps its identity: never regenerate them from
 
 One line was added by hand since: `NSAudioCaptureUsageDescription`, what macOS shows when a meeting
 first records the sound of the other apps (#1293).
+The words of `NSMicrophoneUsageDescription` were changed by hand too, for meetings: the owner chose
+them on 25 December 2026 (#1293).
