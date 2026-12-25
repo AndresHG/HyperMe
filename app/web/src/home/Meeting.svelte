@@ -426,7 +426,11 @@
         {/if}
         <!-- Above the notes: they were made without what is missing. -->
         {#each missing as sentence (sentence)}<p class="missing">{sentence}</p>{/each}
-        {#if view.sound_gone}<p class="facts">The sound of this meeting is gone. Its text and notes stay.</p>{/if}
+        {#if view.sound_left}
+          <p class="facts">The sound of this meeting could not be deleted yet. HyperMe tries again every day. Its text and notes stay.</p>
+        {:else if view.sound_gone}
+          <p class="facts">The sound of this meeting is gone. Its text and notes stay.</p>
+        {/if}
 
         {#if making}
           <p role="status">Making the notes…</p>

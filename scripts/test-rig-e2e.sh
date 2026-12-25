@@ -1659,6 +1659,53 @@ meet_says_of 1 "a deleted meeting that is sent is seen" 'requests="{\"rig\":3}"'
 meet_says_of 1 "requests that cannot be read prove nothing" 'requests=""' meet_left m1 4 "$left"
 meet_says_of 1 "words left in the store are seen" 'echo "x $MEET_DELETED x" > "$work/data/hyperme.sqlite3"' meet_left m1 4 "$left"
 }
+# #1356: the test of old sound over a real folder and a stand-in for the app, which looks at each
+# change of the setting. `app` is what it does wrong, if anything.
+old_sound() { # <app>
+  (
+    app=$1
+    setup "oldsound-$1" > /dev/null
+    mkdir -p "$(meet_folder m1)" "$(meet_folder other)"
+    echo x > "$(meet_folder m1)/me.wav"
+    echo x > "$(meet_folder other)/me.wav"
+    echo kept > "$work/row"
+    echo today > "$work/age"
+    meet_begin() { echo m1; }
+    meet_says() { :; }
+    meet_stop() { true; }
+    meet_text_is() { true; }
+    meet_steps_over() { true; }
+    meet_kept() { cat "$work/row"; }
+    meet_make_old() { echo old > "$work/age"; echo 1; }
+    meet_report() { if [ -z "$2" ]; then echo ok; else echo "$2"; fi; }
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    meet_keep_sound() {
+      if [ "$app" = eager ]; then echo gone > "$work/row"; fi
+      if [ "$app" != never ] && [ "$(cat "$work/age")" = old ]; then
+        if [ "$app" != once ] || [ "$(cat "$work/row")" = kept ]; then rm -rf "$(meet_folder m1)" 2> /dev/null; fi
+        if [ "$app" = all ] && [ ! -e "$(meet_folder m1)" ]; then rm -rf "$(meet_folder other)" 2> /dev/null; fi
+        echo gone > "$work/row"
+      fi
+      true
+    }
+    page_has() {
+      local says=""
+      if [ "$(cat "$work/row")" = gone ]; then
+        says=$MEET_SOUND_GONE
+        if [ -e "$(meet_folder m1)" ] && [ "$app" != lies ]; then says=$MEET_LEFT; fi
+      fi
+      [ "$2" = "$says" ]
+    }
+    old_meeting_sound_goes_and_a_failure_is_said
+  )
+}
+for case in "well|ok" "never|at 31 days its sound is 'kept'" "eager|sound of today was deleted" \
+  "lies|the page does not say that its sound could not be deleted" \
+  "once|it was not tried again: 1 files are left" "all|other meetings had 1 files, and now 0"; do
+  said=$(old_sound "${case%%|*}")
+  if [ "$said" = "${case#*|}" ]; then pass "#1356: old sound, app '${case%%|*}'"; else fail "#1356: old sound, app '${case%%|*}' (it said: '$said')"; fi
+done
 # PR 1091's run 50417365391: after automatic_config the config names the cleanup stand-in's port
 # twice, and the end check read `auto`'s Keychain count as none. The rig's reads still reach it.
 auto_url=$(

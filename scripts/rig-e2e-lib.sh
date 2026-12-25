@@ -177,6 +177,8 @@ tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
 # AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
 # last, since its card and its row are nobody else's.
 tests="$tests a_whole_meeting close_on_the_card_is_a_no no_sign_no_recording dictated_words_stay_out"
+# #1356: the sound of a meeting made 31 days old; last, since it changes how long all sound is kept.
+tests="$tests old_meeting_sound_goes_and_a_failure_is_said"
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
 # System Settings and a save panel come to the front.
 tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
@@ -6563,6 +6565,64 @@ dictated_words_stay_out_fault() {
   until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || echo "the page shows as said: '$(meet_text)'"
 }
 
+# 1356 (AC-1, AC-3; spec 1293, R-40, R-43): a shorter time leaves the sound of today. The dates of
+# that meeting are then put 31 days back, and its folder locked: at 30 days its sound is due and
+# cannot be deleted, which the page says. Unlocked, the next look deletes it, and the page says that
+# it is gone. Its text stays, and so does every other meeting's sound. Each change of the setting
+# looks at once, as the daily job does (wiring.rs, tidy).
+MEET_LEFT="The sound of this meeting could not be deleted yet."
+MEET_SOUND_GONE="The sound of this meeting is gone."
+meet_keep_sound() { # <how long>: false when the setting was not taken
+  invoke meet_keep settings_set "{\"section\":\"meetings\",\"key\":\"keep_sound\",\"value\":\"$1\"}"
+  [ "$(answer meet_keep)" = '{"ok":null}' ]
+}
+meet_kept() { task_db "SELECT sound FROM meeting WHERE id = '$1'"; } # <id>
+meet_marked_gone() { [ "$(meet_kept "$1")" = gone ]; }
+meet_no_folder() { [ -d "$(meet_folder)" ] && [ ! -e "$(meet_folder "$1")" ]; }
+meet_make_old() { # <id>: as if it had been 31 days ago; prints how many meetings that changed
+  sqlite3 "${data_dir:-$work/data}/hyperme.sqlite3" ".timeout 5000" \
+    "UPDATE meeting SET started_ms = started_ms - 2678400000, ended_ms = ended_ms - 2678400000
+     WHERE id = '$1' AND ended_ms IS NOT NULL; SELECT changes();" 2> /dev/null
+}
+old_meeting_sound_goes_and_a_failure_is_said() {
+  local why
+  why=$(old_meeting_sound_goes_and_a_failure_is_said_fault)
+  [ ! -d "$(meet_folder)" ] || find "$(meet_folder)" -type d -exec chmod 700 {} +
+  meet_keep_sound 30-days || why="${why:-the setting could not be put back}"
+  meet_report old_meeting_sound_goes_and_a_failure_is_said "$why"
+}
+old_meeting_sound_goes_and_a_failure_is_said_fault() {
+  local id all others
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM" || { echo "it was not read: '$(meet_text)'"; return; }
+  until_n 15 meet_steps_over || { echo "its steps did not end"; return; }
+  all=$(meet_files)
+  others=$((all - $(meet_files "$id")))
+  if [ "$others" -ge "$all" ]; then echo "it has no sound to delete"; return; fi
+
+  meet_keep_sound 7-days || { echo "7 days was not taken: $(answer meet_keep)"; return; }
+  sleep 3
+  if [ "$(meet_kept "$id")" != kept ] || [ "$(meet_files)" != "$all" ]; then echo "sound of today was deleted"; return; fi
+
+  [ "$(meet_make_old "$id")" = 1 ] || { echo "its dates could not be put back"; return; }
+  chmod 000 "$(meet_folder "$id")" || { echo "its folder could not be locked"; return; }
+  meet_keep_sound 30-days || { echo "30 days was not taken: $(answer meet_keep)"; return; }
+  until_n 15 meet_marked_gone "$id" || { echo "at 31 days its sound is '$(meet_kept "$id")'"; return; }
+  if meet_no_folder "$id"; then echo "the lock did not hold, so nothing can be seen to fail"; return; fi
+  until_n 10 page_has home "$MEET_LEFT" || { echo "the page does not say that its sound could not be deleted"; return; }
+  if page_has home "$MEET_SOUND_GONE"; then echo "the page says that the sound is gone, and it is there"; return; fi
+
+  chmod 700 "$(meet_folder "$id")"
+  meet_keep_sound 7-days || { echo "7 days was not taken again: $(answer meet_keep)"; return; }
+  until_n 15 meet_no_folder "$id" || { echo "it was not tried again: $(meet_files "$id") files are left"; return; }
+  until_n 10 page_has home "$MEET_SOUND_GONE" || { echo "the page does not say that the sound is gone"; return; }
+  if ! meet_text_is "Others: $MEET_THEM"; then echo "its text changed: '$(meet_text)'"; return; fi
+  if [ "$(meet_files)" != "$others" ]; then echo "other meetings had $others files, and now $(meet_files)"; fi
+}
+
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
 # for a test that runs in whichever is running.
 start_of() {
@@ -6612,6 +6672,7 @@ start_of() {
     meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
     a_deleted_meeting_is_neither_read_nor_sent) echo meetings ;;
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
+    old_meeting_sound_goes_and_a_failure_is_said) echo meetings ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
