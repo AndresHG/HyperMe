@@ -29,6 +29,9 @@ Shipped with no step here, and why:
   what CI runs when (PRs 1242, 1253 and 1423): nothing a person sees.
 - #1360, only listed open-weight models through OpenRouter in the project's own runs: the app never
   calls that code.
+- #1477, macOS 14.2 as the stated minimum: `scripts/macos-minimum.sh` reads the built program in the App
+  start job, and before the DMG in a release. Nobody tried HyperMe on a Mac older than 14.2, so what
+  macOS says there (AC-2) is not checked.
 - #1481's other cases have no check of the running app, and nothing was tried on a real network.
   Tests with stand-ins cover a network back within ten seconds (`a_stall_that_ends_loses_no_audio`,
   `a_stalled_send_is_a_drop_and_a_slow_one_is_not`; the second also covers the fallback provider
