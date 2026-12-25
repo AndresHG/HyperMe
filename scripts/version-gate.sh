@@ -822,6 +822,7 @@ def main():
 # again. Every file at the root but Markdown is here too (rust-toolchain.toml, deny.toml, ...).
 SHIPS = ["app/*", "crates/*", ".cargo/*", ".config/*", "*.rs",
          "scripts/bundle-macos.sh", "scripts/release-macos.sh", "scripts/release-symbols.sh",
+         "scripts/macos-minimum.sh",
          "scripts/signing.sh", "scripts/create-signing-identity.sh", "scripts/ci-quarantine.sh",
          "scripts/version-gate.sh", "scripts/release-may-differ.txt", "scripts/ci-docs-only.sh",
          "scripts/candidate-record.sh", "scripts/hands-on.sh", "scripts/rig-ledger.sh",
