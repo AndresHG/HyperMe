@@ -398,6 +398,47 @@ Known and left, each rare:
   `pill-permission-card-*`, `pill-card`, `pill-card-mail`, `pill-card-mail-off` and `pill-day-mail-off`, light
   and dark.
 
+## Slice 5: by voice
+
+Built on `feat/1291-voice-reminders`, on top of slice 4 (AC-23 to AC-26, and the voice part of AC-17, whose
+test came with slice 3).
+
+The costly failures to tell the reviewers: a reminder for the wrong time or on the wrong to-do without saying
+so; a command that worked before read as a reminder; a to-do that disappears.
+
+**What is already there and is only used:** the reader of R-43 and its table of phrases (`commands/remind.rs`,
+`Reading::Reminder`; AC-25's first half), `Task::put_off`, the "which one?" card, the Done card and its undo.
+
+1. The tools: `add_tasks` and `update_task` gain `remind` and `remind_iso` (the words, and the model's value, as
+   `due` has), and the `task` of `update_task` may be `it`. The tasks row gains "recuérdamelo" and its forms,
+   which "recuérdame" does not match.
+2. `task_actions::plan` reads the reminder, and asks what is not clear: which to-do, then when. `apply` writes
+   it with `Task::put_off`.
+3. `tasks/it.rs`: what "it" is, in R-42's order, from what the app saw: the alert, and what was said.
+4. The card says the time: "Put off to 17:00", or "Call Ana · reminder Thu 3 Dec, 09:00" for a new to-do.
+5. Voice commands use the app's clock, as the to-dos do, so that a test can move it.
+6. AC-26's 40 phrases and what runs them, not run: it is paid.
+
+Readings taken where the spec left a choice open:
+
+- With "remind me" ("recuérdame", "que no se me olvide", "set a reminder" and the like) a time the model
+  puts as the due time or the day is still the reminder (R-40), unless the words before it say it is a deadline
+  ("due Friday", "by Friday", "para el viernes"). Without them nothing is a reminder, whatever the model
+  says: its `remind` is then read as a day or a due time, as before.
+- The words are read by HyperMe. Only words it cannot read take the model's value, as due dates do, and the card
+  shows the time. A time already past, or words that were not said, open the choices.
+- "Later" with a to-do that is not on the list yet asks first, and adds it with the answer. Esc adds nothing.
+- The card has the choices 1 to 5. "Pick a day and time" is not there: a to-do that is not saved yet has nothing
+  for that field to open on, and the user can say the time.
+- "Remind me of the budget" with no time asks too; "remind me to call Ana" with no time adds the to-do, as before.
+- "It" with more than three to-dos to choose from says so and asks for a name, as any name that fits too many.
+- "The one added or changed by voice" is one only when it is the only one in the 5 minutes; with two, it asks.
+  One finished by voice is not "it".
+- "It" means a to-do only in a reminder. "Move it to Monday" and "done with it" are as before.
+- "Remind me of the budget" with no such to-do says that no task matches and adds none, as any other change.
+- The day's count of moved to-dos does not count those put off by voice, as it does not count a day given by voice.
+- Offline nothing changes: the words are saved as a to-do, with "Check the date".
+
 ## Slice 6: meetings with Google's reminders
 
 Two parts. The first needs no Mac; the second is what a person sees.
