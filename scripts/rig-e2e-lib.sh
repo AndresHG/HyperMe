@@ -6378,6 +6378,9 @@ half_of_start() {
   case "$1" in
     main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
     paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
+    # Named ahead of their tests, so that the branches of 0.4 don't each change this list.
+    meetings | giveway | deep) echo 1 ;;
+    rebuild | selected | deepred) echo 2 ;;
     tabturn | panel-twelve | websheet | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
     idle | size | update | cards | hidden | countdown | stall) echo 2 ;;
     *) return 1 ;;
