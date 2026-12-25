@@ -150,14 +150,18 @@
     </div>
   </div>
   <!-- What a question sends (spec 271, R-14 and R-15). The command router may read it first, and Chat
-       may have a provider of its own (#1567). -->
+       and Email have a provider each in config.toml, which Settings does not show (#1567, #1571). -->
   <div class="row" data-words="chat question answers provider">
     <div class="what">
       Questions to Hyper<small
-        >HyperMe may first send a question to the Voice commands provider, as it does a command, to tell what you are asking for. To answer it,
-        HyperMe sends your question, the earlier messages of that chat, the date, time and time zone, and your dictionary to the provider set for
-        “Chat and questions”. In a chat about your day or week, it also sends the titles and times of your meetings and to-dos, and which to-dos are
-        done or dropped. A chat about a mail goes to the provider set for “Email” instead.</small
+        >HyperMe may first send a question to the Voice commands provider, as it does a command, to tell what you are asking for.</small
+      ><small
+        >To answer it, HyperMe sends your question, the earlier messages of that chat, the date, time and time zone, and your dictionary to the
+        provider config.toml sets for Chat under [models]: Groq, unless you changed it.</small
+      ><small
+        >In a chat about your day or week, it also sends the titles and times of your meetings and to-dos, and which to-dos are done or dropped.</small
+      ><small
+        >A chat about a mail goes to the provider set there for Email instead: also Groq, unless you changed it.</small
       >
     </div>
   </div>
@@ -167,8 +171,11 @@
     <div class="what">
       Searches in your accounts<small
         >When a ticket's card opens, HyperMe searches that GitHub or Linear account for similar issues with the ticket's title, before you press
-        Enter. When an event's card opens, it may ask your Google Calendar for that day's events, to find clashes. If you ask for a mail summary and
-        no mail on this Mac matches, it searches your Gmail with your words.</small
+        Enter.</small
+      ><small
+        >When an event's card opens, HyperMe may ask your Google Calendar for that day's events, to find clashes.</small
+      ><small
+        >If you ask for a mail summary and no mail on this Mac matches, HyperMe searches your Gmail with your words.</small
       >
     </div>
   </div>
