@@ -1604,8 +1604,8 @@ open_sides() { if [ $(($1 % 2)) = 1 ]; then echo web; echo native; else echo nat
 # when the native panel's ordinary opens are slower at the median by more than OPEN_MS_MARGIN, or
 # when an open is missing: a start short of one may have lost its first. The first opens are
 # reported, never judged: with six a side, two equal panels can differ by 114 to 153 ms (the
-# simulation of 25 December 2026). Always says both medians and their difference; the interval is
-# a bootstrap's, the opens drawn again 4000 times. Slice 7 takes the web panel away; its recorded
+# simulation of 25 December 2026, in #1330). Always says both medians and their difference; the interval is
+# a bootstrap's, the opens drawn again 4000 times, with no regard to which start they came from. Slice 7 takes the web panel away; its recorded
 # numbers (docs/results/) then stand in for the first side.
 panel_open_verdict() {
   python3 -I - "$1" "$OPEN_MS_STARTS" "$OPEN_MS_OPENS" "$OPEN_MS_MARGIN" << 'PY'

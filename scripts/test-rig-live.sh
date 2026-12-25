@@ -1756,9 +1756,11 @@ expect 0 "AC-13: and names its start" says "native, start 4: 10 of 11 opens time
 opens native 120.0 45.0 55.0
 rm "$scratch/open-ms-native-6.tsv"
 open_case 1 "AC-13: a start with no times is red"
+expect 0 "AC-13: and names it" says "native, start 6: 0 of 11 opens timed"
 opens native 120.0 45.0 55.0
-echo x >> "$scratch/open-ms-native-2.tsv"
+sed -i.bak '$s/.*/x/' "$scratch/open-ms-native-2.tsv"
 open_case 1 "AC-13: a time that is no number is red"
+expect 0 "AC-13: and its start does not count" says "native, start 2: 0 of 11 opens timed"
 enough_opens() { [ $((OPEN_MS_STARTS * OPEN_MS_OPENS)) -ge 60 ] && [ "$OPEN_MS_STARTS" -ge 6 ]; }
 expect 0 "AC-13 (the coordinator, 25 December 2026): at least 60 ordinary opens and 6 first ones a side" enough_opens
 open_order() { [ "$(for s in 1 2 3 4; do open_sides "$s"; done | paste -sd ' ' -)" = "web native native web web native native web" ]; }

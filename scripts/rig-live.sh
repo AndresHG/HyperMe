@@ -1098,7 +1098,8 @@ hover="$work/hover"
 panel_look="$work/look/panel-results.txt"
 : > "$panel_look"
 # look_panel <name> <tree>: the panel's capture, without what changes with the day; none when the tree
-# does not say where that is.
+# does not say where that is. HyperMe's day starts at 04:00: a run between 00:00 and 04:00 on the
+# runner's clock (UTC) sees the day before, without the seeded event, so it has no captures.
 look_panel() {
   local ignored
   windows_now "$1"

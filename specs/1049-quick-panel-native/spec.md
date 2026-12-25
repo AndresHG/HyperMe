@@ -508,8 +508,8 @@ bar: 32.7 ms at the median from 14 timed opens on the owner's Mac on 4 December 
 the slowest (taken to be the first open, which loads the sheet's code; not recorded as such)
 (`docs/results/2026-12-04-quick-sheet-live-check.md`).
 
-- R-18. Click on Hyper to the panel's first frame with content shall be slower than the web panel's
-  by no more than one frame (16.7 ms) at the median, on each machine it is measured on; the first
+- R-18. Click on Hyper to the panel's first frame with content shall be at most one frame (16.7 ms)
+  slower than the web panel's at the median, on each machine it is measured on; the first
   open is measured and reported, not judged. *(The coordinator, 25 December 2026, changed after
   seeing results: it said "no slower at the median and on the first open". Live run 51713773706 had
   57.0 ms against 56.2 and 59.3 against 53.0, and first opens of 355 ms against 252 and 114 against
