@@ -42,6 +42,7 @@ use rmcp::{ClientHandler, ErrorData, Peer, RoleClient, ServiceError};
 use time::Date;
 use tokio::sync::Mutex;
 
+use crate::chat::direct_on_this_mac;
 use crate::oauth::{AccessToken, OAuthClient, OAuthError};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -370,6 +371,15 @@ fn same_origin(url: &str) -> reqwest::redirect::Policy {
     })
 }
 
+/// The HTTP client for the server at `url`, on `builder`. A connector on this Mac gets the user's
+/// words too, so it uses no proxy (issue #1407).
+fn client(url: &str, builder: reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client> {
+    direct_on_this_mac(builder, url)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .redirect(same_origin(url))
+        .build()
+}
+
 impl RemoteServer {
     pub fn new(
         id: &str,
@@ -378,11 +388,7 @@ impl RemoteServer {
         log: Arc<dyn RequestLog>,
         today: Today,
     ) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(same_origin(url))
-            .build()
-            .unwrap_or_default();
+        let http = client(url, reqwest::Client::builder()).unwrap_or_default();
         RemoteServer {
             id: id.to_owned(),
             url: url.to_owned(),
@@ -1175,5 +1181,29 @@ pub fn listed_tool(tool: &Tool) -> ListedTool {
         name: tool.name.to_string(),
         description: tool.description.as_deref().unwrap_or_default().to_owned(),
         input_schema: serde_json::Value::Object(tool.input_schema.as_ref().clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::chat::proxy_test;
+
+    /// Issue #1407: a connector on this Mac is reached with no proxy, one elsewhere through it.
+    #[tokio::test]
+    async fn only_a_connector_on_this_mac_is_reached_without_the_proxy() {
+        let (local, local_seen) = proxy_test::server().await;
+        let (proxy, proxy_seen) = proxy_test::server().await;
+        for url in [
+            format!("{local}/mcp"),
+            "http://example.invalid/mcp".to_owned(),
+        ] {
+            let client = super::client(&url, proxy_test::through(&proxy)).unwrap();
+            client.post(&url).send().await.unwrap();
+        }
+        assert_eq!(*local_seen.lock().unwrap(), ["POST /mcp HTTP/1.1"]);
+        assert_eq!(
+            *proxy_seen.lock().unwrap(),
+            ["POST http://example.invalid/mcp HTTP/1.1"]
+        );
     }
 }
