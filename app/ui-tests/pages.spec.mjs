@@ -8976,7 +8976,8 @@ test('meeting-asks-again-after-a-quit', async ({ page }) => {
 });
 
 // AC-17 (R-21): a Keep that could not be written down says so and leaves the page usable; the next
-// time the page opens it asks again.
+// time the page opens it asks again. AC-8 (R-17): an update waits for that page, so each time it is
+// left it says so, also when it was left before its answer came.
 test('meeting-keep-not-written-asks-again', async ({ page }) => {
   await openMeetings(page, meeting({ ...unmade, state: 'to_read', turns: [], asks_again: true }));
   await page.evaluate(() => {
@@ -8988,8 +8989,21 @@ test('meeting-keep-not-written-asks-again', async ({ page }) => {
   await expect(question).toHaveCount(0);
   await page.evaluate(() => { location.hash = 'meetings'; });
   await expect(page.locator('#page-meetings')).toBeVisible();
+  await expect.poll(() => sent(page, 'meetings_go_on')).toEqual([{ id: 'm1' }]);
   await page.evaluate(() => { location.hash = 'meetings/m1'; });
   await expect(question).toBeVisible();
+  await page.evaluate(() => { location.hash = 'meetings'; });
+  await expect.poll(async () => (await sent(page, 'meetings_go_on')).length).toBe(2);
+
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_page = () => new Promise((done) => (window.__finish = () => done(window.__meeting)));
+    location.hash = 'meetings/m1';
+  });
+  await page.waitForFunction(() => window.__finish);
+  await page.evaluate(() => { location.hash = 'meetings'; });
+  await expect(page.locator('#page-meetings')).toBeVisible();
+  await page.evaluate(() => window.__finish());
+  await expect.poll(() => sent(page, 'meetings_go_on')).toEqual([{ id: 'm1' }, { id: 'm1' }, { id: 'm1' }]);
 });
 
 // AC-38 (R-21): leaving the page with that question open, or before it shows, deletes nothing, and
