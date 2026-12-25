@@ -201,7 +201,8 @@ pub struct EventRow {
     pub colour: u8,
     /// "09:00–09:30", or "All day".
     pub time: String,
-    /// The day and time for the details popover: "Thu 3 Dec, 09:00–09:30".
+    /// The day and time for the details popover: "Thu 3 Dec, 09:00–09:30", or "Wed 2 Dec – Fri 4
+    /// Dec, All day".
     pub when: String,
     /// A web link that is a meeting: **Join**.
     pub join: bool,
@@ -252,6 +253,21 @@ pub struct DayView {
     pub now: Option<u16>,
 }
 
+/// Where Week draws one all-day event of the range (issue #1378). The event itself is in the
+/// `all_day` of its first day, by its key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct EventBar {
+    pub key: String,
+    /// Its first day in `days`, from 0, and how many days it covers there.
+    pub first: u16,
+    pub days: u16,
+    /// Its row, from 0, the same on every day.
+    pub row: u16,
+    /// It goes on before the range, or after it: the bar is cut at that edge.
+    pub before: bool,
+    pub after: bool,
+}
+
 /// The shown range as the page draws it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct RangeView {
@@ -260,6 +276,8 @@ pub struct RangeView {
     /// "Thursday 3 December 2026", or "1 – 7 December 2026".
     pub title: String,
     pub days: Vec<DayView>,
+    /// The all-day events of `days` as bars, by first day, then the longer (issue #1378).
+    pub bars: Vec<EventBar>,
     /// The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15).
     pub outside: bool,
     /// Its fetch has answered and is held (or nothing needs fetching).
@@ -317,6 +335,14 @@ fn event_row(event: &Event, day: Date, accounts: &[Account], zone: &dyn Zone) ->
             local_hhmm(event.end, zone)
         )
     };
+    // An all-day event of several days says its own first and last, also when the range shown
+    // has only some of them (issue #1378).
+    let (first, last) = calendar::event_days(event, zone);
+    let on = if event.all_day && first < last {
+        format!("{} – {}", short_day(first), short_day(last))
+    } else {
+        short_day(day)
+    };
     let place = accounts.iter().position(|a| a.id == event.account);
     let url = event.url.as_deref().unwrap_or_default();
     let web = url.starts_with("https://");
@@ -329,7 +355,7 @@ fn event_row(event: &Event, day: Date, accounts: &[Account], zone: &dyn Zone) ->
                 .clone()
         }),
         colour: u8::from(place.is_some_and(|at| at % 2 == 1)),
-        when: format!("{}, {time}", short_day(day)),
+        when: format!("{on}, {time}"),
         time,
         join: web && !is_google_page(url),
         google: web && is_google_page(url),
@@ -429,6 +455,22 @@ pub fn day_views(days: &[Day], today: Date, accounts: &[Account], zone: &dyn Zon
                 })
                 .collect(),
             now: d.now,
+        })
+        .collect()
+}
+
+/// The bars of laid-out days (issue #1378).
+fn event_bars(days: &[Day], zone: &dyn Zone) -> Vec<EventBar> {
+    let small = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+    calendar::bars(days, zone)
+        .into_iter()
+        .map(|b| EventBar {
+            key: event_key(&b.event),
+            first: small(b.first),
+            days: small(b.days),
+            row: small(b.row),
+            before: b.before,
+            after: b.after,
         })
         .collect()
 }
@@ -634,6 +676,7 @@ pub async fn read_range<S: Source>(
         to: to.to_string(),
         title: title(from, to),
         days: day_views(&days, today, accounts, zone),
+        bars: event_bars(&days, zone),
         outside,
         fetched,
         stale,
@@ -1288,6 +1331,71 @@ mod tests {
         assert_eq!(day.now, Some(11 * 60 + 20));
         assert_eq!(view.title, "Tuesday 1 December 2026");
         assert!(!view.outside && view.fetched);
+    }
+
+    // #1378 AC-2, AC-9: Week gets one bar for an all-day event that began before it, found by its
+    // key in its first day's list; its details say the event's own days, in Week and in Day, and
+    // those of a one-day event its day.
+    #[tokio::test]
+    async fn week_bars_and_their_days() {
+        let mut trip = event(
+            "google:work",
+            "trip",
+            "Trip to Lisbon",
+            utc_datetime!(2026-11-28 23:00),
+            utc_datetime!(2026-12-02 23:00),
+        );
+        trip.all_day = true;
+        let mut offsite = event(
+            "google:work",
+            "off",
+            "Offsite",
+            utc_datetime!(2026-12-01 23:00),
+            utc_datetime!(2026-12-02 23:00),
+        );
+        offsite.all_day = true;
+        let night = event(
+            "google:work",
+            "night",
+            "Night deploy",
+            utc_datetime!(2026-12-02 22:00),
+            utc_datetime!(2026-12-03 00:00),
+        );
+        let fake = Fake {
+            cache: vec![trip, offsite, night],
+            ..Fake::default()
+        };
+        let slot = Mutex::new(Slot::default());
+        let work = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 11 - 30), date!(2026 - 12 - 07));
+        let view = read(&slot, &fake, &work, from, to, false).await;
+        let bar = |key: &str, first, days, row, before| EventBar {
+            key: key.to_owned(),
+            first,
+            days,
+            row,
+            before,
+            after: false,
+        };
+        assert_eq!(
+            view.bars,
+            [
+                bar("google:work/trip", 0, 3, 0, true),
+                bar("google:work/off", 2, 1, 1, false),
+            ]
+        );
+        let whens =
+            |day: &DayView| -> Vec<String> { day.all_day.iter().map(|e| e.when.clone()).collect() };
+        let own = "Sun 29 Nov – Wed 2 Dec, All day";
+        assert_eq!(whens(&view.days[0]), [own]);
+        assert_eq!(whens(&view.days[2]), [own, "Wed 2 Dec, All day"]);
+        // A timed event over midnight says the day of each of its blocks, as before.
+        let block = |day: usize| view.days[day].timed[0].event.as_ref().unwrap().when.clone();
+        assert_eq!(block(2), "Wed 2 Dec, 23:00–01:00");
+        assert_eq!(block(3), "Thu 3 Dec, 23:00–01:00");
+        let (from, to) = (date!(2026 - 12 - 02), date!(2026 - 12 - 03));
+        let day = read(&slot, &fake, &work, from, to, false).await;
+        assert_eq!(whens(&day.days[0]), [own, "Wed 2 Dec, All day"]);
     }
 
     // AC-4: Day view of Wednesday draws no line; the 9:00 event of Tuesday is past at 11:20.

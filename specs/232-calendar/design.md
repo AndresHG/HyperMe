@@ -71,7 +71,9 @@ per day: all-day events; tasks with no time; timed items (events, and tasks with
 30-minute item for layout) with their start and end in minutes from midnight, and for overlapping
 items a column index and a column count (greedy: sort by start, then by longer first; place each in the first free column of its
 cluster). Events that cross midnight are cut at the day's edge on each day. Cancelled events are
-dropped. A daylight-saving day has 23 or 25 hours; positions use the local wall clock. Pure and
+dropped. For Week, `bars` gives each all-day event of those days once (#1378): its first day in the
+range, how many days, its row (by first day shown, then the longer, then title, account and id; the
+first row free on all its days) and whether it goes on before or after the range. A daylight-saving day has 23 or 25 hours; positions use the local wall clock. Pure and
 portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
 
 ## Week view
@@ -83,8 +85,14 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
   account filter is #1376.)
 - Day heads: weekday in `--text-subheadline`, date in `--text-title1` regular; today's date in a
   filled 36 pt `--color-accent-strong` circle with `--color-on-accent` text, as Google marks it.
-- Strip: per day, all-day events as small bars, then the day's tasks without a due time as compact
-  `TaskRow`s (circle and title). The strip grows to its tallest day, up to four rows, then "+3 more" opens Day view.
+- Strip (#1378): each all-day event is one bar over its days in the week, in one row, its title once;
+  a cut end is straight and against the week's edge, an own end rounded with a 4 pt gap. The day's tasks
+  without a due time are compact `TaskRow`s (circle and title) in the rows the bars leave free. The
+  strip grows to its tallest day, up to four rows. A day with a bar past the fourth row, or with more
+  tasks than free rows, has "+N more" on the fourth, which opens Day view; a bar that would be there
+  is hidden on all its days, never on some, and each of them counts it. So one task can hide a bar all
+  week. A hidden item reached with ↓ shows on a fifth row while it is selected (`stripOf`,
+  `calendar.ts`).
 - Grid: the hour window of R-3a, 10 rows that share the grid's height (at least 24 pt each), hour labels at the left in `--text-caption`,
   `--color-separator` lines. Events are solid blocks with `--radius-small` and white words (#1363):
   `--color-accent-strong` for the first connected account, `--color-blue-strong` for the second, a
@@ -194,7 +202,8 @@ Spanish follows the command's language, as other cards do.
 ## Test plan
 
 - Core: the range model, overlap columns, week maths with a fake clock and zones, a week across the
-  end of daylight saving (Europe/Madrid, last Sunday of October), an all-day event spanning two days,
+  end of daylight saving (Europe/Madrid, last Sunday of October), an all-day event over several days and
+  its bar at each edge of the week,
   an event crossing midnight.
 - App: commands against the fake MCP server: no call on open, one call per range stopped on, stale
   answers dropped, nothing written to SQLite for a fetched range and no event title in the trace

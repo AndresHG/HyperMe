@@ -68,8 +68,10 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
   the last view between openings, on the Rust side (spec 98 R-24: nothing in web storage). The
   section opens on today in that view.
 - R-3. **Week** shall show seven day columns, Monday first, under a row of day heads (weekday and
-  date, today marked in the accent with its number in a filled circle). Above the hours, a strip per
-  day holds that day's all-day events, then that day's tasks without a due time (R-7). Below, a time
+  date, today marked in the accent with its number in a filled circle). Above the hours, a strip
+  holds the all-day events, each one bar over all its days in the week, in the same row every day and
+  cut at the week's edge where the event goes on (#1378), and each day's tasks without a due time in
+  that day's free rows (R-7). Below, a time
   grid with an hour per row shows timed events as blocks from start to end, and tasks with a due
   time as a short task chip at that time; items that overlap share the column's width side by side.
   The grid shows the hour window of R-3a, not the whole day.
@@ -86,7 +88,8 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
 - R-6. Each event shall show its time (or "All day") and title, and, when more than one account is
   connected, the account label as a word, never colour alone (DESIGN.md "Colour"). In a block or
   bar too small for them beside the title, the account goes first, then the end time and the start;
-  the tooltip and the details always have them (#1363). An event with a
+  the tooltip and the details always have them (#1363); those of an all-day event of several days say
+  its own first and last day, "Wed 25 Nov – Fri 27 Nov, All day" (#1378). An event with a
   meeting link shows **Join**. Cancelled events are not shown.
 - R-7. Tasks shall show by their day only (CAL-2): no task is tied to an event, and the section adds
   no link between them. To-dos reach meetings only through contexts, after 1.0 (`CLAUDE.md`,
@@ -191,7 +194,8 @@ below (D-10).
 
 - R-22a. Every action shall have a key and be reachable by Tab (DESIGN.md "Keyboard"): D and W
   views; ← → or J K previous and next; T today; ⇧↑ ⇧↓ the hour window earlier and later (R-3c);
-  ↑ ↓ move between events and tasks of the shown range; Space details; ↵ join or open (R-9); ⌘↵ mark a task done; ⌘R update; ⌘K lists the selected
+  ↑ ↓ move between events and tasks of the shown range, an all-day event of several days once, on its
+  first day there (#1378); Space details; ↵ join or open (R-9); ⌘↵ mark a task done; ⌘R update; ⌘K lists the selected
   item's actions with their keys, as History does (spec 98 R-13). The single-letter keys work only
   while no text field has focus.
 
@@ -307,13 +311,15 @@ as steps and timings only, with no event titles.
 - AC-1 *(fake)*: With the 0.3 switch on, the sidebar is Home, Chat, History, Commands, Dictionary,
   Insights, Calendar with ⌘1 to ⌘7; with it off, there is no Calendar item and ⌘7 does nothing.
   (R-1, R-36)
-- AC-2 *(fake)*: On a fixed cache and task store over a week and two accounts, Week view puts each
-  all-day event and task without a due time in its day's strip, each timed event and task with a due
+- AC-2 *(fake)*: On a fixed cache and task store over a week and two accounts, Week view draws each
+  all-day event as one bar over its days and puts each task without a due time in its day of the
+  strip, each timed event and task with a due
   time in its day at its time (events at their length), two overlapping events side by side;
   cancelled events are absent; the account word shows only when two accounts are connected. (R-3,
   R-6, R-7)
 - AC-3 *(fake)*: Day view of one day of the same data puts the same items in one column at the
-  same times, with the same strip, as that day's Week column; no task appears under or inside an
+  same times as that day's Week column, and its strip lists every all-day event and task of that
+  day, those Week hides under "+N more" too; no task appears under or inside an
   event. (R-4, R-7)
 - AC-4 *(fake)*: With a fake clock at 11:20 on Tuesday, Week view draws the line in Tuesday's column
   at 11:20 and none in other columns; Day view of Tuesday draws it across the column at 11:20 and

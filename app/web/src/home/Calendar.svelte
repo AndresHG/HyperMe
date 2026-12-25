@@ -11,7 +11,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type EventRow, type GridItem, type RangeView, type TaskAction } from '../lib/ipc';
   import { Menu, Segmented, type MenuItem } from '../lib/ui';
-  import { addDays, baseStart, blankDays, iso, minuteNow, mondayOf, selOf, shiftedStart, startShowing, WINDOW_HOURS } from './calendar';
+  import { addDays, baseStart, blankDays, iso, minuteNow, mondayOf, selOf, shiftedStart, startShowing, stripOf, WINDOW_HOURS } from './calendar';
   import CalendarDay from './CalendarDay.svelte';
   import CalendarWeek from './CalendarWeek.svelte';
   import EventDetails from './EventDetails.svelte';
@@ -167,18 +167,25 @@
   // under the new title: the page shows the loading state.
   const current = $derived(range && range.from === from && range.to === to ? range : null);
 
+  // Week's strip, from the same answer as the days: nothing of it is left under a new week's dates
+  // while its answer is awaited (#1378).
+  const strip = $derived(current && view === 'week' ? stripOf(current.days, current.bars) : []);
+
   // The range's events and tasks in the order shown, day by day: the strip (all-day events, then
   // tasks without a due time), then the grid top to bottom, for ↑ and ↓ (R-22a). Each is selected
-  // by its day and key, so each day's copy of an event over several days is its own stop.
+  // by its day and key: an all-day event of several days is one stop, on its first day in the week
+  // (#1378); a timed one over midnight is a stop in each day.
   const items = $derived<{ sel: string; item: GridItem; timed: boolean }[]>(
     current
-      ? current.days.flatMap((d) =>
-          [
-            ...d.all_day.map((e) => ({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })),
-            ...d.tasks.map((t) => ({ event: null, task: t, start: 0, end: 0, column: 0, columns: 1, past: false })),
-            ...d.timed,
-          ].map((item, i) => ({ sel: selOf(d.day, item), item, timed: i >= d.all_day.length + d.tasks.length })),
-        )
+      ? current.days.flatMap((d, i) => [
+          ...(view === 'week'
+            ? strip.filter((s) => s.first === i).map(({ sel, item }) => ({ sel, item, timed: false }))
+            : [
+                ...d.all_day.map((e) => ({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })),
+                ...d.tasks.map((t) => ({ event: null, task: t, start: 0, end: 0, column: 0, columns: 1, past: false })),
+              ].map((item) => ({ sel: selOf(d.day, item), item, timed: false }))),
+          ...d.timed.map((item) => ({ sel: selOf(d.day, item), item, timed: true })),
+        ])
       : [],
   );
 
@@ -397,6 +404,7 @@
     {#if days && view === 'week'}
       <CalendarWeek
         {days}
+        {strip}
         {start}
         bind:hours
         {nowMinute}

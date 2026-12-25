@@ -487,3 +487,254 @@ fn daylight_saving_days_keep_their_midnights() {
         [("Night call", 1380, 1440, 0, 1)]
     );
 }
+
+// --- Week's bars (issue #1378) ----------------------------------------------------------------
+
+fn ymd(year: i32, month: u8, day: u8) -> Date {
+    Date::from_calendar_date(year, Month::try_from(month).unwrap(), day).unwrap()
+}
+
+/// An all-day event of Madrid's local days, the last one included, as the pull stores it: from the
+/// first day's local midnight to the midnight after the last.
+fn leave(id: &str, first: Date, last: Date) -> Event {
+    let (start, end) = calendar::utc_bounds(first, last + Duration::days(1), &Madrid);
+    Event {
+        all_day: true,
+        ..timed("google:work", id, id, start, end)
+    }
+}
+
+/// Each bar of the week of `day` as (id, first day, last day, row, before, after).
+fn week_bars(day: Date, events: &[Event]) -> Vec<(String, Date, Date, usize, bool, bool)> {
+    let (from, to) = calendar::range(View::Week, day);
+    let (now, _) = calendar::utc_bounds(day, day, &Madrid);
+    let days = calendar::layout(from, to, events, &[], now, &Madrid);
+    calendar::bars(&days, &Madrid)
+        .into_iter()
+        .map(|b| {
+            let last = days[b.first + b.days - 1].day;
+            (
+                b.event.id,
+                days[b.first].day,
+                last,
+                b.row,
+                b.before,
+                b.after,
+            )
+        })
+        .collect()
+}
+
+/// #1378 AC-2, AC-3: a bar covers exactly the event's days in the week, by written-out dates, and
+/// says at which edge it is cut. Each day is also what a day read alone (Day view) lists.
+#[test]
+fn bars_cover_the_events_days() {
+    // The week's day, the event's first and last day, the bar's first and last day, cut at each
+    // edge.
+    let cases = [
+        // Inside the week.
+        (
+            (2026, 12, 9),
+            [(2026, 12, 9), (2026, 12, 11)],
+            [(2026, 12, 9), (2026, 12, 11)],
+            (false, false),
+        ),
+        // Monday to Sunday: its own ends at both edges.
+        (
+            (2026, 12, 9),
+            [(2026, 12, 7), (2026, 12, 13)],
+            [(2026, 12, 7), (2026, 12, 13)],
+            (false, false),
+        ),
+        // Began before the week; and only its last day is in it.
+        (
+            (2026, 12, 9),
+            [(2026, 12, 3), (2026, 12, 8)],
+            [(2026, 12, 7), (2026, 12, 8)],
+            (true, false),
+        ),
+        (
+            (2026, 12, 9),
+            [(2026, 12, 6), (2026, 12, 7)],
+            [(2026, 12, 7), (2026, 12, 7)],
+            (true, false),
+        ),
+        // Goes on after it; and only its first day is in it.
+        (
+            (2026, 12, 9),
+            [(2026, 12, 12), (2026, 12, 15)],
+            [(2026, 12, 12), (2026, 12, 13)],
+            (false, true),
+        ),
+        (
+            (2026, 12, 9),
+            [(2026, 12, 13), (2026, 12, 14)],
+            [(2026, 12, 13), (2026, 12, 13)],
+            (false, true),
+        ),
+        // Both.
+        (
+            (2026, 12, 9),
+            [(2026, 11, 30), (2026, 12, 20)],
+            [(2026, 12, 7), (2026, 12, 13)],
+            (true, true),
+        ),
+        // A month's end (Monday 28 September to Sunday 4 October) and a year's end.
+        (
+            (2026, 9, 30),
+            [(2026, 9, 30), (2026, 10, 2)],
+            [(2026, 9, 30), (2026, 10, 2)],
+            (false, false),
+        ),
+        (
+            (2026, 12, 31),
+            [(2026, 12, 30), (2027, 1, 2)],
+            [(2026, 12, 30), (2027, 1, 2)],
+            (false, false),
+        ),
+        // Over the 23-hour Sunday 29 March and the 25-hour Sunday 25 October, on both sides.
+        (
+            (2026, 3, 28),
+            [(2026, 3, 27), (2026, 3, 30)],
+            [(2026, 3, 27), (2026, 3, 29)],
+            (false, true),
+        ),
+        (
+            (2026, 3, 30),
+            [(2026, 3, 27), (2026, 3, 30)],
+            [(2026, 3, 30), (2026, 3, 30)],
+            (true, false),
+        ),
+        (
+            (2026, 10, 24),
+            [(2026, 10, 23), (2026, 10, 26)],
+            [(2026, 10, 23), (2026, 10, 25)],
+            (false, true),
+        ),
+        (
+            (2026, 10, 26),
+            [(2026, 10, 23), (2026, 10, 26)],
+            [(2026, 10, 26), (2026, 10, 26)],
+            (true, false),
+        ),
+        (
+            (2026, 10, 24),
+            [(2026, 10, 24), (2026, 10, 25)],
+            [(2026, 10, 24), (2026, 10, 25)],
+            (false, false),
+        ),
+    ];
+    let date = |(y, m, d): (i32, u8, u8)| ymd(y, m, d);
+    for (day, [first, last], [bar_first, bar_last], (before, after)) in cases {
+        let events = [leave("Leave", date(first), date(last))];
+        let (bar_first, bar_last) = (date(bar_first), date(bar_last));
+        assert_eq!(
+            week_bars(date(day), &events),
+            [("Leave".to_owned(), bar_first, bar_last, 0, before, after)],
+            "{first:?} to {last:?}"
+        );
+        let (from, to) = calendar::range(View::Week, date(day));
+        let mut one = from;
+        while one < to {
+            let (now, _) = calendar::utc_bounds(one, one, &Madrid);
+            let alone = calendar::layout(one, one + Duration::days(1), &events, &[], now, &Madrid);
+            let listed = !alone[0].all_day.is_empty();
+            assert_eq!(
+                listed,
+                one >= bar_first && one <= bar_last,
+                "{one}, {last:?}"
+            );
+            one += Duration::days(1);
+        }
+    }
+}
+
+/// #1378 AC-2: an event outside the week has no bar, a timed one over several days neither, one of
+/// no length is a bar of its one day, and a cancelled one shows nowhere.
+#[test]
+fn bars_of_events_with_no_length_or_not_shown() {
+    let day = ymd(2026, 12, 9);
+    let whole = leave("Leave", day, day);
+    let events = [
+        leave("Before", ymd(2026, 12, 1), ymd(2026, 12, 6)),
+        leave("After", ymd(2026, 12, 14), ymd(2026, 12, 16)),
+        Event {
+            all_day: false,
+            ..leave("Timed", ymd(2026, 12, 8), ymd(2026, 12, 11))
+        },
+        Event {
+            status: Some("cancelled".to_owned()),
+            ..leave("Cancelled", day, day)
+        },
+        Event {
+            id: "Empty".to_owned(),
+            end: whole.start,
+            ..whole
+        },
+    ];
+    assert_eq!(
+        week_bars(day, &events),
+        [("Empty".to_owned(), day, day, 0, false, false)]
+    );
+}
+
+/// #1378 AC-4: rows go by first day shown, then the longer, then title, account and id; each bar
+/// takes the first row free on all its days, whatever order the events come in.
+#[test]
+fn bars_keep_one_row() {
+    let dec = |d: u8| ymd(2026, 12, d);
+    let mut events = vec![
+        // Four from last week that end on Monday 7 do not push the week-long one down.
+        leave("A", dec(5), dec(7)),
+        leave("B", dec(4), dec(7)),
+        leave("C", dec(3), dec(7)),
+        leave("D", dec(2), dec(7)),
+        leave("Fair", dec(7), dec(11)),
+        // Free from Tuesday: the first rows, one after another on the same row.
+        leave("Trip", dec(8), dec(9)),
+        leave("Visit", dec(9), dec(10)),
+        leave("Offsite", dec(10), dec(10)),
+    ];
+    let want = [
+        ("Fair", 7, 11, 0, false, false),
+        ("A", 7, 7, 1, true, false),
+        ("B", 7, 7, 2, true, false),
+        ("C", 7, 7, 3, true, false),
+        ("D", 7, 7, 4, true, false),
+        ("Trip", 8, 9, 1, false, false),
+        ("Visit", 9, 10, 2, false, false),
+        ("Offsite", 10, 10, 1, false, false),
+    ]
+    .map(|(id, first, last, row, before, after)| {
+        (id.to_owned(), dec(first), dec(last), row, before, after)
+    });
+    assert_eq!(week_bars(dec(9), &events), want);
+    events.reverse();
+    assert_eq!(week_bars(dec(9), &events), want);
+
+    // The same event in two accounts is two bars; the same title goes by account, then id.
+    let twin = |account: &str, id: &str| Event {
+        account: account.to_owned(),
+        title: "Holiday".to_owned(),
+        ..leave(id, dec(9), dec(10))
+    };
+    let twins = [
+        twin("google:work", "h1"),
+        twin("google:personal", "h2"),
+        twin("google:personal", "h1"),
+    ];
+    let days = calendar::layout(dec(7), dec(14), &twins, &[], local(9, 9, 0), &Madrid);
+    let rows: Vec<_> = calendar::bars(&days, &Madrid)
+        .into_iter()
+        .map(|b| (b.event.account, b.event.id, b.first, b.days, b.row))
+        .collect();
+    let bar = |account: &str, id: &str, row| (account.to_owned(), id.to_owned(), 2, 2, row);
+    assert_eq!(
+        rows,
+        [
+            bar("google:personal", "h1", 0),
+            bar("google:personal", "h2", 1),
+            bar("google:work", "h1", 2),
+        ]
+    );
+}
