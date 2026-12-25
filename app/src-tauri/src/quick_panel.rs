@@ -4798,13 +4798,8 @@ mod tests {
         // opening asks nothing.
         let mut open = |asks: &[(TaskId, String)]| {
             let chat = Chat::default();
-            let shown = panel.opening_model(
-                &mut todo,
-                (&Dictations::default(), &chat),
-                None,
-                asks,
-                30,
-            );
+            let shown =
+                panel.opening_model(&mut todo, (&Dictations::default(), &chat), None, asks, 30);
             (shown.pick, shown.ask.line, shown.ask.placeholder)
         };
         assert_eq!(

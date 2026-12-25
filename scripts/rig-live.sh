@@ -1889,8 +1889,8 @@ text = \"$cleaned\""; then
   alert_at $((at + 602)) "$title"
   from=$(alert_now)
   alert_press "$d" taken cmd_k escape cmd_k 2
-  moved=$(remind_at "$title")
-  if is_number "$moved"; then echo $((moved - from)) > "$d/moved"; fi
+  put_off_by=$(remind_at "$title")
+  if is_number "$put_off_by"; then echo $((put_off_by - from)) > "$d/moved"; fi
   clear_pill
   d="$alert_keys/pick"
   title="Task 3"
@@ -1905,8 +1905,8 @@ text = \"$cleaned\""; then
   fi
   until_n 10 remind_is_not "$title" $((at + 900)) || say "#   run 2i: $title not put off 10 s after the click"
   fixture_state "$d" after
-  moved=$(remind_at "$title")
-  if is_number "$moved"; then echo $((moved - from)) > "$d/moved"; fi
+  put_off_by=$(remind_at "$title")
+  if is_number "$put_off_by"; then echo $((put_off_by - from)) > "$d/moved"; fi
   clear_pill
   # The field has at least the letter and the digits of above: a click in its middle moves the caret.
   d="$alert_keys/elsewhere"
