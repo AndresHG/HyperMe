@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hyperme_core::traits::{Error, Inserter};
-use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, Pasteboard, Restores};
+use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, Pasteboard, Reach, Restores};
 
 /// A clipboard in memory: its items and macOS's change count.
 #[derive(Default)]
 struct FakeBoard {
     state: Mutex<(i64, Vec<Item>)>,
     log: Mutex<Vec<String>>,
+    reaches: Mutex<Vec<Reach>>,
 }
 
 impl FakeBoard {
@@ -53,8 +54,9 @@ impl Pasteboard for FakeBoard {
         self.items()
     }
 
-    fn write_text(&self, text: &str) -> Result<i64, Error> {
+    fn write_text(&self, text: &str, reach: Reach) -> Result<i64, Error> {
         self.set(text);
+        self.reaches.lock().unwrap().push(reach);
         self.log.lock().unwrap().push(format!("write: {text}"));
         Ok(self.change_count())
     }
@@ -185,6 +187,18 @@ async fn copy_leaves_the_text_and_cancels_a_pending_restore() {
         1,
         "copy sends no paste shortcut"
     );
+}
+
+/// #1467 AC-1, AC-2: a dictation is on the clipboard only to be pasted here, so the user's other
+/// devices are not offered it; words left there for the user are theirs everywhere.
+#[tokio::test]
+async fn only_what_is_pasted_stays_on_this_mac() {
+    let board = FakeBoard::holding("original");
+    let (mut inserter, _) = inserter(&board);
+    inserter.paste("Pasted.").await.unwrap();
+    inserter.copy("Copied, not pasted.").await.unwrap();
+    let reaches = board.reaches.lock().unwrap().clone();
+    assert_eq!(reaches, [Reach::ThisMac, Reach::Nearby]);
 }
 
 /// #1390 AC-1: an app too busy to answer the paste shortcut at once, which reads the clipboard

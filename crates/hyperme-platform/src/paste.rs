@@ -17,15 +17,27 @@ use hyperme_core::traits::{Error, Inserter};
 /// One clipboard item: each of its types with its data.
 pub type Item = Vec<(String, Vec<u8>)>;
 
+/// Which of the user's devices may paste what HyperMe writes: macOS offers ordinary clipboard
+/// contents to the other ones nearby (Universal Clipboard).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Words that are there only for the moment of a paste.
+    ThisMac,
+    /// Words left there for the user, as anything they copy is.
+    Nearby,
+}
+
 /// The system clipboard.
 pub trait Pasteboard: Send + Sync + 'static {
     /// Goes up every time the clipboard's contents change.
     fn change_count(&self) -> i64;
     /// Every item on the clipboard, with all its types.
     fn save(&self) -> Vec<Item>;
-    /// Replaces the contents with `text`; returns the change count after the write.
-    fn write_text(&self, text: &str) -> Result<i64, Error>;
-    /// Replaces the contents with `items` (none leaves the clipboard empty).
+    /// Replaces the contents with `text`, for the devices `reach` says; returns the change count
+    /// after the write.
+    fn write_text(&self, text: &str, reach: Reach) -> Result<i64, Error>;
+    /// Replaces the contents with `items` (none leaves the clipboard empty). As with
+    /// [`Reach::Nearby`], the other devices may paste them.
     fn restore(&self, items: &[Item]) -> Result<(), Error>;
 }
 
@@ -269,7 +281,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 Some(p) if self.board.change_count() == p.ours => p.saved,
                 _ => self.board.save(),
             };
-            let ours = self.board.write_text(text)?;
+            let ours = self.board.write_text(text, Reach::ThisMac)?;
             state.generation += 1;
             state.pending = Some(Pending {
                 saved,
@@ -319,6 +331,6 @@ impl<P: Pasteboard, K: Keystrokes + Send + Sync> Inserter for ClipboardInserter<
         state.late = None;
         // A restore still pending would overwrite this copy.
         state.pending = None;
-        self.board.write_text(text).map(|_| ())
+        self.board.write_text(text, Reach::Nearby).map(|_| ())
     }
 }

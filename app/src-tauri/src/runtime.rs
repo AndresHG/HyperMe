@@ -2682,8 +2682,8 @@ fn act_on_card(app: &AppHandle, serial: Option<u64>) {
     settle_for(app, serial);
     // Spec 151, R-18, R-19: the edited text the card holds goes to the clipboard.
     if let Some(text) = copy {
-        use hyperme_platform::paste::Pasteboard;
-        if let Err(error) = MacPasteboard.write_text(&text) {
+        use hyperme_platform::paste::{Pasteboard, Reach};
+        if let Err(error) = MacPasteboard.write_text(&text, Reach::Nearby) {
             set_status(app, &format!("Copy: {error}"));
         }
         return;
