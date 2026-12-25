@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Black pill animations</title>
+<meta name="claude:search" content="A page that plays four ways for a small robot character to turn into a black dictation pill and back, side by side, with buttons to hold, go hands-free, tap quickly and slow it down. Dark stages with a red dot and white voice bars. An animation comparison, motion prototype.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* A drawing in a browser, not the app (issue 1435). One unit of a stage is one point of the app. Colours, sizes
+     and times are the app's own: --color-pill-*, --color-recording, --duration, --duration-fast, --easing. */
+  :root { color-scheme: light dark;
+    --bg: light-dark(#ffffff, #141416); --ink: light-dark(#1d1d1f, #f2f2f7); --ink2: light-dark(#5c5c64, #a9a9b4);
+    --line: light-dark(#dcdce2, #34343a); --seg: light-dark(#ececf0, #26262b); --on: light-dark(#1d1d1f, #f2f2f7); --onink: light-dark(#fff, #141416);
+    --desk: #26262d; --wall: #4a4a55; --violet: light-dark(#5b3fe0, #b5a3ff); }
+  :root[data-theme=light] { color-scheme: light; } :root[data-theme=dark] { color-scheme: dark; }
+  :root[data-desk=light] { --desk: #e6e6ec; --wall: #b4b4bf; }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; overflow-x: clip; }
+  main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 32px; line-height: 1.08; letter-spacing: -.02em; margin: 0 0 8px; } h2 { font-size: 22px; line-height: 1.2; margin: 40px 0 4px; } h3 { font-size: 18px; margin: 0; }
+  p { margin: 4px 0; max-width: 66ch; } .muted { color: var(--ink2); } small { font-size: 14px; }
+  .bar { position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 10px 0; border-bottom: 1px solid var(--line); margin-top: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { font: inherit; font-size: 15px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--seg); color: var(--ink); cursor: pointer; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+  button[aria-pressed=true] { background: var(--on); color: var(--onink); } button:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+  #hold { background: #ff4d4f; color: #1d0506; font-weight: 600; touch-action: none; -webkit-touch-callout: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 24px 20px; margin-top: 18px; }
+  .stage { display: block; width: 100%; background: var(--desk); border-radius: 12px; }
+  .name { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 10px 0 0; } .name span { font-size: 14px; color: var(--violet); font-weight: 600; }
+  .scroll { overflow-x: auto; } .strip { display: grid; grid-template-columns: repeat(7, minmax(118px, 1fr)); gap: 6px; margin: 6px 0 18px; } .strip small { display: block; text-align: center; color: var(--ink2); }
+  table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 15px; } th, td { text-align: left; vertical-align: top; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); } th:first-child, td:first-child { font-weight: 600; width: 128px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- Hyper as built, the same gradients as docs/ux/hyper-round-7.html and Hyper.swift. -->
+    <radialGradient id="glassV" cx=".34" cy=".2" r=".98"><stop offset="0" stop-color="#ffffff"/><stop offset=".34" stop-color="#f5f2ff"/><stop offset=".7" stop-color="#d3c8ff"/><stop offset="1" stop-color="#a391f5"/></radialGradient>
+    <radialGradient id="shadeV" cx=".3" cy=".16" r="1.1"><stop offset=".42" stop-color="#4f33d6" stop-opacity="0"/><stop offset=".8" stop-color="#4f33d6" stop-opacity=".3"/><stop offset="1" stop-color="#2c1a8f" stop-opacity=".58"/></radialGradient>
+    <linearGradient id="rimV" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".4" stop-color="#fff" stop-opacity=".05"/><stop offset=".78" stop-color="#b8a6ff" stop-opacity=".45"/><stop offset="1" stop-color="#efeaff" stop-opacity="1"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#9c86ff" stop-opacity=".85"/></linearGradient>
+    <radialGradient id="ball" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".4" stop-color="#ece7ff"/><stop offset=".8" stop-color="#b9a8ff"/><stop offset="1" stop-color="#8e78ee"/></radialGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2c36"/><stop offset="1" stop-color="#08080b"/></linearGradient>
+    <linearGradient id="visorGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="visorRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".7"/><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".45"/></linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ece6ff"/><stop offset=".5" stop-color="#ad96ff"/><stop offset="1" stop-color="#7c5cff"/></linearGradient>
+    <radialGradient id="dot" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".22" stop-color="#cdbfff"/><stop offset=".68" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
+    <radialGradient id="dotGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a08cff" stop-opacity=".75"/><stop offset="1" stop-color="#a08cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="dotR" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".22" stop-color="#ffc4c5"/><stop offset=".68" stop-color="#ff4d4f"/><stop offset="1" stop-color="#c8282b"/></radialGradient>
+    <radialGradient id="dotGlowR" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ff6b6d" stop-opacity=".75"/><stop offset="1" stop-color="#ff6b6d" stop-opacity="0"/></radialGradient>
+    <radialGradient id="ground" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".38"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <radialGradient id="contact" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#05030f" stop-opacity=".62"/><stop offset=".6" stop-color="#05030f" stop-opacity=".28"/><stop offset="1" stop-color="#05030f" stop-opacity="0"/></radialGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.5"/></filter>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1a0f4d" flood-opacity=".38"/></filter>
+  </defs>
+</svg>
+<main>
+  <h1 data-t="title"></h1>
+  <p data-t="lead"></p>
+  <div class="bar">
+    <div class="row"><button id="hold" data-t="hold"></button><button id="free" data-t="free"></button><button id="tap" data-t="tap"></button><button id="loop" aria-pressed="true" data-t="loop"></button></div>
+    <div class="row" style="margin-top:8px"><button id="slow" aria-pressed="false" data-t="slow"></button><button id="desk" aria-pressed="false" data-t="desk"></button><button id="edge" aria-pressed="false" data-t="edge"></button><button id="narrow" aria-pressed="false" data-t="narrow"></button><button id="reduce" aria-pressed="false" data-t="reduce"></button></div>
+  </div>
+  <div class="grid" id="live"></div>
+  <h2 data-t="framesT"></h2><p class="muted" data-t="framesP"></p><div id="frames"></div>
+  <h2 data-t="costT"></h2><p class="muted" data-t="costP"></p><div class="scroll"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
+  <h2 data-t="sameT"></h2><p data-t="sameP"></p>
+</main>
+<script>
+{
+  'use strict';
+  const EN = {
+    title: 'Three ways for Hyper to become the black pill', lead: 'Today\u2019s fade is first, to compare. Hold the red button, or let them play. The voice here is made up; in the app it is yours. This is a drawing, not the app.',
+    hold: 'Hold to talk', free: 'Hands-free', tap: 'Quick tap', loop: 'Play by itself', slow: '6 times slower', desk: 'Light desktop', edge: 'At the screen edge', narrow: 'Panel open', reduce: 'Reduce motion',
+    d: [['Fade', 'Baseline', 'Hyper fades out while the pill fades in. Nothing moves. The bars spread from the middle.'],
+        ['It opens', 'Calm', 'The pill opens from Hyper\u2019s body to both sides, and the bars rise from the middle. Letting go closes it the same way.'],
+        ['The visor', 'Recommended', 'Hyper\u2019s black visor grows into the pill and the two eyes become the first two bars. Letting go, those bars become the eyes again. The bars rise at once and fall softly.'],
+        ['The dot', 'Playful', 'Hyper\u2019s dot turns red, drops into its place and the pill unrolls from it. It beats with your voice, and the bars run from it to the right. Letting go, it jumps back over the head.']],
+    framesT: 'Frame by frame', framesP: 'Milliseconds from the first frame of the change. The microphone is already recording at 0, whichever you choose. The first row turns into the pill, the second goes back to Hyper.',
+    costT: 'What each one costs', costP: 'The processor use of the new ones is not measured yet: the table gives what is expected from how much each one redraws. It is measured on a Mac, beside the fade, before one is built for the app.',
+    th: ['', 'Start of recording and paste', 'Change', 'CPU while you dictate', 'CPU at rest', 'Risk'],
+    tb: [['Adds nothing', '120 ms', 'The reference. Today\u2019s pill took about 0.7% (5 December); the black one is not measured', '0: nothing runs', 'None: it is what is built'],
+         ['Adds nothing', '180 ms', 'Expected the same as the fade: the same 11 bars, 30 times a second', '0: nothing runs', 'Low. The window\u2019s shadow must keep up while it opens'],
+         ['Adds nothing', '180 ms', 'Expected the same: the same 11 bars, and a small sum for the soft fall', '0: nothing runs', 'Medium. The visor and the eyes must match Hyper\u2019s to the point when they change over'],
+         ['Adds nothing', '180 ms', 'Expected a little more: 12 pieces 30 times a second in place of 11', '0: nothing runs', 'Highest. The dot crosses from Hyper\u2019s window to the pill\u2019s, and at the edge its place is outside Hyper\u2019s']],
+    sameT: 'The same in all four', sameP: 'The recording starts on key-down and the paste does not wait for any of this. A quick tap turns back from what is on screen. \u2715 and \u2713 work from their first frame. With Reduce motion all of them are the plain fade. Hyper\u2019s other animations do not change.' };
+  const ES = {
+    title: 'Tres formas de que Hyper se convierta en la píldora negra', lead: 'La primera es el fundido actual, para comparar. Mantén pulsado el botón rojo o deja que se repitan solas. La voz de aquí es inventada; en la app será la tuya. Es un dibujo, no la app.',
+    hold: 'Mantén para hablar', free: 'Manos libres', tap: 'Toque rápido', loop: 'Repetir solas', slow: '6 veces más lento', desk: 'Escritorio claro', edge: 'En el borde', narrow: 'Panel abierto', reduce: 'Reducir movimiento',
+    d: [['Fundido', 'El actual', 'Hyper se desvanece mientras aparece la píldora. Nada se mueve. Las barras salen del centro.'],
+        ['Se abre', 'Tranquila', 'La píldora se abre desde el cuerpo de Hyper hacia los dos lados y las barras suben desde el centro. Al soltar se cierra igual.'],
+        ['El visor', 'Recomendada', 'El visor negro de Hyper crece hasta ser la píldora y sus dos ojos se vuelven las dos primeras barras. Al soltar, esas barras vuelven a ser los ojos. Las barras suben al momento y bajan con suavidad.'],
+        ['El punto', 'Juguetona', 'El punto de Hyper se pone rojo, cae en su sitio y la píldora se desenrolla desde él. Late con tu voz y las barras corren desde él hacia la derecha. Al soltar, salta de vuelta sobre la cabeza.']],
+    framesT: 'Fotograma a fotograma', framesP: 'Milisegundos desde el primer fotograma del cambio. En el 0 el micrófono ya está grabando, elijas la que elijas. La primera fila se convierte en píldora; la segunda vuelve a Hyper.',
+    costT: 'Lo que cuesta cada una', costP: 'El consumo de procesador de las nuevas aún no está medido: la tabla dice lo que se espera según cuánto redibuja cada una. Se medirá en un Mac, al lado del fundido, antes de construir una para la app.',
+    th: ['', 'Empezar a grabar y pegar', 'Cambio', 'Procesador al dictar', 'Procesador en reposo', 'Riesgo'],
+    tb: [['No añade nada', '120 ms', 'La referencia. La píldora de hoy gastó cerca del 0,7 % (5 de diciembre); la negra no está medida', '0: no corre nada', 'Ninguno: es lo que ya está hecho'],
+         ['No añade nada', '180 ms', 'Se espera igual que el fundido: las mismas 11 barras, 30 veces por segundo', '0: no corre nada', 'Bajo. La sombra de la ventana tiene que seguir el ritmo al abrirse'],
+         ['No añade nada', '180 ms', 'Se espera igual: las mismas 11 barras y una cuenta pequeña para la bajada suave', '0: no corre nada', 'Medio. El visor y los ojos tienen que coincidir al punto con los de Hyper en el relevo'],
+         ['No añade nada', '180 ms', 'Se espera un poco más: 12 piezas en vez de 11, 30 veces por segundo', '0: no corre nada', 'El más alto. El punto pasa de la ventana de Hyper a la de la píldora, y en el borde su sitio queda fuera de la de Hyper']],
+    sameT: 'Igual en las cuatro', sameP: 'La grabación empieza al pulsar la tecla y el pegado no espera a nada de esto. Un toque rápido da la vuelta desde lo que se ve. \u2715 y \u2713 funcionan desde su primer fotograma. Con Reducir movimiento, todas son el fundido simple. Las demás animaciones de Hyper no cambian.' };
+  const es = /[?&]es\b/.test(location.search) || (!/[?&]en\b/.test(location.search) && (navigator.language || '').startsWith('es')), T = es ? ES : EN;
+  document.documentElement.lang = es ? 'es' : 'en';
+  document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = T[e.dataset.t]; });
+
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), lerp = (a, b, t) => a + (b - a) * t, part = (u, a, b) => clamp((u - a) / (b - a));
+  // --easing: cubic-bezier(.2, 0, 0, 1)
+  const ease = (x) => { if (x <= 0) return 0; if (x >= 1) return 1; let lo = 0, hi = 1; for (let i = 0; i < 24; i++) { const t = (lo + hi) / 2, v = .6 * t * (1 - t) ** 2 + t ** 3; if (v < x) lo = t; else hi = t; } const t = (lo + hi) / 2; return 3 * t * t * (1 - t) + t ** 3; };
+  const mix = (a, b, t) => 'rgb(' + a.map((v, i) => Math.round(lerp(v, b[i], t))).join() + ')';
+  const FAST = 120, DUR = 180, K = .8;                      // --duration-fast, --duration; Hyper's 120 units at 96 pt
+  const IRIS = [173, 150, 255], WHITE = [255, 255, 255];
+
+  // Hyper standing, as in hyper-round-7.html and Hyper.swift, in his own 120 units.
+  const POSE = { rest: { tilt: 0, dy: 0, lx: 0, ly: 0, pitch: 0 }, work: { tilt: -5, dy: 0, lx: 2.6, ly: -2.6, pitch: .35, flat: 1, brow: 1 }, done: { tilt: 4, dy: -1.5, lx: 0, ly: 0, pitch: 0, happy: 1 } };
+  let ids = 0;
+  function hyper(kind) {
+    const p = POSE[kind], fy = -p.pitch * 4.2, vy = 44 - p.pitch * 3, id = 'c' + ids++;
+    const eye = (x) => p.happy ? `<path d="M${x - 5} 59.5Q${x} 52.5 ${x + 5} 59.5" stroke="url(#iris)" stroke-width="3" fill="none" stroke-linecap="round"/>`
+      : `<g transform="translate(${p.lx} ${fy + p.ly})"><rect x="${x - 3.5}" y="52.5" width="7" height="11" rx="3.5" fill="url(#iris)"/><circle cx="${x - 1.3}" cy="55.6" r="1.45" fill="#fff" opacity=".95"/></g>`;
+    return `<ellipse cx="63" cy="109" rx="31.2" ry="4.5" fill="url(#ground)" opacity=".8"/><ellipse cx="60" cy="106.5" rx="24" ry="3" fill="url(#contact)"/>
+      <g transform="translate(0 ${p.dy}) rotate(${p.tilt} 60 102)">
+      <rect x="7" y="52" width="23" height="9" rx="4.5" fill="#fff" fill-opacity=".5" stroke="#8f74ff" stroke-opacity=".6" stroke-width=".7"/><rect x="15" y="66" width="16" height="9" rx="4.5" fill="#fff" fill-opacity=".3" stroke="#8f74ff" stroke-opacity=".6" stroke-width=".7"/>
+      <circle cx="19" cy="80" r="7" fill="url(#ball)"/><circle cx="101" cy="80" r="7" fill="url(#ball)"/>
+      <rect x="32" y="28" width="56" height="74" rx="28" fill="url(#glassV)"/><rect x="32" y="28" width="56" height="74" rx="28" fill="url(#shadeV)"/><rect x="32.6" y="28.6" width="54.8" height="72.8" rx="27.4" fill="none" stroke="url(#rimV)" stroke-width="1.6"/>
+      <clipPath id="${id}"><rect x="38" y="${vy}" width="44" height="30" rx="15"/></clipPath>
+      <rect x="38" y="${vy}" width="44" height="30" rx="15" fill="url(#visor)"/><rect x="38" y="${vy}" width="44" height="15" rx="7.5" fill="url(#visorGloss)"/><rect x="38.5" y="${vy + .5}" width="43" height="29" rx="14.5" fill="none" stroke="url(#visorRim)"/>
+      <circle cx="39.5" cy="81" r="3.3" fill="#c9bbff" opacity=".5"/><circle cx="80.5" cy="81" r="3.3" fill="#c9bbff" opacity=".5"/>
+      <g clip-path="url(#${id})">${eye(51)}${eye(69)}
+      ${p.brow ? `<g transform="translate(${p.lx / 2} ${fy - 2.5})" stroke="#c9bbff" stroke-width="1.8" fill="none" stroke-linecap="round"><path d="M46 49.5Q51 47 56 49.5"/><path d="M64 49.5Q69 47 74 49.5"/></g>` : ''}
+      <path transform="translate(${p.lx * .4} ${fy + p.ly * .5})" d="${p.flat ? 'M56 68Q60 67 64 68' : 'M55 66.5Q60 71 65 66.5'}" stroke="#c9bbff" stroke-width="2.2" fill="none" stroke-linecap="round"/></g>
+      ${p.happy ? '<path d="M97 23L98.8 28.2L104 30L98.8 31.8L97 37L95.2 31.8L90 30L95.2 28.2Z" fill="#ffe27a"/>' : ''}</g>`;
+  }
+
+  // Where the eyes are, in points from Hyper's cell, for the pose he is in.
+  const eyeAt = (kind, side) => { const p = POSE[kind]; return { x: (60 + side * 9 + p.lx) * K, y: (58 - p.pitch * 4.2 + p.ly) * K }; };
+  const W = 200, H = 116;                                   // a stage, in points
+
+  /** One stage. `draw` is a pure picture of (open, hands-free, level bars): the same numbers give the same frame. */
+  class Stage {
+    constructor(host, dir, place) {
+      this.dir = dir; this.place = place; this.face = '';
+      const id = 'p' + ids++;
+      host.insertAdjacentHTML('beforeend', `<svg class="stage" viewBox="0 0 ${W} ${H}" role="img" aria-label="${T.d[dir][0]}"><g class="wall"></g><g class="h"><g class="hy"></g></g>
+        <g class="p"><rect class="sh" fill="#000" opacity=".22"/><rect class="cap" fill="#111113" stroke="#fff" stroke-opacity=".06"/><clipPath id="${id}"><rect class="cl"/></clipPath>
+        <g clip-path="url(#${id})">${'<rect class="b"/>'.repeat(11)}<g class="x"><circle r="10" fill="#26262b"/><path d="M-3.2-3.2L3.2 3.2M3.2-3.2L-3.2 3.2" stroke="#a1a1aa" stroke-width="1.6" stroke-linecap="round"/></g>
+        <g class="ok"><circle r="10" fill="#22c55e" fill-opacity=".2"/><path d="M-4 .4L-1.2 3.2L4.2-3" stroke="#22c55e" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g></g></g>
+        <g class="d"><circle class="g" r="8.8"/><circle class="c" r="4.8"/></g></svg>`);
+      const s = this.svg = host.lastElementChild, q = (c) => s.querySelector(c);
+      Object.assign(this, { h: q('.h'), hy: q('.hy'), p: q('.p'), sh: q('.sh'), cap: q('.cap'), cl: q('.cl'), bs: [...s.querySelectorAll('.b')], x: q('.x'), ok: q('.ok'), d: q('.d'), dg: q('.g'), dc: q('.c'), wall: q('.wall') });
+      this.put(place);
+    }
+    put(place) {                                            // place: { edge, narrow }
+      this.place = place; const cx = place.edge || place.narrow ? W - 12 - 96 : (W - 96) / 2; this.cx = cx; this.cy = 10;
+      this.h.setAttribute('transform', `translate(${cx} ${this.cy})`);
+      this.wall.innerHTML = place.narrow ? `<rect x="-20" y="8" width="${cx - 8 + 20}" height="${H - 16}" rx="12" fill="#1e1e1e" stroke="#3a3a40"/>` + [24, 40, 56].map((y) => `<rect x="12" y="${y}" width="56" height="6" rx="3" fill="#3a3a42"/>`).join('') : '';
+      if (place.edge || place.narrow) this.wall.innerHTML += `<rect x="${W - 1.5}" width="1.5" height="${H}" fill="var(--wall)"/>`;
+    }
+    rect(free) { const w = this.place.narrow ? 96 : lerp(120, 140, free), hi = this.place.edge || this.place.narrow ? W - 12 : W; return { x: Math.min(this.cx + 48 - w / 2, hi - w), y: this.cy + 32, w, h: 32 }; }
+    /** open and free are 0 to 1; levels are 11, the newest first; kind is Hyper's face; at is where his dot is (120 units); red: recording. */
+    draw({ open: u, free: f, levels, soft, kind, at = { x: 60, y: 13 }, red, fade, beat = 0 }) {
+      if (kind !== this.face) { this.face = kind; this.hy.innerHTML = `<g transform="scale(${K})">${hyper(kind)}</g>`; }
+      const dir = fade ? 0 : this.dir, set = (e, o) => { for (const k in o) e.setAttribute(k, o[k]); };
+      const F = this.rect(f), body = { x: this.cx + 25.6, y: F.y, w: 44.8, h: 32 }, visor = { x: this.cx + 30.4, y: this.cy + (44 - POSE[kind].pitch * 3) * K, w: 35.2, h: 24 };
+      const n = this.place.narrow ? (f > .5 ? 5 : 7) : 11, mid = (n - 1) / 2, bx = (i) => F.x + F.w / 2 + (i - mid) * 6;
+      const home = { x: this.cx + at.x * K, y: this.cy + at.y * K }, seat = { x: F.x + 18, y: F.y + 16 };
+      let R = F, op = 1, dot = home, dotR = 4.8, shown = u;
+      if (dir === 0) op = u;
+      if (dir === 1) R = { x: lerp(body.x, F.x, u), y: F.y, w: lerp(body.w, F.w, u), h: 32 };
+      if (dir === 2) R = { x: lerp(visor.x, F.x, u), y: lerp(visor.y, F.y, u), w: lerp(visor.w, F.w, u), h: lerp(24, 32, u) };
+      if (dir === 3) { const a = part(u, 0, .55), b = part(u, .3, 1); shown = b; R = { x: F.x, y: F.y, w: lerp(36, F.w, b), h: 32 }; op = part(u, .3, .5);
+        dot = { x: lerp(home.x, seat.x, a), y: lerp(home.y, seat.y, a * a) }; dotR = lerp(4.8, 4, a); }
+      this.p.style.display = u > 0 && op > 0 ? '' : 'none'; this.p.style.opacity = op;
+      const box = { x: R.x, y: R.y, width: R.w, height: R.h, rx: R.h / 2 }; set(this.cap, box); set(this.cl, box); set(this.sh, { ...box, y: R.y + 2.5 });
+      this.h.style.opacity = dir === 0 ? 1 - u : 1 - part(u, 0, dir === 3 ? .6 : .8);
+      this.bs.forEach((b, i) => {
+        if (i >= n) { b.style.display = 'none'; return; } b.style.display = '';
+        const out = Math.abs(i - mid), lv = dir === 3 ? levels[i] : (dir === 2 ? soft : levels)[Math.round(out)], env = dir === 3 ? .85 : .55 + .45 * Math.cos((i - mid) / (mid + 1) * Math.PI / 2);
+        let h = 3 + 17 * lv * env, w = 3, x = bx(i), y = F.y + 16, o = 1, fill = '#fff';
+        if (dir === 1) { const r = part(u, .12 + out * .1, .5 + out * .1); h *= r; o = r; }
+        if (dir === 2) { if (out === 1) { const e = eyeAt(kind, i < mid ? -1 : 1); x = lerp(this.cx + e.x, x, u); y = lerp(this.cy + e.y, y, u); w = lerp(5.6, 3, u); h = lerp(8.8, h, u); fill = mix(IRIS, WHITE, u); } else { const r = part(u, .3 + out * .08, .6 + out * .08); h *= r; o = r; } }
+        if (dir === 3) { const r = part(R.x + R.w - x, 2, 14); h *= r; o = r; }
+        set(b, { x: x - w / 2, y: y - Math.max(h, .1) / 2, width: w, height: Math.max(h, .1), rx: Math.min(w, h) / 2, fill }); b.style.opacity = o;
+      });
+      // The red dot of the pill, and Hyper's own: one dot where the way joins them, two that cross-fade where it does not.
+      const go = dir === 3 ? part(u, .55, 1) * f : f, k = 1 + .3 * beat * (dir === 3 ? 1 : 0);
+      let dx = dot.x, dy = dot.y, dr = dotR, dop = 1 - go;
+      if (dir !== 3) { const swap = u >= .5; dx = swap ? seat.x : home.x; dy = swap ? seat.y : home.y; dr = swap ? 4 : 4.8; dop = dir === 0 ? (swap ? u : 1 - u) : swap ? part(u, .6, .95) * (1 - f) : 1 - part(u, 0, .45); if (dir === 0 && swap) dop *= 1 - f; }
+      this.d.setAttribute('transform', `translate(${dx} ${dy})`); this.d.style.opacity = dop; this.dc.setAttribute('r', dr * k);
+      const seated = dir === 3 ? u > .9 : u >= .5; this.dc.setAttribute('fill', seated ? '#ff4d4f' : red && dir ? 'url(#dotR)' : 'url(#dot)'); this.dg.setAttribute('fill', red && dir ? 'url(#dotGlowR)' : 'url(#dotGlow)'); this.dg.style.opacity = seated ? 0 : 1;
+      // Hands-free: the buttons take their final place at once and only come up in place.
+      const X = { x: F.x + 18, y: F.y + 16 }, O = { x: F.x + F.w - 18, y: F.y + 16 }, s = dir ? lerp(.5, 1, f) : 1; this.x.style.display = this.ok.style.display = f > 0 ? '' : 'none'; this.x.style.opacity = this.ok.style.opacity = f;
+      this.x.setAttribute('transform', `translate(${X.x} ${X.y}) scale(${s})`); this.ok.setAttribute('transform', `translate(${O.x} ${O.y}) scale(${s})`);
+    }
+  }
+
+  // ---------- Playing ----------
+  const opt = { slow: false, edge: false, narrow: false, reduce: matchMedia('(prefers-reduced-motion: reduce)').matches };
+  const live = document.getElementById('live');
+  const stages = T.d.map((d, i) => { const c = document.createElement('article'); live.appendChild(c); const s = new Stage(c, i, opt); c.insertAdjacentHTML('beforeend', `<div class="name"><h3>${d[0]}</h3><span>${d[1]}</span></div><p class="muted"><small>${d[2]}</small></p>`); s.open = { a: 0, b: 0, t: -1e9 }; s.free = { a: 0, b: 0, t: -1e9 }; return s; });
+  const still = Array(11).fill(0); let levels = still.slice(), soft = still.slice(), last = 0, state = 'rest', since = 0;
+  const plain = (s) => opt.reduce || s.dir === 0;
+  const val = (s, v, now) => { const t = (now - v.t) / (opt.slow ? 6 : 1); return lerp(v.a, v.b, plain(s) ? clamp(t / FAST) : ease(t / DUR)); };
+  const aim = (s, key, to, now) => { const v = s[key]; if (v.b === to) return; s[key] = { a: val(s, v, now), b: to, t: now }; };
+  function go(next) {
+    if (next === state) return; const now = performance.now(), talk = next === 'hold' || next === 'free', was = state === 'hold' || state === 'free';
+    if (talk && !was) { levels = still.slice(); soft = still.slice(); }
+    state = next; since = now;
+    stages.forEach((s) => { aim(s, 'open', talk ? 1 : 0, now); if (next === 'free') { if (plain(s)) s.free = { a: 1, b: 1, t: now }; else aim(s, 'free', 1, now); } else if (next === 'hold') s.free = { a: 0, b: 0, t: now }; });
+  }
+  const voice = (s) => Math.pow(Math.abs(Math.sin(s * 5.3) * Math.sin(s * 2.1 + 1.3)), .7) * .95;
+  let auto = !opt.reduce, step = 0, nextAt = 600;
+  const PLAN = [['hold', 2600], ['work', 0], ['hold', 260], ['free', 2600], ['work', 0], ['hold', 70], ['rest', 1400]];
+  function tick(now) {
+    requestAnimationFrame(tick);
+    if (auto && now > nextAt) { const [w, ms] = PLAN[step]; go(w); nextAt = now + (w === 'work' ? 2900 : ms) + (opt.slow ? 1100 : 0); step = (step + 1) % PLAN.length; }
+    const slow = opt.slow ? 6 : 1, t = now - since; if (state === 'work' && t > 900 + 180 * slow) go('done'); if (state === 'done' && t > 900) go('rest');
+    if (now - last > 33) { last = now; const v = voice(now / 1000); levels = [v, ...levels.slice(0, 10)]; soft = [soft[0] + (v - soft[0]) * (v > soft[0] ? .9 : .3), ...soft.slice(0, 10)]; }   // one level 30 times a second, as in the app
+    const kind = state === 'work' ? 'work' : state === 'done' ? 'done' : 'rest', a = t / 1000 * 3.4 - Math.PI / 2, at = state === 'work' && !opt.reduce ? { x: 60 + Math.cos(a) * 30, y: 19 + Math.sin(a) * 9 } : undefined;
+    stages.forEach((s) => s.draw({ open: val(s, s.open, now), free: val(s, s.free, now), levels, soft, kind, at, red: state === 'hold' || state === 'free', fade: opt.reduce, beat: levels[0] }));
+  }
+  const $ = (id) => document.getElementById(id), hold = $('hold'), stop = () => { auto = false; $('loop').setAttribute('aria-pressed', 'false'); }, end = () => { if (state === 'hold' || state === 'free') go('work'); };
+  hold.addEventListener('pointerdown', (e) => { stop(); hold.setPointerCapture(e.pointerId); go('hold'); }); ['pointerup', 'pointercancel'].forEach((n) => hold.addEventListener(n, end)); hold.addEventListener('contextmenu', (e) => e.preventDefault());
+  hold.addEventListener('keydown', (e) => { if (e.key === ' ' && !e.repeat) { e.preventDefault(); stop(); go('hold'); } }); hold.addEventListener('keyup', (e) => { if (e.key === ' ') end(); });
+  $('free').onclick = () => { stop(); if (state === 'free') return end(); go('hold'); setTimeout(() => go('free'), 260); };
+  $('tap').onclick = () => { stop(); go('hold'); setTimeout(() => go('rest'), 70 * (opt.slow ? 6 : 1)); };
+  $('loop').onclick = () => { auto = !auto; $('loop').setAttribute('aria-pressed', auto); step = 0; nextAt = 0; if (!auto) end(); };
+  $('desk').onclick = (e) => { const on = document.documentElement.dataset.desk !== 'light'; document.documentElement.dataset.desk = on ? 'light' : ''; e.target.setAttribute('aria-pressed', on); };
+  ['slow', 'edge', 'narrow', 'reduce'].forEach((k) => { $(k).onclick = () => { opt[k] = !opt[k]; if (k === 'edge' && opt.edge) opt.narrow = false; if (k === 'narrow' && opt.narrow) opt.edge = false; ['slow', 'edge', 'narrow', 'reduce'].forEach((j) => $(j).setAttribute('aria-pressed', opt[j])); stages.forEach((s) => s.put(opt)); }; });
+  $('reduce').setAttribute('aria-pressed', opt.reduce); $('loop').setAttribute('aria-pressed', auto);
+
+  // ---------- Pictures ----------
+  const STILL = [.95, .7, .86, .6, .72, .5, .62, .42, .5, .38, .4], TIMES = [0, 17, 33, 50, 83, 117, 180];
+  const strip = (dir, back) => { const d = document.createElement('div'); d.className = 'strip'; TIMES.forEach((ms) => { const c = document.createElement('div'); d.appendChild(c); const s = new Stage(c, dir, {}), x = dir ? ease(ms / DUR) : clamp(ms / FAST), u = back ? 1 - x : x; s.draw({ open: u, free: 0, levels: STILL, soft: STILL, kind: back ? 'work' : 'rest', red: !back }); c.insertAdjacentHTML('beforeend', `<small>${ms} ms</small>`); }); return d; };
+  T.d.forEach((d, i) => { const h = document.createElement('h3'); h.textContent = d[0]; const b = document.createElement('div'); b.className = 'scroll'; b.append(strip(i, false), strip(i, true)); $('frames').append(h, b); });
+  $('th').innerHTML = '<tr>' + T.th.map((x) => `<th>${x}</th>`).join('') + '</tr>'; $('tb').innerHTML = T.tb.map((r, i) => `<tr><td>${T.d[i][0]}</td>` + r.map((x) => `<td>${x}</td>`).join('') + '</tr>').join('');
+  window.pill = { go, stages, opt, stop, Stage, ease };       // for the machine's pictures
+  requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>
