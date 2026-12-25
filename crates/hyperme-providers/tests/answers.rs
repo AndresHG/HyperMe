@@ -318,6 +318,13 @@ async fn ac15_messages_passes_the_thinking_back_and_keeps_none() {
     assert_eq!(text, "Nothing today.");
     assert!(day_called);
     assert_eq!(bodies.len(), 2);
+    // Spec 922, AC-41: Chat's own rounds ask for caching, so a change to `pass_back_reasoning`
+    // cannot switch it off unseen.
+    for body in &bodies {
+        let mark = json!({"type": "ephemeral"});
+        assert_eq!(body["cache_control"], mark, "{body}");
+        assert_eq!(body["system"][0]["cache_control"], mark, "{body}");
+    }
     let turns = bodies[1]["messages"].as_array().unwrap();
     assert_eq!(turns.len(), 3, "{turns:?}");
     assert_eq!(turns[1]["role"], "assistant");

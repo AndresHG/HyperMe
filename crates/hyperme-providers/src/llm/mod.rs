@@ -415,7 +415,8 @@ impl AnswersModel {
                     },
                 },
                 Event::Reasoning(item) => AnswerEvent::Reasoning(item),
-                Event::Usage { input, output } => AnswerEvent::Usage {
+                // The cached counts stop here: nothing above the layer reads them yet.
+                Event::Usage { input, output, .. } => AnswerEvent::Usage {
                     tokens_in: input,
                     tokens_out: output,
                 },

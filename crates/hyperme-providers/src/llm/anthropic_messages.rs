@@ -24,6 +24,13 @@
 //!   `message_stop` (a stream that closes before it was cut off, an error); `ping`; and `error`
 //!   (`error.type`, `error.message`), which may come after the answer started.
 //! - Not streamed: `content` blocks of those types, `stop_reason` and `usage`.
+//! - Prompt caching (spec 922, R-46; the prompt caching guide, checked on 24 December 2026):
+//!   nothing is cached unless asked. `cache_control: {type: "ephemeral"}` at the top level marks
+//!   the last block, and on the system block the tools and the system text; at most 4 marks. A
+//!   write costs 1.25 times the input price and a read a tenth or less, for 5 minutes. A prompt
+//!   under the model's minimum (512 tokens on the 5.5 models) is answered uncached, with no error.
+//!   `usage.input_tokens` leaves out what was read (`cache_read_input_tokens`) and written
+//!   (`cache_creation_input_tokens`): the whole prompt is the sum of the three.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -52,6 +59,43 @@ impl fmt::Debug for AnthropicMessages {
             .field("host", &self.host)
             .field("model", &self.model)
             .finish()
+    }
+}
+
+/// Marks the end of a prefix to cache, for the default 5 minutes.
+fn cache_mark() -> Value {
+    json!({"type": "ephemeral"})
+}
+
+/// The token counts of one answer, as the API names them. A stream sends them cumulative, so a
+/// later count replaces an earlier one and a missing one leaves it.
+#[derive(Default)]
+struct Tokens {
+    uncached: u64,
+    read: u64,
+    written: u64,
+    output: u64,
+}
+
+impl Tokens {
+    fn update(&mut self, usage: &Value) {
+        for (count, field) in [
+            (&mut self.uncached, "input_tokens"),
+            (&mut self.read, "cache_read_input_tokens"),
+            (&mut self.written, "cache_creation_input_tokens"),
+            (&mut self.output, "output_tokens"),
+        ] {
+            *count = usage[field].as_u64().unwrap_or(*count);
+        }
+    }
+
+    fn event(&self) -> Event {
+        Event::Usage {
+            input: self.uncached + self.read + self.written,
+            cached: self.read,
+            cache_written: self.written,
+            output: self.output,
+        }
     }
 }
 
@@ -133,8 +177,21 @@ impl AnthropicMessages {
             "max_tokens": request.max_output_tokens.unwrap_or(MAX_TOKENS),
             "messages": messages,
         });
+        // Only a tool loop reads back what it caches. A request of one round (cleanup, a command's
+        // stages, mail, which offers no tools) would pay for a write and never read it. The loop's
+        // first round asks too: that write is what the second one reads.
+        let in_loop = request.pass_back_reasoning && !request.tools.is_empty();
+        if in_loop && request.tool_choice == ToolChoice::Auto {
+            body["cache_control"] = cache_mark();
+        }
         if !request.system.is_empty() {
-            body["system"] = json!(request.system);
+            // The last round's `tool_choice` drops the cached messages but not the tools and the
+            // system text, so these have a mark of their own, the only one that round sends.
+            body["system"] = if in_loop {
+                json!([{"type": "text", "text": request.system, "cache_control": cache_mark()}])
+            } else {
+                json!(request.system)
+            };
         }
         if request.stream {
             body["stream"] = json!(true);
@@ -238,10 +295,9 @@ impl LanguageModel for AnthropicMessages {
             for block in answer["content"].as_array().into_iter().flatten() {
                 Self::block(block, on_event);
             }
-            on_event(Event::Usage {
-                input: answer["usage"]["input_tokens"].as_u64().unwrap_or(0),
-                output: answer["usage"]["output_tokens"].as_u64().unwrap_or(0),
-            });
+            let mut tokens = Tokens::default();
+            tokens.update(&answer["usage"]);
+            on_event(tokens.event());
             if let Some(reason) = answer["stop_reason"].as_str() {
                 let end = end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?;
                 on_event(Event::End(end));
@@ -249,17 +305,13 @@ impl LanguageModel for AnthropicMessages {
             return Ok(());
         }
         let mut blocks: BTreeMap<u64, Block> = BTreeMap::new();
-        let (mut input, mut output) = (0, 0);
+        let mut tokens = Tokens::default();
         let mut finished = None;
         let (host, role, model) = (&self.host, request.role, self.model.as_str());
         read_events(host, role, model, true, response, |event| {
             let index = event["index"].as_u64().unwrap_or(0);
             match event["type"].as_str().unwrap_or_default() {
-                "message_start" => {
-                    let usage = &event["message"]["usage"];
-                    input = usage["input_tokens"].as_u64().unwrap_or(input);
-                    output = usage["output_tokens"].as_u64().unwrap_or(output);
-                }
+                "message_start" => tokens.update(&event["message"]["usage"]),
                 "content_block_start" => {
                     let start = &event["content_block"];
                     let block = match start["type"].as_str() {
@@ -320,12 +372,10 @@ impl LanguageModel for AnthropicMessages {
                             Some(end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?);
                     }
                     // Cumulative, so the last one counts.
-                    let usage = &event["usage"];
-                    input = usage["input_tokens"].as_u64().unwrap_or(input);
-                    output = usage["output_tokens"].as_u64().unwrap_or(output);
+                    tokens.update(&event["usage"]);
                 }
                 "message_stop" => {
-                    on_event(Event::Usage { input, output });
+                    on_event(tokens.event());
                     if let Some(end) = finished.take() {
                         on_event(Event::End(end));
                     }
