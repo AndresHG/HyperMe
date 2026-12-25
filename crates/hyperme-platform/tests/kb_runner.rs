@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
 
 use hyperme_core::config::ReasoningWire;
 use hyperme_core::knowledge::change::SourceKind;
@@ -47,6 +48,8 @@ struct Model<'a> {
     /// The folder that goes away while it answers.
     loses: Option<PathBuf>,
     turns_off: Option<&'a User>,
+    /// It says nothing for this long before it answers.
+    slow: Duration,
     asked: AtomicU32,
     seen: Mutex<String>,
 }
@@ -66,6 +69,7 @@ impl LanguageModel for Model<'_> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         assert_eq!(request.tool_choice, ToolChoice::Required);
         *self.seen.lock().unwrap() = format!("{:?}", request.messages);
+        tokio::time::sleep(self.slow).await;
         if let Some(user) = self.turns_off {
             user.off.store(true, Ordering::Relaxed);
         }
@@ -114,6 +118,7 @@ fn model(answer: Option<Value>) -> Model<'static> {
         fails: None,
         loses: None,
         turns_off: None,
+        slow: Duration::ZERO,
         asked: AtomicU32::new(0),
         seen: Mutex::default(),
     }
@@ -345,6 +350,21 @@ async fn tried_three_times() {
             .read(&mail(&["m1", "m2"]), &user, AT)
             .await;
         assert!(matches!(read.unwrap(), Outcome::Read { waiting: 1, .. }));
+    }
+}
+
+/// R-69: none runs longer than five minutes. One that would is a try that failed, counted at the most
+/// it can have cost, and an answer just before is kept.
+#[tokio::test(start_paused = true)]
+async fn no_longer_than_five_minutes() {
+    let (mut home, user) = (home("slow"), User::default());
+    let mut slow = model(answer());
+    for (seconds, failed) in [(301, true), (299, false)] {
+        slow.slow = Duration::from_secs(seconds);
+        let read = home.learning(&slow).read(&mail(&["m1"]), &user, AT).await;
+        assert_eq!(read.unwrap() == Outcome::Failed, failed, "{seconds}");
+        assert!(home.store.spent(AT).unwrap().0 > 100_000);
+        assert_eq!(home.store.waiting().unwrap().is_empty(), failed);
     }
 }
 
