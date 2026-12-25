@@ -17,7 +17,7 @@ use time::{Date, Duration, OffsetDateTime, Time, UtcDateTime};
 use crate::config::Connectors;
 use crate::people::Mailbox;
 use crate::registry::{Connector, Pull, Registry, ToolAccess};
-use crate::schedule::{Schedule, Zone};
+use crate::schedule::{Schedule, Zone, local_instant};
 use crate::scheduler::{Job, JobKind};
 use crate::tasks::{NewTask, Source, TaskStore};
 
@@ -352,7 +352,7 @@ pub struct Event {
 }
 
 impl Event {
-    fn cancelled(&self) -> bool {
+    pub(crate) fn cancelled(&self) -> bool {
         self.status.as_deref() == Some("cancelled")
     }
 }
@@ -441,22 +441,11 @@ impl crate::connectors::AccountData for MemoryEvents {
     }
 }
 
-/// Local midnight of `day` in `zone`, with the offset in force at that instant.
+/// Local midnight of `day` in `zone`, with the offset in force at that instant; the first minute
+/// after it where the zone skips midnight itself ([`local_instant`]).
 pub(crate) fn local_midnight(day: Date, zone: &dyn Zone) -> OffsetDateTime {
-    // Guess with the offset at noon, then take the offset at the guessed instant: on the days
-    // summer time starts or ends the offset at midnight differs from the one at noon (Madrid,
-    // 25 October: +02:00 at midnight, +01:00 at noon). Keep the corrected value only if it is
-    // consistent, which holds unless the zone skips midnight itself.
-    let noon = UtcDateTime::new(day, Time::from_hms(12, 0, 0).unwrap_or(Time::MIDNIGHT));
-    let wall = day.with_time(Time::MIDNIGHT);
-    let guess = wall.assume_offset(zone.offset_at(noon));
-    let offset = zone.offset_at(guess.to_utc());
-    let corrected = wall.assume_offset(offset);
-    if zone.offset_at(corrected.to_utc()) == offset {
-        corrected
-    } else {
-        guess
-    }
+    let at = local_instant(day, Time::MIDNIGHT, zone);
+    at.to_offset(zone.offset_at(at))
 }
 
 pub(crate) fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
@@ -1041,11 +1030,26 @@ pub async fn fetch_range_or_days<C: ToolCaller>(
 /// One of today's meetings, as the daily rhythm receives it (R-25).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meeting {
+    /// The event's id in its account.
+    pub id: String,
     pub title: String,
     pub start: UtcDateTime,
     pub end: UtcDateTime,
     pub account: String,
     pub url: Option<String>,
+}
+
+impl From<Event> for Meeting {
+    fn from(e: Event) -> Self {
+        Meeting {
+            id: e.id,
+            title: e.title,
+            start: e.start,
+            end: e.end,
+            account: e.account,
+            url: e.url,
+        }
+    }
 }
 
 /// The meetings on local `day` from every account, by start, from the cache only (no network
@@ -1062,13 +1066,7 @@ pub fn meetings_on(
         .between(None, from, to)?
         .into_iter()
         .filter(|e| !e.cancelled() && !e.all_day)
-        .map(|e| Meeting {
-            title: e.title,
-            start: e.start,
-            end: e.end,
-            account: e.account,
-            url: e.url,
-        })
+        .map(Meeting::from)
         .collect())
 }
 
