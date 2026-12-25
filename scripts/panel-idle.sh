@@ -38,7 +38,10 @@
 # click, a second open and a second closed each time, and the footprint 30 s after closes 1, 10, 50 and
 # 100. The rule, written before the first run (the coordinator, 25 December 2026): a leak (exit 1) is
 # over 1 MB of growth from close 10 to close 100, or a rise at every reading. Exit 2, not measured,
-# when a reading is missing or was not of the same processes. It says nothing of R-20's 2 MB.
+# when a reading is missing, was not of the same processes, or the app's own marks do not count as many
+# openings and closes. It says nothing of R-20's 2 MB. The rig itself keeps about five notes an opening
+# (`PANEL_NOTES`, rig.rs), which the released app does not: by reading the code, some 0.3 to 0.4 MB from
+# close 10 to close 100. It is said in the report, never taken off a number.
 #
 # HM_PANEL_SAMPLER (scripts/test-panel-idle.sh) stands in for a round: called with SIDE and N, it
 # prints what one round prints: "alone_kib open_kib after_kib alone_cpu_pct open_cpu_pct". With --reopen
@@ -208,15 +211,22 @@ real_round() {
   echo "${alone#* } ${open#* } $after ${alone% *} ${open% *}"
 }
 
-# reopen_reading NAME: adds the footprint now to `line`, and each process's own to processes.tsv; fails
-# with no reading, or one of other processes than the first.
+# reopen_reading CLOSES: adds the footprint now to `line`, and a row to readings.tsv and to stderr: the
+# closes the app itself marked, then the app's KiB, its helpers' and both. Fails when the app did not
+# open and close the panel exactly CLOSES times, with no reading, or with other processes than the first.
 reopen_reading() {
+  opened=$(grep -c '^drawn panel' "$marks") || true
+  closed=$(grep -c '^closed ' "$marks") || true
+  [ "$opened" = "$1" ] && [ "$closed" = "$1" ] || { echo "the app marked $opened openings and $closed closes, not $1"; return 1; }
   now_pids=$(processes)
-  [ -n "$now_pids" ] || { echo "no reading at $1"; return 1; }
-  [ "${first_pids:=$now_pids}" = "$now_pids" ] || { echo "other processes at $1: '$now_pids', not '$first_pids'"; return 1; }
-  k=$(footprint_now "$now_pids")
-  [ -n "$k" ] || { echo "no reading at $1"; return 1; }
-  for p in $now_pids; do printf '%s\t%s\t%s\n' "$1" "$p" "$(hm_footprint_exact_kib "$p")"; done >> "$d/processes.tsv"
+  [ -n "$now_pids" ] || { echo "no reading after $1 closes"; return 1; }
+  [ "${first_pids:=$now_pids}" = "$now_pids" ] || { echo "other processes after $1 closes: '$now_pids', not '$first_pids'"; return 1; }
+  app_k=$(footprint_now "$pid")
+  helpers_k=$(footprint_now "${now_pids#"$pid" }")
+  [ -n "$app_k" ] && [ -n "$helpers_k" ] || { echo "no reading after $1 closes"; return 1; }
+  k=$((app_k + helpers_k))
+  printf '%s\t%s\t%s\t%s\n' "$closed" "$app_k" "$helpers_k" "$k" >> "$d/readings.tsv"
+  echo "After $closed closes, KiB: app $app_k, its WebKit helpers $helpers_k, together $k" >&2
   line="$line $k"
 }
 
@@ -225,8 +235,8 @@ reopen_round() {
   start_measured native reopen || return 0
   line=""
   first_pids=""
-  if is_open "$marks" native; then stop; echo "the panel was open before the first click"; return 0; fi
-  reopen_reading "alone" || { stop; return 0; }
+  printf 'closes\tapp_kib\thelpers_kib\ttogether_kib\n' > "$d/readings.tsv"
+  reopen_reading 0 || { stop; return 0; }
   closes=0
   while [ $closes -lt 100 ]; do
     code=$(click "$url") || true
@@ -238,7 +248,7 @@ reopen_round() {
     case $closes in
       1 | 10 | 50 | 100)
         sleep 30
-        reopen_reading "close $closes" || { stop; return 0; }
+        reopen_reading "$closes" || { stop; return 0; }
         if is_open "$marks" native; then stop; echo "the panel opened during the reading of close $closes"; return 0; fi ;;
       *) sleep 1 ;;
     esac
@@ -272,7 +282,7 @@ if [ "$reopen" = 1 ]; then
         if (i > 2 && $i <= $(i - 1)) rises = 0
       }
       grew = $5 - $3
-      printf "\nFrom close 10 to close 100: %+d KiB\n\n", grew
+      printf "\nFrom close 1 to close 100: %+.2f MB. From close 10 to close 100: %+.2f MB (%+d KiB)\n\n", ($5 - $2) / 1024, grew / 1024, grew
       if (grew > 1024) why = "; over 1 MB from close 10 to close 100"
       if (rises) why = why "; a rise at every reading"
       print (why == "" ? "verdict: FLAT" : "verdict: RISING (" substr(why, 3) ")")
@@ -284,8 +294,16 @@ if [ "$reopen" = 1 ]; then
 - One start, the native panel; $settle s to settle, 30 s before each reading; no pointer or key event posted; the morning card moved to another day
 - Memory: the footprint of the app and its WebKit helpers together
 - A leak, by the rule written before the run: over 1 MB from close 10 to close 100, or a rise at every reading
+- The rig build's own notes grow with each opening, which the released app's do not: an estimated 0.3 to 0.4 MB from close 10 to close 100, not taken off below
 
 $report"
+  if [ -s "$work/reopen/readings.tsv" ]; then
+    full="$full
+
+Each reading, with the closes the app itself marked (KiB):
+
+$(cat "$work/reopen/readings.tsv")"
+  fi
   printf '%s\n' "$full"
   if [ -n "$out" ]; then mkdir -p "$(dirname "$out")"; printf '%s\n' "$full" > "$out"; fi
   case "$report" in *"verdict: FLAT"*) exit 0 ;; esac

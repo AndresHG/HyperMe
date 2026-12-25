@@ -75,7 +75,7 @@ jobs:
             ${{ runner.temp }}/panel-idle/report.md
             ${{ runner.temp }}/panel-idle/rounds.tsv
             ${{ runner.temp }}/panel-idle/*/marks.tsv
-            ${{ runner.temp }}/panel-idle/*/processes.tsv
+            ${{ runner.temp }}/panel-idle/*/readings.tsv
             ${{ runner.temp }}/panel-idle/*/*.out
             ${{ runner.temp }}/panel-idle/*/logs
             ${{ runner.temp }}/panel-idle.err

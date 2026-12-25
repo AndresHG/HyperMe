@@ -83,6 +83,59 @@ expect "an opening that failed is not measured" 2 "NOT MEASURED: opening 37" --r
 reopened "52000 55200 55300 55400"
 expect "a missing reading is not measured" 2 "NOT MEASURED: 52000" --reopen
 
+# The real loop of --reopen, before it costs a hosted Mac: a copy of the script beside a guard that lets
+# it run, with stand-ins for the app, the rig's click, footprint, the helpers and the waits. Each click
+# writes the app's own mark; the click numbered $MISS does nothing.
+tree="$work/tree"
+mkdir -p "$tree/scripts" "$tree/rig/probe" "$tree/bin"
+cp "$here/panel-idle.sh" "$here/sample-lib.sh" "$tree/scripts/"
+echo 'rig_hosted_guard() { :; }' > "$tree/rig/probe/guard.sh"
+cat > "$tree/bin/app" <<'SH'
+#!/bin/sh
+data=$(sed -n 's/^data_dir = "\(.*\)"$/\1/p' "$HYPERME_RIG")
+mkdir -p "$data"
+[ -s "$data/config.toml" ] || printf 'workdays = ["mon"]\nendpoint = "http://127.0.0.1:4100/v1"\n' > "$data/config.toml"
+exec /bin/sleep 300
+SH
+cat > "$tree/bin/curl" <<'SH'
+#!/bin/sh
+n=$(($(cat "$CLICKS") + 1)); echo "$n" > "$CLICKS"
+if [ "$n" != "${MISS:-}" ]; then
+  if [ $((n % 2)) = 1 ]; then printf 'drawn panel\t%s\n' "$n"; else printf 'closed Bubble\t%s\n' "$n"; fi >> "$MARKS"
+fi
+printf 200
+SH
+cat > "$tree/bin/footprint" <<'SH'
+#!/bin/sh
+kib=20000
+case "$4" in 99000[12]) ;; *) kib=30000; [ ! -s "$MARKS" ] || kib=33200 ;; esac
+echo "app [$4]: 64-bit    Footprint: $((kib * 1024)) B (16384 bytes per page)"
+SH
+printf '#!/bin/sh\necho 990001\necho 990002\n' > "$tree/bin/pgrep"
+printf '#!/bin/sh\napp=$1\nfor p in "$@"; do echo "$p $app"; done\n' > "$tree/bin/responsible"
+printf '#!/bin/sh\n/bin/sleep 0.02\n' > "$tree/bin/sleep"
+printf '#!/bin/sh\ncase "$1" in -v*) echo Sun ;; *) exec /bin/date "$@" ;; esac\n' > "$tree/bin/date"
+chmod +x "$tree"/bin/*
+# loop NAME EXIT WORDS [MISSED CLICK]
+loop() {
+  rm -rf "$work/loop"; echo 0 > "$work/clicks"
+  code=0
+  env -u HM_PANEL_SAMPLER PATH="$tree/bin:$PATH" CLICKS="$work/clicks" MARKS="$work/loop/reopen/marks.tsv" MISS="${4:-}" \
+    HM_RESPONSIBLE_PID="$tree/bin/responsible" sh "$tree/scripts/panel-idle.sh" --reopen "$tree/bin/app" "$work/loop" > "$work/out" 2>&1 || code=$?
+  if [ "$code" = "$2" ] && grep -qF -- "$3" "$work/out"; then echo "ok: $1"
+  else echo "FAIL: $1 (exit $code, not $2 with '$3')" >&2; cat "$work/out" >&2; failures=$((failures + 1)); fi
+}
+loop "the real loop opens and closes 100 times" 0 "verdict: FLAT"
+printf '0 30000 40000 70000\n1 33200 40000 73200\n10 33200 40000 73200\n50 33200 40000 73200\n100 33200 40000 73200\n' > "$work/want"
+if tail -n +2 "$work/loop/reopen/readings.tsv" | tr '\t' ' ' | cmp -s - "$work/want" && [ "$(cat "$work/clicks")" = 200 ]; then
+  echo "ok: five readings, of the app and its helpers, from 200 clicks"
+else
+  echo "FAIL: the loop's readings or clicks" >&2; cat "$work/loop/reopen/readings.tsv" "$work/clicks" >&2; failures=$((failures + 1))
+fi
+loop "an opening the app never made is not measured" 2 "NOT MEASURED: opening 37: the panel did not open" 73
+loop "a close the app never made is not measured" 2 "NOT MEASURED: opening 37: the panel did not close" 74
+grep -q '^10	' "$work/loop/reopen/readings.tsv" || { echo "FAIL: the readings before the miss are lost" >&2; failures=$((failures + 1)); }
+
 # Without stand-in rounds it starts a rig build, so it refuses anywhere but a hosted Mac.
 code=0
 env -u HM_PANEL_SAMPLER -u GITHUB_ACTIONS sh "$here/panel-idle.sh" none "$work/run" > "$work/out" 2>&1 || code=$?
