@@ -5490,7 +5490,9 @@ the_rig_fails_the_task_store() {
 alert_ahead=0
 # alert_now: the app's time, in whole seconds.
 alert_now() { echo $((($(now_ms) + alert_ahead) / 1000)); }
-# alert_go <s>: the app's clock reads that time; fails when the rig did not take it.
+# alert_go <s>: the app's clock reads that time; fails when the rig did not take it. The rig says only
+# that the Mac woke, and the morning card needs an unlock too: past 6:00 of another day use new_day, or
+# that card is due, does not come, and holds the to-dos' alerts for a minute (R-12).
 alert_go() {
   local to=$(($1 * 1000 - $(now_ms)))
   if [ "$to" -lt "$alert_ahead" ]; then to=$alert_ahead; fi
@@ -5499,23 +5501,29 @@ alert_go() {
 }
 # presence <event>: tells the app that, as macOS would (rig/clock.rs); the Mac itself is left alone.
 presence() { rig_post "/rig/presence/$1" | jq -e --arg e "$1" '.presence == $e' > /dev/null 2>&1; }
-# alert_begin: nothing on the screen, and the day's turn (4:00, with its morning card) not inside
-# the hour and a half these tests move the clock: the clock passes it first when it would be.
+# new_day <s>: that time, past 6:00 of another day, with the user back: the day's morning card shows, on
+# a workday, and is put away.
+new_day() {
+  alert_go "$1"
+  presence unlocked
+  until_n 10 card_view
+  clear_pill
+}
+# alert_begin: nothing on the screen, and neither the day's turn (4:00) nor its morning card (from
+# 6:00) inside the hour and a half these tests move the clock: the clock passes both first when they
+# would be.
 alert_begin() {
   local now left hour minute
   panel_close
   # Somebody at an open Mac, whatever the test before left or the runner's own screen says.
   presence pointer && presence displays-on && presence unlocked
   now=$(alert_now)
-  # Seconds until the next 4:00, from the local hour and minute. Read apart: the self-tests also
+  # Seconds until the next 6:00, from the local hour and minute. Read apart: the self-tests also
   # run on Linux, whose date reads -r as a file and prints nothing.
   hour=$(date -r "$now" +%H 2> /dev/null)
   minute=$(date -r "$now" +%M 2> /dev/null)
-  left=$((((240 - 10#${hour:-0} * 60 - 10#${minute:-0} + 1440) % 1440) * 60))
-  if [ "$left" -lt 6000 ]; then
-    alert_go $((now + left + 60))
-    until_n 10 card_view
-  fi
+  left=$((((360 - 10#${hour:-0} * 60 - 10#${minute:-0} + 1440) % 1440) * 60))
+  if [ "$left" -lt 13200 ]; then new_day $((now + left + 60)); fi
   clear_pill
 }
 # alert_due <minutes>: the app's time that many minutes from now, on the next whole minute.
@@ -6157,10 +6165,11 @@ morning_card_counts_as_the_alert() {
 # press that says "make this shorter" shows the edit's words on a card (rig.rs, `selection`).
 edit_shown() { page_has pill "Edited text" && page_has pill "$draft_words"; }
 # AC-11 (R-6): an edit's text touched less than two minutes ago keeps its place from a meeting; left
-# alone for two it gives it, and is back unchanged after it, with no keys. An answer to a question
+# alone for two it gives it, also when a lock cut that alert short, and is back unchanged after it, with
+# no keys. An answer to a question
 # keeps its place however long ago it was touched, and the meeting comes after it.
 an_alert_never_covers_an_answer() {
-  local t=an_alert_never_covers_an_answer why start fresh lit kept passed back=no text answer_up=no over after saw
+  local t=an_alert_never_covers_an_answer why start fresh kept passed cut=no again back=no text answer_up=no over after saw
   # The account's mail brings the morning card at start.
   if until_n 10 morning_up; then clear_pill; fi
   # A pointer that rests on the card touches it.
@@ -6173,10 +6182,14 @@ an_alert_never_covers_an_answer() {
   if [ -z "$why" ]; then
     untouched 60 || why="the rig did not age the touch"
     alert_at $((start - 118)) "Team sync"; fresh=$saw
-    lit=$(ring_lit)
     kept=$(edit_shown && echo yes || echo no)
     untouched 60
     passed=$(alert_reads "Team sync")
+    # Cut short, it is back at once: the text under it was touched no later than before (R-9, R-11).
+    presence locked
+    until_n 5 alert_down "Team sync" && cut=yes
+    presence unlocked
+    again=$(alert_reads "Team sync")
     press_card
     until_n 10 edit_shown && back=yes
     # Its hint is told just after it shows.
@@ -6193,10 +6206,11 @@ an_alert_never_covers_an_answer() {
     [ -n "$why" ] || why=$(alert_verdict \
         "touched a minute ago" nothing "$fresh" \
         "left alone for two" "Join" "$passed" \
+        "after a lock" "Join" "$again" \
         "over an answer" nothing "$over" \
         "the answer put away" "Join" "$after"
-      state_verdict "touched a minute ago: Hyper's mark" true "$lit" \
-        "touched a minute ago: the text" yes "$kept" \
+      state_verdict "touched a minute ago: the text" yes "$kept" \
+        "locked: the alert gone" yes "$cut" \
         "the meeting joined: the text back" yes "$back" \
         "the text back: no keys" yes "$(says "$text" "$CLICK_ONLY")" \
         "an answer on screen" yes "$answer_up")
@@ -6217,6 +6231,8 @@ form_type() {
 # and is back with every word.
 a_join_passes_a_draft_and_no_word_is_lost() {
   local t=a_join_passes_a_draft_and_no_word_is_lost why start typed="Friday at noon is better." fresh passed back=no unparked=no quiet form kept applied=no again whole=no saw
+  # A pointer that rests on the Draft touches it.
+  real_gesture move 5 5
   alert_begin
   start=$(alert_due 5)
   why=$(alert_put_off "Oil hinge" $((start - 180)) && alert_meeting "Kickoff" "$start" && alert_meeting "Wrap up" $((start + 900)))
@@ -6303,8 +6319,8 @@ while len(rest) >= 4:
 sys.exit(bad)
 PY
 }
-# remind_begin: nothing on the screen and no open to-do, at a time of the app's day from 4:00 to
-# 18:59, so the hours these tests add stay in it: the clock passes the next 4:00 first otherwise.
+# remind_begin: nothing on the screen and no open to-do, at a time of the app's day from 6:00 to
+# 18:59, so the hours these tests add stay in it: the clock passes the next 6:00 first otherwise.
 remind_begin() {
   local now hour minute id
   alert_begin
@@ -6312,11 +6328,9 @@ remind_begin() {
   # Read apart, as in alert_begin.
   hour=$(date -r "$now" +%H 2> /dev/null)
   minute=$(date -r "$now" +%M 2> /dev/null)
-  hour=$((10#${hour:-5}))
-  if [ "$hour" -lt 4 ] || [ "$hour" -ge 19 ]; then
-    alert_go $((now + ((240 - hour * 60 - 10#${minute:-0} + 1440) % 1440) * 60 + 60))
-    until_n 10 card_view
-    clear_pill
+  hour=$((10#${hour:-6}))
+  if [ "$hour" -lt 6 ] || [ "$hour" -ge 19 ]; then
+    new_day $((now + ((360 - hour * 60 - 10#${minute:-0} + 1440) % 1440) * 60 + 60))
   fi
   for id in $(task_db "SELECT id FROM task WHERE status = 'open'"); do task_act "$id" drop; done
 }
@@ -6722,11 +6736,9 @@ a_due_time_by_voice_brings_it_back() {
     gone_home
     alert_at $((hour - 598)) "The library card"; spoke=$saw
     clear_pill
-    # Monday's own morning card first, then the reminder.
+    # Monday's own morning card first, with the user back at 8:30, then the reminder.
     if is_number "$monday"; then
-      alert_go $((monday - 1800))
-      until_n 10 card_view
-      clear_pill
+      new_day $((monday - 1800))
       alert_at $((monday + 2)) "The garden tools"; monday_says=$saw
     fi
     clear_pill
