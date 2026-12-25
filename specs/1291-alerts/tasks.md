@@ -1,7 +1,7 @@
 # Slices: alerts and "Remind me later"
 
 Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
-for. Slices 1 to 5, 6a, the offline part of 6b and 7 are planned here; each later one is planned when it is next.
+for. Slices 1 to 5, 6a, the offline part of 6b, 7 and 8 are planned here; each later one is planned when it is next.
 
 **Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
 (`feat/1276-hyper-rules`), and merges after it. **1b is built on `feat/1291-alert-at-the-hour`**, on
@@ -572,3 +572,42 @@ Written, and neither compiled nor run: no build was allowed on the Mac it was wr
   the alert at 10 does not come; and a morning card when the pause ends with the Mac asleep and it wakes
   unlocked.
 - The migration's number, 19, is provisional: whoever merges second takes the next.
+
+## Slice 8: quiet in a call
+
+On `feat/1291-quiet-in-a-call`, on top of slice 7 and of the sensor of [spec 1293](../1293-meetings/spec.md) (R-11),
+in which nothing changes. AC-32, AC-33.
+
+| # | What | Where |
+| --- | --- | --- |
+| 8a | What a call is, and since when, from the sensor's readings | `alerts/call.rs` (`Calls`, `Call`), pure |
+| 8b | What a call holds, for how long, and when to look again | `alerts/view.rs` (`may_say`), `alerts/speaker.rs` |
+| 8c | The one sensor of the app, and a scripted one in a rig build, in a commit of its own: meetings take it from there | `app/src-tauri/src/call_sense.rs`, `rig/call.rs`, `main.rs` |
+| 8d | The alerts listen to it | `tasks/nudges.rs`, `tasks/mod.rs`, `runtime.rs` |
+| 8e | `e2e::a_call_holds_todos` | `scripts/` |
+| 8f | `live::call_is_noticed` and `live::call_sense_at_rest`, in the last commit | `rig/fixture/CallApp.swift`, `crates/hyperme-platform/examples/call_watch.rs`, `scripts/rig-live*.sh` |
+
+Tests first: `alerts::what_is_a_call` (what counts, 30 seconds of one app, HyperMe itself, music, what cannot be
+read) and in `alert_speaker.rs` the hour, the lock, the meeting, and an alert that is up when a call starts.
+
+How it works:
+
+- **One question to the sensor's clock.** A call is one app with the microphone for 30 seconds. No reading comes
+  at the 30 seconds, so when an alert with to-dos is up the alert loop's one wait ends there. With none up nothing
+  waits: the next moment that comes asks by itself.
+- **The hour** of a to-do is the shorter of the time since its moment, on the app's clock, and the time since the
+  call started, on the sensor's. So neither clock is turned into the other. Its end is that same one wait.
+- **The start of a call outlives a time when nothing could be read**: an app that already had the microphone at the
+  first reading after it goes on with the call from before.
+
+Readings taken where the spec leaves a choice open:
+
+- **An alert of to-dos already up goes when the call reaches its 30 seconds**, keeping what is left of its minute, and
+  leaves its mark. R-60 says "shall not be shown", with no exception for one that is up. While its choices of
+  Later are open, or during a dictation or a drag of Hyper, it stays until that ends, as R-6 says for those.
+- **Once an hour has brought them up, the to-dos stay up** for their minute, also if the one that waited the hour is
+  ticked meanwhile. A to-do that comes later in the same call waits its own hour.
+- **Opening Today, or To do in the quick panel, while only a call holds to-dos lets them go** (R-9).
+- The morning card is not held (R-12), and neither is any other card.
+- When HyperMe starts in the middle of a call it knows it 30 seconds later: the sensor cannot say how long the
+  app had the microphone, only since when it looks.
