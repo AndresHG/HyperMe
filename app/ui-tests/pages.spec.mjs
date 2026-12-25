@@ -1562,8 +1562,9 @@ test('history-player-space', async ({ page }) => {
     await expect(at).toBeFocused();
     await page.keyboard.press('Space');
     await expect(play).toHaveAttribute('aria-label', 'Play');
+    await page.keyboard.press('Alt+Space');
+    await expect(play).toHaveAttribute('aria-label', 'Play');
   }
-  await page.keyboard.press('Alt+Space');
   await page.locator('.sheet').evaluate((s) => {
     s.tabIndex = -1;
     s.focus();

@@ -147,6 +147,10 @@
         aria-label={mine && player.playing ? 'Pause' : 'Play'}
         title={mine && player.playing ? 'Pause' : 'Play'}
         onmousedown={(e) => editing && e.preventDefault()}
+        onkeydown={(e) => {
+          // Only Space alone plays: with a modifier it is another shortcut, should it reach the page (#1493).
+          if (e.code === 'Space' && (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey)) e.preventDefault();
+        }}
         onclick={play}
         ><Icon name={mine && player.playing ? 'pause' : 'play'} size={12} /></button
       >

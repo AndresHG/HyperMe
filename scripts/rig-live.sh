@@ -1316,7 +1316,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,held-caret,held-selection,held-click,held-repeat,held-secure,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,held-base,held-caret,held-selection,held-click,held-repeat,held-secure,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1443,17 +1443,23 @@ title = \"Water the plants\""; then
     # `click`: opened by a click on Hyper, so the fixture is key when ⌥Space closes it. `repeat`:
     # the first press held down. `caret`: ⇧⌥Space too, which stays the app's. `secure`: the
     # caret in the password field, whose length alone is read.
+    # `base`: the ask box's text before, in a panel opened and closed by clicks and Esc.
+    front
+    open_panel "$ask_box/held-base"
+    close_panel
     for way in caret selection click repeat secure; do
       d="$ask_box/held-$way"
       fx "clear"
       front
-      if [ "$way" = secure ]; then fx "focus secure"; fi
+      # The fixture reads its commands every 100 ms: the letters wait for the cursor.
+      if [ "$way" = secure ]; then fx "focus secure"; sleep 0.5; fi
       "$gesture" type aaa hid
       sleep 0.5
       if [ "$way" = selection ]; then fx "select 0 2"; fi
       fx "value $d/value-before.txt"
       fixture_state "$d" before
       from=$(wc -l < "$flog")
+      log_from=$(panel_log_count)
       case "$way" in
         click) open_panel "$d" ;;
         repeat) "$gesture" key option_space_held hid ;;
@@ -1462,7 +1468,9 @@ title = \"Water the plants\""; then
       if until_n 10 panel_read; then
         cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
         "$gesture" key option_space hid
-        until_n 5 panel_gone && echo yes > "$d/gone"
+        # Gone, and still gone a second later: a press that acts twice would open it again.
+        until_n 5 panel_gone && sleep 1 && panel_gone && echo yes > "$d/gone"
+        panel_log_since "$log_from" > "$d/panel-log.json"
         fx "value $d/value-after.txt"
         fixture_state "$d" after
         since "$from" > "$d/keys.txt"

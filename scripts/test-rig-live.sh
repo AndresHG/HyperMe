@@ -384,14 +384,14 @@ expect 0 "AC-29: a run with a check missing ends its report non-zero" exit_line 
 expect 0 "AC-29: a run with every listed check ok ends its report '# exit 0'" exit_line "$scratch/checks.txt" "# exit 0"
 
 # Issue 960: every event the gesture helper posts has its modifier flags set on the line before,
-# to none or to one written-out mask (#1028's ⌘Tab), so a modifier left in the HID system state
+# to none or to written-out masks (#1028's ⌘Tab, #1493's ⇧⌥Space), so a modifier left in the HID system state
 # (the app's own ⌘V) never rides on a key or a click. Read from the source, which this Linux job cannot build.
-bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .maskX`) alone on the line before
+bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .maskX`, `= [.maskX, .maskY]`) alone on the line before
   awk '/^[[:space:]]*\/\// { prev = $0; next }
        /\.post[[:space:]]*\(|postToPid|CGEventPost|tapPostEvent/ {
          n++
          recv = $0; sub(/^[[:space:]]*/, "", recv); sub(/\??\.post.*/, "", recv)
-         want = "^[[:space:]]*" recv "\\??\\.flags = (\\[\\]|\\.mask[A-Za-z]+)$"
+         want = "^[[:space:]]*" recv "\\??\\.flags = (\\[\\]|\\.mask[A-Za-z]+|\\[\\.mask[A-Za-z]+(, \\.mask[A-Za-z]+)*\\])$"
          if (recv !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || prev !~ want) bad++
        }
        { prev = $0 }
@@ -436,6 +436,8 @@ expect 0 "#1028: flags taken from a variable are refused" refused 'event.flags =
 written() { printf '%b' "$1" > "$scratch/g.swift"; bare_posts "$scratch/g.swift"; }
 expect 0 "#1028: a written-out mask is allowed" written 'tab.flags = .maskCommand\ntab.post(tap: at)\n'
 expect 0 "issue 960: a post written another way is counted" refused 'event.flags = []\nevent.post(tap: at)\nCGEventPost(at, e)\n'
+expect 0 "#1493: written-out masks are allowed" written 'event.flags = [.maskShift, .maskAlternate]\nevent.post(tap: at)\n'
+expect 0 "#1493: a variable among the masks is refused" refused 'event.flags = [.maskShift, held]\nevent.post(tap: at)\n'
 # --- AC-8b-1: the soak -------------------------------------------------------------------------
 # soak_verdict <traced> <KiB at the 5th> <KiB at the 30th> <crash files>: 0 ok, 1 red, 3 not
 # measured (never green).
@@ -1194,7 +1196,7 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys
 # good_folder <check> <folder>: what a passing run 2e keeps for that check; each case breaks one
 # thing in a fresh copy.
 s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
-s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s\n' "$1"; }
+s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s secureinput=%s\n' "$1" "${2:-1}"; }
 good_folder() {
   local d=$2 n
   rm -rf "$d"
@@ -1234,7 +1236,10 @@ good_folder() {
         printf aaa | tee "$d/$n/value-before.txt" > "$d/$n/value-after.txt"
         : > "$d/$n/keys.txt"
         printf 'keydown code=49\n' > "$d/$n/plain.txt"
+        echo '[{"what":"placed"},{"what":"closed"}]' > "$d/$n/panel-log.json"
       done
+      mkdir -p "$d/held-base"
+      cp "$d/opened.jsonl" "$d/held-base/opened.jsonl"
       s5_state 1 1 3,0 3 | tee "$d/held-caret/before.state" > "$d/held-caret/after.state"
       s5_state 1 1 0,2 3 | tee "$d/held-selection/before.state" > "$d/held-selection/after.state"
       s5_state 1 1 3,0 3 | tee "$d/held-click/before.state" > "$d/held-click/after.state"
@@ -1337,6 +1342,11 @@ s5_case 3 "#1493: no panel after the held key is not measured" held panel_shortc
 s5_case 1 "#1493: repeats of the held key typed in the ask box are red" held panel_shortcut_held_verdict "echo '{\"id\":\"ask\",\"value\":\" \"}' > held-repeat/opened.jsonl"
 s5_case 1 "#1493: ⇧⌥Space held back is red" held panel_shortcut_held_verdict ': > held-caret/shift.txt'
 s5_case 1 "#1493: ⇧⌥Space that opens the panel is red" held panel_shortcut_held_verdict 'echo yes > held-caret/shift-panel'
+s5_case 1 "#1493: a held key that opened and closed the panel again and again is red" held panel_shortcut_held_verdict "echo '[{\"what\":\"closed\"},{\"what\":\"closed\"}]' > held-repeat/panel-log.json"
+s5_case 1 "#1493: a panel log that was not read is red" held panel_shortcut_held_verdict ': > held-secure/panel-log.json'
+s5_case 1 "#1493: the same space in the ask box at every ⌥Space is red" held panel_shortcut_held_verdict "for n in caret selection click repeat secure; do echo '{\"id\":\"ask\",\"value\":\" \"}' > held-\$n/opened.jsonl; done"
+s5_case 3 "#1493: no panel to compare the ask box with is not measured" held panel_shortcut_held_verdict 'rm held-base/opened.jsonl'
+s5_case 3 "#1493: a password field where macOS still sends keys to listeners is not measured" held panel_shortcut_held_verdict 's5_secure 3 0 > held-secure/before.state'
 s5_case 1 "#1493: a plain space held back is red" held panel_shortcut_held_verdict ': > held-selection/plain.txt'
 
 s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict

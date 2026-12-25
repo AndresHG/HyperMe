@@ -179,6 +179,8 @@ mod carbon {
     #[link(name = "Carbon", kind = "framework")]
     unsafe extern "C" {
         pub fn GetApplicationEventTarget() -> *mut c_void;
+        /// When the event happened, in seconds since the system started.
+        pub fn GetEventTime(event: *mut c_void) -> f64;
         pub fn InstallEventHandler(
             target: *mut c_void,
             handler: Handler,
@@ -198,25 +200,28 @@ mod carbon {
     }
 }
 
-/// What a press of the held chord does in a password field. Set once: the registration lasts
-/// until the process ends.
-static IN_PASSWORD_FIELD: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+/// What a press of the held chord does. Set once: the registration lasts until the process ends.
+static PRESSED: OnceLock<Box<dyn Fn(Instant) + Send + Sync>> = OnceLock::new();
 
-/// macOS calls this on the main thread at each press of the held chord. The listener's tap hears
-/// that press too, and is what acts on it; only while secure input is on (a password field) does
-/// the tap hear nothing, so only then does this act.
-extern "C" fn held_chord_pressed(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> i32 {
-    if crate::ax::secure_input()
-        && let Some(act) = IN_PASSWORD_FIELD.get()
-    {
-        act();
+/// macOS calls this on the main thread at each press of the held chord, once however long it is
+/// held. The listener usually tells of the same press; [`Presses`](super::Presses) counts it once.
+extern "C" fn held_chord_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {
+    // SAFETY: Carbon hands its handler the event it is handling, and the call only reads its time.
+    #[allow(unsafe_code)]
+    let seconds = unsafe { carbon::GetEventTime(event) };
+    let now = Instant::now();
+    // The same clock as the listener's stamps (`press_time`); a conversion past its end saturates.
+    let stamp = (seconds * 1e9) as u64;
+    let at = super::pressed_at(stamp, crate::perf_marks::uptime_ns(), now).unwrap_or(now);
+    if let Some(act) = PRESSED.get() {
+        act(at);
     }
     0
 }
 
-/// A chord registered with macOS so that the app in front does not receive it (#1493). It is not
-/// what hears the chord: that stays [`HotkeyListener`]'s, so a registration that is refused, or
-/// that another app's exclusive one overrides, costs a stray key and never a dead shortcut.
+/// A chord registered with macOS so that the app in front does not receive it (#1493). It never
+/// replaces [`HotkeyListener`]: a registration that is refused, or that another app's exclusive one
+/// overrides, never fires. Both report, and [`Presses`](super::Presses) counts each press once.
 #[derive(Debug)]
 pub struct HeldChord {
     keycode: u32,
@@ -232,12 +237,9 @@ impl HeldChord {
     }
 
     /// Registers it, on the main thread only and once for the life of the process, shared with any
-    /// other app that registers the same chord. `in_password_field` runs at a press while secure
-    /// input is on.
-    pub fn register(
-        self,
-        in_password_field: impl Fn() + Send + Sync + 'static,
-    ) -> Result<(), Error> {
+    /// other app that registers the same chord. `pressed` runs at each press, on the main thread,
+    /// with when the key was pressed.
+    pub fn register(self, pressed: impl Fn(Instant) + Send + Sync + 'static) -> Result<(), Error> {
         let refused = |message: String| Error {
             kind: ErrorKind::Device,
             message,
@@ -245,7 +247,7 @@ impl HeldChord {
         if MainThreadMarker::new().is_none() {
             return Err(refused("not on the main thread".to_owned()));
         }
-        if IN_PASSWORD_FIELD.set(Box::new(in_password_field)).is_err() {
+        if PRESSED.set(Box::new(pressed)).is_err() {
             return Err(refused("a chord is held already".to_owned()));
         }
         let mut out = std::ptr::null_mut();
@@ -427,8 +429,8 @@ mod tests {
         fn CGEventSetTimestamp(event: *mut core_graphics::sys::CGEvent, stamp: u64);
     }
 
-    /// #1493: off the main thread nothing is registered, and the caller hears of it. A test runs
-    /// on a thread of its own, so this never reaches the system.
+    /// #1493: off the main thread nothing is registered, and the caller hears of it. On a thread of
+    /// its own, whatever thread the test runs on, so this never reaches the system.
     #[test]
     fn a_chord_registers_on_the_main_thread_only() {
         let permit = super::super::ListenPermit::check(true, None).unwrap();
@@ -437,9 +439,9 @@ mod tests {
             key: "space".to_owned(),
         };
         let held = HeldChord::new(&permit, &chord).unwrap();
-        assert!(MainThreadMarker::new().is_none());
-        assert!(held.register(|| {}).is_err());
-        assert!(IN_PASSWORD_FIELD.get().is_none());
+        let refused = std::thread::spawn(move || held.register(|_| {}).is_err());
+        assert!(refused.join().unwrap());
+        assert!(PRESSED.get().is_none());
     }
 
     /// #1224 AC-10: a key event stamped 43 ms ago was pressed 43 ms ago; one without a stamp has

@@ -952,11 +952,14 @@ panel_esc_back_verdict() {
 # and a second one closes it, with a caret in its field (held-caret) and with text selected there
 # (held-selection) or the caret in its password field (held-secure), and closes one a click on Hyper
 # opened, with the fixture key (held-click). In held-repeat the first press is held for 1.2 s, and
-# opens it once (AC-8). ⇧⌥Space reaches the fixture and opens nothing (held-caret). The presses left nothing in the ask box either. Each time
+# opens it once (AC-8). ⇧⌥Space reaches the fixture and opens nothing (held-caret). Each time the panel
+# closed once in all, so no press acted twice (panel-log.json); the ask box's text is as in the panel a
+# click opened before the first press (held-base); and
 # the field's text and selection (of the password field, its length) are what they were and the
 # fixture received no space bar; then a plain space reaches it. Says each fault with its folder.
 panel_shortcut_held_verdict() {
-  local way d s bad=0 unread=0 was
+  local way d s n bad=0 unread=0 was
+  if ! [ -r "$1/held-base/opened.jsonl" ]; then echo "not measured: no panel opened by a click before the first ⌥Space"; return 3; fi
   for way in held-caret held-selection held-click held-repeat held-secure; do
     d="$1/$way"
     if ! [ -r "$d/opened.jsonl" ]; then
@@ -965,11 +968,13 @@ panel_shortcut_held_verdict() {
       continue
     fi
     was=$(state_of "$d/before.state" sel)
-    case "$way,$was,$(state_of "$d/before.state" responder),$(state_of "$d/before.state" secure)" in
-      held-caret,3,0,text,* | held-selection,0,2,text,* | held-click,3,0,text,* | held-repeat,3,0,text,* | held-secure,*,secure,3) ;;
+    case "$way,$was,$(state_of "$d/before.state" responder),$(state_of "$d/before.state" secure),$(state_of "$d/before.state" secureinput)" in
+      held-caret,3,0,text,* | held-selection,0,2,text,* | held-click,3,0,text,* | held-repeat,3,0,text,* | held-secure,*,secure,3,1) ;;
       *) echo "$way: not measured: the field was not ready before: $(cat "$d/before.state" 2> /dev/null)"; unread=1; continue ;;
     esac
     if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "$way: a second ⌥Space left the panel on screen"; bad=1; fi
+    n=$(jq '[.[] | select(.what == "closed")] | length' "$d/panel-log.json" 2> /dev/null)
+    if [ "$n" != 1 ]; then echo "$way: the panel closed ${n:-an unread number of} times, not once"; bad=1; fi
     if ! in_front "$d/after.state"; then echo "$way: after it the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
     if [ "$way" = held-secure ]; then
       s=$(state_of "$d/after.state" secure)
@@ -993,9 +998,8 @@ panel_shortcut_held_verdict() {
       if ! got_key "$d/shift.txt" 49; then echo "$way: ⇧⌥Space did not reach the fixture"; bad=1; fi
       if [ "$(cat "$d/shift-panel" 2> /dev/null)" != no ]; then echo "$way: ⇧⌥Space opened the panel"; bad=1; fi
     fi
-    if [ -r "$1/held-caret/opened.jsonl" ] &&
-      [ "$(box_value "$d/opened.jsonl")" != "$(box_value "$1/held-caret/opened.jsonl")" ]; then
-      echo "$way: the ask box's text is '$(box_value "$d/opened.jsonl")', was '$(box_value "$1/held-caret/opened.jsonl")'"
+    if [ "$(box_value "$d/opened.jsonl")" != "$(box_value "$1/held-base/opened.jsonl")" ]; then
+      echo "$way: the ask box's text is '$(box_value "$d/opened.jsonl")', was '$(box_value "$1/held-base/opened.jsonl")'"
       bad=1
     fi
   done

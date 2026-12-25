@@ -9,12 +9,14 @@
 //! hold a key. No other file of the app names the listener, the permit's check or the tap
 //! (`only_this_file_starts_a_listener_or_holds_a_key`).
 
+use std::time::{Duration, Instant};
+
 use hyperme_core::config::Hotkey;
 use hyperme_core::dictation::Event;
 use hyperme_core::traits::Error;
 use hyperme_platform::card_keys::{CardKeyTap, Held, KeyGate, Sink, macos::MacCardKeyTap};
-use hyperme_platform::hotkey::ListenPermit;
 use hyperme_platform::hotkey::macos::{HeldChord, HotkeyListener};
+use hyperme_platform::hotkey::{ListenPermit, Presses, Reporter};
 use tokio::sync::mpsc;
 
 use crate::install::{DEV_KEYS_SWITCH, Kind};
@@ -63,25 +65,21 @@ pub fn listen(
     HotkeyListener::start(&permit.0, key, events).map(Listener)
 }
 
-/// Keeps `key` from the app in front (#1493): only with a permit, and beside its listener, which
-/// is what hears it. In a password field, where a listener hears nothing, a press goes to `events`
-/// from here. Whatever fails is logged, and the key then also reaches the app, as before.
-pub fn hold_back(
-    permit: &Permit,
-    app: &tauri::AppHandle,
-    key: &Hotkey,
-    events: mpsc::Sender<Event>,
-) {
+/// Keeps `key` from the app in front (#1493): only with a permit, and beside its listener. When
+/// each press macOS reports was made comes out of the receiver, which is closed where macOS does
+/// not hold the key; that is logged, and the key then also reaches the app, as before.
+pub fn hold_back(permit: &Permit, app: &tauri::AppHandle, key: &Hotkey) -> mpsc::Receiver<Instant> {
+    let (held, presses) = mpsc::channel(8);
     let Some(chord) = HeldChord::new(&permit.0, key) else {
         tracing::info!(
             "the quick-sheet shortcut also reaches the app in front: macOS cannot hold it"
         );
-        return;
+        return presses;
     };
-    // macOS takes it on the main thread only; queued, never waited for.
-    let queued = app.run_on_main_thread(move || {
-        let pressed = move || {
-            let _ = events.try_send(Event::KeyDown);
+    // macOS takes it on the main thread only; never waited for.
+    let sent = app.run_on_main_thread(move || {
+        let pressed = move |at| {
+            let _ = held.try_send(at);
         };
         if let Err(error) = chord.register(pressed) {
             tracing::warn!(
@@ -90,8 +88,40 @@ pub fn hold_back(
             );
         }
     });
-    if let Err(error) = queued {
+    if let Err(error) = sent {
         tracing::warn!("the quick-sheet shortcut also reaches the app in front: {error}");
+    }
+    presses
+}
+
+/// Runs `act` once for each press of a key both listened to (`heard`, [`listen`]'s events) and held
+/// back (`held`, from [`hold_back`]), whichever of the two tells of it (#1493). Ends with both.
+pub async fn each_press(
+    mut heard: mpsc::Receiver<Event>,
+    mut held: mpsc::Receiver<Instant>,
+    mut act: impl FnMut(),
+) {
+    let mut presses = Presses::default();
+    loop {
+        let (by, at) = tokio::select! {
+            Some(event) = heard.recv() => {
+                if event != Event::KeyDown {
+                    continue;
+                }
+                // When it was pressed follows a key-down at once (`hotkey::deliver`), unless its
+                // event has no time: then it was now. Nothing else sent there matters here.
+                let next = tokio::time::timeout(Duration::from_millis(20), heard.recv()).await;
+                match next {
+                    Ok(Some(Event::PressedAt(at))) => (Reporter::Listener, at),
+                    _ => (Reporter::Listener, Instant::now()),
+                }
+            }
+            Some(at) = held.recv() => (Reporter::System, at),
+            else => return,
+        };
+        if presses.first(by, at) {
+            act();
+        }
     }
 }
 
@@ -139,6 +169,35 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// #1493 AC-1, AC-6, AC-9: the shortcut acts once at a press both tell of, at one only the
+    /// listener hears (the registration refused: its end is closed), and at one only macOS tells of
+    /// (a password field, or a listener that gets no keys).
+    #[tokio::test]
+    async fn the_shortcut_acts_once_whoever_tells_of_the_press() {
+        for (listener, system) in [(true, true), (true, false), (false, true)] {
+            let (heard_tx, heard) = mpsc::channel(8);
+            let (held_tx, held) = mpsc::channel(8);
+            let at = Instant::now();
+            if listener {
+                for event in [
+                    Event::KeyDown,
+                    Event::PressedAt(at),
+                    Event::KeyUp,
+                    Event::Esc,
+                ] {
+                    heard_tx.send(event).await.unwrap();
+                }
+            }
+            if system {
+                held_tx.send(at).await.unwrap();
+            }
+            drop((heard_tx, held_tx));
+            let mut acted = 0;
+            each_press(heard, held, || acted += 1).await;
+            assert_eq!(acted, 1, "listener {listener}, system {system}");
+        }
+    }
 
     /// #841 AC-7, #842, T-1: the switch decides for every test copy, the dev app and a build
     /// alike: a permit with `HYPERME_DEV_KEYS=1` and with nothing else. The installed app

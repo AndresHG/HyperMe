@@ -271,6 +271,50 @@ pub fn system_chord(hotkey: &Hotkey) -> Option<(u32, u32)> {
     Some((keycode_named(key)?.into(), mask))
 }
 
+/// Who reported a press of a chord that is both listened to and held by macOS (#1493).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reporter {
+    /// The listen-only tap: silent in a password field, and without Input Monitoring.
+    Listener,
+    /// macOS's registration: silent where it was refused or another app holds the chord alone.
+    System,
+}
+
+/// How far apart the two reports of one press may be stamped.
+const SAME_PRESS: Duration = Duration::from_millis(200);
+
+/// Makes one press of a held chord count once (#1493). Both reporters tell of every press they
+/// see, so neither being silent makes the shortcut dead, and the second report of a press is
+/// dropped. Reports are matched by when the key was pressed, never by when they arrive (the main
+/// thread can be late), and one to one, so two quick presses stay two.
+#[derive(Debug, Default)]
+pub struct Presses {
+    /// The reports the other reporter has not told of, oldest first.
+    alone: Vec<(Reporter, Instant)>,
+}
+
+impl Presses {
+    /// How many unmatched reports are kept: with one reporter silent none is ever matched.
+    const KEPT: usize = 16;
+
+    /// Whether this is the first report of the press at `at`.
+    pub fn first(&mut self, by: Reporter, at: Instant) -> bool {
+        let apart = |other: Instant| at.max(other) - at.min(other);
+        let same = (0..self.alone.len())
+            .filter(|&i| self.alone[i].0 != by && apart(self.alone[i].1) <= SAME_PRESS)
+            .min_by_key(|&i| apart(self.alone[i].1));
+        if let Some(same) = same {
+            self.alone.remove(same);
+            return false;
+        }
+        if self.alone.len() == Self::KEPT {
+            self.alone.remove(0);
+        }
+        self.alone.push((by, at));
+        true
+    }
+}
+
 /// Sends `event`, and after a key-down, when its key was pressed (#1224 AC-10). The press time is
 /// read only once the key-down is on its way, so it adds nothing before the microphone starts.
 pub fn deliver(

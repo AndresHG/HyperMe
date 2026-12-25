@@ -648,24 +648,20 @@ fn sheet_shortcut_listener(
     }
     // Turned off in Settings: nothing is listened to.
     let shortcut = config.dictation.sheet_shortcut()?;
-    let (tx, mut rx) = mpsc::channel(8);
-    let listener = match global_keys::listen(permit, &shortcut, tx.clone()) {
+    let (tx, heard) = mpsc::channel(8);
+    let listener = match global_keys::listen(permit, &shortcut, tx) {
         Ok(listener) => listener,
         Err(error) => {
             tracing::warn!("quick-sheet shortcut not listened to: {}", error.message);
             return None;
         }
     };
-    // Only once it is heard: a shortcut held back and not heard would be a dead key (#1493).
-    global_keys::hold_back(permit, app, &shortcut, tx);
+    // Held back from the app in front too, and acted on whichever tells of the press (#1493).
+    let held = global_keys::hold_back(permit, app, &shortcut);
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            if event == Event::KeyDown {
-                sheet_shortcut(&app);
-            }
-        }
-    });
+    tauri::async_runtime::spawn(global_keys::each_press(heard, held, move || {
+        sheet_shortcut(&app);
+    }));
     Some(listener)
 }
 
