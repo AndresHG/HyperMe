@@ -781,14 +781,23 @@ a_held_loop_keeps_the_release() {
 speech_pace() {
   [ "$(rig_post "/rig/speech-pace/$1" | jq -r '.speech_pace_ms | tostring' 2> /dev/null)" = "$1" ]
 }
-dictation_message() { sql "SELECT message FROM dictations WHERE id = $1"; }
+# hear_retries: the pill's page keeps what Home is told of its Retries from now on. A Retry that
+# fails leaves its row in History as it was, so the event alone says how it ended.
+hear_retries() {
+  js pill "window.__rigRetries = []; window.__TAURI__.event.listen('home://retry', (e) => window.__rigRetries.push(e.payload)); return true" > /dev/null
+  sleep 0.5
+}
+# retry_failure <id>: why the last failed Retry of that dictation failed; empty when none did.
+retry_failure() {
+  js pill "return window.__rigRetries || []" \
+    | jq -r --argjson id "$1" '[.[] | select(.id == $id and .state == "failed")] | last | .message // empty' 2> /dev/null
+}
 # retry_taken <id>: Home's Retry of that dictation was accepted; it is refused while the pill of
 # the last one is still up.
 retry_taken() {
   invoke retry_taken home_retry "{\"id\":$1}"
   answer retry_taken | jq -e 'has("ok")' > /dev/null 2>&1
 }
-too_slow() { case "$(dictation_message "$1")" in *"too slow for the audio"*) ;; *) return 1 ;; esac; }
 # trickled_verdict <audio bytes before> <after> <seconds the Retry took> <message>: it ended for
 # being slow, at 75 s and twice its sound (48000 bytes a second), with all of it kept. Says each
 # fault.
@@ -806,7 +815,7 @@ trickled_verdict() {
 # A dictation held to its limit of 30 s fails with its sound kept; its Retry trickles and ends by
 # itself; the next Retry, with speech at full speed, writes it.
 a_trickling_retry_ends_at_its_limit() {
-  local t=a_trickling_retry_ends_at_its_limit why="" was id kept began took
+  local t=a_trickling_retry_ends_at_its_limit why="" was id kept began took said=""
   clear_pill
   was=$(newest_failed)
   if ! speech_fault on; then
@@ -820,6 +829,7 @@ a_trickling_retry_ends_at_its_limit() {
   if [ -z "$why" ]; then
     id=$(newest_failed)
     kept=$(sql "SELECT audio_bytes FROM dictations WHERE id = $id")
+    hear_retries
     if ! speech_pace 1000; then
       why="the rig took no pace"
     elif ! until_n 20 retry_taken "$id"; then
@@ -827,10 +837,13 @@ a_trickling_retry_ends_at_its_limit() {
     else
       began=$(date +%s)
       # Past the limit, and before all the sound could be through.
-      while ! too_slow "$id" && [ $(($(date +%s) - began)) -lt 160 ]; do sleep 1; done
+      while [ -z "$said" ] && [ $(($(date +%s) - began)) -lt 160 ]; do
+        sleep 1
+        said=$(retry_failure "$id")
+      done
       took=$(($(date +%s) - began))
       why=$(trickled_verdict "$kept" "$(sql "SELECT audio_bytes FROM dictations WHERE id = $id")" \
-        "$took" "$(dictation_message "$id")") || true
+        "$took" "$said") || true
     fi
   fi
   speech_pace 0 > /dev/null
