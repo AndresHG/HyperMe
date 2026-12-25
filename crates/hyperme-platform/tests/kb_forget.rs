@@ -75,6 +75,9 @@ fn stays(plan: &Plan) -> Vec<(&str, &str)> {
     all.map(|stay| (&*stay.place, &*stay.words)).collect()
 }
 
+/// What the user does to a page by hand.
+type Edits = fn(String) -> String;
+
 fn write(home: &Home, path: &str, change: impl FnOnce(String) -> String) {
     let text = change(home.page(path));
     std::fs::write(home.0.join("kb").join(path), text).unwrap();
@@ -161,7 +164,7 @@ fn no_words_left() {
 /// AC-8c: whatever differs from what was shown, nothing at all is erased.
 #[test]
 fn only_what_was_shown() {
-    let changes: [(&str, fn(String) -> String); 3] = [
+    let changes: [(&str, Edits); 3] = [
         (ANA, |page| {
             page.replace("(2026-03-03) ^m1", "(2026-03-04) ^m1")
         }),
@@ -326,7 +329,7 @@ fn a_locked_page_keeps_it() {
 /// AC-8g: what cannot be erased without harm is said before anything is touched.
 #[test]
 fn stops_at_what_it_cannot_take() {
-    let changes: [(fn(String) -> String, &str); 3] = [
+    let changes: [(Edits, &str); 3] = [
         (
             |page| page.replace(LINE, &format!("{LINE}\n  he said so at lunch")),
             "notes of yours",
