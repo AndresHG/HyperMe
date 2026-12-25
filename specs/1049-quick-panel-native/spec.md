@@ -189,7 +189,7 @@ rest follows spec 391 as cited.
   close's first frame and comes back, with the panel's rim, in one frame after the opening. That
   was 83 to 84 ms after the last frame without it, in three openings on GitHub's hosted Mac (screen
   recording at 1x, about 17 ms a frame, light backdrop, run 51622268676). Not measured on a real
-  Mac yet; the owner sees it at real speed before the panel is on by default.
+  Mac yet; the owner sees it at real speed in the hands-on steps of 0.3.5.
 - **Reduce motion:** every movement becomes a 100 ms fade.
 
 ### 5.2 Dragging Hyper with the panel open (feedback item 3)
@@ -289,6 +289,17 @@ them (the highlight fades in 120 ms and "Click to choose" shows). Also:
 - *(Q-6, accepted)* Tab does nothing in the panel: there is no chain of focus stops. ⌘1 to ⌘3 and ⌘↑
   also work while the ask box has the cursor.
 - If the panel stops being key some other way (⌘Tab), the box lets go too.
+- *(#1493)* **The shortcut is HyperMe's alone:** the app in front does not receive ⌥Space. HyperMe
+  hears it as before (spec 391, R-6) and also registers the same chord with macOS, shared with other
+  apps, so that macOS holds the key back. Either one opens or closes the panel, once for each press, so
+  the shortcut works where only one of them hears it. Where macOS cannot (a chord with Fn, a refusal, another app
+  that holds it alone) the panel still opens, and the key may reach the app as before.
+- *(#1493; default, 25 December 2026, the owner may change it)* **⌥Space in a password field** opens
+  the panel, and nothing is typed into the password. HyperMe reads nothing of that field: opening the
+  panel, by any way, takes no text before the cursor and no selection from the app in front.
+- *(#1493; default, 25 December 2026, the owner may change it)* **⌥Space means one thing everywhere:**
+  in History's details too it opens the panel and no longer plays or pauses. There Space plays and
+  pauses while the player has the focus.
 
 ### 5.5 The ask box
 

@@ -1050,9 +1050,12 @@ impl Pipeline {
         );
         let events = &self.events;
         self.framer.push(&self.resampled, |frame| {
-            // A full channel means the state machine is seconds behind; dropping a frame is
+            // #1485: the queue is shared with the keys, and its last 1/64 is left to them. Sound
+            // that finds no other place means the state machine is far behind; dropping it is
             // better than blocking the audio thread.
-            let _ = events.try_send(Event::Audio(frame));
+            if events.capacity() > events.max_capacity() / 64 {
+                let _ = events.try_send(Event::Audio(frame));
+            }
         });
     }
 }
@@ -1236,6 +1239,22 @@ mod tests {
             "old audio leaked into the frame"
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    /// #1485 AC-1: sound never takes the queue's last places, so a release and an Esc that come
+    /// while nobody reads it still get in, after the sound that came before them.
+    #[test]
+    fn a_queue_full_of_sound_still_takes_the_keys() {
+        let (tx, mut rx) = mpsc::channel(256);
+        let mut pipeline = Pipeline::new(24_000, 24_000, 1, tx.clone(), Arc::default());
+        pipeline.push(&vec![0.5f32; 480 * 300]);
+        tx.try_send(Event::KeyUp).expect("the release is dropped");
+        tx.try_send(Event::Esc).expect("Esc is dropped");
+        let sound = std::iter::from_fn(|| rx.try_recv().ok())
+            .take_while(|event| matches!(event, Event::Audio(_)))
+            .count();
+        assert_eq!(sound, 252);
+        assert_eq!(rx.try_recv(), Ok(Event::Esc));
     }
 
     #[test]

@@ -25,6 +25,7 @@
 #   2c. Automatic with a Commands model on a host of its own: a real press of the dictation key
 #      does not warm that host, a real press of the command key warms it before its command
 #      (spec 1037, R-9);
+#   2i. a card that left the selected text out: a real ⇧↵ includes it (#1567);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -1282,6 +1283,12 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             second Esc closes the panel; three closes and opens, the box still takes the cursor
 #   escape/   ⌥Space opens the panel with the cursor in the box; Esc gives the keyboard back: a
 #             real letter then lands in the fixture's field (#1107)
+#   held-*/   ⌥Space opens the panel and closes it again; the field's text and its caret
+#             (held-caret) or selection (held-selection) are as before and the fixture received no
+#             space bar; a plain space then reaches it. held-click: the same with the panel opened
+#             by a click, the fixture key when ⌥Space closes it; the ask box's text is as it was.
+#             held-repeat: the first ⌥Space held for 1.2 s opens it once. held-secure: the caret in
+#             the password field, whose length is as it was (#1493)
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
 #   again/    eight times, a real click on Hyper and a real Esc at about the same moment, in
 #             either order; a second after, whether the window shows, whether Rust holds the
@@ -1326,7 +1333,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,busy,key,late,copied,quit} "$outside_ways"/{shortcut,drag} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,held-base,held-caret,held-selection,held-click,held-repeat,held-secure,outside,again,paste,busy,key,late,copied,quit} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1449,6 +1456,57 @@ title = \"Water the plants\""; then
     fi
     close_panel
 
+    # #1493: ⌥Space is HyperMe's alone, with a caret in the fixture's field and with text selected.
+    # `click`: opened by a click on Hyper, so the fixture is key when ⌥Space closes it. `repeat`:
+    # the first press held down. `caret`: ⇧⌥Space too, which stays the app's. `secure`: the
+    # caret in the password field, whose length alone is read.
+    # `base`: the ask box's text before, in a panel a click opened and a click closes.
+    front
+    open_panel "$ask_box/held-base"
+    close_panel
+    for way in caret selection click repeat secure; do
+      d="$ask_box/held-$way"
+      fx "clear"
+      front
+      # The fixture reads its commands every 100 ms: the letters wait for the cursor.
+      if [ "$way" = secure ]; then fx "focus secure"; sleep 0.5; fi
+      "$gesture" type aaa hid
+      sleep 0.5
+      if [ "$way" = selection ]; then fx "select 0 2"; fi
+      fx "value $d/value-before.txt"
+      fixture_state "$d" before
+      from=$(wc -l < "$flog")
+      log_from=$(panel_log_count)
+      case "$way" in
+        click) open_panel "$d" ;;
+        repeat) "$gesture" key option_space_held hid ;;
+        *) "$gesture" key option_space hid ;;
+      esac
+      if until_n 10 panel_read; then
+        cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+        "$gesture" key option_space hid
+        # Gone, and still gone a second later: a press that acts twice would open it again.
+        until_n 5 panel_gone && sleep 1 && panel_gone && echo yes > "$d/gone"
+        panel_log_since "$log_from" > "$d/panel-log.json"
+        fx "value $d/value-after.txt"
+        fixture_state "$d" after
+        since "$from" > "$d/keys.txt"
+        from=$(wc -l < "$flog")
+        "$gesture" key space hid
+        sleep 1
+        since "$from" > "$d/plain.txt"
+        if [ "$way" = caret ]; then
+          from=$(wc -l < "$flog")
+          "$gesture" key shift_option_space hid
+          sleep 1
+          since "$from" > "$d/shift.txt"
+          if panel_read; then echo yes; else echo no; fi > "$d/shift-panel"
+        fi
+      fi
+      close_panel
+    done
+    fx "focus text"
+
     # 5.5: a click outside closes the panel.
     d="$ask_box/outside"
     front
@@ -1459,8 +1517,8 @@ title = \"Water the plants\""; then
 
     # #1256: the same after ⌥Space, which opens the panel with the cursor in the box, and after a
     # real drag of Hyper with the panel open (dragged back after).
-    # The field first holds one letter: with the texts of the checks before, the space ⌥Space types
-    # in the app in front (#1493) most likely wrapped or scrolled it, and a click at its left edge
+    # The field first holds one letter: with the texts of the checks before, the space ⌥Space typed
+    # in the app in front until #1493 most likely wrapped or scrolled it, and a click at its left edge
     # put the caret at 73 (run 51713773706).
     d="$outside_ways/shortcut"
     front
@@ -1793,12 +1851,68 @@ elif [ -n "${RIG_READER:-}" ]; then
   stop
   say "#   run 2e: the rig build's driver did not answer in 60 s (draft)"
 fi
+# #1498, a start of its own: the app is asked to quit while a dictation is still being written, and
+# its end takes 6 s (`exit_ms`), so the words are ready before it is over. Then a second start on
+# the same data, for what History has.
+ending="$work/ending"
+mkdir -p "$ending"
+data_dir="$ending/data"
+ending_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$ending/logs\"
+exit_ms = 6000
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 2500
+[cleanup]
+text = \"$cleaned\""
+if HYPERME_NO_WALKTHROUGH=1 start_app ending "$ending_scenario"; then
+  sleep "$SETTLED_S" # #1221
+  front
+  fx "clear"
+  printf 'rig-live ending %s' "$RANDOM$RANDOM" | pbcopy
+  pbpaste > "$ending/clip-before.txt" 2> /dev/null
+  rig_post /rig/press > "$ending/press.json"
+  # The key is held for 1.6 s and the words take 2.5 s more.
+  sleep 2.2
+  pbpaste > "$ending/at-quit.txt" 2> /dev/null
+  fx "quit-app $pid"
+  for _ in $(seq 300); do
+    if gone; then break; fi
+    if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then : > "$ending/seen"; fi
+    sleep 0.05
+  done
+  pbpaste > "$ending/clip-after.txt" 2> /dev/null
+  fx "value $ending/value.txt"
+  if gone; then
+    wait "$pid"
+    echo "$?" > "$ending/code.txt"
+    pid=""
+    session=""
+  fi
+  sql "SELECT outcome || ' ' || coalesce((SELECT json_extract(fields, '\$.error_kind') FROM span WHERE trace_id = trace.id AND parent IS NULL LIMIT 1), '') FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$ending/outcome.txt"
+  stop
+  if HYPERME_NO_WALKTHROUGH=1 start_app ending-again "$ending_scenario"; then
+    # Its sound counts when it holds more than the WAV's header: with that, History offers Retry.
+    # shellcheck disable=SC2329 # called through until_n
+    ended_row() {
+      sql "SELECT state || CASE WHEN audio_bytes > 44 THEN ' with sound' ELSE ' without sound' END FROM dictations ORDER BY id DESC LIMIT 1" > "$ending/state.txt"
+      grep -q '^failed' "$ending/state.txt"
+    }
+    until_n 10 ended_row || true
+  else
+    say "#   run 2e: the second start on the ended app's data did not answer in 60 s"
+  fi
+else
+  say "#   run 2e: the rig build's driver did not answer in 60 s (ending)"
+fi
+stop
 data_dir=""
 fx "clear"
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
+report_check panel_shortcut_is_held panel_shortcut_held_verdict "$ask_box"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
 report_check panel_click_outside_every_way panel_outside_ways_verdict "$outside_ways"
 report_check panel_draft_follows_hyper draft_follows_verdict "$draft_follows"
@@ -1809,6 +1923,7 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 report_check busy_app_gets_the_dictation busy_app_paste_verdict "$ask_box/late" "$cleaned"
 report_check a_copy_after_a_dictation_is_kept copy_kept_verdict "$ask_box/copied"
 report_check quitting_puts_the_clipboard_back quit_restores_clipboard_verdict "$ask_box/quit"
+report_check ending_pastes_nothing ending_pastes_nothing_verdict "$ending" "$cleaned"
 
 # --- Run 2i: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
 
@@ -2260,6 +2375,50 @@ else
 fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
 report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
+data_dir=""
+
+# --- Run 2i: a real ⇧↵ includes the selected text (#1567) ---------------------------------------
+
+# A command that may mean the selected text ("that") is not understood, so its card offers "Include
+# the selected text" and holds ⇧↵ with the fixture in front. A real ⇧↵ sends the text; before it no
+# request had it, and the fixture never gets the key.
+data_dir="$work/run2i/data"
+mkdir -p "$work/run2i"
+include_sent=""
+returns_seen() { grep -c '^keydown code=36$' "$flog" || true; }
+if HYPERME_NO_WALKTHROUGH=1 start_app run2i "data_dir = \"$data_dir\"
+logs_dir = \"$work/run2i/logs\"
+selection = \"$SELECTED_TEXT\"
+[speech]
+transcript = \"hyper add a task to $SELECTED_LOST\"
+delay_ms = 120
+[cleanup]
+text = \"Add a task to $SELECTED_LOST.\"
+[[commands]]
+when = \"$SELECTED_LOST\"
+tool = \"just_dictation\"
+arguments = '{}'"; then
+  sleep "$SETTLED_S" # #1221
+  clear_pill
+  front
+  rig_post /rig/press > "$work/run2i/press.json" 2>&1
+  # shellcheck disable=SC2329 # called through until_n
+  include_offered() { page_has pill "$INCLUDE_SELECTED"; }
+  if until_n 60 include_offered; then
+    pill_text > "$work/run2i/card.txt" 2>&1
+    include_sent=$(asked_with "$SELECTED_LOST" selection)
+    before=$(returns_seen)
+    "$gesture" key shift_return hid > "$work/run2i/key.txt" 2>&1 || true
+    until_n 20 was_asked_with_it "$SELECTED_LOST" || say "#   run 2i: no request with the selected text 20 s after ⇧↵: $(pill_text)"
+    include_sent="$include_sent $(asked_with "$SELECTED_LOST" selection) $(($(returns_seen) - before))"
+  else
+    say "#   run 2i: no card offering the selected text in 60 s: $(pill_text)"
+  fi
+else
+  say "#   run 2i: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check shift_return_includes_the_selected_text include_key_verdict "$include_sent"
 data_dir=""
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------

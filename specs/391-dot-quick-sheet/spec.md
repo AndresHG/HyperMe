@@ -150,7 +150,7 @@ question (2 December 2026).
 - R-6. When the user presses the quick-sheet shortcut, the app shall open the sheet with the
   cursor in the ask box, or close it if open, even while "Show while idle" is off. The shortcut is
   set in Settings → Shortcuts, with None to turn it off; ⌥Space by default (QS-4, changed by
-  the owner on 4 December 2026).
+  the owner on 4 December 2026). The app in front does not receive it (#1493; spec 1049, 5.4).
 - R-7. While a dictation records or works, the bubble shall not respond to hover, click, drag or
   the shortcut: the pill is on screen (in its place with the 0.1 bead; beside the native bubble,
   R-48). *Amended 5 December 2026 (owner: "when I do the double FN. It only works on the old pill. The new pill doesn't work. We should. You can also ask the style coordinator to create the style for this or create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix this."):* the one exception is
