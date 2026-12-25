@@ -5922,8 +5922,9 @@ meet_card_gone() {
     && meet_is '.card != "Transcribe"'
 }
 # meet_answer <Transcribe|Close>: that button of the card, pressed. Its key is no part of its words.
+# No press counts in the card's first 500 ms.
 meet_answer() {
-  meet_card_up && [ "$(js pill "const b = [...document.querySelectorAll('#card .keys button')].find(b =>
+  meet_card_up && sleep 1 && [ "$(js pill "const b = [...document.querySelectorAll('#card .keys button')].find(b =>
       [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join('').trim() === '$1');
     if (b) b.click(); return !!b")" = true ]
 }
@@ -5942,14 +5943,16 @@ meet_begin() {
 # list, which is empty only when it cannot be read; its words by accessibility; its colour, as the
 # icon's, by a picture of the screen.
 MEET_SIGN="Meeting sign"
-# Its level, one above Hyper's, which nothing else of the app has: a list without names (macOS leaves
-# them out for want of a permission) must not read as a sign that went.
+# Its levels, under the menus while it is red and else one above Hyper's, which nothing else of the
+# app has: a list without names (macOS leaves them out for want of a permission) must not read as a
+# sign that went.
+MEET_SIGN_ABOVE=100
 MEET_SIGN_LEVEL=20
 meet_windows() { mkdir -p "$work/panel" && rw list > "$work/panel/meet-windows.tsv" 2> /dev/null && [ -s "$work/panel/meet-windows.tsv" ]; }
 # meet_sign_row: `number x y width height` of the sign in the list last read; fails with none on screen.
 meet_sign_row() {
-  awk -F'\t' -v pid="$pid" -v name="$MEET_SIGN" -v level="$MEET_SIGN_LEVEL" \
-    '$2 == pid && $5 == 1 && ($10 == name || $4 == level) { print $1, $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$work/panel/meet-windows.tsv"
+  awk -F'\t' -v pid="$pid" -v name="$MEET_SIGN" -v level="$MEET_SIGN_LEVEL" -v above="$MEET_SIGN_ABOVE" \
+    '$2 == pid && $5 == 1 && ($10 == name || $4 == level || $4 == above) { print $1, $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$work/panel/meet-windows.tsv"
 }
 meet_sign_up() { meet_windows && meet_sign_row > /dev/null; }
 meet_sign_gone() { meet_windows && ! meet_sign_row > /dev/null; }
@@ -5965,11 +5968,13 @@ meet_sign_seconds() {
     | sed -n 's/^Recording\. \([0-9][0-9]*\):\([0-5][0-9]\).*/\1 \2/p' | awk '{ print $1 * 60 + $2; exit }'
 }
 meet_sign_counts() { is_number "$(meet_sign_seconds)"; }
-# meet_sign_red: the sign on the screen has red in it: its border and its dot.
+# meet_sign_red: the sign on the screen has red in it: its border and its dot. It is a picture of
+# that window alone, so it does not show whether something covers it.
 meet_sign_red() {
   local reds
   meet_sign_up || return 1
-  screencapture -x -o -l "$(meet_sign_row | cut -d' ' -f1)" "$work/panel/meet-sign.png" 2> /dev/null
+  rm -f "$work/panel/meet-sign.png"
+  screencapture -x -o -l "$(meet_sign_row | cut -d' ' -f1)" "$work/panel/meet-sign.png" 2> /dev/null || return 1
   reds=$(rw reds "$work/panel/meet-sign.png" 2> /dev/null)
   is_number "$reds" && [ "$reds" -ge 60 ]
 }
@@ -6103,6 +6108,8 @@ meet_untouched() {
 # AC-2 (R-1, R-4): a card on the screen, one that goes by itself and a yes that comes after it, by
 # the button's own command, open nothing and leave nothing; the yes opens both sides; after the end,
 # another card opens nothing either. The first test of its start: it counts from none.
+# meet_copies <serial>: what Copy message answers: true only for the number of the card that is up.
+meet_copies() { invoke meet_copy meetings_copy_message "{\"serial\":$1}"; answer meet_copy; }
 meeting_needs_a_yes() { meet_report meeting_needs_a_yes "$(meeting_needs_a_yes_fault)"; }
 meeting_needs_a_yes_fault() {
   local id serial
@@ -6112,9 +6119,12 @@ meeting_needs_a_yes_fault() {
   serial=$(pill_view_now | jq -r '[.. | objects | select(.kind? == "meeting") | .serial][0] // empty' 2> /dev/null)
   is_number "$serial" || { echo "the card has no number to answer it by"; return; }
   meet_says them "$MEET_THEM"
+  if [ "$(meet_copies "$serial")" != '{"ok":true}' ]; then echo "$serial is not the number of the card"; return; fi
   meet_untouched 0 0 || { echo "with the card up"; return; }
   if [ "$(meet_files)" != 0 ]; then echo "there is sound on the disk with no yes"; return; fi
   until_n 25 meet_card_gone || { echo "the card stays with no answer"; return; }
+  # The same number, which now is nobody's.
+  if [ "$(meet_copies "$serial")" != '{"ok":false}' ]; then echo "the card that went still answers to $serial"; return; fi
   invoke meet_late meetings_transcribe "{\"serial\":$serial}"
   if [ "$(answer meet_late)" != '{"ok":null}' ]; then echo "the late yes answered $(answer meet_late)"; return; fi
   sleep 2
@@ -6396,8 +6406,8 @@ a_deleted_meeting_is_neither_read_nor_sent_fault() {
 # meeting, no sound and nothing red. Then the sign is on the screen, red, with a time that goes on,
 # and the icon is red. Stop is pressed on the sign: the sign goes, the icon is as it was, and the
 # page has what each side said, without what was said before the yes.
-# Not seen here: the sound itself, what macOS asks about it, the keys of the card, and other Spaces
-# or full-screen apps. The presses on the card are the page's, not a pointer's.
+# Not seen here: the sound itself, what macOS asks about it, the keys of the card, other Spaces or
+# full-screen apps, and whether something covers the sign, whose picture is of its window alone. The presses on the card are the page's, not a pointer's.
 a_whole_meeting() {
   local why
   why=$(a_whole_meeting_fault)
@@ -6505,11 +6515,15 @@ no_sign_no_recording_fault() {
   until_n 5 meet_sign_red || { echo "no red sign on the screen"; return; }
   meet sign/fails > /dev/null
   until_n 5 meet_sign_gone || { echo "the rig did not hide the sign"; return; }
-  sleep 4
+  # Longer than the 5 s after which it stops with neither.
+  sleep 8
   meet_recording || { echo "it stopped with the red icon on the screen: $(rig_get /rig/meeting)"; return; }
   meet_icon_red icon-before || { echo "the icon is not red while it is recorded"; return; }
   meet icon/gone > /dev/null
-  until_n 10 meet_closed || { echo "it goes on with nothing red on the screen: $(rig_get /rig/meeting)"; return; }
+  # Mission Control may hide both for a moment.
+  sleep 3
+  meet_recording || { echo "it stopped before 5 s with neither: $(rig_get /rig/meeting)"; return; }
+  until_n 15 meet_closed || { echo "it goes on with nothing red on the screen: $(rig_get /rig/meeting)"; return; }
   until_n 10 meet_told "Recording stopped" || echo "it does not say why it stopped"
 }
 
@@ -6521,16 +6535,24 @@ no_sign_no_recording_fault() {
 dictated_words_stay_out() { meet_report dictated_words_stay_out "$(dictated_words_stay_out_fault)"; }
 meet_dictations() { sql "SELECT count(*) FROM dictations WHERE state = 'done'"; }
 meet_dictated_since() { [ "$(meet_dictations)" -gt "$1" ] 2> /dev/null; }
+meet_dictating() { # looks more often than until_n
+  local n
+  for n in $(seq 1 100); do
+    if meet_is .dictating; then return 0; fi
+    sleep 0.05
+  done
+  return 1
+}
 dictated_words_stay_out_fault() {
   local id was
   was=$(meet_dictations)
   is_number "$was" || { echo "the dictations cannot be read"; return; }
   id=$(meet_begin)
   if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
-  # The key is held for 1.6 s, and a phrase takes 1. It begins a moment after the key: the real
-  # streams keep the last 0.2 s back to silence them, these do not.
+  # The key is held for 1.6 s, and a phrase takes 1. It begins once the dictation's microphone is
+  # on, however slow the Mac: the real streams keep the last 0.2 s back to silence them, these do not.
   press || { echo "the rig sent no press"; return; }
-  sleep 0.3
+  meet_dictating || { echo "no dictation began"; return; }
   meet say/me "$MEET_DICTATED" > /dev/null
   meet say/them "$MEET_THEM" > /dev/null
   until_n 60 meet_dictated_since "$was" || { echo "the dictation did not end well"; return; }

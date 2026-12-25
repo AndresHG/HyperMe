@@ -46,6 +46,7 @@ struct Run {
     streams: FakeCapture,
     /// Who uses the microphone.
     call: Mutex<Senses>,
+    dictating: Dictating,
 }
 
 /// Whether this run's meetings are made up.
@@ -85,6 +86,7 @@ pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Box<dyn MeetingCap
         inbox: inbox.clone(),
         streams: streams.clone(),
         call: Mutex::new(senses),
+        dictating: dictating.clone(),
     };
     RUN.set(run).ok()?;
     let (sound, inbox) = (streams.clone(), inbox.clone());
@@ -219,6 +221,7 @@ impl Run {
             // After `open`: a deadline that closed a stream is counted by the time it reads closed.
             "expired": self.streams.expired(),
             "readings": READER.readings(),
+            "dictating": self.dictating.ended_ago(now()) == Some(Duration::ZERO),
         })
     }
 
@@ -268,8 +271,8 @@ impl Run {
 ///   made-up streams and recognizer say of themselves: `open`, whether a stream is open or being
 ///   opened; `asked`, how often one was asked for; `answered_late`, how many starts came after
 ///   their meeting had closed; `expired`, how often the streams' deadline closed them because the
-///   app had not; `readings`, how often a side was read. Each `POST` answers the same, 200, once
-///   it was carried out.
+///   app had not; `readings`, how often a side was read; `dictating`, whether the dictation's
+///   microphone is on. Each `POST` answers the same, 200, once it was carried out.
 /// - `POST /rig/meeting/start`: "Start meeting", as the menu's event gives it. Its card comes later.
 /// - `POST /rig/meeting/call`: a call app takes the microphone.
 /// - `POST /rig/meeting/say/<me|them>`, the words in the body: that side makes for a second the
@@ -415,6 +418,7 @@ mod tests {
             at: now(),
             sign: true,
             icon: true,
+            dark: false,
         };
         news.give_and_wait(Input::Sign(seen)).unwrap();
         let card = TranscribeCard::new(StartedBy::Hand, None, Lang::En, &Config::default());

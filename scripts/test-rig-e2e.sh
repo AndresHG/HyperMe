@@ -1539,9 +1539,51 @@ meet_with() {
     meet_steps_over() { true; }
     clear_pill() { :; }
     # The sign, in the window server's list and to the accessibility reader.
-    pid=42 level=20 on=1 name="Meeting sign" label="Recording. 1:05"
-    rw() { [ "$on" = unread ] || printf '7\t42\tHyperMe\t%s\t%s\t10\t20\t120\t30\t%s\n' "$level" "$on" "$name"; }
-    reader() { jq -cn --arg l "$label" '{label: $l}'; }
+    pid=42 level=100 on=1 name="Meeting sign" label="Recording. 1:05"
+    # A picture is a file with how much red it has.
+    rw() {
+      case $1 in
+        list) [ "$on" = unread ] || printf '7\t42\tHyperMe\t%s\t%s\t10\t20\t120\t30\t%s\n' "$level" "$on" "$name" ;;
+        reds) cat "$2" 2> /dev/null ;;
+        compare) if cmp -s "$2" "$3"; then echo "diff 0 1000"; else echo "diff 500 1000"; fi ;;
+      esac
+    }
+    reader() {
+      case $1 in
+        tray) echo '{"role":"AXMenuBarItem","frame":[100,0,30,24]}' ;;
+        *) jq -cn --arg l "$label" '{label: $l}' ;;
+      esac
+    }
+    shoots=yes picture=200
+    screencapture() {
+      [ "$shoots" = yes ] || return 1
+      echo "$picture" > "${*: -1}"
+    }
+    mkdir -p "$work/panel"
+    sign_red() { meet_sign_red || echo "not red"; }
+    # icon_now <check> <red in it now> [does the capture work]: against one taken before with 10.
+    icon_now() {
+      picture=10
+      meet_icon before || echo "no picture before"
+      picture=$2 shoots=${3:-yes}
+      "$1" before || echo "no"
+    }
+    # What the pill's page says, what its card says, and whether the button was there to click.
+    page="nothing was recorded. the red sign could not be shown." card='"Transcribe?"' click=true
+    js() {
+      local want
+      case $2 in
+        *"b.click()"*) echo "$click" ;;
+        *"c.innerText"*) echo "$card" ;;
+        *"innerText.toLowerCase"*)
+          want=$(sed 's/.*includes(//; s/)$//' <<< "$2" | jq -r .)
+          case $page in *"$want"*) echo true ;; *) echo false ;; esac
+          ;;
+      esac
+    }
+    sleep() { :; }
+    told() { meet_told "Nothing was recorded" || echo "not told"; }
+    answers() { meet_answer Transcribe || echo "not pressed"; }
     RIG_READER=reader
     sign_up() { meet_sign_up || echo "no sign"; }
     sign_gone() { meet_sign_gone || echo "a sign, or nothing to tell by"; }
@@ -1581,7 +1623,26 @@ meet_says_of 1 "a sign that is not on the screen is not found" 'on=0' sign_up
 meet_says_of 0 "a sign that went is gone" 'on=0' sign_gone
 meet_says_of 1 "a sign that stays is seen" : sign_gone
 meet_says_of 1 "a sign that stays is seen in a list without names" 'name=""' sign_gone
+meet_says_of 1 "a sign beside Hyper that stays is seen in it too" 'name="" level=20' sign_gone
 meet_says_of 1 "windows that cannot be read prove nothing" 'on=unread' sign_gone
+meet_says_of 0 "a red sign is red" : sign_red
+meet_says_of 1 "a grey sign is not red" 'picture=0' sign_red
+meet_says_of 1 "a sign with no picture is not red, whatever an old one shows" 'echo 200 > "$work/panel/meet-sign.png"; shoots=no' sign_red
+meet_says_of 0 "a red icon is red" : icon_now meet_icon_red 200
+meet_says_of 1 "an icon as before is not red" : icon_now meet_icon_red 10
+meet_says_of 1 "an icon with no picture is not red, whatever an old one shows" 'echo 200 > "$work/panel/icon-now.png"' icon_now meet_icon_red 200 no
+meet_says_of 0 "an icon as before is as before" : icon_now meet_icon_as 10
+meet_says_of 1 "an icon that stays red is not as before" : icon_now meet_icon_as 200
+meet_says_of 1 "an icon with no picture is not as before, whatever an old one shows" 'echo 10 > "$work/panel/icon-now.png"' icon_now meet_icon_as 10 no
+meet_says_of 0 "why nothing was recorded is read" : told
+meet_says_of 1 "another alert is not it" 'page="recording stopped. the red sign could not be shown."' told
+meet_says_of 1 "another reason is not it" 'page="nothing was recorded. there is not enough room on the disk."' told
+meet_says_of 1 "a page that says nothing tells nothing" 'page=""' told
+meet_says_of 0 "a button of the card is pressed" : answers
+meet_says_of 1 "a card without the button is not pressed" 'click=false' answers
+meet_says_of 1 "a card that is not up is not pressed" 'card="\"\""' answers
+meet_says_of 1 "a page that gives no answer is not a press" 'click=""' answers
+meet_says_of 1 "a page that gives no card is not a press" 'card=""' answers
 meet_says_of 0 "the time on the sign is read" : sign_at 65
 meet_says_of 1 "a sign that does not say it records has no time" 'label="Stopped. 1:05"' sign_at 65
 meet_says_of 0 "nothing came of a no" 'on=0' meet_nothing_since "0 0 0"
