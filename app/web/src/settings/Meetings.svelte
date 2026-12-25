@@ -82,7 +82,7 @@
     {#each m.after as a (a.setting)}
       <div class="row" data-words="meetings notes automatic">
         <div class="what">
-          {a.title}<small>{m.by_itself ? 'When off, press Make notes on the meeting.' : 'Choose first who writes the notes.'}</small>
+          {a.title}<small>{m.by_itself ? 'Counts from the next meeting. When off, press Make notes on the meeting.' : 'Choose first who writes the notes.'}</small>
         </div>
         <input
           type="checkbox"

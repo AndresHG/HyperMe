@@ -2447,6 +2447,7 @@ test('settings-meetings', async ({ page }) => {
   await expect(writes).toHaveValue('cloud');
   await expect(notes).toBeChecked();
   await expect(who).toHaveText('After the call, the full text goes to Groq, which writes the notes.');
+  await expect(box).toContainText('Counts from the next meeting.');
   await expect(page).toHaveScreenshot('settings-meetings.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 
