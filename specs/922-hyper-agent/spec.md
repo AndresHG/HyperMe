@@ -1,6 +1,8 @@
 # Hyper as an agent: when no ready command fits, and when a task is too big
 
-**Status:** draft, 24 December 2026. Not approved: only the owner approves it.
+**Status:** draft, with the owner's go-ahead to build before he reviews it (an exception to `specs/README.md`): 24 December 2026, "Sí, empecemos a construir", said to the coordinator, who put the plan and the privacy line of
+section 8 to him in plain words and passed his answer on. He has not read this spec yet and may change things when he does. The other rows of
+section 8, unless they name an answer of his, and the defaults of section 2 were not put to him one by one: they are defaults he can veto.
 **Issue:** [#922](https://github.com/AndresHG/hyperme/issues/922), with
 [#923](https://github.com/AndresHG/hyperme/issues/923), [#924](https://github.com/AndresHG/hyperme/issues/924),
 [#926](https://github.com/AndresHG/hyperme/issues/926) and [#625](https://github.com/AndresHG/hyperme/issues/625).
@@ -38,21 +40,25 @@ taking requests a command would have done at once.
 
 ### His answers of the same day
 
-Given to the coordinator, who passed them on. They answer the questions of the note's section 9; they do not approve this spec.
+Given to the coordinator, who passed them on. They answer the questions of the note's section 9.
 
 - **What Hyper reads for a request may go to the model he chooses:** yes. (Section 8.)
 - **Q-5, words of a mail in a ticket search:** yes, in whatever tracker he has connected (GitHub, Linear), inside the limits of R-19.
 - **Q-4, one step of his before Claude Code starts:** fine. "Cuando la tarea sea complicada que pregunte si la queremos lanzar".
 - **Q-1, stages A and B of the model test, at most 15 USD:** yes, on the understanding that it is paid "principalmente con los créditos de
   Anthropic", which he asked to have confirmed. The split is in the note, 6.3, each maker on its own API (R-51); the part paid to others waits for his word. He starts the run.
+- **Q-7, meeting notes:** not asked yet. May Hyper read the notes of his meetings to answer him? It would send what other people said to the agent's model. Until he says yes it does not read them, nor through a connector he adds that serves meeting notes (slice 8b).
 - **Q-2, cost and time of a request:** not decided. He decides with the test's results; 5 cents and 12 s are marks of the test and nothing more.
 
-**Defaults, shown to him for his veto and not vetoed. He did not confirm them one by one:** his things and the web never in one request (Q-3); 0.5
+**Told with the plan before his go-ahead, as the coordinator passed it on:** no web search comes from a request that read any of his things (Q-3).
+
+**Defaults, shown to him for his veto and not vetoed. He did not confirm them one by one:** 0.5
 before the knowledge base (Q-6); questions about his own things go from Chat to Hyper; of two tasks in one sentence, the first, and it names the other;
 events invite nobody; the free default model has no agent, only handing over by name.
 
 **How to build it:** "ahora lo importante es tener una base sólida, una base que funcione. Lo importante ahora no es dejarlo perfecto y pensar en todos
-los casos edge case". So slice 1 does one task from end to end, and rare cases are issues ([#1358](https://github.com/AndresHG/hyperme/issues/1358)).
+los casos edge case". With the go-ahead, as the coordinator passed it on: what matters now is something that works, modular, with good practice and state-of-the-art
+libraries, well optimised, easy to extend, well designed and well tested; he goes through the spec later. So slice 1 does one task from end to end, and rare cases are issues ([#1358](https://github.com/AndresHG/hyperme/issues/1358)).
 
 ## 3. Words
 
@@ -106,8 +112,8 @@ its source and its label.
 - **R-2a.** A spoken question ("¿cuándo …?") goes straight to Chat today and never meets a Commands model. Where the door is open it goes through the router first, as a typed one
   already does, and `answer` sends it on to Chat; a router that fails, runs late, reads it as dictation or has its reply refused sends it to Chat too, never to an error or to "Didn't understand". A whole day question still needs no model. This is one more
   request for each spoken question, about 1.3 s with Haiku, only with the switch on. Stage A times it. If it is felt, the router and Chat are asked at the same time.
-- **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people, tickets or
-  notes, for more than one step, for two things asked at once, and for something to be done that no command does. The two descriptions say so, and the bench measures it. The web joins the
+- **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people or
+  tickets, for more than one step, for two things asked at once, and for something to be done that no command does. The two descriptions say so, and the bench measures it. The web joins the
   description only with slice 11; until then those questions stay with `answer`, as today. In the same way it names only what Hyper can do already: in slice 1, questions about
   his calendar on other days; mail and to-dos with slice 6; changes with slice 7. So no command that works today is lost to an agent that cannot do it yet.
 - **R-4.** The door exists only where the Commands model has a score. On the split path (today's free default) an unclear answer and a plain dictation
@@ -138,18 +144,18 @@ its source and its label.
 
 ### What it may read, and where that goes
 
-- **R-16.** Its reads are calendar, mail, HyperMe's to-dos, tickets, connected tools, meeting notes once 0.4 has them and the
-  knowledge base once 0.6 has it.
+- **R-16.** Its reads are calendar, mail, HyperMe's to-dos, tickets, connected tools and the
+  knowledge base once 0.6 has it. Not meeting notes: he has not been asked (Q-7).
 - **R-17.** A tool is a read for the agent only if HyperMe's own preset lists it as one and no `[[actions]]` entry names it. A user's switch can take a
   read away and never make one: `create_draft` set to Read is still a change. For a connector the user added, he
   marks each tool "only looks"; what the server says about itself never counts for more.
-- **R-18.** What it reads goes to the model provider set for the agent, for this request, and to nobody else, except as R-19 says.
+- **R-18.** What it reads goes to the model provider set for the agent, for this request and its follow-ups, and to nobody else, except as R-19 says.
   A log line holds tool names, counts, times and codes.
 - **R-19.** A read's arguments also leave the Mac. Once a request holds text from one source, the arguments of a read on another source pass
   one check, in code. Words he said in this request always pass. Of the rest: no 20 characters copied from what was read, no address, phone or key found in it,
   and **at most three other words in the whole request**, so a reworded sentence cannot pass either. Not counted: values our code or his settings fill in
   (a repository, a page size), a choice from the tool's own fixed list, and an id that same source returned. Everything else the model writes counts, numbers and dates too. The step shows the exact words. A connector the user added gets no call at all after a read of another source. A read that stays on the Mac
-  (to-dos, meeting notes, knowledge base) is not checked, but its text counts as read. The check is the comparison inside the deep runs' `Seen` (spec 507 R-14c),
+  (to-dos, knowledge base) is not checked, but its text counts as read. The check is the comparison inside the deep runs' `Seen` (spec 507 R-14c),
   taken out so both share it, with what differs as options; the deep runs keep their behaviour, and its rule about waiting calls stays there.
 - **R-20.** Text from outside is fenced as data (`sync::Fence`) and cut to a limit for each read.
 - **R-21.** The card shows each step by name as it starts ("Looking at your calendar", "Searching mail: Lucía"). The answer
@@ -241,13 +247,13 @@ will own both rules; until it says them, this is the only text, and until the ow
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
 - **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
 - **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9.
-- **R-48.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It is off by default until the gate has passed; he turns it on for the gate's week.
+- **R-48.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It is off by default until the gate has passed; he turns it on for the gate's week. The agent reads no real account without the privacy line of section 8 in `CLAUDE.md`, which holds it since [PR 1415](https://github.com/AndresHG/hyperme/pull/1415).
 
 ## 6. Acceptance criteria
 
 Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` runs on a real desktop at night.
 
-**The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7.
+**The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7; 8b AC-5a.
 
 - **AC-1.** Every test Chat has today passes, unchanged, on the shared loop. (R-8) [check: answers::*]
 - **AC-2.** In paused time, a scripted model that never stops ends at round 6, a slow one by 20 s, one at its cost limit there, and each says
@@ -256,6 +262,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 - **AC-4.** Repeated, unknown, cut-off and ill-formed calls never reach the runner. (R-11) [check: agent_run::bad_calls]
 - **AC-5.** With `create_draft`, `create_event` and `save_issue` switched to Read, and an added connector whose server calls a writing tool read-only, the
   runner refuses all four. (R-17, R-31) [check: agent_run::only_real_reads]
+- **AC-5a.** A tool of an added connector is offered to the agent only once he marked it "only looks"; unmarked, or marked by the server alone, it is not. (R-17) [check: agent_access::added_tool_needs_his_mark]
 - **AC-6.** For every order of private, web and unlabelled calls, both in one reply, a second call to the same unlabelled connector (allowed), and a follow-up, no request holding private or unlabelled text
   offers or runs `web_search` or another source that may reach the web. (R-24 to R-26) [check: agent_access::label_table]
 - **AC-7.** After a mail, a ticket search holding a copied passage, an address or a key of that mail is refused, and so are a phone number of it, a fourth word he did not say, in one call or over several; one with a name passes, with the repository filled in by code, and so does an address he said himself; an added connector is refused; a
@@ -289,7 +296,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
   [check: e2e::agent_hostile_read]
 - **AC-22.** The answer shows over another app without taking its focus. [check: live::agent_card_keeps_focus]
 
-**Changes (slices 7 and 8)**
+**Changes (slices 7, 8 and 8b)**
 
 - **AC-23.** A reply with "Added it" and a change shows the card and never the words. (R-12) [check: e2e::agent_no_false_done]
 - **AC-24.** "Find half an hour with Lucía this week and put it in the calendar": the stand-in gets nothing before Enter and exactly the card after it, with no guests, and the card says nobody is invited; a spoken "yes" does
@@ -336,7 +343,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 ## 7. Slices
 
-Each is one pull request that leaves the app working, behind the switch.
+Each is one pull request that leaves the app working, behind the switch, except slice 1 (three) and P, which has its own spec and is not in the gate.
 
 | # | Slice | Proves | Must exist first |
 | --- | --- | --- | --- |
@@ -348,8 +355,8 @@ Each is one pull request that leaves the app working, behind the switch.
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
 | 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
-| 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
-| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5, 6, 7, 17, 21, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today |
+| 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 24, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
+| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5a; AC-5, 6, 7, 17, 21, 24, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today |
 | P | Settings: providers in one place, and a map of who does each job, the agent's box included ([#1365](https://github.com/AndresHG/hyperme/issues/1365)) | its own spec, a prototype first | 1, for the agent's model; beside the others |
 | 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6 |
 | 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
@@ -358,22 +365,25 @@ Each is one pull request that leaves the app working, behind the switch.
 | 13 | The knowledge base as one more source (R-49, R-50) | its own criteria, in the knowledge base's spec | **0.6**, and its reader "Hyper's own agent" approved |
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
 
+The check of slice S is written first, on top of PR 1314, taking the source of each text as an argument; slice 2 connects it. It merges after that pull request.
 Slice 1 and C can start at once, and neither needs a paid run: until a model has passed, only the rig and a developer's
 build have one marked as fit, and the switch is off. It stays off for him until slice 7, whose wording is the one measured (AC-10). Slices 1 to 9 make the first version he can try; **0.5 is not complete without 11**, since
-he decided that Hyper can look things up on the web. Meeting notes join as
-one more source when 0.4 has them. The model run needs no card or window: the core returns changes, searches and hand-overs as values.
+he decided that Hyper can look things up on the web. Meeting notes are no source
+until he says yes (Q-7). The model run needs no card or window: the core returns changes, searches and hand-overs as values.
 
 **New rig pieces, each built in the slice that first needs it:** several replies in a row for one request (today one reply for each phrase),
 slice 1; an added connector, 8b; a stand-in Claude Code and Codex, 9 and 10; a search service, 11.
 `GET /rig/opened` already records links.
 
-## 8. Changes to earlier decisions, for the owner's yes
+## 8. Changes to earlier decisions
 
-The spec cannot make these by itself.
+The spec cannot make these by itself. The first row was put to the owner in plain words by the coordinator, with his go-ahead of 24 December; the exact wording has not
+been. The coordinator wrote it into `CLAUDE.md` ([PR 1415](https://github.com/AndresHG/hyperme/pull/1415)). The two that say "Accepted on 24 December" rest on his answer to Q-4 (section 2). The others are defaults he can veto, except V-8, which stays undecided.
+The switch stays off until the gate's week (R-48).
 
 | Where | Today | Proposed |
 | --- | --- | --- |
-| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: "When he asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos, tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web search holds only its query, and never comes from a request that read any of it. In a whole request, at most three words of what was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone numbers or keys, and never in a connector he added himself" (his "Todo lo conectado"). He said yes to both things on 24 December, not to this exact wording; the file is still to be changed |
+| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: what Hyper reads for a request no command does, from anything connected (calendar, mail, to-dos, tickets, knowledge base; not meeting notes, Q-7), may go to the model set for the agent, with the limits of R-18, R-19, R-24, R-25 and R-27 (his "Todo lo conectado"). The wording is the file's own |
 | His "Hyper, …" always tries | It says "Didn't understand" | It tries where the Commands model has a measured score. On the free default, and on Luna until it has one, all stays as today, except handing over by name |
 | "Asked for directly, it goes without asking" | His decision of 24 December | Kept when the request **opens** with it ("Hyper, pásale a Claude Code que …"). Said at the end ("… y pásaselo a Claude Code"), Hyper asks first, so that a reminder or a ticket that names Claude never opens it. Accepted on 24 December (Q-4) |
 | Questions about his own things | Go to Chat, which answers in one or two seconds and cannot look them up | Go to Hyper, which takes several seconds and shows each step |
@@ -416,7 +426,7 @@ local model for the agent. The door on the split path. The look of the logo. The
 - **D-4.** The door only on a scored Commands model. Rejected for now: a new answer in the split's classifier, which would have to be measured on models that already get 61 % right.
 - **D-5.** Nothing that was read travels in the link that opens a session.
 
-**Questions for the owner:** Q-1, Q-4 and Q-5 are answered, Q-3 and Q-6 are defaults he can veto, and Q-2 waits for the test (section 2).
+**Questions for the owner:** Q-1, Q-4 and Q-5 are answered; Q-3 was told with the plan before his go-ahead; Q-6 is a default he can veto; Q-2 waits for the test (section 2); and Q-7 is not asked yet.
 
 ### Architect's pass, 24 December 2026: CHANGE FIRST
 

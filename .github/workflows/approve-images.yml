@@ -7,7 +7,9 @@ name: Approve images
 #
 # Started two ways, both on a branch:
 #   - by hand: `gh workflow run approve-images.yml --ref <branch> -f which=pages` (pages, bubble or
-#     all); this needs the workflow on the default branch.
+#     all); this needs the workflow on the default branch. `-f which=motions` instead records the
+#     quick panel's motions from the runner's screen for the design gate (issue 1243): evidence,
+#     no approved image.
 #   - by the label "approve images" on a pull request (all), which also works on the pull request
 #     that adds or changes this file.
 #
@@ -22,7 +24,7 @@ on:
       which:
         description: Which images to make again
         type: choice
-        options: [pages, bubble, all]
+        options: [pages, bubble, all, motions]
         default: all
   pull_request:
     types: [labeled]
@@ -38,7 +40,7 @@ jobs:
   pages:
     name: Make the page images (WebKit, macos-26)
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.which != 'bubble') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.which == 'pages' || inputs.which == 'all')) ||
       (github.event_name == 'pull_request' && github.event.label.name == 'approve images')
     runs-on: macos-26
     timeout-minutes: 30
@@ -109,7 +111,7 @@ jobs:
   bubble:
     name: Make the bubble's references (Swift, macos-26)
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.which != 'pages') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.which == 'bubble' || inputs.which == 'all')) ||
       (github.event_name == 'pull_request' && github.event.label.name == 'approve images')
     runs-on: macos-26
     timeout-minutes: 30
@@ -158,4 +160,40 @@ jobs:
         with:
           name: approved-images-bubble
           path: ${{ runner.temp }}/images
+          retention-days: 14
+
+  # Issue 1243: the quick panel opening, switching tab and closing, recorded from the screen, since
+  # macOS draws the window's shadow and material nowhere else. Nothing here is approved or committed.
+  motions:
+    name: Record the quick panel's motions (Swift, macos-26)
+    if: github.event_name == 'workflow_dispatch' && inputs.which == 'motions'
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # `swift test --filter` exits 0 when nothing matches; a run that recorded nothing must not pass.
+      - name: Record the motions
+        working-directory: crates/hyperme-platform/swift/HyperMeBubble
+        env:
+          HYPERME_SWIFT_MOTION_FRAMES: "1"
+          HYPER_FRAMES_OUT: ${{ runner.temp }}/motions
+        run: |
+          swift test --filter QuickPanelMotionFrames 2>&1 | tee "$RUNNER_TEMP/motions.txt"
+          grep -q 'Executed 1 test, with 0 failures' "$RUNNER_TEMP/motions.txt"
+
+      - name: How many frames each motion has
+        if: always()
+        run: grep -E '^motion-(frames|back|midway|stale):' "$RUNNER_TEMP/motions.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-panel-motions
+          path: |
+            ${{ runner.temp }}/motions
+            ${{ runner.temp }}/motions.txt
           retention-days: 14

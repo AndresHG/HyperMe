@@ -38,8 +38,11 @@ export const commands = {
 	/**  History's search (R-12). */
 	homeSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_search", { query, before, limit }, options),
 	homeInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HomeInfo>("home_info", undefined, options),
-	/**  History while history is off: the failed dictations still waiting for a retry (R-19). */
-	homeFailed: (options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_failed", undefined, options),
+	/**
+	 *  History while history is off (R-19): a page of the failed dictations still waiting for a
+	 *  retry, older than `before` as in `home_page` (#1333).
+	 */
+	homeFailed: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_failed", { before, limit }, options),
 	/**  One item again, after an action changed it. */
 	homeItem: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize | null>("home_item", { id }, options),
 	/**  Copy (R-14). */
@@ -1481,10 +1484,10 @@ export type ConnectorPage_Deserialize = {
 	 */
 	sign_in_lines: SignInLine[],
 	/**
-	 *  One line per background sync a tool switched Off stops or narrows, naming the tool, for
-	 *  the servers the account has on (issue #745, AC-2, AC-5).
+	 *  One entry per tool that stops or narrows a background sync of the account (issues #745
+	 *  and #1362), whether or not it is signed in.
 	 */
-	sync_off: string[],
+	sync_off: ToolSync[],
 };
 
 /**  One account's or custom server's page. */
@@ -1542,10 +1545,10 @@ export type ConnectorPage_Serialize = {
 	 */
 	sign_in_lines: SignInLine[],
 	/**
-	 *  One line per background sync a tool switched Off stops or narrows, naming the tool, for
-	 *  the servers the account has on (issue #745, AC-2, AC-5).
+	 *  One entry per tool that stops or narrows a background sync of the account (issues #745
+	 *  and #1362), whether or not it is signed in.
 	 */
-	sync_off: string[],
+	sync_off: ToolSync[],
 };
 
 /**  One row of the list page or of Setup check. */
@@ -1979,6 +1982,22 @@ export type EditText = string;
 export type End = "quit" | "restart";
 
 /**
+ *  Where Week draws one all-day event of the range (issue #1378). The event itself is in the
+ *  `all_day` of its first day, by its key.
+ */
+export type EventBar = {
+	key: string,
+	/**  Its first day in `days`, from 0, and how many days it covers there. */
+	first: number,
+	days: number,
+	/**  Its row, from 0, the same on every day. */
+	row: number,
+	/**  It goes on before the range, or after it: the bar is cut at that edge. */
+	before: boolean,
+	after: boolean,
+};
+
+/**
  *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
  *  link, which shows as text and never opens (R-9, AC-5, AC-10).
  */
@@ -1994,9 +2013,17 @@ export type EventRow_Deserialize = {
 	title: string,
 	/**  The account's label ("work"), shown only when more than one account is connected (R-6). */
 	account?: string | null,
+	/**
+	 *  The account's colour: 0 for the first connected account, 1 for the second, in turns
+	 *  (issue #1363). Turning the first off moves the others up one.
+	 */
+	colour: number,
 	/**  "09:00–09:30", or "All day". */
 	time: string,
-	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
+	/**
+	 *  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30", or "Wed 2 Dec – Fri 4
+	 *  Dec, All day".
+	 */
 	when: string,
 	/**  A web link that is a meeting: **Join**. */
 	join: boolean,
@@ -2016,9 +2043,17 @@ export type EventRow_Serialize = {
 	title: string,
 	/**  The account's label ("work"), shown only when more than one account is connected (R-6). */
 	account: string | null,
+	/**
+	 *  The account's colour: 0 for the first connected account, 1 for the second, in turns
+	 *  (issue #1363). Turning the first off moves the others up one.
+	 */
+	colour: number,
 	/**  "09:00–09:30", or "All day". */
 	time: string,
-	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
+	/**
+	 *  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30", or "Wed 2 Dec – Fri 4
+	 *  Dec, All day".
+	 */
 	when: string,
 	/**  A web link that is a meeting: **Join**. */
 	join: boolean,
@@ -2821,6 +2856,8 @@ export type RangeView_Deserialize = {
 	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
 	title: string,
 	days: DayView_Deserialize[],
+	/**  The all-day events of `days` as bars, by first day, then the longer (issue #1378). */
+	bars: EventBar[],
 	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
 	outside: boolean,
 	/**  Its fetch has answered and is held (or nothing needs fetching). */
@@ -2853,6 +2890,8 @@ export type RangeView_Serialize = {
 	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
 	title: string,
 	days: DayView_Serialize[],
+	/**  The all-day events of `days` as bars, by first day, then the longer (issue #1378). */
+	bars: EventBar[],
 	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
 	outside: boolean,
 	/**  Its fetch has answered and is held (or nothing needs fetching). */
@@ -3435,6 +3474,15 @@ export type ToolRow = {
 	 *  shows its preview (#380).
 	 */
 	read_allowed: boolean,
+};
+
+/**  What one tool does to a sync, for its row on the connector's page (issue #1362). */
+export type ToolSync = {
+	tool: string,
+	/**  "Mail is not updating while this is Off." */
+	line: string,
+	/**  The sync is stopped; otherwise it runs and only leaves something out. */
+	stopped: boolean,
 };
 
 /**

@@ -110,7 +110,7 @@ transcript = \"unused\"
 [cleanup]
 text = \"Unused.\"" > "$work/web.toml"
 # HYPERME_DEV_KEYS=1: a test copy closes the panel on Escape only with it (#845).
-HYPERME_DEV_KEYS=1 HYPERME_PERF_LOG="$marks" HYPERME_RIG="$work/web.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-web.out" 2>&1 &
+HYPERME_NATIVE_PANEL=0 HYPERME_DEV_KEYS=1 HYPERME_PERF_LOG="$marks" HYPERME_RIG="$work/web.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-web.out" 2>&1 &
 pid=$!
 # shellcheck disable=SC2329
 ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
@@ -163,9 +163,7 @@ fi
 stop
 
 # Click to the first frame with content, per open, in ms.
-times=$( [ -f "$marks" ] && sort -t "$(printf '\t')" -k2,2n "$marks" | awk -F '\t' '
-  $1 == "click" { click = $2; open = 1 }
-  $1 == "drawn sheet" && open { printf "%.1f\n", ($2 - click) / 1e6; open = 0 }')
+times=$(open_times "$marks" "drawn sheet")
 first=$(echo "$times" | sed -n 1p)
 rest=$(echo "$times" | sed 1d | sort -n)
 n_rest=$(echo "$rest" | grep -c . || true)
