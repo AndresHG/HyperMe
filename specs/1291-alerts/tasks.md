@@ -189,19 +189,23 @@ Nothing of it has been compiled or run on a Mac yet, but for the rules in `hyper
 Readings taken where the spec left a choice open:
 
 - What counts as a touch is a key, a click, or the pointer on the card while somebody uses the Mac. The
-  2 minutes start again when a card or a Draft comes back.
+  2 minutes start again when the user answered the alert over a card or a Draft, and not when that alert
+  was cut short or had its minute, nor when a Draft was parked by the quick panel: it gives its place
+  again as soon as something waits.
 - A card that goes by itself after 30 or 60 seconds (an answer, a preview, a fault) never reaches 2 minutes.
   It keeps its place, and the alert rises when it goes.
 - A Draft that is being written or saved, or that failed, never gives way; nor does a second Draft while one
-  is parked.
-- The morning card is the alert only of the to-dos its list shows; one it only counts keeps its own alert.
+  is parked, or a second edited text while one waits.
+- The morning card is the alert only of the to-dos it draws; one it only counts, or has no room for, keeps
+  its own alert, and so does one that an update of the card takes off it.
   The answer to "what is on today?" looks the same and is an ordinary card.
 - With such to-dos the card stays for their minute with somebody there, not for its usual time. Back after a
   meeting, it holds no keys.
 - A morning card that comes while an alert names a meeting waits behind it. It takes the place of an alert of
   to-dos only.
 - A morning card is late one minute after it could have risen: nothing in its place, no dictation, no drag,
-  no panel, somebody at the Mac. Then it holds nothing back.
+  no panel, somebody at the Mac. A card left alone for 2 minutes counts as nothing in its place. Then it
+  holds nothing back.
 - An alert that rises after a drag keeps its keys: a drag is not a dictation.
 
 Known and left, each rare:
@@ -211,6 +215,17 @@ Known and left, each rare:
 - When a dictation or a command takes the place while the morning card waits, the card is not shown again;
   its mark stays, and its to-dos alert by themselves.
 - The text of an edit that gave way is kept in memory: quitting HyperMe then loses it, as it does on screen.
+
+Left for later, from the reviews:
+
+- The wheel over a card, and VoiceOver on it, are not touches.
+- A click carries no serial, as a key does (#545), so one meant for the card before acts on the next.
+- A morning card that rises over an edit's text takes its place, and the text is not kept.
+- An *ahead* moment on the morning card whose time comes: the *on-time* one waits until the card has gone.
+- Reply on the morning card's mail answers its to-dos too. To decide: whether R-12's "its press" means that.
+- A drag whose end is lost keeps alerts from rising until the next click or drag of Hyper.
+- A workday with no unlock (the Mac left open overnight) has no morning card until 09:30, and its first
+  reminder after 06:00 can be 60 seconds late.
 
 **Left of slice 2:**
 
