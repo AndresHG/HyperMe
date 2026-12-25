@@ -893,3 +893,37 @@ fn finds_the_words_of_an_older_version() {
     assert_eq!(shown.before, 1);
     assert_eq!(stays(&shown), [("Acme", "He signs the lease today.")]);
 }
+
+/// AC-8a and AC-8f: a fact that another replaced is in History, and can be forgotten there. The other
+/// one stays as it was, and its Undo does not bring the forgotten one back.
+#[test]
+fn a_fact_that_was_replaced() {
+    let home = home();
+    learns(&home, TEXT, &MIXED[..1], "c1");
+    let next = [("Ana Ruiz", "chose the red bicycle", false)];
+    let (asked, mut facts) = home.read("m2 Ana Ruiz is there", &next);
+    facts[0].1.ends = Some("m100000000".to_owned());
+    home.store().keep(&asked, &facts, "c2", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let (now, history) = {
+        let page = home.page(ANA);
+        let (now, history) = page.split_once("## History").unwrap();
+        (now.to_owned(), history.to_owned())
+    };
+    assert!(now.contains("red bicycle") && history.contains("signs"));
+
+    let shown = plan(&home, "m100000000");
+    assert_eq!(shown.words, SIGNS);
+    assert_eq!(stays(&shown), Vec::new());
+    forgets(&home, &shown).unwrap();
+    no_byte_of(&home, "signs");
+    let page = home.page(ANA);
+    assert_eq!(page.split_once("## History").map_or(&*page, |p| p.0), now);
+
+    let rows = learned::list(&home.folder()).unwrap();
+    let words: Vec<_> = rows.iter().map(|row| &*row.words).collect();
+    assert_eq!(words, ["chose the red bicycle"]);
+    learned::undo(&mut home.folder(), &rows[0], at(NOW)).unwrap();
+    no_byte_of(&home, "signs");
+    assert!(!home.page(ANA).contains("red bicycle"));
+}
