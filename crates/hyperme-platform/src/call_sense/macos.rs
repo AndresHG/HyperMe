@@ -27,7 +27,7 @@ use objc2_core_foundation::{CFRetained, CFString};
 
 use super::{AudioProcesses, Notice, ObjectId, ProcessSense, Refusal, Tell, Use, Who};
 
-const SYSTEM: ObjectId = kAudioObjectSystemObject as ObjectId;
+pub(crate) const SYSTEM: ObjectId = kAudioObjectSystemObject as ObjectId;
 
 /// HyperMe's bundle id (`app/src-tauri/tauri.conf.json`).
 const OURS: &str = "org.hyperme.HyperMe";
@@ -65,7 +65,10 @@ pub struct MacProcesses {
     queue: DispatchRetained<DispatchQueue>,
 }
 
-fn address(selector: AudioObjectPropertySelector, scope: u32) -> AudioObjectPropertyAddress {
+pub(crate) fn address(
+    selector: AudioObjectPropertySelector,
+    scope: u32,
+) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress {
         mSelector: selector,
         mScope: scope,
@@ -73,7 +76,7 @@ fn address(selector: AudioObjectPropertySelector, scope: u32) -> AudioObjectProp
     }
 }
 
-fn answer(status: i32) -> Result<(), Refusal> {
+pub(crate) fn answer(status: i32) -> Result<(), Refusal> {
     match status {
         0 => Ok(()),
         s if s == kAudioHardwareBadObjectError => Err(Refusal::Gone),
@@ -87,7 +90,7 @@ fn answer(status: i32) -> Result<(), Refusal> {
 ///
 /// `T` must be what the property holds, and valid for any bytes the property gives.
 #[allow(unsafe_code)]
-unsafe fn get<T>(
+pub(crate) unsafe fn get<T>(
     object: ObjectId,
     selector: AudioObjectPropertySelector,
     into: &mut [T],
@@ -110,9 +113,13 @@ unsafe fn get<T>(
 }
 
 /// A property that is one 32-bit number.
-fn number(object: ObjectId, selector: AudioObjectPropertySelector) -> Result<u32, Refusal> {
+pub(crate) fn number(
+    object: ObjectId,
+    selector: AudioObjectPropertySelector,
+) -> Result<u32, Refusal> {
     let mut value = [0_u32];
-    // SAFETY: only used for the process's pid and its two states, which are 32 bits long.
+    // SAFETY: a number may hold any bytes. Of a property that is longer or shorter, only the size
+    // is looked at.
     #[allow(unsafe_code)]
     let size = unsafe { get(object, selector, &mut value) }?;
     if size == size_of::<u32>() {
@@ -122,12 +129,20 @@ fn number(object: ObjectId, selector: AudioObjectPropertySelector) -> Result<u32
     }
 }
 
-fn bundle_id(process: ObjectId) -> Result<Option<String>, Refusal> {
+/// A property that is a text; `None` when it is empty.
+///
+/// # Safety
+///
+/// The property must hold a CFString.
+#[allow(unsafe_code)]
+pub(crate) unsafe fn text(
+    object: ObjectId,
+    selector: AudioObjectPropertySelector,
+) -> Result<Option<String>, Refusal> {
     let mut text: [*mut CFString; 1] = [std::ptr::null_mut()];
-    // SAFETY: the property holds a CFString, which is ours to release (`AudioHardware.h`).
-    #[allow(unsafe_code)]
+    // SAFETY: the CFString is ours to release (`AudioHardware.h`).
     let text = unsafe {
-        get(process, kAudioProcessPropertyBundleID, &mut text)?;
+        get(object, selector, &mut text)?;
         NonNull::new(text[0]).map(|text| CFRetained::from_raw(text))
     };
     Ok(text.map(|t| t.to_string()).filter(|t| !t.is_empty()))
@@ -179,7 +194,9 @@ impl AudioProcesses for MacProcesses {
 
     fn who(&self, process: ObjectId) -> Result<Who, Refusal> {
         let pid = number(process, kAudioProcessPropertyPID)?;
-        let bundle_id = bundle_id(process)?;
+        // SAFETY: a CFString (`AudioHardware.h`).
+        #[allow(unsafe_code)]
+        let bundle_id = unsafe { text(process, kAudioProcessPropertyBundleID) }?;
         Ok(Who {
             pid,
             ours: is_ours(pid, bundle_id.as_deref()),
@@ -197,40 +214,49 @@ impl AudioProcesses for MacProcesses {
     fn listen_to_list(&self, tell: Tell) -> Result<Listener, Refusal> {
         Listener::add(
             SYSTEM,
-            [
+            &[
                 kAudioHardwarePropertyProcessObjectList,
                 kAudioHardwarePropertyServiceRestarted,
             ],
             &self.queue,
-            tell,
+            move |changed| {
+                let restarted = changed
+                    .iter()
+                    .any(|a| a.mSelector == kAudioHardwarePropertyServiceRestarted);
+                tell(if restarted {
+                    Notice::Restarted
+                } else {
+                    Notice::List
+                });
+            },
         )
     }
 
     fn listen_to(&self, process: ObjectId, tell: Tell) -> Result<Listener, Refusal> {
         Listener::add(
             process,
-            [kAudioProcessPropertyDevices, kAudioProcessPropertyIsRunning],
+            &[kAudioProcessPropertyDevices, kAudioProcessPropertyIsRunning],
             &self.queue,
-            tell,
+            move |_| tell(Notice::Process(process)),
         )
     }
 }
 
 type Block = RcBlock<dyn Fn(u32, NonNull<AudioObjectPropertyAddress>)>;
 
-/// Two properties of one object, listened to until this is dropped.
+/// Some properties of one object, listened to until this is dropped.
 ///
 /// Core Audio and the queue each keep the block alive while they may call it, and the block owns
 /// all it uses. So one that comes late, during or after the removal, touches nothing freed.
 pub struct Listener {
     object: ObjectId,
-    selectors: [AudioObjectPropertySelector; 2],
+    selectors: &'static [AudioObjectPropertySelector],
     queue: DispatchRetained<DispatchQueue>,
     block: Block,
 }
 
 // SAFETY: the queue may be used from any thread, a block's count is atomic, and all the block
-// holds is an object's number and a `Tell`, which is `Send` and `Sync`.
+// holds is what `add` was given to call, which is `Send` and `Sync`.
 #[allow(unsafe_code)]
 unsafe impl Send for Listener {}
 
@@ -243,29 +269,20 @@ impl std::fmt::Debug for Listener {
 }
 
 impl Listener {
-    fn add(
+    /// `changed` is called on `queue` with the properties that changed.
+    pub(crate) fn add(
         object: ObjectId,
-        selectors: [AudioObjectPropertySelector; 2],
+        selectors: &'static [AudioObjectPropertySelector],
         queue: &DispatchRetained<DispatchQueue>,
-        tell: Tell,
+        changed: impl Fn(&[AudioObjectPropertyAddress]) + Send + Sync + 'static,
     ) -> Result<Self, Refusal> {
         let block: Block = RcBlock::new(
             move |count: u32, addresses: NonNull<AudioObjectPropertyAddress>| {
-                if object != SYSTEM {
-                    return tell(Notice::Process(object));
-                }
                 // SAFETY: Core Audio gives `count` addresses, valid during the call.
                 #[allow(unsafe_code)]
-                let changed =
+                let addresses =
                     unsafe { std::slice::from_raw_parts(addresses.as_ptr(), count as usize) };
-                let restarted = changed
-                    .iter()
-                    .any(|a| a.mSelector == kAudioHardwarePropertyServiceRestarted);
-                tell(if restarted {
-                    Notice::Restarted
-                } else {
-                    Notice::List
-                });
+                changed(addresses);
             },
         );
         // Made first, so that if the second property is refused the first is let go.
@@ -275,7 +292,7 @@ impl Listener {
             queue: queue.clone(),
             block,
         };
-        for selector in selectors {
+        for &selector in selectors {
             let mut address = listener.address(selector);
             // SAFETY: the address is valid for the call; the block takes what Core Audio gives
             // and may run on any thread.
@@ -300,7 +317,7 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        for selector in self.selectors {
+        for &selector in self.selectors {
             let mut address = self.address(selector);
             // SAFETY: the same address, queue and block as when it was added. For a process that
             // has gone Core Audio answers with an error, and there is nothing to do.

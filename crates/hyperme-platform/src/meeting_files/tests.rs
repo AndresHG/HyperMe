@@ -680,6 +680,63 @@ fn a_lost_side_comes_back() {
     assert!(rig.sound(&id, Side::Them) == heard);
 }
 
+/// AC-36, 6.5: a microphone that gives only zeros for 10 seconds is told, at any moment of the
+/// call; one that comes back from a loss with only zeros is not taken for one that is heard.
+#[test]
+fn a_microphone_with_only_zeros_is_told() {
+    let (mut rig, _) = Rig::recording("zeros");
+    let me = |rig: &Rig| rig.shown().meeting.unwrap().sides[0].1;
+    rig.run(2_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    rig.capture.act(Act::Zeros(Side::Me));
+    rig.run(9_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    rig.run(2_000);
+    assert_eq!(me(&rig), Hears::OnlyZeros);
+
+    rig.capture.act(Act::Sounds(Side::Me));
+    rig.run(1_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    rig.capture.act(Act::Zeros(Side::Me));
+    rig.capture.act(Act::Lose(Side::Me));
+    rig.run(1_000);
+    assert_eq!(me(&rig), Hears::NothingYet);
+    rig.run(10_000);
+    assert_eq!(me(&rig), Hears::OnlyZeros);
+}
+
+/// AC-36, R-30: sound that was missing for a second or more is a gap, though the side came back
+/// before it was lost.
+#[test]
+fn a_hole_is_written_down() {
+    let (mut rig, id) = Rig::recording("hole");
+    rig.run(2_000);
+    rig.capture.act(Act::Stuck(Side::Them));
+    let say = |rig: &mut Rig| {
+        let news = News {
+            meeting: rig.capture.meeting().unwrap(),
+            side: Side::Them,
+            what: What::Sound {
+                from: ms(rig.now - 100),
+                pcm: vec![7; 1600],
+            },
+        };
+        rig.send(Input::Capture(news));
+    };
+    rig.run(1_000);
+    say(&mut rig);
+    rig.run(2_000);
+    say(&mut rig);
+    assert_eq!(rig.shown().meeting.unwrap().sides[1].1, Hears::Sound);
+    rig.send(Input::Stop(id.clone()));
+    let hole = Gap {
+        side: Side::Them,
+        from_ms: 3_000,
+        to_ms: 4_900,
+    };
+    assert_eq!(rig.gaps(&id), [hole]);
+}
+
 /// AC-36, R-9: nothing starts on a nearly full disk, and one that fills up stops the meeting and
 /// keeps what there is.
 #[test]
@@ -712,6 +769,43 @@ fn a_refused_microphone_leaves_nothing() {
     rig.assert_closed(Why::Fault(Fault::StreamsRefused));
     assert_eq!(rig.last_ended().meeting, None);
     assert_eq!(rig.folders(), 0);
+}
+
+/// 6.5: a No to macOS's question about the microphone comes while the meeting is open. With only
+/// zeros until then it leaves nothing either; what the others had said is kept.
+#[test]
+fn a_no_to_the_microphone_keeps_only_what_was_heard() {
+    for (name, they_speak) in [("live-no", false), ("live-no-heard", true)] {
+        let (mut rig, id) = Rig::recording(name);
+        rig.capture.act(Act::Zeros(Side::Me));
+        if !they_speak {
+            rig.capture.act(Act::Zeros(Side::Them));
+        }
+        rig.run(3_000);
+        rig.capture.act(Act::Refuse);
+        rig.run(100);
+        rig.assert_closed(Why::Fault(Fault::StreamsRefused));
+        assert_eq!(rig.last_ended().meeting, they_speak.then_some(id), "{name}");
+        assert_eq!(rig.folders(), usize::from(they_speak));
+    }
+}
+
+/// AC-36, 6.5: system sound that is refused gives zeros, which is all that is known: the side is
+/// not heard yet. While macOS's question waits nothing comes, and it is lost until the answer.
+#[test]
+fn refused_system_sound_is_not_heard_yet() {
+    let them = |rig: &Rig| rig.shown().meeting.unwrap().sides[1].1;
+    let mut rig = Rig::new("system-no");
+    rig.capture.act(Act::Zeros(Side::Them));
+    rig.capture.act(Act::Wait);
+    rig.yes().unwrap();
+    assert_eq!(them(&rig), Hears::NothingYet);
+    rig.run(6_000);
+    assert_eq!(them(&rig), Hears::Lost);
+    rig.capture.act(Act::Answer);
+    rig.run(8_000);
+    assert_eq!(them(&rig), Hears::NothingYet);
+    assert_eq!(rig.shown().state, State::Recording);
 }
 
 /// R-21: Stop and delete closes first and then asks, also when it had just closed by itself.

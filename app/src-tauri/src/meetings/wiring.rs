@@ -14,6 +14,7 @@ use hyperme_core::meeting_steps::{Pieces, Steps, StepsHost};
 use hyperme_core::meeting_store::{MeetingId, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::call_sense::macos::{MacCallSense, now};
+use hyperme_platform::meeting_capture::{self, Dictating};
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
 use hyperme_platform::meeting_loop::{self, Inbox, Waiting};
 use hyperme_platform::meeting_reader::{self, macos::AppleReader};
@@ -29,9 +30,17 @@ use super::mac::{Meetings, changed, run_after, store};
 /// What records, once it is built. With none, every yes is refused and no sign can show.
 type Capture = Box<dyn MeetingCapture + Send>;
 
-/// The real streams go here. They say what they hear to `_news`, as [`Input::Capture`].
-fn capture(_news: &Inbox) -> Option<Capture> {
-    None
+/// The real streams, which say what they hear to `news`; none before macOS 26, nor in a test or a
+/// `rig` build, which never open the microphone. This opens nothing: a yes does.
+fn capture(news: &Inbox) -> Option<Capture> {
+    if cfg!(any(test, feature = "rig")) {
+        return None;
+    }
+    let news = news.clone();
+    // The dictation gets a clone of `Dictating` with slice 1c-4 (R-23).
+    meeting_capture::macos::capture(Dictating::default(), move |heard| {
+        let _ = news.give(Input::Capture(heard));
+    })
 }
 
 /// What the steps need from the app.

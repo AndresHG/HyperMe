@@ -27,6 +27,8 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - Tests use invented speech. Real meetings follow section 11 of the spec: only on the owner's Mac, no provider but Anthropic, totals only in public.
 - The sound never leaves the Mac, in any setting.
 - macOS does not say that system sound was refused (zeros, the same as silence), and not always that a side died: watch the frames that arrive.
+  A refused microphone it does say, also after a No to its question: `What::Refused`, and the meeting ends with `Fault::StreamsRefused`.
+- Dictated words are found by when the device captured each block, not by when it came; with no such moment a second more is left out.
 - A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
 - A reading is whole only when the recognizer took all the sound and ended by itself after it, within a time limit
   (`crates/hyperme-core/src/meeting_reader.rs`). The level of the sound cannot tell speech from keys, so a side with sound and no
@@ -64,11 +66,18 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   A deletion writes the id in `meeting_gone` first; from then on the meeting is not read, shown or worked on, and a launch finishes what failed.
 - `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
   Off for users: it shows only with `HYPERME_MEETINGS=1`, and without it nothing opens, starts or is deleted.
-- `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` is where the real streams go; until
-  then it gives none, so every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
+- `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` gives the real streams, and
+  none before macOS 26, in a test or in a `rig` build: then every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
   begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
   A Delete is written down (`to_delete_ms`) when it is pressed. While the recorder hangs it waits until the recorder closes the meeting or dies,
   and the meeting stays in sight; after a crash or a quit the next launch does it first. The page says when one failed, and
   Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not. The card, the red sign and the icon are not there yet.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
+- `crates/hyperme-platform/src/meeting_capture.rs` (macOS in `meeting_capture/macos.rs`): the real streams. One thread owns each stream and
+  is the only one to call macOS about it; another keeps the 5-second deadline and empties the queues; the audio thread only fills them. A
+  full queue ends the stream, so lost sound is always a gap. System sound counts as open from its first block, also when its start has not
+  returned, and a stream that macOS does not stop counts until
+  it has ended after all. A stream whose rate is 5% off for 6 seconds is lost; after three, one a minute is tried. The tap's
+  device no longer has `TapAutoStart`, so what slice 0 measured of system sound has to be measured again. `Dictating` is the switch for R-23, and nothing sets it yet. By hand, on a Mac:
+  `cargo run --release -p hyperme-platform --example meeting_capture`, which opens nothing without its flag.

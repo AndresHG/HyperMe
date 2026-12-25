@@ -3,3 +3,6 @@ existed (#841), for the installed app (`installed.plist`), a test copy built els
 (`elsewhere.plist`) and a release (`release.plist`, `--register-scheme`). The version and commit
 are `@VERSION@` and `@COMMIT@`. `src/dev_bundle_tests.rs` holds the script's normal output to
 these bytes, so the installed app keeps its identity: never regenerate them from the script.
+
+One line was added by hand since: `NSAudioCaptureUsageDescription`, what macOS shows when a meeting
+first records the sound of the other apps (#1293).
