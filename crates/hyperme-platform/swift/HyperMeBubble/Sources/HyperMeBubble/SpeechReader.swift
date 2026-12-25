@@ -46,6 +46,12 @@ struct ReaderListener: Sendable {
             event(id, kind.rawValue, start, end, $0.baseAddress, $0.count)
         }
     }
+
+    /// Its domain and number, never its text.
+    func fail(_ error: any Error) {
+        let known = error as NSError
+        send(.failed, -1, -1, "\(known.domain) \(known.code)")
+    }
 }
 
 /// A reading that goes on, without naming a type that only macOS 26 has.
@@ -126,19 +132,21 @@ final class OpenReadings: @unchecked Sendable {
         }
 
         /// Whether the language's model is on this Mac. Reserving it claims one that is here; it is
-        /// not asked for one that is not, so nothing is downloaded.
-        private static func isHere(_ language: String, _ module: SpeechTranscriber) async -> Bool {
+        /// not asked for one that is not, so nothing is downloaded. An error is not a missing model.
+        private static func isHere(
+            _ language: String, _ module: SpeechTranscriber
+        ) async throws -> Bool {
             let installed = await SpeechTranscriber.installedLocales
             guard installed.contains(where: { $0.identifier(.bcp47) == language }) else {
                 return false
             }
-            _ = try? await AssetInventory.reserve(locale: Locale(identifier: language))
+            _ = try await AssetInventory.reserve(locale: Locale(identifier: language))
             return await AssetInventory.status(forModules: [module]) == .installed
         }
 
-        static func look(_ language: String) async -> ReaderAnswer {
+        static func look(_ language: String) async throws -> ReaderAnswer {
             guard SpeechTranscriber.isAvailable else { return .noRecognizer }
-            if await isHere(language, transcriber(language)) { return .here }
+            if try await isHere(language, transcriber(language)) { return .here }
             let known = await SpeechTranscriber.supportedLocales
             return known.contains { $0.identifier(.bcp47) == language }
                 ? .missing : .unknownLanguage
@@ -148,8 +156,12 @@ final class OpenReadings: @unchecked Sendable {
             _ language: String, _ sound: AsyncStream<AnalyzerInput>, _ listener: ReaderListener
         ) async {
             let module = Self.transcriber(language)
-            guard await isHere(language, module) else {
-                return listener.send(.failed, -1, -1, "no model")
+            do {
+                guard try await isHere(language, module) else {
+                    return listener.send(.failed, -1, -1, "no model")
+                }
+            } catch {
+                return listener.fail(error)
             }
             let best = await SpeechAnalyzer.bestAvailableAudioFormat(
                 compatibleWith: [module], considering: format())
@@ -173,8 +185,7 @@ final class OpenReadings: @unchecked Sendable {
                     try await heard.value
                     listener.send(.done, -1, ms(last))
                 } catch {
-                    let known = error as NSError
-                    listener.send(.failed, -1, -1, "\(known.domain) \(known.code)")
+                    listener.fail(error)
                     heard.cancel()
                     await analyzer.cancelAndFinishNow()
                 }
@@ -209,7 +220,7 @@ private func text(_ bytes: UnsafePointer<UInt8>?, _ length: Int) -> String {
     } ?? ""
 }
 
-/// Whether this Mac can read `language`, as in `es-ES`: one `looked` event.
+/// Whether this Mac can read `language`, as in `es-ES`: one `looked` event, or one `failed`.
 @_cdecl("hm_reader_look")
 public func hmReaderLook(
     _ id: UInt64, _ language: UnsafePointer<UInt8>?, _ length: Int, _ event: HmReaderEvent?
@@ -220,8 +231,12 @@ public func hmReaderLook(
         if #available(macOS 26, *) {
             let name = text(language, length)
             Task.detached {
-                let answer = await SpeechReading.look(name)
-                listener.send(.looked, answer.rawValue)
+                do {
+                    let answer = try await SpeechReading.look(name)
+                    listener.send(.looked, answer.rawValue)
+                } catch {
+                    listener.fail(error)
+                }
             }
             return
         }

@@ -6,6 +6,23 @@ use hyperme_core::tasks::Source;
 
 use super::*;
 
+/// What every meeting here lost, and what every reading found.
+const LOST: Gap = Gap {
+    side: TurnSide::Them,
+    from_ms: 3_000,
+    to_ms: 5_500,
+};
+const SIDES: [ReadSide; 2] = [
+    ReadSide {
+        side: TurnSide::Me,
+        had: Had::Words,
+    },
+    ReadSide {
+        side: TurnSide::Them,
+        had: Had::SoundNoWords,
+    },
+];
+
 struct Place {
     dir: PathBuf,
     store: SqliteMeetingStore,
@@ -33,7 +50,7 @@ impl Place {
     /// One that has ended, with every step running by itself.
     fn meeting(&self) -> MeetingId {
         let id = self.recorded(&[Step::Read, Step::Clean, Step::Notes]);
-        self.store.end(&id, 8_000).unwrap();
+        self.store.end(&id, 8_000, &[LOST]).unwrap();
         id
     }
 
@@ -70,7 +87,9 @@ impl Place {
     fn read(&self, id: &MeetingId, turns: &[NewTurn]) -> Vec<Turn> {
         let run = self.begin(id, Step::Read);
         assert_eq!(
-            self.store.save_reading(&run, "es-ES", turns).unwrap(),
+            self.store
+                .save_reading(&run, "es-ES", &SIDES, turns)
+                .unwrap(),
             Saved::Yes
         );
         self.store.turns(id).unwrap()
@@ -233,7 +252,7 @@ fn readings_and_fixes() {
     place.relaunch();
     assert_eq!(place.step(&id, Step::Read).state, StepState::CutOff);
     assert_eq!(
-        place.store.save_reading(&cut, "es-ES", &[]).unwrap(),
+        place.store.save_reading(&cut, "es-ES", &[], &[]).unwrap(),
         Saved::No
     );
 
@@ -248,9 +267,12 @@ fn readings_and_fixes() {
     place.store.delete(&id, 9_000).unwrap();
     std::fs::create_dir_all(&sound).unwrap();
     std::fs::write(sound.join("me.wav"), "left").unwrap();
-    let saved = place
-        .store
-        .save_reading(&running, "es-ES", &[turn(TurnSide::Me, 0, 1, "late")]);
+    let saved = place.store.save_reading(
+        &running,
+        "es-ES",
+        &SIDES,
+        &[turn(TurnSide::Me, 0, 1, "late")],
+    );
     assert_eq!(saved.unwrap(), Saved::No);
     assert_eq!(
         place.store.begin(&id, Step::Read, "", "", true, 0).unwrap(),
@@ -360,7 +382,10 @@ fn erase_reaches_every_reading() {
         turn(TurnSide::Them, 0, 10_000, "charlie-three"),
     ];
     assert_eq!(
-        place.store.save_reading(&run, "es-ES", &again).unwrap(),
+        place
+            .store
+            .save_reading(&run, "es-ES", &SIDES, &again)
+            .unwrap(),
         Saved::WaitsAgain
     );
     let third = place.read(&id, &again);
@@ -443,6 +468,7 @@ fn nothing_left() {
                 &format!("secret{m}x note {n}"),
             );
         }
+        assert!(place.count("meeting_side") > 0 && place.count("meeting_gap") > 0);
         let db = place.store.tasks.db();
         db.execute(
             "UPDATE meeting SET title = ?2, event_title = ?2 WHERE id = ?1",
@@ -474,6 +500,8 @@ fn nothing_left() {
         "meeting_item",
         "meeting_quote",
         "meeting_step",
+        "meeting_side",
+        "meeting_gap",
     ] {
         assert_eq!(place.count(table), 0, "{table}");
     }
@@ -493,7 +521,7 @@ fn the_sound_goes_alone() {
     let mut place = Place::new("sound");
     let id = place.meeting();
     place.read(&id, &[turn(TurnSide::Room, 0, 1_000, "words")]);
-    place.store.end(&id, 70_000).unwrap();
+    place.store.end(&id, 70_000, &[]).unwrap();
     let before = place.store.meeting(&id).unwrap().unwrap();
     assert_eq!(
         (before.ended_ms, before.sound, before.reading),
@@ -519,6 +547,45 @@ fn the_sound_goes_alone() {
         }
     );
     assert_eq!(place.store.turns(&id).unwrap()[0].words(), "words");
+}
+
+/// AC-16 and AC-36: what each side had comes back with the reading that is shown, also when its
+/// words were forgotten; the gaps are those of the first close; and why a reading could not be made
+/// stays until another begins.
+#[test]
+fn each_side_and_its_gaps_come_back() {
+    let mut place = Place::new("each-side");
+    let id = place.recorded(&[Step::Read]);
+    let early = Gap {
+        side: TurnSide::Me,
+        from_ms: 0,
+        to_ms: 400,
+    };
+    place.store.end(&id, 8_000, &[LOST, early]).unwrap();
+    place.store.end(&id, 9_000, &[LOST]).unwrap();
+    place.store.say_not_read(&id, "no recognizer").unwrap();
+    place.relaunch();
+    let meeting = |place: &Place| place.store.meeting(&id).unwrap().unwrap();
+    let before = meeting(&place);
+    assert_eq!(before.gaps, [early, LOST]);
+    assert!(before.sides.is_empty());
+    assert_eq!(before.not_read.as_deref(), Some("no recognizer"));
+
+    let read = place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "words")]);
+    assert_eq!(meeting(&place).sides, SIDES);
+    assert_eq!(meeting(&place).not_read, None);
+    place.store.erase(&[read[0].id]).unwrap();
+    assert_eq!(meeting(&place).sides, SIDES);
+
+    let none = [TurnSide::Me, TurnSide::Them].map(|side| ReadSide {
+        side,
+        had: Had::NoFile,
+    });
+    let run = place.begin(&id, Step::Read);
+    let saved = place.store.save_reading(&run, "es-ES", &none, &[]);
+    assert_eq!(saved.unwrap(), Saved::Yes);
+    let after = meeting(&place);
+    assert_eq!((after.sides, after.gaps), (none.to_vec(), before.gaps));
 }
 
 /// The to-dos' own work goes on beside it: one that goes away takes nothing of the notes with it.
@@ -1383,7 +1450,7 @@ fn only_what_was_asked_for_runs_by_itself() {
     assert!(set(&place, &id, Step::Notes, false).unwrap());
     assert!(!set(&place, &id, Step::Notes, false).unwrap());
     assert_eq!(steps(&place, &id), [read]);
-    place.store.end(&id, 9_000).unwrap();
+    place.store.end(&id, 9_000, &[]).unwrap();
     assert!(!set(&place, &id, Step::Notes, true).unwrap());
     assert_eq!(begin(&place, &id, Step::Notes, true), None, "turned off");
     let words = place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "alpha")]);

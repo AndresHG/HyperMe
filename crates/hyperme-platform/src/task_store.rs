@@ -221,7 +221,8 @@ const MIGRATIONS: &[&str] = &[
     // point at is never used again. `erased`: 1 blanked when the user forgot it, 2 blank since it
     // was read, over such a stretch. `owner_said`: a name in the words that is nobody on the list.
     // `owner_by`: `user` when he made the line his. `left_out`: lines of the notes that the text
-    // does not hold.
+    // does not hold. `meeting_side`: what a reading found on each side. `meeting_gap`: when a side
+    // was lost while it was recorded. `not_read`: why the last try to read gave no reading.
     // `meeting_sweep`: a row while deleted words may still be in the file's unused space.
     // `IF NOT EXISTS`: as in 15. A later migration that makes `task` anew turns `foreign_keys` off
     // first, or every `meeting_item.task` is lost.
@@ -238,6 +239,7 @@ const MIGRATIONS: &[&str] = &[
         title          TEXT,
         title_by       TEXT,
         reading        INTEGER,
+        not_read       TEXT,
         sound          TEXT    NOT NULL DEFAULT 'kept',
         revision       INTEGER NOT NULL DEFAULT 0,
         guests_partial INTEGER NOT NULL DEFAULT 0,
@@ -268,6 +270,21 @@ const MIGRATIONS: &[&str] = &[
         made_ms  INTEGER NOT NULL,
         PRIMARY KEY (meeting, number)
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS meeting_side (
+        meeting TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,
+        reading INTEGER NOT NULL,
+        side    TEXT    NOT NULL,
+        had     TEXT    NOT NULL,
+        PRIMARY KEY (meeting, reading, side)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS meeting_gap (
+        id      INTEGER PRIMARY KEY,
+        meeting TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,
+        side    TEXT    NOT NULL,
+        from_ms INTEGER NOT NULL,
+        to_ms   INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS meeting_gap_meeting ON meeting_gap (meeting);
     CREATE TABLE IF NOT EXISTS meeting_turn (
         id        INTEGER PRIMARY KEY AUTOINCREMENT,
         meeting   TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,

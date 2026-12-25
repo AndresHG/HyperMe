@@ -75,13 +75,15 @@ fn decode(data: &[u8]) -> Vec<i16> {
 
 /// Opens a file at its first sample, closed or not, to read it with [`next`]. One that is not a
 /// sound at `rate`, or has less sound than its header says, is an error: part of it is gone.
-pub(crate) fn open(path: &Path, rate: u32) -> io::Result<File> {
-    let mut file = File::open(path)?;
+/// `None` when there is no file, or it was cut before its header was whole.
+pub(crate) fn open(path: &Path, rate: u32) -> io::Result<Option<File>> {
+    let mut file = match File::open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        file => file?,
+    };
     let len = file.metadata()?.len();
-    // Cut before its header was whole: nothing had arrived.
     if len < HEADER_BYTES {
-        file.seek(SeekFrom::End(0))?;
-        return Ok(file);
+        return Ok(None);
     }
     let mut found = [0u8; HEADER_BYTES as usize];
     file.read_exact(&mut found)?;
@@ -94,7 +96,7 @@ pub(crate) fn open(path: &Path, rate: u32) -> io::Result<File> {
     if len - HEADER_BYTES < u64::from(says) {
         return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
     }
-    Ok(file)
+    Ok(Some(file))
 }
 
 /// The next `count` samples of a file that [`open`] opened: fewer at the end, and then none.

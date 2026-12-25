@@ -27,15 +27,15 @@ const AHEAD: usize = 8;
 const PAUSE_MS: i64 = 2_000;
 
 /// How much less than it was given the recognizer may say it read, for rounding: under a piece.
+/// **Not measured yet:** the number waits for `examples/read_sound.rs` on a Mac, with files that
+/// end at .0, .3 and .9 s and one that ends in silence. Too small and good readings fail.
 const SLACK_MS: i64 = 500;
 
-/// The kept sound of one side, from its start; `None` when there is no file. A thread reads it and
-/// ends when the pieces are let go.
+/// The kept sound of one side, from its start; `None` when there is no file, or it was cut before
+/// any sound could be in it. A thread reads it and ends when the pieces are let go.
 pub fn sound(path: &Path) -> Result<Option<Pieces>, Error> {
-    let mut file = match wav_file::open(path, RATE) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(unreadable(&e)),
+    let Some(mut file) = wav_file::open(path, RATE).map_err(|e| unreadable(&e))? else {
+        return Ok(None);
     };
     let (to, pieces) = mpsc::channel(1);
     std::thread::Builder::new()
@@ -126,13 +126,36 @@ pub trait Recognizer {
     fn end(&self);
 }
 
-/// Feeds the sound to `recognizer`, a few pieces ahead, and makes turns of what it says.
+/// How a recognizer ended: the sound it was given, and the last moment it says it read, -1 for
+/// none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended {
+    pub given_ms: i64,
+    pub read_ms: i64,
+}
+
+impl Ended {
+    /// An error when it read less than it was given.
+    pub fn whole(self) -> Result<(), Error> {
+        if self.read_ms + SLACK_MS < self.given_ms {
+            return Err(too_soon());
+        }
+        Ok(())
+    }
+}
+
+fn too_soon() -> Error {
+    failed("the recognizer ended before the sound did")
+}
+
+/// Feeds the sound to `recognizer`, a few pieces ahead, and makes turns of what it says. Whether it
+/// read all of it is for [`Ended::whole`] to say.
 pub async fn listen(
     recognizer: &(impl Recognizer + Sync),
     events: &mut mpsc::UnboundedReceiver<Event>,
     mut sound: Pieces,
     on_heard: &mut (dyn FnMut(Heard) + Send),
-) -> Result<(), Error> {
+) -> Result<Ended, Error> {
     let (mut ahead, mut samples, mut more) = (0usize, 0usize, true);
     let mut turn = Turn::default();
     loop {
@@ -142,12 +165,12 @@ pub async fn listen(
                 Some(Event::Words { at, text }) => turn.add(at, &text, on_heard),
                 Some(Event::StretchEnd { at }) => turn.end(at, on_heard),
                 Some(Event::Done { read_ms }) => {
-                    let given_ms = samples as i64 * 1_000 / i64::from(RATE);
-                    if more || read_ms + SLACK_MS < given_ms {
-                        return Err(failed("the recognizer ended before the sound did"));
+                    if more {
+                        return Err(too_soon());
                     }
                     turn.end(None, on_heard);
-                    return Ok(());
+                    let given_ms = samples as i64 * 1_000 / i64::from(RATE);
+                    return Ok(Ended { given_ms, read_ms });
                 }
                 Some(Event::Failed(why)) => {
                     return Err(failed(&format!("the recognizer failed: {why}")));
@@ -228,7 +251,7 @@ pub mod macos {
     use hyperme_core::traits::Error;
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-    use super::{Event, Recognizer, can_read, failed, listen};
+    use super::{Ended, Event, Recognizer, can_read, failed, listen};
 
     /// The reading's number, a kind byte, two times in ms (-1 for none) and UTF-8 with its length.
     /// It is called on any thread, and the bytes are valid only during the call.
@@ -303,6 +326,23 @@ pub mod macos {
     #[derive(Debug, Default, Clone, Copy)]
     pub struct AppleReader;
 
+    impl AppleReader {
+        /// Reads a side and says how it ended, for `examples/read_sound.rs` to measure.
+        pub async fn hear(
+            &self,
+            language: &str,
+            sound: Pieces,
+            on_heard: &mut (dyn FnMut(Heard) + Send),
+        ) -> Result<Ended, Error> {
+            let (opened, mut events) = Opened::new();
+            // SAFETY: Swift copies the bytes before it returns; the callback is a plain function.
+            unsafe {
+                hm_reader_open(opened.0, language.as_ptr(), language.len(), Some(on_event));
+            }
+            listen(&opened, &mut events, sound, on_heard).await
+        }
+    }
+
     impl MeetingReader for AppleReader {
         fn provider(&self) -> &str {
             "apple"
@@ -320,6 +360,7 @@ pub mod macos {
             }
             match events.recv().await {
                 Some(Event::Looked(answer)) => can_read(answer),
+                Some(Event::Failed(why)) => Err(failed(&format!("the recognizer failed: {why}"))),
                 _ => Err(failed("the recognizer did not say whether it is ready")),
             }
         }
@@ -330,12 +371,7 @@ pub mod macos {
             sound: Pieces,
             on_heard: &mut (dyn FnMut(Heard) + Send),
         ) -> Result<(), Error> {
-            let (opened, mut events) = Opened::new();
-            // SAFETY: as in `ready`.
-            unsafe {
-                hm_reader_open(opened.0, language.as_ptr(), language.len(), Some(on_event));
-            }
-            listen(&opened, &mut events, sound, on_heard).await
+            self.hear(language, sound, on_heard).await?.whole()
         }
     }
 }
@@ -413,6 +449,7 @@ mod tests {
         let mut heard = vec![];
         let mut keep = |one: Heard| heard.push(one);
         let end = listen(&script, &mut events, seconds(20), &mut keep).await;
+        let end = end.and_then(Ended::whole);
         assert_eq!(script.fed.lock().unwrap().len(), 20 * PIECE);
         (end, heard)
     }
@@ -547,6 +584,6 @@ mod tests {
         wav_file::create(&path, 48_000).unwrap();
         assert!(all(&path).await.is_err());
         std::fs::write(&path, b"RI").unwrap();
-        assert_eq!(all(&path).await, Ok(vec![]));
+        assert!(sound(&path).unwrap().is_none());
     }
 }

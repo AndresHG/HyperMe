@@ -14,8 +14,8 @@ use hyperme_core::meeting_steps::{
     Heard, MeetingReader, Pieces, Pressed, Steps, StepsHost, by_themselves,
 };
 use hyperme_core::meeting_store::{
-    MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Saved, Service, StartedBy, Step,
-    StepState, TurnSide,
+    Had, MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Saved, Service, StartedBy,
+    Step, StepState, TurnSide,
 };
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::meeting_store::SqliteMeetingStore;
@@ -59,6 +59,8 @@ fn piece(words: &str) -> Vec<i16> {
 #[derive(Default)]
 struct Reader {
     no_model: AtomicBool,
+    /// It cannot say whether it is ready.
+    broken: AtomicBool,
     fails: AtomicBool,
     hangs: AtomicBool,
 }
@@ -73,6 +75,9 @@ impl MeetingReader for Reader {
     }
 
     async fn ready(&self, _: &str) -> Result<bool, Error> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(broken());
+        }
         Ok(!self.no_model.load(Ordering::SeqCst))
     }
 
@@ -275,16 +280,25 @@ impl Place {
     /// A closed meeting, whose card named Groq.
     fn meeting(&self, cleanup: MeetingCleanup, by_themselves: &[Step]) -> MeetingId {
         let id = self.recorded(cleanup, by_themselves);
-        self.store.end(&id, 8_000).unwrap();
+        self.store.end(&id, 8_000, &[]).unwrap();
         id
     }
 
     /// One that is still recorded.
     fn recorded(&self, cleanup: MeetingCleanup, by_themselves: &[Step]) -> MeetingId {
+        self.started(StartedBy::Card, cleanup, by_themselves)
+    }
+
+    fn started(
+        &self,
+        started_by: StartedBy,
+        cleanup: MeetingCleanup,
+        by_themselves: &[Step],
+    ) -> MeetingId {
         let start = NewMeeting {
             started_ms: 1_000,
             utc_offset_min: 60,
-            started_by: StartedBy::Card,
+            started_by,
             language: "en-US".into(),
             cleanup,
             named: Some(Service {
@@ -324,6 +338,15 @@ impl Place {
             MayRead::IfPressed(button) => button,
             other => panic!("no button: {other:?}"),
         }
+    }
+
+    fn sides(&self, id: &MeetingId) -> Vec<(TurnSide, Had)> {
+        let meeting = self.store.meeting(id).unwrap().unwrap();
+        meeting.sides.iter().map(|s| (s.side, s.had)).collect()
+    }
+
+    fn not_read(&self, id: &MeetingId) -> Option<String> {
+        self.store.meeting(id).unwrap().unwrap().not_read
     }
 
     fn words(&self, id: &MeetingId) -> Vec<(TurnSide, String)> {
@@ -370,7 +393,8 @@ async fn a_failed_reading_runs_again() {
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
 }
 
-/// AC-16: with no language model the sound waits, and is read when the model arrives.
+/// AC-16: with no language model the sound waits, and is read when the model arrives. The same when
+/// the recognizer cannot say if it is ready. Until then the meeting says why.
 #[tokio::test]
 async fn the_sound_waits_for_the_recognizer() {
     let place = Place::new("no-model");
@@ -378,8 +402,15 @@ async fn the_sound_waits_for_the_recognizer() {
     place.reader.no_model.store(true, Ordering::SeqCst);
     place.steps.after(&id).await.unwrap();
     assert_eq!(place.state(&id, Step::Read), Some(Waiting));
+    assert!(place.not_read(&id).unwrap().contains("model"));
+    place.reader.broken.store(true, Ordering::SeqCst);
+    assert_eq!(place.steps.after(&id).await, Err(broken()));
+    assert_eq!(place.state(&id, Step::Read), Some(Waiting));
+    assert_eq!(place.not_read(&id), Some(broken().message));
+    place.reader.broken.store(false, Ordering::SeqCst);
     place.reader.no_model.store(false, Ordering::SeqCst);
     place.steps.left().await.unwrap();
+    assert_eq!(place.not_read(&id), None);
     assert_eq!(place.state(&id, Step::Read), Some(Done));
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
 }
@@ -396,11 +427,19 @@ async fn a_side_missing_or_silent() {
     let one = place.meeting(Cloud, &[Step::Read]);
     place.steps.after(&one).await.unwrap();
     assert_eq!(place.words(&one), [(TurnSide::Them, "Hello".to_owned())]);
+    assert_eq!(
+        place.sides(&one),
+        [(TurnSide::Me, Had::NoFile), (TurnSide::Them, Had::Words)]
+    );
 
     sound(&[(TurnSide::Me, vec![]), (TurnSide::Them, vec!["Hello"])]);
     let quiet = place.meeting(Cloud, &[Step::Read]);
     place.steps.after(&quiet).await.unwrap();
     assert_eq!(place.words(&quiet), [(TurnSide::Them, "Hello".to_owned())]);
+    assert_eq!(
+        place.sides(&quiet),
+        [(TurnSide::Me, Had::Silence), (TurnSide::Them, Had::Words)]
+    );
     assert_eq!(place.state(&quiet, Step::Read), Some(Done));
 
     sound(&[(TurnSide::Me, vec![REPORT, CUT])]);
@@ -408,6 +447,14 @@ async fn a_side_missing_or_silent() {
     assert_eq!(place.steps.after(&cut).await, Err(broken()));
     assert_eq!(place.state(&cut, Step::Read), Some(Failed));
     assert!(place.words(&cut).is_empty(), "half is not shown as whole");
+    assert_eq!(place.not_read(&cut), Some(broken().message));
+
+    // A room has one side, and lacks no other.
+    sound(&[(TurnSide::Room, vec!["Hello"])]);
+    let room = place.started(StartedBy::Room, Cloud, &[Step::Read]);
+    place.store.end(&room, 8_000, &[]).unwrap();
+    place.steps.after(&room).await.unwrap();
+    assert_eq!(place.sides(&room), [(TurnSide::Room, Had::Words)]);
 
     sound(&[]);
     let none = place.whole();
@@ -433,6 +480,16 @@ async fn sound_with_no_words() {
         let id = place.meeting(Cloud, &[Step::Read]);
         assert_eq!(place.steps.after(&id).await.is_err(), state == Failed);
         assert_eq!(place.state(&id, Step::Read), Some(state));
+        assert_eq!(place.not_read(&id).is_some(), state == Failed);
+        if state == Done {
+            assert_eq!(
+                place.sides(&id),
+                [
+                    (TurnSide::Me, Had::SoundNoWords),
+                    (TurnSide::Them, Had::Words)
+                ]
+            );
+        }
     }
 }
 
@@ -619,7 +676,7 @@ async fn with_the_switch_off_nothing_is_sent() {
     assert!(switch(&turned_on, true));
     let all = [&turned_off, &setting_off, &turned_on];
     for id in all {
-        place.store.end(id, 8_000).unwrap();
+        place.store.end(id, 8_000, &[]).unwrap();
         place.steps.after(id).await.unwrap();
     }
     place.relaunch();
@@ -750,7 +807,7 @@ async fn the_first_reading_is_enough_when_no_other_can_come() {
                 end_ms: 1_000,
                 words: REPORT.into(),
             }];
-            let saved = place.store.save_reading(&begin(), "en-US", &first);
+            let saved = place.store.save_reading(&begin(), "en-US", &[], &first);
             assert_eq!(saved, Ok(Saved::Yes));
             if cut {
                 let _cut = begin();
