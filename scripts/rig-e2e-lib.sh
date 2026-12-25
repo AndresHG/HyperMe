@@ -6826,7 +6826,8 @@ pick_a_day_from_an_alert() {
   if [ -z "$why" ]; then
     alert_at $((at + 2)) "Trim fern"
     if why=$(later_open "$PANEL_REMIND_ITEMS"); then
-      later_click "Pick a day and time"
+      # Pressed twice at once: the second press must not take the question away.
+      js pill "const b = [...document.querySelectorAll('.task.pick')].at(-1); b.click(); b.click(); return true" > /dev/null
       until_n 10 box_line_is "$wanted"
       line=$(panel_text "$work/panel/tree.jsonl" ask-line)
       until_n 5 box_focused && cursor=yes

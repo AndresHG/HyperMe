@@ -3164,27 +3164,32 @@ fn put_off_alert(app: &AppHandle, serial: Option<u64>, named: Option<&[i64]>, ch
 
 /// "Pick a day and time" on an alert (spec 1291 R-25): the quick panel on its to-dos with the field
 /// ready, and the alert is back if it closes without a day; or Home's Today beside the alert where
-/// there is no native panel. Nothing is answered or let go.
+/// there is no native panel. Nothing is answered or let go. A second press while the panel is on its
+/// way does nothing: it would take the question from the first.
 fn pick_a_time(app: &AppHandle, todos: Vec<i64>) {
+    static ON_ITS_WAY: AtomicBool = AtomicBool::new(false);
     if !crate::quick_panel::mac::enabled() {
         later_choices(app, None, None, false);
         crate::tasks::asks_when(app);
         crate::home::open(app, "today");
         return;
     }
+    if ON_ITS_WAY.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let app = app.clone();
     // Its read of To do waits for the store: never on the key's or the main thread.
     tauri::async_runtime::spawn(async move {
         let about = crate::tasks::still_open(&app, &todos).await;
-        if about.is_empty() {
-            return;
+        if !about.is_empty() {
+            crate::quick_panel::mac::asks_when(about);
+            if open_sheet(&app, true).is_some() {
+                let _ = ask_take_cursor(&app);
+            }
+            // Not opened (a dictation just began): the next opening asks nothing.
+            crate::quick_panel::mac::asks_when(Vec::new());
         }
-        crate::quick_panel::mac::asks_when(about);
-        if open_sheet(&app, true).is_some() {
-            let _ = ask_take_cursor(&app);
-        }
-        // Not opened (a dictation just began): the next opening asks nothing.
-        crate::quick_panel::mac::asks_when(Vec::new());
+        ON_ITS_WAY.store(false, Ordering::SeqCst);
     });
 }
 
