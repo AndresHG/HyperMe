@@ -180,6 +180,111 @@ async fn the_pull_maps_the_answer_into_events() {
     );
 }
 
+/// The one account's events after a pull of `calendar`, by id.
+async fn pulled(calendar: &impl ToolCaller) -> Vec<sync::Event> {
+    let store = MemoryEvents::default();
+    let tasks = MemoryTaskStore::default();
+    let (account, now) = ("google:personal", utc(27, 8, 0));
+    sync::pull_events(
+        calendar,
+        &store,
+        &tasks,
+        account,
+        &google_pull(),
+        now,
+        &Plus1,
+    )
+    .await
+    .unwrap();
+    let mut events = store.between(None, utc(26, 0, 0), utc(30, 0, 0)).unwrap();
+    events.sort_by(|a, b| a.id.cmp(&b.id));
+    events
+}
+
+/// An event with `more` keys in Google's answer.
+fn event_with(id: &str, more: Value) -> Value {
+    let mut item = event(
+        id,
+        "Weekly planning",
+        "2026-11-27T10:00:00+01:00",
+        "2026-11-27T10:30:00+01:00",
+    );
+    let keys = more.as_object().unwrap().clone();
+    item.as_object_mut().unwrap().extend(keys);
+    item
+}
+
+/// Spec 1291, AC-27 (R-50, R-53): an event's pop-ups are its own, or the calendar's defaults of the
+/// page it came on when it uses them; never an email, nor one more than 7 days ahead. With nothing
+/// said they are not known, which is not the same as none.
+#[tokio::test]
+async fn the_pull_reads_google_reminders() {
+    let popup = |minutes: i64| json!({ "method": "popup", "minutes": minutes });
+    let email = |minutes: i64| json!({ "method": "email", "minutes": minutes });
+    let own = |list: Value| json!({ "useDefaultReminders": false, "overrideReminders": list });
+    let defaults = json!({ "useDefaultReminders": true });
+    let calendar = PagedCalendar {
+        defaults: vec![json!([popup(30), email(60)]), json!([popup(15)])],
+        ..PagedCalendar::new(vec![
+            vec![
+                event_with("a defaults", defaults.clone()),
+                event_with("b own", own(json!([popup(60), popup(10), popup(10)]))),
+                event_with("c email", own(json!([email(20)]))),
+                event_with("d none", json!({ "useDefaultReminders": false })),
+                event_with("e far", own(json!([popup(10_080), popup(10_081)]))),
+                event_with("f not said", json!({})),
+                event_with("g own only", json!({ "overrideReminders": [popup(45)] })),
+            ],
+            vec![event_with("h second page", defaults.clone())],
+        ])
+    };
+    let events = pulled(&calendar).await;
+    let popups: Vec<_> = events
+        .iter()
+        .map(|e| (e.id.as_str(), e.popups.as_deref()))
+        .collect();
+    let expected: [(&str, Option<&[u32]>); 8] = [
+        ("a defaults", Some(&[30])),
+        ("b own", Some(&[10, 60])),
+        ("c email", Some(&[])),
+        ("d none", Some(&[])),
+        ("e far", Some(&[10_080])),
+        ("f not said", None),
+        ("g own only", Some(&[45])),
+        ("h second page", Some(&[15])),
+    ];
+    assert_eq!(popups, expected);
+
+    let no_defaults = PagedCalendar::new(vec![vec![event_with("a", defaults)]]);
+    assert_eq!(pulled(&no_defaults).await[0].popups, None);
+}
+
+/// Spec 1291, AC-28 (R-52): the pull keeps the event's type and the account's own answer to it, not
+/// a guest's.
+#[tokio::test]
+async fn the_pull_keeps_the_type_and_the_own_answer() {
+    let calendar = PagedCalendar::new(vec![vec![
+        event_with(
+            "a",
+            json!({ "eventType": "FOCUS_TIME", "attendees": [
+                { "email": "guest@example.test", "responseStatus": "declined" },
+            ] }),
+        ),
+        event_with(
+            "b",
+            json!({ "attendees": [
+                { "email": "guest@example.test", "responseStatus": "accepted" },
+                { "email": "me@example.test", "self": true, "responseStatus": "declined" },
+            ] }),
+        ),
+    ]]);
+    let events = pulled(&calendar).await;
+    assert_eq!(events[0].kind.as_deref(), Some("FOCUS_TIME"));
+    assert_eq!(events[0].response, None);
+    assert_eq!(events[1].kind, None);
+    assert_eq!(events[1].response.as_deref(), Some("declined"));
+}
+
 /// Issue #353, AC-3: a pull keeps each event's organiser and attendees, address and display name
 /// apart, in the answer's order, without rooms. AC-4: none of them reaches the meetings the
 /// daily rhythm gets or the day context Chat sends to a model.
@@ -433,6 +538,9 @@ fn retention_keeps_one_day_back_and_seven_ahead() {
         status: None,
         organizer: None,
         attendees: Vec::new(),
+        popups: None,
+        response: None,
+        kind: None,
     };
     let now = utc(27, 12, 0);
     store
@@ -653,6 +761,9 @@ fn retention_keeps_all_of_yesterday() {
         status: None,
         organizer: None,
         attendees: Vec::new(),
+        popups: None,
+        response: None,
+        kind: None,
     };
     let december = |day: u8, h: u8| {
         UtcDateTime::new(

@@ -85,6 +85,9 @@ impl Syncer for FakeSyncer {
             status: None,
             organizer: None,
             attendees: Vec::new(),
+            popups: None,
+            response: None,
+            kind: None,
         };
         self.store.replace(
             "google:personal",
@@ -356,6 +359,7 @@ fn meeting(title: &str, start: UtcDateTime, minutes: i64) -> sync::Meeting {
         end: start + SignedDuration::minutes(minutes),
         account: "google:personal".into(),
         url: Some("https://meet.example/x".into()),
+        popups: Vec::new(),
     }
 }
 
