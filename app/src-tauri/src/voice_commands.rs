@@ -80,6 +80,9 @@ pub struct Said {
     /// The tracker account a ticket ↵ made went to, so the next ticket with no tracker named
     /// goes there too (spec 382 R-16b).
     pub account: Option<String>,
+    /// The command as said, with the selected text it left out, while a card offers to include
+    /// it (#1567, [`offer_text`]): in memory only, gone with that card, never in a row or a trace.
+    pub again: Option<Box<Command>>,
 }
 
 impl Said {
@@ -103,11 +106,16 @@ impl Said {
             class: "local",
             fields: None,
             field: None,
-            steps: Vec::new(),
+            steps: if command.left_out.is_some() {
+                vec![SELECTION_LEFT_OUT.to_owned()]
+            } else {
+                Vec::new()
+            },
             link: None,
             trace_key: command.trace_key,
             retry_of: None,
             account: None,
+            again: None,
         }
     }
 
@@ -400,7 +408,10 @@ impl Step {
 /// A button's command (Draft on a mail, spec 381) has no words to paste.
 pub(crate) fn unkept(said: Option<&Said>) -> Option<Said> {
     said.filter(|s| s.dictation.is_none() && !s.words.is_empty())
-        .cloned()
+        .map(|s| Said {
+            again: None,
+            ..s.clone()
+        })
 }
 
 /// Whether no History entry keeps `said`'s words, so its card offers Paste as text.
@@ -488,6 +499,83 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
     }
 }
 
+/// Text was selected and the words may mean it, but do not say so (#1567): it was not sent.
+const SELECTION_LEFT_OUT: &str = "Selected text not used. To use it, say \u{201c}this text\u{201d}";
+
+/// Says on the command's first card that the selected text was left out, when it was. A card with
+/// a quiet line of its own keeps it; the command's steps say it in every case.
+fn say_left_out(card: &mut CommandView, said: &Said) {
+    if card.note.is_none() && left_out(said) {
+        card.note = Some(SELECTION_LEFT_OUT.to_owned());
+    }
+}
+
+/// Whether the words may mean the selected text and it was not sent (#1567).
+fn left_out(said: &Said) -> bool {
+    said.steps.iter().any(|s| s == SELECTION_LEFT_OUT)
+}
+
+/// The third button of a card whose command left the selected text out (#1567).
+const INCLUDE_SELECTION: &str = "Include the selected text";
+
+/// What was said, on the cards that may offer the selected text: a ticket's or an event's preview
+/// and "Didn't understand". Nothing was created yet on them, so running again never makes two.
+fn may_offer_text(step: &mut Step) -> Option<&mut Said> {
+    match step {
+        Step::Ticket { said, .. }
+        | Step::Unclear { said, .. }
+        | Step::Event {
+            step: crate::event_card::Step::Card(_),
+            said: Some(said),
+        } => Some(said),
+        _ => None,
+    }
+}
+
+/// Offers to run `command` again with the selected text it left out, by the user's own key.
+pub(crate) fn offer_text(step: &mut Step, card: &mut CommandView, command: &Command) {
+    if command.left_out.is_some()
+        && let Some(said) = may_offer_text(step)
+    {
+        said.again = Some(Box::new(command.clone()));
+        card.third = Some(INCLUDE_SELECTION.to_owned());
+    }
+}
+
+/// The step without the selected text its card held: any other answer lets go of it.
+fn without_text(mut step: Step) -> Step {
+    if let Some(said) = may_offer_text(&mut step) {
+        said.again = None;
+    }
+    step
+}
+
+/// Lets go of the selected text a held step has, once another card is over its own: no key reaches
+/// it any more, and the step may stay held until that card has its result ("Writing a draft…").
+pub(crate) fn forget_text(step: &mut Step) {
+    if let Some(said) = may_offer_text(step) {
+        said.again = None;
+    }
+    if let Step::Unclear { command, .. } = step {
+        command.left_out = None;
+    }
+}
+
+/// The command `step`'s card offers to run again, now with the selected text, and what was said;
+/// the step back when it offers none.
+fn with_text(mut step: Step) -> Result<(Command, Said), Box<Step>> {
+    let again = may_offer_text(&mut step).and_then(|said| said.again.take());
+    match (again, step.said().cloned()) {
+        (Some(command), Some(mut said)) => {
+            said.steps.retain(|s| s != SELECTION_LEFT_OUT);
+            said.steps
+                .push("Selected text included, by your key".to_owned());
+            Ok((command.with_left_out(), said))
+        }
+        _ => Err(Box::new(step)),
+    }
+}
+
 /// What a spoken command's answer comes to: its card, or the "didn't understand" card when the
 /// router found no command in it (R-23 as amended 5 December 2026: words routed by the name or
 /// the command key are never pasted on their own). Typed text and a Retry from the Commands page
@@ -498,9 +586,20 @@ fn spoken(
     said: &Said,
 ) -> Result<(Step, Option<CommandView>), Handed> {
     match found? {
-        Some(found) => Ok(found),
+        Some((mut step, mut card)) => {
+            if let Some(card) = card.as_mut() {
+                say_left_out(card, said);
+                offer_text(&mut step, card, command);
+            }
+            Ok((step, card))
+        }
         None => {
-            let (step, card) = unclear(command.clone(), said.clone());
+            let (mut step, mut card) = unclear(command.clone(), said.clone());
+            offer_text(&mut step, &mut card, command);
+            // Its quiet line holds the words, so this one goes above it.
+            if left_out(said) {
+                card.lines.push(SELECTION_LEFT_OUT.to_owned());
+            }
             Ok((step, Some(card)))
         }
     }
@@ -517,6 +616,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
         dictation: None,
         app: None,
         selection: None,
+        left_out: None,
         trace_key: None,
     };
     let mut said = Said::of(&command);
@@ -561,7 +661,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
 /// What text typed in the quick sheet's ask box comes to (spec 391, R-23).
 pub enum Typed {
     /// A command: its step and first card, shown from the sheet with its usual preview.
-    Card(Box<Step>, Option<CommandView>),
+    Card(Box<Step>, Option<Box<CommandView>>),
     /// A question, or words that are no command: asked in Chat.
     Chat,
     /// The router failed; the message says why (the provider, the deadline).
@@ -571,7 +671,7 @@ pub enum Typed {
 /// What the router's answer for typed text means for the ask box.
 fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Typed {
     match found {
-        Ok(Some((step, card))) => Typed::Card(Box::new(step), card),
+        Ok(Some((step, card))) => Typed::Card(Box::new(step), card.map(Box::new)),
         Ok(None) | Err(Handed::Question) => Typed::Chat,
         Err(Handed::Failed(message)) => Typed::Failed(message),
     }
@@ -579,13 +679,14 @@ fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Ty
 
 /// Typed text as a command said after the name: no dictation, so no History entry and no
 /// dictation trace (its trace is a `typed_command` of its own, #617).
-fn typed_command(text: &str) -> Command {
+pub(crate) fn typed_command(text: &str) -> Command {
     Command {
         text: text.to_owned(),
         words: text.to_owned(),
         dictation: None,
         app: None,
         selection: None,
+        left_out: None,
         trace_key: None,
     }
 }
@@ -747,7 +848,7 @@ fn for_box(typed: Typed, not_done: bool, said: &Said) -> Typed {
                 NOT_SET_UP => fix_for(Some(said), title, line, "advanced"),
                 _ => notice_for(Some(said), title, line),
             };
-            Typed::Card(Box::new(step), Some(card))
+            Typed::Card(Box::new(step), Some(Box::new(card)))
         }
         other => other,
     }
@@ -1434,13 +1535,18 @@ async fn save(
             said.field = lines.first().cloned();
             said.steps
                 .extend(lines.iter().map(|line| format!("{title}: {line}")));
+            let mut card = done_card(title, lines);
+            // Saved at once, this is the first card.
+            if !confirmed {
+                say_left_out(&mut card, &said);
+            }
             (
                 Step::Done {
                     undo: Some(applied.undo),
                     said,
                     confirmed,
                 },
-                done_card(title, lines),
+                card,
             )
         }
         Err(why) => failed(app, &said, "Not saved", &why),
@@ -1489,13 +1595,15 @@ async fn save_offline(
         .map(|task| hyperme_core::tasks::TaskGuard::of(&task))
         .into_iter()
         .collect();
+    let mut card = done_card("Saved offline", vec![title, "Check the date".to_owned()]);
+    say_left_out(&mut card, &said);
     (
         Step::Done {
             undo: Some(Undo::Remove(written)),
             said,
             confirmed: false,
         },
-        done_card("Saved offline", vec![title, "Check the date".to_owned()]),
+        card,
     )
 }
 
@@ -1535,6 +1643,7 @@ async fn undo_done(
                     options: vec![],
                     main: Some("Paste as text".to_owned()),
                     second: None,
+                    third: None,
                     attention: None,
                     similar: Vec::new(),
                     note: None,
@@ -1562,7 +1671,7 @@ async fn undo_done(
 /// The card's main action: ↵ on a best guess or a ticket, ⌘Z on a done card, ↵ to paste after an
 /// undo. Returns the next card, if any. Every way out ends the command through `ended`.
 pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
-    match step {
+    match without_text(step) {
         // A card can outlive a switch: a tool turned off since it showed does nothing (review of
         // PR 361).
         Step::Confirm { said, .. } | Step::Ticket { said, .. } if switched_off(app, &said.tool) => {
@@ -1608,7 +1717,9 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         } => Some(undo_done(app, undo, said, confirmed).await),
         Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
         Step::Event { step, said } => crate::event_card::main(app, step, said).await,
-        Step::Unclear { command, said } => try_again(app, command, said).await,
+        Step::Unclear { command, said } => {
+            try_again(app, command, said, "Trying again\u{2026}", "Tried again").await
+        }
         step @ Step::Undone { .. } => match pasting(step) {
             Ok((said, end)) => paste_or_copy(app, said, end).await,
             Err(other) => {
@@ -1653,7 +1764,13 @@ fn tried(
 ) -> Tried {
     match spoken(found, command, said) {
         Ok(found) => match for_retry(Some(found), open, false) {
-            Retried::Card(card) => Tried::Card(card),
+            Retried::Card(mut card) => {
+                // A change gets a card of its own here, built after `spoken`.
+                if matches!(card.0, Step::Confirm { .. }) {
+                    say_left_out(&mut card.1, said);
+                }
+                Tried::Card(card)
+            }
             Retried::Ended(end, why) => Tried::Ended(end, why),
             Retried::Nothing(why) => Tried::Ended(End::Dropped, why),
         },
@@ -1666,12 +1783,35 @@ fn tried(
     }
 }
 
+/// The step of a second run whose card went before it had an answer.
+const DISMISSED: &str = "Trying again was dismissed: nothing was done";
+
+/// `work`'s answer, or `None` when its card went first: the work is dropped where it was, and
+/// starts nothing more.
+async fn unless_gone<T>(
+    work: impl Future<Output = T>,
+    gone: impl Future<Output = ()>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = gone => None,
+        done = work => Some(done),
+    }
+}
+
 /// Try again on the "didn't understand" card: the same words worked out again with a fresh model
 /// call, within the engine's backstop, and the card that comes of them ([`tried`]). If the
 /// "Trying again…" card is gone by then (Esc, a new dictation, another card), the command ends
-/// dropped with no card. Nothing is ever pasted or written here.
-async fn try_again(app: &AppHandle, command: Command, said: Said) -> Option<(Step, CommandView)> {
-    let shown = crate::runtime::show_command_notice(app, notice("Trying again\u{2026}", ""));
+/// dropped with no card. Nothing is ever pasted or written here. `doing` is that card's title and
+/// `did` the command's step.
+async fn try_again(
+    app: &AppHandle,
+    command: Command,
+    said: Said,
+    doing: &str,
+    did: &str,
+) -> Option<(Step, CommandView)> {
+    let shown = crate::runtime::show_command_notice(app, notice(doing, ""));
     // What the first attempt understood goes; the words, where they were said and the steps
     // so far stay.
     let mut said = Said {
@@ -1679,13 +1819,24 @@ async fn try_again(app: &AppHandle, command: Command, said: Said) -> Option<(Ste
         retry_of: said.retry_of,
         ..Said::of_said(&command, said.pid)
     };
-    said.steps.push("Tried again".to_owned());
-    let found = tokio::time::timeout(
+    said.steps.push(did.to_owned());
+    // The card going (Esc) stops the work, as it does for a command just said: a request not yet
+    // made, which may hold the selected text (#1567), is never made.
+    let gone = async {
+        while crate::runtime::card_still_shown(app, shown) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let work = tokio::time::timeout(
         hyperme_core::commands::questions::BACKSTOP,
         work_out(app, &command, &mut said),
-    )
-    .await
-    .unwrap_or_else(|_| Err(Handed::Failed(TOO_LONG.to_owned())));
+    );
+    let Some(found) = unless_gone(work, gone).await else {
+        said.steps.push(DISMISSED.to_owned());
+        ended(app, End::Dropped, &said, None);
+        return None;
+    };
+    let found = found.unwrap_or_else(|_| Err(Handed::Failed(TOO_LONG.to_owned())));
     let open = match &found {
         Ok(Some((Step::Apply { .. }, _))) => match crate::tasks::task_store(app) {
             Ok(store) => store.open().await.unwrap_or_default(),
@@ -1695,8 +1846,7 @@ async fn try_again(app: &AppHandle, command: Command, said: Said) -> Option<(Ste
     };
     let tried = tried(found, &command, &said, &open);
     if !crate::runtime::card_still_shown(app, shown) {
-        said.steps
-            .push("Trying again was dismissed: nothing was done".to_owned());
+        said.steps.push(DISMISSED.to_owned());
         ended(app, End::Dropped, &said, None);
         return None;
     }
@@ -1713,8 +1863,29 @@ async fn try_again(app: &AppHandle, command: Command, said: Said) -> Option<(Ste
 /// The second action, Paste as text: on a best guess (R-23), and on any card whose words no
 /// History entry keeps (R-20, R-21).
 pub async fn second(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
-    match pasting(step) {
+    match pasting(without_text(step)) {
         Ok((said, end)) => paste_or_copy(app, said, end).await,
+        Err(other) => {
+            dropped(app, *other);
+            None
+        }
+    }
+}
+
+/// The third action, Include the selected text (#1567): the same command again, with the text it
+/// left out. It ends in a card that waits, like Try again, in place of the one it was on.
+pub async fn third(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
+    match with_text(step) {
+        Ok((command, said)) => {
+            try_again(
+                app,
+                command,
+                said,
+                "Including the selected text\u{2026}",
+                "Run again",
+            )
+            .await
+        }
         Err(other) => {
             dropped(app, *other);
             None
@@ -2010,10 +2181,9 @@ where
     S: Future<Output = Option<Vec<SimilarIssue>>>,
     G: Future<Output = ()>,
 {
-    tokio::select! {
-        found = tokio::time::timeout(cut_off, search) => Some(found.ok().flatten()),
-        () = gone => None,
-    }
+    unless_gone(tokio::time::timeout(cut_off, search), gone)
+        .await
+        .map(|found| found.ok().flatten())
 }
 
 /// The card with what the search found (R-28, R-29): the issues and their links; the quiet line
@@ -2036,7 +2206,9 @@ fn with_similar(
             Some((view, issues.into_iter().map(|i| i.url).collect()))
         }
         None => {
-            view.note = Some(similar::COULD_NOT_CHECK.to_owned());
+            // A line already there (#1567: the selected text was left out) matters more.
+            view.note
+                .get_or_insert_with(|| similar::COULD_NOT_CHECK.to_owned());
             Some((view, Vec::new()))
         }
     }
@@ -2139,6 +2311,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         options: vec![],
         main: None,
         second: None,
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: None,
@@ -2191,6 +2364,7 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
         options: vec![],
         main: None,
         second: words.as_ref().map(|_| "Paste as text".to_owned()),
+        third: None,
         ..view
     };
     (Step::Notice(words), view)
@@ -2208,6 +2382,7 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         options: vec![],
         main: Some("Try again".to_owned()),
         second: Some("Paste as text".to_owned()),
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: Some(said.words.clone()),
@@ -2230,6 +2405,7 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         options: vec![],
         main: Some("Undo".to_owned()),
         second: None,
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: None,
@@ -2251,6 +2427,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         options: vec![],
         main: Some("Save".to_owned()),
         second: Some("Paste as text".to_owned()),
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: None,
@@ -2289,6 +2466,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         options: vec![],
         main: Some(plan.preview.enter.clone()),
         second: unkept(Some(said)).map(|_| "Paste as text".to_owned()),
+        third: None,
         attention,
         similar: Vec::new(),
         note: None,
@@ -2328,6 +2506,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         options,
         main: None,
         second: unkept(Some(said_by)).map(|_| "Paste as text".to_owned()),
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: None,
@@ -2424,6 +2603,7 @@ fn when(day: Option<time::Date>, due: Option<Due>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hyperme_core::commands::handler::LeftOut;
     use hyperme_core::commands::task_actions::Slot;
     use time::macros::{date, time};
 
@@ -2481,7 +2661,7 @@ mod tests {
         assert_eq!(failed, (Some(End::Failed), "failed", None));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
         let notice = typed_end(
-            &Typed::Card(Box::new(step), Some(view)),
+            &Typed::Card(Box::new(step), Some(Box::new(view))),
             Fallback::Error,
             false,
         );
@@ -2507,7 +2687,7 @@ mod tests {
         assert_eq!(failed, (None, "chat", Some("router")));
         let (step, view) = notice_for(Some(&said(None)), "No mail found", "");
         let notice = typed_end(
-            &Typed::Card(Box::new(step), Some(view)),
+            &Typed::Card(Box::new(step), Some(Box::new(view))),
             Fallback::Chat,
             false,
         );
@@ -2527,7 +2707,11 @@ mod tests {
         let failed = typed_end(&Typed::Failed("Groq: offline".into()), sheet, false);
         assert_eq!(failed, (None, "chat", Some("router")));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
-        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), sheet, false);
+        let notice = typed_end(
+            &Typed::Card(Box::new(step), Some(Box::new(view))),
+            sheet,
+            false,
+        );
         assert_eq!(notice, (Some(End::Failed), "failed", None));
     }
 
@@ -2545,7 +2729,7 @@ mod tests {
         assert!(!not_done(TypedIn::MailThread, &failed(), unasked));
         assert!(!not_done(TypedIn::Sheet, &Typed::Chat, unasked));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
-        let card = Typed::Card(Box::new(step), Some(view));
+        let card = Typed::Card(Box::new(step), Some(Box::new(view)));
         assert!(!not_done(TypedIn::Sheet, &card, unasked));
     }
 
@@ -2853,6 +3037,7 @@ mod tests {
             dictation: Some(7),
             app: Some("TextEdit".to_owned()),
             selection: None,
+            left_out: None,
             trace_key: Some(1),
         }
     }
@@ -2914,6 +3099,151 @@ mod tests {
             spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard),
             Err(Handed::Failed(m)) if m == "Groq: offline"
         ));
+    }
+
+    /// #1567 (spec 27 R-30): when the words may mean the selected text and it was not sent, the
+    /// card says so in its quiet line, unless it has a line of its own; the steps always do.
+    #[test]
+    fn a_card_says_that_the_selected_text_was_left_out() {
+        let mut command = spoken_command();
+        let card = |command: &Command, note: Option<&str>| {
+            let heard = Said::of_said(command, None);
+            let (step, mut view) = notice_for(Some(&heard), "No task", "");
+            view.note = note.map(str::to_owned);
+            let Ok((_, Some(view))) = spoken(Ok(Some((step, Some(view)))), command, &heard) else {
+                panic!("no card");
+            };
+            (view.note, heard.steps)
+        };
+        assert_eq!(card(&command, None), (None, Vec::new()));
+        command.left_out = Some(LeftOut::new("the harbour ledger"));
+        let line = SELECTION_LEFT_OUT.to_owned();
+        assert_eq!(
+            card(&command, None),
+            (Some(line.clone()), vec![line.clone()])
+        );
+        assert_eq!(
+            card(&command, Some("Its own")),
+            (Some("Its own".to_owned()), vec![line.clone()])
+        );
+        // "Didn't understand": the words keep the quiet line, and this one stands above it.
+        let heard = Said::of_said(&command, None);
+        let Ok((_, Some(view))) = spoken(Ok(None), &command, &heard) else {
+            panic!("no card");
+        };
+        assert_eq!(view.lines, [line.as_str()]);
+        assert_eq!(view.note.as_deref(), Some(command.words.as_str()));
+        // Try again, when the words come to a change: its best-guess card says it too.
+        let apply = Step::Apply {
+            plan: which_report(),
+            said: heard.clone(),
+            title: "Done",
+            lines: vec![],
+        };
+        let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
+            panic!("no best-guess card");
+        };
+        assert_eq!(again.1.note, Some(line));
+    }
+
+    /// #1567: only a card with nothing created yet offers the selected text it left out. The
+    /// user's key runs the same command with it, once; any other answer lets go of it, and it is
+    /// in no row, note or `Debug`.
+    #[test]
+    fn the_selected_text_goes_by_the_users_key_from_a_card_that_created_nothing() {
+        const TEXT: &str = "the harbour ledger";
+        let mut command = spoken_command();
+        command.left_out = Some(LeftOut::new(TEXT));
+        let heard = Said::of_said(&command, None);
+        let ticket = || {
+            let step = Step::Ticket {
+                plan: ticket_plan(),
+                said: heard.clone(),
+            };
+            Ok(Some((step, Some(ticket_card(&ticket_plan(), &heard)))))
+        };
+        for found in [ticket(), Ok(None)] {
+            let Ok((step, Some(view))) = spoken(found, &command, &heard) else {
+                panic!("no card");
+            };
+            assert_eq!(view.third.as_deref(), Some(INCLUDE_SELECTION));
+            let said = step.said().unwrap();
+            assert!(!format!("{said:?} {view:?}").contains(TEXT));
+            assert!(!format!("{:?}", log_row(End::Dropped, said, None)).contains(TEXT));
+            // A dictation got in the way: its card is only information.
+            // It keeps the words when no History entry does, and never the text.
+            let mut typed = said.clone();
+            typed.dictation = None;
+            let (kept, card) = passive(view, Some(&typed));
+            assert_eq!(card.third, None);
+            assert!(kept.said().is_some_and(|said| said.again.is_none()));
+
+            let Ok((again, said)) = with_text(step) else {
+                panic!("nothing to run again");
+            };
+            assert_eq!(again.selection.as_deref(), Some(TEXT));
+            assert_eq!(again.text, command.text);
+            assert_eq!(again.left_out, None);
+            assert_eq!(said.steps, ["Selected text included, by your key"]);
+            // What comes of it neither says the text was left out nor offers it again.
+            let Tried::Card(after) = tried(Ok(None), &again, &said, &[]) else {
+                panic!("no card");
+            };
+            assert!(after.1.third.is_none() && after.1.lines.is_empty());
+            assert!(with_text(after.0).is_err());
+        }
+        // Another card over it ("Writing a draft…") lets go of the text, the command's own too.
+        let Ok((mut under, _)) = spoken(Ok(None), &command, &heard) else {
+            panic!("no card");
+        };
+        forget_text(&mut under);
+        assert!(matches!(&under, Step::Unclear { command, .. } if command.left_out.is_none()));
+        assert!(with_text(under).is_err());
+        // Any other answer to the card lets go of the text.
+        let Ok((step, _)) = spoken(ticket(), &command, &heard) else {
+            panic!("no card");
+        };
+        assert!(with_text(without_text(step)).is_err());
+        // Try again on "Didn't understand" keeps offering it.
+        let Tried::Card(again) = tried(Ok(None), &command, &heard, &[]) else {
+            panic!("no card");
+        };
+        assert_eq!(again.1.third.as_deref(), Some(INCLUDE_SELECTION));
+        // A change to the to-do list saves at once or shows its best guess: never offered.
+        let apply = Step::Apply {
+            plan: which_report(),
+            said: heard.clone(),
+            title: "Done",
+            lines: vec![],
+        };
+        let Tried::Card(guess) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
+            panic!("no best-guess card");
+        };
+        assert_eq!(guess.1.third, None);
+        // Nothing was left out: nothing to offer.
+        let Ok((_, Some(plain))) = spoken(ticket(), &spoken_command(), &heard) else {
+            panic!("no card");
+        };
+        assert_eq!(plain.third, None);
+    }
+
+    /// #1567: Esc while the command runs again stops it where it is: the classifier's request has
+    /// no selected text, and the one after it, which has, is never made.
+    #[tokio::test(start_paused = true)]
+    async fn a_second_run_makes_no_request_once_its_card_went() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let run = |card_for_ms: u64| async move {
+            let sent = AtomicBool::new(false);
+            let work = async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                sent.store(true, Ordering::SeqCst);
+            };
+            let gone = tokio::time::sleep(Duration::from_millis(card_for_ms));
+            let answered = unless_gone(work, gone).await.is_some();
+            (answered, sent.load(Ordering::SeqCst))
+        };
+        assert_eq!(run(100).await, (false, false));
+        assert_eq!(run(1000).await, (true, true));
     }
 
     /// #539 AC-2 (reviews of #539): Try again never writes: a change that would save at once
@@ -3003,6 +3333,7 @@ mod tests {
             trace_key: Some(1_795_000_000_000_001),
             retry_of: None,
             account: None,
+            again: None,
         }
     }
 
@@ -3183,6 +3514,11 @@ mod tests {
         let (quiet, links) = with_similar(card.clone(), None).unwrap();
         assert_eq!(quiet.note.as_deref(), Some(similar::COULD_NOT_CHECK));
         assert!(quiet.similar.is_empty() && links.is_empty());
+        // #1567: it never takes the place of the line that the selected text was left out.
+        let mut told = card.clone();
+        told.note = Some(SELECTION_LEFT_OUT.to_owned());
+        let (told, _) = with_similar(told, None).unwrap();
+        assert_eq!(told.note.as_deref(), Some(SELECTION_LEFT_OUT));
         assert!(with_similar(card, Some(Vec::new())).is_none());
     }
 
@@ -3568,6 +3904,30 @@ mod tests {
         assert_eq!(rows(&app.rows).last().unwrap().outcome, O::Failed);
     }
 
+    /// #1567: a task saved at once shows no card before "Added", so that card says the selected
+    /// text was left out; after a card that said it, "Added" does not say it again.
+    #[test]
+    fn a_task_saved_at_once_says_the_selected_text_was_left_out() {
+        let app = Writes::new("left-out");
+        let note = |left_out: bool, confirmed: bool| {
+            let mut command = spoken_command();
+            command.left_out = left_out.then(|| LeftOut::new("the harbour ledger"));
+            let title = "Check the mark".to_owned();
+            let (_, card) = tauri::async_runtime::block_on(save(
+                &app,
+                add_today(&title),
+                Said::of_said(&command, None),
+                "Added",
+                vec![title],
+                confirmed,
+            ));
+            card.note
+        };
+        assert_eq!(note(true, false).as_deref(), Some(SELECTION_LEFT_OUT));
+        assert_eq!(note(true, true), None);
+        assert_eq!(note(false, false), None);
+    }
+
     /// The same for a task said while offline: saved as heard, Today changed once.
     #[test]
     fn a_task_saved_offline_tells_today_changed() {
@@ -3584,8 +3944,13 @@ mod tests {
             arrived_day: today,
             check_date: true,
         };
-        let (step, _) = tauri::async_runtime::block_on(save_offline(&app, task, said(None)));
+        let mut command = spoken_command();
+        command.left_out = Some(LeftOut::new("the harbour ledger"));
+        let heard = Said::of_said(&command, None);
+        let (step, card) = tauri::async_runtime::block_on(save_offline(&app, task, heard));
         assert!(matches!(step, Step::Done { .. }));
+        // #1567: its first card, so it says the selected text was left out.
+        assert_eq!(card.note.as_deref(), Some(SELECTION_LEFT_OUT));
         assert_eq!(app.changes(), 1);
     }
 

@@ -820,6 +820,22 @@ press_wait_verdict() { # <waits>
   [ "$n" -eq 2 ] || { echo "$n dictations traced of the two real presses"; return 1; }
 }
 
+# #1567: a real ⇧↵ on the card that offers it sends the selected text. <seen> is three counts:
+# requests with the text before the key, the same after it, and the ↵ presses the app in front got.
+include_key_verdict() { # <seen>
+  local before after leaked extra n
+  read -r before after leaked extra <<< "$1"
+  for n in "$before" "$after" "$leaked"; do
+    if ! is_count "$n" || [ -n "$extra" ]; then
+      echo "the requests or the keys were not read: '${1:-nothing}'"
+      return 1
+    fi
+  done
+  [ "$before" -eq 0 ] || { echo "the selected text was sent $before time(s) before the key"; return 1; }
+  [ "$after" -ge 1 ] || { echo "a real shift-return did not send the selected text"; return 1; }
+  [ "$leaked" -eq 0 ] || { echo "the app in front got the key too"; return 1; }
+}
+
 # #1061: Home opened from a saved place off the display lies wholly on it, moved the least: its
 # saved <kept> `y width height` unchanged. <frame> is the gesture helper's `frame` line: Home's
 # window then the main display, `x y width height` each.
@@ -965,6 +981,65 @@ panel_esc_back_verdict() {
   fi
   if ! got_key "$d/keys.txt" 0; then echo "the fixture did not receive the letter typed after Esc"; bad=1; fi
   return "$bad"
+}
+
+# panel_shortcut_held_verdict <ask-box folder>: #1493: a real ⌥Space over the fixture opens the panel
+# and a second one closes it, with a caret in its field (held-caret) and with text selected there
+# (held-selection) or the caret in its password field (held-secure), and closes one a click on Hyper
+# opened, with the fixture key (held-click). In held-repeat the first press is held for 1.2 s, and
+# opens it once (AC-8). ⇧⌥Space reaches the fixture and opens nothing (held-caret). Each time the panel
+# closed once in all, so no press acted twice (panel-log.json); the ask box's text is as in the panel a
+# click opened before the first press (held-base); and
+# the field's text and selection (of the password field, its length) are what they were and the
+# fixture received no space bar; then a plain space reaches it. Says each fault with its folder.
+panel_shortcut_held_verdict() {
+  local way d s n bad=0 unread=0 was
+  if ! [ -r "$1/held-base/opened.jsonl" ]; then echo "not measured: no panel opened by a click before the first ⌥Space"; return 3; fi
+  for way in held-caret held-selection held-click held-repeat held-secure; do
+    d="$1/$way"
+    if ! [ -r "$d/opened.jsonl" ]; then
+      echo "$way: not measured: no panel opened (no reader, no Hyper to click, or the shortcut did not open it)"
+      unread=1
+      continue
+    fi
+    was=$(state_of "$d/before.state" sel)
+    case "$way,$was,$(state_of "$d/before.state" responder),$(state_of "$d/before.state" secure),$(state_of "$d/before.state" secureinput)" in
+      held-caret,3,0,text,* | held-selection,0,2,text,* | held-click,3,0,text,* | held-repeat,3,0,text,* | held-secure,*,secure,3,1) ;;
+      *) echo "$way: not measured: the field was not ready before: $(cat "$d/before.state" 2> /dev/null)"; unread=1; continue ;;
+    esac
+    if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "$way: a second ⌥Space left the panel on screen"; bad=1; fi
+    n=$(jq '[.[] | select(.what == "closed")] | length' "$d/panel-log.json" 2> /dev/null)
+    if [ "$n" != 1 ]; then echo "$way: the panel closed ${n:-an unread number of} times, not once"; bad=1; fi
+    if ! in_front "$d/after.state"; then echo "$way: after it the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+    if [ "$way" = held-secure ]; then
+      s=$(state_of "$d/after.state" secure)
+      if [ "$s" != 3 ]; then echo "$way: the password field holds '$s' characters, not 3"; bad=1; fi
+      if [ "$(state_of "$d/after.state" responder)" != secure ]; then echo "$way: the cursor is no longer in the password field"; bad=1; fi
+    else
+      for s in before after; do
+        if [ "$(cat "$d/value-$s.txt" 2> /dev/null)" != aaa ]; then echo "$way: the field's text $s is '$(cat "$d/value-$s.txt" 2> /dev/null)', not aaa"; bad=1; fi
+      done
+      if [ "$(state_of "$d/after.state" sel)" != "$was" ]; then echo "$way: the field's selection is $(state_of "$d/after.state" sel), was $was"; bad=1; fi
+    fi
+    if ! [ -r "$d/keys.txt" ]; then
+      echo "$way: no log of the fixture's keys (keys.txt)"
+      bad=1
+    elif got_key "$d/keys.txt" 49; then
+      echo "$way: the space bar of ⌥Space reached the fixture"
+      bad=1
+    fi
+    if ! got_key "$d/plain.txt" 49; then echo "$way: a plain space did not reach the fixture"; bad=1; fi
+    if [ "$way" = held-caret ]; then
+      if ! got_key "$d/shift.txt" 49; then echo "$way: ⇧⌥Space did not reach the fixture"; bad=1; fi
+      if [ "$(cat "$d/shift-panel" 2> /dev/null)" != no ]; then echo "$way: ⇧⌥Space opened the panel"; bad=1; fi
+    fi
+    if [ "$(box_value "$d/opened.jsonl")" != "$(box_value "$1/held-base/opened.jsonl")" ]; then
+      echo "$way: the ask box's text is '$(box_value "$d/opened.jsonl")', was '$(box_value "$1/held-base/opened.jsonl")'"
+      bad=1
+    fi
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$unread" = 0 ] || return 3
 }
 
 # panel_click_outside_verdict <folder>: 5.5: a real click at the start of the fixture's field
@@ -1141,6 +1216,37 @@ quit_restores_clipboard_verdict() {
   if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
   if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back when the app quit"; bad=1; fi
   if [ "$bad" -eq 0 ] && [ "$took" -ge 1500 ]; then echo "not measured: the app took $took ms to quit, so the paste's own timer may have run"; return 3; fi
+  return "$bad"
+}
+
+# ending_pastes_nothing_verdict <folder> <text>: #1498 AC-4: the app asked to quit while a dictation
+# is still being written, its end held for some seconds, pastes and copies nothing: the fixture's
+# field stays empty, <text> is never on the clipboard, which holds what it held before, and the
+# next start has the dictation as failed, with its sound to retry (AC-3). <folder> holds clip-before.txt,
+# at-quit.txt and clip-after.txt (the clipboard), outcome.txt (the dictation's trace), code.txt (the
+# app's exit status, empty when it did not end), seen (only when <text> was on the clipboard),
+# value.txt and state.txt (its row after the next start). Not measured (3) when the words came
+# before the quit, or the dictation never got as far as the paste. Says each fault.
+ending_pastes_nothing_verdict() {
+  local d=$1 bad=0 got before
+  got=$(cat "$d/at-quit.txt" 2> /dev/null)
+  if [ -z "$got" ] || [ "$got" = "$2" ]; then echo "not measured: no quit before the dictation was written"; return 3; fi
+  got=$(cat "$d/code.txt" 2> /dev/null)
+  if [ "$got" != 0 ]; then echo "the app did not quit by itself (status '${got:-still running}')"; return 1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  case $got in
+    "failed paste") ;;
+    pasted* | copied*) echo "the dictation ended '${got% }' while the app was ending"; bad=1 ;;
+    *) echo "not measured: the dictation never got as far as the paste ('$got')"; return 3 ;;
+  esac
+  if [ -e "$d/seen" ]; then echo "the dictated words were on the clipboard while the app was ending"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read"; return 1; }
+  if [ -n "$got" ]; then echo "the fixture's field holds '$got'"; bad=1; fi
+  before=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$before" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$before" ]; then echo "the clipboard is not what the user had"; bad=1; fi
+  got=$(cat "$d/state.txt" 2> /dev/null)
+  if [ "$got" != "failed with sound" ]; then echo "after the next start the dictation is '$got' in History, not failed with its sound to retry"; bad=1; fi
   return "$bad"
 }
 

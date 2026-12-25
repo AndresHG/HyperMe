@@ -15,7 +15,7 @@ use hyperme_core::dictation::Event;
 use hyperme_core::traits::{Error, ErrorKind};
 
 /// Proof that this process may listen to keys pressed in other apps (T-1 AC-3 of the test-system
-/// list): [`macos::HotkeyListener::start`] takes one, and its field is private, so only
+/// list): [`macos::HotkeyListener::start`] and [`macos::HeldChord::new`] take one, and its field is private, so only
 /// [`ListenPermit::check`] makes it. A test copy of the app started without its keys switch gets
 /// none, so no listener of its can take a press meant for the installed app.
 #[derive(Debug)]
@@ -249,6 +249,80 @@ pub fn keycode_named(name: &str) -> Option<u16> {
         ("f12", 0x6F),
     ];
     KEYS.iter().find(|(n, _)| *n == name).map(|(_, code)| *code)
+}
+
+/// The key code and modifiers macOS's `RegisterEventHotKey` takes for `hotkey` (#1493), in Carbon's
+/// own modifier bits (`Events.h`). `None` for what it cannot hold: Fn, Right Option alone, a chord
+/// with Fn, or a key this build does not know.
+pub fn system_chord(hotkey: &Hotkey) -> Option<(u32, u32)> {
+    let Hotkey::Chord { modifiers, key } = hotkey else {
+        return None;
+    };
+    let mut mask = 0;
+    for modifier in modifiers {
+        mask |= match modifier {
+            Modifier::Cmd => 1 << 8,
+            Modifier::Shift => 1 << 9,
+            Modifier::Option => 1 << 11,
+            Modifier::Ctrl => 1 << 12,
+            Modifier::Fn => return None,
+        };
+    }
+    Some((keycode_named(key)?.into(), mask))
+}
+
+/// The moment `seconds` before `now`: a press the main thread was late for. An age that is negative,
+/// or over a minute, is no age, and the press was made now.
+pub fn pressed_ago(seconds: f64, now: Instant) -> Instant {
+    if !(0.0..60.0).contains(&seconds) {
+        return now;
+    }
+    now.checked_sub(Duration::from_secs_f64(seconds))
+        .unwrap_or(now)
+}
+
+/// Who reported a press of a chord that is both listened to and held by macOS (#1493).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reporter {
+    /// The listen-only tap: silent in a password field, and without Input Monitoring.
+    Listener,
+    /// macOS's registration: silent where it was refused or another app holds the chord alone.
+    System,
+}
+
+/// How far apart the two reports of one press may be stamped.
+const SAME_PRESS: Duration = Duration::from_millis(200);
+
+/// Makes one press of a held chord count once (#1493). Both reporters tell of every press they
+/// see, so neither being silent makes the shortcut dead, and the second report of a press is
+/// dropped. Reports are matched by when the key was pressed, never by when they arrive (the main
+/// thread can be late), and one to one, so two quick presses stay two.
+#[derive(Debug, Default)]
+pub struct Presses {
+    /// The reports the other reporter has not told of, oldest first.
+    alone: Vec<(Reporter, Instant)>,
+}
+
+impl Presses {
+    /// How many unmatched reports are kept: with one reporter silent none is ever matched.
+    const KEPT: usize = 16;
+
+    /// Whether this is the first report of the press at `at`.
+    pub fn first(&mut self, by: Reporter, at: Instant) -> bool {
+        let apart = |other: Instant| at.max(other) - at.min(other);
+        let same = (0..self.alone.len())
+            .filter(|&i| self.alone[i].0 != by && apart(self.alone[i].1) <= SAME_PRESS)
+            .min_by_key(|&i| apart(self.alone[i].1));
+        if let Some(same) = same {
+            self.alone.remove(same);
+            return false;
+        }
+        if self.alone.len() == Self::KEPT {
+            self.alone.remove(0);
+        }
+        self.alone.push((by, at));
+        true
+    }
 }
 
 /// Sends `event`, and after a key-down, when its key was pressed (#1224 AC-10). The press time is
