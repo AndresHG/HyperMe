@@ -26,6 +26,7 @@ use crate::global_keys::{self, CardTap};
 use crate::install::LogFolder;
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::log_file::{self, RotatingFile};
+use hyperme_platform::meeting_capture::{Beside, Heard};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
 use hyperme_platform::paste::macos::{CmdV, MacFocus, MacPasteboard};
@@ -484,8 +485,16 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     // The first dictation would otherwise build the stream on key-down (#441); only with the
     // permission granted, so a launch never prompts.
     mic.prepare(hyperme_platform::permissions::microphone().granted());
+    // Spec 1293, R-22, R-23: `None` with Meetings off, and then both layers only hand on.
+    let meeting = crate::meetings::dictating();
+    let output = Heard::new(SystemOutputMute::default(), meeting.clone());
     let parts = Parts {
-        mic: Muting::new(mic, SystemOutputMute::default(), mute, mute_delay),
+        mic: Beside::new(
+            Muting::new(mic, output, mute, mute_delay),
+            meeting,
+            Duration::from_secs(config.dictation.max_length_s),
+            hyperme_platform::call_sense::macos::now,
+        ),
         providers,
         // Spec 391, R-23, issue 561: while the ask box or a draft's Edit form holds the keyboard,
         // the words go there.

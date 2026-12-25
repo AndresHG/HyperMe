@@ -22,6 +22,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::fake_capture::{Act, FakeCapture, said_at};
+use crate::meeting_capture::Dictating;
 use crate::meeting_loop::{Inbox, inbox};
 use crate::meeting_store::SqliteMeetingStore;
 use crate::task_store::SqliteTaskStore;
@@ -705,6 +706,40 @@ fn a_microphone_with_only_zeros_is_told() {
     assert_eq!(me(&rig), Hears::OnlyZeros);
 }
 
+/// AC-14, AC-36, R-23, R-30: a dictation of any length says nothing of the microphone: neither that
+/// it gives only zeros, nor that it was heard. Its time does not count for the 10 seconds, and it
+/// is silence in the file, with no gap.
+#[test]
+fn a_long_dictation_says_nothing_of_the_microphone() {
+    let mut rig = Rig::new("dictation");
+    rig.capture.act(Act::Dictates(Side::Me));
+    let id = rig.yes().unwrap();
+    let me = |rig: &Rig| rig.shown().meeting.unwrap().sides[0].1;
+    rig.run(30_000);
+    assert_eq!(me(&rig), Hears::NothingYet);
+
+    rig.capture.act(Act::Sounds(Side::Me));
+    rig.run(1_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    rig.capture.act(Act::Zeros(Side::Me));
+    rig.run(8_000);
+    rig.capture.act(Act::Dictates(Side::Me));
+    rig.run(30_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    // Zeros again, and still dead: 8 seconds before and 3 after.
+    rig.capture.act(Act::Sounds(Side::Me));
+    rig.capture.act(Act::Zeros(Side::Me));
+    rig.run(3_000);
+    assert_eq!(me(&rig), Hears::OnlyZeros);
+
+    rig.send(Input::Stop(id.clone()));
+    let mut heard = vec![0; 30_000 * 16];
+    heard.extend(said(Side::Me, 40_000, 41_000));
+    heard.extend(vec![0; 41_000 * 16]);
+    assert!(rig.sound(&id, Side::Me) == heard);
+    assert!(rig.gaps(&id).is_empty());
+}
+
 /// AC-36, R-30: sound that was missing for a second or more is a gap, though the side came back
 /// before it was lost.
 #[test]
@@ -1187,6 +1222,7 @@ fn a_mac_that_was_left_goes_before_a_tick() {
     let recorder = taken(&mut rig);
     waiting.run(
         recorder,
+        Dictating::default(),
         || ms(3 * 60 * 60 * 1_000),
         |_, told| all.extend(told),
     );
@@ -1211,6 +1247,7 @@ fn the_loop_keeps_the_time() {
     let recorder = taken(&mut rig);
     waiting.run(
         recorder,
+        Dictating::default(),
         || now,
         |shown, _| {
             if shown.is_some_and(|shown| shown.card.is_none()) {
@@ -1230,7 +1267,9 @@ fn stop_waits_for_the_end() {
     let (inbox, waiting) = inbox();
     let now = ms(rig.now);
     let recorder = taken(&mut rig);
-    waiting.start(recorder, move || now, |_, _| {}).unwrap();
+    waiting
+        .start(recorder, Dictating::default(), move || now, |_, _| {})
+        .unwrap();
     inbox.give(Input::Tick).unwrap();
     inbox.give_and_wait(Input::Stop(id.clone())).unwrap();
     assert_eq!(rig.ended(&id), Some(3_000));
@@ -1252,10 +1291,39 @@ fn a_recorder_that_dies_shows_nothing() {
                 "the test says so"
             );
         };
-        waiting.run(recorder, || now, dies);
+        waiting.run(recorder, Dictating::default(), || now, dies);
     });
     assert!(thread.join().is_err(), "it was recording, and died");
     assert_eq!(inbox.shown(), None);
+}
+
+/// AC-14, R-22: the loop itself says to the dictation that a meeting is recorded, and that it is
+/// over: at Stop, and when the recorder is gone in the middle of it.
+#[test]
+fn a_dictation_knows_of_the_meeting() {
+    for (name, stops, said) in [
+        ("loop-heard-stop", true, vec![true, false, false]),
+        ("loop-heard-gone", false, vec![true, false]),
+    ] {
+        let (mut rig, id) = Rig::recording(name);
+        let (inbox, waiting) = inbox();
+        inbox.give(Input::Tick).unwrap();
+        if stops {
+            inbox.give(Input::Stop(id)).unwrap();
+        }
+        drop(inbox);
+        let now = ms(rig.now);
+        let recorder = taken(&mut rig);
+        let dictating = Dictating::default();
+        let mut recorded = vec![];
+        waiting.run(
+            recorder,
+            dictating.clone(),
+            || now,
+            |_, _| recorded.push(dictating.is_recorded()),
+        );
+        assert_eq!(recorded, said, "{name}");
+    }
 }
 
 /// Streams that note when they are dropped, and whether something was still to be seen then.
@@ -1312,6 +1380,7 @@ fn the_sign_outlives_the_streams() {
         let thread = std::thread::spawn(move || {
             waiting.run(
                 recorder,
+                Dictating::default(),
                 || now,
                 |shown, _| {
                     assert!(shown.is_none(), "the test says so");

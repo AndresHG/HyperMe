@@ -265,6 +265,7 @@ impl Rig {
         of_side
             .filter_map(|n| match &n.what {
                 What::Sound { from, pcm } => Some((*from, pcm.clone())),
+                What::Dictated { from, samples } => Some((*from, vec![0; *samples])),
                 What::Lost | What::Refused => None,
             })
             .collect()
@@ -782,7 +783,7 @@ fn dictated_words_are_silent_on_his_side_only() {
             rig.mac.say(stream, ms(10_000 + block * 100), ms(100), 0.5);
         }
     }
-    rig.dictating.start(ms(10_400));
+    rig.dictating.start(ms(10_400), Duration::from_secs(300));
     rig.dictating.end(ms(10_500));
     rig.mac.at(ms(12_000));
     wait("all of it is handed on", || {
@@ -804,7 +805,7 @@ fn dictated_words_that_come_late_are_silent() {
         rig.mac
             .say_late(0, captured + ms(1_100), Some(captured), ms(100), 0.5);
     }
-    rig.dictating.start(ms(10_400));
+    rig.dictating.start(ms(10_400), Duration::from_secs(300));
     rig.dictating.end(ms(10_500));
     rig.mac.at(ms(13_000));
     wait("all of it is handed on", || rig.samples(Side::Me) == 16_000);
@@ -825,7 +826,7 @@ fn with_no_moment_of_capture_more_is_silent() {
             rig.mac
                 .say_late(0, ms(20_000 + block * 100), captured, ms(100), 0.5);
         }
-        rig.dictating.start(ms(20_400));
+        rig.dictating.start(ms(20_400), Duration::from_secs(300));
         rig.dictating.end(ms(20_500));
         rig.mac.at(ms(22_500));
         wait("all of it is handed on", || rig.samples(Side::Me) == 28_800);

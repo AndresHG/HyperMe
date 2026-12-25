@@ -6,6 +6,7 @@
   import { Sheet } from '../lib/ui';
   import Dictionary from './Dictionary.svelte';
   import History from './History.svelte';
+  import { hold } from './player.svelte';
   import { stateOf, say } from './rows.svelte';
   import { closeSettings, openSettings, sheet } from './settings.svelte';
   import Sidebar from './Sidebar.svelte';
@@ -76,6 +77,22 @@
   on('home://refresh', (target) => {
     if (target === route.id && target !== 'commands' && target !== 'calendar' && target !== 'meetings') generation++;
   });
+  // Spec 1293, R-22: while a meeting is recorded nothing plays here. With Meetings off it is not
+  // listed, and nothing is asked.
+  let asked = 0;
+  async function readRecorded() {
+    if (!sections.some((s) => s.id === 'meetings')) return;
+    const mine = ++asked;
+    try {
+      const list = await commands.meetingsList();
+      if (mine === asked) hold(list.some((m) => m.state === 'recording'));
+    } catch {
+      // It stays as it was; the next change asks again.
+    }
+  }
+  on('home://refresh', (target) => {
+    if (target === 'meetings') void readRecorded();
+  });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {
     const row = stateOf(id);
@@ -103,6 +120,7 @@
 
   onMount(async () => {
     [info, sections] = await Promise.all([commands.homeInfo(), commands.homeSections()]);
+    void readRecorded();
     attention = await commands.homeAttention();
     ready = true;
     const pending = await commands.settingsPending();

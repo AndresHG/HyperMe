@@ -12,11 +12,11 @@
 //! **What [`News`] cannot say**, for whoever writes the sign: that macOS's question about system
 //! sound is on the screen, when nothing comes for up to 90 seconds and the side is told as lost
 //! after 4; and that system sound was probably refused, when all that comes is zeros while the call
-//! app plays. Both would be a new kind of news. And once a dictation silences the user's own side,
-//! more than 10 seconds of it are pure zeros, which the recorder takes for a dead microphone.
+//! app plays. Both would be a new kind of news.
 //!
 //! The system's calls sit behind [`Devices`], so tests run on a script; macOS's are in `macos`.
 
+mod dictating;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(test)]
@@ -32,7 +32,10 @@ use hyperme_core::audio::Resampler;
 use hyperme_core::call_sense::At;
 use hyperme_core::meeting::{MeetingNo, Session, Side};
 use hyperme_core::meeting_reader::RATE;
-use hyperme_core::meeting_recorder::{Lease, MeetingCapture, News, What, length_of, samples_in};
+use hyperme_core::meeting_recorder::{Lease, MeetingCapture, News, What, length_of};
+
+use dictating::LEAD;
+pub use dictating::{Beside, Dictating, Heard};
 
 /// How often the keeper looks.
 const EVERY: Duration = Duration::from_millis(100);
@@ -42,14 +45,6 @@ const HELD: Duration = Duration::from_secs(2);
 const BLOCKS: usize = 4096;
 /// Blocks further apart than this are not one piece. It is what the files allow too.
 const SLACK: Duration = Duration::from_millis(50);
-/// The user's own side is silent from this long before a dictation's key-down. It is also how long
-/// that side waits in its queue, so that this much can still be made silent.
-const LEAD: Duration = Duration::from_millis(200);
-/// And until this long after its end: a microphone gives its sound late, a Bluetooth one more.
-const TAIL: Duration = Duration::from_millis(300);
-/// The same for sound that only says when it came, not when it was captured: rather more silence
-/// than a dictated word.
-const TAIL_UNSURE: Duration = Duration::from_secs(1);
 /// A block said to be captured longer ago than this has no moment that can be believed.
 const MOST_LATE: Duration = Duration::from_secs(2);
 /// How long dropping the capture waits for its streams to close.
@@ -243,57 +238,6 @@ impl Ear {
         self.came = came;
         self.timed = timed;
         Some(came.saturating_sub(lasting(frames, self.rate)))
-    }
-}
-
-/// From when to when; with no end while it goes on.
-type Span = (At, Option<At>);
-
-/// When the user dictates (R-23). The dictation holds one clone and the capture another; both
-/// calls only write down a moment of the capture's clock.
-#[derive(Debug, Clone, Default)]
-pub struct Dictating(Arc<Mutex<Vec<Span>>>);
-
-impl Dictating {
-    fn times(&self) -> MutexGuard<'_, Vec<(At, Option<At>)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Key-down.
-    pub fn start(&self, at: At) {
-        let mut times = self.times();
-        // Nothing waits in a queue for this long.
-        times.retain(|(_, end)| end.is_none_or(|end| end + Duration::from_secs(60) > at));
-        if times.last().is_none_or(|(_, end)| end.is_some()) {
-            times.push((at, None));
-        }
-    }
-
-    pub fn end(&self, at: At) {
-        if let Some((_, end @ None)) = self.times().last_mut() {
-            *end = Some(at);
-        }
-    }
-
-    /// Makes what was said in a dictation silent, in a piece that begins at `from`. `timed` says
-    /// whether that is when it was captured, or only when it came.
-    fn silence(&self, from: At, timed: bool, pcm: &mut [i16]) {
-        let tail = if timed { TAIL } else { TAIL_UNSURE };
-        let place = |at: At| {
-            let samples = samples_in(at.saturating_sub(from));
-            usize::try_from(samples).map_or(pcm.len(), |samples| samples.min(pcm.len()))
-        };
-        let silent: Vec<_> = self
-            .times()
-            .iter()
-            .map(|&(start, end)| {
-                let to = end.map_or(pcm.len(), |end| place(end + tail));
-                place(start.saturating_sub(LEAD)).min(to)..to
-            })
-            .collect();
-        for range in silent {
-            pcm[range].fill(0);
-        }
     }
 }
 
@@ -565,15 +509,14 @@ impl<D: Devices> Shared<D> {
                     if start.on_trial {
                         break;
                     }
-                    let Piece {
-                        from,
-                        mut pcm,
-                        timed,
-                    } = piece;
-                    if own {
-                        self.dictating.silence(from, timed, &mut pcm);
+                    let Piece { from, pcm, timed } = piece;
+                    if !own {
+                        self.tell(meeting, side, What::Sound { from, pcm });
+                        continue;
                     }
-                    self.tell(meeting, side, What::Sound { from, pcm });
+                    for part in self.dictating.leave_out(from, timed, pcm) {
+                        self.tell(meeting, side, part);
+                    }
                 }
                 if let Some(gives) = listening.off {
                     ended = true;

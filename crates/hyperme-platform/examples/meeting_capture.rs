@@ -95,6 +95,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             side.squares += f64::from(sample).powi(2);
                         }
                     }
+                    What::Dictated { .. } => {}
                     What::Lost => {
                         println!("{:?}: lost, asked for again", said.side);
                         to_open.push(said.side);

@@ -17,6 +17,8 @@ pub enum Act {
     /// The side gives only zeros, as system sound does when macOS refuses it.
     Zeros(Side),
     Sounds(Side),
+    /// The user dictates: what this side gives is left out, until [`Act::Sounds`].
+    Dictates(Side),
     /// Its frames stop, and nobody says so.
     Stuck(Side),
     /// It stops and says so.
@@ -62,6 +64,7 @@ struct Streams {
     /// The last meeting that asked for a stream.
     last: Option<MeetingNo>,
     zeros: BTreeSet<Side>,
+    dictates: BTreeSet<Side>,
     waits: bool,
     clings: bool,
     slow: bool,
@@ -105,6 +108,10 @@ impl FakeCapture {
             }
             Act::Sounds(side) => {
                 s.zeros.remove(&side);
+                s.dictates.remove(&side);
+            }
+            Act::Dictates(side) => {
+                s.dictates.insert(side);
             }
             Act::Wait => s.waits = true,
             Act::Cling => s.clings = true,
@@ -164,11 +171,17 @@ impl FakeCapture {
                     true => 0,
                     false => said_at(side, from),
                 };
-                let pcm = vec![value; samples_in(to - from) as usize];
+                let samples = samples_in(to - from) as usize;
+                let what = if s.dictates.contains(&side) {
+                    What::Dictated { from, samples }
+                } else {
+                    let pcm = vec![value; samples];
+                    What::Sound { from, pcm }
+                };
                 s.news.push(News {
                     meeting,
                     side,
-                    what: What::Sound { from, pcm },
+                    what,
                 });
             }
             if call.is_open(from) && !call.lease.holds(to) {
