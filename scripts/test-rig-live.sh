@@ -1585,6 +1585,7 @@ verdict_for() {
     panel_draft_follows_hyper) echo draft_follows_verdict ;;
     panel_open_ms) echo panel_open_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
+    black_pill_*) echo "black_pill_verdict ${1#black_pill_}" ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
     budgets) echo budgets_verdict ;;
@@ -1658,7 +1659,7 @@ count_is() {
     [ "$r" = wide ] && { width=99; r=""; }
     printf '%s\t%s\t96\t%s\n' "$t" "$width" "$r" >> "$scratch/count.tsv"
   done
-  bubble_countdown_verdict "$scratch/count.tsv"
+  bubble_countdown_verdict "$scratch/count.tsv" glass
 }
 expect 0 "#1233: four falling seconds in one window, then none, are green" count_is 96 - 0:10 0:10 0:07 0:03 "X 0:01" - -
 expect 1 "#1233: three seconds read are red" count_is 96 0:10 0:07 0:03 - -
@@ -1667,6 +1668,221 @@ expect 1 "#1233: a window that changes size is red" count_is 96 0:10 0:07 0:05 0
 expect 1 "#1233: a countdown there to the end is red" count_is 96 0:10 0:07 0:03 0:01
 expect 1 "#1233: a second that stays, then goes, is red" count_is 96 0:10 0:07 0:03 0:01 0:01 0:01 0:01 0:01 - -
 status_is 3 "#1233: no capture at all is not measured" count_is 96
+# Spec 1364 AC-4: the black pill's window, 120 by 32, is there only while it records: `-` is a moment
+# without it.
+black_count() { # <look> <reading…>
+  local t=0 look=$1 r
+  shift
+  : > "$scratch/count.tsv"
+  for r in "$@"; do
+    t=$((t + 1000))
+    if [ "$r" = - ]; then printf '%s\t-\t-\t\n' "$t"; else printf '%s\t120\t32\t%s\n' "$t" "$r"; fi >> "$scratch/count.tsv"
+  done
+  bubble_countdown_verdict "$scratch/count.tsv" "$look"
+}
+status_is 0 "1364 AC-4: the pill counts down and its window goes" black_count black - - "" 0:10 0:07 0:03 0:01 - -
+status_is 1 "1364 AC-4: a pill that keeps its digits to the end is red" black_count black - 0:10 0:07 0:03 0:01
+status_is 1 "1364 AC-4: the black pill's window with the glass look is red" black_count glass "" 0:10 0:07 0:03 0:01 "" ""
+status_is 3 "1364 AC-4: a pill never there is not measured" black_count black - - -
+status_is 3 "1364 AC-4: no look said is not measured" black_count "" 0:10 0:07 0:03 0:01 - -
+glass_as_black() { count_is 96 - 0:10 0:07 0:03 0:01 - - > /dev/null; bubble_countdown_verdict "$scratch/count.tsv" black; }
+status_is 1 "1364 AC-4: Hyper's own window with the black look is red" glass_as_black
+
+# --- Spec 1364: the black dictation pill --------------------------------------------------------
+quick='60\t77\thyperme\t25\t1\t488\t100\t420\t520\tQuick panel'
+# One window list: Hyper at 464,569 (cell 96), over the fixture; before him the pill, when asked.
+bp="$scratch/bp"
+pill_list() { # <file> <pill's x or -> <its width> [more rows, in front]
+  mkdir -p "$(dirname "$bp/$1")"
+  {
+    case "${4:-}" in "") ;; quick) printf '%b\n' "$quick" ;; *) printf '%b\n' "$4" ;; esac
+    [ "$2" = - ] || printf '51\t77\thyperme\t25\t1\t%s\t601\t%s\t32\tDictation pill\n' "$2" "$3"
+    printf '41\t77\thyperme\t25\t1\t%s\t569\t96\t96\t\n' "${hyper_x:-464}"
+    printf '9\t99\tfixture\t0\t1\t%s\tRig live fixture\n' "${fixture_at:-212\t480\t600\t228}" | sed 's/\\t/	/g'
+  } > "$bp/$1"
+}
+pill_state() { mkdir -p "$(dirname "$bp/$1")"; echo "state x active=${3:-1} key=1 front=99 responder=text sel=$2 text=${4:-40} secure=0" > "$bp/$1.state"; }
+put() { mkdir -p "$(dirname "$bp/$1")"; printf '%s' "$2" > "$bp/$1"; }
+black() { local step=$1; shift; black_pill_verdict "$step" black 77 "$bp" "$@"; }
+changed() { # <maker of a good folder> <change, in that folder> <verdict...>
+  rm -rf "$bp"
+  "$1"
+  (cd "$bp" && eval "$2")
+  shift 2
+  "$@"
+}
+look_said() { printf 'x\nHyperMe: dictation look: %s\n' "$1" > "$scratch/app.out"; [ "$(dictation_look "$scratch/app.out")" = "$2" ]; }
+expect 0 "1364: the look the app says is read" look_said black black
+expect 0 "1364: the glass look too" look_said glass glass
+expect 1 "1364: a word that is no look is not one" look_said blue blue
+rm -rf "$bp"
+window_of() { [ "$("$1" "$bp/$2" 77)" = "$3" ]; }
+pill_list one.tsv 452 120
+expect 0 "1364: the pill's window is found by its name" window_of dictation_window one.tsv 51
+expect 1 "1364: another app's is not" dictation_window "$bp/one.tsv" 99
+expect 1 "1364, AC-31: the pill is never the panel to capture" panel_window "$bp/one.tsv" 77
+pill_list both.tsv 452 120 '39\t77\thyperme\t25\t1\t332\t400\t360\t106\tTauri App'
+expect 0 "1364, AC-31: with the pill there the pill's panel is still found" window_of panel_window both.tsv 39
+at_is() { [ "$(pill_point "$bp/one.tsv" 77 "$1")" = "$2" ]; }
+expect 0 "1364: the held pill's outer point is outside the cell" at_is outer "458 617"
+expect 1 "1364: a held pill has no ✕" pill_point "$bp/one.tsv" 77 cancel
+pill_list one.tsv 442 140
+expect 0 "1364: ✕'s point" at_is cancel "454 617"
+expect 0 "1364: ✓'s point" at_is finish "570 617"
+expect 0 "1364: the middle" at_is middle "512 617"
+hyper_x=484 pill_list one.tsv 442 140
+expect 1 "1364: a ✓ inside the cell is no point" pill_point "$bp/one.tsv" 77 finish
+
+good_held() {
+  pill_list before.tsv - 0
+  pill_list held.tsv 452 120
+  pill_list after.tsv - 0
+  put hyper-held.txt 1
+  put hyper-after.txt 90
+}
+status_is 0 "1364 AC-2: one pill over Hyper, then Hyper alone" changed good_held : black held
+status_is 1 "1364 AC-2: no pill is red" changed good_held 'pill_list held.tsv - 0' black held
+status_is 1 "1364 AC-2: a pill of another width is red" changed good_held 'pill_list held.tsv 442 140' black held
+status_is 1 "1364 AC-2: a pill off Hyper's middle is red" changed good_held 'pill_list held.tsv 440 120' black held
+status_is 1 "1364 AC-2: a pill behind Hyper is red" changed good_held 'sort -n held.tsv > s; mv s held.tsv' black held
+status_is 1 "1364 AC-2: a words pill with it is red" changed good_held 'pill_list held.tsv 452 120 "39\t77\thyperme\t25\t1\t452\t640\t120\t32\tTauri App"' black held
+status_is 1 "1364 AC-2: a pill that stays is red" changed good_held 'cp held.tsv after.tsv' black held
+status_is 1 "1364 AC-2: Hyper drawn under the pill is red" changed good_held 'put hyper-held.txt 90' black held
+status_is 1 "1364 AC-2: Hyper not back is red" changed good_held 'put hyper-after.txt 1' black held
+status_is 3 "1364 AC-2: Hyper not captured is not measured" changed good_held 'rm hyper-held.txt' black held
+status_is 3 "1364: no list is not measured" changed good_held 'rm ./*.tsv' black held
+status_is 3 "1364: no look said is not measured" changed good_held : black_pill_verdict held "" 77 "$bp"
+status_is 1 "1364 AC-14: a pill's window with the glass look is red" changed good_held : black_pill_verdict held glass 77 "$bp"
+status_is 0 "1364 AC-14: none with the glass look is green" changed good_held 'rm held.tsv' black_pill_verdict held glass 77 "$bp"
+
+good_buttons() {
+  local s
+  for s in finish cancel; do
+    pill_list "$s/free.tsv" 442 140
+    pill_list "$s/middle.tsv" 442 140
+    pill_list "$s/after.tsv" - 0
+    put "$s/clicked" yes
+    put "$s/presses.txt" ""
+  done
+  put finish/value.txt "The words."
+  put cancel/value.txt ""
+  put finish/done.txt 1
+  put cancel/done.txt 0
+}
+buttons() { changed good_buttons "$1" black buttons "The words."; }
+status_is 0 "1364 AC-3: ✓ pastes once and ✕ nothing" buttons :
+status_is 1 "1364 AC-3: a hands-free pill of 120 pt is red" buttons 'pill_list finish/free.tsv 452 120'
+status_is 1 "1364 AC-3: a click between the buttons that ends it is red" buttons 'pill_list cancel/middle.tsv - 0'
+status_is 1 "1364 AC-3: one that opens the panel is red" buttons 'pill_list finish/middle.tsv 442 140 "60\t77\thyperme\t25\t1\t302\t60\t420\t500\tQuick panel"'
+status_is 1 "1364 AC-3: words pasted twice are red" buttons 'put finish/value.txt "The words.The words."'
+status_is 1 "1364 AC-3: words pasted by ✕ are red" buttons 'put cancel/value.txt "The words."'
+status_is 1 "1364 AC-3: a dictation done by ✕ is red" buttons 'put cancel/done.txt 1'
+status_is 1 "1364 AC-3: a field never read is red" buttons 'rm cancel/value.txt'
+status_is 1 "1364 AC-3: a button not clicked is red" buttons 'rm finish/clicked'
+status_is 1 "1364 AC-3: a press that came through is red" buttons 'put finish/presses.txt "mousedown at=570,617"'
+
+good_second() {
+  local m s
+  for m in full reduced; do
+    put "$m/motion.txt" "$m"
+    for s in finish cancel; do
+      pill_list "$m/$s/free.tsv" 442 140
+      put "$m/$s/gap.txt" 251
+      put "$m/$s/presses.txt" ""
+      printf 'mousedown at=570,617\n' > "$bp/$m/$s/later.txt"
+      pill_state "$m/$s/before" 3,2
+      pill_state "$m/$s/after" 3,2
+    done
+    pill_state "$m/finish/after" 40,0
+  done
+}
+second() { changed good_second "$1" black second_click; }
+status_is 0 "1364 AC-5: a second click is dropped, a later one lands" second :
+status_is 1 "1364 AC-5: a second click that comes through is red" second 'cp full/cancel/later.txt full/cancel/presses.txt'
+status_is 1 "1364 AC-5: the same with Reduce motion on" second 'cp full/cancel/later.txt reduced/finish/presses.txt'
+status_is 1 "1364 AC-5: a selection that changed after ✕ is red" second 'pill_state full/cancel/after 9,0'
+status_is 1 "1364 AC-5: a caret away from the pasted words is red" second 'pill_state full/finish/after 9,0'
+status_is 1 "1364 AC-5: a later click that never lands is red" second 'put reduced/cancel/later.txt ""'
+status_is 1 "1364 AC-5: a log of presses not kept is red" second 'rm full/finish/presses.txt'
+status_is 3 "1364 AC-5: clicks too far apart are not measured" second 'put full/finish/gap.txt 420'
+status_is 3 "1364 AC-5: Reduce motion not on is not measured" second 'put reduced/motion.txt full'
+status_is 3 "1364 AC-5: no second click is not measured" second 'rm full/cancel/gap.txt'
+
+good_beside() {
+  local hyper_x=916
+  pill_list box/before.tsv - 0 quick
+  pill_list box/held.tsv 916 96 quick
+  pill_list click/clicked.tsv 916 96
+  put box/said.txt "The words."
+  put box/value.txt ""
+  put click/said.txt ""
+  put click/value.txt ""
+  put click/clip.txt "The words."
+}
+beside() { changed good_beside "$1" black beside_panel "The words."; }
+status_is 0 "1364 AC-8: the pill beside the panel, and a click that closes it" beside :
+status_is 1 "1364 AC-8: a pill over the panel is red" beside 'hyper_x=868 pill_list box/held.tsv 868 96 quick'
+status_is 1 "1364 AC-8: a pill wider than the cell is red" beside 'hyper_x=916 pill_list box/held.tsv 904 120 quick'
+status_is 1 "1364 AC-8: a panel that moved is red" beside 'hyper_x=916 pill_list box/held.tsv 916 96 "60\t77\thyperme\t25\t1\t480\t100\t420\t520\tQuick panel"'
+status_is 1 "1364 AC-8: words that miss the box are red" beside 'put box/said.txt ""'
+status_is 1 "1364 AC-8: words in the fixture are red" beside 'put box/value.txt "The words."'
+status_is 1 "1364 AC-8: a click that ends the dictation is red" beside 'hyper_x=916 pill_list click/clicked.tsv - 0'
+status_is 1 "1364 AC-8: a panel left open is red" beside 'hyper_x=916 pill_list click/clicked.tsv 916 96 quick'
+status_is 1 "1364 AC-8: words not on the clipboard are red" beside 'put click/clip.txt "before"'
+status_is 1 "1364 AC-8: words in the closed box are red" beside 'put click/said.txt "The words."'
+status_is 3 "1364 AC-8: a box never reached is not measured" beside 'rm box/before.tsv'
+
+# frames of a drag: Hyper goes <step> pt a sample; the pill comes at the 5th, <slip> pt off at the 9th.
+drag_frames() { # <step> <slip> <first sample with the pill>
+  rm -rf "$bp"
+  mkdir -p "$bp"
+  pill_list during.tsv 452 120
+  awk -v step="$1" -v slip="$2" -v from="$3" 'BEGIN {
+    print "# usable 0 25 1024 677"
+    for (i = 1; i <= 20; i++) {
+      x = 464 - step * i
+      printf "%d\t%.1f\t569.0\t96.0\t96.0\t", i * 16, x
+      if (i < from) print "-\t-\t-\t-"; else printf "%.1f\t601.0\t120.0\t32.0\n", x - 12 + (i == 9 ? slip : 0)
+    }
+  }' > "$bp/frames.tsv"
+  black dragged
+}
+status_is 0 "1364 AC-9: a pill that keeps its offset is green" drag_frames 10 0.9 5
+status_is 1 "1364 AC-9: one that slips 1.5 pt is red" drag_frames 10 1.5 5
+status_is 1 "1364 AC-9: a drag with no pill is red" drag_frames 10 0 99
+status_is 3 "1364 AC-9: a pill there before the drag is not measured" drag_frames 10 0 1
+status_is 3 "1364 AC-9: a Hyper that did not move is not measured" drag_frames 0 0 5
+
+good_focus() {
+  pill_list held.tsv 452 120
+  pill_list clicked.tsv 452 120
+  pill_list free.tsv 442 140
+  put clicked yes
+  put presses.txt ""
+  local s
+  for s in before held clicked; do pill_state "$s" 3,2; done
+  for s in rest free; do pill_state "$s" 5,1; done
+}
+focus_kept() { changed good_focus "$1" black keeps_focus; }
+status_is 0 "1364 AC-11: the fixture keeps the keyboard and its selection" focus_kept :
+status_is 1 "1364 AC-11: a selection that changed while held is red" focus_kept 'pill_state clicked 9,0'
+status_is 1 "1364 AC-11: and hands-free" focus_kept 'pill_state free 9,0'
+status_is 1 "1364 AC-11: a keyboard lost is red" focus_kept 'pill_state held 3,2 0'
+status_is 1 "1364 AC-11: a press that came through is red" focus_kept 'put presses.txt "mousedown at=458,617"'
+status_is 1 "1364 AC-11: a click that ends the dictation is red" focus_kept 'pill_list clicked.tsv - 0'
+status_is 1 "1364 AC-11: a pill not clicked is red" focus_kept 'rm clicked'
+
+good_full() {
+  fixture_at='0\t0\t1024\t768' pill_list full.tsv 452 120
+  pill_list space.tsv 452 120
+}
+full() { changed good_full "$1" black full_screen 1024; }
+status_is 0 "1364 AC-15: the pill over a full-screen window and after a change of Space" full :
+status_is 1 "1364 AC-15: no pill over the full screen is red" full 'fixture_at="0\t0\t1024\t768" pill_list full.tsv - 0'
+status_is 1 "1364 AC-15: a pill behind the window is red" full 'sort -n full.tsv > s; mv s full.tsv'
+status_is 1 "1364 AC-15: a pill lost with the Space is red" full 'pill_list space.tsv - 0'
+status_is 3 "1364 AC-15: a fixture that never filled the screen is not measured" full 'pill_list full.tsv 452 120'
+status_is 3 "1364 AC-15: one that never left it is not measured" full 'cp full.tsv space.tsv'
 
 # --- R-10: a quarantined check still runs and is reported, and does not turn the run red -------
 printf 'live::one\nlive::two\n' > "$scratch/checks-q.txt"
