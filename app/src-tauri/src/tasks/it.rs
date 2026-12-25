@@ -45,16 +45,20 @@ impl It {
         self.voice.extend(ids.iter().map(|id| (*id, now_ms)));
     }
 
-    /// What "it" may mean at `now_ms`, by R-42's order: one, several to ask among, or none.
-    pub fn means(&self, now_ms: i64) -> Vec<TaskId> {
+    /// What "it" may mean at `now_ms`, by R-42's order: one, several to ask among, or none. Only
+    /// the to-dos still `open`: with an alert's all done, it is the next in the order.
+    pub fn means(&self, now_ms: i64, open: &[TaskId]) -> Vec<TaskId> {
         let lately = |at: i64| now_ms - at <= LATELY_MS;
-        match &self.alert {
-            Some(shown) if shown.left_ms.is_none_or(lately) => shown.todos.clone(),
-            _ => (self.voice.iter())
-                .filter(|(_, at)| lately(*at))
-                .map(|(id, _)| *id)
-                .collect(),
+        let shown = self.alert.as_ref();
+        let shown = shown.filter(|shown| shown.left_ms.is_none_or(lately));
+        let mut todos = shown.map_or_else(Vec::new, |shown| shown.todos.clone());
+        todos.retain(|id| open.contains(id));
+        if todos.is_empty() {
+            let voice = self.voice.iter().filter(|(_, at)| lately(*at));
+            todos = voice.map(|(id, _)| *id).collect();
+            todos.retain(|id| open.contains(id));
         }
+        todos
     }
 }
 
@@ -64,20 +68,23 @@ mod tests {
 
     const MINUTE: i64 = 60_000;
 
+    /// The open to-dos.
+    const OPEN: [i64; 7] = [1, 2, 3, 4, 7, 8, 9];
+
     /// Spec 1291, AC-24 (R-42): the alert's to-do while it is up and for 5 minutes after, also
     /// over one said since; then the one said in the last 5 minutes; then none.
     #[test]
     fn it_is_the_alerts_then_the_last_said() {
         let mut it = It::default();
-        assert!(it.means(0).is_empty());
+        assert!(it.means(0, &OPEN).is_empty());
         it.alert(vec![7, 7], 0);
-        assert_eq!(it.means(20 * MINUTE), [7], "up");
+        assert_eq!(it.means(20 * MINUTE, &OPEN), [7], "up");
         it.alert(vec![], 20 * MINUTE);
         it.wrote(&[9], 21 * MINUTE);
         it.alert(vec![], 23 * MINUTE);
-        assert_eq!(it.means(24 * MINUTE), [7], "left 4 minutes ago");
-        assert_eq!(it.means(26 * MINUTE), [9], "left 6 minutes ago");
-        assert!(it.means(27 * MINUTE).is_empty());
+        assert_eq!(it.means(24 * MINUTE, &OPEN), [7], "left 4 minutes ago");
+        assert_eq!(it.means(26 * MINUTE, &OPEN), [9], "left 6 minutes ago");
+        assert!(it.means(27 * MINUTE, &OPEN).is_empty());
     }
 
     /// Spec 1291, AC-24 (R-42): an alert of several, or several said, are all given, to ask.
@@ -87,8 +94,20 @@ mod tests {
         it.wrote(&[1], 0);
         it.wrote(&[2], MINUTE);
         it.wrote(&[1], 2 * MINUTE);
-        assert_eq!(it.means(3 * MINUTE), [2, 1]);
+        assert_eq!(it.means(3 * MINUTE, &OPEN), [2, 1]);
         it.alert(vec![4, 3], 3 * MINUTE);
-        assert_eq!(it.means(3 * MINUTE), [3, 4]);
+        assert_eq!(it.means(3 * MINUTE, &OPEN), [3, 4]);
+    }
+
+    /// Spec 1291, AC-24 (R-42): a to-do done meanwhile is not "it": the next in the order is.
+    #[test]
+    fn one_done_since_is_not_it() {
+        let mut it = It::default();
+        it.alert(vec![7], 0);
+        it.wrote(&[8], 0);
+        it.wrote(&[9], MINUTE);
+        assert_eq!(it.means(2 * MINUTE, &[8, 9]), [8, 9]);
+        assert_eq!(it.means(2 * MINUTE, &[9]), [9]);
+        assert!(it.means(2 * MINUTE, &[3]).is_empty());
     }
 }

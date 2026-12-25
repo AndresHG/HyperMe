@@ -1883,17 +1883,19 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
     let due = crate::tasks::morning_due(app);
     let paused = crate::tasks::alerts_paused(app);
     // `on_screen`: the alert's card; with `up` and none, that is the morning card's (R-12).
-    let (conditions, up, on_screen) = {
+    let (conditions, up, is_alert, on_screen) = {
         let shared = lock(app);
         let up = alert_up(&shared).cloned();
         let is_alert = shared.own.as_ref().is_some_and(pill::OwnCard::is_alert);
         let card = shared.card.card().filter(|_| is_alert).cloned();
-        (alert_conditions(&shared, due, paused), up, card)
+        let conditions = alert_conditions(&shared, due, paused);
+        (conditions, up, is_alert, card)
     };
     let keys = up.as_ref().map(|up| up.keys.as_slice()).unwrap_or_default();
     let rules = crate::tasks::state(app).map(|(_, rules)| rules);
     let mut said = alerts.say(
         keys,
+        is_alert,
         conditions,
         crate::tasks::input(),
         &crate::tasks::AppClock,
@@ -2715,7 +2717,7 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 }
                 Some(pill::CardAnswer::Pick(n)) => {
                     if let Some(serial) = command {
-                        card_command_pick(app.clone(), serial, n);
+                        pick_command(app, serial, n);
                     }
                 }
                 Some(pill::CardAnswer::CommandMore) => {
@@ -3714,13 +3716,23 @@ pub fn card_command_second(app: AppHandle, serial: u64) {
     });
 }
 
-/// A pick on a command's choice card, 1 to 3, by click or key (R-24).
+/// A click on a choice of a command's card (R-24). The second of a double click may land on the
+/// next question's card, where it answers nothing (specs/1291-alerts, R-41).
 #[tauri::command]
 #[specta::specta]
 pub fn card_command_pick(app: AppHandle, serial: u64, n: u8) {
-    let Some(step) = lock(&app).command.take_for(serial) else {
+    if !lock(&app).command.just_armed(Instant::now()) {
+        pick_command(&app, serial, n);
+    }
+}
+
+/// A pick on a command's choice card, by its number from 1: up to 3 to-dos, or the 5 times of a
+/// reminder.
+fn pick_command(app: &AppHandle, serial: u64, n: u8) {
+    let Some(step) = lock(app).command.take_for(serial) else {
         return;
     };
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let next = crate::voice_commands::pick(&app, step, n).await;
         next_command_card(&app, next);

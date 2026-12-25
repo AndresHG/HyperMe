@@ -7185,8 +7185,10 @@ remind_hour() {
 }
 # remind_set <title>: that to-do is on the list with a reminder.
 remind_set() { is_number "$(remind_at "$1")"; }
-# voice_pick <words>: the choice of a voice command's question that starts so, clicked.
+# voice_pick <words>: the choice of a voice command's question that starts so, clicked, past the half
+# second in which a click is taken for a double click on the card before.
 voice_pick() {
+  sleep 1
   [ "$(js pill "const b = [...document.querySelectorAll('.task.pick')].find((b) => b.querySelector('span').textContent.startsWith($(jq -n --arg t "$1" '$t')));
     if (b) b.click(); return !!b")" = true ]
 }
@@ -7253,7 +7255,7 @@ remind_me_by_voice() {
 # minutes ago, over one changed by voice since; then the one just added by voice; and with none of
 # them the card asks, and changes nothing before the answer.
 remind_me_of_it() {
-  local t=remind_me_of_it why at first="Water the ferns" second="Call the plumber" third="Ring the baker" up_asked up left_asked left said_asked said asks kept pick_asked pick
+  local t=remind_me_of_it why at first="Water the ferns" second="Call the plumber" third="Ring the baker" fourth="Wash the car" up_asked up left_asked left said_asked said asks kept pick_asked pick
   remind_begin
   at=$(alert_due 3)
   why=$(alert_put_off "$first" "$at" && alert_put_off "$second" $((at + 180)))
@@ -7268,6 +7270,10 @@ remind_me_of_it() {
     [ "$saw" != nothing ] || why="the second alert did not show"
     clear_pill
     until_n 10 alert_down "$second"
+    # One by voice since: the alert's to-do still goes first.
+    remind_say "Hyper, add a task to wash the car"
+    until_n 15 task_titled "$fourth"
+    clear_pill
     # The app sees that the alert left before the clock moves on.
     sleep 2
     alert_go $((at + 422)) || why="${why:-the clock did not move}"
@@ -7286,6 +7292,8 @@ remind_me_of_it() {
     said=$(remind_at "$third")
     clear_pill
     alert_go $((at + 1222)) || why="${why:-the clock did not move}"
+    # The card lists three at most.
+    task_act "$(task_id "$fourth")" drop
     pick_asked=$(alert_now)
     remind_say "Hyper, remind me of it on Friday"
     until_n 15 page_has pill "Which task?"

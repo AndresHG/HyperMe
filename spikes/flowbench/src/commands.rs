@@ -23,6 +23,8 @@
 //! private.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -45,8 +47,10 @@ use serde_json::{Value, json};
 use time::{Date, Month, PrimitiveDateTime, Time, UtcDateTime, UtcOffset};
 use tokio::time::Instant;
 
+use crate::allowance::Allowance;
 use crate::http::{ensure_ok, key_from_env};
 use crate::report;
+use crate::stage2::routed;
 use crate::stats::{median, percentile};
 
 /// Where a model runs: an OpenAI-compatible host, its key and the model.
@@ -527,6 +531,8 @@ struct Timed<'a, M> {
     asked: std::sync::atomic::AtomicBool,
     /// Time of a shared stage 2 answer, which this model did not wait for but the app would.
     borrowed_ms: Mutex<u64>,
+    /// With `--free-plan`, what spaces the requests and ends the run.
+    allowance: Option<&'a Allowance>,
 }
 
 impl<'a, M> Timed<'a, M> {
@@ -538,14 +544,21 @@ impl<'a, M> Timed<'a, M> {
             routing: None,
             asked: std::sync::atomic::AtomicBool::new(false),
             borrowed_ms: Mutex::new(0),
+            allowance: None,
         }
     }
 
-    fn took(&self, start: Instant) {
-        self.ms
-            .lock()
-            .unwrap()
-            .push(start.elapsed().as_millis() as u64);
+    /// The answer to `request`, and its time: the allowance's waits are not in it.
+    async fn ask<T, F>(&self, request: impl Fn() -> F) -> (Result<T, Error>, u64)
+    where
+        F: Future<Output = Result<T, Error>>,
+    {
+        if let Some(allowance) = self.allowance {
+            return allowance.ask(request).await;
+        }
+        let start = Instant::now();
+        let answer = request().await;
+        (answer, start.elapsed().as_millis() as u64)
     }
 
     fn total(&self) -> Option<u64> {
@@ -574,9 +587,8 @@ impl<M: CommandModel + Sync> CommandModel for Timed<'_, M> {
             self.note(&answer);
             return answer;
         }
-        let start = Instant::now();
-        let answer = self.model.classify(system, user).await;
-        let ms = start.elapsed().as_millis() as u64;
+        let model = self.model;
+        let (answer, ms) = self.ask(|| model.classify(system, user)).await;
         self.ms.lock().unwrap().push(ms);
         self.note(&answer);
         if let Some(routing) = self.routing {
@@ -591,9 +603,9 @@ impl<M: CommandModel + Sync> CommandModel for Timed<'_, M> {
         user: &str,
         tools: &[&Tool],
     ) -> Result<ModelAnswer, Error> {
-        let start = Instant::now();
-        let answer = self.model.call_tool(system, user, tools).await;
-        self.took(start);
+        let model = self.model;
+        let (answer, ms) = self.ask(|| model.call_tool(system, user, tools)).await;
+        self.ms.lock().unwrap().push(ms);
         self.note(&answer);
         answer
     }
@@ -620,6 +632,16 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    /// The verdicts on an answer. The others are the provider's failures.
+    const ANSWERED: [Verdict; 6] = [
+        Verdict::Right,
+        Verdict::WrongCount,
+        Verdict::WrongDay,
+        Verdict::WrongTool,
+        Verdict::Dictation,
+        Verdict::Invalid,
+    ];
+
     fn name(self) -> &'static str {
         match self {
             Verdict::Right => "right",
@@ -868,6 +890,24 @@ struct Outcome {
     checks_day: bool,
 }
 
+/// A run on a free plan: its allowance, and the file its answers are kept in, so that another
+/// start goes on from there.
+#[derive(Clone, Copy)]
+pub struct Free<'a> {
+    pub allowance: &'a Allowance,
+    pub kept: &'a Path,
+}
+
+/// What a run gives.
+pub struct Ran {
+    /// The report, in markdown.
+    pub report: String,
+    /// Cases with no answer yet, on a free plan.
+    pub left: usize,
+    /// The ids of the cases that were not right.
+    pub missed: Vec<String>,
+}
+
 pub struct Options<'a> {
     pub world: &'a World,
     pub fixtures: &'a [Fixture],
@@ -879,6 +919,8 @@ pub struct Options<'a> {
     pub prices: &'a Value,
     pub runs: u32,
     pub pace: Duration,
+    /// With `--free-plan`.
+    pub free: Option<Free<'a>>,
     /// The 0.1 speech times, release to final transcript, to add for release to card.
     pub stt_ms: &'a [u64],
     pub now: PrimitiveDateTime,
@@ -896,10 +938,13 @@ async fn one(
     context: &Context,
     fixture: &Fixture,
     routing: &Routing,
+    allowance: Option<&Allowance>,
 ) -> Outcome {
     let mut classifier = Timed::new(classifier);
     classifier.routing = Some(routing);
-    let fields = Timed::new(fields);
+    classifier.allowance = allowance;
+    let mut fields = Timed::new(fields);
+    fields.allowance = allowance;
     let before = fields.model.usage();
     let stages = Stages {
         registry: &world.registry,
@@ -909,7 +954,8 @@ async fn one(
         fallback: None,
         joined: None,
         // Long enough to score a slow model; the app's own deadline is counted in the report.
-        deadline: Duration::from_secs(60),
+        // With an allowance each request has its own minute, and the waits are long.
+        deadline: Duration::from_secs(if allowance.is_some() { 30 * 60 } else { 60 }),
     };
     let mut context = context.clone();
     context.selection = fixture.selection.clone();
@@ -917,7 +963,10 @@ async fn one(
     let understood = stages
         .understand(&command_words(&fixture.text), &context)
         .await;
-    let total_ms = start.elapsed().as_millis() as u64 + *classifier.borrowed_ms.lock().unwrap();
+    let total_ms = match allowance {
+        Some(_) => classifier.total().unwrap_or(0) + fields.total().unwrap_or(0),
+        None => start.elapsed().as_millis() as u64 + *classifier.borrowed_ms.lock().unwrap(),
+    };
     let after = fields.model.usage();
     let reason = match &understood {
         Understood::Failed(_) => {
@@ -949,8 +998,106 @@ async fn one(
     }
 }
 
-/// Runs the bench and returns the markdown report.
-pub async fn run(opts: Options<'_>) -> Result<String> {
+impl Outcome {
+    /// As a line of the file a free run keeps: numbers, a verdict and a tool, never the words.
+    fn kept(&self, id: &str, run: u32) -> Value {
+        json!({
+            "id": id, "run": run, "lang": self.lang, "verdict": self.scored.verdict.name(),
+            "tool": self.scored.tool, "day_right": self.scored.day_right, "reason": self.reason,
+            "input": self.tokens.input, "output": self.tokens.output, "fields_ms": self.fields_ms,
+            "classifier_ms": self.classifier_ms, "by_classifier": self.by_classifier,
+            "total_ms": self.total_ms, "checks_day": self.checks_day,
+        })
+    }
+
+    fn from_kept(line: &Value) -> Option<((String, u32), Outcome)> {
+        let text = |key: &str| line[key].as_str().map(str::to_owned);
+        let verdict = Verdict::ANSWERED
+            .into_iter()
+            .find(|v| line["verdict"] == v.name())?;
+        let outcome = Outcome {
+            lang: text("lang")?,
+            scored: Scored {
+                verdict,
+                tool: text("tool")?,
+                day_right: line["day_right"].as_bool(),
+            },
+            reason: text("reason"),
+            tokens: TokenUsage {
+                input: line["input"].as_u64()?,
+                output: line["output"].as_u64()?,
+            },
+            fields_ms: line["fields_ms"].as_u64(),
+            classifier_ms: line["classifier_ms"].as_u64(),
+            by_classifier: line["by_classifier"].as_bool()?,
+            total_ms: line["total_ms"].as_u64()?,
+            checks_day: line["checks_day"].as_bool()?,
+        };
+        Some(((text("id")?, line["run"].as_u64()? as u32), outcome))
+    }
+}
+
+/// The answers a free run kept, by case and run; none when it has not started.
+fn load_kept(path: &Path) -> Result<HashMap<(String, u32), Outcome>> {
+    if !path.exists() {
+        return Ok(HashMap::new());
+    }
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    raw.lines()
+        .map(|line| {
+            let line: Value = serde_json::from_str(line).unwrap_or_default();
+            Outcome::from_kept(&line)
+                .with_context(|| format!("{} has a line that is not a result", path.display()))
+        })
+        .collect()
+}
+
+fn keep(path: &Path, id: &str, run: u32, outcome: &Outcome) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let mut file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    writeln!(file, "{}", outcome.kept(id, run))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// The calls a free run still has to make for `fixtures`, before any invalid answer asked again:
+/// one for the fields, and one to the classifier when no keyword decides.
+pub fn calls_left(world: &World, fixtures: &[Fixture], kept: &Path) -> Result<usize> {
+    let kept = load_kept(kept)?;
+    Ok(fixtures
+        .iter()
+        .filter(|f| !kept.contains_key(&(f.id.clone(), 1)))
+        .map(|f| 1 + usize::from(routed(world, f)))
+        .sum())
+}
+
+/// The case file at `path` with only the cases `ids`.
+pub fn only(path: &Path, ids: &[String]) -> Result<String> {
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut doc: Value = serde_json::from_str(&raw).context("commands file is not JSON")?;
+    if let Some(cases) = doc["commands"].as_array_mut() {
+        cases.retain(|case| ids.iter().any(|id| case["id"] == id.as_str()));
+    }
+    Ok(serde_json::to_string_pretty(&doc)?)
+}
+
+/// Runs the bench. On a free plan it asks only the cases with no answer kept, and none once the
+/// allowance is over; a case cut short is asked whole in the next start.
+pub async fn run(opts: Options<'_>) -> Result<Ran> {
+    let mut kept = match opts.free {
+        Some(free) => load_kept(free.kept)?,
+        None => HashMap::new(),
+    };
+    let allowance = opts.free.map(|free| free.allowance);
+    let over = || allowance.is_some_and(|a| a.over().is_some());
+    let mut left = 0;
     let (_, classifier) = opts.classifier;
     classifier
         .warm()
@@ -976,10 +1123,29 @@ pub async fn run(opts: Options<'_>) -> Result<String> {
         for fixture in opts.fixtures {
             let routing: Routing = Mutex::new(HashMap::new());
             for (c, out) in opts.fields.iter().zip(outcomes.iter_mut()) {
+                if let Some(outcome) = kept.remove(&(fixture.id.clone(), run)) {
+                    out.push((fixture.id.clone(), run, outcome));
+                    continue;
+                }
+                if over() {
+                    left += 1;
+                    continue;
+                }
                 let outcome = one(
-                    opts.world, classifier, &c.model, &context, fixture, &routing,
+                    opts.world, classifier, &c.model, &context, fixture, &routing, allowance,
                 )
                 .await;
+                if over() {
+                    left += 1;
+                    continue;
+                }
+                if let Some(free) = opts.free {
+                    if Verdict::ANSWERED.contains(&outcome.scored.verdict) {
+                        keep(free.kept, &fixture.id, run, &outcome)?;
+                    } else {
+                        left += 1;
+                    }
+                }
                 // Ids, verdicts, reasons and times only: never the words or the fields.
                 println!(
                     "{:<12} run {run}  {:<44} {:<20} {:<16} {:>5} ms  {}",
@@ -995,7 +1161,17 @@ pub async fn run(opts: Options<'_>) -> Result<String> {
             tokio::time::sleep(opts.pace).await;
         }
     }
-    Ok(markdown(&opts, &outcomes))
+    let missed = outcomes
+        .iter()
+        .flatten()
+        .filter(|(_, _, o)| o.scored.verdict != Verdict::Right)
+        .map(|(id, _, _)| id.clone())
+        .collect();
+    Ok(Ran {
+        report: markdown(&opts, &outcomes),
+        left,
+        missed,
+    })
 }
 
 /// p50 / p90 by nearest rank, or a dash when there are no values.
@@ -1441,7 +1617,7 @@ mod tests {
             ReasoningWire::Effort("none".to_owned()),
         );
         let routing: Routing = Mutex::new(HashMap::new());
-        let outcome = one(&world(), &model, &fields, &context(), &fixture, &routing).await;
+        let outcome = one(&world(), &model, &fields, &context(), &fixture, &routing, None).await;
         assert!(outcome.classifier_ms.is_none(), "stage 1 decides");
         assert!(!outcome.by_classifier);
         assert!(outcome.fields_ms.is_some());
@@ -1506,7 +1682,7 @@ mod tests {
             };
             let routing: Routing = Mutex::new(HashMap::new());
             let model = chat(&base);
-            let outcome = one(&world(), &model, &model, &context(), &case, &routing).await;
+            let outcome = one(&world(), &model, &model, &context(), &case, &routing, None).await;
             handle.await.unwrap();
             assert_eq!(outcome.scored.verdict, verdict, "{remind:?} {title}");
         }
@@ -1709,6 +1885,7 @@ mod tests {
             &context(),
             &fixture("Hyper, add a task to check the mark today"),
             &routing,
+            None,
         )
         .await;
         assert_eq!(outcome.scored.verdict, Verdict::Failed);
@@ -1718,6 +1895,109 @@ mod tests {
         );
         assert_eq!(outcome.tokens, TokenUsage::default());
         handle.await.unwrap();
+    }
+
+    /// The provider's refusal at its limit, naming the seconds to wait.
+    fn limited(retry_after: &str) -> String {
+        let status = format!("429 Too Many Requests\r\nretry-after: {retry_after}");
+        testserver::response(&status, "application/json", "{}")
+    }
+
+    /// One start of a free run of `cases` against `answers`, its answers kept in `kept`.
+    async fn free_start(
+        cases: &[Fixture],
+        kept: &Path,
+        most: u32,
+        answers: Vec<String>,
+    ) -> (Ran, Allowance, usize) {
+        // The two models are warmed first.
+        let mut responses = vec![testserver::ok("application/json", "{}"); 2];
+        responses.extend(answers);
+        let (base, handle) = testserver::serve(responses).await;
+        let allowance = Allowance::new(Duration::ZERO, Duration::from_millis(100), most);
+        let fields = [Candidate {
+            label: "fields".to_owned(),
+            provider: "openai".to_owned(),
+            model: chat(&base),
+        }];
+        let ran = run(Options {
+            world: &world(),
+            fixtures: cases,
+            classifier: &("classifier".to_owned(), chat(&base)),
+            fields: &fields,
+            skipped: &[],
+            prices: &json!({}),
+            runs: 1,
+            pace: Duration::ZERO,
+            free: Some(Free {
+                allowance: &allowance,
+                kept,
+            }),
+            stt_ms: &[],
+            now: context().now,
+            time_zone: "Europe/Madrid".to_owned(),
+            app: "Slack".to_owned(),
+            dictionary: String::new(),
+        })
+        .await
+        .unwrap();
+        (ran, allowance, handle.await.unwrap().len() - 2)
+    }
+
+    /// Cases `ids`, all with words stage 1 decides, and a file of its own for their answers.
+    fn free_cases(name: &str, ids: &[&str]) -> (Vec<Fixture>, std::path::PathBuf) {
+        let cases = ids.iter().map(|id| Fixture {
+            id: (*id).to_owned(),
+            ..fixture("Hyper, add a task to check the mark today")
+        });
+        let file = format!("flowbench-{name}-{}.jsonl", std::process::id());
+        let kept = std::env::temp_dir().join(file);
+        let _ = std::fs::remove_file(&kept);
+        (cases.collect(), kept)
+    }
+
+    /// Spec 1291, AC-26, on a free plan: when the day's limit is reached half way the run ends
+    /// with what it has and asks nothing more; the next start asks only the rest.
+    #[tokio::test]
+    async fn a_used_up_free_plan_stops_and_the_next_start_goes_on() {
+        let (cases, kept) = free_cases("quota", &["a", "b", "c"]);
+        let right = || tool_answer("add_tasks", TODAY_TASK);
+
+        let answers = vec![right(), limited("3600")];
+        let (first, allowance, asked) = free_start(&cases, &kept, 9, answers).await;
+        assert_eq!((asked, allowance.answered(), first.left), (2, 1, 2));
+        assert!(allowance.over().is_some());
+        assert!(first.report.contains("| fields | 1 | 1 |"), "{}", first.report);
+
+        let answers = vec![right(), tool_answer("just_dictation", "{}")];
+        let (second, allowance, asked) = free_start(&cases, &kept, 9, answers).await;
+        assert_eq!((asked, allowance.answered(), second.left), (2, 2, 0));
+        assert_eq!(allowance.over(), None);
+        assert!(second.report.contains("| fields | 3 | 2 |"), "{}", second.report);
+        assert_eq!(second.missed, ["c"]);
+        std::fs::remove_file(&kept).unwrap();
+    }
+
+    /// Spec 1291, AC-26: a limit by the minute is waited out once, and the case is scored.
+    #[tokio::test]
+    async fn a_short_limit_is_waited_out() {
+        let (cases, kept) = free_cases("minute", &["a"]);
+        let answers = vec![limited("0.02"), tool_answer("add_tasks", TODAY_TASK)];
+        let (ran, allowance, asked) = free_start(&cases, &kept, 9, answers).await;
+        assert_eq!((asked, allowance.answered(), ran.left), (2, 1, 0));
+        assert!(ran.missed.is_empty());
+        std::fs::remove_file(&kept).unwrap();
+    }
+
+    /// Spec 1291, AC-26: a start sends no more requests than it said.
+    #[tokio::test]
+    async fn a_start_stops_at_its_most_requests() {
+        let (cases, kept) = free_cases("most", &["a", "b"]);
+        let answers = vec![tool_answer("add_tasks", TODAY_TASK)];
+        let (ran, allowance, asked) = free_start(&cases, &kept, 1, answers).await;
+        assert_eq!((asked, ran.left), (1, 1));
+        assert!(allowance.over().is_some());
+        std::fs::remove_file(&kept).unwrap();
     }
 
     // Issue #547: stage 3's tokens per case, priced per 1,000 commands.
@@ -1739,6 +2019,7 @@ mod tests {
             &context(),
             &fixture("Hyper, add a task to check the mark"),
             &routing,
+            None,
         )
         .await;
         handle.await.unwrap();
@@ -1792,6 +2073,7 @@ mod tests {
             &context(),
             &case,
             &routing,
+            None,
         )
         .await;
         let second = one(
@@ -1801,6 +2083,7 @@ mod tests {
             &context(),
             &case,
             &routing,
+            None,
         )
         .await;
         let requests = handle.await.unwrap();
@@ -1832,6 +2115,7 @@ mod tests {
                 &context(),
                 &case,
                 &routing,
+                None,
             )
             .await;
             assert_eq!(outcome.scored.verdict, Verdict::Failed);

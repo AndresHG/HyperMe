@@ -1308,7 +1308,7 @@ async fn act_on(app: &AppHandle, acting: Acting<'_>) -> Found {
                     now: AppClock.now(),
                     zone: &AppClock,
                     rules: &crate::tasks::command_rules(app, config),
-                    it: &crate::tasks::it(app),
+                    it: &crate::tasks::it(app, &open),
                 };
                 task_actions::plan(&call, &dates, &open, &heard)
             };
@@ -1323,6 +1323,11 @@ async fn act_on(app: &AppHandle, acting: Acting<'_>) -> Found {
                         "{count} open tasks match \u{201c}{name}\u{201d}: say a little more"
                     );
                     let (step, card) = notice_for(Some(&said), "Which task?", &line);
+                    Ok(Some((step, Some(card))))
+                }
+                Err(PlanError::WhichIt) => {
+                    let line = "HyperMe does not know which task you mean: say its name";
+                    let (step, card) = notice_for(Some(&said), "Which task?", line);
                     Ok(Some((step, Some(card))))
                 }
                 Err(PlanError::NotATaskTool(_)) => Ok(None),
@@ -1787,15 +1792,31 @@ pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandVi
         dropped(app, step);
         return None;
     };
-    let answered = usize::from(n)
-        .checked_sub(1)
-        .is_some_and(|choice| plan.answer(choice).is_ok());
-    if !answered || !plan.questions.is_empty() {
-        // A pick out of range changes nothing: the same card again.
-        let card = choose_card(&plan, &said);
+    if let Some(card) = answer(&mut plan, &said, n) {
         return Some((Step::Choose { plan, said }, card));
     }
     main(app, Step::Confirm { plan, said }).await
+}
+
+/// Answers the question of a choice card with its choice `n`, from 1. The card to show next: the
+/// next question's, or the same again for a pick out of range, which changes nothing.
+fn answer(plan: &mut Plan, said: &Said, n: u8) -> Option<CommandView> {
+    let choice = usize::from(n).checked_sub(1);
+    let picked = match plan.questions.first() {
+        Some(Question::WhichTask { candidates, .. }) => choice.and_then(|i| candidates.get(i)),
+        _ => None,
+    };
+    let picked = picked.map(|(_, title)| title.clone());
+    let answered = choice.is_some_and(|choice| plan.answer(choice).is_ok());
+    if answered && plan.questions.is_empty() {
+        return None;
+    }
+    let mut card = choose_card(plan, said);
+    // "When to remind you?" of the to-do just picked.
+    if let (Some(title), Some(Question::When { at: None, .. })) = (picked, plan.questions.first()) {
+        card.lines = vec![format!("\u{201c}{title}\u{201d}")];
+    }
+    Some(card)
 }
 
 /// Whether `tool` is switched off now, in the config as it is (R-27).
@@ -3747,6 +3768,32 @@ mod tests {
             assert_eq!(card.options.len(), 5);
             assert!(card.options[0].starts_with("In 30 minutes · "), "{card:?}");
         }
+    }
+
+    /// Spec 1291, AC-23, AC-25 (R-41, R-44): after "Which task?", the card that asks when names the
+    /// to-do that was picked.
+    #[test]
+    fn when_to_remind_names_the_to_do_picked() {
+        let choices = remind::choices(
+            time::UtcDateTime::UNIX_EPOCH,
+            &AppClock,
+            &hyperme_core::tasks::DayRules::default(),
+        );
+        let mut plan = which_report();
+        plan.change = Change::Update {
+            task: Pick::Asked,
+            update: hyperme_core::tasks::TaskUpdate::default(),
+            after: None,
+        };
+        plan.questions.push(Question::When {
+            at: None,
+            past: false,
+            choices,
+        });
+        let card = super::answer(&mut plan, &said(None), 2).unwrap();
+        assert_eq!(card.title, "When to remind you?");
+        assert_eq!(card.lines, ["\u{201c}Send the report\u{201d}"]);
+        assert!(super::answer(&mut plan, &said(None), 1).is_none());
     }
 
     fn which_report() -> Plan {

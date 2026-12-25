@@ -1089,7 +1089,31 @@ fn said_with(s: &Setup, up: &[String], at: UtcDateTime, choosing: bool) -> Said 
         ..Conditions::default()
     };
     let (input, rules) = (Input::default(), DayRules::default());
-    (s.runner.alerts).say(up, conditions, input, &FixedClock(at), &rules)
+    (s.runner.alerts).say(up, true, conditions, input, &FixedClock(at), &rules)
+}
+
+/// Spec 1291, AC-24 (R-42): the morning card has more to-dos than those whose moment waits, so it
+/// is not the alert "it" means: that is the last one said, or none. An alert's own card is.
+#[test]
+fn it_is_no_to_do_of_the_morning_card() {
+    use hyperme_core::alerts::{Conditions, Input};
+    let store = store("morning_it");
+    let id = block_on(store.add(due_task("Call Ana", 9, 5))).unwrap();
+    let mut s = setup(store, local(FRI, 9, 0), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    let at = local(FRI, 9, 5);
+    let up = alert_keys(&s, at);
+    let alerts = &s.runner.alerts;
+    let it = |own_card| {
+        let (conditions, input) = (Conditions::default(), Input::default());
+        let rules = DayRules::default();
+        alerts.say(&up, own_card, conditions, input, &FixedClock(at), &rules);
+        alerts.it(at, &[id, id + 1])
+    };
+    assert!(it(false).is_empty());
+    alerts.wrote_by_voice(&[id + 1], at);
+    assert_eq!(it(false), [id + 1]);
+    assert_eq!(it(true), [id]);
 }
 
 /// The keys of the alert there should be at `at`, with none on screen; empty for none.
@@ -1218,7 +1242,7 @@ fn a_pause_holds_an_alert_until_it_ends() {
             ..Conditions::default()
         };
         let (input, rules) = (Input::default(), DayRules::default());
-        let said = alerts.say(&[], conditions, input, &FixedClock(at), &rules);
+        let said = alerts.say(&[], false, conditions, input, &FixedClock(at), &rules);
         assert!(said.let_go.is_empty());
         said.alert.is_some()
     };

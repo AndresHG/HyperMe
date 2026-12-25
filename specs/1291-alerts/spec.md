@@ -374,7 +374,7 @@ A clause that needs a later slice is proved in that slice, by the same test grow
 
 - AC-23 (R-40, R-41): each sentence, in both languages, sets the reminder and no due time, "at 5" said at 14:00 being 17:00 today; two matches ask which. [check: e2e::remind_me_by_voice]
 - AC-24 (R-42): "recuérdamelo el jueves" with the alert up, 4 minutes after it, after a to-do added by voice, and with none of them: the right one, or the question. [check: e2e::remind_me_of_it]
-- AC-25 (R-43, R-44): the reader's table of phrases with the exact hour of each, 20 in each language, and today's table of due times and events unchanged; "jueves a las 8" is 8:00 and "jueves a las 8 de la tarde" 20:00; "luego", and "this afternoon" said at 17:00, open the choices. [check: dates::reads_reminders, e2e::later_with_no_time_asks]
+- AC-25 (R-43, R-44): the reader's table of phrases with the exact hour of each, 20 in each language, and today's table of due times and events unchanged; "jueves a las 8" is 8:00 and "jueves a las 8 de la tarde" 20:00; "luego", and "this afternoon" said at 17:00, open the choices. [check: remind::reads_reminders_in_english, remind::reads_reminders_in_spanish, commands_tasks::every_time_in_a_reminder_is_accounted_for, commands_tasks::no_time_in_a_reminder_asks_when, e2e::later_with_no_time_asks]
 - AC-26: the real model on those 40 phrases and on the existing set of commands: no command that worked before gets worse, and 38 of 40 right. A paid run, started with its count and cost known. [needs a person: P5] [record: docs/results/<date>-remind-me-phrases.md]
 
 **Slice 6**
