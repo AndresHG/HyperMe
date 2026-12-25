@@ -591,6 +591,35 @@ pub fn keep_pasting() -> Duration {
     Duration::from_millis(KEEP_PASTING.swap(0, std::sync::atomic::Ordering::SeqCst))
 }
 
+/// #1455: one page of History kept back after it was read, as a slow store would
+/// (`POST /rig/hold-history/on`, `/off`): 0 not asked for, 1 the next page will be held, 2 one is
+/// held. So a test does something while the page is on its way.
+static HOLD_HISTORY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The longest a page is held when a test never lets it go.
+const HOLD_HISTORY_MAX: Duration = Duration::from_secs(60);
+
+/// A page of History was read (`home::window::page_of`): waits here until the test lets it go, when
+/// one asked for that ([`HOLD_HISTORY`]). One page only; the others go through meanwhile.
+/// The quick panel's Dictations and the web sheet read through there too: a test that opens one
+/// while the hold is on may have it take the hold, and the panel would wait with it.
+pub fn hold_history_page() {
+    hold_while(&HOLD_HISTORY, HOLD_HISTORY_MAX);
+}
+
+/// Takes `hold` if it is asked for (1), says so (2), and waits until it is 0 or `most` passed.
+fn hold_while(hold: &std::sync::atomic::AtomicU8, most: Duration) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if hold.compare_exchange(1, 2, SeqCst, SeqCst).is_err() {
+        return;
+    }
+    let since = std::time::Instant::now();
+    while hold.load(SeqCst) == 2 && since.elapsed() < most {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = hold.compare_exchange(2, 0, SeqCst, SeqCst);
+}
+
 /// Spec 1049 AC-7: while on, the speech stand-in answers a forced end of utterance with
 /// Speechmatics' `Error` instead of the transcript (`POST /rig/speech-fault/on`, `/off`), so a
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
@@ -615,6 +644,9 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   paste makes; asking may settle the claims. 200; 503 with no answer.
 /// - `POST /rig/chat-read-fault/<on|off>`: the quick panel's reads of Chat fail, or read
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
+/// - `POST /rig/hold-history/<on|off>` (#1455): the next page of History, searched or not, is kept
+///   back once read, or let go ([`HOLD_HISTORY`]). 202, `{"hold_history": …}`.
+/// - `GET /rig/hold-history` (#1455): `held`, whether a page is kept back now. 200.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
 ///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
@@ -771,6 +803,23 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         CHAT_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"chat_read_fails": on}).to_string()));
+    }
+    // #1455: the next page of History is kept back, or let go ([`HOLD_HISTORY`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/hold-history/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        HOLD_HISTORY.store(u8::from(on), std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"hold_history": on}).to_string()));
+    }
+    if line.starts_with("GET /rig/hold-history ") {
+        let held = HOLD_HISTORY.load(std::sync::atomic::Ordering::SeqCst) == 2;
+        return Some(("200 OK", json!({"held": held}).to_string()));
     }
     // Spec 1049 AC-7: the speech stand-in fails its sessions from now on, or answers again
     // ([`SPEECH_FAULT`]).
@@ -3048,6 +3097,44 @@ reasoning = ["off"]
         assert_eq!(panels_key(), None);
         assert!(panel_request(&post("/rig/panels-key/both"), None).is_none());
         assert_eq!(panels_key(), None);
+    }
+
+    /// #1455: `POST /rig/hold-history/on` keeps the next page of History back, one page only, until
+    /// `/off`; `GET /rig/hold-history` says when it is held. Never let go, it ends by itself.
+    #[test]
+    fn the_rig_holds_one_page_of_history_until_let_go() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let held = || {
+            panel_request("GET /rig/hold-history HTTP/1.1\r\n\r\n", None)
+                .unwrap()
+                .1
+        };
+        hold_history_page(); // Not asked for: it does not wait.
+        let (status, body) = panel_request(&post("/rig/hold-history/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"hold_history":true}"#)
+        );
+        assert_eq!(held(), r#"{"held":false}"#);
+        let page = std::thread::spawn(hold_history_page);
+        for _ in 0..500 {
+            if held() == r#"{"held":true}"# {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(held(), r#"{"held":true}"#);
+        hold_history_page(); // Another page meanwhile goes through.
+        assert!(!page.is_finished());
+        let (_, body) = panel_request(&post("/rig/hold-history/off"), None).unwrap();
+        assert_eq!(body, r#"{"hold_history":false}"#);
+        page.join().unwrap();
+        assert_eq!(held(), r#"{"held":false}"#);
+        assert!(panel_request(&post("/rig/hold-history/maybe"), None).is_none());
+
+        let hold = std::sync::atomic::AtomicU8::new(1);
+        hold_while(&hold, Duration::from_millis(40));
+        assert_eq!(hold.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     /// Spec 1049 AC-7 (slice 5): `POST /rig/chat-read-fault/on` makes Chat's reads fail and
