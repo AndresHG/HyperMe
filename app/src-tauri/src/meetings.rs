@@ -31,9 +31,6 @@ use time::Date;
 /// Shows the section when it is exactly `1`, as `HYPERME_NATIVE_PANEL` does its panel.
 pub const SWITCH: &str = "HYPERME_MEETINGS";
 
-/// A meeting under this is offered for deletion (R-42).
-const SHORT_S: i64 = 20;
-
 /// One meeting in the list (R-49).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct MeetingListed {
@@ -81,6 +78,8 @@ pub struct MeetingPage {
     pub gaps: Vec<MeetingGap>,
     /// The last try to read its sound gave no reading.
     pub not_read: bool,
+    /// What that try found on each side, if it got to know. `sides` are of the text shown.
+    pub tried: Vec<MeetingSide>,
     /// Its sound is the only copy of what was said, so only the user deletes it.
     pub never_read: bool,
     /// The language it is read in: `es` or `en`.
@@ -336,13 +335,14 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         sound_gone: meeting.sound == Sound::Gone,
         worthless: match meeting.ended_ms {
             Some(_) if silent => "no_words",
-            Some(_) if listed.lasted < SHORT_S => "short",
+            Some(_) if meeting.is_short() => "short",
             _ => "",
         },
         lines: lines.filter_map(|item| line(item, &kept.guests)).collect(),
         sides: meeting.sides.iter().map(side).collect(),
         gaps: meeting.gaps.iter().map(gap).collect(),
         not_read: meeting.not_read.is_some(),
+        tried: meeting.tried.iter().map(side).collect(),
         never_read: meeting.ended_ms.is_some()
             && meeting.sound == Sound::Kept
             && meeting.reading.is_none(),
@@ -1116,6 +1116,7 @@ mod tests {
             sides: vec![],
             gaps: vec![],
             not_read: None,
+            tried: vec![],
         }
     }
 
@@ -1444,8 +1445,39 @@ mod tests {
         }
     }
 
+    /// AC-19 (R-30, R-42): when the reading failed, the page gets what that try found on each side,
+    /// apart from the sides of a text there was before. A long call with no sound, or one closed
+    /// after a crash whose length nobody knows, is not offered for deletion.
+    #[test]
+    fn a_failed_reading_shows_what_each_side_had() {
+        let failed = vec![step_line(Step::Read, StepState::Failed, true)];
+        let both = |me: Had, them: Had| {
+            [(TurnSide::Me, me), (TurnSide::Them, them)].map(|(side, had)| ReadSide { side, had })
+        };
+        for (lasted, worthless) in [(3_600_000, ""), (0, ""), (19_999, "short")] {
+            let mut call = meeting(MeetingCleanup::Cloud);
+            call.ended_ms = Some(call.start.started_ms + lasted);
+            call.reading = None;
+            call.not_read = Some("no sound".into());
+            call.tried = both(Had::NoFile, Had::SoundNoWords).to_vec();
+            let shown = page(&kept(call, failed.clone()), &config("cloud", ""), None);
+            let tried: Vec<_> = shown.tried.iter().map(|s| (s.side, s.had)).collect();
+            assert_eq!(tried, [("me", "no_file"), ("them", "sound_no_words")]);
+            assert!(shown.sides.is_empty() && shown.not_read);
+            assert_eq!(shown.state, "read_failed");
+            assert_eq!(shown.worthless, worthless, "{lasted} ms");
+        }
+
+        let mut again = meeting(MeetingCleanup::Cloud);
+        again.sides = both(Had::Words, Had::Words).to_vec();
+        again.tried = both(Had::SoundNoWords, Had::Silence).to_vec();
+        let shown = page(&kept(again, failed), &config("cloud", ""), None);
+        assert!(shown.sides.iter().all(|s| s.had == "words"));
+        assert_eq!(shown.tried[0].had, "sound_no_words");
+    }
+
     /// AC-19: what the store keeps of a call with one side missing and a gap in the other reaches
-    /// the page, with the text there is.
+    /// the page, with the text there is; and so does what a later try found, when it fails.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_missing_side_and_a_gap_reach_the_page() {
@@ -1497,6 +1529,25 @@ mod tests {
         );
         assert_eq!(shown.gaps.len(), 1);
         assert_eq!(shown.turns[0].words, "See you");
+        assert!(shown.tried.is_empty());
+
+        let run = store.begin(&id, Step::Read, "fake", "fake", true, 6);
+        let none = [TurnSide::Me, TurnSide::Them].map(|side| ReadSide {
+            side,
+            had: Had::NoFile,
+        });
+        let saved = store.save_not_read(&run.unwrap().unwrap(), &none, "no sound");
+        assert_eq!(saved, Ok(Saved::Yes));
+        let kept = Kept {
+            meeting: store.meeting(&id).unwrap().unwrap(),
+            steps: store.steps(&id).unwrap(),
+            ..kept
+        };
+        let shown = page(&kept, &config("cloud", ""), None);
+        let tried: Vec<_> = shown.tried.iter().map(|s| (s.side, s.had)).collect();
+        assert_eq!(tried, [("me", "no_file"), ("them", "no_file")]);
+        let had: Vec<_> = shown.sides.iter().map(|s| (s.side, s.had)).collect();
+        assert_eq!(had, [("me", "no_file"), ("them", "words")]);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
