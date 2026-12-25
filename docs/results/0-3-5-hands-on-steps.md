@@ -1,7 +1,7 @@
 # 0.3.5: every hands-on step, in one place
 
-No candidate yet. 0.3.5 ships what was merged since v0.3.4 (`CHANGELOG.md`, 0.3.5). Of its 29 steps,
-a machine runs 26, the owner two, and one (N-4) is a stop that stays red on purpose until the owner
+No candidate yet. 0.3.5 ships what was merged since v0.3.4 (`CHANGELOG.md`, 0.3.5). Of its 34 steps,
+a machine runs 31, the owner two, and one (N-4) is a stop that stays red on purpose until the owner
 has done N-6.
 
 How to read it: the format, columns and tags are those of
@@ -17,21 +17,29 @@ that answer as the real ones do. The owner's two steps use the owner's own copy.
 **The live steps stand or fall together.** They pass only if the live job's whole report does, so any
 check of `rig/live-checks.txt` that is red or not measured on both tries fails all of them. Ok on one
 of the two tries is enough, except for soak, idle and budgets, which the second try never runs.
+`live::panel_look` (N-15) compares with approved images that are not in `rig/look/` yet, `panel.png`
+and `panel-row.png`: until they are, it is not measured, and every live step fails with it.
 
 Shipped with no step here, and why:
 
 - #1301's other ways of starting a tool: `every_start_goes_through_the_one_place` reads the sources.
-- #1271, #1251 and #1163, faults of the panel that need two things within milliseconds: unit tests
+- #1271, #1251, #1163 and #1176, faults of the panel that need two things within milliseconds: unit tests
   force them, and `live::panel_closes_and_opens_again`, `live::panel_draft_follows_hyper` and
   `e2e::panel_letter_after_return` show that the app holds together. The live job must be green on
   the first two anyway.
-- The checks and the rig themselves (#1221, #1241, #1279, #810, #1277, #1331): nothing a person sees.
+- The checks and the rig themselves (#1221, #1241, #1279, #810, #1277, #1331) and
+  what CI runs when (PRs 1242, 1253 and 1423): nothing a person sees.
+- #1390's AC-4 and AC-5, a second paste or a voice edit within the 2 seconds: unit tests
+  (`pastes_of_two_inserters_restore_the_users_clipboard`,
+  `a_restore_due_during_the_copy_is_no_selection`,
+  `an_edit_right_after_a_paste_keeps_the_users_clipboard`). No check of the running app.
 
 ## What stops the release
 
 N-1, N-2, N-3 and N-5 were faults of the native panel, open when it was merged switched off (#1232).
 Each row is red by itself until its test passes on the candidate, so an exception for one never lifts
-another. #1330 fixes the four and turns the panel on. N-1's fault was also looked for in the motion
+another. Each is a criterion that failed, not an accepted limit: whether one may stay in 0.3.5 is the
+owner's decision, in the owner's own words in the candidate's record. #1330 fixes the four and turns the panel on. N-1's fault was also looked for in the motion
 recording of the code that will ship: with Reduce motion the hop shows in all 16 takes (run
 51696597885, 94e95fc).
 
@@ -42,8 +50,8 @@ fix goes into 0.3.5; if not, it waits for 0.4 (#1441).
 
 `version-gate.sh` does not stop for a person's step by itself. So N-4 names a test that does not
 exist, on purpose, because the gate is red for a name it cannot find. The row is removed only when
-the owner's answer to N-6 is written in N-6's row and the list has been read once more against
-`CHANGELOG.md`.
+the owner's answer to N-6 is written in N-6's row, the list has been read once more against
+`CHANGELOG.md`, and, if the owner saw the blink, the fix is in and the owner has done N-6 again.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -57,15 +65,20 @@ the owner's answer to N-6 is written in N-6's row and the list has been read onc
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-7 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-16 | A data folder as 0.3.4 leaves it, with Hyper moved from its first place | "Start HyperMe and click Hyper." | Hyper is where it was, and the native panel opens at 420 by 520 | MACHINE: E2E; the click goes through the bubble's own handler [run: e2e::panel_after_an_update_from_0_3_4] | — |
+| N-7 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-16 | Hyper's place as 0.3.4 saves it, and no panel size | "Start HyperMe and click Hyper." | Hyper is where it was, and the native panel opens at 420 by 520 | MACHINE: E2E; the click goes through the bubble's own handler [run: e2e::panel_after_an_update_from_0_3_4] | — |
 | N-8 | As N-7, the way back | The app installed | "Quit HyperMe and run `open --env HYPERME_NATIVE_PANEL=0 -a HyperMe`. Then quit it and open it as usual." | The old panel opens, still after HyperMe opens itself again. Opened as usual, it is the native one | MACHINE: E2E, on the copy installed on the runner [run: e2e::the_old_panel_opens_on_the_installed_app] | `CHANGELOG.md` |
 | N-9 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330) | To-dos and mail that wait | "Click Hyper, then the Chat tab, then To do." | Three tabs; To do lists its rows in order, and a to-do written meanwhile is there | MACHINE: E2E; the tabs are switched by the panel's own event, not by a click [run: e2e::panel_tabs_show_the_seed] | — |
 | N-10 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-6 | The panel open | "Drag Hyper across the screen for 10 seconds." | The panel stays at its distance from Hyper, changes side once and stays inside the screen | MACHINE: live check, real mouse and key events [run: live::panel_follows_drag] | — |
 | N-11 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), 5.3 | The panel open over another app | "Drag the panel's corner. Close it and open it again. Double-click the corner." | It changes size with its corner at Hyper still, opens again at that size, and the double-click brings back 420 by 520. The app in front keeps the keyboard | MACHINE: live check, real mouse and key events [run: live::panel_resizes_from_the_grip] | — |
-| N-12 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), R-40 | A size of your own | "Quit HyperMe, start it, and click Hyper." | The panel opens at your size | MACHINE: E2E [run: e2e::panel_opens_at_the_remembered_size] | — |
-| N-13 | [#1256](https://github.com/AndresHG/hyperme/issues/1256) (PR 1330) | The panel opened by a click, by ⌥Space, after a drag of Hyper, with Hyper hidden, over a Draft | "Click outside the panel." | It closes each time | MACHINE: live check, real mouse and key events [run: live::panel_click_outside_every_way] | — |
+| N-12 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), R-40 | A size of your own | "Quit HyperMe, start it, and click Hyper." | The panel opens at your size | MACHINE: E2E; the size is saved by the corner's own event, not by a drag (N-11 has the real one) [run: e2e::panel_opens_at_the_remembered_size] | — |
+| N-13 | [#1256](https://github.com/AndresHG/hyperme/issues/1256) (PR 1330) | The panel opened by ⌥Space, after a drag of Hyper, with Hyper hidden, over a Draft, and over that Draft once it came back | "Click outside the panel." | It closes each time | MACHINE: live check, real mouse and key events; the plain click on Hyper is `live::panel_click_outside`, in the same job [run: live::panel_click_outside_every_way] | — |
 | N-14 | [#1329](https://github.com/AndresHG/hyperme/issues/1329) (PR 1330) | The panel open | "Click the microphone in the ask box, speak, and click it again." | The words land in the box and wait for ↵; the microphone stays in its place | MACHINE: E2E, two real clicks; speech is a stand-in [run: e2e::panel_microphone_dictates] | — |
 | N-15 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-12 | The panel open; a mail row under the pointer | "Look at the panel and at the grown row." | They match their approved images | MACHINE: live check, from captures of the window [run: live::panel_look] | — |
+| N-30 | As N-7, AC-7 | Three dictations, the newest one failed | "In Dictations, click one. Press Retry on the failed one. Double-click one." | The click copies it and says "Copied"; the retried one gets its words; the double-click opens it in History | MACHINE: E2E, through the panel's own events, not real clicks [run: e2e::panel_dictation_actions] | — |
+| N-31 | As N-7, AC-8 | An overdue to-do | "Tick it, press ⌘Z, and tick it again." | It is done, open again, then done and folded into "1 done" | MACHINE: E2E, through the panel's own events [run: e2e::panel_tick_and_undo] | — |
+| N-32 | As N-7, AC-8 | A mail that waits for a reply | "Select the mail with ↓ and choose Reply." | The row shows Reply, Draft and ⋯; Reply opens that mail in Gmail, and nothing is sent or written | MACHINE: E2E; the rig records the address in place of opening the browser [run: e2e::panel_mail_row_actions] | — |
+| N-33 | As N-7, AC-10 | The panel open on To do | "Type a question in the ask box and press ↵." | The panel goes to Chat and the answer appears there as it is written | MACHINE: E2E; the model is a stand-in [run: e2e::panel_ask_reaches_chat] | — |
+| N-34 | As N-7, AC-10b | Hyper hidden while idle | "Press ⌥Space, then press it again." | The panel opens with the cursor in the box and Hyper stays hidden; the second press closes it | MACHINE: E2E, through the shortcut's own handler [run: e2e::panel_shortcut_hyper_hidden] | — |
 
 ## Dictation, History and Commands
 
@@ -73,11 +86,11 @@ the owner's answer to N-6 is written in N-6's row and the list has been read onc
 | --- | --- | --- | --- | --- | --- | --- |
 | N-16 | [#1266](https://github.com/AndresHG/hyperme/issues/1266) (PR 1313) | Hyper hidden, just after a start, the app's main thread held for 2 s | "Dictate a sentence." | It is pasted, not only copied | MACHINE: E2E [run: e2e::the_first_dictation_pastes_while_the_app_is_busy] | — |
 | N-17 | [#1390](https://github.com/AndresHG/hyperme/issues/1390) AC-1, AC-2 (PR 1391) | Something copied before; the app in front busy for 1.2 s when the paste comes | "Dictate a sentence." | The sentence is in the app, and what was copied before is back afterwards | MACHINE: live check, real mouse and key events [run: live::busy_app_gets_the_dictation] | — |
-| N-18 | #1390 AC-3 (PR 1391) | As N-17 | "Copy something else right after the dictation." | What you copied stays on the clipboard | MACHINE: live check, real mouse and key events [run: live::a_copy_after_a_dictation_is_kept] | — |
-| N-19 | #1390 AC-6 (PR 1391) | As N-17 | "Quit HyperMe right after a dictation." | What was copied before is back | MACHINE: live check, real mouse and key events [run: live::quitting_puts_the_clipboard_back] | — |
+| N-18 | #1390 AC-3 (PR 1391) | Something copied before | "Copy something else right after the dictation." | What you copied stays on the clipboard | MACHINE: live check, real mouse and key events [run: live::a_copy_after_a_dictation_is_kept] | — |
+| N-19 | #1390 AC-6 (PR 1391) | Something copied before | "Quit HyperMe right after a dictation." | What was copied before is back | MACHINE: live check, real mouse and key events [run: live::quitting_puts_the_clipboard_back] | — |
 | N-20 | [#1273](https://github.com/AndresHG/hyperme/issues/1273) (PR 1304) | 1,000 dictations in History | "Flick down, then up, fast." | No row jumps, overlaps or goes blank | MACHINE: live check, real mouse and key events (trackpad) [run: live::history_flick_keeps_place] | — |
 | N-21 | As N-20 | As N-20 | "Flick up to the start of the list." | It ends on the newest dictation, with nothing moving after it | MACHINE: live check, real mouse and key events (trackpad) [run: live::history_flick_reaches_top] | — |
-| N-22 | [#1333](https://github.com/AndresHG/hyperme/issues/1333) (PR 1353) | History turned off, 120 failed dictations | "Open History, delete the newest, and scroll to the end." | The first page says "Scroll for more"; the oldest is listed at the end | MACHINE: E2E [run: e2e::history_off_loads_in_pages] | `app/web/src/home/History.svelte` |
+| N-22 | [#1333](https://github.com/AndresHG/hyperme/issues/1333) (PR 1353) | History turned off, 120 failed dictations | "Open History, delete the newest, and scroll to the end." | The first page says "Scroll for more"; the deleted row goes and the next page loads without a scroll; the oldest is listed at the end | MACHINE: E2E [run: e2e::history_off_loads_in_pages] | `app/web/src/home/History.svelte` |
 | N-23 | [#1345](https://github.com/AndresHG/hyperme/issues/1345) (PR 1346) | A to-do with no due time | "Type a command that gives it one, then press Undo on the Commands page." | The due time is gone | MACHINE: E2E; the command is typed and Undo is pressed on the real page [run: e2e::the_commands_page_undoes_a_first_due_time] | — |
 
 ## Links, folders and restarts (#1301, checked for #1318, PR 1320)
@@ -90,11 +103,12 @@ The first four run the command behind the button, not the button.
 | N-25 | #1318 AC-2 | — | "Settings: Show in Finder." | Finder shows the folder | MACHINE: E2E [run: e2e::show_in_finder_opens_the_folder] | — |
 | N-26 | #1318 AC-3 | — | "Save a problem report." | The file is where the save panel says, whole | MACHINE: E2E [run: e2e::a_saved_report_is_where_the_panel_says] | — |
 | N-27 | #1318 AC-4 | The app installed | "Relaunch HyperMe." | It quits and opens again, once | MACHINE: E2E, on the copy installed on the runner [run: e2e::relaunch_opens_hyperme_again] | — |
-| N-28 | #1318 AC-4, AC-5 | An older version installed, and an update signed with a key made for the run | "Menu: Check for updates…, then Install." | The new version is installed and opens again | MACHINE: E2E, on the copy installed on the runner; the real key is used only on release day [run: e2e::the_install_button_updates_and_opens_hyperme_again] | — |
+| N-28 | #1318 AC-4, AC-5 | The candidate installed, and the same build stamped 99.0.0 on offer, signed with a key made for the run | "Menu: Check for updates…, then Install." | 99.0.0 is installed and opens again, once | MACHINE: E2E, on the copy installed on the runner; the real key is used only on release day. Install in 0.3.4 itself is not pressed; the update test (the gate's R-5) installs over 0.3.4 with its own small updater [run: e2e::the_install_button_updates_and_opens_hyperme_again] | — |
 
 ## The owner's sitting
 
-Two steps, on the installed candidate, once every machine step above has passed. N-6 comes first.
+Two steps, on the installed candidate, once every machine step above but N-4 has passed. N-6 comes
+first.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |

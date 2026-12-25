@@ -8,15 +8,17 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [0.3.5] - not yet released
 
-The quick panel is a native Mac panel: it moves with Hyper, changes size and keeps it. Dictations
-reach an app that is busy when they are pasted, and History no longer jumps when you scroll up fast.
+The quick panel is a native Mac panel: it moves with Hyper, changes size and keeps it. A busy app now
+has 2 seconds to take a dictation, and History no longer jumps when you scroll up fast.
 
 ### Changed
 
-- The quick panel (a click on Hyper, or ⌥Space) is a native Mac panel. It moves with Hyper when you
-  drag it, changes size from its corner, and has three tabs: To do, Chat and Dictations. Hyper stays
-  where you left it. For this version only, the old panel is still there: quit HyperMe, then run
-  `open --env HYPERME_NATIVE_PANEL=0 -a HyperMe` (#1049).
+- The quick panel (a click on Hyper, or ⌥Space) is a native Mac panel. It stays open and moves with
+  Hyper when you drag it, and changes size from its corner. Today and Waiting are now one tab, To do,
+  so there are three: To do (⌘1), Chat (⌘2) and Dictations (⌘3). To do shows at most ten rows; the
+  rest are in Home. Hyper stays where you left it. For this version only, the old panel is still
+  there: quit HyperMe, then run `open --env HYPERME_NATIVE_PANEL=0 -a HyperMe`. It lasts until you
+  quit HyperMe and open it as usual (#1049).
 - After a dictation, what you had copied before comes back after 2 seconds; it was half a second.
   Until then, ⌘V pastes the dictation again. Something you copy yourself in those seconds stays
   (#1390).
@@ -24,7 +26,8 @@ reach an app that is busy when they are pasted, and History no longer jumps when
 ### Fixed
 
 - A dictation could be missing from an app that was busy when it was pasted: the app read the
-  clipboard after your earlier copy was already back (#1390).
+  clipboard after your earlier copy was already back. An app that stays busy for more than 2 seconds
+  can still miss it; with history on, the words are in History (#1390, #1412).
 - With Hyper hidden, the first dictation after a start often ended as "Copied" instead of being
   pasted (#1266).
 - A fast flick up through History no longer makes the rows jump and come back (#1273).
