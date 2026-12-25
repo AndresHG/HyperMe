@@ -1,8 +1,9 @@
 # 0.3.5: every hands-on step, in one place
 
-No candidate yet. 0.3.5 ships what was merged since v0.3.4 (`CHANGELOG.md`, 0.3.5). Of its 39 steps,
-a machine runs 36 (N-35 also needs a reading by the coordinator on the owner's Mac), the owner two,
-and one (N-4) is a stop that stays red on purpose until the owner has done N-6.
+The candidate is 272bcbd2ffa276c89b3a18c5fa27ff5ef97a3be5. 0.3.5 ships what was merged since v0.3.4
+(`CHANGELOG.md`, 0.3.5). Of its 37 steps, a machine runs 35 and the owner two. N-4, a stop that was red
+on purpose until the owner had done N-6, and N-35, the panel's memory and CPU, left on 25 December 2026:
+why is written before the owner's sitting.
 
 How to read it: the format, columns and tags are those of
 [0.3.1's steps file](0-3-1-hands-on-steps.md). A step tagged `[run: …]` is run by a machine: an E2E
@@ -42,7 +43,13 @@ Shipped with no step here, and why:
   `a_restore_due_during_the_copy_is_no_selection`,
   `an_edit_right_after_a_paste_keeps_the_users_clipboard`). No check of the running app.
 
-## What stops the release
+- #1567, what Settings > Privacy says a command and a question send: a page test reads the words
+  (`app/ui-tests/pages.spec.mjs`, AC-4). It is text only; what HyperMe sends did not change.
+- #1493, ⌥Space also types a space into the app in front: not fixed, a known issue in `CHANGELOG.md`.
+- #1412, an app busy for more than 2 seconds can still miss a dictation: a limit that `CHANGELOG.md`
+  states, with the words in History.
+
+## What stopped the release, as it was written before the sitting
 
 N-1, N-2, N-3 and N-5 were faults of the native panel, open when it was merged switched off (#1232).
 Each row is red by itself until its test passes on the candidate, so an exception for one never
@@ -88,8 +95,6 @@ it. When the row goes, one line here names the three results.
 | N-2 | [#1239](https://github.com/AndresHG/hyperme/issues/1239) (spec 1049, AC-5) | Native panel on, the panel open, also at a very tall and a very wide size | "Drag Hyper across the screen and let go." | When the panel's side has less room than 360 by 400 pt and the other side has enough, the panel changes side. In #1232's code it can shrink to a few points and end partly outside the usable area | MACHINE: a geometry test [run: panel_very_tall_or_very_wide_hops_when_its_side_is_unusable] | — |
 | N-3 | [#1235](https://github.com/AndresHG/hyperme/issues/1235), only its point on a fast drag after a hop (spec 1049, AC-5) | Native panel on, the panel open | "Throw Hyper across the screen and straight back in under half a second." | The panel stays inside its margin. In #1232's code it can slip past it when its side has no room at all, and stays there until Hyper moves after the 400 ms hold, or is let go | MACHINE: simulated drags [run: panel_thrown_to_the_edge_and_back_stays_inside] | — |
 | N-5 | As N-2 | As N-2, on a real screen | "Drag Hyper to where the panel's side is too small to use." | The panel changes side | MACHINE: live check, real mouse events [run: live::panel_hops_when_unusable] | — |
-| N-35 | [#1458](https://github.com/AndresHG/hyperme/issues/1458): the panel's memory and CPU (spec 1049, AC-14, R-20 and R-21) | The candidate's commit; on the owner's Mac, during the owner's short test with the candidate | **Open.** `panel-idle.yml` and `idle-check.yml`, started by hand on the candidate, with no pointer or key event. On the owner's Mac the coordinator only reads memory and CPU of the candidate's process, by its pid, with the panel closed and with it open, saying whether its WebKit helpers are counted | Never opened: within 1 MB of 0.3.4. Open: grows no more than the web panel did, and 12 MB at most; CPU within 0.02 points of Hyper alone. 30 s after it closes: within 2 MB of before | MACHINE: two hosted runs, and the coordinator's reading; how the row leaves is written above [not automated: #1458] | — |
-| N-4 | This file | — | "Read the list of 0.3.5 against `CHANGELOG.md`." | Every change of 0.3.5 has its step here, or a line that says why not | MACHINE: the session that puts the release together [run: the_list_of_0_3_5_is_complete] | — |
 
 ## The quick panel
 
@@ -139,6 +144,16 @@ The first four run the command behind the button, not the button.
 | N-27 | #1318 AC-4 | The app installed | "Relaunch HyperMe." | It quits and opens again, once | MACHINE: E2E, on the copy installed on the runner [run: e2e::relaunch_opens_hyperme_again] | — |
 | N-28 | #1318 AC-4, AC-5 | The candidate installed, and the same build stamped 99.0.0 on offer, signed with a key made for the run | "Menu: Check for updates…, then Install." | 99.0.0 is installed and opens again, once | MACHINE: E2E, on the copy installed on the runner; the real key is used only on release day. Install in 0.3.4 itself is not pressed; the update test (the gate's R-5) installs over 0.3.4 with its own small updater [run: e2e::the_install_button_updates_and_opens_hyperme_again] | — |
 
+N-4 and N-35 left on 25 December 2026, on the coordinator's word.
+
+- **N-4:** N-6 is answered below. The list was read again against `CHANGELOG.md`; that added the lines on
+  #1567, #1493 and #1412 above. The owner asked for no change.
+- **N-35:** its three results are in
+  [2026-12-25-quick-panel-native-memory.md](2026-12-25-quick-panel-native-memory.md). `panel-idle.yml` is
+  red on two limits, which the owner accepted for 0.3.5 because the memory does not pile up (#1590).
+  `idle-check.yml` against 0.3.4 is green. On the owner's Mac the app's own process read 37 MB with the
+  panel never opened, open, and 30 s after it closed.
+
 ## The owner's sitting
 
 Two steps, on the installed candidate, once every machine step above but N-4 and N-35 has passed.
@@ -146,5 +161,5 @@ N-6 comes first. The coordinator takes N-35's reading on the owner's Mac during 
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-6 | [#1441](https://github.com/AndresHG/hyperme/issues/1441): the hop, and [#1243](https://github.com/AndresHG/hyperme/issues/1243): the shadow (spec 1049, 5.2) | On the Mac's own screen, not an external one; Reduce motion off, the quick panel open, N-5 passed | **Open.** "Drag Hyper slowly across the whole screen until the panel changes side, then back, a few times. Then make the panel as tall as it goes, by dragging its corner farthest from Hyper, and drag Hyper slowly up and down the screen." | The panel is on its new side at once and fades in, in about a tenth of a second. Its shadow comes back a moment later, as after opening. The tall panel gets shorter as its side runs out of room, then changes side and may be taller there: that is meant. Say if you see a blink, a faint leftover on the old side, or a shadow that comes too late. In about half of the recordings on GitHub's virtual Mac one faint frame, about 17 ms, showed on the old side | Taste; N-5 has already checked that the panel changes side [person: P3] | — |
-| N-29 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-17 | N-6 done | "Use the quick panel as you do every day: open it, change tab, rest the pointer on a mail row, change its size, close it." | It opens and closes softly, the row grows under the pointer, and nothing feels slow or jumps | Taste; the steps above have already checked that each works [person: P3] | — |
+| N-6 | [#1441](https://github.com/AndresHG/hyperme/issues/1441): the hop, and [#1243](https://github.com/AndresHG/hyperme/issues/1243): the shadow (spec 1049, 5.2) | On the Mac's own screen, not an external one; Reduce motion off, the quick panel open, N-5 passed | "Drag Hyper slowly across the whole screen until the panel changes side, then back, a few times. Then make the panel as tall as it goes, by dragging its corner farthest from Hyper, and drag Hyper slowly up and down the screen." | The panel is on its new side at once and fades in, in about a tenth of a second. Its shadow comes back a moment later, as after opening. The tall panel gets shorter as its side runs out of room, then changes side and may be taller there: that is meant. Say if you see a blink, a faint leftover on the old side, or a shadow that comes too late. In about half of the recordings on GitHub's virtual Mac one faint frame, about 17 ms, showed on the old side | Taste; N-5 has already checked that the panel changes side [person: P3] | The owner's answer, 25 December 2026: "Todo se ve bien" (one answer to one question that covered N-6 and N-29) |
+| N-29 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-17 | N-6 done | "Use the quick panel as you do every day: open it, change tab, rest the pointer on a mail row, change its size, close it." | It opens and closes softly, the row grows under the pointer, and nothing feels slow or jumps | Taste; the steps above have already checked that each works [person: P3] | The owner's answer, 25 December 2026: "Todo se ve bien" (one answer to one question that covered N-6 and N-29) |
