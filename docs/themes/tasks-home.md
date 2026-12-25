@@ -73,7 +73,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
   [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
   first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run; the
-  rules and storage of Remind me later (3a) are built too, with nothing on screen that uses them yet;
+  Remind me later is built in Home and the quick panel (3a, 3b), not yet run on a Mac, and the alert's own
+  choices and the voice are not;
   so are the reading, storage and rules of Google's reminders (6a), whose card is still to do; the rest
   is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
@@ -90,7 +91,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   decides nothing itself. What came with the lid shut, during a dictation or with nobody there waits,
   and speaks when it can.
 
-  Put-off to-dos sit below the active ones with a small separation and no sections. An alert is
+  Put-off to-dos sit below the active ones with a small separation and no sections. What a row can do
+  to its reminder is in one place, `app/src-tauri/src/tasks/put_off.rs`, which Home's `tasks_act` and the
+  quick panel both call; each of its changes keeps what undoes it, for ⌘Z. An alert is
   always Hyper's own, never a macOS notification. How it looks and moves is
   [spec 1276](../../specs/1276-hyper-moves/spec.md). Taken in the spec and not named in the
   question he answered, so his to overrule: no sound, declined events stay silent, "Remind me

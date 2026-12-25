@@ -481,6 +481,11 @@ right ("↵ Review"). ⌘K on a row shows its other actions.
 One queue instead of separate "needs you" and "to do" lists is our choice. It follows from the
 safety rule, where everything outbound waits for a yes.
 
+A to-do put off with **Remind me later**, or planned for another day, stays in the same list, below a
+thin line and with no heading ([spec 1291](../specs/1291-alerts/spec.md), R-20 to R-34). It is quieter,
+says at its end when it comes back, and a click on it offers new times and Bring back now. When it comes
+back it is the first of today's. Home and the quick panel show three of them and say how many more.
+
 ### The command bar
 
 ⌘K anywhere in Home opens one command bar: jump to a view, search history, run an action, or open

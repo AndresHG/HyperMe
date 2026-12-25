@@ -178,6 +178,11 @@ its minute under a locked screen, was let go for good.
   `morning_card_counts_as_the_alert`, `an_alert_never_covers_an_answer`,
   `a_join_passes_a_draft_and_no_word_is_lost`, and the two of `rig-live.sh`.
 - AC-10, on a Mac that really sleeps.
+- HyperMe closed and opened again with an alert waiting, end to end: only the rule and the store are tested.
+- A live check of the real last input (`presence::last_input`) and of the lost-unlock guard
+  (`native_bubble`'s `check_away`): the rig build replaces the first and leaves out the second.
+- AC-34's `job::idle_reads_nothing`, which the spec names and nobody has written, and its idle
+  measurement in `docs/results`.
 
 ## Slice 3: Remind me later
 
@@ -209,7 +214,7 @@ Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_
 
 ### 3b, its rules, built on `feat/1291-later-choices` (24 December 2026)
 
-Nothing in the app uses them yet; the pages, the keys and the list below the line come with the rest of 3b.
+The rest of 3b, below, uses them.
 
 - `crates/hyperme-core/src/commands/remind.rs`: `read` (the words of R-21 and R-43, for the field and for
   slice 5's voice), `choices` (1 to 5 of R-20, each with its time) and `shown` (how a time is written).
@@ -223,7 +228,7 @@ Nothing in the app uses them yet; the pages, the keys and the list below the lin
   "12 de la mañana", are not guessed: `NotRead`. An hour written "05:30" is that hour, not 17:30.
 - "0 At 16:00" is the alert's own (slice 4), and the hour of a day with none stays 9:00 until slice 7.
 
-For 3b, from the review of 3a:
+From the review of 3a, for 3b (what is still open of them is in the next section):
 
 - `later_days` in `tasks/today.rs` still groups by day under the Later heading, and has no words for a
   to-do that comes back today.
@@ -235,6 +240,32 @@ For 3b, from the review of 3a:
   guard compares the instant.
 - A reminder answered at 15:55 also silences a due time then changed to 16:03, as R-2 is written. Decide
   whether a due time just given should alert.
+
+### 3b, what the user sees, built on `feat/1291-remind-me-later` (25 December 2026)
+
+- `app/src-tauri/src/tasks/put_off.rs`: what `tasks_act` does with `remind` (a digit), `remind_words`,
+  `remind_day`, `bring_back` and `put_back`, and `tasks_remind_choices`. One undo for each change, kept
+  while the app runs; it is refused, "Edited since", when the to-do changed after it.
+- Home: `TaskRow.svelte` (the choices in ⋯'s place, the field, a row below the line), `Today.svelte` (the
+  list below the line), `lib/remind.ts` (⌘Z). Calendar's rows have it too.
+- Quick panel: `panel_todo.rs`, `quick_panel.rs` and the Swift package. A to-do's row grows to show
+  "Remind me later" and ⇧↵ opens it; the choices are a menu; "Pick a day and time" uses the ask box, whose
+  own words come back after, with a small calendar. The model gains `back`, `remind` and `pick`
+  ([interface](../1049-quick-panel-native/interface.md)).
+- Today's numbers, the morning card and Chat's day leave out what is put off; a to-do that is back keeps
+  its due mark on the morning card.
+- Chosen here because the spec does not say: a day of the calendar is 9:00 at once; ⌘Z in Home takes back
+  only what this menu did, the latest first; "n more" in the panel counts both parts of the list; Not now
+  on a mail does not hide its reminder.
+- Checks: `tasks/tests.rs`, `panel_todo.rs`, `quick_panel.rs`, `QuickPanelTests.swift`, the pages
+  `home-today-remind-me-later` and `today with put-off to-dos`, and in the start `cards`:
+  `put_off_from_home`, `put_off_to_a_chosen_day`, `put_off_from_the_panel`, `put_off_below_the_line`,
+  `put_off_comes_back_once`, `a_due_time_by_voice_brings_it_back`. The Rust, the Swift and the E2E tests
+  have not run yet.
+- Left: the approved images (`today-put-off`, `panel-todo-put-off`), made on a hosted Mac; the choices on
+  the alert itself (slice 4); by voice (slice 5).
+- Known and left, rare: after a change of zone ⌘Z may say "Edited since"; a reminder answered at 15:55 also
+  silences a due time then changed to 16:03; the undo does not outlive a restart of the app.
 
 ## Slice 6: meetings with Google's reminders
 
