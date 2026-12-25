@@ -2567,6 +2567,57 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// #1329, AC-1 (e2e run 51701225362: a letter after a click in the margin replaced the dictated
+    /// words): a click in the box beside its text, which reaches the box and not its editor, puts
+    /// the caret at the nearest letter and selects nothing; a drag from there selects as it goes.
+    func testAClickBesideTheBoxsTextKeepsItsWords() throws {
+        let words = "The meeting moved to Friday."
+        let (c, field, editor) = try boxWithCursor()
+        let panel = try XCTUnwrap(c.panel)
+        type(editor, words)
+        panel.layoutIfNeeded()
+        let box = field.bounds
+        func event(_ kind: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: kind, location: field.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        func press(_ point: NSPoint) throws {
+            let view = panel.panelView
+            XCTAssertTrue(
+                view.hitTest(view.convert(point, from: field)) === field, "the click reaches the box, not its editor")
+            // AppKit's own path waits for the release.
+            NSApp.postEvent(try event(.leftMouseUp, point), atStart: false)
+            field.mouseDown(with: try event(.leftMouseDown, point))
+            while NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil {}
+        }
+        let left = NSPoint(x: 3, y: box.midY)
+        // Left of the first letter, and above and below the line, past its last letter.
+        let past = box.maxX - QuickPanelAskCell.trailing - 10
+        for (point, caret) in [(left, 0), (NSPoint(x: past, y: 2), 28), (NSPoint(x: past, y: box.maxY - 2), 28)] {
+            editor.setSelectedRange(NSRange(location: 5, length: 0))
+            events = []
+            try press(point)
+            XCTAssertTrue(field.currentEditor() === editor, "the box keeps the cursor")
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: caret, length: 0), "a click at \(point)")
+            XCTAssertEqual(edited.last?["caret"] as? Int, caret, "Rust hears the caret")
+        }
+        try press(left)
+        type(editor, "x")
+        XCTAssertEqual(editor.string, "x" + words, "a letter after the click loses none of the words")
+        try press(left)
+        field.mouseDragged(with: try event(.leftMouseDragged, NSPoint(x: past, y: box.midY)))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 29), "a drag from the margin selects")
+        // An accent or an input method's text is unfinished: a click beside it leaves it alone.
+        editor.setSelectedRange(NSRange(location: 29, length: 0))
+        editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try press(left)
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, "x" + words + "´")
+        editor.unmarkText()
+        c.apply(.close(cause: 0))
+    }
+
     /// 5.5, 7.6: ↵ sends `ask_submit` (kind 4) with the text and whether the key repeats; ⇧↵ and
     /// ⌃↵ make a new line in the box and are never sent.
     func testReturnSubmitsAndShiftReturnMakesANewLine() throws {
