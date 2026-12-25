@@ -366,7 +366,10 @@ fn main() {
             tasks::start(app.handle());
             // Spec 1293: Meetings, behind its switch; it keeps its rows beside the to-dos.
             #[cfg(target_os = "macos")]
-            meetings::init(app.handle(), meetings::on());
+            {
+                meetings::sign::install(app.handle(), meetings::on());
+                meetings::init(app.handle(), meetings::on());
+            }
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());

@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::sync::OnceLock;
 
 use objc2::MainThreadMarker;
+use objc2_app_kit::{NSStatusItem, NSWindowOcclusionState};
 use objc2_core_foundation::{CFRunLoop, kCFRunLoopCommonModes};
 
 /// The button's place, or [`LINE`], and the serial of the model it was drawn from.
@@ -53,6 +54,20 @@ pub fn on_main(f: impl FnOnce() + Send + 'static) {
     // `Send`, and is run once, on the main thread; both functions may be called from any thread.
     unsafe { main.perform_block(kCFRunLoopCommonModes.map(|mode| &**mode), Some(&block)) };
     main.wake_up();
+}
+
+/// Whether the menu bar's icon can be seen now, by macOS's own answer: no when the user took it out
+/// of the menu bar, when it has no room there, and when an app in full screen hides the bar.
+pub fn icon_shows(icon: &NSStatusItem) -> bool {
+    let window = MainThreadMarker::new()
+        .and_then(|main| icon.button(main))
+        .and_then(|button| button.window());
+    icon.isVisible()
+        && window.is_some_and(|window| {
+            window
+                .occlusionState()
+                .contains(NSWindowOcclusionState::Visible)
+        })
 }
 
 /// The sign's window. Made on the main thread, which it never leaves.

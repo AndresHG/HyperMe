@@ -61,6 +61,17 @@ pub fn speed_pill() -> Vec<u8> {
     rgba
 }
 
+/// The same drawing in the recording red (`--color-recording`), not a template: the menu bar keeps
+/// its colour while a meeting is recorded (spec 1293, R-7).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn recording() -> Vec<u8> {
+    let mut rgba = speed_pill();
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel[..3].copy_from_slice(&[0xff, 0x4d, 0x4f]);
+    }
+    rgba
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,6 +83,15 @@ mod tests {
             ((x - VIEW_ORIGIN) / unit) as usize,
             ((y - VIEW_ORIGIN) / unit) as usize,
         )
+    }
+
+    /// Spec 1293, AC-5 (R-7): the icon of a recording is the same drawing, in red.
+    #[test]
+    fn the_icon_of_a_recording_is_red() {
+        let (usual, red) = (speed_pill(), recording());
+        for (usual, red) in usual.chunks(4).zip(red.chunks(4)) {
+            assert_eq!(red, [0xff, 0x4d, 0x4f, usual[3]]);
+        }
     }
 
     #[test]

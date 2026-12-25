@@ -8,11 +8,11 @@
 use std::time::Duration;
 
 use crate::call_sense::At;
-use crate::meeting::{CardId, CardKind, State};
+use crate::meeting::{CardId, CardKind, Fault, State, Why};
 use crate::meeting_card::{
     Press, Question, call_ended, cannot_hear, elapsed, nobody_yet, still_there,
 };
-use crate::meeting_recorder::Shown;
+use crate::meeting_recorder::{Ended, Shown};
 use crate::meeting_store::MeetingId;
 
 /// Between the yes and the first sound.
@@ -23,14 +23,30 @@ pub const STOPPING: &str = "Stopping";
 pub const NOT_RELEASED: &str = "macOS has not released the sound yet. Nothing is being saved.";
 /// The question of Stop and delete, as the page asks it.
 pub const DELETE: &str = "Delete this meeting? Its sound is deleted, and this cannot be undone.";
-/// What HyperMe says when it stopped because nobody could see the sign.
-pub const NO_SIGN: &str = "Recording stopped: the red sign could not be shown.";
-
 /// How long the streams of a meeting that is over may take to close with nothing to say of it.
 const SLOW: Duration = Duration::from_secs(3);
 /// "Transcribe?" holds no key for this long after a dictation (R-3): the ↵ that comes then is for
 /// the text that was dictated.
 pub const AFTER_DICTATION: Duration = Duration::from_secs(30);
+
+/// What HyperMe says of a recording that could not go on or could not start, as a title and a line;
+/// `None` for one that ended as it should.
+pub fn notice(ended: &Ended) -> Option<(&'static str, &'static str)> {
+    let Why::Fault(fault) = ended.why else {
+        return None;
+    };
+    let title = match ended.meeting {
+        Some(_) => "Recording stopped",
+        None => "Nothing was recorded",
+    };
+    let line = match fault {
+        Fault::NoSign => "The red sign could not be shown.",
+        Fault::DiskFull => "There is not enough room on the disk.",
+        Fault::NotWritten => "The sound could not be saved.",
+        Fault::StreamsRefused => "macOS did not give the sound.",
+    };
+    Some((title, line))
+}
 
 /// Whether "Transcribe?" may hold ↵ and Esc: never beside a dictation nor right after one, given
 /// how long ago the last one ended.
@@ -199,7 +215,7 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meeting::{Card, Side, Why};
+    use crate::meeting::{Card, Side};
     use crate::meeting_recorder::{Hears, Recorded};
 
     fn s(seconds: u64) -> At {
@@ -345,7 +361,24 @@ mod tests {
         assert_eq!(sign(Some(&shown), &asked, s(2)), None);
     }
 
-    /// AC-2, R-3: no key is held while the user dictates, nor for 30 seconds after.
+    /// AC-5, R-7: a recording that nobody could be shown says why it stopped, and one that did not
+    /// start says that nothing was recorded; one that was stopped says nothing.
+    #[test]
+    fn a_fault_is_told() {
+        let ended = |meeting: Option<&str>, why| Ended {
+            meeting: meeting.map(id),
+            why,
+        };
+        let no_sign = Why::Fault(Fault::NoSign);
+        let line = "The red sign could not be shown.";
+        let stopped = notice(&ended(Some("a"), no_sign));
+        assert_eq!(stopped, Some(("Recording stopped", line)));
+        let not_begun = notice(&ended(None, no_sign));
+        assert_eq!(not_begun, Some(("Nothing was recorded", line)));
+        assert_eq!(notice(&ended(Some("a"), Why::Stopped)), None);
+    }
+
+    /// AC-4, R-3: no key is held while the user dictates, nor for 30 seconds after.
     #[test]
     fn no_key_beside_a_dictation() {
         assert!(may_hold_keys(false, None));

@@ -2405,6 +2405,20 @@ pub(crate) fn screen(
     })
 }
 
+/// What the pill's panel covers now, for the red sign of a meeting to stay clear of (spec 1293,
+/// R-7). Main thread.
+pub(crate) fn covered(app: &AppHandle) -> Option<hyperme_core::geometry::Rect> {
+    let (place, area) = screen(app)?;
+    let card = lock(app).card.card().cloned();
+    match card {
+        Some(card) => Some(pill::card_frame(&card, place, area)),
+        None if sheet_showing() => Some(crate::sheet_panel::frame_for(place, area)),
+        // With no Hyper on the screen the pill draws the dictation in its place.
+        None if place.is_none() => Some(pill::frame_beside(None, area, geometry::PILL_SIZE)),
+        None => None,
+    }
+}
+
 /// Sizes and places the panel for `card` (spec 577 R-1, R-4, R-17): a draft panel state at the
 /// sheet's frame, any other card at its size beside the bubble ([`pill::card_frame`]).
 fn place_card(app: &AppHandle, card: &pill::Card) {

@@ -578,6 +578,12 @@ impl Asked {
         }
     }
 
+    /// Whether the question of Stop and delete is open: nobody answered it, or the Delete failed.
+    pub fn asks(&self, id: &MeetingId, recorded: bool) -> bool {
+        let open = matches!(self.all().get(id), Some(Wait::Question));
+        open || self.not_deleted(id, recorded)
+    }
+
     /// Those to be deleted that are not deleted yet.
     pub fn deletes(&self) -> Vec<MeetingId> {
         self.held(|_| true)
@@ -763,6 +769,8 @@ where
     }
 }
 
+#[cfg(target_os = "macos")]
+pub mod sign;
 #[cfg(target_os = "macos")]
 mod wiring;
 
@@ -1025,13 +1033,16 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_stop(app: AppHandle, id: String, asks: bool) -> Result<(), String> {
+        stop(&app, MeetingId(id), asks)
+    }
+
+    pub(super) fn stop(app: &AppHandle, id: MeetingId, asks: bool) -> Result<(), String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
-        let id = MeetingId(id);
         // The steps of one that closes with no question open begin as the recorder tells of it.
         let stopped = meetings.asked.stop(&id, asks, || {
             meetings.inbox.give_and_wait(Input::Stop(id.clone()))
         });
-        changed(&app);
+        changed(app);
         stopped.map_err(words)
     }
 
@@ -1055,11 +1066,14 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_go_on(app: AppHandle, id: String) {
-        let id = MeetingId(id);
+        go_on(&app, MeetingId(id));
+    }
+
+    pub(super) fn go_on(app: &AppHandle, id: MeetingId) {
         if let Some(meetings) = app.try_state::<Meetings>() {
             meetings.asked.kept(&id);
         }
-        run_after(&app, id);
+        run_after(app, id);
     }
 
     /// The switch "Make the notes" of this meeting (R-55). `false` when nothing changed.
@@ -1180,13 +1194,16 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_delete(app: AppHandle, id: String) -> Result<bool, String> {
+        delete(&app, MeetingId(id))
+    }
+
+    pub(super) fn delete(app: &AppHandle, id: MeetingId) -> Result<bool, String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
-        let id = MeetingId(id);
-        let recorded = || sign(&app, &id).is_some();
+        let recorded = || sign(app, &id).is_some();
         let write = || meetings.write_delete(&id);
         let delete = || meetings.delete(&id);
         let deleted = meetings.asked.delete(&id, write, recorded, delete);
-        changed(&app);
+        changed(app);
         deleted.map_err(words)
     }
 }
@@ -1416,6 +1433,24 @@ mod tests {
         let told = [closed(&sign), Told::AskDelete(sign.clone())];
         assert!(asked.to_run(&told).is_empty());
         assert_eq!(asked.left(), HashSet::from([page, sign]));
+    }
+
+    /// AC-38 (R-21): the sign asks for as long as the page does. Not once somebody answered in one
+    /// of the two or left it, nor while a Delete waits for the recorder, but again when it failed.
+    #[test]
+    fn the_question_is_one_wherever_it_is_answered() {
+        let id = MeetingId("m1".into());
+        let asked = Asked::default();
+        assert!(!asked.asks(&id, true));
+        asked.ask(&id);
+        assert!(asked.asks(&id, true) && asked.asks(&id, false));
+        asked.kept(&id);
+        assert!(!asked.asks(&id, false));
+
+        asked.ask(&id);
+        assert_eq!(asked.delete(&id, || Ok(()), || true, || Ok(())), Ok(false));
+        assert!(!asked.asks(&id, true));
+        assert!(asked.asks(&id, false));
     }
 
     /// AC-38 (R-21): Stop and delete that the recorder did not answer in time keeps its question
