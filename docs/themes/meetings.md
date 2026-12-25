@@ -64,6 +64,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   then it gives none, so every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
   begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
   A Delete pressed while the recorder hangs is kept in memory, and done when the recorder closes the meeting or dies;
-  a quit writes it down for the next launch. The card, the red sign and the icon are not there yet.
+  a quit writes it down for the next launch. The page says when one failed, and
+  Keep takes back any that is not done. The card, the red sign and the icon are not there yet.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.

@@ -7777,11 +7777,11 @@ test('meeting-stop-and-delete', async ({ page }) => {
   await expect(question.getByRole('button', { name: 'Keep' })).toBeFocused();
   expect(await edgeProblems(page)).toEqual([]);
   expect(await sent(page, 'meetings_stop')).toEqual([{ id: 'm1', asks: true }]);
-  expect(await sent(page, 'meetings_go_on')).toEqual([]);
+  expect(await sent(page, 'meetings_keep')).toEqual([]);
   const loads = (await sent(page, 'meetings_page')).length;
   await page.keyboard.press('Escape');
   await expect(question).toHaveCount(0);
-  expect(await sent(page, 'meetings_go_on')).toEqual([{ id: 'm1' }]);
+  expect(await sent(page, 'meetings_keep')).toEqual([{ id: 'm1' }]);
   await expect.poll(async () => (await sent(page, 'meetings_page')).length).toBe(loads + 1);
   expect(await sent(page, 'meetings_delete')).toEqual([]);
 });
@@ -7798,13 +7798,13 @@ test('meeting-stop-and-delete-late', async ({ page }) => {
   await expect(question).toBeVisible();
   await expect(question).not.toContainText('The recording has stopped.');
   await expect(page.getByText('The recording did not answer in time.')).toBeVisible();
-  expect(await sent(page, 'meetings_go_on')).toEqual([]);
+  expect(await sent(page, 'meetings_keep')).toEqual([]);
   await question.getByRole('button', { name: 'Keep' }).click();
-  await expect.poll(() => sent(page, 'meetings_go_on')).toEqual([{ id: 'm1' }]);
+  await expect.poll(() => sent(page, 'meetings_keep')).toEqual([{ id: 'm1' }]);
 });
 
 // AC-38 (R-21): Delete while the recorder still hangs. The page stays, says in words that the meeting
-// will be deleted, and asks nothing more; leaving it does not take the Delete back.
+// will be deleted, and offers only Keep; leaving it does not take the Delete back.
 test('meeting-delete-waits-for-the-recorder', async ({ page }) => {
   await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [] }));
   await page.evaluate(() => {
@@ -7815,7 +7815,7 @@ test('meeting-delete-waits-for-the-recorder', async ({ page }) => {
   await page.getByRole('dialog', { name: 'Delete meeting' }).getByRole('button', { name: 'Delete meeting' }).click();
   const recording = page.locator('#recording');
   await expect(recording).toContainText('This meeting will be deleted when the recording has stopped.');
-  await expect(recording.getByRole('button')).toHaveCount(0);
+  await expect(recording.getByRole('button')).toHaveText(['Keep']);
   await expect(recording.getByRole('switch')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
   await page.evaluate(() => { location.hash = 'meetings'; });
@@ -7823,6 +7823,51 @@ test('meeting-delete-waits-for-the-recorder', async ({ page }) => {
   expect(await sent(page, 'meetings_delete')).toEqual([{ id: 'm1' }]);
   expect(await sent(page, 'meetings_go_on')).toEqual([]);
 });
+
+// AC-38 (R-21): Keep while the recorder still hangs takes the Delete back, and Stop is there again.
+test('meeting-delete-taken-back', async ({ page }) => {
+  await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [], to_delete: true }));
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_keep = () => ((window.__meeting = { ...window.__meeting, to_delete: false }), null);
+  });
+  const recording = page.locator('#recording');
+  await recording.getByRole('button', { name: 'Keep' }).click();
+  await expect(recording.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  expect(await sent(page, 'meetings_keep')).toEqual([{ id: 'm1' }]);
+});
+
+// AC-38 (R-21): a Delete that could not be done, at once or when a late recorder closed the meeting,
+// is said in words, with Delete to try again and Keep to take it back.
+for (const when of ['at-once', 'late']) {
+  test(`meeting-not-deleted-${when}`, async ({ page }) => {
+    await openMeetings(page, meeting(when === 'late' ? { state: 'recording', to_delete: true } : {}));
+    await page.evaluate(() => {
+      window.__mockOverrides.meetings_delete = () => {
+        window.__meeting = { ...window.__meeting, to_delete: true };
+        throw 'The disk is full.';
+      };
+      window.__mockOverrides.meetings_keep = () => ((window.__meeting = { ...window.__meeting, to_delete: false }), null);
+    });
+    const line = page.locator('#not-deleted');
+    await expect(line).toHaveCount(0);
+    if (when === 'late') {
+      await refreshMeeting(page, { state: meeting().state });
+    } else {
+      await page.getByRole('button', { name: 'Delete…' }).click();
+      await page.getByRole('button', { name: 'Delete meeting' }).click();
+    }
+    await expect(line).toContainText('This meeting could not be deleted yet.');
+    await expect(line.getByRole('button')).toHaveText(['Delete', 'Keep']);
+    expect(await layoutProblems(page)).toEqual([]);
+    const before = (await sent(page, 'meetings_delete')).length;
+    await line.getByRole('button', { name: 'Delete' }).click();
+    await expect(page.locator('#notice')).toContainText('The disk is full.');
+    expect((await sent(page, 'meetings_delete')).length).toBe(before + 1);
+    await line.getByRole('button', { name: 'Keep' }).click();
+    await expect(line).toHaveCount(0);
+    expect(await sent(page, 'meetings_keep')).toEqual([{ id: 'm1' }]);
+  });
+}
 
 // AC-38 (R-21): leaving the page with that question open, or before it shows, deletes nothing, and
 // the steps go on as after Keep.
