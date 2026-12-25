@@ -41,6 +41,8 @@ pub enum Reply {
     /// Reads nothing more and keeps the connection open, as a stalled network looks to the
     /// client (#1481).
     Stall,
+    /// As [`Reply::Stall`], until this is told: the network is back (#1481).
+    StallUntil(std::sync::Arc<tokio::sync::Notify>),
 }
 
 pub struct Seen {
@@ -154,6 +156,7 @@ pub async fn serve_greeting(
                 }
                 Reply::Drop => return Seen { auth, uri, got },
                 Reply::Stall => std::future::pending().await,
+                Reply::StallUntil(back) => back.notified().await,
             }
         }
         'outer: while let Some(Ok(message)) = socket.next().await {
@@ -191,6 +194,7 @@ pub async fn serve_greeting(
                     }
                     Reply::Drop => break 'outer,
                     Reply::Stall => std::future::pending().await,
+                    Reply::StallUntil(back) => back.notified().await,
                 }
             }
         }

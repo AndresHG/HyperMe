@@ -19,13 +19,26 @@ use hyperme_core::traits::{
 };
 use hyperme_providers::any::{self, Speech};
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, timeout};
 
 /// One second of audio.
 const SECOND: usize = 24_000;
 /// More seconds of audio than the buffers of both ends hold (14 MB; Linux grows them to 10 MB).
 const SECONDS: usize = 300;
+
+/// The audio of second `i` of a dictation. Each 100 ms piece, as the client sends them, has a value
+/// of its own, so a piece lost, repeated or out of place shows.
+fn second(i: usize) -> Vec<i16> {
+    (0..10)
+        .flat_map(|piece| vec![(i * 10 + piece + 1) as i16; SECOND / 10])
+        .collect()
+}
+
+/// The first `count` seconds of a dictation.
+fn seconds(count: usize) -> Vec<i16> {
+    (0..count).flat_map(second).collect()
+}
 
 /// The speech the app builds for `provider`, at `endpoint`, with no fallback.
 fn speech(provider: &str, model: &str, endpoint: &str) -> Speech {
@@ -65,6 +78,43 @@ async fn stalled_speechmatics() -> (Speech, mpsc::UnboundedReceiver<()>) {
     (speech("speechmatics", "melia-1", &base), heard)
 }
 
+/// As [`stalled_speechmatics`], but it reads on once `back` is told, and answers the end of the
+/// audio with two words. Also every sample it was sent, in order.
+async fn recovering_speechmatics(
+    back: Arc<Notify>,
+) -> (Speech, mpsc::UnboundedReceiver<()>, Arc<Mutex<Vec<i16>>>) {
+    let (first, heard) = mpsc::unbounded_channel();
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let got_samples = Arc::clone(&samples);
+    let mut stalled = false;
+    let (base, _server) = serve(
+        None,
+        started_then(move |got| match got {
+            Got::Binary(bytes) => {
+                let pcm = bytes.as_chunks::<2>().0;
+                let pcm = pcm.iter().map(|b| i16::from_le_bytes(*b));
+                got_samples.lock().unwrap().extend(pcm);
+                if std::mem::replace(&mut stalled, true) {
+                    return vec![];
+                }
+                let _ = first.send(());
+                vec![Reply::StallUntil(Arc::clone(&back))]
+            }
+            got if got.is("EndOfStream") => {
+                let word =
+                    |w: &str| json!({"type": "word", "alternatives": [{"content": w, "language": "en"}]});
+                vec![Reply::Json(
+                    json!({"message": "AddTranscript", "results": [word("Still"), word("here")]}),
+                )]
+            }
+            _ => vec![],
+        }),
+    )
+    .await;
+    let speech = speech("speechmatics", "melia-1", &base);
+    (speech, heard, samples)
+}
+
 /// What happened, and when, on the real clock.
 type Log = Arc<Mutex<Vec<(Instant, String)>>>;
 
@@ -92,7 +142,7 @@ impl CleanupProvider for NoCleanup {
         _app: Option<&str>,
         _on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), Error> {
-        unreachable!("no transcript arrives in these tests")
+        unreachable!("no transcript here is long enough to clean")
     }
 }
 
@@ -108,10 +158,11 @@ impl hyperme_core::traits::TextEditor for NoCleanup {
     }
 }
 
-struct NoPaste;
-impl Inserter for NoPaste {
-    async fn paste(&mut self, _text: &str) -> Result<(), Error> {
-        unreachable!("nothing is pasted in these tests")
+struct Pasted(Arc<Mutex<Vec<String>>>);
+impl Inserter for Pasted {
+    async fn paste(&mut self, text: &str) -> Result<(), Error> {
+        self.0.lock().unwrap().push(text.to_owned());
+        Ok(())
     }
     async fn copy(&mut self, _text: &str) -> Result<(), Error> {
         unreachable!("nothing is copied in these tests")
@@ -133,14 +184,14 @@ impl Sounds for Silent {
     fn play(&self, _sound: Sound) {}
 }
 
-/// One dictation's audio, counted in samples.
-struct Kept(Arc<Mutex<usize>>);
+/// One dictation's audio.
+struct Kept(Arc<Mutex<Vec<i16>>>);
 impl History for Kept {
     fn begin(&mut self, _app: Option<&str>) -> Result<DictationId, Error> {
         Ok(1)
     }
     fn append(&mut self, _id: DictationId, pcm: &[i16]) -> Result<(), Error> {
-        *self.0.lock().unwrap() += pcm.len();
+        self.0.lock().unwrap().extend_from_slice(pcm);
         Ok(())
     }
     fn done(
@@ -156,7 +207,7 @@ impl History for Kept {
         Ok(())
     }
     fn discard(&mut self, _id: DictationId) -> Result<(), Error> {
-        *self.0.lock().unwrap() = 0;
+        self.0.lock().unwrap().clear();
         Ok(())
     }
     fn audio(&self, _id: DictationId) -> Result<Vec<i16>, Error> {
@@ -179,23 +230,35 @@ struct Dictation {
     events: mpsc::Sender<Event>,
     status: mpsc::UnboundedReceiver<Status>,
     log: Log,
-    kept: Arc<Mutex<usize>>,
+    kept: Arc<Mutex<Vec<i16>>>,
+    pasted: Arc<Mutex<Vec<String>>>,
 }
 
 impl Dictation {
     /// A dictation of at most `max_length` whose server has taken the first second and stalled.
     async fn begin(max_length: Duration) -> Self {
+        let (speech, heard) = stalled_speechmatics().await;
+        Self::begin_with(speech, heard, max_length).await
+    }
+
+    /// The same with this server, which tells `heard` of the first audio it takes.
+    async fn begin_with(
+        speech: Speech,
+        mut heard: mpsc::UnboundedReceiver<()>,
+        max_length: Duration,
+    ) -> Self {
         let (events, events_rx) = mpsc::channel(64);
         let (status_tx, status) = mpsc::unbounded_channel();
         let mut settings = Settings::from_config(&Config::default());
         settings.min_hold = Duration::ZERO;
         settings.max_length = max_length;
-        let (log, kept) = (Log::default(), Arc::default());
-        let (speech, mut heard) = stalled_speechmatics().await;
+        // No cleanup: these tests are about the speech.
+        settings.short_words = usize::MAX;
+        let (log, kept, pasted) = (Log::default(), Arc::default(), Arc::default());
         let parts = Parts {
             mic: Mic(Arc::clone(&log)),
             providers: fixed(speech, NoCleanup),
-            inserter: NoPaste,
+            inserter: Pasted(Arc::clone(&pasted)),
             focus: NoFocus,
             history: Kept(Arc::clone(&kept)),
             sounds: Silent,
@@ -203,7 +266,7 @@ impl Dictation {
         tokio::spawn(Engine::new(parts, settings, status_tx).run(events_rx));
         events.send(Event::KeyDown).await.unwrap();
         // Until the session is open the audio waits in memory, and nothing can stall.
-        events.send(Event::Audio(vec![3; SECOND])).await.unwrap();
+        events.send(Event::Audio(second(0))).await.unwrap();
         timeout(Duration::from_secs(10), heard.recv())
             .await
             .expect("the server heard nothing");
@@ -212,17 +275,15 @@ impl Dictation {
             status,
             log,
             kept,
+            pasted,
         }
     }
 
     /// Sends more audio than the buffers hold: the engine must go on taking it.
     async fn fill(&self) {
         let all = async {
-            for _ in 0..SECONDS {
-                self.events
-                    .send(Event::Audio(vec![3; SECOND]))
-                    .await
-                    .unwrap();
+            for i in 1..=SECONDS {
+                self.events.send(Event::Audio(second(i))).await.unwrap();
             }
         };
         timeout(Duration::from_secs(10), all)
@@ -250,7 +311,7 @@ impl Dictation {
 
 const AT_ONCE: Duration = Duration::from_millis(1000);
 /// The app's own limit on all that is sent after a release: 75 s (`SENDING` in the core's
-/// `dictation.rs`) and the length recorded, here under a second. The stall ends well before it,
+/// `dictation.rs`) and the length recorded, here 21 s at most. The stall ends well before it,
 /// ten seconds after the last audio went through. When that was is the system's choice: a Mac
 /// takes a last 14 KB some 5 s into a stall, so the end comes 15 s after it began, and on Linux
 /// 10 s. Which of the two limits ended it is told by the message ([`STALL`]), and the ten seconds
@@ -282,10 +343,70 @@ async fn a_release_ends_a_stalled_dictation_with_its_audio_kept() {
     };
     assert!(retry, "{message}");
     assert!(message.contains(STALL), "{message}");
-    assert_eq!(*d.kept.lock().unwrap(), (1 + SECONDS) * SECOND);
+    assert!(*d.kept.lock().unwrap() == seconds(1 + SECONDS));
     // And the next one starts.
     d.events.send(Event::KeyDown).await.unwrap();
     d.until(AT_ONCE, |s| *s == Status::Recording).await;
+}
+
+/// Seconds of audio the person goes on with once the network is back.
+const MORE: usize = 5;
+
+/// A dictation whose network is stuck for `stall` and comes back, and the person goes on talking
+/// before the key goes up. Also what the server was sent.
+async fn talks_through_a_stall_of(stall: Duration) -> (Dictation, Arc<Mutex<Vec<i16>>>) {
+    let back = Arc::new(Notify::new());
+    let (speech, heard, sent) = recovering_speechmatics(Arc::clone(&back)).await;
+    let mut d = Dictation::begin_with(speech, heard, Duration::from_secs(600)).await;
+    d.fill().await;
+    tokio::time::sleep(stall).await;
+    assert_eq!(sent.lock().unwrap().len(), SECOND / 10, "it read on");
+    back.notify_one();
+    for i in 1..=MORE {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let more = Event::Audio(second(SECONDS + i));
+        d.events.send(more).await.unwrap();
+    }
+    while let Ok(status) = d.status.try_recv() {
+        assert_eq!(status, Status::Recording, "the recording did not go on");
+    }
+    d.events.send(Event::KeyUp).await.unwrap();
+    d.until(AT_ONCE, |s| *s == Status::Transcribing).await;
+    (d, sent)
+}
+
+/// AC-3: the network is back within ten seconds: the server gets every sample in order, what was
+/// said during the stall and after it included, and the text is pasted.
+#[tokio::test]
+async fn a_network_back_within_ten_seconds_loses_nothing() {
+    let (mut d, sent) = talks_through_a_stall_of(Duration::from_secs(5)).await;
+    let ended = d
+        .until(LONGEST_WAIT, |s| {
+            matches!(s, Status::Done { .. } | Status::Failed { .. })
+        })
+        .await;
+    assert!(matches!(ended, Status::Done { .. }), "{ended:?}");
+    assert_eq!(*d.pasted.lock().unwrap(), ["Still here."]);
+    assert!(*sent.lock().unwrap() == seconds(1 + SECONDS + MORE));
+}
+
+/// AC-2: the network is back only after the ten seconds (15 on a Mac, see [`LONGEST_WAIT`]) that
+/// make a stall a dropped connection: the recording goes on, and the release ends it at once with
+/// Retry and all of its audio, what was said after the network came back included.
+#[tokio::test]
+async fn a_network_back_too_late_keeps_all_the_audio() {
+    let (mut d, _) = talks_through_a_stall_of(Duration::from_secs(20)).await;
+    let ended = d
+        .until(AT_ONCE, |s| {
+            matches!(s, Status::Done { .. } | Status::Failed { .. })
+        })
+        .await;
+    let Status::Failed { message, retry } = ended else {
+        panic!("{ended:?}")
+    };
+    assert!(retry && message.contains(STALL), "{message}");
+    assert!(d.pasted.lock().unwrap().is_empty());
+    assert!(*d.kept.lock().unwrap() == seconds(1 + SECONDS + MORE));
 }
 
 /// AC-1, AC-2: Esc stops the microphone at once and discards the dictation, as always.
@@ -297,7 +418,7 @@ async fn esc_cancels_a_stalled_dictation() {
     d.events.send(Event::Esc).await.unwrap();
     d.until(AT_ONCE, |s| *s == Status::Cancelled).await;
     assert!(d.mic_stopped() - pressed < AT_ONCE);
-    assert_eq!(*d.kept.lock().unwrap(), 0, "discarded");
+    assert!(d.kept.lock().unwrap().is_empty(), "discarded");
 }
 
 /// AC-1: the longest length stops the microphone on time.
