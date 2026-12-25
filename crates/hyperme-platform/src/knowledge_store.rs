@@ -60,9 +60,10 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NoFolder => write!(f, "the knowledge folder is not there"),
+            // In lines that each fit a card's (about 46 characters).
             Self::NotOurs(name) => write!(
                 f,
-                "there is already a folder named {name}, in capitals or not, with other files in it. HyperMe keeps what it knows in a folder of that name: move or rename yours first"
+                "A folder named {name}, in capitals or not,\nalready has other files in it.\nMove or rename it, then say this again."
             ),
             Self::ReadOnly => write!(f, "another Mac writes this knowledge folder"),
             Self::NotAPage(path) => write!(f, "{path} is not a page of the knowledge folder"),

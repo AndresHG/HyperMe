@@ -932,8 +932,11 @@ remember_not_in_their_folder() {
   else
     mkdir -p "$folder" && echo theirs > "$folder/README.md"
     remember_said "Hyper, remember that Alex Example likes tea"
-    if ! until_n 15 page_has pill "with other files in it"; then
+    if ! until_n 15 page_has pill "already has other files in it"; then
       why="the card read: $(pill_text)"
+    elif [ "$(js pill "const l = [...document.querySelectorAll('.line')];
+      return l.length > 0 && l.every(l => l.scrollWidth <= l.clientWidth)")" != true ]; then
+      why="a line of the card is cut: $(pill_text)"
     else
       shot pill remember-not-ours
     fi
