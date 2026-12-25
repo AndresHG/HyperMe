@@ -125,8 +125,8 @@
       <!-- Each part in marks of its own, spaces and all, so none passes for another or for our words. -->
       <div class="server">
         <strong>{server.name}</strong> {server.does}
-        {#each server.parts as part, j (j)}<code class="part">{part}</code>{' '}{/each}
-        {#if server.sets.length}<span class="quiet">with</span> {#each server.sets as set, j (j)}<code class="part">{set}</code>{' '}{/each}{/if}
+        {#each server.parts as part, j (j)}{j ? ' ' : ''}<code class="part">{part}</code>{/each}
+        {#if server.sets.length}<span class="quiet">with</span> {#each server.sets as set, j (j)}{j ? ' ' : ''}<code class="part">{set}</code>{/each}{/if}
       </div>
     {/each}
     {#if servers.not_used.length}
