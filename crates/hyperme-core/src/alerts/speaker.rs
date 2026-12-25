@@ -147,7 +147,7 @@ impl Speaker {
                 mark.push(key.clone());
             }
         }
-        // A to-do has one mark, whichever of its moments waits.
+        // A to-do or a meeting has one mark, whichever of its moments waits.
         unmark.retain(|key| !(self.marked.iter().chain(&mark)).any(|k| about(k) == about(key)));
 
         let shows = alert
@@ -190,10 +190,21 @@ impl Speaker {
     }
 }
 
-/// What a mark is about: the to-do, or the moment itself.
+/// What a mark is about: the to-do, or the meeting, whichever of its moments it is (#1532).
 pub fn about(key: &str) -> String {
-    match task_of(key) {
-        Some(task) => format!("task:{task}"),
-        None => key.to_owned(),
+    if let Some(task) = task_of(key) {
+        return format!("task:{task}");
+    }
+    let mut parts = key.splitn(4, ':');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("meeting"), Some(start), Some("join"), Some(event)) => {
+            format!("meeting:{start}:{event}")
+        }
+        // `calendar:<minutes>:<event>`.
+        (Some("meeting"), Some(start), Some("calendar"), Some(rest)) => {
+            let event = rest.split_once(':').map_or(rest, |(_, event)| event);
+            format!("meeting:{start}:{event}")
+        }
+        _ => key.to_owned(),
     }
 }

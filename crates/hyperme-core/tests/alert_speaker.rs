@@ -186,6 +186,15 @@ impl Mac {
         }
     }
 
+    /// The user pressed something about `keys`: closed, and their marks go, as the app does.
+    fn answer(&mut self, keys: Vec<String>) {
+        for key in keys {
+            self.rows = close(&self.rows, &key, State::Answered, self.now);
+            self.marks.retain(|mark| *mark != about(&key));
+        }
+        self.ask();
+    }
+
     fn set(&mut self, change: impl FnOnce(&mut Conditions)) {
         change(&mut self.conditions);
         self.ask();
@@ -509,11 +518,10 @@ fn a_mixed_alert() {
         )
     );
     assert_eq!(mac.joins.len(), 1);
-    for key in mac.joins.clone() {
-        mac.rows = close(&mac.rows, &key, State::Answered, mac.now);
-    }
-    mac.ask();
+    assert_eq!(mac.marks.len(), 1, "the calendar's reminder was let go");
+    mac.answer(mac.joins.clone());
     assert_eq!(mac.says(), ("2 to-dos", "Call Ana, Send the whole…"));
+    assert!(mac.marks.is_empty(), "he joined it: {:?}", mac.marks);
 }
 
 /// AC-11 (R-6), costly failure: held while Hyper works on something asked for, it is looked at again

@@ -1770,8 +1770,8 @@ pub struct AlertUp {
     pub clicks: bool,
 }
 
-/// The mark a moment leaves when it waits unseen or was let go: a to-do has one, whichever of its
-/// moments it is.
+/// The mark a moment leaves when it waits unseen or was let go: a to-do or a meeting has one,
+/// whichever of its moments it is.
 pub fn alert_mark(key: &str) -> (String, hyperme_core::waiting_mark::WaitingKind) {
     use hyperme_core::waiting_mark::WaitingKind;
     let kind = match hyperme_core::alerts::task_of(key) {
@@ -4641,13 +4641,15 @@ mod own_card_tests {
         let own = OwnCard::moments(up.clone());
         assert_eq!((own.missed, own.alert), (None, Some(up)));
         assert_eq!(OwnCard::morning().alert, None);
-        assert_eq!(
-            alert_mark("meeting:1000:join:google:work:e1"),
-            (
-                "card:meeting:1000:join:google:work:e1".to_owned(),
-                WaitingKind::Meeting
-            )
-        );
+        for moment in ["join", "calendar:30"] {
+            assert_eq!(
+                alert_mark(&format!("meeting:1000:{moment}:google:work:e1")),
+                (
+                    "card:meeting:1000:google:work:e1".to_owned(),
+                    WaitingKind::Meeting
+                )
+            );
+        }
         for moment in ["ahead", "on-time", "reminder"] {
             let key = format!("task:7:{moment}:2026-11-27T16:00");
             assert_eq!(
