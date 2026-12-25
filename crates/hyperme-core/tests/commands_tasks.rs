@@ -723,6 +723,8 @@ fn an_undo_kept_by_an_older_version_leaves_the_other_fields() {
             date: day,
             time: None,
         })),
+        remind: None,
+        rolled: None,
     };
     assert_eq!(serde_json::from_str::<TaskUpdate>(kept).unwrap(), full);
     assert_eq!(
