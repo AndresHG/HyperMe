@@ -105,7 +105,7 @@ second **judges**, once, with the lines fixed. **No speaker, text, song or rando
 | --- | --- | --- |
 | Normal voice | -42 to -20 dB | As in T-12, so that the two can be compared |
 | Soft voice | -45 to -55 dB | Begins where T-12 stopped |
-| Hiss under the soft voice | -65 dB | In the low part of T-12's rooms (-68 to -55 dB). It leaves 10 to 20 dB under the voice: soft, but a person would hear it |
+| Hiss under the soft voice | -65 dB for half of the clips, -60 dB for the other half, to tune and to judge | The low part and the middle of T-12's rooms (-68 to -55 dB). It leaves 10 to 20 dB, and 5 to 15 dB, under the voice: soft, but a person would hear it. With -65 dB alone the careful level, which needs 6 to 12 dB, would be treated kindly. The two halves are shown apart |
 | Room under the normal voice, the made-up far one and the music | -60 dB | The middle of T-12's rooms |
 | Quiet clips and quiet starts | A third each: hiss at -65, room at -60, room at -55 dB. Pure zeros are clips of their own | The low, the middle and the loudest of T-12's rooms |
 | Voice over noise | The voice at -40 dB; the murmur, the fan or the keys at -45 dB | A voice near the softest of the normal ones, and noise 5 dB under it: hard, and still understood |
