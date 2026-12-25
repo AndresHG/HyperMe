@@ -31,7 +31,11 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - A reading is whole only when the recognizer took all the sound and ended by itself after it, within a time limit
   (`crates/hyperme-core/src/meeting_reader.rs`). The level of the sound cannot tell speech from keys, so a side with sound and no
   words fails the reading only when no side has any. What each side had is saved with the reading
-  (`Meeting::sides`), and why a reading could not be made is in `Meeting::not_read`.
+  (`Meeting::sides`). When there is no reading to show, why is in `Meeting::not_read` and what that try found in `Meeting::tried`,
+  never mixed with the sides of the text shown. A reading with no words never takes the place of one that has some: it fails, and
+  the meeting goes back to the language of its text.
+- A meeting closed after a crash with no sound on disk ends where it starts. Its length is not known, so it is never taken for a
+  short one (`Meeting::is_short`).
 
 ## Open questions
 
@@ -64,7 +68,8 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   none before macOS 26, in a test or in a `rig` build: then every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
   begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
   A Delete pressed while the recorder hangs is kept in memory, and done when the recorder closes the meeting or dies;
-  a quit writes it down for the next launch. The card, the red sign and the icon are not there yet.
+  a quit writes it down for the next launch. The page says when one failed, and
+  Keep takes back any that is not done. The card, the red sign and the icon are not there yet.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
 - `crates/hyperme-platform/src/meeting_capture.rs` (macOS in `meeting_capture/macos.rs`): the real streams. One thread owns each stream and

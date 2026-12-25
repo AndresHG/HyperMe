@@ -528,10 +528,12 @@ export const commands = {
 	meetingsPage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<MeetingPage>("meetings_page", { id }, options),
 	/**
 	 *  Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
-	 *  until the user answers: `meetings_delete` or `meetings_go_on`.
+	 *  until the user answers, `meetings_delete` or `meetings_keep`, or leaves, `meetings_go_on`.
 	 */
 	meetingsStop: (id: string, asks: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_stop", { id, asks }, options),
-	/**  The user kept the meeting after Stop and delete: its steps run as after any Stop. */
+	/**  Keep was pressed: a Delete that is not done is taken back, and the steps that waited run. */
+	meetingsKeep: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_keep", { id }, options),
+	/**  The page was left with the question of Stop and delete open: the steps run as after any Stop. */
 	meetingsGoOn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_go_on", { id }, options),
 	/**  The switch "Make the notes" of this meeting (R-55). `false` when nothing changed. */
 	meetingsSwitchNotes: (id: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_switch_notes", { id, on }, options),
@@ -2547,7 +2549,10 @@ export type MeetingPage = {
 	state: string,
 	/**  While it records, what the red sign says, if anything. */
 	sign: string,
-	/**  It is still recorded, and Delete was pressed: it is deleted when the recording stops. */
+	/**
+	 *  Delete was pressed and it is still here: it is deleted when the recording stops, or, with
+	 *  none, it could not be deleted yet.
+	 */
 	to_delete: boolean,
 	/**  The switch "Make the notes" of this meeting (R-55). */
 	notes_by_themselves: boolean,
@@ -2559,6 +2564,8 @@ export type MeetingPage = {
 	/**  The notes could be made, but only a server on this Mac may read and none is chosen. */
 	no_server: boolean,
 	sound_gone: boolean,
+	/**  Some side has a file with sound in it now, so the page may say that it is kept. */
+	has_sound: boolean,
 	/**  Offered for deletion (R-42): `short`, `no_words`, or empty. */
 	worthless: string,
 	/**  The summary, the decisions and the open items, without the removed ones. */
@@ -2569,6 +2576,10 @@ export type MeetingPage = {
 	gaps: MeetingGap[],
 	/**  The last try to read its sound gave no reading. */
 	not_read: boolean,
+	/**  What that try found on each side, if it got to know. `sides` are of the text shown. */
+	tried: MeetingSide[],
+	/**  The language of that try, `es` or `en`; empty when it did not hear the sound to its end. */
+	tried_in: string,
 	/**  Its sound is the only copy of what was said, so only the user deletes it. */
 	never_read: boolean,
 	/**  The language it is read in: `es` or `en`. */

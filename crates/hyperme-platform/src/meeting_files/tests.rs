@@ -1135,6 +1135,8 @@ struct Noted {
     streams: FakeCapture,
     inbox: Inbox,
     notes: Arc<Mutex<Vec<(&'static str, bool)>>>,
+    /// Letting go of the streams panics.
+    dies: bool,
 }
 
 impl MeetingCapture for Noted {
@@ -1156,42 +1158,46 @@ impl Drop for Noted {
     fn drop(&mut self) {
         let seen = self.inbox.shown().is_some();
         self.notes.lock().unwrap().push(("streams gone", seen));
+        assert!(!self.dies, "the test says so");
     }
 }
 
 /// R-7: a recorder that dies lets go of its streams first; only then is nothing to be seen, and
-/// then an open page is told.
+/// then an open page is told, also when letting go of them panics.
 #[test]
 fn the_sign_outlives_the_streams() {
-    let rig = Rig::new("loop-order");
-    let (inbox, waiting) = inbox();
-    inbox.give(Input::Tick).unwrap();
-    let notes = Arc::new(Mutex::new(vec![]));
-    let streams = Noted {
-        streams: rig.capture.clone(),
-        inbox: inbox.clone(),
-        notes: notes.clone(),
-    };
-    let files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
-    let sense = Arc::new(Sense(rig.often.clone()));
-    let recorder = Recorder::new(Hearing::Nothing, streams, files, rig.store.clone(), sense);
-    let (now, told) = (ms(rig.now), notes.clone());
-    let thread = std::thread::spawn(move || {
-        waiting.run(
-            recorder,
-            || now,
-            |shown, _| {
-                assert!(shown.is_none(), "the test says so");
-                let seen = inbox.shown().is_some();
-                told.lock().unwrap().push(("told", seen));
-            },
+    for (name, dies) in [("loop-order", false), ("loop-drop", true)] {
+        let rig = Rig::new(name);
+        let (inbox, waiting) = inbox();
+        inbox.give(Input::Tick).unwrap();
+        let notes = Arc::new(Mutex::new(vec![]));
+        let streams = Noted {
+            streams: rig.capture.clone(),
+            inbox: inbox.clone(),
+            notes: notes.clone(),
+            dies,
+        };
+        let files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
+        let sense = Arc::new(Sense(rig.often.clone()));
+        let recorder = Recorder::new(Hearing::Nothing, streams, files, rig.store.clone(), sense);
+        let (now, told) = (ms(rig.now), notes.clone());
+        let thread = std::thread::spawn(move || {
+            waiting.run(
+                recorder,
+                || now,
+                |shown, _| {
+                    assert!(shown.is_none(), "the test says so");
+                    let seen = inbox.shown().is_some();
+                    told.lock().unwrap().push(("told", seen));
+                },
+            );
+        });
+        assert!(thread.join().is_err());
+        assert_eq!(
+            *notes.lock().unwrap(),
+            [("streams gone", true), ("told", false)]
         );
-    });
-    assert!(thread.join().is_err());
-    assert_eq!(
-        *notes.lock().unwrap(),
-        [("streams gone", true), ("told", false)]
-    );
+    }
 }
 
 /// R-7: where nothing can record, a yes is refused, no row is written, and there is nothing for a

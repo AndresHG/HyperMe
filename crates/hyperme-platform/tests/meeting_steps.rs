@@ -421,6 +421,16 @@ impl Place {
         meeting.sides.iter().map(|s| (s.side, s.had)).collect()
     }
 
+    /// What the last try found when it gave no reading.
+    fn tried(&self, id: &MeetingId) -> Vec<(TurnSide, Had)> {
+        let meeting = self.store.meeting(id).unwrap().unwrap();
+        meeting.tried.iter().map(|s| (s.side, s.had)).collect()
+    }
+
+    fn sound(&self, sides: &[(TurnSide, Vec<&'static str>)]) {
+        *self.app.sound.lock().unwrap() = sides.iter().cloned().collect();
+    }
+
     fn not_read(&self, id: &MeetingId) -> Option<String> {
         self.store.meeting(id).unwrap().unwrap().not_read
     }
@@ -608,6 +618,39 @@ async fn a_store_that_fails_as_the_reading_begins() {
     assert!(place.reader.languages.lock().unwrap().is_empty());
 }
 
+/// AC-12, AC-19 (R-19, R-30): another language that gives no words leaves the text, the notes and
+/// the language of before, and the sound can be read again in either.
+#[tokio::test]
+async fn another_language_with_no_words_changes_nothing() {
+    use TurnSide::{Me, Them};
+    let place = Place::new("language-no-words");
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    let (words, items) = (place.words(&id), place.store.items(&id).unwrap());
+    let languages = || {
+        let meeting = place.store.meeting(&id).unwrap().unwrap();
+        (meeting.start.language, meeting.tried_language)
+    };
+    let quiet = [(Me, vec![HUSH]), (Them, vec![HUSH])];
+    place.sound(&quiet);
+    assert!(place.store.set_language(&id, "es-ES").unwrap());
+    assert!(place.steps.read_again(&id).await.is_err());
+    assert_eq!(languages(), ("en-US".into(), Some("es-ES".into())));
+    assert_eq!(place.words(&id), words);
+    assert_eq!(place.store.items(&id).unwrap(), items);
+
+    let read = || std::mem::take(&mut *place.reader.languages.lock().unwrap());
+    let _ = read();
+    place.sound(&[(Me, vec![REPORT]), (Them, vec![HUSH])]);
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(read(), ["en-US", "en-US"]);
+    assert_eq!(languages(), ("en-US".into(), None));
+    assert!(place.store.set_language(&id, "es-ES").unwrap());
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(read(), ["es-ES", "es-ES"]);
+    assert_eq!(languages(), ("es-ES".into(), None));
+}
+
 /// AC-16: with no language model the sound waits, and is read when the model arrives. The same when
 /// the recognizer cannot say if it is ready. Until then the meeting says why.
 #[tokio::test]
@@ -727,6 +770,135 @@ async fn sound_with_no_words() {
             );
         }
     }
+}
+
+/// AC-19 (R-30): a reading that failed keeps what each side had, so that the page can say which one
+/// gave no words or has no sound.
+#[tokio::test]
+async fn a_failed_reading_says_what_each_side_had() {
+    use Had::{NoFile, Silence, SoundNoWords};
+    use TurnSide::{Me, Them};
+    let place = Place::new("tried");
+    for (sound, tried) in [
+        (vec![(Me, vec![NOISE])], [SoundNoWords, NoFile]),
+        (
+            vec![(Me, vec![HUSH]), (Them, vec![NOISE])],
+            [Silence, SoundNoWords],
+        ),
+        (vec![(Me, vec![HUSH]), (Them, vec![])], [Silence, NoFile]),
+        (vec![], [NoFile, NoFile]),
+    ] {
+        place.sound(&sound);
+        let id = place.meeting(Cloud, &[Step::Read]);
+        assert!(place.steps.after(&id).await.is_err());
+        assert_eq!(place.state(&id, Step::Read), Some(Failed));
+        assert!(place.not_read(&id).is_some());
+        assert_eq!(place.tried(&id), [(Me, tried[0]), (Them, tried[1])]);
+        assert!(place.sides(&id).is_empty(), "it is no reading");
+    }
+}
+
+/// AC-19 (R-30): the sides of a failed reading are of that try alone. The text of before stays with
+/// its own, and they are gone after a failure that knows nothing of the sides, when the recognizer
+/// is not ready, and after a reading.
+#[tokio::test]
+async fn the_sides_of_a_failed_reading_are_of_that_try() {
+    use TurnSide::{Me, Them};
+    let place = Place::new("tries");
+    let whole = [(Me, vec![REPORT]), (Them, vec!["Hello"])];
+    place.sound(&whole);
+    let id = place.meeting(Cloud, &[Step::Read]);
+    place.steps.after(&id).await.unwrap();
+    let (words, sides) = (place.words(&id), place.sides(&id));
+    let noise = [(Me, Had::SoundNoWords), (Them, Had::SoundNoWords)];
+    let fail = async || {
+        place.sound(&[(Me, vec![NOISE]), (Them, vec![NOISE])]);
+        assert!(place.steps.read_again(&id).await.is_err());
+        assert_eq!(place.tried(&id), noise);
+        assert_eq!(
+            (place.words(&id), place.sides(&id)),
+            (words.clone(), sides.clone())
+        );
+    };
+
+    fail().await;
+    place.reader.fails.store(true, Ordering::SeqCst);
+    assert_eq!(place.steps.read_again(&id).await, Err(broken()));
+    assert_eq!(
+        (place.tried(&id), place.sides(&id)),
+        (vec![], sides.clone())
+    );
+    place.reader.fails.store(false, Ordering::SeqCst);
+
+    fail().await;
+    place.reader.no_model.store(true, Ordering::SeqCst);
+    let pressed = place.steps.read_again(&id).await;
+    assert_eq!(pressed, Ok(Pressed::NoRecognizer));
+    assert!(place.tried(&id).is_empty());
+    place.reader.no_model.store(false, Ordering::SeqCst);
+
+    fail().await;
+    place.sound(&whole);
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!((place.tried(&id), place.not_read(&id)), (vec![], None));
+    assert_eq!(place.words(&id), words);
+}
+
+/// AC-19 (R-30, R-42): a reading with no words never hides a text there was, nor its notes: it
+/// fails, and the next one that finds words is shown. With no text before, nobody spoke.
+#[tokio::test]
+async fn a_reading_with_no_words_hides_no_text() {
+    use TurnSide::{Me, Them};
+    let place = Place::new("hides");
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    let (words, items) = (place.words(&id), place.store.items(&id).unwrap());
+    assert!(!words.is_empty() && !items.is_empty());
+
+    place.sound(&[(Me, vec![HUSH]), (Them, vec![HUSH])]);
+    assert!(place.steps.read_again(&id).await.is_err());
+    assert_eq!(place.state(&id, Step::Read), Some(Failed));
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+    assert_eq!(place.words(&id), words);
+    assert_eq!(place.store.items(&id).unwrap(), items);
+    assert_eq!(place.tried(&id), [(Me, Had::Silence), (Them, Had::Silence)]);
+
+    place.sound(&[(Me, vec![REPORT]), (Them, vec![HUSH])]);
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(place.words(&id), [(Me, REPORT.to_owned())]);
+    assert!(place.tried(&id).is_empty());
+}
+
+/// AC-19 (R-30, R-42): files with nothing in them are an empty meeting only when it is known to
+/// have lasted under 20 seconds. One that ends where it starts was closed after a crash, and
+/// nobody knows how long it was.
+#[tokio::test]
+async fn a_long_call_with_no_sound_is_not_empty() {
+    use TurnSide::{Me, Room, Them};
+    let place = Place::new("no-sound");
+    place.sound(&[(Me, vec![]), (Them, vec![])]);
+    let none = [(Me, Had::NoFile), (Them, Had::NoFile)];
+    for (lasted, state) in [
+        (1, Empty),
+        (19_999, Empty),
+        (20_000, Failed),
+        (3_600_000, Failed),
+        (0, Failed),
+    ] {
+        let id = place.recorded(Cloud, &[Step::Read]);
+        place.store.end(&id, 1_000 + lasted, &[]).unwrap();
+        assert_eq!(place.steps.after(&id).await.is_err(), state == Failed);
+        assert_eq!(place.state(&id, Step::Read), Some(state), "{lasted} ms");
+        if state == Failed {
+            assert_eq!(place.tried(&id), none);
+        }
+    }
+
+    place.sound(&[(Room, vec![])]);
+    let room = place.started(StartedBy::Room, Cloud, &[Step::Read]);
+    place.store.end(&room, 3_600_000, &[]).unwrap();
+    assert!(place.steps.after(&room).await.is_err());
+    assert_eq!(place.tried(&room), [(Room, Had::NoFile)]);
 }
 
 /// All that HyperMe would write in its log or print, and its traces.

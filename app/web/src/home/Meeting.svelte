@@ -60,23 +60,39 @@
   const lastRemoved = $derived(removed.at(-1));
   const otherLanguage = $derived(view?.language === 'es' ? 'en' : 'es');
 
+  // The last try heard the sound to its end and found no words, and the text shown is of one before.
+  const noWords = $derived(read?.state === 'failed' && !!view?.tried_in && view.turns.length > 0);
   const readProblem = $derived.by(() => {
     if (!view || reading || read?.state === 'done' || read?.state === 'empty') return '';
-    const kept = view.never_read ? ' Its sound is kept until you delete the meeting.' : '';
+    const kept = view.never_read && view.has_sound ? ' Its sound is kept until you delete the meeting.' : '';
+    if (noWords) return `Read in ${LANGUAGES[view.tried_in]}, the sound gave no words. The text of before stays.`;
     if (read?.state === 'failed') return `The sound could not be read.${kept}`;
     if (view.not_read) return `The recognizer on this Mac was not ready, so the sound has not been read.${kept}`;
     return view.turns.length ? `The sound has not been read in ${LANGUAGES[view.language]} yet.` : 'The sound has not been read yet.';
   });
 
+  const whose = (side: string) => (side === 'me' ? 'Your side' : side === 'them' ? "The others' side" : 'The room');
+
+  // What the try that failed found, one sentence each. It speaks of the sound and never of the
+  // text, which may be there from a reading before.
+  const tried = $derived.by(() => {
+    if (!view || !readProblem) return [];
+    // `readProblem` has said it already when there was never a text.
+    const kept = !view.has_sound || view.never_read ? '' : ' Its sound is kept.';
+    return view.tried.flatMap(({ side, had }) => {
+      if (had === 'sound_no_words') return [`${whose(side)} has sound, but no words were found in it.${kept}`];
+      return had === 'no_file' ? [`${whose(side)} has no sound file, or an empty one.`] : [];
+    });
+  });
+
   // What the text does not have, one sentence each. A side that was only silent needs none.
   const missing = $derived.by(() => {
     if (!view || !closed) return [];
-    const { sides, gaps, sound_gone } = view;
-    const whose = (side: string) => (side === 'me' ? 'Your side' : side === 'them' ? "The others' side" : 'The room');
+    const { sides, gaps, has_sound } = view;
     const ofSides = sides.flatMap(({ side, had }) => {
-      if (had === 'sound_no_words') return [`${whose(side)} had sound, but no words were found in it.${sound_gone ? '' : ' Its sound is kept.'}`];
+      if (had === 'sound_no_words') return [`${whose(side)} had sound, but no words were found in it.${has_sound ? ' Its sound is kept.' : ''}`];
       if (had !== 'no_file') return [];
-      const other = !sound_gone && sides.some((s) => s.side !== side && s.had !== 'no_file');
+      const other = has_sound && sides.some((s) => s.side !== side && s.had !== 'no_file');
       const kept = side === 'me' ? " The others' sound is kept." : ' Your sound is kept.';
       return [`${whose(side)} is missing from the text, because its sound file is not there.${other ? kept : ''}`];
     });
@@ -156,13 +172,17 @@
   // ---- Deleting ----
   async function remove() {
     asking = '';
+    notice = '';
     try {
-      // Still recorded: the page stays, and says when it goes.
-      if (!(await commands.meetingsDelete(id))) await load();
-      else if (location.hash === `#meetings/${id}`) location.hash = 'meetings';
+      if (await commands.meetingsDelete(id)) {
+        if (location.hash === `#meetings/${id}`) location.hash = 'meetings';
+        return;
+      }
     } catch (e) {
       notice = String(e);
     }
+    // Still recorded, or it failed: the page stays, and says so.
+    await load();
   }
 
   // The question opens on Keep, so a stray Enter deletes nothing.
@@ -170,12 +190,11 @@
     if (asking) keepButton?.focus();
   });
 
-  // "Keep", Esc or a click outside the question. After Stop and delete the steps waited for it.
+  // "Keep", Esc or a click outside the question. It also takes back a Delete that is not done.
   async function keep() {
-    const stopped = asking === 'stopped';
     asking = '';
-    if (!stopped) return;
-    await goOn();
+    notice = '';
+    await commands.meetingsKeep(id).catch((e) => (notice = String(e)));
     await load();
   }
 
@@ -349,6 +368,8 @@
             {#if !view.to_delete}
               <Button variant="primary" disabled={stopping} onclick={() => stop(false)}>Stop</Button>
               <Button disabled={stopping} onclick={() => stop(true)}>Stop and delete</Button>
+            {:else}
+              <Button onclick={keep}>Keep</Button>
             {/if}
           </div>
           {#if view.sign}<p class="facts">{view.sign}</p>{/if}
@@ -370,6 +391,13 @@
     {:else if view.state === 'cut'}
       <p class="notice">HyperMe closed before this recording ended.</p>
     {/if}
+    {#if view.to_delete && !recording}
+      <div class="now" id="not-deleted">
+        <p class="gap" role="status">This meeting could not be deleted yet.</p>
+        <Button onclick={remove}>Delete</Button>
+        <Button onclick={keep}>Keep</Button>
+      </div>
+    {/if}
 
     {#if closed}
       <div id="steps">
@@ -384,9 +412,10 @@
         {:else if readProblem}
           <div class="now" id="not-read">
             <p class="gap">{readProblem}</p>
-            {#if !view.sound_gone}<Button disabled={busy !== ''} onclick={readAgain}>{read?.state === 'failed' ? 'Try again' : 'Read it now'}</Button>{/if}
+            {#if !view.sound_gone}<Button disabled={busy !== ''} onclick={readAgain}>{noWords ? `Read it in ${LANGUAGES[view.language]} again` : read?.state === 'failed' ? 'Try again' : 'Read it now'}</Button>{/if}
           </div>
         {/if}
+        {#each tried as sentence (sentence)}<p class="missing">{sentence}</p>{/each}
         {#if !reading && !view.sound_gone}
           <div class="now" id="language">
             <p class="gap facts">Language: {LANGUAGES[view.language]}</p>

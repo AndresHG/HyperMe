@@ -158,6 +158,24 @@ pub struct Meeting {
     pub gaps: Vec<Gap>,
     /// Why the last try to read its sound gave no reading. It never holds words of the meeting.
     pub not_read: Option<String>,
+    /// What that try found on each side (R-30). Empty when it did not get to know, and apart from
+    /// `sides`, which are of the text shown.
+    pub tried: Vec<ReadSide>,
+    /// The language of that try, when it heard the sound to its end.
+    pub tried_language: Option<String>,
+}
+
+/// A meeting under this is offered for deletion (R-42).
+const SHORT_MS: i64 = 20_000;
+
+impl Meeting {
+    /// Whether it is known to have lasted so little that nothing in it means nothing was lost. One
+    /// that ends where it starts is not: that is how a crash with no sound on disk is closed, and
+    /// the call may have lasted an hour.
+    pub fn is_short(&self) -> bool {
+        self.ended_ms
+            .is_some_and(|end| (1..SHORT_MS).contains(&(end - self.start.started_ms)))
+    }
 }
 
 /// One side of a reading.
@@ -358,8 +376,14 @@ pub trait MeetingStore: Send + Sync {
         sides: &[ReadSide],
         turns: &[NewTurn],
     ) -> Result<Saved, Error>;
-    /// Keeps why its sound could not be read ([`Meeting::not_read`]), until a reading begins. It
-    /// changes nothing once the sound is gone. `why` must hold no words of the meeting.
+    /// Ends a [`Step::Read`] that heard the sound and has no reading to show: it failed, and `why`
+    /// and what each side had are kept ([`Meeting::not_read`], [`Meeting::tried`]) until another
+    /// begins. The reading before stays as it is, and the meeting has its language again. `why`
+    /// must hold no words of the meeting.
+    fn save_not_read(&self, run: &Run, sides: &[ReadSide], why: &str) -> Result<Saved, Error>;
+    /// Keeps why its sound could not be read ([`Meeting::not_read`]), until a reading begins, when
+    /// nothing is known of the sides: what a try before found is dropped. It changes nothing once
+    /// the sound is gone. `why` must hold no words of the meeting.
     fn say_not_read(&self, id: &MeetingId, why: &str) -> Result<(), Error>;
     /// Ends a [`Step::Clean`] with the cleaned words of the turns that changed.
     fn save_cleaned(&self, run: &Run, words: &[(TurnId, String)]) -> Result<Saved, Error>;
