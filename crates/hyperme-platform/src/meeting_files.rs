@@ -216,6 +216,13 @@ impl SoundFiles {
     }
 }
 
+/// Writes a small file so that a crash leaves all of it or none.
+fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let unfinished = path.with_extension("new");
+    std::fs::write(&unfinished, bytes)?;
+    std::fs::rename(unfinished, path)
+}
+
 /// The place to cut at for this moment, on the careful side.
 fn cut_at(from: Duration) -> u64 {
     samples_in(from).saturating_sub(SLACK)
@@ -263,7 +270,7 @@ impl MeetingFiles for SoundFiles {
         // Written first, so that a cut that fails or is cut short can still be made later.
         let cut_file = self.folder.join(CUT_FROM);
         if let Some(from) = cut_from
-            && let Err(e) = std::fs::write(&cut_file, samples_in(from).to_le_bytes())
+            && let Err(e) = write_whole(&cut_file, &samples_in(from).to_le_bytes())
         {
             tracing::warn!("where to cut a meeting was not written down: {e}");
         }

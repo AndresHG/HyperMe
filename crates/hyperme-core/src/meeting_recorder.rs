@@ -34,7 +34,7 @@ pub const DEADLINE: Duration = Duration::from_secs(5);
 /// How often that is called, and the disk and the sides are looked at.
 const BEAT: Duration = Duration::from_secs(1);
 /// A side with no frames for this long is lost, whether or not anybody said so, and is asked for
-/// again (6.5). After a device change a stream took 2 to 3 seconds to its first frame.
+/// again (6.5). In the one run measured, sound came back 2 to 3 seconds after a device change.
 const NO_FRAMES: Duration = Duration::from_secs(4);
 
 /// How many samples a time holds.
