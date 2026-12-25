@@ -244,6 +244,7 @@ fn an_edit_during_a_stop_stays() {
         edit(&home);
         let done = home.folder().recover().unwrap().unwrap();
         assert_eq!(done.left, [[ACME, "people/Lee.md"][n]]);
+        assert_eq!(done.written, [&[][..], &[ACME]][n]);
         assert!(home.page(ANA).contains(LINE), "the line at home stays");
         let rows = learned::list(&home.folder()).unwrap();
         assert!(
@@ -301,6 +302,45 @@ fn a_locked_page_keeps_it() {
         );
         no_byte_of(&home, "signs");
     }
+}
+
+/// AC-8g: so does a page that can be read when it is shown and not any more when it is erased.
+#[cfg(unix)]
+#[test]
+fn a_page_locked_meanwhile_keeps_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    struct Locks<F>(F);
+    impl<F: Fn()> Disk for Locks<F> {
+        fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+            self.0();
+            OnDisk.append(path, bytes)
+        }
+        fn replace(
+            &mut self,
+            path: &Path,
+            bytes: &[u8],
+            still: &dyn Fn() -> bool,
+        ) -> std::io::Result<bool> {
+            OnDisk.replace(path, bytes, still)
+        }
+        fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+            OnDisk.remove(path, still)
+        }
+    }
+    let lock = |file: &Path, mode| {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let home = after_a_read();
+    let shown = plan(&home, "m100000000");
+    let acme = home.0.join("kb").join(ACME);
+    let locks = Locks(|| lock(&acme, 0o000));
+    let mut locked = KnowledgeStore::with_disk(home.0.join("kb"), "this-mac", locks);
+    let left = forget(&mut locked, &mut home.store(), &shown, at(NOW));
+    lock(&acme, 0o600);
+    assert_eq!(left.unwrap(), ["Acme"]);
+    assert!(home.page(ANA).contains(LINE) && home.page(ACME).contains(LINE));
+    forgets(&home, &plan(&home, "m100000000")).unwrap();
+    no_byte_of(&home, "signs");
 }
 
 /// AC-8g: what cannot be erased without harm is said before anything is touched.
@@ -436,7 +476,46 @@ fn lists_what_is_kept() {
 
     let home = after_a_read();
     std::fs::remove_file(home.0.join("kb").join(ACME)).unwrap();
-    assert_eq!(plan(&home, "m100000000").missing, ["Acme"]);
+    let shown = plan(&home, "m100000000");
+    assert_eq!(shown.missing, ["Acme"]);
+    // The words of a fact on it, as the log has them.
+    assert_eq!(shown.sources, ["has an offer", "is x", "pays it"]);
+}
+
+/// AC-8: one that waits and cannot be read may have the words, so the card says it is there.
+#[test]
+fn one_that_waits_and_cannot_be_read() {
+    let home = after_a_read();
+    assert_eq!(stays(&plan(&home, "m100000000")), Vec::new());
+    let db = rusqlite::Connection::open(home.0.join("knowledge.sqlite3")).unwrap();
+    let broken = db.execute("UPDATE fact SET body = '{' WHERE id = 'm100000003'", []);
+    assert_eq!(broken.unwrap(), 1);
+    assert_eq!(
+        stays(&plan(&home, "m100000000")),
+        [("Waiting for your yes", "One that cannot be read")]
+    );
+}
+
+/// AC-8a: the same words taken back before go too, also while the page of some other fact is away.
+#[test]
+fn taken_back_before_while_another_page_is_away() {
+    let home = home();
+    let calm = [("Ana Ruiz", "is calm", false)];
+    learns(&home, "m1 Ana Ruiz is there", &calm, "c1");
+    let row = learned::list(&home.folder()).unwrap().remove(0);
+    learned::undo(&mut home.folder(), &row, at("2026-03-04T10:00:00.5Z")).unwrap();
+    learns(&home, "m2 Ana Ruiz is there", &calm, "c2");
+    learns(
+        &home,
+        "m3 Acme is there",
+        &[("Acme", "gets paid", false)],
+        "c3",
+    );
+    std::fs::remove_file(home.0.join("kb").join(ACME)).unwrap();
+    let shown = plan(&home, "m200000000");
+    assert_eq!((shown.before, shown.missing.len()), (1, 0));
+    forgets(&home, &shown).unwrap();
+    no_byte_of(&home, "is calm");
 }
 
 /// AC-8h: "agreed" is in many places, and is not looked for: only the same passage loses it.
@@ -708,6 +787,15 @@ fn the_rest_is_the_same_bytes() {
         before.len() + 2,
         "what was forgotten, and that it is done"
     );
+    let [forgot, done] = [0, 1]
+        .map(|n| serde_json::from_str::<serde_json::Value>(&after[before.len() + n]).unwrap());
+    assert_eq!(forgot["change"]["at"], NOW);
+    assert!(
+        forgot["change"]["id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
+    assert_eq!(done["done"], forgot["change"]["id"]);
     let others = before
         .iter()
         .zip(&after)
@@ -768,13 +856,15 @@ fn few_words_go_only_with_their_passage() {
     assert_eq!(rows[0].said, "yes, agreed");
 
     let home = kb_home::home();
-    let two = [
+    // The last one waits.
+    let three = [
         ("Ana Ruiz", "accepts", false),
         ("Ana Ruiz", "is calm", false),
+        ("Ana Ruiz", "is x", true),
     ];
-    learns(&home, "m1 agreed", &two, "c1");
+    learns(&home, "m1 agreed", &three, "c1");
     let shown = plan(&home, "m100000000");
-    assert_eq!(shown.sources, ["is calm"]);
+    assert_eq!(shown.sources, ["is calm", "is x"]);
     forgets(&home, &shown).unwrap();
     no_byte_of(&home, "m1 agreed");
     let rows = learned::list(&home.folder()).unwrap();
