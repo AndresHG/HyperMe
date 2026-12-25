@@ -124,6 +124,9 @@ tests="$tests panel_chat_empty"
 # #1333: History with history off lists the failed dictations a page at a time, in a start of its
 # own (`historyoff`) whose config the run turns history off in, over a seeded store.
 tests="$tests history_off_loads_in_pages"
+# #1429: neither the app's start nor a dictation waits for the one rebuild of an old file, in a start
+# of its own (`rebuild`) over a seeded store of to-dos, whose rebuild the rig makes 20 s long.
+tests="$tests a_dictation_does_not_wait_for_the_rebuild"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
@@ -5776,6 +5779,72 @@ a_sign_in_without_compose_reads_drafts_as_off() {
   report a_sign_in_without_compose_reads_drafts_as_off "$why"
 }
 
+# --- #1429: the one rebuild of an old file, which nothing waits for ------------------------------
+#
+# The `rebuild` start: its first launch makes the store; the run then makes it an old one of real
+# size, with removed to-dos still in it (old_to_dos_seeded, start_app), and starts the app again. The
+# rebuild comes a minute after the start and holds both stores, the to-dos' and the dictionary's, for
+# REBUILD_HOLD_S more (hyperme-platform, `hold_for_the_rig`). A dictation is pressed in that time.
+REBUILD_HOLD_S=20
+# rebuild_hold_ms_of <start>: how long that start's app holds the rebuild; empty for no hold.
+rebuild_hold_ms_of() { if [ "$1" = rebuild ]; then echo $((REBUILD_HOLD_S * 1000)); fi; }
+to_dos_store_open() { [ "$(sqlite3 "$data_dir/hyperme.sqlite3" "SELECT count(*) FROM task" 2> /dev/null)" = 0 ]; }
+# old_to_dos_seeded <the rig's data folder>, with the app stopped: 10,000 invented finished to-dos
+# stay and 10,000 are removed as HyperMe did before #1429; fails when their words are not in the file.
+old_to_dos_seeded() {
+  sqlite3 "$1/hyperme.sqlite3" ".timeout 5000" "
+    PRAGMA application_id = 0;
+    PRAGMA secure_delete = OFF;
+    BEGIN;
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+    INSERT INTO task (title, notes, status, created_at, finished_at, arrived_day)
+    SELECT iif(i % 2, 'kept', 'deleted') || ' errand ' || i, printf('%.*c', 300, 'x'), 'done', i, i,
+           '2026-11-25' FROM n;
+    COMMIT;
+    DELETE FROM task WHERE title LIKE 'deleted errand %';" > /dev/null || return 1
+  deleted_words_there "$1"
+}
+# Read as bytes, never through SQLite: a reader would put the rebuild off. Counted, not `grep -q`,
+# which would end `cat` early and fail the pipe under pipefail.
+deleted_words_there() { [ "$(cat "$1"/hyperme.sqlite3* | LC_ALL=C grep -ac 'deleted errand')" -gt 0 ]; }
+deleted_words_gone() { ! deleted_words_there "$data_dir"; }
+rebuild_dictated() { [ "$(newest_done_text)" = "$reply" ]; }
+# rebuild_verdict <s: pressed> <s: dictated> <s: the words gone> <to-dos left>: the dictation was
+# pressed while the stores were held, and done before they were free.
+rebuild_verdict() {
+  if [ $(($3 - $1)) -ge "$REBUILD_HOLD_S" ]; then
+    echo "the press came before the rebuild ($1, the words gone at $3): it proves nothing"
+  elif [ "$2" -ge "$3" ]; then
+    echo "the dictation was done at $2, not before the rebuild's end at $3"
+  elif [ "$4" != 10000 ]; then
+    echo "$4 to-dos after the rebuild, not 10000"
+  fi
+}
+a_dictation_does_not_wait_for_the_rebuild() {
+  local why="" pressed done_at=0
+  if deleted_words_gone; then
+    why="the app answered only after the rebuild: its start waited"
+  else
+    # The store was opened before the driver answered, so its minute is over 61 s from now.
+    sleep 61
+    pressed=$(date +%s)
+    if ! press; then
+      why="the rig sent no press"
+    else
+      if until_n 30 rebuild_dictated; then done_at=$(date +%s); fi
+      if [ "$done_at" = 0 ]; then
+        why="no dictation in 30 s: '$(newest_done_text)'"
+      elif ! until_n 60 deleted_words_gone; then
+        why="the deleted words are still in the file"
+      else
+        why=$(rebuild_verdict "$pressed" "$done_at" "$(date +%s)" \
+          "$(sqlite3 "$data_dir/hyperme.sqlite3" "SELECT count(*) FROM task WHERE title LIKE 'kept%'")")
+      fi
+    fi
+  fi
+  report a_dictation_does_not_wait_for_the_rebuild "$why"
+}
+
 # --- #1333: History with history off, a page at a time -------------------------------------------
 #
 # The `historyoff` start: its first launch writes the config and makes the store; the run then
@@ -5894,6 +5963,7 @@ start_of() {
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
     history_off_loads_in_pages) echo historyoff ;;
+    a_dictation_does_not_wait_for_the_rebuild) echo rebuild ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
