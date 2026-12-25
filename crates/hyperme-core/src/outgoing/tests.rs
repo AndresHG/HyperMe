@@ -1,5 +1,11 @@
 //! The parts of the comparison whose edges the callers' tests do not reach: a slip in one lets text out.
 
+use std::cell::Cell;
+
+use proptest::prelude::*;
+use proptest::sample::{Index, select};
+use proptest::test_runner::{RngSeed, TestRunner};
+
 use super::*;
 
 fn copied(read: &str, sent: &str) -> bool {
@@ -22,6 +28,83 @@ fn a_copy_is_found_at_the_edges_of_a_text() {
     assert_eq!(letters.chars().count(), 20);
     let long = "x".repeat((1 << 16) - 16) + letters;
     assert!(copied(&long, letters));
+}
+
+/// R-19, R-14a: the search passes over most places of a text without comparing them, and finds all the
+/// same what comparing every one does. `6` and `ж` have the same low bits, by which it passes over.
+#[test]
+fn the_fast_search_finds_what_a_plain_one_does() {
+    let letter = || select(&['a', 'b', '6', 'ж', '中', '文'][..]);
+    let rounds = (
+        prop::collection::vec(letter(), COPIED..4 * COPIED),
+        prop::collection::vec(letter(), 5),
+        any::<Index>(),
+        COPIED - 1..COPIED + 2,
+    );
+    let mut runner = TestRunner::new(ProptestConfig {
+        cases: 2000,
+        rng_seed: RngSeed::Fixed(922),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    });
+    let (found, missed) = (Cell::new(0), Cell::new(0));
+    let same = runner.run(&rounds, |(text, mut sent, from, length)| {
+        let length = length.min(text.len());
+        let from = from.index(text.len() - length + 1);
+        sent.extend(&text[from..from + length]);
+        let wanted: HashSet<&[char]> = runs(&sent).collect();
+        let plainly = text.windows(COPIED).any(|run| wanted.contains(run));
+        let count = if plainly { &found } else { &missed };
+        count.set(count.get() + 1);
+        let text: String = text.iter().collect();
+        prop_assert_eq!(shares_run(&wanted, &text, char::is_alphanumeric), plainly);
+        Ok(())
+    });
+    same.unwrap();
+    assert!(found.get() > 100 && missed.get() > 100);
+}
+
+/// R-19, R-14a: the same with what people write, at the start of a text, at its end, and over the edge
+/// of what is compared at once.
+#[test]
+fn a_copy_of_any_writing_is_found_wherever_it_stands() {
+    let edge = "x".repeat((1 << 16) - 10);
+    for (read, sent, found) in [
+        (
+            "la reunión con Lucía es hoy",
+            "LA REUNION CON LUCIA ES",
+            true,
+        ),
+        (
+            "la reunio\u{301}n con Luci\u{301}a es",
+            "la reunión con lucía",
+            true,
+        ),
+        (
+            "the release moves to Thursday",
+            "release moves to Thurs",
+            true,
+        ),
+        ("the release moves to Thursday", "release moves", false),
+        ("встреча с Ольгой в четверг", "ВСТРЕЧА С ОЛЬГОЙ В ЧЕТ", true),
+        (
+            "来週の会議は東京の事務所で木曜日の午後三時から",
+            "会議は東京の事務所で木曜日の午後三時から",
+            true,
+        ),
+        ("lucia.prado@example.org", "lucia.prado@example.org", true),
+        ("lucia.prado@example.org", "lucia.prado", false),
+        ("call +34 600 11 22 33 now", "call +34 600 11 22 33", true),
+        ("call +34 600 11 22 33 now", "600 11 22 33", false),
+    ] {
+        for text in [
+            format!("{read} {edge}"),
+            format!("{edge}{read}"),
+            format!("{edge}{read} {edge}"),
+        ] {
+            assert_eq!(copied(&text, sent), found, "{sent}");
+        }
+    }
 }
 
 /// R-14a: the forms of what Read and Grep answer, and no others.
