@@ -176,8 +176,33 @@ fn a_bad_alert_value_never_refuses_the_file() {
         assert_eq!(alerts.meetings_text(), "join", "{bad}");
     }
     let text = with_alerts("[alerts]\nmeetings = 2\nno_hour = \"9\"\ntodos = \"off\"\n");
-    let alerts = parse(&text).unwrap().alerts;
+    let config = parse(&text).unwrap();
+    let alerts = config.alerts;
     assert_eq!(alerts.meetings_text(), "calendar");
     assert_eq!(alerts.no_hour_text(), "09:00");
     assert_eq!(alerts.todos_text(), "off");
+    let warned: Vec<_> = config.unknown_keys().iter().map(|k| &k.key).collect();
+    assert_eq!(warned, ["alerts.meetings", "alerts.no_hour"]);
+    let line = config.unknown_keys()[0].to_string();
+    assert!(line.contains("cannot read; its default is used"), "{line}");
+}
+
+/// Spec 1291, AC-30: a slip in the name of a row, or of the section, is a warning. Elsewhere it
+/// refuses the file (#327), which here would silence every alert.
+#[test]
+fn a_misspelt_alert_setting_warns_and_silences_nothing() {
+    for (lines, key, hour) in [
+        (
+            "[alerts]\ntodo = 5\nno_hour = \"08:00\"\n",
+            "alerts.todo",
+            "08:00",
+        ),
+        ("[alert]\ntodos = 5\n", "alert", "09:00"),
+    ] {
+        let config = parse(&with_alerts(lines)).unwrap();
+        assert_eq!(config.alerts.todos_text(), "10", "{key}");
+        assert_eq!(config.alerts.no_hour_text(), hour, "{key}");
+        let warned: Vec<_> = config.unknown_keys().iter().map(|k| &k.key).collect();
+        assert_eq!(warned, [key]);
+    }
 }

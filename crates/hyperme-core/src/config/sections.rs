@@ -307,29 +307,59 @@ impl Default for Alerts {
 
 impl From<AlertValues> for Alerts {
     fn from(values: AlertValues) -> Self {
-        let mut alerts = Alerts::default();
-        match values.todos {
-            Some(toml::Value::Integer(minutes)) if TODO_MINUTES.contains(&minutes) => {
-                alerts.rules.todos = Some(SignedDuration::minutes(minutes));
-            }
-            Some(toml::Value::String(word)) if word == ALERTS_OFF => alerts.rules.todos = None,
-            _ => {}
+        let Alerts { rules, no_hour } = Alerts::default();
+        let (todos, meetings) = (values.todos.as_ref(), values.meetings.as_ref());
+        Alerts {
+            rules: Rules {
+                todos: todos.and_then(todos_value).unwrap_or(rules.todos),
+                meetings: meetings.and_then(meetings_value).unwrap_or(rules.meetings),
+            },
+            no_hour: (values.no_hour.as_ref())
+                .and_then(no_hour_value)
+                .unwrap_or(no_hour),
         }
-        let word = values.meetings.as_ref().and_then(toml::Value::as_str);
-        match word {
-            Some("join") => alerts.rules.meetings = MeetingAlerts::JoinOnly,
-            Some(ALERTS_OFF) => alerts.rules.meetings = MeetingAlerts::Off,
-            _ => {}
-        }
-        let hour = values.no_hour.as_ref().and_then(toml::Value::as_str);
-        if let Some(hour) = hour.and_then(clock_time) {
-            alerts.no_hour = hour;
-        }
-        alerts
     }
 }
 
+/// `todos` as read, `None` when it cannot be; `Some(None)` is off.
+fn todos_value(value: &toml::Value) -> Option<Option<SignedDuration>> {
+    match value {
+        toml::Value::Integer(minutes) if TODO_MINUTES.contains(minutes) => {
+            Some(Some(SignedDuration::minutes(*minutes)))
+        }
+        toml::Value::String(word) if word == ALERTS_OFF => Some(None),
+        _ => None,
+    }
+}
+
+fn meetings_value(value: &toml::Value) -> Option<MeetingAlerts> {
+    match value.as_str()? {
+        "calendar" => Some(MeetingAlerts::Calendar),
+        "join" => Some(MeetingAlerts::JoinOnly),
+        ALERTS_OFF => Some(MeetingAlerts::Off),
+        _ => None,
+    }
+}
+
+fn no_hour_value(value: &toml::Value) -> Option<Time> {
+    clock_time(value.as_str()?)
+}
+
 impl Alerts {
+    /// The keys of this `[alerts]` table whose value cannot be read, for a warning.
+    pub(super) fn unread(table: &toml::Table) -> Vec<&str> {
+        table
+            .iter()
+            .filter(|(key, value)| match key.as_str() {
+                "todos" => todos_value(value).is_none(),
+                "meetings" => meetings_value(value).is_none(),
+                "no_hour" => no_hour_value(value).is_none(),
+                _ => false,
+            })
+            .map(|(key, _)| key.as_str())
+            .collect()
+    }
+
     /// `todos` as the file writes it: "10", "0" or "off".
     pub fn todos_text(&self) -> String {
         match self.rules.todos {

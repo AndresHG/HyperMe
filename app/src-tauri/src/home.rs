@@ -1003,7 +1003,9 @@ mod window {
         Info {
             history: crate::runtime::history_enabled(&app),
             dictionary: has_dictionary(&app),
-            unknown_settings: config.as_ref().map_or(0, |c| c.unknown_keys().len() as u32),
+            unknown_settings: config.as_ref().map_or(0, |c| {
+                c.unknown_keys().iter().filter(|k| !k.bad_value).count() as u32
+            }),
             dictation_key: crate::bubble::dictation_key(config.as_deref()),
         }
     }
