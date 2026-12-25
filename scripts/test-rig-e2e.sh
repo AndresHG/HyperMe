@@ -1512,6 +1512,56 @@ if [ "$(grep -c '^\[models.commands\]' <<< "$auto_config")" = 0 ] && grep -q '^#
 else
   fail "automatic_config makes the rig's config Automatic, with the scored stand-in: $(tr '\n' ' ' <<< "$auto_config")"
 fi
+# Spec 1293: what the meetings' tests say must not have happened. Each is red with its one fault.
+# meet_with <stand-ins to change> <function and arguments>: what it says, empty when all is well.
+meet_with() {
+  (
+    setup "meet-$RANDOM" > /dev/null
+    mkdir -p "$work/logs" "$(meet_folder)"
+    state='{"open":false,"recording":false,"meeting":null,"asked":0,"readings":4}'
+    requests='{"rig":2}'
+    rows="0 1"
+    meetings=0
+    rig_get() {
+      case $1 in
+        /rig/meeting) echo "$state" ;;
+        /rig/requests) echo "$requests" ;;
+        /rig/speech-starts) echo '[]' ;;
+      esac
+    }
+    task_db() { case $1 in *"FROM meeting") echo "$meetings" ;; *) echo "$rows" ;; esac; }
+    meet_open() { true; }
+    meet_unlisted() { true; }
+    eval "$1"
+    shift
+    "$@"
+  )
+}
+meet_says_of() { # <1 a fault, 0 none> <what> <stand-ins to change> <function and arguments>
+  local expected=$1 what=$2 said got=0
+  shift 2
+  said=$(meet_with "$@")
+  if [ -n "$said" ]; then got=1; fi
+  if [ "$got" = "$expected" ]; then pass "meetings: $what"; else fail "meetings: $what (it said: '$said')"; fi
+}
+left="2 requests, 0 speech sessions"
+# Each stand-in is run inside `meet_with`.
+# shellcheck disable=SC2016
+{
+meet_says_of 0 "nothing happened without a yes" : meet_untouched 0 0
+meet_says_of 1 "a stream asked for with no yes is seen" 'state=${state/\"asked\":0/\"asked\":1}' meet_untouched 0 0
+meet_says_of 1 "an open stream is seen" 'state=${state/\"open\":false/\"open\":true}' meet_untouched 0 0
+meet_says_of 1 "a meeting written with no yes is seen" 'meetings=1' meet_untouched 0 0
+meet_says_of 1 "an app that does not answer proves nothing" 'state=""' meet_untouched 0 0
+meet_says_of 0 "a deleted meeting left nothing" : meet_left m1 4 "$left"
+meet_says_of 1 "a row left of a deleted meeting is seen" 'rows="1 1"' meet_left m1 4 "$left"
+meet_says_of 1 "its folder left is seen" 'mkdir -p "$(meet_folder m1)"' meet_left m1 4 "$left"
+meet_says_of 1 "a deleted meeting on the list is seen" 'meet_unlisted() { false; }' meet_left m1 4 "$left"
+meet_says_of 1 "a deleted meeting that is read is seen" 'state=${state/\"readings\":4/\"readings\":5}' meet_left m1 4 "$left"
+meet_says_of 1 "a deleted meeting that is sent is seen" 'requests="{\"rig\":3}"' meet_left m1 4 "$left"
+meet_says_of 1 "requests that cannot be read prove nothing" 'requests=""' meet_left m1 4 "$left"
+meet_says_of 1 "words left in the store are seen" 'echo "x $MEET_DELETED x" > "$work/data/hyperme.sqlite3"' meet_left m1 4 "$left"
+}
 # PR 1091's run 50417365391: after automatic_config the config names the cleanup stand-in's port
 # twice, and the end check read `auto`'s Keychain count as none. The rig's reads still reach it.
 auto_url=$(

@@ -168,6 +168,12 @@ tests="$tests an_old_length_limit_is_raised"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
+# Spec 1293 (AC-2, AC-6, AC-9, AC-16, AC-17, AC-20): whole meetings on made-up streams, in a start of
+# their own (`meetings`). meeting_needs_a_yes counts from none, so it is first; the traces are
+# looked at for the words of the test before it.
+tests="$tests meeting_needs_a_yes meeting_is_read_after meeting_sound_never_leaves"
+tests="$tests meeting_words_not_in_traces a_late_start_is_closed words_after_hang_up_are_gone"
+tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
 # System Settings and a save panel come to the front.
 tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
@@ -5862,6 +5868,375 @@ history_off_loads_in_pages() {
   report "$t" "$why"
 }
 
+# ---- Meetings (spec 1293), in a start of their own (`meetings`) ----
+#
+# The call, the two voices, the streams and the recognizer are the rig's (rig/meeting.rs in the
+# app); what is recorded, kept, read, sent, shown and deleted is the app's. "Transcribe?" has no
+# window yet, so its yes and no go through the routes, as the card will send them; Stop, Delete and
+# the rest are pressed on the page. The recognizer gives a phrase's words only where its sound is
+# in the file it reads, so words that must be gone are looked for by what was read of them.
+
+# Invented. No apostrophe: the notes go into the scenario between them.
+MEET_THEM="The orange boat leaves on Monday"
+MEET_ME="I will bring the paper maps"
+MEET_AFTER="Nobody told the lighthouse keeper"
+MEET_AFTER_ME="Now I can say it was a dull call"
+MEET_DELETED="The blue kettle is broken again"
+MEET_DECISION="Sail out at the start of the week"
+MEET_OPEN="Carry the maps on board"
+MEET_NOTES='{"title":"Boat trip","summary":[],"decisions":[{"what":"'$MEET_DECISION'","quote":"'$MEET_THEM'","at":"00:01"}],"open":[{"what":"'$MEET_OPEN'","owner":"Me","due":null,"due_said":null,"quote":"'$MEET_ME'","at":"00:03"}]}'
+MEET_MODEL=rig-meeting_notes
+
+meet() { rig_post "/rig/meeting/$1" "${2:-}"; } # <route> [words]
+meet_is() { rig_get /rig/meeting | jq -e "$1" > /dev/null 2>&1; } # <jq condition>
+meet_now() { rig_get /rig/meeting | jq -r "$1 // empty" 2> /dev/null; } # <jq path>
+# meet_says <me|them> <words>: that side says them, which takes a second.
+meet_says() { meet "say/$1" "$2" > /dev/null; sleep 2; }
+# meet_begin: a call, its card and the yes. Prints the meeting's id once it is recorded.
+meet_begin() {
+  meet ask > /dev/null
+  meet yes | jq -r 'select(.recording and .open and .state == "Recording") | .meeting // empty' 2> /dev/null
+}
+meet_closed() { meet_is '.open == false and .recording == false and .meeting == null'; }
+# meet_page <id>: Home shows the page of that meeting; with no id, the list.
+meet_page() {
+  local hash="meetings${1:+/$1}" there='#page-meetings'
+  if [ -n "${1:-}" ]; then there='#page-meeting header'; fi
+  [ "$(js home "if (location.hash !== '#$hash') location.hash = '$hash'; return !!document.querySelector('$there')")" = true ]
+}
+meet_open() { { home_is_open || open_home home; } && until_n 15 meet_page "${1:-}"; }
+# meet_press <selector> <label>: presses the button there with those words, or those and a name
+# ("Make notes with …").
+meet_press() {
+  [ "$(js home "const t = $(jq -n --arg t "$2" '$t');
+    const b = [...document.querySelectorAll('$1 button')].find(b => !b.disabled
+      && (b.textContent.trim() === t || b.textContent.trim().startsWith(t + ' with ')));
+    if (b) b.click(); return !!b")" = true ]
+}
+# meet_text: what the page shows as said, one "<who>: <words>" a line.
+meet_text() {
+  js home "return [...document.querySelectorAll('#turns li')].map(li =>
+    li.querySelector('.who').textContent.trim() + ': ' + li.querySelector('.words').textContent.trim())" \
+    | jq -r '.[]?' 2> /dev/null
+}
+meet_text_is() { [ "$(meet_text)" = "$1" ]; }
+meet_listed() { [ "$(js home "return !!document.querySelector('.meeting[data-id=\"$1\"]')")" = true ]; } # <id>
+meet_listed_as() { # <id> <what its line says>
+  [ "$(js home "return !!document.querySelector('.meeting[data-id=\"$1\"]')?.innerText.includes('$2')")" = true ]
+}
+meet_unlisted() { [ "$(js home "return !!document.querySelector('#page-meetings h1') && !document.querySelector('.meeting[data-id=\"$1\"]')")" = true ]; }
+# meet_stop <id>: Stop, pressed on its page; ends when no stream is open.
+meet_stop() { meet_open "$1" && until_n 10 meet_press '#recording' Stop && until_n 10 meet_closed; }
+meet_step() { task_db "SELECT state FROM meeting_step WHERE meeting = '$1' AND step = '$2'"; } # <id> <step>
+meet_folder() { echo "${data_dir:-$work/data}/meetings/${1:-}"; }
+# meet_files [id]: how many files of sound there are; empty when there is no folder for them.
+meet_files() { [ -d "$(meet_folder)" ] && find "$(meet_folder "${1:-}")" -type f 2> /dev/null | grep -c .; }
+# meet_bytes <id>: the size of its sound.
+meet_bytes() { find "$(meet_folder "$1")" -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' '; }
+# What the stand-ins received: requests to any model, sessions of speech, and requests whose body
+# holds these words. Empty when it cannot be read, which no number equals.
+meet_requests() { rig_get /rig/requests | jq -er 'map(.) | add // 0' 2> /dev/null; }
+meet_speech() { rig_get /rig/speech-starts | jq -er length 2> /dev/null; }
+meet_sent() { rig_get /rig/said | jq -er --arg w "$1" '[.[][][] | select(contains($w))] | length' 2> /dev/null; }
+# meet_traffic: all of it in one line, to see that nothing went out in between.
+meet_traffic() { echo "$(meet_requests) requests, $(meet_speech) speech sessions"; }
+meet_quiet() { # <the line before>
+  is_number "$(meet_requests)" && is_number "$(meet_speech)" && [ "$(meet_traffic)" = "$1" ]
+}
+# meet_in_files <words> [grep options]: the files of the run that hold them: its data, its logs and
+# what it printed.
+meet_in_files() {
+  local words=$1 data="${data_dir:-$work/data}"
+  shift
+  grep -rlaiF "$@" -e "$words" "$data" "${data%/data}/logs" "$work/app.out" 2> /dev/null
+}
+# meet_report <test> <why>: the verdict; then the start is left as the next test expects it.
+meet_report() {
+  local id
+  meet starts/now > /dev/null
+  meet reader/well > /dev/null
+  meet no > /dev/null
+  id=$(meet_now .meeting)
+  if [ -n "$id" ]; then
+    invoke meet_end meetings_stop "{\"id\":\"$id\",\"asks\":false}"
+    until_n 10 meet_closed
+  fi
+  # What still reads would be counted in the next test.
+  until_n 15 meet_steps_over
+  gone_home
+  report "$1" "$2"
+}
+meet_steps_over() { [ "$(task_db "SELECT count(*) FROM meeting_step WHERE state IN ('waiting', 'running')")" = 0 ]; }
+
+# meet_untouched <streams asked for> <meetings>: no stream is open, none was asked for since, and
+# there is no other meeting and no sound. Says the fault.
+meet_untouched() {
+  meet_is ".open == false and .recording == false and .asked == $1" \
+    || { echo "a stream was asked for: $(rig_get /rig/meeting)"; return 1; }
+  [ "$(task_db 'SELECT count(*) FROM meeting')" = "$2" ] \
+    || { echo "there are $(task_db 'SELECT count(*) FROM meeting') meetings, not $2"; return 1; }
+}
+# AC-2 (R-1, R-4): a card on the screen, a no, a card that goes by itself and a yes that comes after
+# it open nothing and leave nothing; the yes opens both sides; after the end, another card opens
+# nothing either. The first test of its start: it counts from none.
+meeting_needs_a_yes() { meet_report meeting_needs_a_yes "$(meeting_needs_a_yes_fault)"; }
+meeting_needs_a_yes_fault() {
+  local id title
+  meet_untouched 0 0 || return
+  title=$(meet ask | jq -r .title 2> /dev/null)
+  if [ "$title" != "In a call in Zoom. Transcribe?" ]; then echo "the card says '$title'"; return; fi
+  meet_is '.card == "Transcribe"' || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  meet_says them "$MEET_THEM"
+  meet_untouched 0 0 || { echo "with the card up"; return; }
+  if [ "$(meet_files)" != 0 ]; then echo "there is sound on the disk with no yes"; return; fi
+  meet no > /dev/null
+  meet_is '.card == null' || { echo "the card stays after a no"; return; }
+  meet_untouched 0 0 || { echo "after a no"; return; }
+  meet ask > /dev/null
+  meet_is '.card == "Transcribe"' || { echo "no second card"; return; }
+  until_n 25 meet_is '.card == null' || { echo "the card stays with no answer"; return; }
+  meet yes > /dev/null
+  sleep 2
+  meet_untouched 0 0 || { echo "after a yes to a card that had gone"; return; }
+  if [ "$(meet_files)" != 0 ]; then echo "there is sound on the disk before any yes"; return; fi
+  meet_open || { echo "Meetings does not open"; return; }
+  until_n 10 page_has home "No meetings yet." || { echo "the list is not empty"; return; }
+
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "the yes began nothing: $(rig_get /rig/meeting)"; return; fi
+  meet_is '.asked == 2' || { echo "a yes did not ask for two streams: $(rig_get /rig/meeting)"; return; }
+  until_n 10 meet_listed "$id" || { echo "the list does not show the meeting"; return; }
+  until_n 10 meet_listed_as "$id" Recording || { echo "the list does not say that it records"; return; }
+  if ! meet_stop "$id"; then echo "Stop did not close the streams: $(rig_get /rig/meeting)"; return; fi
+  meet ask > /dev/null
+  sleep 3
+  meet_untouched 2 1 || echo "with the next card up"
+}
+
+# AC-16 (R-25, R-26): with no language model the sound waits and the page says so; when the
+# recognizer fails the page says so and offers it again; pressed, that step alone runs, and the page
+# shows what each side said.
+meeting_is_read_after() { meet_report meeting_is_read_after "$(meeting_is_read_after_fault)"; }
+meeting_is_read_after_fault() {
+  local id before traffic sound
+  traffic=$(meet_traffic)
+  before=$(meet_now .readings)
+  meet reader/no-model > /dev/null
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 page_has home "The recognizer on this Mac was not ready" \
+    || { echo "the page does not say that the recognizer was not ready"; return; }
+  sound=$(meet_bytes "$id")
+  if [ "$(meet_now .readings)" != "$before" ] || [ "$(meet_step "$id" read)" != waiting ]; then
+    echo "it was read with no model: $(meet_step "$id" read)"
+    return
+  fi
+  meet reader/fails > /dev/null
+  until_n 10 meet_press '#not-read' "Read it now" || { echo "no Read it now"; return; }
+  until_n 15 page_has home "The sound could not be read." || { echo "the page does not say that reading failed"; return; }
+  if [ "$(meet_step "$id" read)" != failed ]; then echo "the step is '$(meet_step "$id" read)', not failed"; return; fi
+  if [ -n "$(meet_text)" ]; then echo "a failed reading left text: $(meet_text)"; return; fi
+  meet reader/well > /dev/null
+  until_n 10 meet_press '#not-read' "Try again" || { echo "no Try again"; return; }
+  if ! until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME"; then
+    echo "the page shows as said: '$(meet_text)'"
+    return
+  fi
+  if [ "$(meet_step "$id" read)" != done ]; then echo "the step is '$(meet_step "$id" read)', not done"; return; fi
+  if [ "$(meet_bytes "$id")" != "$sound" ] || [ "$sound" -le 88 ]; then echo "the sound changed: $sound, then $(meet_bytes "$id") bytes"; return; fi
+  meet_quiet "$traffic" || echo "reading sent something: $traffic, then $(meet_traffic)"
+}
+
+# AC-20: recording and reading a meeting send nothing at all. Make notes, once pressed, sends the
+# text to the notes' model and to nobody else, with no sound in it, and the page shows the notes.
+# That no packet goes beyond the stand-ins is the_google_stand_in_saw_nothing_forbidden's.
+meeting_sound_never_leaves() { meet_report meeting_sound_never_leaves "$(meeting_sound_never_leaves_fault)"; }
+meeting_sound_never_leaves_fault() {
+  local id traffic asked speech bodies body words
+  traffic=$(meet_traffic)
+  asked=$(meet_requests)
+  speech=$(meet_speech)
+  bodies=$(meet_sent "$MEET_THEM")
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_quiet "$traffic" || { echo "recording sent something: $traffic, then $(meet_traffic)"; return; }
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || { echo "it was not read: '$(meet_text)'"; return; }
+  sleep 3
+  meet_quiet "$traffic" || { echo "reading sent something: $traffic, then $(meet_traffic)"; return; }
+
+  until_n 10 meet_press '#make-notes' "Make notes" || { echo "no Make notes"; return; }
+  for words in "$MEET_DECISION" "$MEET_OPEN"; do
+    until_n 20 page_has home "$words" || { echo "the notes on the page do not say '$words'"; return; }
+  done
+  shot home meeting-notes > /dev/null
+  if [ "$(meet_requests)" != $((asked + 1)) ] || [ "$(meet_speech)" != "$speech" ]; then
+    echo "Make notes was not one request: $traffic, then $(meet_traffic)"
+    return
+  fi
+  if [ "$(meet_sent "$MEET_THEM")" != $((bodies + 1)) ]; then echo "the text is in $(meet_sent "$MEET_THEM") requests, $bodies before"; return; fi
+  body=$(rig_get /rig/said | jq -r --arg m "$MEET_MODEL" '[.[][$m] // [] | .[]] | last // empty' 2> /dev/null)
+  for words in "$MEET_THEM" "$MEET_ME"; do
+    case $body in *"$words"*) ;; *) echo "the notes' model did not get '$words'"; return ;; esac
+  done
+  # 200 letters with no space between them are no text: sound as base64 has thousands.
+  if [ "${#body}" -gt 30000 ] || printf '%s' "$body" | grep -qE '[A-Za-z0-9+/]{200}|wav'; then
+    echo "the request holds more than text (${#body} characters)"
+  fi
+}
+# AC-20: what was said in that meeting, and its notes, are only in the store of the meetings: in no
+# trace, dictation, log, crash file, output or problem report. After meeting_sound_never_leaves,
+# whose words it looks for. No crash is made here: it looks at the crash files there are.
+meeting_words_not_in_traces() { meet_report meeting_words_not_in_traces "$(meeting_words_not_in_traces_fault)"; }
+meeting_words_not_in_traces_fault() {
+  local words kept report data="${data_dir:-$work/data}"
+  kept=$(task_db "SELECT (SELECT count(*) FROM meeting_turn WHERE raw IN ('$MEET_THEM', '$MEET_ME'))
+    || ' ' || (SELECT count(*) FROM meeting_item WHERE text IN ('$MEET_DECISION', '$MEET_OPEN'))")
+  case $kept in "" | 0* | *" 0") echo "no meeting with its text and notes is kept ($kept), so nothing can be looked for"; return ;; esac
+  if [ "$(sql 'SELECT count(*) >= 0 FROM span')" != 1 ] || [ ! -d "${data%/data}/logs" ]; then
+    echo "the traces or the logs cannot be read"
+    return
+  fi
+  invoke meet_report report_build '{"description":"","includeReports":true,"fromItem":null}'
+  report=$(answer meet_report | jq -r '.ok | .text + .url' 2> /dev/null)
+  if [ "${#report}" -lt 100 ]; then echo "no problem report was built: '$report'"; return; fi
+  for words in "$MEET_THEM" "$MEET_ME" "$MEET_DECISION" "$MEET_OPEN"; do
+    if [ -n "$(meet_in_files "$words" --exclude='hyperme.sqlite3*')" ]; then
+      echo "'$words' is in $(meet_in_files "$words" --exclude='hyperme.sqlite3*' | tr '\n' ' ')"
+      return
+    fi
+    if printf '%s' "$report" | grep -qiF -e "$words"; then echo "'$words' is in the problem report"; return; fi
+  done
+}
+
+# AC-9 (R-16, 6.5): macOS has not answered yet when the meeting is stopped. Both answers come after
+# that: neither stream stays, no sound of it is kept and nothing says that it records.
+a_late_start_is_closed() { meet_report a_late_start_is_closed "$(a_late_start_is_closed_fault)"; }
+a_late_start_is_closed_fault() {
+  local id late kept
+  late=$(rig_get /rig/meeting | jq -er .answered_late 2> /dev/null)
+  is_number "$late" || { echo "the streams cannot be read"; return; }
+  meet starts/late > /dev/null
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_stop "$id" || { echo "Stop did not end the starts that wait: $(rig_get /rig/meeting)"; return; }
+  kept=$(meet_bytes "$id")
+  meet starts/now > /dev/null
+  meet_is ".answered_late == $((late + 2))" || { echo "the two late answers did not come: $(rig_get /rig/meeting)"; return; }
+  meet_says them "$MEET_AFTER"
+  meet_closed || { echo "a stream that came late stays open: $(rig_get /rig/meeting)"; return; }
+  if [ "$(meet_bytes "$id")" != "$kept" ]; then echo "sound was kept after the end: $kept, then $(meet_bytes "$id") bytes"; return; fi
+  if [ "$(js home "return !!document.querySelector('#page-meeting header') && !document.querySelector('#recording')")" != true ]; then
+    echo "the page still says that it records"
+    return
+  fi
+  if [ -n "$(meet_in_files "$MEET_AFTER")" ]; then echo "words said after the end are in $(meet_in_files "$MEET_AFTER")"; fi
+}
+
+# AC-6 (R-12, R-13): the call app hangs up and nobody answers. 32 seconds later no stream is open.
+# What each side said after the hang-up was recorded apart, and is in no file, row, page or request;
+# what was said before is on the page.
+words_after_hang_up_are_gone() { meet_report words_after_hang_up_are_gone "$(words_after_hang_up_are_gone_fault)"; }
+meet_held() { find "$(meet_folder "$1")" -name 'held-*' 2> /dev/null | grep -c .; } # <id>
+words_after_hang_up_are_gone_fault() {
+  local id end words lasted sound
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet hang-up > /dev/null
+  end=$SECONDS
+  meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
+  until_n 5 meet_is '.card == "CallEnded"' || { echo "no card says that the call ended"; return; }
+  meet_says them "$MEET_AFTER"
+  meet_says me "$MEET_AFTER_ME"
+  if [ "$(meet_held "$id")" -lt 1 ]; then echo "nothing was recorded apart, so nothing can be seen to go"; return; fi
+  until_n 40 meet_closed
+  if ! meet_closed || [ $((SECONDS - end)) -gt 33 ]; then
+    echo "$((SECONDS - end)) s after the hang-up: $(rig_get /rig/meeting)"
+    return
+  fi
+  if [ "$(meet_held "$id")" != 0 ]; then echo "what was recorded apart is still there"; return; fi
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM" || { echo "the page shows as said: '$(meet_text)'"; return; }
+  if [ "$(meet_step "$id" read)" != done ]; then echo "it was not read"; return; fi
+  # 16 000 samples of 2 bytes a second on each side, up to the end the store has; 0.2 s more at most.
+  lasted=$(task_db "SELECT ended_ms - started_ms FROM meeting WHERE id = '$id'")
+  sound=$(meet_bytes "$id")
+  if ! is_number "$lasted" || [ "$sound" -gt $(((lasted + 200) * 64)) ]; then
+    echo "there are $sound bytes of sound for $lasted ms of call"
+    return
+  fi
+  for words in "$MEET_AFTER" "$MEET_AFTER_ME"; do
+    if [ -n "$(meet_in_files "$words")" ]; then echo "'$words' is in $(meet_in_files "$words")"; return; fi
+    if [ "$(meet_sent "$words")" != 0 ]; then echo "'$words' was sent"; return; fi
+  done
+}
+
+# AC-17 (R-21, R-42), its deleted part. "Stop and delete" closes the streams and then asks; until
+# the answer nothing is read, and after "Delete meeting" nothing ever is. A Delete that comes while
+# it is still recorded waits for the end, and the page says so. Of both only the `meeting_gone` row
+# stays. Nothing of the page sends that second Delete unless a Stop was late, so it is invoked.
+a_deleted_meeting_is_neither_read_nor_sent() {
+  meet_report a_deleted_meeting_is_neither_read_nor_sent "$(a_deleted_meeting_is_neither_read_nor_sent_fault)"
+}
+meet_rows() { # <id>: its rows in every table of the meetings, and in meeting_gone
+  task_db "SELECT (SELECT count(*) FROM meeting WHERE id = '$1') + (SELECT count(*) FROM meeting_step WHERE meeting = '$1')
+    + (SELECT count(*) FROM meeting_reading WHERE meeting = '$1') + (SELECT count(*) FROM meeting_side WHERE meeting = '$1')
+    + (SELECT count(*) FROM meeting_gap WHERE meeting = '$1') + (SELECT count(*) FROM meeting_turn WHERE meeting = '$1')
+    + (SELECT count(*) FROM meeting_item WHERE meeting = '$1') + (SELECT count(*) FROM meeting_person WHERE meeting = '$1')
+    || ' ' || (SELECT count(*) FROM meeting_gone WHERE id = '$1')"
+}
+meet_is_gone() { [ "$(meet_rows "$1")" = "0 1" ]; }
+# meet_left <id> <readings before> <traffic before>: says what is left of a deleted meeting.
+meet_left() {
+  # Time to delete: a look at the store in the middle would keep old copies in its file.
+  sleep 2
+  until_n 10 meet_is_gone "$1" || { echo "its rows, and those that say it is gone: $(meet_rows "$1")"; return; }
+  if [ -e "$(meet_folder "$1")" ]; then echo "its folder is still there"; return; fi
+  meet_open || { echo "Meetings does not open"; return; }
+  until_n 10 meet_unlisted "$1" || { echo "the list still shows it"; return; }
+  sleep 3
+  if [ "$(meet_now .readings)" != "$2" ]; then echo "it was read: $(meet_now .readings) readings, $2 before"; return; fi
+  meet_quiet "$3" || { echo "something was sent: $3, then $(meet_traffic)"; return; }
+  if [ -n "$(meet_in_files "$MEET_DELETED")" ]; then echo "its words are in $(meet_in_files "$MEET_DELETED")"; fi
+}
+a_deleted_meeting_is_neither_read_nor_sent_fault() {
+  local id readings traffic why
+  readings=$(meet_now .readings)
+  traffic=$(meet_traffic)
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_DELETED"
+  meet_open "$id" && until_n 10 meet_press '#recording' "Stop and delete" || { echo "no Stop and delete"; return; }
+  until_n 10 page_has home "Delete this meeting?" || { echo "the page does not ask"; return; }
+  meet_closed || { echo "it asks with a stream open: $(rig_get /rig/meeting)"; return; }
+  sleep 3
+  if [ "$(meet_now .readings)" != "$readings" ]; then echo "it was read while the question waited"; return; fi
+  if [ "$(meet_rows "$id")" = "0 1" ]; then echo "it was deleted before the answer"; return; fi
+  until_n 10 meet_press .answers "Delete meeting" || { echo "no Delete meeting"; return; }
+  why=$(meet_left "$id" "$readings" "$traffic")
+  if [ -n "$why" ]; then echo "after Stop and delete: $why"; return; fi
+
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no second meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_DELETED"
+  meet_open "$id" || { echo "the second page does not open"; return; }
+  invoke meet_delete meetings_delete "{\"id\":\"$id\"}"
+  if [ "$(answer meet_delete)" != '{"ok":false}' ]; then echo "a Delete while it records answered $(answer meet_delete)"; return; fi
+  until_n 10 page_has home "This meeting will be deleted when the recording has stopped." \
+    || { echo "the page does not say that it will be deleted"; return; }
+  if meet_is_gone "$id"; then echo "it was deleted while it is recorded"; return; fi
+  invoke meet_stop meetings_stop "{\"id\":\"$id\",\"asks\":false}"
+  until_n 10 meet_closed || { echo "Stop did not close the streams"; return; }
+  why=$(meet_left "$id" "$readings" "$traffic")
+  if [ -n "$why" ]; then echo "after a Delete while it was recorded: $why"; fi
+}
+
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
 # for a test that runs in whichever is running.
 start_of() {
@@ -5907,6 +6282,9 @@ start_of() {
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
     the_ask_box_waits_out_a_paste) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
+    meeting_needs_a_yes | meeting_is_read_after | meeting_sound_never_leaves) echo meetings ;;
+    meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
+    a_deleted_meeting_is_neither_read_nor_sent) echo meetings ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;

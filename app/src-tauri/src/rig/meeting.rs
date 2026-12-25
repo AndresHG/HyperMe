@@ -381,7 +381,8 @@ mod tests {
             (&json!(true), &json!("Recording"))
         );
         done("say/them", "We start on Monday");
-        assert_eq!(done("hang-up", "")["card"], "CallEnded");
+        // Its card comes after 2 seconds.
+        assert_eq!(done("hang-up", "")["state"], "Closing");
         let id = MeetingId(begun["meeting"].as_str().unwrap().to_owned());
         news.give_and_wait(Input::Stop(id)).unwrap();
         let (_, closed) = ask("GET /rig/meeting", "");
