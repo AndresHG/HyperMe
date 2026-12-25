@@ -5360,25 +5360,23 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
     });
 }
 
-/// Where the pointer is while it is over the pill's panel, in physical pixels on both sides.
+/// Where the pointer is, in points, while it is over the pill's panel.
 fn pointer_on_pill(app: &AppHandle) -> Option<(f64, f64)> {
-    let (Ok(pointer), Some(window)) = (app.cursor_position(), app.get_webview_window(PILL)) else {
-        return None;
-    };
-    let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) else {
-        return None;
-    };
-    let pointer = (pointer.x, pointer.y);
-    crate::sheet_panel::inside(
-        pointer,
+    let pointer = app.cursor_position().ok()?;
+    let main_scale = app.primary_monitor().ok()??.scale_factor();
+    let window = app.get_webview_window(PILL)?;
+    let (at, size) = (window.outer_position().ok()?, window.outer_size().ok()?);
+    crate::sheet_panel::pointer_over(
+        (pointer.x, pointer.y),
+        main_scale,
         hyperme_core::geometry::Rect {
             x: f64::from(at.x),
             y: f64::from(at.y),
             width: f64::from(size.width),
             height: f64::from(size.height),
         },
+        window.scale_factor().ok()?,
     )
-    .then_some(pointer)
 }
 
 /// Tells Home how a retry it asked for is going, and that the history changed after any other
