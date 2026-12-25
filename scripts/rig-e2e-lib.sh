@@ -7361,6 +7361,14 @@ hyper_menu() {
 }
 PAUSE_ITEM="Pause alerts for 1 hour"
 RESUME_ITEM="Resume alerts"
+# no_morning_card <config.toml> [<day>]: the only workday is <day>, or the one three days ahead, so no
+# morning card comes however late the test runs or far it moves the clock. Fails with no workdays there.
+no_morning_card() {
+  local file=$1 day=${2:-}
+  [ -n "$day" ] || day=$(LC_ALL=C date -v+3d +%a | tr '[:upper:]' '[:lower:]')
+  grep -q '^workdays = ' "$file" || return 1
+  sed "s/^workdays = .*/workdays = [\"$day\"]/" "$file" > "$file.new" && mv "$file.new" "$file"
+}
 # pause_restart: the app stopped and started again in the `pause` start, on the Mac's own clock.
 pause_restart() {
   keep_keychain pause
@@ -7372,11 +7380,11 @@ pause_restart() {
 # AC-31 (R-61): paused from the menu, HyperMe starts again and what comes shows only Hyper's mark; the
 # hour over, one alert has both. Paused again, which the menu offers only once the first is over, Resume
 # raises what came at once. The clock is not moved before the restart: a start has the Mac's clock, and
-# one set back by more than five minutes ends a pause.
+# one set back by more than five minutes ends a pause. That the morning card waits too is the scheduler's
+# test's: here it never comes (no_morning_card), or a run across 6:00 would meet it.
 pause_alerts() {
   local t=pause_alerts why at over held lit still ended again resumed saw
   presence pointer && presence displays-on && presence unlocked
-  morning_away
   clear_pill
   at=$(alert_due 5)
   why=$(alert_put_off "Water palm" "$at" && alert_put_off "Ring bank" $((at + 60)))

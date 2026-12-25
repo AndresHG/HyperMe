@@ -1441,6 +1441,14 @@ menu_pause() { # <the menu opens> <it has the item>
   local opens=$1 has=$2 why
   why=$(hyper_menu pause "Pause alerts for 1 hour") && [ -z "$why" ]
 }
+one_workday() { # <a line of the config>
+  setup oneworkday > /dev/null
+  printf '%s\n' '[tasks]' "$1" 'stale_after = 3' > "$work/config.toml"
+  no_morning_card "$work/config.toml" sun \
+    && [ "$(tr '\n' ' ' < "$work/config.toml")" = '[tasks] workdays = ["sun"] stale_after = 3 ' ]
+}
+verdict_is 0 "1291: the pause's start has one workday" one_workday 'workdays = ["mon", "tue"]'
+verdict_is 1 "1291: a config with no workdays is red" one_workday '# workdays = ["mon"]'
 verdict_is 0 "1291: the menu's item pressed says nothing" menu_pause true true
 verdict_is 1 "1291: a menu without the item is red" menu_pause true false
 verdict_is 1 "1291: a menu that does not open is red" menu_pause false true

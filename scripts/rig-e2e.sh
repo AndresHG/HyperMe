@@ -146,7 +146,7 @@ finish() {
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
 # app again on the same folder. `pause` (spec 1291 slice 7), the same: its test pauses the alerts and
-# starts the app again. `calendar` (AC-27), no press: one account with only a calendar, whose events
+# starts the app again; no morning card comes (no_morning_card). `calendar` (AC-27), no press: one account with only a calendar, whose events
 # have reminders (rig/google/reminders.toml). Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
@@ -384,6 +384,13 @@ start_app() {
     keep_keychain "$1"
     stop
     old_stores_seeded "$data_dir" || { say "#   the old stores were not seeded in $data_dir"; return 1; }
+    launch "$file" || return 1
+  fi
+  # Spec 1291 slice 7: `pause` runs at any hour, so its days never have a morning card.
+  if [ "$1" = pause ]; then
+    keep_keychain "$1"
+    stop
+    no_morning_card "$data_dir/config.toml" || { say "#   no workdays in $data_dir/config.toml"; return 1; }
     launch "$file" || return 1
   fi
   # #1333: `historyoff` starts again with history off, over a store of failed dictations.
