@@ -18,18 +18,24 @@
 //! - Not streamed: `choices[0].message.content`, `.tool_calls`, `.finish_reason`, and `usage`.
 //! - A required call Groq's schema check refuses (its tool use docs, 29 November 2026) is an
 //!   HTTP 400 whose body holds `tool_use_failed`: the answer ends with that reason and no call.
+//! - An answer held to a form (`Output::Json`), checked 24 December 2026 (OpenAI's create
+//!   reference; the structured-outputs pages of Groq and OpenRouter): `response_format` as
+//!   `{type: "json_schema", json_schema: {name, strict: true, schema}}`. A refusal comes in
+//!   `message.refusal` (`delta.refusal` streamed) and may finish with `stop`. Groq streams no
+//!   form. OpenRouter drops the field for a model that cannot do it, unless
+//!   `provider.require_parameters` is true: then it refuses the request.
 
 use std::fmt;
 
 use hyperme_core::config::ReasoningWire;
-use hyperme_core::llm::{End, Event, LanguageModel, Message, Request, ToolChoice};
+use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request, ToolChoice};
 use hyperme_core::traits::Error;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::{
-    Calls, REFUSED_CALL, arguments, checked, cut_off, read_events, reported, stopped, test_request,
-    unsendable, whole,
+    Body, Calls, REFUSED, REFUSED_CALL, arguments, checked, cut_off, declined, read_events,
+    reported, stopped, test_request, unsendable, whole,
 };
 use crate::chat::ChatHost;
 
@@ -147,7 +153,26 @@ impl OpenAiChat {
         }
         Ok(body)
     }
+
+    /// `fields` with the form the request asks for, if any.
+    fn formed(&self, request: &Request<'_>, mut fields: Value) -> Result<Body, Error> {
+        let Output::Json { name, schema } = request.output else {
+            return Ok(Body::plain(fields));
+        };
+        // Else a model that cannot keep to a form answers in words, and nothing says so.
+        if self.host.provider() == OPENROUTER {
+            fields["provider"] = json!({"require_parameters": true});
+        }
+        let format = format!(
+            r#"{{"type":"json_schema","json_schema":{{"name":{},"strict":true,"schema":{schema}}}}}"#,
+            json!(name)
+        );
+        Body::with_form(&self.host, fields, "response_format", format)
+    }
 }
+
+/// OpenRouter's id in the catalogue.
+const OPENROUTER: &str = "openrouter";
 
 /// Why the answer ended, or `None` when the output cap cut it off.
 fn end(reason: &str) -> Option<End> {
@@ -180,7 +205,7 @@ impl LanguageModel for OpenAiChat {
         request: &Request<'_>,
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
-        let body = self.body(request)?;
+        let body = self.formed(request, self.body(request)?)?;
         let response = self
             .host
             .post(request.role, "chat/completions", &body, &self.model)
@@ -222,14 +247,21 @@ impl LanguageModel for OpenAiChat {
             }
             // A whole answer is read in one piece, so one with no `finish_reason` is taken as
             // finished; only a stream can close part way (cleanup always streams).
+            let mut finished = None;
             if let Some(reason) = answer["choices"][0]["finish_reason"].as_str() {
-                let end = end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?;
+                finished = Some(end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?);
+            }
+            if declined(request, &message["refusal"]) {
+                finished = Some(End::Other(REFUSED.to_owned()));
+            }
+            if let Some(end) = finished {
                 on_event(Event::End(end));
             }
             return Ok(());
         }
         let mut calls = Calls::new();
         let mut finished = None;
+        let mut refused = false;
         // The stream ends with a chunk whose `finish_reason` is set, then `[DONE]`. A stream that
         // closes with neither stopped before the end (issue #641). `[DONE]` alone still ends an
         // answer whole: the docs promise it, not a `finish_reason` on the last chunk.
@@ -244,6 +276,7 @@ impl LanguageModel for OpenAiChat {
             if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
                 on_event(Event::Text(text.to_owned()));
             }
+            refused |= declined(request, &delta["refusal"]);
             for call in delta["tool_calls"].as_array().into_iter().flatten() {
                 let pending = calls
                     .entry(call["index"].as_u64().unwrap_or(0))
@@ -269,6 +302,9 @@ impl LanguageModel for OpenAiChat {
         .await?;
         if !done && finished.is_none() {
             return Err(stopped(&self.host, &self.model, "the answer ended early"));
+        }
+        if refused {
+            finished = Some(End::Other(REFUSED.to_owned()));
         }
         for pending in calls.into_values() {
             on_event(Event::ToolCall {

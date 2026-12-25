@@ -5,6 +5,7 @@
 mod ax;
 #[cfg(target_os = "macos")]
 pub mod bubble;
+pub mod call_sense;
 pub mod card_keys;
 pub mod crash;
 pub mod dictionary_store;
@@ -15,6 +16,7 @@ pub mod hotkey;
 #[cfg(target_os = "macos")]
 pub mod keychain;
 pub mod log_file;
+pub mod meeting_store;
 pub mod microphone;
 pub mod native_bubble;
 #[cfg(target_os = "macos")]
@@ -37,3 +39,4 @@ pub mod sounds;
 pub mod task_store;
 pub mod timing;
 pub mod trace_store;
+mod wav_file;

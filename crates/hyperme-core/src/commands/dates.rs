@@ -390,7 +390,7 @@ fn day(tokens: &[String], used: &mut [bool], today: Date) -> Option<Option<Date>
     }
 }
 
-fn weekday(token: &str) -> Option<Weekday> {
+pub(crate) fn weekday(token: &str) -> Option<Weekday> {
     Some(match token {
         "monday" | "lunes" => Weekday::Monday,
         "tuesday" | "martes" => Weekday::Tuesday,
