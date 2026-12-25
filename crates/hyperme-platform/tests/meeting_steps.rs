@@ -854,12 +854,34 @@ async fn the_first_reading_is_enough_when_no_other_can_come() {
             place.steps.left().await.unwrap();
             assert_eq!(place.asked().len(), 1, "a reading can still be done");
         }
-        place.store.remove_sound(&by_itself).unwrap();
+        assert!(place.store.remove_sound(&by_itself).unwrap());
+        assert_eq!(place.state(&by_itself, Step::Read), Some(Failed));
         place.steps.left().await.unwrap();
         let state = place.state(&by_itself, Step::Notes);
         assert_eq!(state, Some(Done), "cut: {cut}");
         assert_eq!(place.asked().len(), 2);
     }
+}
+
+/// 1356 AC-3: sound that goes before anybody read it leaves nothing waiting for ever.
+#[tokio::test]
+async fn nothing_waits_for_sound_that_is_gone() {
+    let place = Place::new("no-sound");
+    let id = place.whole();
+    assert!(place.store.remove_sound(&id).unwrap());
+    place.steps.left().await.unwrap();
+    for step in [Step::Read, Step::Notes] {
+        assert_eq!(place.state(&id, step), Some(Failed), "{step:?}");
+    }
+    // One that was asking for the recognizer meanwhile does not say something else.
+    place.store.say_not_read(&id, "no model").unwrap();
+    assert!(place.not_read(&id).unwrap().contains("deleted"));
+    assert_eq!(
+        place.steps.read_again(&id).await,
+        Ok(Pressed::NothingToRead)
+    );
+    assert!(place.store.left_to_do().unwrap().is_empty());
+    assert!(place.asked().is_empty());
 }
 
 /// AC-21: a meeting deleted while its notes are written is in no other request, and nothing of it

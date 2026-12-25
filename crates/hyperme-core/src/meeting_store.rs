@@ -328,7 +328,8 @@ pub trait MeetingStore: Send + Sync {
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error>;
     /// Begins a step with the service and model that do it. With `by_itself` it begins only if the
     /// step still runs by itself; without it, it comes from a press, and is one from then on.
-    /// `None` when it may not begin, or the meeting is still recorded or gone.
+    /// `None` when it may not begin, the meeting is still recorded or gone, or it is a
+    /// [`Step::Read`] and the sound is gone.
     fn begin(
         &self,
         id: &MeetingId,
@@ -349,8 +350,8 @@ pub trait MeetingStore: Send + Sync {
         sides: &[ReadSide],
         turns: &[NewTurn],
     ) -> Result<Saved, Error>;
-    /// Keeps why its sound could not be read ([`Meeting::not_read`]), until a reading begins.
-    /// `why` must hold no words of the meeting.
+    /// Keeps why its sound could not be read ([`Meeting::not_read`]), until a reading begins. It
+    /// changes nothing once the sound is gone. `why` must hold no words of the meeting.
     fn say_not_read(&self, id: &MeetingId, why: &str) -> Result<(), Error>;
     /// Ends a [`Step::Clean`] with the cleaned words of the turns that changed.
     fn save_cleaned(&self, run: &Run, words: &[(TurnId, String)]) -> Result<Saved, Error>;
@@ -392,8 +393,13 @@ pub trait MeetingStore: Send + Sync {
     /// Makes an open item that waits the user's own (R-38). `false` when it does not wait.
     fn make_mine(&self, item: ItemId) -> Result<bool, Error>;
 
-    /// Deletes the sound; everything else stays (R-43).
-    fn remove_sound(&self, id: &MeetingId) -> Result<(), Error>;
+    /// Every meeting whose sound is kept, the oldest first.
+    fn with_sound(&self) -> Result<Vec<MeetingId>, Error>;
+    /// Deletes the sound; everything else stays (R-43). `false`, and nothing is deleted, while the
+    /// meeting is recorded or read, or when it is gone. A reading that waited has failed, which
+    /// [`Meeting::not_read`] says, and so has every step that waited for it when there is no other
+    /// reading.
+    fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error>;
     /// Deletes everything of a meeting but its id and the date (R-42). Accepted to-dos stay.
     /// Running it twice does no harm.
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error>;

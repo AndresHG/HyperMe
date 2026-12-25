@@ -628,9 +628,19 @@ impl MeetingStore for SqliteMeetingStore {
                  WHERE id = ?1 AND ended_ms IS NOT NULL
                    AND (NOT ?6 OR EXISTS (SELECT 1 FROM meeting_step
                                           WHERE meeting = ?1 AND step = ?2 AND by_itself))
+                   AND (?2 != ?7 OR sound = ?8)
                  ON CONFLICT DO UPDATE SET state = 'running', service = ?3, model = ?4, at_ms = ?5,
                      reading = excluded.reading, run = run + 1, by_itself = ?6",
-                params![id.0, step_text(step), service, model, now_ms, by_itself],
+                params![
+                    id.0,
+                    step_text(step),
+                    service,
+                    model,
+                    now_ms,
+                    by_itself,
+                    step_text(Step::Read),
+                    sound_text(Sound::Kept)
+                ],
             )?;
             if begun == 0 {
                 return Ok(None);
@@ -759,8 +769,8 @@ impl MeetingStore for SqliteMeetingStore {
     fn say_not_read(&self, id: &MeetingId, why: &str) -> Result<(), Error> {
         self.write(|tx| {
             tx.execute(
-                "UPDATE meeting SET not_read = ?2 WHERE id = ?1",
-                params![id.0, why],
+                "UPDATE meeting SET not_read = ?2 WHERE id = ?1 AND sound = ?3",
+                params![id.0, why, sound_text(Sound::Kept)],
             )?;
             Ok(())
         })
@@ -1062,15 +1072,49 @@ impl MeetingStore for SqliteMeetingStore {
         })
     }
 
-    fn remove_sound(&self, id: &MeetingId) -> Result<(), Error> {
-        self.write(|tx| {
-            tx.execute(
-                "UPDATE meeting SET sound = ?2 WHERE id = ?1",
-                params![id.0, sound_text(Sound::Gone)],
+    fn with_sound(&self) -> Result<Vec<MeetingId>, Error> {
+        self.tasks
+            .db()
+            .prepare("SELECT id FROM meeting WHERE sound = ?1 ORDER BY started_ms, id")
+            .and_then(|mut found| {
+                found
+                    .query_map([sound_text(Sound::Kept)], |r| r.get(0).map(MeetingId))?
+                    .collect()
+            })
+            .map_err(failed)
+    }
+
+    fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error> {
+        // Asked in the same statement, so that a reading cannot begin in between.
+        let may_go = self.write(|tx| {
+            let changed = tx.execute(
+                "UPDATE meeting SET sound = ?2 WHERE id = ?1 AND ended_ms IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM meeting_step
+                                   WHERE meeting = ?1 AND step = ?3 AND state = 'running')",
+                params![id.0, sound_text(Sound::Gone), step_text(Step::Read)],
             )?;
-            Ok(())
+            if changed == 1 {
+                // Nobody can read it now, so nothing may wait for that, and the page can say why.
+                tx.execute(
+                    "UPDATE meeting SET not_read = 'its sound was deleted before it was read'
+                     WHERE id = ?1 AND EXISTS (SELECT 1 FROM meeting_step
+                                               WHERE meeting = ?1 AND step = ?2
+                                                 AND state IN ('waiting', 'cut_off'))",
+                    params![id.0, step_text(Step::Read)],
+                )?;
+                tx.execute(
+                    "UPDATE meeting_step SET state = 'failed'
+                     WHERE meeting = ?1 AND state IN ('waiting', 'cut_off')
+                       AND (step = ?2 OR (SELECT reading FROM meeting WHERE id = ?1) IS NULL)",
+                    params![id.0, step_text(Step::Read)],
+                )?;
+            }
+            Ok(changed == 1)
         })?;
-        self.delete_sound(&id.0)
+        if may_go {
+            self.delete_sound(&id.0)?;
+        }
+        Ok(may_go)
     }
 
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {
