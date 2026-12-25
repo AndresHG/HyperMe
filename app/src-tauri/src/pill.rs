@@ -1729,11 +1729,12 @@ pub const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
 /// of a meeting without knowing is lost data, so it does not wait for a card that can stay. A Draft,
 /// a deep task's card and an edit's text give way, since they come back whole, unless the user is
 /// `typing` in them or their place to wait is taken (`parked`, `text_waits`). Any other command's
-/// card, an answer and "Transcribe?" would be lost, and go by themselves soon. Once it was `seen`, it
-/// only comes back to an empty panel.
+/// card, an answer, one that did not rise on its own (`own`) and "Transcribe?" would be lost, and go
+/// by themselves soon. Once it was `seen`, it only comes back to an empty panel.
 #[cfg(target_os = "macos")]
 pub fn stopped_may_show(
     card: Option<&Card>,
+    own: bool,
     seen: bool,
     typing: bool,
     parked: bool,
@@ -1748,7 +1749,8 @@ pub fn stopped_may_show(
             comes_back && !typing
         }
         Some(Card::Command(_) | Card::Meeting(_) | Card::Answer(_)) => false,
-        Some(card) => !(text_waits && card.is_text()),
+        Some(card) if card.is_text() => !text_waits,
+        Some(_) => own,
     }
 }
 
@@ -5326,13 +5328,13 @@ mod draft_card_tests {
     #[test]
     fn a_stopped_recording_is_said_over_a_draft_and_a_deep_task() {
         let shows = |card: &Card, typing, parked| {
-            stopped_may_show(Some(card), false, typing, parked, false)
+            stopped_may_show(Some(card), false, false, typing, parked, false)
         };
         let mut run = crate::mail_draft::writing();
         run.working = Some(Working::Deep);
         let run = Card::Command(run);
         let draft = card(true, "Hi");
-        assert!(stopped_may_show(None, true, false, true, true));
+        assert!(stopped_may_show(None, false, true, false, true, true));
         assert!(shows(&draft, false, false) && shows(&run, false, true));
         assert!(!shows(&draft, true, false) && !shows(&run, true, false));
         // Only one Draft can wait: a second would be lost.
@@ -5345,11 +5347,43 @@ mod draft_card_tests {
             assert!(!shows(&Card::Command(lost), false, false));
         }
         let text = super::edited_card("Short.");
-        assert!(stopped_may_show(Some(&text), false, false, false, false));
-        assert!(!stopped_may_show(Some(&text), false, false, false, true));
+        assert!(stopped_may_show(
+            Some(&text),
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!stopped_may_show(
+            Some(&text),
+            false,
+            false,
+            false,
+            false,
+            true
+        ));
+        // One that rose on its own is held or leaves its mark; one the user asked for is not.
+        let alert = Card::Alert(AlertView {
+            title: "GitHub needs your OK".into(),
+            detail: String::new(),
+            action: "Open".into(),
+            link: None,
+            copy: None,
+            later: None,
+        });
+        assert!(stopped_may_show(
+            Some(&alert),
+            true,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!shows(&alert, false, false));
         // Seen once, it covers nothing any more.
         for on in [&draft, &run, &text] {
-            assert!(!stopped_may_show(Some(on), true, false, false, false));
+            assert!(!stopped_may_show(Some(on), true, true, false, false, false));
         }
         let own = OwnCard::stopped();
         assert!(own.is_stopped() && own.back && !own.is_alert() && own.missed.is_some());

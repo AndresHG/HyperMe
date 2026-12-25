@@ -107,9 +107,9 @@ struct Shared {
     gave_way: Option<pill::Card>,
     /// The card on screen came back after an alert: it holds no keys (spec 1291 R-6).
     came_back: bool,
-    /// The notice that a recording stopped, until the user answers it (spec 1293), and whether it
-    /// was on the panel.
-    stopped: Option<(pill::Card, bool)>,
+    /// The notices that a recording stopped, until the user answers each (spec 1293), the one to show
+    /// first, and when it last came on the panel.
+    stopped: Vec<(pill::Card, Option<Instant>)>,
     /// "<provider> keeps failing", waiting for the dictation to end (specs/96, R-28).
     fallback_notice: Option<pill::Card>,
     /// How many of [`ToCome`] there are.
@@ -336,7 +336,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         card_touched: Instant::now(),
         gave_way: None,
         came_back: false,
-        stopped: None,
+        stopped: Vec::new(),
         fallback_notice: None,
         to_come: 0,
         command: pill::CommandSlot::default(),
@@ -1837,20 +1837,30 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
 /// place, until the user answers it. Looked at each moment while it waits: what it waits for ends
 /// in many ways, and none may leave it unsaid.
 pub fn say_stopped(app: &AppHandle, card: pill::Card) {
-    let waits_already = lock(app).stopped.replace((card, false)).is_some();
+    let first = {
+        let mut shared = lock(app);
+        let first = shared.stopped.is_empty();
+        if !shared.stopped.iter().any(|(waits, _)| *waits == card) {
+            shared.stopped.push((card, None));
+        }
+        first
+    };
     if !show_stopped(app) {
         own_marked(app, &pill::OwnCard::stopped());
     }
-    if waits_already {
+    if !first {
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            tokio::time::sleep(BUSY_POLL).await;
-            if lock(&app).stopped.is_none() {
-                return;
-            }
+            // Once seen, only what emptied the panel without asking for it is left to look for.
+            let wait = match lock(&app).stopped.first() {
+                None => return,
+                Some((_, None)) => BUSY_POLL,
+                Some((_, Some(_))) => hyperme_core::alerts::LOOK_AGAIN,
+            };
+            tokio::time::sleep(wait).await;
             show_stopped(&app);
         }
     });
@@ -1859,7 +1869,7 @@ pub fn say_stopped(app: &AppHandle, card: pill::Card) {
 /// Shows the notice of [`say_stopped`] if it waits and may show now. Whether it did.
 fn show_stopped(app: &AppHandle) -> bool {
     let may = |shared: &Shared| {
-        let Some((_, seen)) = &shared.stopped else {
+        let Some((_, seen)) = shared.stopped.first() else {
             return false;
         };
         let kind = shared.view.as_ref().map(|v| v.kind);
@@ -1869,15 +1879,17 @@ fn show_stopped(app: &AppHandle) -> bool {
             || shared.to_come > 0
             || (shared.view.as_ref())
                 .is_some_and(|v| v.kind != "card" && v.hide_after_ms.is_some());
+        // Words dictated into the field count too: the page tells of them a moment later.
         let typing = key_holder() != pill::KeyHolder::Nobody
-            && crate::tasks::input().key < pill::TYPING_PAUSE;
+            && (crate::tasks::input().key).min(shared.card_touched.elapsed()) < pill::TYPING_PAUSE;
         !shared.busy
             && !soon
             && kind != Some(crate::sheet_panel::KIND)
             && !crate::native_bubble::mac::dragging()
             && pill::stopped_may_show(
                 shared.card.card(),
-                *seen,
+                shared.own.is_some(),
+                seen.is_some(),
                 typing,
                 draft_parked(shared),
                 shared.gave_way.is_some(),
@@ -1887,7 +1899,7 @@ fn show_stopped(app: &AppHandle) -> bool {
         let shared = lock(app);
         shared
             .stopped
-            .as_ref()
+            .first()
             .map(|(card, _)| card.clone())
             .filter(|_| may(&shared))
     };
@@ -2200,16 +2212,23 @@ fn own_answered(app: &AppHandle, serial: Option<u64>) -> bool {
         if !shared.card.answers(serial) {
             return false;
         }
+        // A click meant for what was there a moment ago does not answer it unread.
+        if shared.own.as_ref().is_some_and(pill::OwnCard::is_stopped)
+            && let Some((_, Some(at))) = shared.stopped.first()
+            && at.elapsed() < pill::DOUBLE_CLICK
+        {
+            return false;
+        }
         match alert_up(&shared).cloned() {
             // Written down while it is still on screen, so it cannot rise again in between.
             Some(up) => Err(up),
             None => {
                 let own = shared.own.take();
                 if own.as_ref().is_some_and(pill::OwnCard::is_stopped) {
-                    // One that came meanwhile still waits.
+                    // The next one still waits.
                     let shared = &mut *shared;
                     let on = shared.card.card();
-                    shared.stopped.take_if(|(card, _)| Some(&*card) == on);
+                    shared.stopped.retain(|(card, _)| Some(card) != on);
                     shared.card_touched = Instant::now();
                 }
                 Ok(own)
@@ -2469,8 +2488,8 @@ fn show_card_as(
         };
         if !update {
             shared.question_card = question;
-            if let Some((_, seen)) = shared.stopped.as_mut().filter(|_| stopped) {
-                *seen = true;
+            if let Some((_, seen)) = shared.stopped.first_mut().filter(|_| stopped) {
+                *seen = Some(Instant::now());
             }
             let text = !is_alert && shared.gave_way.take_if(|text| *text == card).is_some();
             let draft = matches!(&card, pill::Card::Command(view)
@@ -4763,7 +4782,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
             shared.busy,
             shared.panel.card_message.is_some()
                 || shared.gave_way.is_some()
-                || shared.stopped.is_some(),
+                || !shared.stopped.is_empty(),
             draft_parked(&shared),
             shared.draft_writes.run_view().is_some(),
             shared.fallback_notice.is_some(),
@@ -5714,6 +5733,7 @@ pub fn to_field(app: &AppHandle, text: &str, panel_key: bool) -> crate::sheet_pa
             let _ = events::AskText(text.to_owned()).emit_to(app, PILL);
         }
         Words::Form => {
+            lock(app).card_touched = Instant::now();
             let _ = events::EditText(text.to_owned()).emit_to(app, PILL);
         }
         Words::Clipboard | Words::Paste => {}

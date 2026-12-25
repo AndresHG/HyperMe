@@ -7017,9 +7017,10 @@ deep_ask_keeps_its_words_under_a_join() {
   report "$t" "$why"
 }
 # #1587, spec 1293 AC-5: a recording that stops because nothing red shows says so at once over a Draft
-# whose Edit form is open, touched just now; put away, the form is back with every word.
+# whose Edit form is open, once the words dictated into it meanwhile are there; put away, the form is
+# back with every word.
 deep_draft_form_under_a_stopped_recording() {
-  local t=deep_draft_form_under_a_stopped_recording why="" typed="Friday at noon is better."
+  local t=deep_draft_form_under_a_stopped_recording why="" typed="Friday at noon is better." was said
   if [ -z "$(meet_begin)" ]; then why="no meeting began: $(rig_get /rig/meeting)"; fi
   [ -n "$why" ] || why=$(open_draft thread-t1 rig)
   if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft panel 20 s after Draft: $(pill_text)"; fi
@@ -7027,14 +7028,23 @@ deep_draft_form_under_a_stopped_recording() {
     press_pill "Edit"
     until_n 5 form_open || why="no Edit form: $(pill_text)"
     form_type "$typed"
+    sleep 1
+    was=$(newest_done)
     meet sign/fails > /dev/null
+    why="${why:-$(deep_hold)}"
+    until_fast 30 dictating || why="${why:-no dictation 3 s after the press}"
     meet icon/gone > /dev/null
-    until_n 15 meet_closed || why="${why:-it goes on with nothing red on the screen: $(rig_get /rig/meeting)}"
-    until_n 5 meet_told "Recording stopped" || why="${why:-it is not said over the form: $(pill_text)}"
+    until_n 9 meet_closed || why="${why:-it did not stop while the key was held: $(rig_get /rig/meeting)}"
+    until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
+    said=$(newest_done_text)
+    if [ -z "$said" ]; then why="${why:-the dictation has no words}"; fi
+    until_n 10 meet_told "Recording stopped" || why="${why:-it is not said over the form: $(pill_text)}"
     clear_pill
     until_n 10 form_open || why="${why:-the form is not back: $(pill_text)}"
-    [ "$(form_text)" = "$typed" ] || why="${why:-the form came back with '$(form_text)'}"
+    case "$(form_text)" in *"$typed"*) ;; *) why="${why:-what was typed is not in the form: '$(form_text)'}" ;; esac
+    case "$(form_text)" in *"$said"*) ;; *) why="${why:-what was dictated is not in the form: '$(form_text)'}" ;; esac
   fi
+  meet hang-up > /dev/null
   deep_clear
   meet_report "$t" "$why"
 }
@@ -7063,6 +7073,7 @@ deep_draft_run_under_a_stopped_recording() {
     press_pill "Stop"
     until_n 5 deep_back || why="${why:-the quick draft is not back after Stop: $(pill_text)}"
   fi
+  meet hang-up > /dev/null
   deep_clear
   meet_report "$t" "$why"
 }
@@ -11038,7 +11049,8 @@ close_on_the_card_is_a_no_fault() {
 # and says why. The rig hides the sign and takes the icon away; that they are not there is what
 # macOS says, to the app and here.
 no_sign_no_recording() { meet_report no_sign_no_recording "$(no_sign_no_recording_fault)"; }
-meet_told() { page_has pill "$1" && page_has pill "The red sign could not be shown."; } # <title>
+# Then a second more: no press answers it in its first half.
+meet_told() { page_has pill "$1" && page_has pill "The red sign could not be shown." && sleep 1; } # <title>
 no_sign_no_recording_fault() {
   local counts why
   if [ -z "${RIG_READER:-}" ]; then echo "no accessibility reader (RIG_READER is not set)"; return; fi
