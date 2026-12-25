@@ -18,7 +18,8 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// `[meetings] keep_sound`: when the sound of a meeting is deleted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 pub enum KeepSound {
-    /// When its notes are ready. A meeting that gets no notes keeps its sound for 30 days.
+    /// When its notes are ready. A meeting that gets no notes, or whose reading found no words,
+    /// keeps its sound for 30 days.
     #[serde(rename = "until-notes")]
     UntilNotes,
     #[serde(rename = "7-days")]
@@ -47,10 +48,11 @@ pub fn is_due(meeting: &Meeting, steps: &[StepLine], keep: KeepSound, now_ms: i6
     ) {
         return false;
     }
-    let ended =
-        |state: Option<StepState>| matches!(state, Some(StepState::Done | StepState::Empty));
+    // An empty reading ends the notes as empty too, but it may have been in the wrong language.
+    let notes_ready = reading == Some(StepState::Done)
+        && matches!(state(Step::Notes), Some(StepState::Done | StepState::Empty));
     let days = match keep {
-        KeepSound::UntilNotes if ended(reading) && ended(state(Step::Notes)) => return true,
+        KeepSound::UntilNotes if notes_ready => return true,
         KeepSound::SevenDays => 7,
         KeepSound::UntilNotes | KeepSound::ThirtyDays => 30,
     };
@@ -149,7 +151,10 @@ mod tests {
     fn until_the_notes_are_ready() {
         for (read, notes, at_once) in [
             (Done, Some(Done), true),
-            (Empty, Some(Empty), true),
+            (Done, Some(Empty), true),
+            // No words, maybe for the wrong language, also after a reading that had some.
+            (Empty, Some(Empty), false),
+            (Empty, Some(Done), false),
             (Done, Some(Waiting), false),
             (Done, Some(Running), false),
             (Done, Some(Failed), false),

@@ -581,6 +581,8 @@ fn the_sound_stays_while_it_is_recorded_or_read() {
     );
     assert!(place.store.remove_sound(&id).unwrap());
     assert!(!place.sound(&id).exists());
+    let late = place.store.begin(&id, Step::Read, "s", "m", true, 9_000);
+    assert_eq!(late.unwrap(), None, "half of it could still be there");
 }
 
 /// The to-dos' own work goes on beside it: one that goes away takes nothing of the notes with it.

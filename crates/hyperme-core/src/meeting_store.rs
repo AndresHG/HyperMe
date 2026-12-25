@@ -285,7 +285,8 @@ pub trait MeetingStore: Send + Sync {
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error>;
     /// Begins a step with the service and model that do it. With `by_itself` it begins only if the
     /// step still runs by itself; without it, it comes from a press, and is one from then on.
-    /// `None` when it may not begin, or the meeting is still recorded or gone.
+    /// `None` when it may not begin, the meeting is still recorded or gone, or it is a
+    /// [`Step::Read`] and the sound is gone.
     fn begin(
         &self,
         id: &MeetingId,
@@ -343,7 +344,8 @@ pub trait MeetingStore: Send + Sync {
     /// Every meeting whose sound is kept, the oldest first.
     fn with_sound(&self) -> Result<Vec<MeetingId>, Error>;
     /// Deletes the sound; everything else stays (R-43). `false`, and nothing is deleted, while the
-    /// meeting is recorded or read, or when it is gone.
+    /// meeting is recorded or read, or when it is gone. A reading that waited has failed, and so
+    /// has every step that waited for it when there is no other reading.
     fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error>;
     /// Deletes everything of a meeting but its id and the date (R-42). Accepted to-dos stay.
     /// Running it twice does no harm.

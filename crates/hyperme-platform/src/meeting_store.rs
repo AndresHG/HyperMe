@@ -575,9 +575,19 @@ impl MeetingStore for SqliteMeetingStore {
                  WHERE id = ?1 AND ended_ms IS NOT NULL
                    AND (NOT ?6 OR EXISTS (SELECT 1 FROM meeting_step
                                           WHERE meeting = ?1 AND step = ?2 AND by_itself))
+                   AND (?2 != ?7 OR sound = ?8)
                  ON CONFLICT DO UPDATE SET state = 'running', service = ?3, model = ?4, at_ms = ?5,
                      reading = excluded.reading, run = run + 1, by_itself = ?6",
-                params![id.0, step_text(step), service, model, now_ms, by_itself],
+                params![
+                    id.0,
+                    step_text(step),
+                    service,
+                    model,
+                    now_ms,
+                    by_itself,
+                    step_text(Step::Read),
+                    sound_text(Sound::Kept)
+                ],
             )?;
             if begun == 0 {
                 return Ok(None);
@@ -1005,6 +1015,15 @@ impl MeetingStore for SqliteMeetingStore {
                                    WHERE meeting = ?1 AND step = ?3 AND state = 'running')",
                 params![id.0, sound_text(Sound::Gone), step_text(Step::Read)],
             )?;
+            if changed == 1 {
+                // Nobody can read it now, so nothing may wait for that.
+                tx.execute(
+                    "UPDATE meeting_step SET state = 'failed'
+                     WHERE meeting = ?1 AND state IN ('waiting', 'cut_off')
+                       AND (step = ?2 OR (SELECT reading FROM meeting WHERE id = ?1) IS NULL)",
+                    params![id.0, step_text(Step::Read)],
+                )?;
+            }
             Ok(changed == 1)
         })?;
         if may_go {

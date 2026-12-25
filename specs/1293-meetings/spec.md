@@ -160,6 +160,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 ### Keeping and deleting
 
 - R-40. Text and notes shall stay until the user deletes them. The sound shall be deleted 30 days after the meeting. Settings offers: when the notes are ready, 7 days, 30 days.
+  **Default, awaiting the owner's veto** (25 December 2026, issue 1356): sound that never became text, because its reading failed or never ran, stays until he deletes it, and the page says so, since it is the only copy. A reading that found no words counts as read, but "when the notes are ready" then waits the 30 days, since the language may have been the wrong one.
 - R-41. After the last step ends well, HyperMe shall make each side's file small (section 6.4). Meetings' sound has a limit of its own, 5 GB, and never pushes a dictation out, nor a dictation a meeting. Over it, the oldest sound goes
   first, and Settings says it may go before its 30 days.
 - R-42. A meeting under 20 seconds, or with no words, shall be offered for deletion. Deleting a meeting shall remove its sound, text, notes, quotes, copy of the invitation and the items that wait, in one action. Accepted to-dos and tickets stay as they are. A row
