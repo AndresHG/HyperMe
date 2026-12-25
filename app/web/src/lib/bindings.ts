@@ -2645,6 +2645,11 @@ export type MeetingPage = {
 	to_delete: boolean,
 	/**  That could not be done yet: nothing records it any more, or it could not be written down. */
 	not_deleted: boolean,
+	/**
+	 *  The question of Stop and delete has no answer and is on no screen, as after a quit: the page
+	 *  asks it again, and until then nothing is read or sent.
+	 */
+	asks_again: boolean,
 	/**  The switch "Make the notes" of this meeting (R-55). */
 	notes_by_themselves: boolean,
 	/**  Why that switch cannot be turned on: `press`, `no_server`, or empty when it can. */

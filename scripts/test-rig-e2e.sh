@@ -1736,12 +1736,14 @@ meet_with() {
     mkdir -p "$work/logs" "$(meet_folder)"
     state='{"open":false,"recording":false,"meeting":null,"asked":0,"expired":0,"readings":4}'
     requests='{"rig":2}'
+    said='{}'
     rows="0 1"
     meetings=0
     rig_get() {
       case $1 in
         /rig/meeting) echo "$state" ;;
         /rig/requests) echo "$requests" ;;
+        /rig/said) echo "$said" ;;
         /rig/speech-starts) echo '[]' ;;
       esac
     }
@@ -1820,6 +1822,8 @@ meet_says_of() { # <1 a fault, 0 none> <what> <stand-ins to change> <function an
   if [ "$got" = "$expected" ]; then pass "meetings: $what"; else fail "meetings: $what (it said: '$said')"; fi
 }
 left="2 requests, 0 speech sessions"
+# As after a restart: nothing read since, and the reading still waits.
+open_question='rows=waiting; state="{\"readings\":0}"'
 # Each stand-in is run inside `meet_with`.
 # shellcheck disable=SC2016
 {
@@ -1873,6 +1877,11 @@ meet_says_of 1 "a deleted meeting on the list is seen" 'meet_unlisted() { false;
 meet_says_of 1 "a deleted meeting that is read is seen" 'state=${state/\"readings\":4/\"readings\":5}' meet_left m1 4 "$left"
 meet_says_of 1 "a deleted meeting that is sent is seen" 'requests="{\"rig\":3}"' meet_left m1 4 "$left"
 meet_says_of 1 "requests that cannot be read prove nothing" 'requests=""' meet_left m1 4 "$left"
+meet_says_of 0 "a meeting whose question is open waits" "$open_question" meet_still_waits m1
+meet_says_of 1 "one that is read with its question open is seen" "$open_question; "'state="{\"readings\":1}"' meet_still_waits m1
+meet_says_of 1 "one whose reading failed or ended is seen" "$open_question; rows=empty" meet_still_waits m1
+meet_says_of 1 "one that is sent with its question open is seen" "$open_question; "'said="{\"1\":{\"m\":[\"x $MEET_THEM x\"]}}"' meet_still_waits m1
+meet_says_of 1 "requests that cannot be read prove nothing of the question" "$open_question; said=''" meet_still_waits m1
 meet_says_of 1 "words left in the store are seen" 'echo "x $MEET_DELETED x" > "$work/data/hyperme.sqlite3"' meet_left m1 4 "$left"
 }
 # #1356: the test of old sound over a real folder and a stand-in for the app, which looks at each

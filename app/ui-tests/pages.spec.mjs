@@ -8667,7 +8667,7 @@ test('pill-event-card', async ({ page }) => {
 // Spec 1293: Meetings, with invented calls only. `home_sections` lists it only with
 // HYPERME_MEETINGS=1 (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
-  id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false, not_deleted: false,
+  id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false, not_deleted: false, asks_again: false,
   notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
   steps: [
     { step: 'read', state: 'done', by: 'Apple', older: false, left_out: 0 },
@@ -8948,6 +8948,48 @@ test('meeting-delete-not-written', async ({ page }) => {
   await expect(page.locator('#recording')).not.toContainText('will be deleted');
   await expect(page.locator('#recording').getByRole('button')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+// AC-17 (R-21): HyperMe quit with that question open. The page asks it again with the same words, and
+// Keep answers it. A look at the page while Keep is on its way does not ask once more.
+test('meeting-asks-again-after-a-quit', async ({ page }) => {
+  await openMeetings(page, meeting({ ...unmade, state: 'to_read', turns: [], asks_again: true }));
+  const question = page.getByRole('dialog', { name: 'Delete meeting' });
+  await expect(question).toContainText('The recording has stopped.');
+  await expect(question.getByRole('button', { name: 'Keep' })).toBeFocused();
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_keep = () => new Promise((done) => (window.__finish = () => {
+      window.__meeting = { ...window.__meeting, asks_again: false };
+      done(null);
+    }));
+  });
+  await question.getByRole('button', { name: 'Keep' }).click();
+  await expect.poll(() => sent(page, 'meetings_keep')).toEqual([{ id: 'm1' }]);
+  const loads = (await sent(page, 'meetings_page')).length;
+  await refreshMeeting(page, {});
+  await expect.poll(async () => (await sent(page, 'meetings_page')).length).toBe(loads + 1);
+  await expect(question).toHaveCount(0);
+  await page.evaluate(() => window.__finish());
+  await expect.poll(async () => (await sent(page, 'meetings_page')).length).toBe(loads + 2);
+  await expect(question).toHaveCount(0);
+  expect(await sent(page, 'meetings_delete')).toEqual([]);
+});
+
+// AC-17 (R-21): a Keep that could not be written down says so and leaves the page usable; the next
+// time the page opens it asks again.
+test('meeting-keep-not-written-asks-again', async ({ page }) => {
+  await openMeetings(page, meeting({ ...unmade, state: 'to_read', turns: [], asks_again: true }));
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_keep = () => { throw 'This meeting could not be kept. HyperMe asks again when you open its page.'; };
+  });
+  const question = page.getByRole('dialog', { name: 'Delete meeting' });
+  await question.getByRole('button', { name: 'Keep' }).click();
+  await expect(page.locator('#notice')).toContainText('HyperMe asks again');
+  await expect(question).toHaveCount(0);
+  await page.evaluate(() => { location.hash = 'meetings'; });
+  await expect(page.locator('#page-meetings')).toBeVisible();
+  await page.evaluate(() => { location.hash = 'meetings/m1'; });
+  await expect(question).toBeVisible();
 });
 
 // AC-38 (R-21): leaving the page with that question open, or before it shows, deletes nothing, and

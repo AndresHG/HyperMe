@@ -381,6 +381,9 @@ const MIGRATIONS: &[&str] = &[
         deleted_ms INTEGER NOT NULL
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS meeting_sweep (id INTEGER PRIMARY KEY);",
+    // 20: 1 while the question of Stop and delete has no answer (specs/1293-meetings, R-21;
+    // #1490). Meetings from before this read as 0: nothing to ask.
+    "ALTER TABLE meeting ADD COLUMN asked_delete INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.

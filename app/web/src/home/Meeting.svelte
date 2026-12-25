@@ -36,6 +36,8 @@
   let stopping = $state(false);
   // The question on screen: a plain delete, or the one after Stop and delete.
   let asking = $state<'' | 'delete' | 'stopped'>('');
+  // An answer to it is on its way.
+  let answering = false;
   // One action on a line at a time, so a double click accepts once.
   let acting = $state(false);
   let editing = $state<number | null>(null);
@@ -111,6 +113,8 @@
       pressed = '';
       notesOn = answer.notes_by_themselves;
       failed = '';
+      // Left open by the last run (R-21). After an answer that failed, its notice shows first.
+      if (answer.asks_again && !asking && !answering && !stopping && !busy && !notice) asking = 'stopped';
     } catch (e) {
       if (asked !== latest) return;
       // Gone, perhaps: its words do not stay on screen.
@@ -171,6 +175,7 @@
 
   // ---- Deleting ----
   async function remove() {
+    answering = true;
     asking = '';
     notice = '';
     try {
@@ -183,6 +188,7 @@
     }
     // Still recorded, or it failed: the page stays, and says so.
     await load();
+    answering = false;
   }
 
   // The question opens on Keep, so a stray Enter deletes nothing.
@@ -192,10 +198,12 @@
 
   // "Keep", Esc or a click outside the question. It also takes back a Delete that is not done.
   async function keep() {
+    answering = true;
     asking = '';
     notice = '';
     await commands.meetingsKeep(id).catch((e) => (notice = String(e)));
     await load();
+    answering = false;
   }
 
   const goOn = (meeting = id) => commands.meetingsGoOn(meeting).catch((e) => (notice = String(e)));

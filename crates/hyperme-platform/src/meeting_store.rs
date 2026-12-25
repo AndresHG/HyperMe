@@ -445,11 +445,30 @@ impl SqliteMeetingStore {
         })
     }
 
-    /// Takes [`SqliteMeetingStore::to_delete`] back. An error when it is being deleted already.
+    /// Writes down that the question of Stop and delete is open for this meeting (R-21). Also for
+    /// one with no end: it is written before the recording closes.
+    pub fn ask_delete(&self, id: &MeetingId) -> Result<(), Error> {
+        self.write(|tx| {
+            tx.execute("UPDATE meeting SET asked_delete = 1 WHERE id = ?1", [&id.0])?;
+            Ok(())
+        })
+    }
+
+    /// The meetings whose question is still open. Not those that are being deleted.
+    pub fn asked_delete(&self) -> Result<Vec<MeetingId>, Error> {
+        let db = self.tasks.db();
+        let asked: rusqlite::Result<Vec<MeetingId>> = db
+            .prepare(&format!("SELECT id FROM {HERE} WHERE asked_delete"))
+            .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect());
+        asked.map_err(failed)
+    }
+
+    /// Takes [`SqliteMeetingStore::to_delete`] and [`SqliteMeetingStore::ask_delete`] back. An error
+    /// when it is being deleted already.
     pub fn keep(&self, id: &MeetingId) -> Result<(), Error> {
         let kept = self.write(|tx| {
             tx.execute(
-                "UPDATE meeting SET to_delete_ms = NULL
+                "UPDATE meeting SET to_delete_ms = NULL, asked_delete = 0
                  WHERE id = ?1 AND id NOT IN (SELECT id FROM meeting_gone)",
                 [&id.0],
             )
