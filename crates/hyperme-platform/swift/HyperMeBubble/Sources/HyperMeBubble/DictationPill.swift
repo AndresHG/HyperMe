@@ -18,6 +18,8 @@ final class DictationPill {
     private(set) var goes: Timer?
     /// Whether a press puts the window's going off: after hands-free only.
     private var dropsPresses = false
+    /// How often the window's shadow was taken anew, for the tests.
+    private(set) var shadowsTaken = 0
     /// Whether a mouse button is down now (a closure so tests can set it).
     var buttonDown: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
 
@@ -55,7 +57,6 @@ final class DictationPill {
             press = nil
             view.look.hush()
         }
-        // Drawn first: the window's shadow is taken from what it shows.
         view.look.draw(size: offset.size, handsFree: handsFree)
         place(at: offset)
         view.refreshAids()
@@ -64,7 +65,23 @@ final class DictationPill {
         let parent = controller.panel
         panel.orderFrontRegardless()
         if panel.parent !== parent { parent.addChildWindow(panel, ordered: .above) }
+        // The window's shadow is taken from what it shows: again once the pill is all there.
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated { self?.fadedIn() }
+        }
         PillLook.fade(view.look, to: 1)
+        CATransaction.commit()
+    }
+
+    /// A fade in ended, or was cut short: then the window has no shadow, or a newer fade is on.
+    private func fadedIn() {
+        if recording { takeShadow() }
+    }
+
+    private func takeShadow() {
+        shadowsTaken += 1
+        panel.invalidateShadow()
     }
 
     /// The pill where Hyper's frame now is.
@@ -74,7 +91,7 @@ final class DictationPill {
             x: origin.x + offset.minX, y: origin.y + offset.minY, width: offset.width, height: offset.height)
         guard panel.frame != frame else { return }
         panel.setFrame(frame, display: true)
-        panel.invalidateShadow()
+        takeShadow()
     }
 
     /// The recording is over: the pill fades. After a held one its window goes with the fade. After
