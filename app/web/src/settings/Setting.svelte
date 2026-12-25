@@ -11,6 +11,8 @@
     min,
     max,
     disabled = false,
+    label,
+    describedby,
   }: {
     section: string;
     key: string;
@@ -20,6 +22,9 @@
     max?: number;
     // Greyed out, and a switch shows off, while another setting it needs is off.
     disabled?: boolean;
+    // Its name for a screen reader, and the id of the text that explains it.
+    label?: string;
+    describedby?: string;
   } = $props();
   const s = useSettings();
   const value = $derived(s.view?.config?.[field]);
@@ -31,7 +36,7 @@
 </script>
 
 {#if type === 'checkbox'}
-  <input type="checkbox" checked={!!value && !disabled} {disabled} {onchange} />
+  <input type="checkbox" aria-label={label} aria-describedby={describedby} checked={!!value && !disabled} {disabled} {onchange} />
 {:else}
-  <input {type} {min} {max} value={value ?? ''} {disabled} {onchange} />
+  <input {type} aria-label={label} aria-describedby={describedby} {min} {max} value={value ?? ''} {disabled} {onchange} />
 {/if}

@@ -53,6 +53,9 @@ tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 # #971: Chat answers in the question's language, in a start of its own (`lang`) whose cleanup
 # stand-in answers by the language its rules name.
 tests="$tests chat_answers_in_the_language_of_the_question"
+# Spec 922 AC-15, AC-16 (R-22, R-48): what is asked in the agent's chat never goes to Chat's model,
+# in the same start, whose switch is off.
+tests="$tests agent_follow_up_refused_when_off agent_switch_model_refused"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
@@ -5296,6 +5299,50 @@ chat_answers_in_the_language_of_the_question() {
   if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
 }
 
+# agents_chat <slot>: a chat asked in English and then marked in the store as the agent's (spec 922,
+# R-22), since no model may run the agent yet; its id.
+agents_chat() {
+  local thread
+  thread=$(chat_asks "$1" null "What is a leap year?")
+  [[ "$thread" =~ ^[0-9]+$ ]] || return 1
+  sqlite3 "${data_dir:-$work/data}/history/history.sqlite3" ".timeout 5000" \
+    "UPDATE chat_threads SET agent = 1, label = 'clean', sources = '[]' WHERE id = $thread" > /dev/null 2>&1 || return 1
+  echo "$thread"
+}
+turns_of() { sql "SELECT group_concat(state || ':' || ifnull(message, ''), '|') FROM (SELECT state, message FROM chat_turns WHERE thread_id = $1 ORDER BY id)"; }
+# Spec 922 R-22, R-48: with the switch off, a follow-up in the agent's chat fails and says why, and
+# Chat's model gets nothing (its last rules are still the English question's).
+agent_follow_up_refused_when_off() {
+  local t=agent_follow_up_refused_when_off thread why=""
+  if ! thread=$(agents_chat agent1); then
+    why="no chat to follow up"
+  else
+    invoke agent2 chat_ask "{\"thread\":$thread,\"text\":\"¿Y cada cuánto hay uno?\"}"
+    answer agent2 > /dev/null
+    case "$(turns_of "$thread")" in
+      "answered:|failed:"*"working things out is off"*) ;;
+      *) why="the chat's turns: $(turns_of "$thread")" ;;
+    esac
+    if [ -z "$why" ] && ! chat_rules_name "$english_rule" "$spanish_rule"; then
+      why="Chat's model was asked: rules sent $(rig_get /rig/system | jq -c '.["rig-chat"]' 2> /dev/null)"
+    fi
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+# Spec 922 R-22: Switch model is refused in the agent's chat, which keeps its answer.
+agent_switch_model_refused() {
+  local t=agent_switch_model_refused thread got why=""
+  if ! thread=$(agents_chat agent3); then
+    why="no chat to switch"
+  else
+    invoke agent4 chat_regenerate "{\"thread\":$thread,\"model\":\"another-model\"}"
+    got=$(answer agent4)
+    case "$got" in *"stays on the model set for Hyper"*) ;; *) why="Switch model answered $got" ;; esac
+    [ -n "$why" ] || [ "$(turns_of "$thread")" = "answered:" ] || why="the chat's turns: $(turns_of "$thread")"
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+
 # These tests run in three starts of the app (scripts/rig-e2e.sh, start_of): the main one, `slow`
 # (get_thread answers after 4 s and create_draft asks Gmail's approval once) and `two` (a second
 # account, `other`, and create_draft asking once). The cleanup stand-in answers every model
@@ -5753,6 +5800,7 @@ start_of() {
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
+    agent_follow_up_refused_when_off | agent_switch_model_refused) echo lang ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;
     the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
     a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;

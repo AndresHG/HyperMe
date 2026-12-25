@@ -49,8 +49,10 @@ pub struct Used {
     pub source: String,
     pub id: String,
     pub title: String,
-    /// When it starts: its day, and the time unless it lasts all day.
+    /// When it is, as people write it: "Tue 8 Dec, 13:00–14:00". A model gets another text.
     pub when: String,
+    /// When it starts, for the card, which has no room for more: "Tue 8 Dec, 13:00".
+    pub starts: String,
     /// The page that shows it, from the service and checked to be its own; never one the model
     /// wrote (R-30).
     pub page: Option<String>,

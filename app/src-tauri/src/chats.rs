@@ -46,7 +46,10 @@ pub struct TurnView {
     pub id: i64,
     pub asked_ms: i64,
     pub question: String,
+    /// The answer alone, as Copy takes it.
     pub answer: Option<String>,
+    /// What HyperMe itself says under the agent's answer, shown with it (spec 922, R-14).
+    pub note: Option<String>,
     /// `asking`, `answered` or `failed`.
     pub state: String,
     /// Why the answer failed (R-24).
@@ -59,6 +62,8 @@ pub struct TurnView {
     pub mail: bool,
     /// Its thread is the agent's (spec 922, R-22, R-30): plain text too, and no Switch model.
     pub agent: bool,
+    /// What the agent's answer used, in its order (spec 922, R-21).
+    pub used: Vec<crate::pill::UsedView>,
 }
 
 impl From<Turn> for TurnView {
@@ -66,7 +71,9 @@ impl From<Turn> for TurnView {
         TurnView {
             id: t.id,
             asked_ms: t.asked_ms,
-            answer: t.shown_answer(),
+            answer: t.answer,
+            note: t.note,
+            used: t.used.iter().map(Into::into).collect(),
             question: t.question,
             state: match t.state {
                 TurnState::Asking => "asking",
@@ -139,6 +146,8 @@ pub(crate) trait Threads {
         except: Option<i64>,
     ) -> Result<Vec<hyperme_core::chat::Earlier>, String>;
     fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String>;
+    /// `turn` as it is kept, if it still is.
+    fn kept(&self, thread: i64, turn: i64) -> Option<Turn>;
     fn failed(&self, turn: i64, message: &str) -> Result<(), String>;
     /// Takes a turn back (an answer regenerated).
     fn take_back(&self, turn: i64) -> Result<(), String>;
@@ -237,6 +246,10 @@ impl Threads for AppHandle {
     }
     fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String> {
         crate::runtime::with_history_mut(self, |h| h.answered(turn, text, Some(model)))
+    }
+    fn kept(&self, thread: i64, turn: i64) -> Option<Turn> {
+        let turns = crate::runtime::with_history(self, |h| h.turns(thread)).ok()?;
+        turns.into_iter().find(|t| t.id == turn)
     }
     fn failed(&self, turn: i64, message: &str) -> Result<(), String> {
         crate::runtime::with_history_mut(self, |h| h.turn_failed(turn, message))
@@ -1243,7 +1256,8 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
         let _ = self.show(crate::pill::AnswerState::Thinking);
     }
 
-    /// A piece of the answer, shown while this answer holds the slot.
+    /// A piece of the answer, or the agent's next step (spec 922, section 8), shown while this
+    /// answer holds the slot.
     fn text(&self, piece: &str) {
         let text = {
             let mut text = self
@@ -1253,7 +1267,41 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
             text.push_str(piece);
             text.clone()
         };
-        let _ = self.show(crate::pill::AnswerState::Streaming(text));
+        let _ = self.show(match self.agents() {
+            true => crate::pill::AnswerState::Working(text),
+            false => crate::pill::AnswerState::Streaming(text),
+        });
+    }
+
+    /// The answer is the agent's: only its turn, once kept, lets the engine go.
+    fn agents(&self) -> bool {
+        self.alone.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The whole answer's card: the agent's with what HyperMe adds and what it used, as they are
+    /// kept (spec 922, R-14, R-21).
+    fn whole<T: Threads>(&self, threads: &T, text: String) -> crate::pill::AnswerState {
+        use crate::pill::AnswerState;
+        use std::sync::atomic::Ordering;
+        let turn = self.turn.load(Ordering::Relaxed);
+        let kept = self
+            .agents()
+            .then(|| threads.kept(self.thread.load(Ordering::Relaxed), turn))
+            .flatten();
+        match kept {
+            Some(Turn {
+                answer: Some(text),
+                note,
+                used,
+                ..
+            }) => AnswerState::Worked {
+                turn,
+                text,
+                note,
+                used: used.iter().map(Into::into).collect(),
+            },
+            _ => AnswerState::Done(text),
+        }
     }
 
     /// Runs `answer`, which reports through [`CardStream::kept`] and [`CardStream::text`], to its
@@ -1286,7 +1334,9 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
         };
         guard.armed = false;
         let (state, spoken) = match result {
-            Ok(AnswerOutcome::Answered { text, .. }) => (AnswerState::Done(text), Spoken::Answered),
+            Ok(AnswerOutcome::Answered { text, .. }) => {
+                (self.whole(threads, text), Spoken::Answered)
+            }
             Ok(AnswerOutcome::TooLong) => {
                 let why = "Took too long".to_owned();
                 (AnswerState::Failed(why.clone()), Spoken::Failed(why))
@@ -1296,7 +1346,7 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
                 (AnswerState::Failed(why.clone()), Spoken::Failed(why))
             }
             // Once the turn is kept, only keeping its end can fail; the thread says the same.
-            Err(_) if self.alone.load(Ordering::Relaxed) => {
+            Err(_) if self.agents() => {
                 let why = "The answer could not be saved".to_owned();
                 (AnswerState::Failed(why.clone()), Spoken::Failed(why))
             }
@@ -1663,7 +1713,27 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
         None => (false, false),
     };
     link_allowed(mail, agent)?;
-    let url = web_link(&url)?;
+    open_in_browser(web_link(&url)?)
+}
+
+/// Opens the page of the item at `at` in what the agent's answer `turn` used (spec 922, R-21).
+/// The address is the one kept with the turn, never one a page or the model gives (R-30).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn chat_open_used(app: AppHandle, thread: i64, turn: i64, at: u32) -> Result<(), String> {
+    let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
+    let page = used_page(&turns, turn, at).ok_or("That item has no page to open")?;
+    open_in_browser(&page)
+}
+
+/// The page of what `turn` used at `at`, only if it is still a Google Calendar one.
+fn used_page(turns: &[Turn], turn: i64, at: u32) -> Option<String> {
+    let used = &turns.iter().find(|t| t.id == turn)?.used;
+    let page = used.get(usize::try_from(at).ok()?)?.page.as_ref()?;
+    hyperme_core::commands::event::open_link(&serde_json::json!({ "htmlLink": page }))
+}
+
+fn open_in_browser(url: &str) -> Result<(), String> {
     // Spec 1049 AC-10: under a scenario the rig records the checked address, as it would open.
     #[cfg(feature = "rig")]
     if crate::rig::record_opened(url) {
@@ -1940,6 +2010,10 @@ mod tests {
                 .unwrap()
                 .answered(turn, text, Some(model))
                 .map_err(|e| e.message)
+        }
+        fn kept(&self, thread: i64, turn: i64) -> Option<Turn> {
+            let turns = self.lock().unwrap().turns(thread).unwrap();
+            turns.into_iter().find(|t| t.id == turn)
         }
         fn failed(&self, turn: i64, message: &str) -> Result<(), String> {
             self.lock()
@@ -2789,6 +2863,66 @@ mod tests {
         assert_eq!(end(false).0, Err("index: disk full".to_owned()));
     }
 
+    /// Spec 922 AC-14 (R-14, R-21, R-30): the card shows the agent's steps as they start, then
+    /// its answer with what HyperMe adds and what it used, as they are kept. An item opens the
+    /// page kept with it and nothing else.
+    #[test]
+    fn spec922_the_card_shows_steps_then_what_the_answer_used() {
+        use super::{CardStream, TurnKept, used_page};
+        use crate::pill::{AnswerState, UsedView, answer_card};
+        let slot = Mutex::new(super::Slot::default());
+        let made = Mutex::new(std::collections::BTreeSet::new());
+        let panel = FakePanel::new(&slot);
+        let threads = store("spec922-used");
+        let (thread, turn) = threads.ask(None, "last lunch?", None).unwrap();
+        threads.lock().unwrap().mark_agent(thread).unwrap();
+        let item = |id: &str, page: Option<&str>| hyperme_core::agent::label::Used {
+            source: "google:personal".to_owned(),
+            id: id.to_owned(),
+            title: "Lunch".to_owned(),
+            when: "Tue 8 Dec, 13:00–14:00".to_owned(),
+            starts: "Tue 8 Dec, 13:00".to_owned(),
+            page: page.map(str::to_owned),
+        };
+        let page = "https://calendar.google.com/calendar/event?eid=1";
+        let used = [
+            item("e-1", Some(page)),
+            item("e-2", None),
+            item("e-3", Some("https://example.com/calendar/")),
+        ];
+        let note = "I could not read this calendar: work.";
+        let card = |state| Some(answer_card(thread, "last lunch?", state));
+
+        let stream = CardStream::begin(&panel, &slot, &made, None, "last lunch?", None).unwrap();
+        let mut run = Box::pin(stream.run(&threads, async {
+            stream.kept(TurnKept { thread, turn });
+            stream.alone(true);
+            stream.text("Looking at your calendar\n");
+            let steps = "Looking at your calendar\n".to_owned();
+            assert_eq!(panel.shows(), card(AnswerState::Working(steps)));
+            threads
+                .lock()
+                .unwrap()
+                .agent_answered(turn, "On Tuesday.", "m", &used, Some(note))
+                .unwrap();
+            answered("On Tuesday.\n\nI could not read this calendar: work.")
+        }));
+        assert!(poll(run.as_mut()).is_ready());
+        let whole = AnswerState::Worked {
+            turn,
+            text: "On Tuesday.".to_owned(),
+            note: Some(note.to_owned()),
+            used: used.iter().map(UsedView::from).collect(),
+        };
+        assert_eq!(panel.shows(), card(whole));
+
+        let turns = threads.lock().unwrap().turns(thread).unwrap();
+        assert_eq!(used_page(&turns, turn, 0).as_deref(), Some(page));
+        for (turn, at) in [(turn, 1), (turn, 2), (turn, 3), (turn + 1, 0)] {
+            assert_eq!(used_page(&turns, turn, at), None, "{turn} {at}");
+        }
+    }
+
     /// Review of PR 1413: the page says another answer started only when one did.
     #[test]
     fn a_stopped_page_answer_says_why() {
@@ -2963,9 +3097,12 @@ mod tests {
             // Shown under the answer, and never sent with it (spec 922, R-14).
             note: Some("I could not read this calendar: studio.".to_owned()),
         };
+        // The pages get them apart, so Copy takes the answer alone.
+        let view = super::TurnView::from(turn(1));
+        assert_eq!(view.answer.as_deref(), Some("A1"));
         assert_eq!(
-            super::TurnView::from(turn(1)).answer.as_deref(),
-            Some("A1\n\nI could not read this calendar: studio.")
+            view.note.as_deref(),
+            Some("I could not read this calendar: studio.")
         );
         let earlier = super::earlier_of((1..=3).map(turn).collect(), Some(3));
         assert_eq!(

@@ -55,6 +55,8 @@ pub struct Turn {
     pub id: i64,
     pub question: String,
     pub answer: Option<String>,
+    /// HyperMe's own lines under it (spec 922, R-14): drawn with it, never copied.
+    pub said: Option<String>,
     pub state: Asked,
     /// Why the answer failed (spec 271 R-24).
     pub message: Option<String>,
@@ -375,7 +377,13 @@ impl Chat {
             .kept()
             .map(|t| {
                 let (answer, state) = match t.state {
-                    Asked::Answered => (t.answer.clone(), "done"),
+                    Asked::Answered => {
+                        let shown = match (&t.answer, &t.said) {
+                            (Some(answer), Some(said)) => Some(format!("{answer}\n\n{said}")),
+                            (answer, _) => answer.clone(),
+                        };
+                        (shown, "done")
+                    }
                     Asked::Asking => (
                         t.answer.clone().filter(|a| !a.is_empty()),
                         streaming(&t.answer),
@@ -645,6 +653,7 @@ mod tests {
             id,
             question: q.to_owned(),
             answer: a.map(str::to_owned),
+            said: None,
             state,
             message: None,
         }
@@ -783,6 +792,18 @@ mod tests {
         assert_eq!(
             c.intent("turn:1", "copy"),
             Act::Copy("At https://a.b and http://c.d.".into())
+        );
+        // Spec 922 R-14 (review of PR 1430): HyperMe's own lines show under the answer, not copied.
+        let mut noted = turn(5, "Lunch?", Some("On Tuesday."), Asked::Answered);
+        noted.said = Some("I could not read this calendar: work.".to_owned());
+        let mut agents = with(thread(8, vec![noted]));
+        assert_eq!(
+            agents.view().turns[0].answer.as_deref(),
+            Some("On Tuesday.\n\nI could not read this calendar: work.")
+        );
+        assert_eq!(
+            agents.intent("turn:5", "copy"),
+            Act::Copy("On Tuesday.".into())
         );
         for row in ["turn:2", "turn:3", "turn:4", "turn:99", PENDING] {
             assert_eq!(c.intent(row, "copy"), Act::Nothing, "{row}");

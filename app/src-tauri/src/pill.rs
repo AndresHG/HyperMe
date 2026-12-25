@@ -1621,6 +1621,40 @@ pub struct AnswerView {
     pub failed: Option<String>,
     /// A line under the answer, such as "Copied, not pasted: another app is in front".
     pub note: Option<String>,
+    /// `text` is the agent's steps so far, not an answer (spec 922, section 8).
+    pub working: bool,
+    /// What HyperMe itself says under the agent's answer, such as an account it could not read: a
+    /// line each, never cut with the answer (spec 922, R-14). Copy and Paste leave it out.
+    pub added: Vec<String>,
+    /// The turn that keeps `used`, for `chat_open_used`; 0 with nothing used.
+    pub turn: i64,
+    /// What the agent's answer used, in its order (spec 922, R-21).
+    pub used: Vec<UsedView>,
+}
+
+/// Something an answer used (spec 922, R-21), for the card and for Chat's page. Its address never
+/// reaches a page: `chat_open_used` opens it by its place in the list (R-30).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "UsedItem")]
+pub struct UsedView {
+    pub title: String,
+    /// Its day, and its time unless it lasts all day: "Tue 8 Dec, 13:00–14:00".
+    pub when: String,
+    /// When it starts, which is all the card has room for: "Tue 8 Dec, 13:00".
+    pub starts: String,
+    /// It has a page to open.
+    pub opens: bool,
+}
+
+impl From<&hyperme_core::agent::label::Used> for UsedView {
+    fn from(used: &hyperme_core::agent::label::Used) -> Self {
+        UsedView {
+            title: used.title.clone(),
+            when: used.when.clone(),
+            starts: used.starts.clone(),
+            opens: used.page.is_some(),
+        }
+    }
 }
 
 /// The answer has not come yet: no whole answer and no failure (review of PR 338).
@@ -1685,30 +1719,87 @@ pub fn with_note(view: &AnswerView, note: &str) -> Card {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswerState {
     Thinking,
+    /// The agent's steps so far, a line each (spec 922, section 8).
+    Working(String),
     Streaming(String),
     Done(String),
+    /// The agent's whole answer: `note` is what HyperMe adds, a paragraph for each thing.
+    Worked {
+        turn: i64,
+        text: String,
+        note: Option<String>,
+        used: Vec<UsedView>,
+    },
     Failed(String),
 }
 
 /// Lines of answer the card shows (R-2).
 const ANSWER_LINES: usize = 4;
 
+/// Things an answer used that the card shows; Chat has them all (`Card.svelte`, `USED`).
+const USED_ROWS: usize = 3;
+
+/// The newest of the agent's steps that fit the card whole, so the one going on now always shows.
+fn latest_steps(steps: &str) -> String {
+    let lines: Vec<&str> = steps.lines().collect();
+    let mut room = ANSWER_LINES;
+    let mut from = lines.len();
+    while from > 0 {
+        let needs = wrapped_lines(lines[from - 1]);
+        // The newest shows even when it is longer than the card.
+        if needs > room && from < lines.len() {
+            break;
+        }
+        room = room.saturating_sub(needs);
+        from -= 1;
+    }
+    lines[from..].join("\n")
+}
+
 /// The answer card for `question` in `thread`.
 pub fn answer_card(thread: i64, question: &str, state: AnswerState) -> Card {
-    let (text, done, failed) = match state {
-        AnswerState::Thinking => ("Thinking…".to_owned(), false, None),
-        AnswerState::Streaming(text) => (text, false, None),
-        AnswerState::Done(text) => (text, true, None),
-        AnswerState::Failed(message) => (String::new(), false, Some(message)),
-    };
-    Card::Answer(AnswerView {
+    let mut view = AnswerView {
         thread,
         title: question.trim().to_owned(),
-        text,
-        done,
-        failed,
+        text: String::new(),
+        done: false,
+        failed: None,
         note: None,
-    })
+        working: false,
+        added: Vec::new(),
+        turn: 0,
+        used: Vec::new(),
+    };
+    match state {
+        AnswerState::Thinking => view.text = "Thinking…".to_owned(),
+        AnswerState::Working(steps) => {
+            view.text = latest_steps(&steps);
+            view.working = true;
+        }
+        AnswerState::Streaming(text) => view.text = text,
+        AnswerState::Done(text) => {
+            view.text = text;
+            view.done = true;
+        }
+        AnswerState::Worked {
+            turn,
+            text,
+            note,
+            used,
+        } => {
+            view.text = text;
+            view.done = true;
+            view.added = note
+                .iter()
+                .flat_map(|note| note.split("\n\n"))
+                .map(str::to_owned)
+                .collect();
+            view.turn = turn;
+            view.used = used;
+        }
+        AnswerState::Failed(message) => view.failed = Some(message),
+    }
+    Card::Answer(view)
 }
 
 /// A card the pill grows into: the morning card, an alert or an answer.
@@ -1985,10 +2076,21 @@ impl Card {
                 2.0 * CARD_PAD + CARD_TITLE + CARD_LINE + CARD_KEYS,
             ),
             // One size while it streams, so the panel never jumps (R-2): four lines and "More".
-            Card::Answer(_) => (
-                CARD_WIDTH,
-                2.0 * CARD_PAD + CARD_TITLE + (ANSWER_LINES as f64 + 1.0) * CARD_LINE + CARD_KEYS,
-            ),
+            // What the agent's answer came with takes its lines once, at the end (spec 922).
+            Card::Answer(view) => {
+                let added: usize = view.added.iter().map(|line| wrapped_lines(line)).sum();
+                let used = match view.used.len() {
+                    0 => 0,
+                    n => 1 + n.min(USED_ROWS),
+                };
+                (
+                    CARD_WIDTH,
+                    2.0 * CARD_PAD
+                        + CARD_TITLE
+                        + (ANSWER_LINES + added + used + 1) as f64 * CARD_LINE
+                        + CARD_KEYS,
+                )
+            }
             // Spec 27: a line per thing understood, a row per choice (`.task` in the page).
             #[cfg(target_os = "macos")]
             Card::Command(view) => (
@@ -2609,6 +2711,10 @@ mod tests {
             done,
             failed: None,
             note: None,
+            working: false,
+            added: Vec::new(),
+            turn: 0,
+            used: Vec::new(),
         })
     }
 
@@ -3273,6 +3379,98 @@ mod level_tests {
         };
         assert_eq!(view.failed.as_deref(), Some("Took too long"));
         assert_eq!(view.thread, 7);
+    }
+
+    /// Spec 922 AC-14 (section 8): the card shows the agent's steps as they start, the newest
+    /// always whole: older ones go when four lines are not enough. Its size stays the answer's.
+    #[test]
+    fn spec922_the_card_shows_the_newest_steps() {
+        use super::{AnswerState, answer_card};
+        let shown = |steps: &str| {
+            let card = answer_card(7, "last lunch?", AnswerState::Working(steps.to_owned()));
+            let thinking = answer_card(7, "last lunch?", AnswerState::Thinking);
+            assert_eq!(card.size(), thinking.size());
+            let super::Card::Answer(view) = card else {
+                panic!()
+            };
+            assert!(view.working && !view.done);
+            view.text
+        };
+        assert_eq!(shown("One\n"), "One");
+        assert_eq!(
+            shown("One\nTwo\nThree\nFour\nFive\n"),
+            "Two\nThree\nFour\nFive"
+        );
+        let long = format!("Looking at your calendar: {}", "word ".repeat(12));
+        assert_eq!(
+            shown(&format!("One\nTwo\nThree\n{long}\n")),
+            format!("Two\nThree\n{long}")
+        );
+        let longest = "word ".repeat(60);
+        assert_eq!(shown(&format!("One\n{longest}\n")), longest);
+    }
+
+    /// Spec 922 AC-14 (R-14, R-21): the agent's answer comes with what HyperMe adds and what it
+    /// used, each on lines of its own that the card grows by, three used at most; no address
+    /// reaches the page. The answer, which Copy and Paste take, holds no line of HyperMe's.
+    #[test]
+    fn spec922_the_card_grows_by_what_the_answer_came_with() {
+        use super::{AnswerState, UsedView, answer_card};
+        use hyperme_core::agent::label::Used;
+        // The table `agent_calendar.rs` holds the real dates to.
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../web/src/lib/pieces/used-when.json")).unwrap();
+        let said = |of: &str| table["overnight"][of].as_str().unwrap().to_owned();
+        let lunch = Used {
+            source: "google:personal".into(),
+            id: "e-1".into(),
+            title: "Lunch".into(),
+            when: said("when"),
+            starts: said("starts"),
+            page: Some("https://calendar.google.com/calendar/event?eid=1".into()),
+        };
+        let card = |note: Option<&str>, used: usize| {
+            answer_card(
+                7,
+                "last lunch?",
+                AnswerState::Worked {
+                    turn: 9,
+                    text: "On Tuesday.".into(),
+                    note: note.map(str::to_owned),
+                    used: vec![UsedView::from(&lunch); used],
+                },
+            )
+        };
+        let lines = |card: &super::Card| {
+            let plain = answer_card(7, "last lunch?", AnswerState::Done("On Tuesday.".into()));
+            (card.size().1 - plain.size().1) / CARD_LINE
+        };
+        assert_eq!(lines(&card(None, 0)), 0.0);
+        assert_eq!(lines(&card(None, 1)), 2.0);
+        assert_eq!(lines(&card(None, 7)), 4.0);
+        let note = "I could not read this calendar: work.\n\nSome events could not be read.";
+        let whole = card(Some(note), 1);
+        assert_eq!(lines(&whole), 4.0);
+        // Review of PR 1430: the page draws these on one line each, so the card counts one.
+        for one in [
+            "There were more events than I saw.",
+            "Había más eventos de los que he visto.",
+            "I looked only at your main calendars.",
+            "Solo he mirado tus calendarios principales.",
+        ] {
+            assert_eq!(lines(&card(Some(one), 0)), 1.0, "{one}");
+        }
+
+        let json = serde_json::to_string(&whole).unwrap();
+        assert!(!json.contains("https://"), "{json}");
+        let super::Card::Answer(view) = whole else {
+            panic!()
+        };
+        assert!(view.used[0].opens);
+        assert_eq!((view.turn, view.added.len()), (9, 2));
+        assert_eq!(view.text, "On Tuesday.");
+        assert_eq!(view.used[0].when, "Fri 20 Nov, 22:00 – Sat 21 Nov, 06:00");
+        assert_eq!(view.used[0].starts, "Fri 20 Nov, 22:00");
     }
 
     /// Spec 391, AC-13 (R-29): an answer of one line offers "Open in Chat ⌘O" as a long one

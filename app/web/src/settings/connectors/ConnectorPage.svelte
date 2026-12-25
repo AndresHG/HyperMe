@@ -112,7 +112,9 @@
   }
 
   async function disconnect() {
-    const note = page.disconnect_note ? ` ${page.disconnect_note}` : '';
+    // Spec 381 R-31 and spec 922 R-22: Google is the one kind of account a chat is about for now.
+    const chats = connector === 'google' ? " Chats about this account's mail or calendar are deleted too." : '';
+    const note = chats + (page.disconnect_note ? ` ${page.disconnect_note}` : '');
     if (!confirm(`Disconnect ${page.title}? This removes access and deletes what HyperMe cached from this account.${note}`)) return;
     try {
       await commands.connectorsDisconnect(page.id);

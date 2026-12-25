@@ -144,6 +144,11 @@ export const commands = {
 	/**  Opens a link from an answer in the browser. */
 	chatOpenLink: (url: string, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url, thread }, options),
 	/**
+	 *  Opens the page of the item at `at` in what the agent's answer `turn` used (spec 922, R-21).
+	 *  The address is the one kept with the turn, never one a page or the model gives (R-30).
+	 */
+	chatOpenUsed: (thread: number, turn: number, at: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_used", { thread, turn, at }, options),
+	/**
 	 *  Stops the answer streaming, if any: the page left, or its thread is being deleted (review
 	 *  of PR 348).
 	 */
@@ -688,6 +693,46 @@ export type Action = {
 };
 
 /**
+ *  "Let Hyper work things out" in Settings and Privacy (spec 922, R-4, R-7, R-18): who gets what
+ *  Hyper reads, and why the switch would do nothing.
+ */
+export type AgentView = AgentView_Serialize | AgentView_Deserialize;
+
+/**
+ *  "Let Hyper work things out" in Settings and Privacy (spec 922, R-4, R-7, R-18): who gets what
+ *  Hyper reads, and why the switch would do nothing.
+ */
+export type AgentView_Deserialize = {
+	/**
+	 *  As people write it: "Anthropic". Empty, as `model` is, when nothing can reach one: no fit
+	 *  model is set, or its provider has no key.
+	 */
+	provider_name: string,
+	model: string,
+	/**  A server on this Mac: nothing leaves it. */
+	on_this_mac: boolean,
+	/**  Why a new request does not reach it; none when it does. */
+	why_not?: string | null,
+};
+
+/**
+ *  "Let Hyper work things out" in Settings and Privacy (spec 922, R-4, R-7, R-18): who gets what
+ *  Hyper reads, and why the switch would do nothing.
+ */
+export type AgentView_Serialize = {
+	/**
+	 *  As people write it: "Anthropic". Empty, as `model` is, when nothing can reach one: no fit
+	 *  model is set, or its provider has no key.
+	 */
+	provider_name: string,
+	model: string,
+	/**  A server on this Mac: nothing leaves it. */
+	on_this_mac: boolean,
+	/**  Why a new request does not reach it; none when it does. */
+	why_not: string | null,
+};
+
+/**
  *  An alert from the dot (docs/UX.md, "Alerts"): a title, one line, and a button that opens
  *  where the fix is. Never takes focus.
  */
@@ -753,6 +798,17 @@ export type AnswerCard_Deserialize = {
 	failed?: string | null,
 	/**  A line under the answer, such as "Copied, not pasted: another app is in front". */
 	note?: string | null,
+	/**  `text` is the agent's steps so far, not an answer (spec 922, section 8). */
+	working: boolean,
+	/**
+	 *  What HyperMe itself says under the agent's answer, such as an account it could not read: a
+	 *  line each, never cut with the answer (spec 922, R-14). Copy and Paste leave it out.
+	 */
+	added: string[],
+	/**  The turn that keeps `used`, for `chat_open_used`; 0 with nothing used. */
+	turn: number,
+	/**  What the agent's answer used, in its order (spec 922, R-21). */
+	used: UsedItem[],
 };
 
 /**
@@ -772,6 +828,17 @@ export type AnswerCard_Serialize = {
 	failed: string | null,
 	/**  A line under the answer, such as "Copied, not pasted: another app is in front". */
 	note: string | null,
+	/**  `text` is the agent's steps so far, not an answer (spec 922, section 8). */
+	working: boolean,
+	/**
+	 *  What HyperMe itself says under the agent's answer, such as an account it could not read: a
+	 *  line each, never cut with the answer (spec 922, R-14). Copy and Paste leave it out.
+	 */
+	added: string[],
+	/**  The turn that keeps `used`, for `chat_open_used`; 0 with nothing used. */
+	turn: number,
+	/**  What the agent's answer used, in its order (spec 922, R-21). */
+	used: UsedItem[],
 };
 
 /**  One of the top apps, by words over the last 30 days. */
@@ -965,7 +1032,10 @@ export type ChatTurn_Deserialize = {
 	id: number,
 	asked_ms: number,
 	question: string,
+	/**  The answer alone, as Copy takes it. */
 	answer?: string | null,
+	/**  What HyperMe itself says under the agent's answer, shown with it (spec 922, R-14). */
+	note?: string | null,
 	/**  `asking`, `answered` or `failed`. */
 	state: string,
 	/**  Why the answer failed (R-24). */
@@ -980,6 +1050,8 @@ export type ChatTurn_Deserialize = {
 	mail: boolean,
 	/**  Its thread is the agent's (spec 922, R-22, R-30): plain text too, and no Switch model. */
 	agent: boolean,
+	/**  What the agent's answer used, in its order (spec 922, R-21). */
+	used: UsedItem[],
 };
 
 /**  One question and its answer. */
@@ -987,7 +1059,10 @@ export type ChatTurn_Serialize = {
 	id: number,
 	asked_ms: number,
 	question: string,
+	/**  The answer alone, as Copy takes it. */
 	answer: string | null,
+	/**  What HyperMe itself says under the agent's answer, shown with it (spec 922, R-14). */
+	note: string | null,
 	/**  `asking`, `answered` or `failed`. */
 	state: string,
 	/**  Why the answer failed (R-24). */
@@ -1002,6 +1077,8 @@ export type ChatTurn_Serialize = {
 	mail: boolean,
 	/**  Its thread is the agent's (spec 922, R-22, R-30): plain text too, and no Switch model. */
 	agent: boolean,
+	/**  What the agent's answer used, in its order (spec 922, R-21). */
+	used: UsedItem[],
 };
 
 /**
@@ -1285,6 +1362,8 @@ export type CommandsView_Deserialize = {
 	levels: string[],
 	/**  Every model that calls tools, of each provider with a key (R-10). */
 	options: CommandsOption_Deserialize[],
+	/**  "Let Hyper work things out": who gets what Hyper reads, or why it does nothing (spec 922). */
+	agent: AgentView_Deserialize,
 };
 
 /**
@@ -1305,6 +1384,8 @@ export type CommandsView_Serialize = {
 	levels: string[],
 	/**  Every model that calls tools, of each provider with a key (R-10). */
 	options: CommandsOption_Serialize[],
+	/**  "Let Hyper work things out": who gets what Hyper reads, or why it does nothing (spec 922). */
+	agent: AgentView_Serialize,
 };
 
 export type ConfigView = ConfigView_Serialize | ConfigView_Deserialize;
@@ -1334,6 +1415,8 @@ export type ConfigView_Deserialize = {
 	speech_provider: string,
 	/**  Issue 1025, AC-3: "I dictate in English and Spanish". */
 	english_and_spanish_only: boolean,
+	/**  "Let Hyper work things out" (spec 922, R-48). */
+	work_it_out: boolean,
 	speech_model: string,
 	speech_endpoint: string,
 	cleanup_provider: string,
@@ -1376,6 +1459,8 @@ export type ConfigView_Serialize = {
 	speech_provider: string,
 	/**  Issue 1025, AC-3: "I dictate in English and Spanish". */
 	english_and_spanish_only: boolean,
+	/**  "Let Hyper work things out" (spec 922, R-48). */
+	work_it_out: boolean,
 	speech_model: string,
 	speech_endpoint: string,
 	cleanup_provider: string,
@@ -3448,6 +3533,20 @@ export type UndoOutcome = "undone" |
  *  nothing was changed and the row offers Undo no more.
  */
 "nothing_left";
+
+/**
+ *  Something an answer used (spec 922, R-21), for the card and for Chat's page. Its address never
+ *  reaches a page: `chat_open_used` opens it by its place in the list (R-30).
+ */
+export type UsedItem = {
+	title: string,
+	/**  Its day, and its time unless it lasts all day: "Tue 8 Dec, 13:00–14:00". */
+	when: string,
+	/**  When it starts, which is all the card has room for: "Tue 8 Dec, 13:00". */
+	starts: string,
+	/**  It has a page to open. */
+	opens: boolean,
+};
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 

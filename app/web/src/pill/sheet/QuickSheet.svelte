@@ -532,6 +532,7 @@
               <Turn
                 question={t.question}
                 answer={t.answer ?? null}
+                note={t.note}
                 failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null}
                 pending={t.state === 'asking'}
                 plain={t.mail || t.agent}

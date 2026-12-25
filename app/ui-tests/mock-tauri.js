@@ -165,6 +165,7 @@
     chat_regenerate: 1,
     chat_delete: null,
     chat_open_link: null,
+    chat_open_used: null,
     commands_page: [],
     command_undo: 'undone',
     command_delete: null,
@@ -252,7 +253,7 @@
       { label: 'Daily', minutes_per_day: 30, detail: '30 minutes a day, about', shown_as: 'About $1.20 a month', speech_usd: 0.9, cleanup_usd: 0.3 },
       { label: 'Heavy', minutes_per_day: 90, detail: '90 minutes a day, about', shown_as: 'About $3.60 a month', speech_usd: 2.7, cleanup_usd: 0.9 } ] },
     settings_view: {
-      config: { hotkey: 'fn', min_hold_ms: 150, max_length_s: 300, short_dictation_words: 4, sounds: true, show_while_idle: true, built_in_mic_with_bluetooth: true, speech_provider: 'groq', english_and_spanish_only: true, speech_model: 'whisper-large-v3-turbo', speech_endpoint: '', cleanup_provider: 'groq', cleanup_model: 'llama-3.3-70b-versatile', cleanup_endpoint: '', reasoning_effort: 'none', deadline_ms: 800, history: true, retention_days: 30, size_limit_mb: 500, keep_traces: true, keep_chats: true, chats_retention_days: 30, keep_usage: true, timing_log: false, sheet_hotkey: null, sheet_hotkey_clash: null },
+      config: { hotkey: 'fn', min_hold_ms: 150, max_length_s: 300, short_dictation_words: 4, sounds: true, show_while_idle: true, built_in_mic_with_bluetooth: true, speech_provider: 'groq', english_and_spanish_only: true, work_it_out: false, speech_model: 'whisper-large-v3-turbo', speech_endpoint: '', cleanup_provider: 'groq', cleanup_model: 'llama-3.3-70b-versatile', cleanup_endpoint: '', reasoning_effort: 'none', deadline_ms: 800, history: true, retention_days: 30, size_limit_mb: 500, keep_traces: true, keep_chats: true, chats_retention_days: 30, keep_usage: true, timing_log: false, sheet_hotkey: null, sheet_hotkey_clash: null },
       config_error: null, config_warnings: [], config_path: '~/Library/Application Support/HyperMe/config.toml',
       keys: { speech: true, cleanup: true }, destinations: [],
       roles: [
@@ -271,7 +272,9 @@
         provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-haiku-5-5', reasoning: 'low', levels: ['off', 'low', 'medium', 'high'], options: [
           { provider: 'groq', provider_name: 'Groq', model: 'openai/gpt-oss-120b', level: null },
           { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-haiku-5-5', level: 'low' },
-          { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5', level: null } ] },
+          { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5', level: null } ],
+        // Spec 922, R-7: the catalogue has no model that passed yet.
+        agent: { provider_name: '', model: '', on_this_mac: false, why_not: "It does nothing yet: no model that passed HyperMe's test is set for it." } },
     },
     connectors_view: { rows: [], setup: [], choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }], privacy: null, pages: [], sheets: {} },
     diagnostics_view: { stages: [], warnings: '' },

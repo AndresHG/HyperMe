@@ -350,6 +350,52 @@ fn config(on: bool, fit: &str, prices: &str, named: &str) -> Config {
     Config::parse(&text, Path::new("config.toml")).unwrap_or_else(|e| panic!("{e}\n{text}"))
 }
 
+/// AC-13 (R-4, R-7, R-18, R-48): Settings names who gets what Hyper reads, switch on or off, and
+/// says why it would do nothing: no fit model, or no key for its provider. With a Commands model
+/// that has no score only new requests stop, and with the switch on it says that a chat already
+/// started still sends, and to whom, so Privacy lists it (review of PR 1430). The switch is saved over the shipped file's commented line, and off again.
+#[test]
+fn settings_say_who_gets_it_and_why_not() {
+    const FIT: &str = "[[providers.example.models.agent]]\nreasoning = \"low\"\nmeasured = \"2026-12-24\"\n\
+                       source = \"docs/results/example.md\"";
+    const PRICES: &str = "price_input_per_million_usd = 1.0\nprice_output_per_million_usd = 5.0";
+    const NAMED: &str = "provider = \"example\"\nmodel = \"m\"\nreasoning = \"low\"";
+    for on in [true, false] {
+        let fit = config(on, FIT, PRICES, NAMED);
+        let ready = fit.agent_view(true, |id| id == "example");
+        assert_eq!(
+            (ready.provider_name.as_str(), ready.model.as_str()),
+            ("Example", "m")
+        );
+        assert_eq!((ready.on_this_mac, ready.why_not), (false, None));
+        let unscored = fit.agent_view(false, |_| true);
+        assert_eq!(unscored.model, "m", "a chat of its own still reaches it");
+        let why = unscored.why_not.expect("no score");
+        assert!(why.starts_with("New requests do not reach it: "), "{why}");
+        assert!(why.contains("not measured your voice commands model"));
+        let chats = why.contains("Chats it already started still use Example.");
+        assert_eq!(
+            chats, on,
+            "with the switch off a follow-up is refused: {why}"
+        );
+        let keyless = fit.agent_view(true, |_| false);
+        assert_eq!(keyless.model, "", "nothing can go to it");
+        let why = keyless.why_not.expect("no key");
+        assert_eq!(why, "It does nothing yet: HyperMe has no key for Example.");
+        let unfit = config(on, "", PRICES, NAMED).agent_view(true, |_| true);
+        assert_eq!(unfit.model, "", "never names a model that cannot run it");
+        assert!(unfit.why_not.expect("no model").contains("no model"));
+    }
+
+    let set = |text: &str, on: &str| {
+        hyperme_core::config::set_value(text, "commands", "work_it_out", on).unwrap()
+    };
+    let on = set(hyperme_core::config::DEFAULT_CONFIG, "true");
+    let read = |text: &str| Config::parse(text, Path::new("config.toml")).unwrap();
+    assert!(read(&on).commands.work_it_out);
+    assert!(!read(&set(&on, "false")).commands.work_it_out);
+}
+
 /// AC-11, AC-13 (R-7, R-45, R-47, R-48): the agent has a model only with the switch on, a model
 /// of its own named, and that model marked fit at that level, with a price to stop it by.
 #[test]
@@ -374,8 +420,12 @@ fn the_agent_needs_the_switch_and_a_fit_model() {
         ("no price", config(true, FIT, "", NAMED)),
     ] {
         assert!(config.agent().is_none(), "{why}");
+        // AC-13 (R-7): the card names the setting only when it is on.
+        assert_eq!(config.agent_needs_model(), why != "switched off", "{why}");
     }
+    assert!(!config(true, FIT, PRICES, NAMED).agent_needs_model());
     let shipped = Config::default();
+    assert!(!shipped.agent_needs_model());
     assert!(!shipped.commands.work_it_out);
     assert!(shipped.agent().is_none());
 }

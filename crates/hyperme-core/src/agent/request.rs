@@ -2,7 +2,7 @@
 //! model is told, and what its end is in words. Nothing here opens a window or a connection.
 
 use super::access::{Access, is_read};
-use super::calendar::{Calendar, Seen, read_of};
+use super::calendar::{Calendar, Seen, read_of, without_cut_mark};
 use super::label::Used;
 use super::{Outcome, Params, Ran, Stop, run};
 use crate::chat::{self, AnswerModel, Earlier, Message};
@@ -114,6 +114,7 @@ cannot do the rest yet; offer nothing, and never say you did it. {}\n\n{}",
 /// list seen in part, and where it looked when it found nothing (R-14).
 fn reply(outcome: Outcome, seen: &Seen, language: Option<Lang>) -> Reply {
     let es = language == Some(Lang::Es);
+    let mut notes = Vec::new();
     let (text, tokens) = match outcome {
         Outcome::Failed(error) => return Reply::Failed(error),
         // Neither comes: the agent's limits end it as `Stopped`, and only reads are offered. The
@@ -125,10 +126,22 @@ fn reply(outcome: Outcome, seen: &Seen, language: Option<Lang>) -> Reply {
             tokens_out,
             ..
         } => (text, (tokens_in, tokens_out)),
-        Outcome::Stopped { why, text, ran } => (stopped(why, &text, &ran, es), (0, 0)),
+        Outcome::Stopped { why, text, ran } => {
+            let begun = without_cut_mark(&text).trim();
+            let said = stopped(why, begun.is_empty(), &ran, es);
+            // Apart from the words the model got to, which a card cuts to a few lines.
+            let text = match begun {
+                "" => said,
+                _ => {
+                    notes.push(said);
+                    format!("{begun}…")
+                }
+            };
+            (text, (0, 0))
+        }
     };
     let (text, used) = seen.used(&text);
-    let mut notes = Vec::new();
+    // The sentences with no name in them take one line of the card each: 46 characters at most.
     let failed = seen.failed();
     if !failed.is_empty() {
         let names = failed.join(", ");
@@ -140,9 +153,9 @@ fn reply(outcome: Outcome, seen: &Seen, language: Option<Lang>) -> Reply {
     }
     if seen.part() {
         notes.push(if es {
-            "Solo he visto parte de tu calendario: había más eventos.".to_owned()
+            "Había más eventos de los que he visto.".to_owned()
         } else {
-            "I saw only part of your calendar: there were more events.".to_owned()
+            "There were more events than I saw.".to_owned()
         });
     }
     if seen.unreadable() {
@@ -154,9 +167,9 @@ fn reply(outcome: Outcome, seen: &Seen, language: Option<Lang>) -> Reply {
     }
     if seen.nothing() {
         notes.push(if es {
-            "Solo he mirado el calendario principal de cada cuenta.".to_owned()
+            "Solo he mirado tus calendarios principales.".to_owned()
         } else {
-            "I looked only at the main calendar of each account.".to_owned()
+            "I looked only at your main calendars.".to_owned()
         });
     }
     Reply::Answered {
@@ -168,8 +181,9 @@ fn reply(outcome: Outcome, seen: &Seen, language: Option<Lang>) -> Reply {
     }
 }
 
-/// What a request stopped by a limit says (R-9): why, what was read and what failed.
-fn stopped(why: Stop, text: &str, ran: &[Ran], es: bool) -> String {
+/// What a request stopped by a limit says (R-9): why, what was read and what failed. `empty`: the
+/// model had not begun its answer.
+fn stopped(why: Stop, empty: bool, ran: &[Ran], es: bool) -> String {
     let why = match (why, es) {
         (Stop::Time, true) => "se acabó el tiempo",
         (Stop::Time, false) => "it took too long",
@@ -180,11 +194,11 @@ fn stopped(why: Stop, text: &str, ran: &[Ran], es: bool) -> String {
     };
     let failed = ran.iter().filter(|r| r.failed).count();
     let read = ran.len() - failed;
-    let mut said = match (text.trim().is_empty(), es) {
+    let mut said = match (empty, es) {
         (true, true) => format!("He parado antes de terminar: {why}."),
         (true, false) => format!("I stopped before the end: {why}."),
-        (false, true) => format!("{}…\n\nLa respuesta está cortada: {why}.", text.trim()),
-        (false, false) => format!("{}…\n\nThe answer is cut short: {why}.", text.trim()),
+        (false, true) => format!("La respuesta está cortada: {why}."),
+        (false, false) => format!("The answer is cut short: {why}."),
     };
     // Slice 1 has one read, so its name is the calendar's.
     said.push_str(&match (read, es) {
@@ -219,5 +233,36 @@ mod tests {
             panic!("a change was answered")
         };
         assert_eq!(error.message, super::super::no_answer().message);
+    }
+
+    /// R-9, R-14 (review of PR 1430): an answer cut by a limit says so in HyperMe's own lines, which
+    /// the card always shows whole, and not after the model's words, which it cuts to four lines.
+    #[test]
+    fn a_cut_answer_says_so_apart() {
+        let cut = |text: &str| {
+            let outcome = Outcome::Stopped {
+                why: Stop::Time,
+                text: text.to_owned(),
+                ran: Vec::new(),
+            };
+            let Reply::Answered { text, note, .. } = reply(outcome, &Seen::default(), None) else {
+                panic!("not answered")
+            };
+            (text, note)
+        };
+        let (text, note) = cut("In March, and before that ");
+        assert_eq!(text, "In March, and before that…");
+        assert_eq!(
+            note.as_deref(),
+            Some("The answer is cut short: it took too long. I did not get to read your calendar.")
+        );
+        // Cut inside a mark, the mark goes; other brackets are the answer's own.
+        for mark in ["[", "[e", "[e1", "[e1,", "[e1, e2", "[e1][e"] {
+            assert_eq!(cut(&format!("In March {mark}")).0, "In March…", "{mark}");
+        }
+        assert_eq!(cut("In March [12").0, "In March [12…");
+        let (text, note) = cut("[e1");
+        assert!(text.starts_with("I stopped before the end"), "{text}");
+        assert_eq!(note, None);
     }
 }
