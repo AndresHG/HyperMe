@@ -5,6 +5,9 @@
 //! WAL mode, so the cards' reads never wait for a write. The schema version lives in
 //! `user_version`; each migration runs once, in a transaction. Days and due dates are local
 //! civil dates as `YYYY-MM-DD` text, due times as `HH:MM`.
+//!
+//! What takes words away (a delete, a changed title, a sync that replaces) also empties the
+//! write-ahead log: the words would stay in it (#1429, `deleted_words`).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -24,6 +27,8 @@ use hyperme_core::tasks::{
 use hyperme_core::traits::{Error, ErrorKind};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, Weekday};
+
+use crate::deleted_words::{self, empty_log_after};
 
 /// One entry per schema version: entry n takes `user_version` from n to n + 1.
 const MIGRATIONS: &[&str] = &[
@@ -580,6 +585,7 @@ impl SqliteTaskStore {
             return Err(store_error(format!("journal mode is {mode}, not WAL")));
         }
         sql(db.execute_batch("PRAGMA foreign_keys = ON"))?;
+        sql(deleted_words::overwrite(&db))?;
         let version: i64 = sql(db.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
         let version = usize::try_from(version).map_err(store_error)?;
         if version > MIGRATIONS.len() {
@@ -598,6 +604,13 @@ impl SqliteTaskStore {
             sql(tx.commit())?;
         }
         Ok(SqliteTaskStore { db: Mutex::new(db) })
+    }
+
+    /// Takes out of the file what was deleted before deletes were overwritten (#1429): once in the
+    /// file's life. Gives whether it did it now. It holds the store meanwhile: the rest of the app
+    /// waits for it, and no write of this app fails because of it.
+    pub fn rebuild_once(&self) -> Result<bool, TaskError> {
+        sql(deleted_words::rebuild_once(&self.db()))
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -801,7 +814,11 @@ impl SqliteTaskStore {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         update_in(&tx, id, change)?;
-        sql(tx.commit())
+        sql(tx.commit())?;
+        if change.title.is_some() || change.notes.is_some() {
+            empty_log_after(&db);
+        }
+        Ok(())
     }
 
     /// [`TaskStore::revert`]: checks every step against the tasks as this transaction finds
@@ -846,6 +863,7 @@ impl SqliteTaskStore {
             }
         }
         sql(tx.commit())?;
+        empty_log_after(&db);
         Ok(ran)
     }
 
@@ -966,7 +984,9 @@ impl SqliteTaskStore {
         if sql(tx.execute("DELETE FROM task WHERE id = ?1", [id]))? == 0 {
             return Err(TaskError::NotFound(id));
         }
-        sql(tx.commit())
+        sql(tx.commit())?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     fn upsert_mirror_now(
@@ -976,19 +996,22 @@ impl SqliteTaskStore {
     ) -> Result<TaskId, TaskError> {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
+        let mut reworded = false;
         let id = match source_columns(&task.source) {
             (_, _, None, _, _) => insert(&tx, task)?,
             (source, account, Some(reference), url, untrusted) => {
-                let found: Option<TaskId> = sql(tx
+                let found: Option<(TaskId, bool)> = sql(tx
                     .query_row(
-                        "SELECT id FROM task
+                        "SELECT id, title IS NOT ?4 OR notes IS NOT ?5 OR source_url IS NOT ?6
+                         FROM task
                          WHERE source = ?1 AND source_account IS ?2 AND source_ref = ?3",
-                        params![source, account, reference],
-                        |r| r.get(0),
+                        params![source, account, reference, task.title, task.notes, url],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .optional())?;
                 match found {
-                    Some(id) => {
+                    Some((id, other_words)) => {
+                        reworded = other_words;
                         sql(tx.execute(
                             // The untrusted mark is set, never cleared (#389).
                             "UPDATE task SET title = ?2, notes = ?3, due_date = ?4,
@@ -1018,6 +1041,9 @@ impl SqliteTaskStore {
             ))?;
         }
         sql(tx.commit())?;
+        if reworded {
+            empty_log_after(&db);
+        }
         Ok(id)
     }
 
@@ -1457,6 +1483,7 @@ impl AccountData for SqliteTaskStore {
             "event_people",
             "events",
             "mail_meta",
+            "mail_not_now",
             "connector_sign_in",
             "connector_server_status",
         ] {
@@ -1466,6 +1493,7 @@ impl AccountData for SqliteTaskStore {
             )
             .map_err(|error| format!("{table}: {error}"))?;
         }
+        empty_log_after(&db);
         Ok(())
     }
 }
@@ -1520,7 +1548,9 @@ impl EventStore for SqliteTaskStore {
             .map_err(events_error)?;
             put_people(&tx, account, e).map_err(events_error)?;
         }
-        tx.commit().map_err(events_error)
+        tx.commit().map_err(events_error)?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     fn between(
@@ -1588,12 +1618,17 @@ impl EventStore for SqliteTaskStore {
     }
 
     fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String> {
-        self.db()
+        let db = self.db();
+        let gone = db
             .execute(
                 "DELETE FROM events WHERE ends_at < ?1 OR starts_at >= ?2",
                 params![unix(from), unix(to)],
             )
-            .map_err(events_error)
+            .map_err(events_error)?;
+        if gone > 0 {
+            empty_log_after(&db);
+        }
+        Ok(gone)
     }
 }
 
@@ -1695,7 +1730,9 @@ impl MailStore for SqliteTaskStore {
             )
             .map_err(mail_error)?;
         }
-        tx.commit().map_err(mail_error)
+        tx.commit().map_err(mail_error)?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     fn all(&self, account: Option<&str>) -> Result<Vec<MailMeta>, String> {
@@ -1731,12 +1768,17 @@ impl MailStore for SqliteTaskStore {
     }
 
     fn retain(&self, now: UtcDateTime) -> Result<usize, String> {
-        self.db()
+        let db = self.db();
+        let gone = db
             .execute(
                 "DELETE FROM mail_meta WHERE received_at < ?1",
                 params![unix(now - hyperme_core::sync::KEEP_MAIL)],
             )
-            .map_err(mail_error)
+            .map_err(mail_error)?;
+        if gone > 0 {
+            empty_log_after(&db);
+        }
+        Ok(gone)
     }
 }
 
@@ -1752,25 +1794,27 @@ impl SqliteTaskStore {
         received_at: i64,
         mark: &str,
     ) -> Result<(), String> {
-        self.db()
-            .execute(
-                "INSERT OR REPLACE INTO mail_not_now (account, thread, received_at, mark)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![account, thread, received_at, mark],
-            )
-            .map(drop)
-            .map_err(mail_error)
+        let db = self.db();
+        db.execute(
+            "INSERT OR REPLACE INTO mail_not_now (account, thread, received_at, mark)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![account, thread, received_at, mark],
+        )
+        .map_err(mail_error)?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     /// Shows `thread` of `account` again (⌘Z, or a newer message).
     pub fn unhide_mail(&self, account: &str, thread: &str) -> Result<(), String> {
-        self.db()
-            .execute(
-                "DELETE FROM mail_not_now WHERE account = ?1 AND thread = ?2",
-                params![account, thread],
-            )
-            .map(drop)
-            .map_err(mail_error)
+        let db = self.db();
+        db.execute(
+            "DELETE FROM mail_not_now WHERE account = ?1 AND thread = ?2",
+            params![account, thread],
+        )
+        .map_err(mail_error)?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     /// Every hidden thread: account, thread, and the time and mark of its last message when
