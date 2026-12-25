@@ -88,11 +88,14 @@ final class QuickPanelAskCell: NSTextFieldCell {
     /// line's of the panel.
     static let leading = Tokens.Space.n2 - 2
 
+    /// Room before the microphone for the calendar, while it shows.
+    var calendarRoom: CGFloat = 0
+
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         var r = super.drawingRect(forBounds: rect)
         guard rect != placed else { return r }
         r.origin.x += Self.leading
-        r.size.width = max(r.width - Self.leading - Self.trailing, 0)
+        r.size.width = max(r.width - Self.leading - Self.trailing - calendarRoom, 0)
         // The same room above and below at every height: `fitAsk` makes the box as tall as its
         // lines. The cell's own size would be that of the text before it was typed on.
         let room = (Tokens.Size.controlHeightLarge - Self.lineHeight) / 2
@@ -480,6 +483,12 @@ final class QuickPanelView: NSView {
     }()
     /// At the box's end, on its last line.
     let askMicrophone = QuickPanelMicrophone()
+    /// Before the microphone while the box asks for a day and time (specs/1291-alerts, R-21): a
+    /// click shows a small calendar, and a day of it goes to Rust.
+    let askCalendar = quickPanelButton("", style: .quiet)
+    let calendar = NSDatePicker()
+    /// The row the box asks about.
+    private var pick: String?
     /// The focus ring around the box, while it has the cursor (DESIGN.md, "Focus").
     let askRing = NSView()
     /// The box's height: one line in `controlHeightLarge`, up to three.
@@ -583,6 +592,19 @@ final class QuickPanelView: NSView {
         askRing.translatesAutoresizingMaskIntoConstraints = false
         askMicrophone.target = self
         askMicrophone.action = #selector(microphonePressed)
+        askCalendar.image = quickPanelIcon("calendar")
+        askCalendar.imagePosition = .imageOnly
+        askCalendar.refusesFirstResponder = true
+        askCalendar.target = self
+        askCalendar.action = #selector(calendarPressed)
+        askCalendar.setAccessibilityIdentifier("ask-calendar")
+        askCalendar.setAccessibilityLabel("Pick a day")
+        askCalendar.translatesAutoresizingMaskIntoConstraints = false
+        askCalendar.isHidden = true
+        calendar.datePickerStyle = .clockAndCalendar
+        calendar.datePickerElements = .yearMonthDay
+        calendar.target = self
+        calendar.action = #selector(dayPicked)
 
         rowList.setContentHuggingPriority(.defaultLow, for: .vertical)
         rowList.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -658,6 +680,7 @@ final class QuickPanelView: NSView {
         addSubview(askRing)
         addSubview(column)
         addSubview(askMicrophone)
+        addSubview(askCalendar)
         let ring = Tokens.Size.focusRingWidth
         let inner = -2 * Tokens.Space.n3
         var constraints = [
@@ -679,6 +702,9 @@ final class QuickPanelView: NSView {
             askRing.bottomAnchor.constraint(equalTo: askField.bottomAnchor, constant: ring),
             askMicrophone.trailingAnchor.constraint(equalTo: askField.trailingAnchor, constant: -Tokens.Space.n1),
             askMicrophone.bottomAnchor.constraint(equalTo: askField.bottomAnchor, constant: -Tokens.Space.n1),
+            askCalendar.trailingAnchor.constraint(equalTo: askMicrophone.leadingAnchor),
+            askCalendar.centerYAnchor.constraint(equalTo: askMicrophone.centerYAnchor),
+            askCalendar.widthAnchor.constraint(equalToConstant: Tokens.Size.controlHeightSmall),
         ]
         askHeight = askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge)
         constraints.append(askHeight)
@@ -783,6 +809,9 @@ final class QuickPanelView: NSView {
                 .foregroundColor: Tokens.Color.labelSecondary,
                 .font: NSFont.systemFont(ofSize: Tokens.Text.body),
             ])
+        pick = model.pick
+        askCalendar.isHidden = pick == nil
+        (askField.cell as? QuickPanelAskCell)?.calendarRoom = pick == nil ? 0 : Tokens.Size.controlHeightSmall
         askMicrophone.listening = model.ask.phase == "listening"
         // Rust's text and caret, without taking the cursor (5.5).
         askField.apply(model.ask)
@@ -800,7 +829,8 @@ final class QuickPanelView: NSView {
         let lineHeight = QuickPanelAskCell.lineHeight
         // The box's width inside the panel's inset, less the cell's insets and its text padding.
         let width = max(
-            bounds.width - 2 * Tokens.Space.n3 - QuickPanelAskCell.leading - QuickPanelAskCell.trailing - 4, 1)
+            bounds.width - 2 * Tokens.Space.n3 - QuickPanelAskCell.leading - QuickPanelAskCell.trailing
+                - (askCalendar.isHidden ? 0 : Tokens.Size.controlHeightSmall) - 4, 1)
         var text = askField.shownText
         if text.isEmpty || text.hasSuffix("\n") { text += " " }
         let height = NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
@@ -972,6 +1002,31 @@ final class QuickPanelView: NSView {
         // The button toggled itself; whether the box listens is Rust's to say.
         askMicrophone.state = askMicrophone.listening ? .on : .off
         onIntent?("ask", "dictate")
+    }
+
+    /// The calendar in a menu of its own, as the panel's other choices show: it takes no keyboard
+    /// from the box, and Esc or a click elsewhere closes it with nothing picked.
+    @objc private func calendarPressed() {
+        calendar.minDate = Calendar.current.startOfDay(for: Date())
+        calendar.dateValue = Date()
+        calendar.setFrameSize(calendar.fittingSize)
+        let item = NSMenuItem()
+        item.view = calendar
+        let menu = NSMenu(title: "Pick a day")
+        menu.addItem(item)
+        _ = rowList.presentMenu(menu, askCalendar)
+        item.view = nil
+    }
+
+    /// A day of the calendar: Rust says what time of it (R-22).
+    @objc private func dayPicked() {
+        calendar.enclosingMenuItem?.menu?.cancelTracking()
+        guard let pick else { return }
+        var days = Calendar(identifier: .gregorian)
+        days.timeZone = .current
+        let day = days.dateComponents([.year, .month, .day], from: calendar.dateValue)
+        guard let y = day.year, let m = day.month, let d = day.day else { return }
+        onIntent?(pick, String(format: "day:%04d-%02d-%02d", y, m, d))
     }
 
     @objc private func openPressed() { onIntent?("home", "open") }

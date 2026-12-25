@@ -171,8 +171,9 @@ final class QuickPanelFlippedStack: NSStackView {
     override var isFlipped: Bool { true }
 }
 
-/// One row: a first line of 28 pt, and for a mail row a second line with its buttons shown when it
-/// grows. The event row is a two-line card in the accent tint: its time large on the left, the
+/// One row: a first line of 28 pt, and for a mail row and a to-do a second line with its buttons
+/// shown when it grows. A put-off to-do is quieter, says at its end when it comes back, and a click
+/// on it asks for its choices (specs/1291-alerts, R-31). The event row is a two-line card in the accent tint: its time large on the left, the
 /// title with when it starts under it, and Join (frames A and C). A dictation row is one line, its
 /// text cut with an ellipsis, its time on the right, and Retry when it failed (5.7); a click on its
 /// body copies it. Its accessibility id is `row:` + the row's id, its label the words drawn.
@@ -189,7 +190,9 @@ final class QuickPanelRowView: NSView {
     let noteLabel = NSTextField(labelWithString: "")
     /// The event card's line under its title ("in 1 h 30 min").
     let soonLabel = NSTextField(labelWithString: "")
-    /// The mail row's second line (its buttons), present only on mail rows.
+    /// When a put-off to-do comes back, after its note.
+    let backLabel = NSTextField(labelWithString: "")
+    /// The second line (its buttons), present on mail rows and on to-dos that can be put off.
     private(set) var secondLine: NSStackView?
     /// The GitHub offer, drawn in the note's place while it shows (5.6).
     private(set) var offer: QuickPanelOfferView?
@@ -232,6 +235,13 @@ final class QuickPanelRowView: NSView {
     var isMail: Bool { row.kind == "mail" }
     var isEvent: Bool { row.kind == "event" }
     var isDictation: Bool { row.kind == "dictation" }
+    var isPutOff: Bool { row.back != nil }
+    /// The row opens for its second line.
+    var grows: Bool { secondLine != nil && !row.done }
+    /// A click on its body, not on a button, is the row's own.
+    private var takesClicks: Bool { isDictation || isPutOff }
+    /// What VoiceOver reads: the words, and when a put-off to-do comes back.
+    private var spoken: String { row.back.map { "\(words), comes back \($0)" } ?? words }
     /// The words drawn: "Sender · Subject" for mail, a dictation's text on one line, else the title.
     var words: String {
         if isDictation { return row.title.split(whereSeparator: \.isNewline).joined(separator: " ") }
@@ -245,16 +255,21 @@ final class QuickPanelRowView: NSView {
     override func mouseEntered(with event: NSEvent) { onPointer?(self, true) }
     override func mouseExited(with event: NSEvent) { onPointer?(self, false) }
 
-    /// A dictation row's body (all but its Retry) takes the click itself, over its title and icon.
+    /// A dictation row's body (all but its Retry) and a put-off to-do's (all but its circle) take
+    /// the click themselves, over the title and icon.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        guard isDictation, let hit, !(hit is NSButton) else { return hit }
+        guard takesClicks, let hit, !(hit is NSButton) else { return hit }
         return self
     }
 
     /// A click on a dictation's body sends `copy` at once, never waiting for a second click, and a
-    /// double-click sends `history` too (R-12).
+    /// double-click sends `history` too (R-12). On a put-off to-do it asks for its choices.
     override func mouseDown(with event: NSEvent) {
+        if isPutOff {
+            if event.clickCount == 1 { onAction?(self, "remind", self) }
+            return
+        }
         guard isDictation else { return super.mouseDown(with: event) }
         switch event.clickCount {
         case 1: onAction?(self, "copy", self)
@@ -263,8 +278,13 @@ final class QuickPanelRowView: NSView {
         }
     }
 
-    /// VoiceOver's press on a dictation copies it, as a click on its body does (R-12).
+    /// VoiceOver's press on a dictation copies it, as a click on its body does (R-12), and on a
+    /// put-off to-do asks for its choices.
     override func accessibilityPerformPress() -> Bool {
+        if isPutOff {
+            onAction?(self, "remind", self)
+            return true
+        }
         guard isDictation else { return false }
         onAction?(self, "copy", self)
         return true
@@ -275,6 +295,7 @@ final class QuickPanelRowView: NSView {
         guard new != row else { return }
         let wasDone = doneCircle?.filled ?? false
         let rebuild = new.kind != row.kind || new.icon != row.icon || new.actions != row.actions
+            || (new.back == nil) != (row.back == nil)
         row = new
         if rebuild {
             let shown = offer
@@ -290,8 +311,8 @@ final class QuickPanelRowView: NSView {
         drawNote()
         soonLabel.stringValue = new.soon ?? ""
         soonLabel.isHidden = new.soon == nil
-        setAccessibilityLabel(words)
-        setAccessibilityTitle(words)
+        setAccessibilityLabel(spoken)
+        setAccessibilityTitle(spoken)
         doneCircle?.setAccessibilityLabel("Done: \(new.title)")
         doneCircle?.setFilled(new.done, animated: animated)
     }
@@ -345,19 +366,24 @@ final class QuickPanelRowView: NSView {
     private func drawNote() {
         noteLabel.stringValue = row.note ?? ""
         noteLabel.isHidden = row.note == nil || offer != nil
+        backLabel.stringValue = row.back ?? ""
+        backLabel.isHidden = row.back == nil || offer != nil
         noteLabel.textColor =
             isEvent ? Tokens.Color.label
             : row.warn && !isDictation ? Tokens.Color.orangeText
             : Tokens.Color.labelSecondary
     }
 
-    /// A failed dictation's words are the warning; its time stays quiet.
-    private var titleColor: NSColor { isDictation && row.warn ? Tokens.Color.orangeText : Tokens.Color.label }
+    /// A failed dictation's words are the warning; its time stays quiet. A put-off to-do is quieter
+    /// than today's.
+    private var titleColor: NSColor {
+        isDictation && row.warn ? Tokens.Color.orangeText : isPutOff ? Tokens.Color.labelSecondary : Tokens.Color.label
+    }
 
     private func build() {
         setAccessibilityIdentifier("row:" + row.id)
-        setAccessibilityLabel(words)
-        setAccessibilityTitle(words)
+        setAccessibilityLabel(spoken)
+        setAccessibilityTitle(spoken)
         // A dictation is copied by VoiceOver through its Copy action, or its press.
         setAccessibilityCustomActions(isDictation ? [NSAccessibilityCustomAction(name: "Copy") { [weak self] in
             self?.accessibilityPerformPress() ?? false
@@ -421,6 +447,11 @@ final class QuickPanelRowView: NSView {
         four.isActive = true
         noteLabel.font = .systemFont(ofSize: Tokens.Text.subheadline)
         first.addArrangedSubview(noteLabel)
+        backLabel.font = noteLabel.font
+        backLabel.textColor = Tokens.Color.labelSecondary
+        backLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        backLabel.setAccessibilityIdentifier("back:" + row.id)
+        first.addArrangedSubview(backLabel)
         drawNote()
 
         // The waiting row's Review is a quiet text button (frames A and C).
@@ -434,7 +465,7 @@ final class QuickPanelRowView: NSView {
         place(first, line: 0)
         firstLine = first
 
-        if isMail {
+        if isMail || row.actions.contains("remind") {
             let second = line()
             // Under the text, on its edge, never covering it (DESIGN.md, hover); buttons at their
             // own width.
@@ -442,6 +473,7 @@ final class QuickPanelRowView: NSView {
             second.distribution = .gravityAreas
             for action in row.actions {
                 switch action {
+                case "remind": second.addArrangedSubview(button(action, title: "Remind me later"))
                 case "reply": second.addArrangedSubview(button(action, title: "Reply"))
                 case "draft": second.addArrangedSubview(button(action, title: "Draft", style: .primary))
                 case "more":
@@ -667,6 +699,8 @@ final class QuickPanelRowList: NSView {
     /// Shown once the panel keys let go while there are rows (5.4), directly under the last row.
     let clickToChoose = NSTextField(labelWithString: "Click to choose")
     private let clickToChooseLine = NSStackView()
+    /// The thin line between today's to-dos and the put-off ones (specs/1291-alerts, R-30).
+    let putOffLine = NSView()
     /// "n more in HyperMe" at its words' width, so "·" follows it closely.
     private lazy var moreWidth = moreButton.widthAnchor.constraint(equalToConstant: 0)
     /// The model's rows, in its order.
@@ -688,6 +722,7 @@ final class QuickPanelRowList: NSView {
     /// The panel keys are held (5.4): only then is the selection highlighted.
     private var held = true
     private var shownMenu: String?
+    private var shownRemind: String?
     /// A height change runs until its end; hover changes wait for it (5.6).
     private(set) var moving = false
     private var growTimer: (id: String, cancel: () -> Void)?
@@ -741,6 +776,20 @@ final class QuickPanelRowList: NSView {
         dotLabel.setAccessibilityElement(false)
         clickToChoose.setAccessibilityIdentifier("click-to-choose")
         clickToChoose.isHidden = true
+        // Layer-backed, so it moves with a row that grows.
+        putOffLine.wantsLayer = true
+        let rule = NSView()
+        rule.wantsLayer = true
+        rule.layer?.backgroundColor = Tokens.Color.separator.cgColor
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        putOffLine.addSubview(rule)
+        for c in [
+            putOffLine.heightAnchor.constraint(equalToConstant: 2 * Tokens.Space.n2 + Tokens.Size.borderWidth),
+            rule.heightAnchor.constraint(equalToConstant: Tokens.Size.borderWidth),
+            rule.centerYAnchor.constraint(equalTo: putOffLine.centerYAnchor),
+            rule.leadingAnchor.constraint(equalTo: putOffLine.leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: putOffLine.trailingAnchor),
+        ] { c.isActive = true }
         // Both lines start on the rows' leading inset, where the done circle does.
         for (line, views) in [(footer, [plusLabel, moreButton, dotLabel, doneLabel]), (clickToChooseLine, [clickToChoose])] {
             line.orientation = .horizontal
@@ -829,6 +878,10 @@ final class QuickPanelRowList: NSView {
             let at = above.flatMap { a in arranged.firstIndex { $0 === a } }.map { $0 + 1 } ?? 0
             arranged.insert(view, at: at)
         }
+        // No line with nothing above it.
+        if let at = arranged.firstIndex(where: { ($0 as? QuickPanelRowView)?.isPutOff == true }), at > 0 {
+            arranged.insert(putOffLine, at: at)
+        }
         if !clickToChoose.isHidden { arranged.append(clickToChooseLine) }
         if model.more != nil || model.doneLine != nil { arranged.append(footer) }
         if arranged.map(ObjectIdentifier.init) != previous.map(ObjectIdentifier.init) {
@@ -874,6 +927,15 @@ final class QuickPanelRowList: NSView {
                 _ = schedule(0) { [weak self] in
                     guard let self, self.shownMenu == id, let view = self.row(id) else { return }
                     self.openMenu(view, at: view.buttons["more"] ?? view)
+                }
+            }
+        }
+        if model.remind?.rowId != shownRemind {
+            shownRemind = model.remind?.rowId
+            if let remind = model.remind {
+                _ = schedule(0) { [weak self] in
+                    guard let self, self.shownRemind == remind.rowId, let view = self.row(remind.rowId) else { return }
+                    self.openChoices(remind, at: view.buttons["remind"] ?? view.buttons["more"] ?? view)
                 }
             }
         }
@@ -938,13 +1000,13 @@ final class QuickPanelRowList: NSView {
         settle()
     }
 
-    /// Brings each mail row towards what it should be: grown while the pointer rests on it or
+    /// Brings each row with a second line towards what it should be: grown while the pointer rests on it or
     /// while it is selected. One height change at a time; hover waits for it.
     private func settle() {
         guard !moving else { return }
-        for view in rows where view.isMail {
+        for view in rows where view.secondLine != nil {
             let id = view.row.id
-            if id == selected || id == pointerRow {
+            if view.grows, id == selected || id == pointerRow {
                 collapseTimers.removeValue(forKey: id)?()
                 readyToCollapse.remove(id)
                 guard !view.grown else { continue }
@@ -986,7 +1048,7 @@ final class QuickPanelRowList: NSView {
         }
     }
 
-    /// Grows or collapses a mail row: the rows below move down, the rows above never move. With
+    /// Grows or collapses a row: the rows below move down, the rows above never move. With
     /// Reduce motion the height changes at once and the buttons fade in.
     private func resize(_ view: QuickPanelRowView, grown: Bool) {
         guard window != nil, !reduceMotion() else {
@@ -1131,23 +1193,44 @@ final class QuickPanelRowList: NSView {
         onIntent?(offer.rowId, sender === offer.yes ? "offer_yes" : "offer_no")
     }
 
-    /// The ⋯ menu: Summarise in Chat, Open in HyperMe, Not now. Opened by a click, Rust hears
+    /// The ⋯ menu: Summarise in Chat, Open in HyperMe, Remind me later, Not now. Opened by a click, Rust hears
     /// `menu_opened` first; closed with no choice, it hears `menu_closed`.
     private func openMenu(_ view: QuickPanelRowView, at anchor: NSView) {
         let menu = NSMenu(title: "More")
         menu.autoenablesItems = false
         for (title, action) in [
-            ("Summarise in Chat", "summarise"), ("Open in HyperMe", "open"), ("Not now", "not_now"),
+            ("Summarise in Chat", "summarise"), ("Open in HyperMe", "open"),
+            ("Remind me later", "remind"), ("Not now", "not_now"),
         ] {
-            let item = NSMenuItem(title: title, action: #selector(menuChose(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = [view.row.id, action]
-            menu.addItem(item)
+            menu.addItem(menuItem(title, view.row.id, action))
         }
         let id = view.row.id
         // The model naming this menu (Rust's answer to `menu_opened`) does not open it again.
         shownMenu = id
         if !presentMenu(menu, anchor) { onIntent?(id, "menu_closed") }
+    }
+
+    /// "Remind me later" (specs/1291-alerts, R-20, R-31): Rust's choices, each with its time and its
+    /// digit, Bring back now first on a put-off to-do, and Pick a day and time last. The digits need
+    /// no modifier: the menu has the keyboard while it shows.
+    private func openChoices(_ remind: PanelRemind, at anchor: NSView) {
+        let menu = NSMenu(title: "Remind me later")
+        menu.autoenablesItems = false
+        if remind.bringBack { menu.addItem(menuItem("Bring back now", remind.rowId, "bring_back")) }
+        for choice in remind.choices {
+            menu.addItem(menuItem(
+                "\(choice.label) · \(choice.at)", remind.rowId, "remind:\(choice.key)", key: "\(choice.key)"))
+        }
+        menu.addItem(menuItem("Pick a day and time", remind.rowId, "remind:6", key: "6"))
+        if !presentMenu(menu, anchor) { onIntent?(remind.rowId, "menu_closed") }
+    }
+
+    private func menuItem(_ title: String, _ row: String, _ action: String, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(menuChose(_:)), keyEquivalent: key)
+        item.keyEquivalentModifierMask = []
+        item.target = self
+        item.representedObject = [row, action]
+        return item
     }
 
     @objc private func menuChose(_ item: NSMenuItem) {
