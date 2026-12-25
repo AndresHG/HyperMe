@@ -301,6 +301,14 @@ screen. And without exception:
 - Check external API shapes against the provider's current docs before coding against
   them. Speech and model names changed more than once in 2026.
 - API keys come from environment variables or the keychain. Never print, log or commit them.
+- Our own tests, benchmarks and tools use OpenRouter only for open-weight models (Mistral, Qwen,
+  DeepSeek, GLM, Gemma, gpt-oss and similar). Claude always runs on Anthropic's own API or in a
+  Claude session, with no exception. OpenAI's closed models run on OpenAI's own API; through
+  OpenRouter only when the owner has said yes for that one run. Google's closed models run on
+  Google's own API. A model whose own key is missing is left out of the run, never moved to
+  OpenRouter. What a user picks in Settings is not restricted (owner, 24 December 2026).
+  Our tools refuse any OpenRouter model not listed by exact id in
+  `crates/hyperme-core/src/own_runs.rs`; add one only after checking that its weights are public.
 - Measure before optimising. Write numbers to `docs/results/` with date, machine and
   network.
 - Reuse before building (owner, 3 December 2026). Before writing new code, look in this
