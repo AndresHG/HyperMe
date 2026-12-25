@@ -42,9 +42,10 @@ def convert(path, to, *how):
 
 
 def read(path, tmp):
-    """Any sound file of the downloads."""
-    to = tmp / "read.wav"
-    convert(path, to, "-f", "WAVE", "-d", f"LEI16@{RATE}", "-c", "1", "--mix")
+    """Any sound file of the downloads. `--mix` is refused for one that is mono already, as the meetings are."""
+    to, info = tmp / "read.wav", subprocess.run(["afinfo", str(path)], capture_output=True, text=True).stdout
+    mix = [] if re.search(r"Data format: +1 ch", info) else ["-c", "1", "--mix"]
+    convert(path, to, "-f", "WAVE", "-d", f"LEI16@{RATE}", *mix)
     return load(to)
 
 

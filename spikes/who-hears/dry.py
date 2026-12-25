@@ -117,6 +117,9 @@ def heard(tmp):
     hiss = sound.noise(n, -65, rng)
     bed = hiss.copy()
     sound.place(bed, sound.at(tone, -50), 8)
+    mono = np.sin(np.arange(sound.RATE) / 20).astype(np.float32) / 2
+    sound.save(tmp / "mono.wav", mono)
+    yield same("a file that is mono already is read as it is", bool(abs(sound.read(tmp / "mono.wav", tmp) - mono).max() < 1e-3), True)
     voice = sound.say("Mónica", "Buenos días a todos, hoy quiero repasar el estado de la página.", tmp)
     talk, began = hiss.copy(), 8 * sound.RATE
     sound.place(talk, sound.at(voice, -50), 8)
