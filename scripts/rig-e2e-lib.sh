@@ -204,7 +204,11 @@ tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
 # #1318 AC-1 to AC-3: what those tools are for: a link, a folder and a saved report arrive.
 tests="$tests a_link_opens_in_the_browser show_in_finder_opens_the_folder"
 tests="$tests a_saved_report_is_where_the_panel_says"
+# Issue 1496: the same end check for the first of the run's two halves (tests_of), which ends on
+# another Mac than the second; in a whole run it comes here and reads the whole run.
+tests="$tests the_first_half_saw_nothing_forbidden"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
+every_test=$tests
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
 # kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
 # The settings' restart is last: it gives the installed app its permissions (#1465).
@@ -6901,10 +6905,48 @@ start_of() {
     the_languages_switch_reaches_the_next_dictation) echo languages ;;
     the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
     a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;
-    a_saved_report_is_where_the_panel_says) echo "" ;;
+    a_saved_report_is_where_the_panel_says | the_first_half_saw_nothing_forbidden) echo "" ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac
+}
+
+# Issue 1496: e2e.yml runs the tests in two halves, each on a Mac of its own. A start is never cut:
+# this is the one place that says which half it is in, balanced by the minutes measured
+# (docs/themes/platform-build-tests.md). A test added to one of these starts needs nothing here; a
+# new start needs its line, and scripts/test-rig-e2e.sh is red without it.
+halves="1 2"
+half_of_start() {
+  case "$1" in
+    main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
+    paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
+    tabturn | panel-twelve | websheet | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
+    idle | size | update | cards | hidden | countdown | stall) echo 2 ;;
+    *) return 1 ;;
+  esac
+}
+# part_line <half>: the line of a half's report that says so, for scripts/rig-ledger.sh, which fails
+# the run when the other half is not there. A whole run has no such line.
+part_line() { echo "# part $1 of $(echo "$halves" | wc -w | tr -d ' ')"; }
+# tests_of <half>: that half's tests, in the order of $tests. A test with no start of its own goes
+# with the start before it, which it runs in; the first half's end check comes last in it. Fails,
+# saying why, on a half that does not exist and on a start that is in none.
+tests_of() {
+  local t start half="" own=""
+  case " $halves " in *" ${1:-none} "*) ;; *) echo "there is no half '${1:-}' (halves: $halves)" >&2; return 1 ;; esac
+  for t in $tests; do
+    if [ "$t" = the_first_half_saw_nothing_forbidden ]; then
+      if [ "$1" = 1 ]; then own="$own $t"; fi
+      continue
+    fi
+    start=$(start_of "$t")
+    if [ -n "$start" ] && ! half=$(half_of_start "$start"); then
+      echo "the start '$start' ($t) is in no half: name it in half_of_start (scripts/rig-e2e-lib.sh)" >&2
+      return 1
+    fi
+    if [ "$half" = "$1" ]; then own="$own $t"; fi
+  done
+  echo "${own# }"
 }
 
 # AC-32: the packet capture, as scripts/rig-app-start.sh runs it: every interface, with the
@@ -6954,7 +6996,7 @@ capture_saw_curl() { [ "$(off_loopback | grep -c 'proc curl:')" -gt 0 ]; }
 
 # AC-32: no sign of a real account. The record holds calls and no forbidden line; the real
 # Keychain was not called; and the capture, which saw this script's own request to the internet,
-# saw no packet of the app beyond loopback. Ends the capture.
+# saw no packet of the app beyond loopback. Ends the capture (nothing_forbidden <test>, below).
 # keep_keychain <start>: the start's count of real Keychain calls, kept before scripts/rig-e2e.sh
 # stops it for the next start, so the end check, which runs in the last start, reads them all.
 keep_keychain() {
@@ -6964,8 +7006,8 @@ keep_keychain() {
 }
 # Every start's record: the main start's and each start of its own (scripts/rig-e2e.sh).
 all_records() { cat "$work/data/google-calls.jsonl" "$work"/*/data/google-calls.jsonl 2> /dev/null; }
-the_google_stand_in_saw_nothing_forbidden() {
-  local calls earlier app_pid=$pid
+nothing_forbidden() {
+  local t=$1 calls earlier app_pid=$pid
   calls=$(rig_get /rig/keychain-calls)
   calls=${calls:-none}
   earlier=$(awk '$2 != "0"' "$work/keychain-counts" 2> /dev/null | head -1)
@@ -6976,21 +7018,33 @@ the_google_stand_in_saw_nothing_forbidden() {
     capture_ran=yes
   fi
   if [ "$(all_records | jq -c 'select(.rpc == "tools/call")' 2> /dev/null | grep -c .)" -lt 1 ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "the stand-in's records hold no tool call, so they cannot vouch for anything"
+    not_ok "$t" "the stand-in's records hold no tool call, so they cannot vouch for anything"
   elif [ -n "$(all_records | jq -c 'select(.forbidden == true)' 2> /dev/null)" ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "a forbidden line in a record: $(all_records | jq -c 'select(.forbidden == true)' 2> /dev/null | head -1)"
+    not_ok "$t" "a forbidden line in a record: $(all_records | jq -c 'select(.forbidden == true)' 2> /dev/null | head -1)"
   elif [ "$calls" != 0 ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "the real Keychain was called (the rig counted: $calls)"
+    not_ok "$t" "the real Keychain was called (the rig counted: $calls)"
   elif [ -n "$earlier" ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "the real Keychain was called in an earlier start, or its count was not read (start and count: $earlier)"
+    not_ok "$t" "the real Keychain was called in an earlier start, or its count was not read (start and count: $earlier)"
   elif [ "${capture_ran:-}" != yes ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "no packet capture ran"
+    not_ok "$t" "no packet capture ran"
   elif ! capture_saw_curl; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "the capture did not see this script's own request: it cannot vouch for the app's ($(grep -c . "$work/packets.txt" 2> /dev/null) lines, $(grep -c curl "$work/packets.txt" 2> /dev/null) with curl; tcpdump: $(tail -3 "$work/tcpdump.err" 2> /dev/null | tr '\n' ' '); first: $(head -1 "$work/packets.txt" 2> /dev/null | cut -c1-160))"
+    not_ok "$t" "the capture did not see this script's own request: it cannot vouch for the app's ($(grep -c . "$work/packets.txt" 2> /dev/null) lines, $(grep -c curl "$work/packets.txt" 2> /dev/null) with curl; tcpdump: $(tail -3 "$work/tcpdump.err" 2> /dev/null | tr '\n' ' '); first: $(head -1 "$work/packets.txt" 2> /dev/null | cut -c1-160))"
   elif [ -n "$(app_packets "$app_pid")" ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "$(app_packets "$app_pid" | grep -c .) packets of the app beyond loopback, first: $(app_packets "$app_pid" | head -1)"
+    not_ok "$t" "$(app_packets "$app_pid" | grep -c .) packets of the app beyond loopback, first: $(app_packets "$app_pid" | head -1)"
   else
-    ok the_google_stand_in_saw_nothing_forbidden
+    ok "$t"
+  fi
+}
+the_google_stand_in_saw_nothing_forbidden() { nothing_forbidden the_google_stand_in_saw_nothing_forbidden; }
+# Issue 1496, AC-2: the same for the first half's starts, which the second half's Mac never ran, and
+# no tool of the app's but the system's in them (#1301): the_apps_tools_are_the_systems, a test of
+# the second half, reads only that half's.
+the_first_half_saw_nothing_forbidden() {
+  local t=the_first_half_saw_nothing_forbidden
+  if [ -s "$work/other-tools.txt" ]; then
+    not_ok "$t" "other tools ran: $(sort -u "$work/other-tools.txt" | tr '\n' ' ')"
+  else
+    nothing_forbidden "$t"
   fi
 }
 
@@ -7053,7 +7107,9 @@ awaited() {
 
 # e2e_verdict: the end to end run's verdict on its report ($tap) for its tests ($tests): each test
 # `ok` exactly once and never `not ok`, but an awaiting one `not ok` exactly once (above). Says
-# each fault, and each awaiting test, on stdout; status 0 only when all hold. scripts/rig-e2e.sh's
+# each fault, and each awaiting test, on stdout; status 0 only when all hold. $tests may be one half
+# (tests_of): an awaiting test of the other half is then no fault, and a test that reported without
+# being listed is one (issue 1496). scripts/rig-e2e.sh's
 # exit and e2e.yml's step both judge by it.
 e2e_verdict() {
   local names t bad=0 ok_n not_n
@@ -7066,7 +7122,7 @@ e2e_verdict() {
     return 1
   fi
   for t in $names; do
-    case " $tests " in
+    case " $tests $every_test " in
       *" $t "*) ;;
       *) echo "$t is on the awaiting list, but no test of that name is listed"; bad=1 ;;
     esac
@@ -7091,5 +7147,11 @@ e2e_verdict() {
       fi
     fi
   done
+  while IFS= read -r t; do
+    case " $tests " in
+      *" $t "*) ;;
+      *) echo "$t reported, but it is not a test of this run"; bad=1 ;;
+    esac
+  done < <(sed -nE 's/^(not )?ok ([a-z0-9_]+)$/\2/p' "$tap" | sort -u)
   return "$bad"
 }

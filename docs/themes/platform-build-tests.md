@@ -224,8 +224,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   From 10 to 16 December 2026 nine such jobs (App start, Live rig, Look) were cancelled. R-3
   names such a night ("no hosted runner") and judges the night before, whose age still counts:
   late past 36 hours since a night that ran, red past 60; a real failure is red as before.
-  `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists (its `$tests`, so a test added
-  there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
+  `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists for the job's half (`tests_of`, so a
+  test added there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
   the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
   step itself against a stand-in).
 - A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
@@ -541,6 +541,34 @@ closes, twice; a setting changed in the page reaches the scenario's `config.toml
 typed after the name reaches Chat without it, read in the store and on the page; a scripted
 dictation reaches History; Restart in Settings quits the test copy.
 
+**Its two halves** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026): the
+job took up to 34 of its 45 minutes, so it is two jobs, each on a Mac of its own, that build the
+same and run one half of the tests each; a red or lost half does not stop the other. The unit is a
+start of the app, never cut: `half_of_start` in `scripts/rig-e2e-lib.sh` is the one place that says
+which half a start is in. A test on an existing start needs nothing more; a new start needs its line
+there, and without it `scripts/test-rig-e2e.sh` and `scripts/test-e2e-workflow.sh` are red on Linux.
+`scripts/ci-wiring.sh` is red when the workflow's matrix and the script's halves differ. By hand,
+`scripts/rig-e2e.sh` with no half runs everything.
+
+Balanced by time, from the log of one green run of PR 1484 (25 December 2026, macos-26):
+
+| Half | Starts | Tests | Their time | The job, estimated |
+| --- | --- | --- | --- | --- |
+| 1 | `main` to `dayturn` | 66 | 14.0 min, and 1.1 for "HyperMe opens itself again" | 19 min |
+| 2 | `tabturn` to `stall` | 45 | 15.3 min | 19 min |
+
+The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); setting up and building
+take about 4 minutes in each job. A new start goes in the half with less time.
+
+What read the whole run is read in each half: its Google record, its Keychain count, its packets and
+the tools the app started. The first half's check is `the_first_half_saw_nothing_forbidden`, the
+second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
+A lost half is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of2` and
+`rig-reports-e2e-2of2`: download each into a folder of its own under `<reports>` (as `gh run download`
+does) for `rig-ledger.sh --reports <reports>`. Each report says its half in its second line
+(`# part 1 of 2`), so whatever the folders are called, every end-to-end test fails when one half is
+missing, or when a report and its folder name different halves.
+
 Of the 11 December hands-on steps:
 - M-14 is proven for the test copy;
 - M-9 is proven with a stand-in model, but not through the real model stage;
@@ -584,7 +612,7 @@ app three times: `main`, then `slow` (a slow `get_thread`, and Gmail's approval 
 O-19. Three more are written and were seen red on #968 and #978 (O-16, O-18). PR 1003 lists
 them, since it fixes both.
 
-A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
+A run is red unless each test of its half reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of the driver's reach (slice
 8); the run reads and presses menus through `rig/probe/Reader.swift`. What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
 
@@ -1035,7 +1063,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   is red in R-3 until it does. The
   budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
   morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
-- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
+- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of2` and `-2of2`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - Look is not under the CI gate ([#940](https://github.com/AndresHG/hyperme/issues/940)): the gate is a job of `ci.yml` and cannot wait on
