@@ -1,8 +1,8 @@
 # Animations made for the black pill (25 December 2026)
 
-Input for [#1435](https://github.com/AndresHG/HyperMe/issues/1435). Three directions beside today's fade, on
+Input for [#1435](https://github.com/AndresHG/HyperMe/issues/1435). Three directions beside the fade planned for the first black pill, on
 [a page that plays them](../ux/black-pill-motion.html). Nothing is built or decided: the owner chooses, and only
-that one is specified. The first black pill ([#1364](https://github.com/AndresHG/HyperMe/issues/1364)) keeps its 120 ms fade.
+that one is specified. The first black pill ([#1364](https://github.com/AndresHG/HyperMe/issues/1364)) keeps that 120 ms fade; it is in a draft (#1418), so the owner has not used it yet.
 
 **The ask** (owner, 24 December 2026, relayed by the coordinator): "quizá avisa al hilo de las animaciones para que
 prepare una nuevas con el nuevo diseño y que quede bien". Hyper's animations of today stay as they are.
@@ -38,35 +38,41 @@ Wispr's bar opens from a bar. Ours opens from a character, so the change can say
 
 In 1, 2 and 3 held to hands-free opens the last 20 pt and ✕ and ✓ come up in place; in the baseline it changes at once.
 
-**Recommended: 2.** The pill and Hyper's visor are the same black, so it is the only one where the pill is a part of
-Hyper and not something that covers him, and all of it happens inside the pill's own window. The case against it:
+**Recommended: 2.** The pill and Hyper's visor are almost the same black (a gradient against a flat `#111113`), so it is the only one where the pill is a part of
+Hyper and not something that covers him, and all that moves is inside the pill's own window; Hyper's body and dot only fade in his. The case against it:
 at 180 ms few will see the eyes become bars; they will see a black shape that grows from his face.
 
 ## What holds for all
 
 - Recording starts on key-down. The change is told to the bubble only at the Recording status, as spec 1364's R-17.
   The paste waits for no animation.
-- One number drives the change, from 0 (Hyper) to 1 (the pill). A change cut short goes on from the number on screen.
+- One number places the change, from 0 (Hyper) to 1 (the pill). A change cut short goes on from the number on screen.
   On the page, cut at 40 and at 90 ms, every direction ended with Hyper whole and no pill.
 - ✕ and ✓ take presses at their final place from their first frame.
 - The window has its final size from the start; only what is drawn in it opens.
 - Reduce motion: the plain 120 ms fade.
 - At the screen's edge and at 96 pt beside an open panel each direction ends on the same rectangle as #1364.
 - The times are the tokens': 180 ms with `--easing`. Most of the move is then over by 80 ms. The page can play it at 300 ms
-  to compare; that would be a new token, so it is part of the owner's choice.
+  to compare; that would be a new token, and on the way back Hyper would be whole later, against his "at once". The default is 180.
 
 The rule "motion moves with transform and opacity only" (`docs/themes/hyper-panel-look.md`) is about pages. Here the
 capsule's bounds are animated, by Core Animation, outside the app's process and with no layout. A scaled capsule would
-flatten its round ends. This needs a line in that rule if 1, 2 or 3 is chosen.
+flatten its round ends.
+
+**If 1, 2 or 3 is chosen, its spec must settle:** a named exception in that rule for this capsule; spec 1364's R-9 ("Nothing grows
+or moves") and AC-10 ("only opacity is animated"); #1418's timer, which takes a held pill's window away after 120 ms and would cut a
+longer way back; how the bars follow the voice while they rise and what a change cut short reads from the screen; Hyper's face when it
+changes half way; the digits of the last seconds during a change (the page does not draw them); and the shadow, which #1418
+refreshes only when the window is placed.
 
 ## Cost
 
 | | CPU while dictating | CPU idle | Main risk |
 | --- | --- | --- | --- |
-| 0 | Not measured for the black pill. Today's glass pill: 0.712% (`docs/results/2026-12-05-hyper-gate-96.md`) | 0: no window, animation or timer | None |
-| 1 | Expected as 0: 11 bars, 30 times a second | 0 | macOS's window shadow may lag while it opens |
-| 2 | Expected as 0; one more sum for each level | 0 | The visor and eyes must match Hyper's to the point at the change-over |
-| 3 | Expected slightly above 0: 12 layers instead of 11 | 0 | The dot crosses from Hyper's window to the pill's; at the screen's edge its seat is outside Hyper's window |
+| 0 | Not measured for the black pill. Today's glass pill: 0.712% (`docs/results/2026-12-05-hyper-gate-96.md`) | Adds nothing: no window, animation or timer of the pill. Hyper himself: 0.112% | Lowest |
+| 1 | Expected as 0: 11 bars, 30 times a second | Adds nothing | macOS's window shadow may lag while the capsule opens (2 and 3 too) |
+| 2 | Expected as 0; one more sum for each level | Adds nothing | The visor and eyes must match Hyper's to the point at the change-over |
+| 3 | Expected slightly above 0: 12 layers instead of 11 | Adds nothing | The dot crosses from Hyper's window to the pill's; at the screen's edge its seat is outside Hyper's window |
 
 **"Expected" is reasoning from what is redrawn, not a measurement.** The rule, before any run: the chosen direction is built only
 as a trial first and measured beside the fade, in the same build and run, with `scripts/pill-spike.sh`. It passes with spec 1364's
@@ -76,7 +82,11 @@ limits (section 7): no later first frame, at most 1.0% listening and 0.10% at re
 
 It is a drawing in a browser with a made-up voice. It says nothing about the frame rate, the shadow or the change-over between
 two windows on a real Mac. Pictures of every state, made on Linux in WebKit: [`docs/ux/black-pill-motion/`](../ux/black-pill-motion/)
-(rows 0 to 3; columns: 30% and 70% open, held, 40% to hands-free, hands-free, going back).
+(rows 0 to 3; columns: 30% and 70% open, held, 40% to hands-free, hands-free, going back; the fade has no 40%: it changes at once).
+
+**Design gate** (25 December 2026, clean context, on the first version): DIFFERS, six things to fix before the owner sees it, all
+fixed here: the eyes and visor missed Hyper's lean on the way back; at an edge an eye ran into a bar; the first direction left a black band
+over his face; the fade was called today's; costs were told unevenly; the visor's bars were described wrongly.
 
 ## Left out
 
