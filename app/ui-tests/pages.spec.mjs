@@ -802,7 +802,19 @@ async function historyScroller(page, words = WIDE) {
     };
     const scroll = (y) => { const from = d.get.call(main); d.set.call(main, y); if (d.get.call(main) !== from) window.__asked = performance.now(); };
     window.__scrollBy = (by) => scroll(d.get.call(main) + by);
-    window.__scrollTo = async (y) => { const heard = window.__heard.length; scroll(y); await ready(heard); };
+    // A jump: the page must hear it first. On a busy machine's first start the browser told it up to
+    // 2.2 s late (#1468), and the list draws the new place's rows only then.
+    window.__scrollTo = async (y) => {
+      const heard = window.__heard.length;
+      const from = d.get.call(main);
+      scroll(y);
+      const start = performance.now();
+      while (d.get.call(main) !== from && window.__heard.length === heard) {
+        if (performance.now() - start > 5000) throw new Error('the page never heard the jump');
+        await frame();
+      }
+      await ready(heard);
+    };
     window.__scrollUp = async (by, until) => {
       const seen = [];
       // The step before, if it was late with rows far above the view only, and nothing moved.
@@ -860,6 +872,24 @@ for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`hist
     return { gap, mended: await window.__scrollUp(100, until - 100) };
   }, from);
   expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, near: part === 'view' ? undefined : expect.any(Number), frames: 8, ms: expect.any(Number), told: true, wrote: expect.any(String) }], mended: [] });
+});
+
+// #1468: a jump is over once the page has heard it, however late the browser tells it, and the rows'
+// own limits count from there. A page that never hears it is red.
+for (const [name, late] of [['late', 2000], ['never', Infinity]]) test(`history-scroll-up-hears-the-jump ${name}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const jump = page.evaluate(async (late) => {
+    const main = document.querySelector('main');
+    let held = true;
+    window.addEventListener('scroll', (e) => { if (held) e.stopImmediatePropagation(); }, true);
+    if (late < 1e9) setTimeout(() => { held = false; main.dispatchEvent(new Event('scroll')); }, late);
+    await window.__scrollTo(9000);
+    await new Promise((r) => setTimeout(r, 500));
+    const [top, bottom] = [main.getBoundingClientRect().top, main.getBoundingClientRect().bottom];
+    return [...document.querySelectorAll('#list .row')].some((r) => r.getBoundingClientRect().bottom > top && r.getBoundingClientRect().top < bottom);
+  }, late === Infinity ? 1e9 : late);
+  if (late === Infinity) await expect(jump).rejects.toThrow('the page never heard the jump');
+  else expect(await jump, 'rows in view after the jump').toBe(true);
 });
 
 // #1424: rows far above the view may lack in one step of a scroll, not in the next one too, and near
