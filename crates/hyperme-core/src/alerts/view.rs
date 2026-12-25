@@ -38,7 +38,7 @@ pub enum Place {
 pub struct Conditions {
     /// The Mac is asleep or locked, or its display is off.
     pub away: bool,
-    /// The user paused HyperMe.
+    /// The user paused the alerts (R-61).
     pub paused: bool,
     pub panel_open: bool,
     /// Hyper works on something the user asked for.

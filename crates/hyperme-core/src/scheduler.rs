@@ -87,9 +87,10 @@ pub enum JobKind {
 }
 
 impl JobKind {
-    /// Cards are held while HyperMe is paused (R-23).
+    /// Cards are held while alerts are paused (R-23). Not a nudge: it only asks what there is to say,
+    /// and that knows of the pause (specs/1291-alerts, R-61).
     pub fn is_card(&self) -> bool {
-        matches!(self, JobKind::Morning | JobKind::Evening | JobKind::Nudge)
+        matches!(self, JobKind::Morning | JobKind::Evening)
     }
 }
 
@@ -170,7 +171,7 @@ pub trait JobStore: Send {
 /// What the app asks of the scheduler.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// "Pause Hyper for 1 hour": hold cards and nudges until then (R-23).
+    /// "Pause alerts for 1 hour": hold cards until then (R-23; specs/1291-alerts, R-61).
     Pause {
         until: UtcDateTime,
     },
@@ -192,8 +193,7 @@ pub enum Command {
 }
 
 /// A one-off card at a moment (R-22; specs/1291-alerts): a meeting a few minutes ahead, or a
-/// task's due time. It is asked for once at `at`, or as soon after as the Mac is awake and HyperMe
-/// not paused (R-23); whether it still has something to say is the runner's to decide. The runner
+/// task's due time. It is asked for once at `at`, or as soon after as the Mac is awake; whether it still has something to say is the runner's to decide. The runner
 /// gets it as a job of kind [`JobKind::Nudge`] named `id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nudge {
@@ -266,6 +266,8 @@ pub struct Parts<C, P, R, S> {
     pub runner: R,
     pub store: S,
     pub jobs: Vec<Job>,
+    /// When a pause that began before this start ends (specs/1291-alerts, R-61).
+    pub paused_until: Option<UtcDateTime>,
     pub commands: mpsc::UnboundedReceiver<Command>,
     pub signals: mpsc::UnboundedSender<Signal>,
 }
@@ -332,7 +334,7 @@ pub async fn run<C: Clock, P: Presence, R: Runner, S: JobStore>(parts: Parts<C, 
         awake: true,
         low_power: false,
         missed_on_low_power: false,
-        paused_until: None,
+        paused_until: parts.paused_until,
         held: Vec::new(),
         nudges: Vec::new(),
         syncing: None,
@@ -421,13 +423,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             .filter_map(|e| e.next)
             .chain(self.paused_until)
             .chain(self.syncing.as_ref().map(|s| s.began + SYNC_LIMIT))
-            // Held while paused: the pause's own end wakes for them.
-            .chain(
-                self.nudges
-                    .iter()
-                    .filter(|_| self.paused_until.is_none())
-                    .map(|n| n.at),
-            )
+            .chain(self.nudges.iter().map(|n| n.at))
             .min()
     }
 
@@ -457,10 +453,9 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             self.synced(Err("the server did not answer in time".to_owned()))
                 .await;
         }
-        let paused = self.paused_until.is_some_and(|until| until > now);
         let (due, later): (Vec<Nudge>, Vec<Nudge>) = std::mem::take(&mut self.nudges)
             .into_iter()
-            .partition(|n| n.at <= now && !paused);
+            .partition(|n| n.at <= now);
         self.nudges = later;
         for nudge in due {
             let job = Job::new(
@@ -585,15 +580,16 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         }
     }
 
-    /// Runs job `i`, or holds it if it is a card and HyperMe is paused. A held card counts as
-    /// run, so it is not shown again when the pause ends unless it is the one kept (R-23).
+    /// Runs job `i`, or holds it if it is a card and alerts are paused. A held card counts as run
+    /// only once the pause ends: a restart before that would lose it (specs/1291-alerts, R-61).
     async fn run_or_hold(&mut self, i: usize, now: UtcDateTime) {
         let paused = self.paused_until.is_some_and(|until| until > now);
         if paused && self.jobs[i].job.kind.is_card() {
-            self.jobs[i].job.last_run = Some(now);
-            self.held.push(i);
-            self.save(i).await;
+            if !self.held.contains(&i) {
+                self.held.push(i);
+            }
         } else {
+            self.held.retain(|&held| held != i);
             self.run(i, now).await;
         }
     }
@@ -760,17 +756,21 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         self.recompute(now);
     }
 
-    /// Ends a pause: the held cards collapse into one, the latest morning or evening card.
-    /// Nudges whose time came during it are asked for next, by the timer.
+    /// Ends a pause: the held cards collapse into one, the latest, and the alerts are planned again,
+    /// so what came during it is said (specs/1291-alerts, R-61). With nobody there the morning card
+    /// is left for the unlock.
     async fn resume(&mut self, now: UtcDateTime) {
         self.paused_until = None;
-        let held = std::mem::take(&mut self.held);
-        let latest = held
-            .into_iter()
-            .rev()
-            .find(|&i| matches!(self.jobs[i].job.kind, JobKind::Morning | JobKind::Evening));
-        if let Some(i) = latest {
-            self.run(i, now).await;
+        let mut held = std::mem::take(&mut self.held);
+        let latest = held.pop();
+        for i in held {
+            self.jobs[i].job.last_run = Some(now);
+            self.save(i).await;
+        }
+        let there = self.unlocked && self.awake;
+        match latest.filter(|&i| there || self.jobs[i].job.kind != JobKind::Morning) {
+            Some(i) => self.run(i, now).await,
+            None => self.nudges = self.runner.plan_alerts().await,
         }
     }
 }

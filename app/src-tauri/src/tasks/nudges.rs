@@ -24,6 +24,9 @@ pub struct Alerts {
     /// One plan or answer at a time, so an older plan never lands on a newer one or an answer.
     planning: Mutex<()>,
     kept: Mutex<Kept>,
+    /// When the pause of the alerts ends, or ended with nobody told yet (R-61). No other lock is
+    /// taken while it is held.
+    paused_until: Mutex<Option<UtcDateTime>>,
 }
 
 #[derive(Default)]
@@ -59,10 +62,49 @@ pub struct Said {
 
 impl Alerts {
     pub fn new(store: Arc<SqliteTaskStore>) -> Self {
+        // A restart does not end a pause (R-61); one that cannot be read never silences.
+        let paused_until = store.pause_until().unwrap_or_else(|e| {
+            tracing::warn!("alerts: no pause, the task store failed: {e}");
+            None
+        });
         Alerts {
             store,
             planning: Mutex::default(),
             kept: Mutex::default(),
+            paused_until: Mutex::new(paused_until),
+        }
+    }
+
+    fn until(&self) -> MutexGuard<'_, Option<UtcDateTime>> {
+        (self.paused_until.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Pauses every alert until `until`, after a restart too; a time already reached ends a pause.
+    pub fn pause(&self, until: UtcDateTime) {
+        *self.until() = Some(until);
+        self.keep_pause(Some(until));
+    }
+
+    /// When the pause that runs at `now` ends; `None` with none running.
+    pub fn paused(&self, now: UtcDateTime) -> Option<UtcDateTime> {
+        self.until().filter(|until| alerts::paused(*until, now))
+    }
+
+    /// Whether a pause ended since this was last asked, at its hour or by Resume.
+    pub fn pause_over(&self, now: UtcDateTime) -> bool {
+        let over = (self.until())
+            .take_if(|until| !alerts::paused(*until, now))
+            .is_some();
+        if over {
+            self.keep_pause(None);
+        }
+        over
+    }
+
+    /// Kept or not, the pause of this run is what it is; a restart then reads the one before.
+    fn keep_pause(&self, until: Option<UtcDateTime>) {
+        if let Err(e) = self.store.set_pause(until) {
+            tracing::warn!("alerts: a restart will not know of the pause: {e}");
         }
     }
 

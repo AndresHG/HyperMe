@@ -1196,6 +1196,44 @@ fn a_plan_and_a_moment_ask_for_the_alert() {
     assert!(s.ui.cards.lock().unwrap().is_empty());
 }
 
+/// Spec 1291, AC-31 (R-61): paused, a due to-do shows nothing and stays open, after a restart too;
+/// at the pause's hour or on Resume it is over once, with nothing left written, and the to-do speaks.
+#[test]
+fn a_pause_holds_an_alert_until_it_ends() {
+    use hyperme_core::alerts::{Conditions, Input, PAUSE};
+    let store = store("alert_pause");
+    block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+    let from = local(FRI, 15, 45);
+    let s = setup(store.clone(), from, Feeds::default(), false);
+    assert!(!s.runner.alerts.pause_over(from), "none was asked for");
+    s.runner.alerts.pause(from + PAUSE);
+
+    let mut s = setup(store.clone(), local(FRI, 16, 0), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    let alerts = &s.runner.alerts;
+    let shows = |at| {
+        let conditions = Conditions {
+            paused: alerts.paused(at).is_some(),
+            ..Conditions::default()
+        };
+        let (input, rules) = (Input::default(), DayRules::default());
+        let said = alerts.say(&[], conditions, input, &FixedClock(at), &rules);
+        assert!(said.let_go.is_empty());
+        said.alert.is_some()
+    };
+    assert!(!shows(local(FRI, 16, 44)));
+    assert!(!alerts.pause_over(local(FRI, 16, 44)));
+    assert!(shows(local(FRI, 16, 45)));
+    assert!(alerts.pause_over(local(FRI, 16, 45)));
+    assert!(!alerts.pause_over(local(FRI, 16, 45)), "said once");
+    assert_eq!(store.pause_until(), Ok(None));
+
+    alerts.pause(local(FRI, 17, 0) + PAUSE);
+    alerts.pause(local(FRI, 17, 1));
+    assert!(alerts.pause_over(local(FRI, 17, 1)), "Resume");
+}
+
 /// Spec 1291, AC-1 (R-2), and "costly failure": answered at the first, a to-do is silent at its
 /// time, before the plan that writes it and after; let go at the first, it speaks once more.
 #[test]
@@ -2619,6 +2657,33 @@ fn each_choice_puts_off_and_undoes() {
     let six = When::Choice(PICK_A_TIME);
     assert!(block_on(put_off(&store, &[id], six, now, &clock, &rules)).is_err());
     assert_eq!(read(), before);
+}
+
+/// Specs/1291-alerts AC-30 (R-62): Tomorrow, Monday and a day of the calendar come back at the hour
+/// of Settings, as the choice shows; a length does not change.
+#[test]
+fn a_day_comes_back_at_the_hour_of_settings() {
+    let store = store("no_hour");
+    let rules = DayRules {
+        no_hour: Time::from_hms(8, 30, 0).unwrap(),
+        ..DayRules::default()
+    };
+    let now = local(THU, 15, 0);
+    let clock = FixedClock(now);
+    let shown: Vec<String> = remind_choices(now, &clock, &rules)
+        .into_iter()
+        .map(|c| c.at)
+        .collect();
+    assert_eq!(
+        shown,
+        ["15:30", "16:00", "18:00", "Fri 27, 08:30", "Mon 30, 08:30"]
+    );
+    let id = block_on(store.add(task("Send the numbers", day(THU), day(THU)))).unwrap();
+    for when in [When::Choice(4), When::Day(day(FRI))] {
+        block_on(put_off(&store, &[id], when, now, &clock, &rules)).unwrap();
+        let task = block_on(store.task(id)).unwrap().unwrap();
+        assert_eq!(task.remind.unwrap().at, ms(local(FRI, 8, 30)));
+    }
 }
 
 /// Specs/1291-alerts AC-21 (R-20): on an alert, "At 16:00" comes first as 0 when its one to-do is

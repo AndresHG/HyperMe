@@ -2001,6 +2001,13 @@ impl OwnCard {
         self.key == MOMENTS
     }
 
+    /// Whether it is held while the user paused the alerts (spec 1291 R-61). Not the notice of a
+    /// permission: dictation, which is not paused, does not work without it. An alert waits as its
+    /// open moments.
+    pub fn waits_for_the_pause(&self) -> bool {
+        !self.is_alert() && self.key != format!("card:{}", crate::permission_notice::CARD_KEY)
+    }
+
     /// Whether it is an alert that names a meeting: the morning card waits for it (spec 1291 R-12).
     pub fn names_a_meeting(&self) -> bool {
         use hyperme_core::alerts::task_of;
@@ -4969,6 +4976,11 @@ mod own_card_tests {
         };
         let own = OwnCard::moments(up.clone());
         assert!(own.is_alert() && own.names_a_meeting());
+        // R-61: an alert waits for a pause as its open moments, and a missing permission does not.
+        assert!(!own.waits_for_the_pause());
+        assert!(OwnCard::morning(Vec::new()).waits_for_the_pause());
+        assert!(OwnCard::alert("job:sync").waits_for_the_pause());
+        assert!(!OwnCard::alert(crate::permission_notice::CARD_KEY).waits_for_the_pause());
         assert_eq!((own.missed, own.alert), (None, Some(up)));
         // R-12: the morning card is an alert only of the to-dos that wait, and never names a
         // meeting.

@@ -43,7 +43,7 @@ pub enum When {
     Choice(u8),
     /// The words typed in the field (R-21).
     Words(String),
-    /// A day of the calendar, at 9:00 (R-22).
+    /// A day of the calendar, at the hour of a day with none (R-22).
     Day(Date),
     /// "Bring back now" (R-31).
     Now,
@@ -54,9 +54,21 @@ pub const PAST: &str = "That time has already passed";
 /// What the field says to words with no time in them.
 pub const NOT_A_TIME: &str = "Type a day or a time, like “Thursday” or “in 2 hours”";
 
+/// The choices with their times. Those that are a day come back at the hour Settings has for a day
+/// with none (R-62).
+fn timed_choices(now: UtcDateTime, zone: &dyn Zone, rules: &DayRules) -> Vec<remind::Choice> {
+    let mut choices = remind::choices(now, zone, rules);
+    for choice in &mut choices {
+        if let Some(local) = choice.reminder.local {
+            choice.reminder = Reminder::on(local.date(), Some(rules.no_hour), zone);
+        }
+    }
+    choices
+}
+
 /// The choices 1 to 5 now; "6 Pick a day and time" has no time yet, so the lists add it.
 pub fn remind_choices(now: UtcDateTime, zone: &dyn Zone, rules: &DayRules) -> Vec<RemindChoice> {
-    remind::choices(now, zone, rules)
+    timed_choices(now, zone, rules)
         .into_iter()
         .map(|c| RemindChoice {
             key: c.key,
@@ -93,7 +105,7 @@ pub async fn put_off(
     let reminder = match when {
         When::Now => None,
         When::Choice(key) => Some(
-            remind::choices(now, zone, rules)
+            timed_choices(now, zone, rules)
                 .into_iter()
                 .find(|c| c.key == key)
                 .ok_or_else(|| format!("{key} is not a choice"))?
@@ -105,7 +117,7 @@ pub async fn put_off(
                 NoReminder::NotRead | NoReminder::Open => NOT_A_TIME,
             },
         )?),
-        When::Day(day) => Some(Reminder::on(day, None, zone)),
+        When::Day(day) => Some(Reminder::on(day, Some(rules.no_hour), zone)),
     };
     let mut before = Vec::new();
     let mut steps = Vec::new();

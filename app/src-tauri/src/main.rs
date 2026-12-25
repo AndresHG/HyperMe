@@ -444,6 +444,12 @@ fn main() {
     });
 }
 
+/// The menu's line that pauses the alerts (specs/1291-alerts, R-61).
+#[cfg(target_os = "macos")]
+pub(crate) const PAUSE_ALERTS_ID: &str = "pause-alerts";
+#[cfg(target_os = "macos")]
+pub(crate) const PAUSE_ALERTS: &str = "Pause alerts for 1 hour";
+
 /// The menu items whose text or state changes while the app runs, and the whole menu, which the
 /// bubble's right-click shows too (spec 391, R-5).
 #[cfg(target_os = "macos")]
@@ -454,8 +460,8 @@ pub(crate) struct TrayMenu {
 }
 
 /// The menu-bar icon and its menu (docs/UX.md, "Menu-bar icon"): status, Paste last and Copy
-/// last dictation (R-18), Open HyperMe (spec 98, R-1), Retry (R-31), Settings, Check for
-/// updates, Quit.
+/// last dictation (R-18), Open HyperMe (spec 98, R-1), Retry (R-31), Pause alerts, Dictionary,
+/// Settings, Check for updates, Quit.
 fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Starting…", false, None::<&str>)?;
     let paste_last = MenuItem::with_id(
@@ -478,6 +484,9 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     // No ⌘Q: in a HyperMe window it closes the window. The app menu's Quit shares the id
     // "quit" (lifecycle::QUIT), so this handler serves both.
     let quit = MenuItem::with_id(app, "quit", "Quit HyperMe", true, None::<&str>)?;
+    // Specs/1291-alerts, R-61; on once daily tasks run (`runtime::show_pause`).
+    #[cfg(target_os = "macos")]
+    let pause = MenuItem::with_id(app, PAUSE_ALERTS_ID, PAUSE_ALERTS, false, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(
         app,
@@ -489,6 +498,8 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
             &copy_last,
             &retry,
             &separator()?,
+            #[cfg(target_os = "macos")]
+            &pause,
             &dictionary,
             &settings,
             #[cfg(target_os = "macos")]
