@@ -710,11 +710,66 @@ async fn an_answer_refused_or_out_of_the_form_does_not_end_as_a_good_one() {
 }
 
 fn bad_request(error: &Value) -> Answer {
-    answer(
-        "400 Bad Request",
-        "application/json",
-        &json!({ "error": error }).to_string(),
-    )
+    failed("400 Bad Request", &json!({ "error": error }).to_string())
+}
+
+fn failed(status: &str, body: &str) -> Answer {
+    answer(status, "application/json", body)
+}
+
+/// Spec 1293, 2-1b: a request with a form that fails never says what the model wrote, whatever
+/// the status and wherever the service put it. Groq's kind of body ends as an answer out of its
+/// form, also inside OpenRouter's; any other is an error.
+#[tokio::test]
+async fn a_failed_form_never_says_what_the_model_wrote() {
+    const WROTE: &str = "the lighthouse opens in May";
+    let groq = json!({"error": {
+        "message": "Failed to generate JSON. Please adjust your prompt.",
+        "type": "invalid_request_error", "code": "json_validate_failed",
+        "failed_generation": format!("{{\"what\": \"{WROTE}\""),
+    }})
+    .to_string();
+    let passed_on = json!({"error": {"message": "Provider returned error", "code": 400,
+        "metadata": {"raw": groq}}})
+    .to_string();
+    let elsewhere = json!({"error": {"message": "Try again", "output": WROTE}}).to_string();
+    let out_of_form = [
+        ("400 Bad Request", &groq),
+        ("422 Unprocessable Entity", &groq),
+        ("400 Bad Request", &passed_on),
+        ("502 Bad Gateway", &passed_on),
+    ];
+    for (status, body) in out_of_form {
+        let (base, _) = serve(models(), failed(status, body)).await;
+        let mut events = Vec::new();
+        client(Kind::Chat, &base)
+            .stream(&form_request(ReasoningWire::Omit), &mut |e| events.push(e))
+            .await
+            .unwrap();
+        let end = End::Other("schema_enforcement_failed".to_owned());
+        assert_eq!(events, [Event::End(end)], "{status}");
+    }
+    for kind in KINDS {
+        for (status, body, says) in [
+            ("400 Bad Request", elsewhere.as_str(), "Try again"),
+            ("502 Bad Gateway", elsewhere.as_str(), "Try again"),
+            ("500 Internal Server Error", WROTE, "gave no reason"),
+        ] {
+            let (base, _) = serve(models(), failed(status, body)).await;
+            let mut events = Vec::new();
+            let error = client(kind, &base)
+                .stream(&form_request(ReasoningWire::Omit), &mut |e| events.push(e))
+                .await
+                .unwrap_err();
+            assert!(events.is_empty(), "{kind:?} {status}: {events:?}");
+            let message = error.message;
+            assert!(message.contains(says), "{kind:?} {status}: {message}");
+            assert!(
+                !message.contains("lighthouse"),
+                "{kind:?} {status}: {message}"
+            );
+        }
+    }
 }
 
 /// Spec 1293, 2-1b: a service that does not take the form's schema is an error that says why.
@@ -752,6 +807,16 @@ async fn a_form_cut_at_the_token_limit_is_an_error() {
             ),
         ),
         (Kind::Messages, whole(Kind::Messages, "max_tokens")),
+        // Groq's failed request for it, as a user reported it.
+        (
+            Kind::Chat,
+            bad_request(&json!({
+                "message": "Failed to generate JSON. Please adjust your prompt.",
+                "code": "json_validate_failed",
+                "failed_generation":
+                    "max completion tokens reached before generating a valid document",
+            })),
+        ),
     ];
     for (kind, answer) in cut {
         let (base, _) = serve(models(), answer).await;

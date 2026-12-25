@@ -127,7 +127,8 @@ pub enum End {
     ToolUse,
     /// Another reason, in the provider's words: `tool_use_failed` when the host refused a
     /// required call against the tool's schema (Groq), with no call to read; `refusal` when the
-    /// model declined; `schema_enforcement_failed` when a form was not kept (Anthropic).
+    /// model declined; `schema_enforcement_failed` when a form was not kept (Anthropic
+    /// and Groq).
     Other(String),
 }
 
