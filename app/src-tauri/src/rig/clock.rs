@@ -53,8 +53,8 @@ impl Clock for RigClock {
 ///   presence stream. 202, `{"clock_ahead": <ms>}`; 400 when `<ms>` is not a whole number up to 31
 ///   days, 503 before the app listens. It moves the daily tasks and the runtime; everything else
 ///   (voice commands, mail, Chat, Calendar, the event card, connector settings, the pages) reads the
-///   real clock. Move it only forward while a start's tests need its alerts: set back, a nudge
-///   already shown is planned again, and a job run ahead of time waits for its later hour. `/rig/clock-ahead/` moves only
+///   real clock. Move it only forward while a start's tests need its alerts: set back, an alert
+///   already shown stays closed, and a job run ahead of time waits for its later hour. `/rig/clock-ahead/` moves only
 ///   `runtime::unix_ms`, sends nothing, and adds to this one there.
 /// - `POST /rig/task-store-fault/<on|off>`: every read and write of the app's task store fails, or
 ///   works again with what it held. 202, `{"task_store_fails": …}`; 400 for any other state, 503
