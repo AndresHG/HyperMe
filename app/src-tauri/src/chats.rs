@@ -2011,7 +2011,7 @@ mod tests {
                 .answered(turn, text, Some(model))
                 .map_err(|e| e.message)
         }
-        fn kept(&self, thread: i64, turn: i64) -> Option<Turn> {
+        fn kept(&self, thread: i64, turn: i64) -> Option<hyperme_platform::history::Turn> {
             let turns = self.lock().unwrap().turns(thread).unwrap();
             turns.into_iter().find(|t| t.id == turn)
         }
