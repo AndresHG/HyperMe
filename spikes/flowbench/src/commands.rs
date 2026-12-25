@@ -34,6 +34,7 @@ use hyperme_core::commands::route::{Route, route};
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
 use hyperme_core::commands::tools::{Refusal, Tool, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG, ReasoningWire};
+use hyperme_core::own_runs::check_openrouter_model;
 use hyperme_core::tasks::DayRules;
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_providers::commands::{StageModel, TokenUsage};
@@ -116,10 +117,29 @@ fn parse_spec(spec: &str) -> Result<(&str, &str, Option<&str>)> {
         .split_once(':')
         .with_context(|| format!("{spec}: expected provider:model[:effort]"))?;
     preset(provider)?;
-    Ok(match rest.rsplit_once(':') {
-        Some((model, effort)) => (provider, model, (effort != "off").then_some(effort)),
-        None => (provider, rest, None),
-    })
+    let (model, effort) = match rest.rsplit_once(':') {
+        Some((model, effort)) => (model, (effort != "off").then_some(effort)),
+        None => (rest, None),
+    };
+    if provider == "openrouter" {
+        check_openrouter_model(model).map_err(|e| anyhow!(e))?;
+    }
+    Ok((provider, model, effort))
+}
+
+/// Refuses a closed model on OpenRouter in any setup (`--split`, `--stage2`, `--fields`, …), so
+/// a run stops before it reads a key or starts the relay.
+pub fn check_openrouter_specs<'a>(specs: impl IntoIterator<Item = &'a str>) -> Result<()> {
+    for part in specs.into_iter().flat_map(|spec| spec.split('+')) {
+        let part = part
+            .strip_prefix("joined:")
+            .or_else(|| part.strip_prefix("sep:"))
+            .unwrap_or(part);
+        if part.starts_with("openrouter:") {
+            parse_spec(part)?;
+        }
+    }
+    Ok(())
 }
 
 /// The relay's URL once `--openrouter-route` started it; OpenRouter itself otherwise.
@@ -1232,6 +1252,30 @@ mod tests {
             ("openai", "gpt-6-luna", None)
         );
         assert!(parse_spec("nowhere:m").is_err());
+    }
+
+    /// Owner's rule of 24 December 2026: a closed model is refused on OpenRouter only, in
+    /// every form a setup is written, and the error names its own API.
+    #[test]
+    fn a_closed_model_on_openrouter_is_refused() {
+        let check = |spec: &str| check_openrouter_specs([spec]);
+        for spec in [
+            "openrouter:anthropic/claude-haiku-5.5:low",
+            "joined:openrouter:anthropic/claude-haiku-5.5:low",
+            "sep:openrouter:anthropic/claude-haiku-5.5+openrouter:qwen/qwen4-35b-a3b",
+            "sep:same+openrouter:anthropic/claude-haiku-5.5",
+        ] {
+            let error = check(spec).unwrap_err().to_string();
+            assert!(error.contains("Anthropic's own API"), "{spec}: {error}");
+        }
+        for spec in [
+            "joined:openrouter:z-ai/glm-5.3-flash:low",
+            "sep:same+anthropic-messages:claude-haiku-5-5:low",
+            "openai-decisions:gpt-6-luna",
+        ] {
+            assert!(check(spec).is_ok(), "{spec}");
+        }
+        assert!(parse_spec("openrouter:openai/gpt-6-luna:none").is_err());
     }
 
     #[test]

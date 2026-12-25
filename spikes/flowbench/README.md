@@ -536,6 +536,10 @@ target/release/flowbench --runs 3 --in-mail --joined-context --commands-file thr
 - **Relay-only.** `--relay-only` starts only the relay and prints its URL, for
   `hyperme-quality run` with `endpoint` set to that URL. The research note
   `docs/research/2026-12-19-openrouter-models.md` used it this way.
+- **Open-weight models only.** A closed model (Claude, GPT-6, Gemini) is refused before any key
+  is read, and the error names the API to use, such as `anthropic-messages:claude-haiku-5-5:low`
+  for Haiku. The allow-list is in `crates/hyperme-core/src/own_runs.rs`; the rule is in
+  `CLAUDE.md`, "Working rules".
 - **Hosts and efforts.** Take exact host tags from
   `openrouter.ai/api/v1/models/<id>/endpoints`. A model with mandatory reasoning rejects effort
   `none`.

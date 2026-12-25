@@ -487,9 +487,48 @@ pub struct NewTask {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskUpdate {
     pub title: Option<String>,
+    #[serde(with = "kept")]
     pub notes: Option<Option<String>>,
+    #[serde(with = "kept")]
     pub day: Option<Option<Date>>,
+    #[serde(with = "kept")]
     pub due: Option<Option<Due>>,
+}
+
+/// How a field of a [`TaskUpdate`] is kept as JSON (#1345): `null` leaves it, as it always meant
+/// in the undos already kept, `false` clears it, and anything else is its value. On its own, serde
+/// writes both of the first two as `null`.
+mod kept {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Field<T> {
+        Cleared(bool),
+        Value(T),
+    }
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        field: &Option<Option<T>>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
+        match field {
+            Some(None) => to.serialize_bool(false),
+            Some(Some(value)) => value.serialize(to),
+            None => to.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Ok(match Option::<Field<T>>::deserialize(from)? {
+            None => None,
+            Some(Field::Cleared(false)) => Some(None),
+            Some(Field::Cleared(true)) => return Err(D::Error::custom("only false clears")),
+            Some(Field::Value(value)) => Some(Some(value)),
+        })
+    }
 }
 
 /// How a task ends.
