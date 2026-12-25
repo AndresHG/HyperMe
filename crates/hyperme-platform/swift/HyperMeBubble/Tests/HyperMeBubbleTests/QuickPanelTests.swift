@@ -628,8 +628,12 @@ final class QuickPanelTests: XCTestCase {
 
     /// Every animation running in the panel's layers.
     private func running(_ c: QuickPanelController) -> [String] {
-        guard let root = c.panel?.contentView?.layer else { return ["no layer"] }
-        return layerTree(root).flatMap { $0.animationKeys() ?? [] }
+        guard let view = c.panel?.contentView, let root = view.layer else { return ["no layer"] }
+        // Every view's own layer too: the tree from the root missed a tab switch's (run 51713933664).
+        func layers(_ view: NSView) -> [CALayer] {
+            (view.layer.map(layerTree) ?? []) + view.subviews.flatMap(layers)
+        }
+        return Set(layerTree(root) + layers(view)).flatMap { $0.animationKeys() ?? [] }
     }
 
     private func motion(_ view: NSView?) -> CAAnimation? {
@@ -3739,6 +3743,7 @@ extension QuickPanelTests {
             c.apply(.update(chat))
             XCTAssertEqual(view.tabFill.frame, view.segments[2].frame)
             let moves = try XCTUnwrap(fill.animation(forKey: QuickPanelView.segmentKey))
+            XCTAssertNotEqual(running(c), [], "a motion is seen")
             let fades = view.content.layer?.animation(forKey: kCATransition) as? CATransition
             // A frame drawn before the motion begins would show the new tab whole.
             XCTAssertEqual(moves.fillMode, .backwards)
