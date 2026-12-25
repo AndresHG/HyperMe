@@ -16,11 +16,6 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long one message may wait for the connection to take it (#1481). It waits only once the
-/// system's buffer is full, so this is ten seconds in which nothing moved: well past a hiccup, and
-/// long before the system itself gives up, which takes minutes.
-const STALLED: Duration = Duration::from_secs(10);
-
 /// How long to wait for the final transcript after the end of speech, on top of the audio the
 /// provider still has to work through.
 const FINAL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -81,18 +76,6 @@ pub(crate) fn dropped(provider: &str, e: impl fmt::Display) -> Error {
         ErrorKind::Network,
         format!("the connection dropped: {e}"),
     )
-}
-
-/// Sends one message. A connection that takes nothing for [`STALLED`] counts as dropped, so the
-/// session fails as on any other drop: the fallback, or the audio kept for Retry.
-pub(crate) async fn send(provider: &str, sink: &mut Sink, message: Message) -> Result<(), Error> {
-    match timeout(STALLED, sink.send(message)).await {
-        Ok(sent) => sent.map_err(|e| dropped(provider, e)),
-        Err(_) => Err(dropped(
-            provider,
-            format!("nothing went through for {} s", STALLED.as_secs()),
-        )),
-    }
 }
 
 /// Opens the socket with `Authorization: Bearer <key>`. A 401 is a key error; other refusals

@@ -115,8 +115,8 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - The recording loop never waits for the speech provider
   ([#1481](https://github.com/AndresHG/HyperMe/issues/1481)): one future opens the session and
   sends the audio, and the loop only hands it over, so a stalled or slow network never holds back
-  the key release, Esc or the longest length. A message that moves nothing for 10 s
-  (`hyperme_providers::ws::send`) is a dropped connection: every provider sends through it.
+  the key release, Esc or the longest length. A send that moves nothing for 10 s
+  (`core::fallback::send_within`) is a dropped connection, for every provider.
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
   the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at

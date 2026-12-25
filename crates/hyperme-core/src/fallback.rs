@@ -4,6 +4,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use tokio::time::timeout;
 
 use crate::traits::{
     CleanupProvider, Error, ErrorKind, LiveSession, SpeechProvider, TextEditor, Transcript, Via,
@@ -240,6 +243,32 @@ impl<S: SpeechProvider> std::fmt::Debug for FallbackSession<S> {
     }
 }
 
+/// How long 100 ms of audio may wait for the connection to take it (#1481). It waits only once the
+/// system's buffer is full, so this is ten seconds in which next to nothing moved: well past a
+/// hiccup, and long before the system itself gives up, which takes minutes.
+const STALLED: Duration = Duration::from_secs(10);
+/// 100 ms at 24 kHz, the most the providers put in one message.
+const PIECE_SAMPLES: usize = 2400;
+
+/// Sends `pcm` in pieces, each within [`STALLED`]; past it the connection counts as dropped. A
+/// send cut there may be half out, so after an error the session is only dropped, never used again.
+async fn send_within<L: LiveSession>(session: &mut L, pcm: &[i16]) -> Result<(), Error> {
+    for piece in pcm.chunks(PIECE_SAMPLES) {
+        timeout(STALLED, session.send_audio(piece))
+            .await
+            .unwrap_or_else(|_| {
+                Err(Error {
+                    kind: ErrorKind::Network,
+                    message: format!(
+                        "the connection dropped: nothing went through for {} s",
+                        STALLED.as_secs()
+                    ),
+                })
+            })?;
+    }
+    Ok(())
+}
+
 impl<S> LiveSession for FallbackSession<S>
 where
     S: SpeechProvider + Send + Sync,
@@ -250,7 +279,7 @@ where
             self.saved.extend_from_slice(pcm);
         }
         match &mut self.state {
-            State::Main(session) => match session.send_audio(pcm).await {
+            State::Main(session) => match send_within(session, pcm).await {
                 Ok(()) => Ok(()),
                 // R-26: keep listening; the saved audio goes to the fallback on release.
                 Err(error) if self.spare.is_some() => {
@@ -260,7 +289,7 @@ where
                 Err(error) => Err(error),
             },
             State::Dropped(_) => Ok(()),
-            State::Fallback(session, _) => session.send_audio(pcm).await,
+            State::Fallback(session, _) => send_within(session, pcm).await,
         }
     }
 
@@ -290,7 +319,7 @@ where
         };
         let replay = async {
             let mut session = fallback.open().await?;
-            session.send_audio(&saved).await?;
+            send_within(&mut session, &saved).await?;
             session.finish().await
         };
         match replay.await {

@@ -284,11 +284,6 @@ impl SpeechmaticsSession {
         })
     }
 
-    async fn send(&mut self, message: Message) -> Result<(), Error> {
-        let provider = self.provider.clone();
-        ws::send(&provider, self.sink()?, message).await
-    }
-
     async fn send_frame(&mut self, pcm: &[i16]) -> Result<(), Error> {
         // Before the end of speech the reader only ends on a failure: report it rather than
         // stream into a dead session.
@@ -303,7 +298,16 @@ impl SpeechmaticsSession {
             });
         }
         let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-        self.send(Message::binary(bytes)).await?;
+        self.sink()?
+            .send(Message::binary(bytes))
+            .await
+            .map_err(|e| {
+                provider_error(
+                    &self.provider,
+                    ErrorKind::Network,
+                    format!("the connection dropped: {e}"),
+                )
+            })?;
         self.sent += 1;
         self.samples += pcm.len() as u64;
         Ok(())
@@ -333,10 +337,14 @@ impl LiveSession for SpeechmaticsSession {
         let force = json!({"message": "ForceEndOfUtterance"}).to_string();
         let end = json!({"message": "EndOfStream", "last_seq_no": self.sent}).to_string();
         for message in [force, end] {
-            if let Err(error) = self.send(Message::text(message)).await {
+            if let Err(e) = self.sink()?.send(Message::text(message)).await {
                 // If the provider said why it hung up, the reader has the useful message.
                 if !self.reader_finished() {
-                    return Err(error);
+                    return Err(provider_error(
+                        &self.provider,
+                        ErrorKind::Network,
+                        format!("the connection dropped: {e}"),
+                    ));
                 }
                 break;
             }

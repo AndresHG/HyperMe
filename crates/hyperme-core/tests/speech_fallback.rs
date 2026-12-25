@@ -26,6 +26,8 @@ struct Rec {
     name: &'static str,
     refuse: bool,
     drop_after: Option<usize>,
+    /// The second send takes this long (#1481).
+    second_takes: std::time::Duration,
     got: Arc<Mutex<Vec<i16>>>,
     opened: Arc<Mutex<usize>>,
     terms: Arc<Mutex<Vec<String>>>,
@@ -57,6 +59,9 @@ impl LiveSession for RecSession {
     async fn send_audio(&mut self, pcm: &[i16]) -> Result<(), Error> {
         if self.rec.drop_after.is_some_and(|n| self.frames >= n) {
             return Err(err(ErrorKind::Network, "the connection dropped"));
+        }
+        if self.frames == 1 {
+            tokio::time::sleep(self.rec.second_takes).await;
         }
         self.frames += 1;
         self.rec.got.lock().unwrap().extend_from_slice(pcm);
@@ -129,6 +134,54 @@ async fn ac12_a_drop_mid_dictation_sends_the_saved_audio_on_release() {
     assert_eq!(transcript.via, Some(via()));
     let expected: Vec<i16> = frames().concat();
     assert_eq!(*spare.got.lock().unwrap(), expected);
+}
+
+/// #1481 AC-2, AC-3: a send that moves nothing for ten seconds is a dropped connection, so the
+/// fallback answers with every frame, or, with none, the dictation fails; one that takes nine
+/// seconds is only slow, and the main provider answers.
+#[tokio::test(start_paused = true)]
+async fn a_stalled_send_is_a_drop_and_a_slow_one_is_not() {
+    for (takes, answers) in [(ms(9_000), "from main"), (ms(3_600_000), "from spare")] {
+        let main = Rec {
+            name: "main",
+            second_takes: takes,
+            ..Rec::default()
+        };
+        let spare = Rec {
+            name: "spare",
+            ..Rec::default()
+        };
+        let both = Fallback::new(
+            Arc::new(main.clone()),
+            Some((Arc::new(spare.clone()), via())),
+        );
+        let began = tokio::time::Instant::now();
+        let mut session = both.open().await.unwrap();
+        for f in frames() {
+            session.send_audio(&f).await.unwrap();
+        }
+        assert!(began.elapsed() <= ms(10_100), "{:?}", began.elapsed());
+        assert_eq!(session.finish().await.unwrap().text, answers);
+        let got = if answers == "from main" {
+            &main.got
+        } else {
+            &spare.got
+        };
+        assert_eq!(*got.lock().unwrap(), frames().concat());
+
+        let mut alone = Fallback::alone(Arc::new(main)).open().await.unwrap();
+        alone.send_audio(&[1; 480]).await.unwrap();
+        let second = alone.send_audio(&[2; 480]).await;
+        assert_eq!(second.is_ok(), answers == "from main", "{second:?}");
+        if let Err(error) = second {
+            assert_eq!(error.kind, ErrorKind::Network);
+            assert!(
+                error.message.contains("the connection dropped"),
+                "{}",
+                error.message
+            );
+        }
+    }
 }
 
 /// Both failing gives the main provider's error, as today (Phase 1 R-19); with no fallback, a
