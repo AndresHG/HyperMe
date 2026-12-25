@@ -13,16 +13,13 @@ use crate::traits::Error;
 /// What a side's sound has had so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Voice {
+    /// Nothing up to the end of this piece is a voice, nor may turn out to be one.
     No,
-    /// Something that began at `from` may be a voice. It holds back the end of a start with nobody
-    /// for 2 minutes at most, so it is to be said as soon as it is known.
-    Perhaps {
-        from: At,
-    },
+    /// Something that began at `from` may be a voice, or a stretch that began there is not decided
+    /// yet. It holds back the end of a start with nobody for 2 minutes at most.
+    Perhaps { from: At },
     /// Somebody spoke, until this moment. One is enough for the whole meeting.
-    Yes {
-        until: At,
-    },
+    Yes { until: At },
 }
 
 /// Hears one side, on a thread where it may take its time. It lets go of all it holds when dropped.
@@ -41,7 +38,9 @@ pub struct ListenNo(pub u64);
 pub trait Voices {
     /// Begins to listen to these sides, with new detectors.
     fn listen(&mut self, no: ListenNo, sides: &[Side]) -> Result<(), Error>;
-    /// Hands on a piece of a side. After an error it was not taken, and the listening has failed.
+    /// Hands on a piece of a side. Each piece gets its answer, in order, up to the first voice: the
+    /// end of a start with nobody waits for the answers to what was said before it. After an error
+    /// it was not taken, and the listening has failed.
     fn hear(&mut self, side: Side, from: At, pcm: &[i16]) -> Result<(), Error>;
     /// Stops, and lets go of the detectors and of the sound that waits for them.
     fn stop(&mut self);
@@ -55,7 +54,7 @@ pub struct VoiceNews {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Said {
-    /// The answer to the first piece of a side, and then each one that differs from the last.
+    /// The answer to one piece of a side.
     Voice(Side, Voice),
     /// A detector failed, and nothing more comes of this time of listening.
     Failed,

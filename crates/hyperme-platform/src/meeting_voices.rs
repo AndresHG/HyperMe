@@ -142,24 +142,21 @@ fn hear_all(
 ) -> Result<(), Error> {
     let mut detectors = BTreeMap::new();
     for &side in sides {
-        detectors.insert(side, (make(side)?, None));
+        detectors.insert(side, make(side)?);
     }
     for Piece { side, from, pcm } in pieces {
         if stopped.load(Ordering::Relaxed) {
             break;
         }
-        let Some((detector, last)) = detectors.get_mut(&side) else {
+        let Some(detector) = detectors.get_mut(&side) else {
             continue;
         };
         let voice = detector.hear(from, &pcm)?;
-        let changed = last.replace(voice) != Some(voice);
         if matches!(voice, Voice::Yes { .. }) {
             detectors.clear();
         }
-        if changed {
-            let said = Said::Voice(side, voice);
-            tell(VoiceNews { no, said });
-        }
+        let said = Said::Voice(side, voice);
+        tell(VoiceNews { no, said });
     }
     Ok(())
 }
@@ -258,8 +255,8 @@ mod tests {
         }
     }
 
-    /// AC-37: each side has its own answer, told when it changes. The first voice lets go of the
-    /// detectors of both, and a piece that comes before anybody knows is no failure.
+    /// AC-37: each piece has its answer, in order. The first voice lets go of the detectors
+    /// of both, and a piece that comes before anybody knows is no failure.
     #[test]
     fn the_first_voice_lets_go_of_the_detectors() {
         let mut rig = rig();
@@ -267,8 +264,9 @@ mod tests {
         for side in [Side::Me, Side::Me, Side::Them] {
             rig.give(side, 0).unwrap();
         }
-        assert_eq!(rig.said(), Said::Voice(Side::Me, Voice::No));
-        assert_eq!(rig.said(), Said::Voice(Side::Them, Voice::No));
+        for side in [Side::Me, Side::Me, Side::Them] {
+            assert_eq!(rig.said(), Said::Voice(side, Voice::No));
+        }
         rig.give(Side::Them, VOICE).unwrap();
         let until = At::from_secs(1);
         assert_eq!(rig.said(), Said::Voice(Side::Them, Voice::Yes { until }));

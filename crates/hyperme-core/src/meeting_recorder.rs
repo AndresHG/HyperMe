@@ -11,6 +11,7 @@
 //! comes from a yes and is used up by closing; what a closed meeting still sends is dropped; and
 //! the sign asks the streams themselves.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,6 +44,9 @@ pub const NO_FRAMES: Duration = Duration::from_secs(4);
 const ZEROS: Duration = Duration::from_secs(10);
 /// How long after the voice detector failed it is tried again (6.5).
 pub const LISTEN_AGAIN: Duration = Duration::from_secs(10);
+/// How long the voice detector may take to answer a piece. Then it counts as one that failed, which
+/// closes nothing. As much as may wait for it (`hyperme_platform::meeting_voices`).
+pub const ANSWERS: Duration = Duration::from_secs(5);
 /// A piece that begins this long after the one before leaves a gap that is written down, though its
 /// side was never lost.
 const HOLE: Duration = Duration::from_secs(1);
@@ -334,9 +338,30 @@ impl Open {
     }
 }
 
+/// What the voice detector has had of a side, and not answered.
+#[derive(Default)]
+struct Ear {
+    /// When each piece without an answer began, and when it was handed on.
+    waiting: VecDeque<(At, At)>,
+    /// The end of the last piece, handed on or dictated.
+    until: At,
+    /// Since when something may be a voice.
+    perhaps: Option<At>,
+}
+
+impl Ear {
+    /// Up to here nobody spoke. A voice may have begun after it, also in a piece that is still on
+    /// its way from the stream.
+    fn nobody_until(&self) -> At {
+        let heard = self.waiting.front().map_or(self.until, |(from, _)| *from);
+        self.perhaps.map_or(heard, |from| from.min(heard))
+    }
+}
+
 /// The voice detector's part of the open meeting: until the first voice, and no longer (12.1).
 #[derive(Default)]
 struct Listening {
+    ears: BTreeMap<Side, Ear>,
     /// Of the last time of listening.
     no: u64,
     on: bool,
@@ -536,6 +561,8 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         self.listening.no += 1;
         self.listening.on = true;
         let sides: Vec<Side> = open.tracks.iter().map(|track| track.side).collect();
+        let ears = sides.iter().map(|side| (*side, Ear::default()));
+        self.listening.ears = ears.collect();
         if let Err(e) = voices.listen(ListenNo(self.listening.no), &sides) {
             self.voices_failed(&e.message, told);
         }
@@ -561,19 +588,47 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             Said::Voice(side, voice) => (side, voice),
             Said::Failed => return self.voices_failed("the detector failed", told),
         };
+        let Some(ear) = self.listening.ears.get_mut(&side) else {
+            return;
+        };
+        ear.waiting.pop_front();
+        ear.perhaps = match voice {
+            Voice::Perhaps { from } => Some(from),
+            Voice::No | Voice::Yes { .. } => None,
+        };
+        let from = Some(ear.nobody_until());
+        let event = match voice {
+            Voice::Yes { until } => Event::Heard { side, until },
+            Voice::No | Voice::Perhaps { .. } => Event::Pending { side, from },
+        };
         let was_down = self.listening.down.take().is_some();
         if was_down && !self.open.as_ref().is_some_and(Open::lost) {
             self.rule(Event::CannotHear(false), told);
         }
-        let event = match voice {
-            Voice::No => Event::Pending { side, from: None },
-            Voice::Perhaps { from } => Event::Pending {
-                side,
-                from: Some(from),
-            },
-            Voice::Yes { until } => Event::Heard { side, until },
-        };
         self.rule(event, told);
+    }
+
+    /// Hands a piece of a side to the voice detector, but for what was dictated (R-23). From the
+    /// first one on the rules know up to where nobody spoke, so that a voice that began before the 5
+    /// minutes and is told after them still counts (R-53).
+    fn listen(&mut self, side: Side, from: At, pcm: &[i16], dictated: bool, told: &mut Vec<Told>) {
+        // Nor what is held after the end (R-13).
+        if !self.listening.on || self.rules.state() != State::Recording {
+            return;
+        }
+        let (Some(voices), Some(ear)) = (&mut self.voices, self.listening.ears.get_mut(&side))
+        else {
+            return;
+        };
+        if !dictated {
+            if let Err(e) = voices.hear(side, from, pcm) {
+                return self.voices_failed(&e.message, told);
+            }
+            ear.waiting.push_back((from, self.now));
+        }
+        ear.until = ear.until.max(from + length_of(pcm.len() as u64));
+        let from = Some(ear.nobody_until());
+        self.rule(Event::Pending { side, from }, told);
     }
 
     fn carry_out(&mut self, order: Do, told: &mut Vec<Told>) -> Result<(), Fault> {
@@ -770,6 +825,13 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             let until = *open.grace.get_or_insert(self.now + SIGN_FRESH);
             unseen = self.now > until;
         }
+        let waiting = self
+            .listening
+            .ears
+            .values()
+            .filter_map(|e| e.waiting.front());
+        let oldest = waiting.map(|(_, given)| *given).min();
+        let silent = oldest.is_some_and(|given| self.now > given.max(open.awake) + ANSWERS);
         let before = open.lost();
         for track in &mut open.tracks {
             if self.now > track.until.max(track.asked).max(open.awake) + NO_FRAMES {
@@ -780,6 +842,9 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         }
         if open.lost() && !before {
             self.rule(Event::CannotHear(true), told);
+        }
+        if self.listening.on && silent {
+            self.voices_failed("it does not answer", told);
         }
         if self.less_than(TO_GO_ON) {
             self.rule(Event::MustStop(Fault::DiskFull), told);
@@ -845,21 +910,13 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         }
         let back = was_lost && !open.lost() && self.listening.down.is_none();
         let written = self.on_files(|files, start| files.write(news.side, from - start, pcm));
-        // Neither what was dictated (R-23) nor what is held after the end (R-13).
-        let listens = !dictated && self.listening.on && self.rules.state() == State::Recording;
-        let taken = match &mut self.voices {
-            Some(voices) if listens => voices.hear(news.side, from, pcm),
-            _ => Ok(()),
-        };
         if back {
             self.rule(Event::CannotHear(false), told);
         }
         if they_sound {
             self.rule(Event::TheySound, told);
         }
-        if let Err(e) = taken {
-            self.voices_failed(&e.message, told);
-        }
+        self.listen(news.side, from, pcm, dictated, told);
         if let Err(fault) = written {
             self.rule(Event::MustStop(fault), told);
         }

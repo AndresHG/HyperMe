@@ -1,5 +1,6 @@
 //! AC-37 of specs/1293-meetings: the recorder with something that hears voices and no words, made
-//! up here. It hears what the first sample of a piece says, and answers at once.
+//! up here. It hears what the first sample of a piece says, and answers at once unless the test says
+//! otherwise.
 
 use hyperme_core::meeting_recorder::LISTEN_AGAIN;
 use hyperme_core::meeting_voices::{ListenNo, Said, Voice, VoiceNews, Voices};
@@ -22,7 +23,10 @@ struct Script {
     given: Vec<(Side, i16)>,
     /// When what may be a voice began.
     began: Option<At>,
-    news: Vec<VoiceNews>,
+    /// Each answer, and when the sound it is about began.
+    news: Vec<(At, VoiceNews)>,
+    /// It answers this long after that.
+    late: Duration,
 }
 
 /// Clones share the same script: one goes to the recorder, the other is the test's.
@@ -54,7 +58,7 @@ impl Voices for FakeVoices {
             _ => Voice::No,
         };
         let said = Said::Voice(side, voice);
-        script.news.push(VoiceNews { no, said });
+        script.news.push((from, VoiceNews { no, said }));
         Ok(())
     }
 
@@ -81,8 +85,17 @@ impl FakeVoices {
         std::mem::take(&mut self.0.lock().unwrap().given)
     }
 
-    fn news(&self) -> Vec<VoiceNews> {
-        std::mem::take(&mut self.0.lock().unwrap().news)
+    fn answers_after(&self, late: Duration) {
+        self.0.lock().unwrap().late = late;
+    }
+
+    /// What it has said by now.
+    fn news(&self, now: At) -> Vec<VoiceNews> {
+        let mut script = self.0.lock().unwrap();
+        let late = script.late;
+        let said = |(from, _): &&(At, VoiceNews)| from.saturating_add(late) <= now;
+        let count = script.news.iter().take_while(said).count();
+        script.news.drain(..count).map(|(_, news)| news).collect()
     }
 }
 
@@ -118,7 +131,7 @@ impl Rig {
     fn listen(&mut self, voices: &FakeVoices, length: u64) {
         for _ in 0..length / STEP {
             self.run(STEP);
-            for news in voices.news() {
+            for news in voices.news(ms(self.now)) {
                 self.send(Input::Voice(news));
             }
         }
@@ -201,6 +214,48 @@ fn what_may_be_a_voice_is_waited_for() {
     rig.assert_open();
     rig.capture.act(Act::Says(Side::Them, VOICE));
     rig.listen(&voices, 1_000);
+    rig.assert_goes_on();
+}
+
+/// AC-37, R-53: a voice that begins just before the 5 minutes and is told after them keeps the
+/// meeting. With none, the end waits for the answers and no longer.
+#[test]
+fn an_answer_that_comes_late_is_waited_for() {
+    for (name, side) in [("late-me", Side::Me), ("late-them", Side::Them)] {
+        let (mut rig, voices) = Rig::in_silence(name);
+        voices.answers_after(ms(1_000));
+        rig.listen(&voices, 299_500);
+        rig.capture.act(Act::Says(side, VOICE));
+        rig.listen(&voices, 700);
+        rig.assert_open();
+        rig.listen(&voices, 2_000);
+        rig.assert_goes_on();
+        assert!(!voices.listens());
+    }
+
+    let (mut rig, voices) = Rig::in_silence("late-nobody");
+    voices.answers_after(ms(1_000));
+    rig.listen(&voices, 300_500);
+    rig.assert_open();
+    rig.listen(&voices, 1_000);
+    rig.assert_closed(Why::NobodyHeard);
+}
+
+/// AC-37, 6.5: a detector that stops answering just before the 5 minutes is one that failed: it
+/// closes nothing, and is let go.
+#[test]
+fn a_detector_that_never_answers_closes_nothing() {
+    let (mut rig, voices) = Rig::in_silence("voice-mute");
+    rig.listen(&voices, 299_000);
+    voices.answers_after(Duration::MAX);
+    rig.listen(&voices, 4_000);
+    rig.assert_open();
+    assert!(voices.listens());
+    rig.listen(&voices, 4_000);
+    rig.assert_goes_on();
+    assert!(!voices.listens());
+    // The question of 6.5 comes 10 minutes after it failed, and nothing before.
+    rig.listen(&voices, 580_000);
     rig.assert_goes_on();
 }
 

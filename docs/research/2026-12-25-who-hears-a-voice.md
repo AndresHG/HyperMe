@@ -194,6 +194,18 @@ perhaps, or yes out. The thread, the end at the first voice, and what happens wh
 against a made-up one. The app does not turn it on, and may not before the owner answers OPEN 3 and OPEN 5
 (spec 6.2). Live text (spec 12.1, step 7) will be another `Voices`, built over `MeetingReader`.
 
+**The end waits for the answers.** A voice that begins just before the 5 minutes is told after them. So each
+piece gets an answer, the meeting does not close until all the sound of before the 5 minutes has been
+answered as "no", and 5 seconds with no answer is a detector that failed, which closes nothing. A
+detector may say "no" only of what it has decided; the rest is "perhaps". What that means for each:
+
+| Option | When it can say "no" | An empty call closes |
+| --- | --- | --- |
+| Careful level, `earshot` | At once. "Perhaps" from the first piece over its line until it adds up or its 2 seconds or 1 second pass | On time |
+| Classifier | When a window is whole: the one that is being filled is always "perhaps" | 1 or 3 seconds late |
+| Silero | In blocks of 32 or 256 ms | On time |
+| Recognizer | When its text is settled, which took up to 63 seconds (T-12). Whether silence settles at all is not known | Up to 2 minutes late, the most that a "perhaps" is waited for |
+
 **Left to decide with the winner**, from the review of that code:
 
 - **A detector that always fails** is tried again every 10 seconds for the whole meeting: about 1,000 warnings
