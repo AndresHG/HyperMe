@@ -1986,6 +1986,37 @@ async fn a_slow_network_does_not_delay_the_release() {
     assert_eq!(log.pasted(), ["Every word of it came through."]);
 }
 
+/// #1481 AC-1: the app puts sound and keys in one queue of 1,024 and drops a key that finds it full
+/// (`try_send`). After a stall of 30 s, more blocks than it holds, a release and Esc still get in.
+#[tokio::test(start_paused = true)]
+async fn a_long_stall_never_fills_the_queue_the_keys_share() {
+    for (key, ends) in [
+        (Event::KeyUp, Status::Transcribing),
+        (Event::Esc, Status::Cancelled),
+    ] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "words that never arrive");
+        speech
+            .sends
+            .lock()
+            .unwrap()
+            .push_back(std::time::Duration::MAX);
+        let cleanup = FakeCleanup::new(&log, "Never.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+        h.send(Event::KeyDown).await;
+        h.until(&Status::Recording).await;
+        for i in 0..1500 {
+            h.events
+                .try_send(Event::Audio(vec![i; 480]))
+                .expect("the queue is full");
+            tokio::time::sleep(ms(20)).await;
+        }
+        h.events.try_send(key).expect("the key is dropped");
+        h.until(&ends).await;
+        assert_eq!(log.at("mic stop"), Some(30_000));
+    }
+}
+
 /// #1481 AC-1: Esc also ends a Retry whose saved audio is stuck on its way out.
 #[tokio::test(start_paused = true)]
 async fn esc_ends_a_retry_whose_send_never_returns() {

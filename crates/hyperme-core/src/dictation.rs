@@ -672,6 +672,7 @@ where
         // #1481: the session opens and takes the audio beside the loop below, which only hands
         // each block over. So a network that stalls, or is slower than the audio, never holds back
         // the key release, Esc or the longest length. Blocks that wait go out as one, in order.
+        // What waits is bounded by the longest length: 14 MB at five minutes, 29 MB at ten.
         let (blocks, mut waiting) = mpsc::unbounded_channel::<Vec<i16>>();
         let mut speaking = pin!(async {
             let mut live = speech.open().await?;
