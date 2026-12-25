@@ -144,8 +144,8 @@ tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_ans
 tests="$tests deep_ask_answered_by_voice deep_ask_lets_go_of_the_keyboard"
 # Slice 7b: the project's own tool servers.
 tests="$tests deep_servers_start_only_on_a deep_servers_changed_ask_again"
-# Spec 1291 AC-11: it moves the clock on, so only those that start HyperMe again come after it.
-tests="$tests deep_draft_gives_way_to_a_join"
+# Spec 1291 AC-11: they move the clock on, so only those that start HyperMe again come after it.
+tests="$tests deep_draft_gives_way_to_a_join deep_draft_lands_under_a_join deep_ask_keeps_its_words_under_a_join"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
 # Spec 1049 AC-7 (the opening tab, 5.7): To do while the ring is on and the first time each day,
@@ -6866,6 +6866,67 @@ deep_draft_gives_way_to_a_join() {
   deep_clear
   until_n 5 card_view
   clear_pill
+  report "$t" "$why"
+}
+# The same: the reply lands while that alert is up. It takes nothing's place, and is there after it.
+deep_draft_lands_under_a_join() {
+  local t=deep_draft_lands_under_a_join why start passed before done=no under landed=no saw
+  before=$(deep_runs)
+  real_gesture move 5 5
+  alert_begin
+  start=$(alert_due 5)
+  why=$(alert_meeting "Kickoff two" "$start")
+  # Longer than the alert takes to rise, shorter than its minute.
+  [ -n "$why" ] || why=$(deep_run "[$(printf '%s' "$deep_reply" | jq -c '.wait_ms = 25000')]")
+  if [ -z "$why" ] && ! until_n 20 deep_works "$before"; then why="the agent did not start: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    untouched 130 || why="the rig did not age the touch"
+    alert_at $((start - 118)) "Kickoff two"; passed=$saw
+    until_n 40 deep_quiet && done=yes
+    sleep 2
+    under=$(alert_reads "Kickoff two")
+    press_card
+    until_n 10 deep_landed && landed=yes
+    [ -n "$why" ] || why=$(alert_verdict \
+        "left alone for two minutes" "Join" "$passed" \
+        "after the reply" "Join" "$under"
+      state_verdict "the agent ended under the alert" yes "$done" \
+        "the meeting joined: the reply on its card" yes "$landed")
+  fi
+  deep_clear
+  report "$t" "$why"
+}
+# The same for a question with an answer half typed, its card left for another app: under the alert it
+# waits, and it is back with every word, which Enter then sends.
+deep_ask_keeps_its_words_under_a_join() {
+  local t=deep_ask_keeps_its_words_under_a_join why start mark typed="Neither, the 3rd of May" passed back=no words=no told=no saw
+  mark=$(record_count)
+  real_gesture move 5 5
+  alert_begin
+  start=$(alert_due 5)
+  why=$(alert_meeting "Kickoff three" "$start")
+  [ -n "$why" ] || why=$(deep_asks "$(questions "$(question "Which day suits you?" false Monday Friday)")")
+  why="${why:-$(ask_up "Which day suits you?")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    ask_write "$typed"
+    js pill "window.dispatchEvent(new Event('blur')); return true" > /dev/null
+    until_n 5 page_has pill "Click to answer" || why="${why:-the card kept the keyboard: $(pill_text)}"
+    untouched 130 || why="${why:-the rig did not age the touch}"
+    alert_at $((start - 118)) "Kickoff three"; passed=$saw
+    press_card
+    until_n 10 page_has pill "Which day suits you?" && back=yes
+    until_n 5 ask_field_has "$typed" && words=yes
+    why="${why:-$(ask_click)}"
+    ask_key Enter
+    until_n 10 deep_told_has 1 "$typed" && told=yes
+    [ -n "$why" ] || why=$(alert_verdict "left alone for two minutes" "Join" "$passed"
+      state_verdict "the meeting joined: the question back" yes "$back" \
+        "what was typed" yes "$words" \
+        "the agent told those words" yes "$told")
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
   report "$t" "$why"
 }
 # --- Spec 1291 slice 3b: Remind me later in Home and the quick panel ------------------------------
