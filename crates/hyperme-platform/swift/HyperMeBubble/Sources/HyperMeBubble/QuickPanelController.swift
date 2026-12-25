@@ -75,18 +75,6 @@ private final class GeometryAnswer {
     }
 }
 
-/// A hop under way (5.2): where the panel goes, and from where Hyper was then.
-private struct Hop {
-    /// The new frame, at Hyper's frame `anchor` (AppKit's), when the panel is Hyper's child.
-    var target: NSRect
-    var anchor: NSPoint?
-    let from: UInt8
-    let to: UInt8
-    /// The panel shows on the new side.
-    var arrived = false
-    var cancel: () -> Void = {}
-}
-
 /// A spring to a new size (5.3, the grip's reset), one step a display frame.
 private struct Spring {
     let from: NSRect
@@ -122,7 +110,9 @@ final class QuickPanelController {
     /// The last hop's time in ms, −1 when none since the opening (the 400 ms hold is Rust's).
     private var lastHopMs = -1.0
     private let answer = GeometryAnswer()
-    private var hop: Hop?
+    /// Cancels the end of a hop under way (5.2): the panel is in its new place, and its content still
+    /// fades in.
+    private var hop: (() -> Void)?
     var hopping: Bool { hop != nil }
     private var spring: Spring?
     private var showing: Showing?
@@ -439,8 +429,7 @@ final class QuickPanelController {
         let hyper = parent.frame
         let dx = estimate.minX - hyper.minX
         let dy = estimate.minY - hyper.minY
-        // Where the panel is meant to be: during a hop, where it goes.
-        let now = hop.flatMap { $0.arrived ? nil : target($0) } ?? panel.frame
+        let now = panel.frame
         let ms = clock() * 1000
         let code = geometryContext.withUnsafeBufferPointer { context in
             geometry(
@@ -457,10 +446,6 @@ final class QuickPanelController {
         if code == 2 {
             lastHopMs = ms
             hop(panel, to: frame, side: to)
-        } else if var running = hop, !running.arrived {
-            running.target = frame
-            running.anchor = hyper.origin
-            hop = running
         } else {
             // Slid along the edge or shrunk to the room, at once (5.8).
             panel.setFrame(frame, display: true)
@@ -469,62 +454,34 @@ final class QuickPanelController {
         }
     }
 
-    /// Hyper was let go at `hyper` (5.2, "Drop"): one last sample there, then where the panel is, or
-    /// where its hop is taking it, for Rust. A slide's offset depends on the whole way, so only
-    /// Swift knows it.
+    /// Hyper was let go at `hyper` (5.2, "Drop"): one last sample there, then where the panel is,
+    /// for Rust. A slide's offset depends on the whole way, so only Swift knows it.
     private func dragDropped(_ hyper: NSRect) {
         follow(hyper)
         guard let panel, shows, (1...6).contains(side) else { return }
-        emitPlaced(hop.flatMap { $0.arrived ? nil : target($0) } ?? panel.frame, side)
+        emitPlaced(panel.frame, side)
     }
 
-    /// The hop (5.2): the panel's content slides away from Hyper and fades out, the panel moves to
-    /// `frame` on `side`, and its content slides in and fades in; with Reduce motion it moves at once
-    /// and fades in. `placed` goes at once, with the new side, and Hyper turns to it (R-54).
+    /// The hop (5.2), in one step: the panel moves to `frame` on `side` at once, its grip in the new
+    /// far corner, and its content slides in 16 pt and fades in there; with Reduce motion it only
+    /// fades. In two halves the second one waited for a timer that came late, and the screen showed
+    /// no panel in between (#1243, #1441). `placed` goes at once, with the new side, and Hyper turns
+    /// to it (R-54).
     private func hop(_ panel: QuickPanel, to frame: NSRect, side new: UInt8) {
         settle()
         let from = side
         side = new
-        hop = Hop(
-            target: frame, anchor: panel.parent != nil ? bubble()?.panel.frame.origin : nil,
-            from: from, to: new)
-        let reduced = reduceMotion()
         // The window's shadow does not fade with its content: none while it does.
         panel.hasShadow = false
-        if reduced {
-            // One step: the halves' timer came about 100 ms late (#1243, run 51651939801).
-            arrive()
-        } else {
-            animate(panel, opacity: (1, 0), away: (0, 1), on: from, reduced: false)
-            hop?.cancel = schedule(QuickPanelHop.out) { [weak self] in self?.arrive() }
-        }
-        emitPlaced(frame, new)
-        bubble()?.turnToPanel(new)
-    }
-
-    /// Where a hop's panel goes, moved as Hyper moved since (AppKit's frame).
-    private func target(_ hop: Hop) -> NSRect {
-        guard let anchor = hop.anchor, let now = bubble()?.panel.frame.origin else { return hop.target }
-        return hop.target.offsetBy(dx: now.x - anchor.x, dy: now.y - anchor.y)
-    }
-
-    /// The hop's middle, or its start with Reduce motion: the panel shows on its new side, its grip
-    /// in the new far corner.
-    private func arrive() {
-        guard var running = hop, let panel else { return }
-        let frame = target(running)
-        let reduced = reduceMotion()
-        animate(panel, opacity: (QuickPanelShow.openOpacity, 1), away: (1, 0), on: running.to, reduced: reduced)
-        // The fade reaches the screen before the window moves: in one step the panel was whole until
-        // now, and would show whole on its new side for a frame.
-        if reduced { CATransaction.flush() }
+        let lasts = fadeIn(panel, from: from)
+        // The fade reaches the screen before the window moves: the panel was whole until now, and
+        // would show whole on its new side for a frame.
+        CATransaction.flush()
         panel.setFrame(frame, display: true)
         placeGrip(panel, frame: frame)
-        running.arrived = true
-        running.cancel = schedule(reduced ? QuickPanelHop.reduced : QuickPanelHop.into) { [weak self] in
-            self?.landed()
-        }
-        hop = running
+        hop = schedule(lasts) { [weak self] in self?.landed() }
+        emitPlaced(frame, new)
+        bubble()?.turnToPanel(new)
     }
 
     private func landed() {
@@ -535,34 +492,33 @@ final class QuickPanelController {
         panel.invalidateShadow()
     }
 
-    /// One half of the hop, or its one step with Reduce motion, on the panel's content: its opacity, and its distance away from Hyper
-    /// on `side` as a share of 16 pt (none with Reduce motion), eased. The model values stay as
-    /// they are (opaque, in place): the animation holds its end until the next half, or `landed`.
-    private func animate(
-        _ panel: QuickPanel, opacity: (CGFloat, CGFloat), away: (CGFloat, CGFloat), on side: UInt8,
-        reduced: Bool
-    ) {
-        guard let hop, let layer = panel.panelView.layer else { return }
+    /// The hop's motion on the panel's content, eased, from side `from`: it fades in, and slides to
+    /// its place from 16 pt away from Hyper (not with Reduce motion). The model values stay as they
+    /// are (opaque, in place): the animation holds its end until `landed`. Returns how long it lasts.
+    private func fadeIn(_ panel: QuickPanel, from: UInt8) -> TimeInterval {
+        let reduced = reduceMotion()
+        let lasts = reduced ? QuickPanelHop.reduced : QuickPanelHop.into
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = opacity.0
-        fade.toValue = opacity.1
+        fade.fromValue = QuickPanelShow.openOpacity
+        fade.toValue = 1
         var parts = [fade]
         if !reduced {
-            let direction = QuickPanelHop.away(from: hop.from, to: hop.to, on: side)
+            let direction = QuickPanelHop.away(from: from, to: side, on: side)
             for (axis, unit) in [("x", direction.dx), ("y", direction.dy)] {
                 let slide = CABasicAnimation(keyPath: "transform.translation." + axis)
-                slide.fromValue = unit * QuickPanelHop.distance * away.0
-                slide.toValue = unit * QuickPanelHop.distance * away.1
+                slide.fromValue = unit * QuickPanelHop.distance
+                slide.toValue = 0
                 parts.append(slide)
             }
         }
         let group = CAAnimationGroup()
         group.animations = parts
-        group.duration = reduced ? QuickPanelHop.reduced : (opacity.0 > opacity.1 ? QuickPanelHop.out : QuickPanelHop.into)
+        group.duration = lasts
         group.timingFunction = QuickPanelMotion.easing
         group.fillMode = .both
         group.isRemovedOnCompletion = false
-        layer.add(group, forKey: QuickPanelHop.key)
+        panel.panelView.layer?.add(group, forKey: QuickPanelHop.key)
+        return lasts
     }
 
     /// Springs the panel from where it is to `frame` over 180 ms, one step a display frame.
@@ -598,13 +554,8 @@ final class QuickPanelController {
     private func settle() {
         settleShowing()
         settleSpring()
-        guard let running = hop, let panel else { return }
-        running.cancel()
-        if !running.arrived {
-            let frame = target(running)
-            panel.setFrame(frame, display: true)
-            placeGrip(panel, frame: frame)
-        }
+        guard let cancel = hop else { return }
+        cancel()
         landed()
     }
 

@@ -202,17 +202,15 @@ rest follows spec 391 as cited.
   cannot flicker at the screen's middle.
 - **It hops only when forced** *(new, Q-2)*: when the panel would pass the 12 pt margin of the
   usable area on its side, and the other side on that axis fits. Each axis hops on its own. A hop
-  takes 200 ms: the old panel slides 16 pt away and fades out (0 to 80 ms), then it shows on the
-  new side, sliding in 16 pt and fading in (80 to 200 ms). It never crosses over Hyper. It cannot
-  hop back for 400 ms. Hyper turns to the new side (R-54). It fades in from 1 %,
-  as the opening does *(#1243)*. With Reduce motion it is one step: the panel is on its new side at
-  once and fades in there over 100 ms *(#1243; default, 24 December 2026, owner may veto)*. It was a
-  cross-fade in two halves; recorded, the second came late and was not drawn in 4 hops of 16
-  (run 51651939801).
-  **The 200 ms are the plan, not met in the recording** *(25 December 2026,
-  [#1441](https://github.com/AndresHG/hyperme/issues/1441), 0.4)*: on GitHub's hosted Mac, a virtual
-  one, the hop took 258 ms at the median (234 to 334, 14 takes), with nothing new drawn for 83 to
-  183 ms in its middle (run 51696597885). A real Mac is still to be measured.
+  is one step: the panel is on its new side at once, and its content slides in 16 pt and fades in
+  there over 120 ms, from 1 % as the opening does *(#1243)*; with Reduce motion it only fades in, over
+  100 ms *(#1243)*. *(One step: default, 24 December 2026 with Reduce motion and 25 December without,
+  [#1441](https://github.com/AndresHG/hyperme/issues/1441); owner may veto.)* It never crosses over
+  Hyper. It cannot hop back for 400 ms. Hyper turns to the new side (R-54). Before, the old side slid
+  away and faded out over 80 ms first. Recorded on GitHub's hosted Mac, a virtual one, the second half
+  came late: with Reduce motion it was not drawn in 4 hops of 16 (run 51651939801), and without it the
+  hop took 258 ms at the median and not 200, with no panel on the screen for 83 to 183 ms in the
+  middle (run 51696597885).
 - **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
   an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
   side has at least that, it hops there, at the remembered size or the room there is.
@@ -581,9 +579,8 @@ function takes no lock, allocates nothing per call, and is wrapped in `catch_unw
 
 **Run loop.** During Hyper's tracking loop the main run loop is in its event-tracking mode, and
 Rust's `run_on_main_thread` work may wait. So every command but the geometry function queues
-until the drop. Swift's own hop phases (the 80 ms step and the 400 ms before a hop back) are driven
-from the per-sample loop by time, not by timers in the default run-loop mode, which would not fire
-during tracking; slice 0's spike checks this.
+until the drop. The 400 ms before a hop back are counted from the samples' own time, not by a timer
+in the default run-loop mode, which would not fire during tracking; slice 0's spike checks this.
 
 The model is JSON, versioned (`"v": 1`). Rust builds it from the same view structs Home's pages
 use (`TodayPage`, `ItemView`, `WaitingView`, `TurnView`) and serialises it with serde. Its schema
@@ -856,7 +853,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   start, middle and end frames; and with Reduce motion. The material is drawn as a flat colour in
   these tests, since `NSVisualEffectView` does not render offscreen faithfully; the live captures
   of AC-12 hold the real material. Each change's animation durations match section 5's: open 180 ms spring from scale 0.94,
-  close 140 ms, hop 200 ms, tab segment 180 ms spring and content cross-fade 120 ms, mail row grow
+  close 140 ms, hop 120 ms, tab segment 180 ms spring and content cross-fade 120 ms, mail row grow
   160 ms after 250 ms of hover and collapse 120 ms after 120 ms, tick fill 120 ms then 600 ms then
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
@@ -865,7 +862,8 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
   QuickPanelTests::testNoAnimationAtRest,
   live::panel_fades_out]
-  These tests hold the hop's planned 200 ms, not what the screen shows: 5.2 has the measured time.
+  What the screen shows of a hop is held by the motion recording: at most 70 ms from its first change
+  to the first frame with the panel in its new place (#1441).
 - AC-11a (R-11, 5.3; #1251, #1235): a Draft picked while Hyper glides home, before the panel has
   followed, opens beside Hyper; a height remembered but not shown for lack of room stays remembered
   when the grip changes only the width. [check: live::panel_draft_follows_hyper,
