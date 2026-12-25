@@ -520,8 +520,8 @@ cursor in its box, and the alert is back if the panel closes without a day.
 
 **When they come** (R-62): Settings, General, has one Alerts group with three rows. **To-dos with a time**:
 10 minutes before, at the time, 5, 15 or 30 before, or off; a reminder the user asked for comes even with it
-off. **Meetings**: as in Google Calendar, only 2 minutes before, or off. **A day with no hour means**: 9:00.
-Each reaches the next alerts at once.
+off. **Meeting alerts**: as in Google Calendar and 2 minutes before, only 2 minutes before, or off. **A day
+with no hour means**: 9:00. Each reaches the next alerts at once.
 
 ```
 +--------------------------------------------------+

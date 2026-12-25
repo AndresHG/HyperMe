@@ -2761,10 +2761,10 @@ test('settings-alerts', async ({ page }) => {
   await expect(group.locator('h2')).toHaveText('Alerts');
   await expect(group.locator('.row')).toHaveCount(3);
   const todos = group.getByLabel('To-dos with a time');
-  const meetings = group.getByLabel('Meetings');
+  const meetings = group.getByLabel('Meeting alerts');
   const hour = group.getByLabel('A day with no hour means');
   await expect(todos.locator('option')).toHaveText(['At the time', '5 minutes before', '10 minutes before', '15 minutes before', '30 minutes before', 'Off']);
-  await expect(meetings.locator('option')).toHaveText(['As in Google Calendar', 'Only 2 minutes before', 'Off']);
+  await expect(meetings.locator('option')).toHaveText(['As in Google Calendar, and 2 minutes before', 'Only 2 minutes before', 'Off']);
   await expect(todos).toHaveValue('10');
   await expect(meetings).toHaveValue('calendar');
   await expect(hour).toHaveValue('09:00');

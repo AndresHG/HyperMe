@@ -31,9 +31,9 @@
       </select>
     </div>
     <div class="row" data-words="alerts meetings calendar google events before join notifications">
-      <div class="what">Meetings<small>Google Calendar shows its own alerts too. If you see two, turn one off.</small></div>
-      <select aria-label="Meetings" value={config?.alert_meetings} onchange={(e) => keep(e, 'meetings', () => config?.alert_meetings)}>
-        <option value="calendar">As in Google Calendar</option>
+      <div class="what">Meeting alerts<small>Google Calendar shows its own alerts too. If you see two, turn one off.</small></div>
+      <select aria-label="Meeting alerts" value={config?.alert_meetings} onchange={(e) => keep(e, 'meetings', () => config?.alert_meetings)}>
+        <option value="calendar">As in Google Calendar, and 2 minutes before</option>
         <option value="join">Only 2 minutes before</option>
         <option value="off">Off</option>
       </select>
