@@ -72,3 +72,6 @@ owner's own short call (O-3), in Chrome: `watch.py OUT meet-his-chrome`.
 
 If it is killed with no time to end (`kill -9`), the microphone stays muted and at zero: System Settings, Sound, Input. The next run refuses to start until it is put right.
 Safari is never driven: its automatic windows start signed out, and need "Allow Remote Automation", a setting of the owner's.
+
+`streams.sh OUT dry|mic|both` opens the meeting's own streams, those that HyperMe uses, in an app called "HyperMe sound test". `dry` runs all of it on a
+made-up tone and asks for nothing. `mic` and `both` are only for when the owner is there and has said yes.
