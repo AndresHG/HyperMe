@@ -538,7 +538,10 @@ export const commands = {
 	 *  until the user answers, `meetings_delete` or `meetings_keep`, or leaves, `meetings_go_on`.
 	 */
 	meetingsStop: (id: string, asks: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_stop", { id, asks }, options),
-	/**  Keep was pressed: a Delete that is not done is taken back, and the steps that waited run. */
+	/**
+	 *  Keep was pressed: a question, or a Delete that is not done, is taken back, and the steps that
+	 *  waited run.
+	 */
 	meetingsKeep: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_keep", { id }, options),
 	/**  The page was left with the question of Stop and delete open: the steps run as after any Stop. */
 	meetingsGoOn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_go_on", { id }, options),
