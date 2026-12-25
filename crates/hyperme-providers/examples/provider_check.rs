@@ -23,6 +23,8 @@
 //!   through the app's own `any::cleanup`; passed when text comes back. A chat-completions stream
 //!   that closes without `[DONE]` or a `finish_reason` is an error in the client itself
 //!   (`llm/openai_chat.rs`, #641), so a pass means the stream ended properly (AC-15).
+//! - OpenRouter is checked with an open-weight model, not the closed ones the catalogue lists
+//!   there: our own runs never pay for those through it (`hyperme_core::own_runs`).
 //! - Each provider is called with the config Settings would make for it (`choose_provider`):
 //!   its own endpoint from the catalogue, and a reasoning effort its model takes.
 //!   Exactly the planned calls, each with the planned model; every cleanup answer is capped
@@ -45,6 +47,7 @@ use std::time::Instant;
 use hyperme_core::config::{
     Config, DEFAULT_CONFIG, ModelEntry, ProviderEntry, Role, choose_provider,
 };
+use hyperme_core::own_runs::check_endpoint;
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::{CleanupProvider, ErrorKind, LiveSession, SpeechProvider};
 use hyperme_providers::any;
@@ -143,6 +146,37 @@ fn pick(
     priced.or_else(|| entry.models.first().map(|m| (m, None)))
 }
 
+/// The open-weight model the check uses on OpenRouter, where the catalogue lists closed ones
+/// only. Its prices are the dearest host's of each kind, since OpenRouter picks the host:
+/// openrouter.ai/api/v1/models/openai/gpt-oss-20b/endpoints.
+fn open_weight_model() -> ModelEntry {
+    ModelEntry {
+        id: "openai/gpt-oss-20b".to_owned(),
+        price_per_hour_usd: None,
+        price_input_per_million_usd: Some(0.20),
+        price_output_per_million_usd: Some(0.36),
+        prices_checked: Some("2026-12-24".to_owned()),
+        reasoning_effort: Vec::new(),
+        reasoning: Vec::new(),
+        reasoning_off: None,
+        measured: None,
+        tools: false,
+        commands: Vec::new(),
+    }
+}
+
+/// `entry` with the models our own runs may call: its catalogue models, but on OpenRouter only
+/// open-weight ones (`hyperme_core::own_runs`), or [`open_weight_model`] when it lists none.
+fn own_entry(entry: &ProviderEntry) -> ProviderEntry {
+    let mut own = entry.clone();
+    own.models
+        .retain(|m| check_endpoint(&entry.endpoint, &m.id).is_ok());
+    if own.models.is_empty() && !entry.models.is_empty() {
+        own.models.push(open_weight_model());
+    }
+    own
+}
+
 /// AC-12: every keyed speech and cleanup provider of the catalogue (or those `only` names),
 /// with its model, calls and cost. No network, no key.
 fn plan(config: &Config, only: &[String]) -> Vec<Planned> {
@@ -155,9 +189,10 @@ fn plan(config: &Config, only: &[String]) -> Vec<Planned> {
             if !entry.key_required || !wanted(id) {
                 continue;
             }
+            let entry = own_entry(entry);
             let (calls, picked) = match role {
-                Role::Speech => (1, pick(entry, speech_cents)),
-                _ => (texts, pick(entry, |m| cleanup_cents(m, texts))),
+                Role::Speech => (1, pick(&entry, speech_cents)),
+                _ => (texts, pick(&entry, |m| cleanup_cents(m, texts))),
             };
             if let Some((model, cents)) = picked {
                 let worst = match role {
@@ -926,7 +961,7 @@ mod tests {
                 .any(|p| p.role == Role::Cleanup && p.provider == "groq")
         );
         for p in &planned {
-            let entry = config.provider(&p.provider).unwrap();
+            let entry = own_entry(config.provider(&p.provider).unwrap());
             assert!(entry.key_required, "{}", p.provider);
             assert!(entry.models.iter().any(|m| m.id == p.model));
         }
@@ -965,6 +1000,16 @@ mod tests {
                 .iter()
                 .any(|l| l.starts_with("speech speechmatics `melia-1`: 1 call(s), "))
         );
+    }
+
+    /// Owner's rule of 24 December 2026: OpenRouter is still checked, with an open-weight model
+    /// and never one of the closed ones the catalogue lists there for users.
+    #[test]
+    fn openrouter_is_checked_with_an_open_weight_model() {
+        let planned = plan(&Config::default(), &["openrouter".to_owned()]);
+        assert_eq!(planned.len(), 1, "{planned:?}");
+        assert_eq!(planned[0].model, "openai/gpt-oss-20b");
+        assert!(planned[0].worst.is_some());
     }
 
     /// AC-12: the cost arithmetic: an hour's price over the clip's seconds, and per-million
@@ -1319,7 +1364,7 @@ mod tests {
             planned.iter().map(|p| p.calls).sum::<usize>()
         );
         for p in &planned {
-            let entry = config.provider(&p.provider).unwrap();
+            let entry = own_entry(config.provider(&p.provider).unwrap());
             let seen: Vec<_> = configs
                 .iter()
                 .filter(|c| c.provider == p.provider && c.role == p.role)
