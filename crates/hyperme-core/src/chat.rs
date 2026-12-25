@@ -479,6 +479,7 @@ fn outside(task: &Task) -> bool {
 pub fn day_context(
     range: &str,
     today: Date,
+    now_ms: i64,
     tasks: &[Task],
     meetings: &[(Date, Vec<Meeting>)],
 ) -> Value {
@@ -493,7 +494,7 @@ pub fn day_context(
         let tasks = tasks.iter().filter(move |t| {
             t.day == Some(date)
                 || t.due.is_some_and(|due| due.date == date)
-                || (date == today && crate::tasks::belongs_to(t, today))
+                || (date == today && crate::tasks::belongs_to(t, today, now_ms))
         });
         (meetings, tasks)
     };

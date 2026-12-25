@@ -1044,6 +1044,7 @@ mod tests {
                 date: day,
                 time: Some(time),
             }),
+            remind: None,
             source: TaskSource::HyperMe,
             created_at: 0,
             arrived_day: day,

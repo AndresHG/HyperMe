@@ -100,7 +100,7 @@ pub(super) async fn load_today(
     Ok(brief::today(&snapshot, &at))
 }
 
-/// Later as Home shows it (#531): the open tasks dated after today, by day, today counted from
+/// Later as Home shows it (#531): the open tasks put off or dated after today, by day, today counted from
 /// Day start.
 pub(super) async fn load_later(
     store: &SqliteTaskStore,
@@ -111,7 +111,11 @@ pub(super) async fn load_later(
 ) -> Result<Vec<LaterDay>, String> {
     let (today, _) = today_of(zone, rules, now);
     let open = store.open().await.map_err(|e| e.to_string())?;
-    Ok(later_days(&order_later(&open, today), today, labels))
+    Ok(later_days(
+        &order_later(&open, today, ms(now), zone),
+        today,
+        labels,
+    ))
 }
 
 /// The snapshot Today is built from, and the moment it is built for.
@@ -123,12 +127,13 @@ pub(super) async fn load_snapshot(
 ) -> Result<(Vec<hyperme_core::tasks::Task>, Now), String> {
     let (today, day_began_ms) = today_of(zone, rules, now);
     let snapshot = store
-        .snapshot(today, day_began_ms)
+        .snapshot(today, day_began_ms, ms(now))
         .await
         .map_err(|e| e.to_string())?;
     let at = Now {
         today,
         day_began_ms,
+        now_ms: ms(now),
         rules: *rules,
         morning_shown_ms: store.morning_at(today).map_err(|e| e.to_string())?,
         today_seen_ms: store.seen_at(today).map_err(|e| e.to_string())?,
@@ -153,7 +158,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         let (today, day_began_ms) = self.today(now);
         let snapshot = self
             .store
-            .snapshot(today, day_began_ms)
+            .snapshot(today, day_began_ms, ms(now))
             .await
             .map_err(|e| e.to_string())?;
         let jobs = self.store.jobs().await.map_err(|e| e.to_string())?;
@@ -267,6 +272,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         let now_view = Now {
             today,
             day_began_ms,
+            now_ms: ms(now),
             rules: self.rules,
             morning_shown_ms: Some(shown_ms),
             today_seen_ms: self.store.seen_at(today).map_err(|e| e.to_string())?,
