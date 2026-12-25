@@ -992,7 +992,7 @@ async fn a_call_is_recorded_read_and_its_sound_deleted() {
     let sweep = |now_ms| delete_old_sound(&*rig.store, KeepSound::ThirtyDays, now_ms).unwrap();
     assert!(sweep(due - 1).is_empty());
     assert!(sound_path(&root, &id, Side::Them).exists());
-    assert_eq!(sweep(due), [id.clone()]);
+    assert_eq!(sweep(due), std::slice::from_ref(&id));
     assert!(!root.join(&id.0).exists());
     let mut after = rig.store.meeting(&id).unwrap().unwrap();
     assert_eq!(after.sound, Sound::Gone);

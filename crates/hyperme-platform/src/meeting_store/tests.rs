@@ -617,7 +617,7 @@ fn old_sound_is_deleted_and_nothing_else() {
         delete_old_sound(&place.store, KeepSound::ThirtyDays, now_ms).unwrap()
     };
     assert!(sweep(&place, 8_000 + DAYS_30 - 1).is_empty());
-    assert_eq!(sweep(&place, 8_000 + DAYS_30), [old.clone()]);
+    assert_eq!(sweep(&place, 8_000 + DAYS_30), std::slice::from_ref(&old));
     assert!(!place.sound(&old).exists());
     let mut after = kept(&place);
     assert_eq!(after.0.sound, Sound::Gone, "what the page reads");
