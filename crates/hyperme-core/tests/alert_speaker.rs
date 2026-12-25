@@ -91,6 +91,8 @@ struct Mac {
     says: Option<hyperme_core::alerts::Words>,
     joins: Vec<String>,
     marks: Vec<String>,
+    /// The moments that asked for a mark as they waited.
+    asked: Vec<String>,
     again: Option<Duration>,
 }
 
@@ -112,6 +114,7 @@ impl Mac {
             says: None,
             joins: Vec::new(),
             marks: Vec::new(),
+            asked: Vec::new(),
             again: None,
         };
         mac.ask();
@@ -136,6 +139,11 @@ impl Mac {
             // One mark for each to-do or meeting, as the app keeps them.
             self.marks
                 .retain(|m| !said.unmark.iter().any(|key| about(key) == *m));
+            // A moment asks for its mark once as it waits, however often this is asked.
+            for key in said.mark.iter().filter(|key| !said.let_go.contains(key)) {
+                assert!(!self.asked.contains(key), "{key} was marked twice");
+                self.asked.push(key.clone());
+            }
             for mark in said.mark.iter().map(|key| about(key)) {
                 if !self.marks.contains(&mark) {
                     self.marks.push(mark);
