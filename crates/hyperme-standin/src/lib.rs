@@ -597,6 +597,21 @@ impl StandIn {
             .count()
     }
 
+    /// Google mode: the event `id` moved in every account's seed that holds it
+    /// ([`Seed::move_event`]); returns how many seeds took it.
+    pub fn move_event(&self, id: &str, start: &str, end: &str) -> usize {
+        let mut seen = self.seen.lock().unwrap();
+        let Some(google) = seen.google.as_mut() else {
+            return 0;
+        };
+        google
+            .accounts
+            .iter_mut()
+            .map(|account| account.seed.move_event(id, start, end))
+            .filter(|took| *took)
+            .count()
+    }
+
     pub fn auth_headers(&self) -> Vec<String> {
         self.seen.lock().unwrap().auth.clone()
     }

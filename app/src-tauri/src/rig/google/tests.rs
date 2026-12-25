@@ -431,6 +431,17 @@ fn an_event_is_placed_later_today() {
     assert_eq!(at(&late.events[0].end), datetime!(2027-01-15 23:59 +1));
 }
 
+/// Spec 1291 AC-27: the `calendar` start's seed reads, with the three kinds of event of its test.
+#[test]
+fn the_reminders_seed_reads() {
+    let seed = rig_seed("reminders.toml");
+    let said: Vec<_> = (seed.events.iter())
+        .map(|e| (e.uses_default_reminders, e.reminders.len()))
+        .collect();
+    assert_eq!(seed.default_reminders.len(), 2);
+    assert_eq!(said, [(Some(true), 0), (Some(false), 2), (Some(false), 0)]);
+}
+
 /// Spec 1049 AC-7 (Join on the event to come), issue #1154: at any hour a run starts, in any zone,
 /// each panel seed's event with the meeting link is the next one to come: no other event is under
 /// way or starts before it. The seed's other event, dated to the run, landed at 15:00 UTC on the

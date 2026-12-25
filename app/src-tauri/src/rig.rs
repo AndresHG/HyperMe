@@ -890,6 +890,25 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             json!({"thread": thread, "accounts": accounts}).to_string(),
         ));
     }
+    // Spec 1291 AC-27: a seeded event moved to a time, in seconds since 1970, while the app
+    // runs (`google::move_event`), seen at the app's next sync. 202 with how many accounts' seeds
+    // took it; 404 when none did.
+    if let Some((event, start)) = line
+        .strip_prefix("POST /rig/google/event/")
+        .and_then(|rest| rest.split(' ').next()?.split_once('/'))
+        .and_then(|(event, start)| Some((event, start.parse().ok()?)))
+    {
+        let accounts = google::move_event(event, start);
+        let status = if accounts > 0 {
+            "202 Accepted"
+        } else {
+            "404 Not Found"
+        };
+        return Some((
+            status,
+            json!({"event": event, "start": start, "accounts": accounts}).to_string(),
+        ));
+    }
     // Issue #1138: someone at GitHub opens a closed issue again (`github::reopen`), seen at the
     // app's next pull. 202 when the stand-in's seed held it closed; 404 otherwise.
     if let Some(issue) = line
