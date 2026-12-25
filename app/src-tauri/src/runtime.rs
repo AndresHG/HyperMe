@@ -3029,7 +3029,9 @@ fn next_command_card(
         // A summary ends on the answer card, which lives on as any answer's (spec 381 R-22).
         None if lock(app).question_card => {}
         None => settle_when(app, |shared| {
+            // "Writing a draft…" holds no step either, and always ends in a card of its own.
             pill::command_card_left(shared.card.card(), shared.command.current())
+                && !writing_shown(shared)
         }),
     }
 }
