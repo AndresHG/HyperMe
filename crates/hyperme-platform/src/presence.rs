@@ -411,6 +411,20 @@ pub fn post_local_test_notifications() {
     }
 }
 
+/// Posts "the Mac woke" to this process's own workspace center, so it takes the way of a real one
+/// to everything that observes it, the one presence stream among them. Call it on the main thread
+/// (`POST /rig/clock/<ms>`, spec 1291 slice 1a; a rig build only).
+#[cfg(feature = "rig")]
+pub fn rig_post_wake() {
+    // SAFETY: AppKit's own constant string; no object and no user info.
+    #[allow(unsafe_code)]
+    unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .postNotificationName_object(NSWorkspaceDidWakeNotification, None);
+    }
+}
+
 /// Runs the current thread's run loop for `duration`, so notifications on the main queue are
 /// delivered. For the probe and tests; the app's main thread already runs one.
 pub fn run_loop_for(duration: Duration) {

@@ -285,3 +285,52 @@ fn no_replay_in_a_workspace_build() {
         );
     }
 }
+
+/// Spec 1291, slice 1a: neither the clock a test moves nor the failing task store is in a release.
+/// Everything they add outside the app's `rig` module, which only the `rig` feature compiles, sits
+/// under that feature line by line, and without it the app's clock is `MacClock` itself. The binary
+/// half is scripts/release-symbols.sh.
+#[test]
+fn no_moved_clock_or_failing_store_in_a_release() {
+    const RIG: &str = "#[cfg(feature = \"rig\")]";
+    // The attribute right above the line holding `what`, comments and other attributes skipped.
+    let gate = |file: &str, what: &str| {
+        let text = read(file);
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let found: Vec<usize> = (0..lines.len())
+            .filter(|&i| !lines[i].starts_with("//") && lines[i].contains(what))
+            .collect();
+        assert!(!found.is_empty(), "{file} no longer has {what:?}");
+        for i in found {
+            let above = lines[..i]
+                .iter()
+                .rev()
+                .take_while(|l| l.starts_with("#[") || l.starts_with("//"))
+                .any(|l| *l == RIG);
+            assert!(above, "{file}:{}: {what:?} is not under {RIG}", i + 1);
+        }
+    };
+    let store = "crates/hyperme-platform/src/task_store.rs";
+    gate(store, "fails: std::sync::atomic::AtomicBool");
+    gate(store, "static RIG_BROKEN");
+    gate(store, "pub fn rig_fail_calls");
+    gate(store, "if self.fails.load");
+    gate(
+        "crates/hyperme-platform/src/presence.rs",
+        "pub fn rig_post_wake",
+    );
+    gate("app/src-tauri/src/tasks/mod.rs", "RigClock");
+    let tasks = read("app/src-tauri/src/tasks/mod.rs");
+    assert!(
+        tasks.contains(
+            "#[cfg(not(feature = \"rig\"))]\n\
+             pub(crate) use hyperme_platform::presence::MacClock as AppClock;"
+        ),
+        "a release's clock is no longer MacClock itself"
+    );
+    assert!(
+        read("app/src-tauri/src/main.rs")
+            .contains("#[cfg(all(target_os = \"macos\", feature = \"rig\"))]\nmod rig;"),
+        "the rig module is no longer compiled only with the rig feature"
+    );
+}

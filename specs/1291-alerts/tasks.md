@@ -3,9 +3,9 @@
 Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
 for. Only slice 1 is planned here; each later one is planned when it is next.
 
-**Slice 1 has not started. It starts when the coordinator says, from `master` after spec 1276's
-quiet part** (built and reviewed on `feat/1276-hyper-rules`), since both touch the presence stream
-(coordinator, 24 December 2026). Read against `master` at 79b41cb;
+**Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
+(`feat/1276-hyper-rules`), and merges after it; 1b waits for 1a's review (coordinator, 24 December
+2026). Read against `master` at 79b41cb;
 code is named by function, since lines move.
 
 ## Slice 1: an alert at the hour, and one for a to-do set late
