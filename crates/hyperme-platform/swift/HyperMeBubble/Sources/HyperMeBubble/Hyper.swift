@@ -1467,6 +1467,43 @@ struct HyperActivity: Equatable, Sendable {
     }
 }
 
+/// Appends `name` with the time to the file `HYPERME_PERF_LOG` names, once Rust has begun it, on the
+/// clock of `perf_marks.rs`; otherwise nothing. Appended as Rust does, so neither overwrites the other.
+func perfMark(_ name: String) {
+    guard let path = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"] else { return }
+    let file = Darwin.open(path, O_WRONLY | O_APPEND)
+    guard file >= 0 else { return }
+    let line = Array("\(name)\t\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".utf8)
+    _ = Darwin.write(file, line, line.count)
+    Darwin.close(file)
+}
+
+/// `perfMark(name)` two refreshes of `view`'s display after what was just drawn is handed to the
+/// render server: where the web pages take theirs (two `requestAnimationFrame`s after the content),
+/// so a native panel's time compares with a page's (spec 1049 AC-13). Nothing without
+/// `HYPERME_PERF_LOG`, or before macOS 14, which has no such link.
+@MainActor
+final class DrawnMark: NSObject {
+    private let name: String
+    private var ticks = 0
+
+    private init(_ name: String) { self.name = name }
+
+    static func write(_ name: String, in view: NSView) {
+        guard ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"] != nil, #available(macOS 14.0, *) else { return }
+        CATransaction.flush()
+        view.displayLink(target: DrawnMark(name), selector: #selector(tick(_:))).add(to: .main, forMode: .common)
+    }
+
+    @available(macOS 14.0, *)
+    @objc private func tick(_ link: CADisplayLink) {
+        ticks += 1
+        guard ticks == 2 else { return }
+        link.invalidate()
+        perfMark(name)
+    }
+}
+
 #if HYPER_SPIKE
 /// The panel's and Hyper's side in a measuring build (`HyperSpike.size`). A value of
 /// `HYPERME_HYPER_SIZE` that is not used is said on stderr at start-up (and in the spike's log).
@@ -1540,7 +1577,6 @@ final class HyperSpike {
 
     private let view: BubbleView
     private let log: FileHandle?
-    private let perfLog = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"]
     /// Keeps App Nap from deferring the phase timers (in the first run the "still" phase started
     /// 70 s late, 3 December 2026). Ended when the plan's last phase starts, since it also keeps
     /// the Mac from sleeping when idle.
@@ -1564,9 +1600,9 @@ final class HyperSpike {
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
         view.hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
         // The listening frame is handed to the render server here.
-        view.onListening = { [weak self] in
+        view.onListening = {
             CATransaction.flush()
-            self?.perfMark("hyper listening")
+            perfMark("hyper listening")
         }
         let plan: [(at: Double, name: String, mode: HyperMode, fakeLevel: Bool)]
         if Self.gatePlan {
@@ -1607,13 +1643,6 @@ final class HyperSpike {
     private func mark(_ phase: String) {
         let line = "\(phase) \(ProcessInfo.processInfo.systemUptime)\n"
         log?.write(Data(line.utf8))
-    }
-
-    private func perfMark(_ name: String) {
-        guard let perfLog, let file = FileHandle(forWritingAtPath: perfLog) else { return }
-        file.seekToEndOfFile()
-        file.write(Data("\(name)\t\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".utf8))
-        try? file.close()
     }
 }
 #else

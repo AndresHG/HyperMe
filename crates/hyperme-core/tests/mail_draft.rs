@@ -775,6 +775,60 @@ async fn ac6_prepare_reads_once_asks_once_and_sets_the_fields() {
     assert!(!debug.contains("Alex") && !debug.contains("pay"), "{debug}");
 }
 
+/// A thread whose read gives no subject and whose last mail the account sent, to Alex and to an
+/// alias of its own that only the cache knows.
+fn sent_to_an_alias() -> Value {
+    json!({"messages": [
+        {"id": "m-1", "sender": "Alex Rivera <alex@example.test>",
+         "toRecipients": ["me@example.test"], "plaintextBody": "Any news?", "labelIds": ["INBOX"]},
+        {"id": "m-2", "sender": "Me <me@example.test>",
+         "toRecipients": ["alex@example.test", "alias@example.test"],
+         "plaintextBody": "I will check.", "labelIds": ["SENT"]},
+    ]})
+}
+
+/// AC-7 (R-17): what the app sets for a Draft also uses the account's cached mail: its aliases
+/// are never recipients, its name is the one it was first seen with, and the cached subject
+/// stands in for a read without one.
+#[tokio::test]
+async fn ac7_prepare_uses_the_accounts_cached_mail() {
+    let gmail = Thread(sent_to_an_alias(), Mutex::new(0));
+    let fake = model("Hi Alex,\n\nIt is paid.");
+    let cached = [meta("Mo Doe <alias@example.test>", &[SENT])];
+    let ready = draft::prepare(&gmail, &fake, &mail_pull(), inputs(&cached))
+        .await
+        .unwrap();
+    assert_eq!(ready.fields.to, ["alex@example.test"]);
+    assert_eq!(ready.fields.subject, "Re: Invoice 1042");
+    assert_eq!(ready.fields.reply_to_message_id.as_deref(), Some("m-2"));
+    assert_eq!(ready.thread.len(), 2);
+    let asked = text_of(&fake.seen.lock().unwrap()[0].0);
+    assert!(asked.contains("for Mo Doe."), "{asked}");
+}
+
+/// Spec 507 R-8, AC-6 (the thread's half): the read alone gives a deep draft the same
+/// recipients, subject, thread and account name as a quick one, from one call; its `Debug`
+/// holds no mail text.
+#[tokio::test]
+async fn spec507_r8_the_read_half_gives_recipients_subject_and_thread() {
+    let gmail = Thread(sent_to_an_alias(), Mutex::new(0));
+    let cached = [meta("Mo Doe <alias@example.test>", &[SENT])];
+    let read = draft::read_for_reply(&gmail, &mail_pull(), "t9", "Invoice 1042", &cached)
+        .await
+        .unwrap();
+    assert_eq!(*gmail.1.lock().unwrap(), 1);
+    assert_eq!(read.account_name.as_deref(), Some("Mo Doe"));
+    let debug = format!("{read:?}");
+    for private in ["Doe", "alex", "Invoice", "check"] {
+        assert!(!debug.contains(private), "{debug}");
+    }
+    let quick = draft::prepare(&gmail, &model("Hi"), &mail_pull(), inputs(&cached))
+        .await
+        .unwrap();
+    assert_eq!(read.fields, quick.fields);
+    assert_eq!(read.thread, quick.thread);
+}
+
 /// AC-12, AC-17a (R-14a): Esc on Gmail's approval card reads nothing and asks no model.
 #[tokio::test]
 async fn ac12_no_approval_reads_nothing_and_asks_nothing() {

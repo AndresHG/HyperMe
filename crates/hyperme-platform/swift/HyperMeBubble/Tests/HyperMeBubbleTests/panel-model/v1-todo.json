@@ -28,5 +28,5 @@
   "retry": false,
   "info": null,
   "chat": null,
-  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": "", "rev": 0}
+  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": "", "rev": 0, "seen": 0}
 }

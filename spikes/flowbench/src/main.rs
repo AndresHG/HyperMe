@@ -397,6 +397,7 @@ fn samples_dir() -> PathBuf {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    refuse_closed_on_openrouter(&args)?;
     if let Some(dir) = &args.samples_dir {
         SAMPLES_DIR.set(dir.clone()).expect("set once");
     }
@@ -833,6 +834,21 @@ fn live_model(args: &Args) -> String {
         .unwrap_or_else(|| args.stt_provider.default_live_model().to_owned())
 }
 
+/// Our runs send only open-weight models through OpenRouter (`hyperme_core::own_runs`): checked
+/// for every flag that can name one, before the run reads a key or starts the relay.
+fn refuse_closed_on_openrouter(args: &Args) -> Result<()> {
+    let specs = [&args.split, &args.stage2, &args.fields, &args.mail_model]
+        .into_iter()
+        .flatten()
+        .chain([&args.classifier]);
+    commands::check_openrouter_specs(specs.map(String::as_str))?;
+    for route in &args.openrouter_route {
+        orproxy::parse_route(route)?;
+    }
+    hyperme_core::own_runs::check_endpoint(&args.llm_base_url, &args.llm_model)
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
 fn realtime_url(args: &Args) -> String {
     args.realtime_url
         .clone()
@@ -1190,5 +1206,33 @@ mod tests {
         assert_eq!(vocab_terms(&off).unwrap().len(), 1);
         assert!(Args::try_parse_from(["flowbench", "--vocab-replace", "maybe"]).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Owner's rule of 24 December 2026: every flag that can name an OpenRouter model is checked
+    /// before the run starts.
+    #[test]
+    fn every_model_flag_refuses_a_closed_model_on_openrouter() {
+        let refused = |flags: &[&str]| {
+            let args = Args::try_parse_from([&["flowbench"], flags].concat()).unwrap();
+            refuse_closed_on_openrouter(&args).is_err()
+        };
+        let closed = "openrouter:openai/gpt-6-luna:none";
+        for flag in ["--stage2", "--classifier", "--fields", "--mail-model"] {
+            assert!(refused(&[flag, closed]), "{flag}");
+        }
+        assert!(refused(&[
+            "--split",
+            "joined:openrouter:openai/gpt-6-luna:none"
+        ]));
+        assert!(refused(&["--openrouter-route", "openai/gpt-6-luna=openai"]));
+        let base = "https://openrouter.ai/api/v1";
+        assert!(refused(&["--llm-base-url", base]));
+        assert!(!refused(&[
+            "--llm-base-url",
+            base,
+            "--llm-model",
+            "openai/gpt-oss-20b"
+        ]));
+        assert!(!refused(&[]));
     }
 }
