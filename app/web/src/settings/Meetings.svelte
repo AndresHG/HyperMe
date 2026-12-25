@@ -50,7 +50,7 @@
     <div class="row" data-words="meetings sound audio recording retention days delete">
       <div class="what">
         Keep the sound<small
-          >{(asking?.keep ?? m.keep_sound) === 'until-notes' ? 'A meeting without notes keeps its sound for 30 days.' : 'Older sound is deleted.'} Sound that could not be read
+          >{(asking?.keep ?? m.keep_sound) === 'until-notes' ? 'A meeting without notes, or where one side gave no words, keeps its sound for 30 days.' : 'Older sound is deleted.'} Sound that could not be read
           stays.</small
         >
       </div>

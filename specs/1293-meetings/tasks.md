@@ -137,6 +137,7 @@ Started on 24 December 2026, before slice 1 is whole, with what needs no Mac, no
 | **2-5** (M) | **The steps in order**, one again alone, and at the next launch. Before a local model is offered for the notes: measure a long meeting on it, since a request ends at 10 minutes | AC-21 | 1b-4, 2-2, 2-3 |
 | **2-6** (L) | **What he sees:** the notes on the page, the group on To do, the ticket preview, correcting a turn | AC-22 to AC-26, AC-34 | 1d, 2-5; the design pass |
 | **2-7** (M) | **The private copy** | AC-31 | 2-5 |
+| **2-8** (M) **draft, [1503](https://github.com/AndresHG/HyperMe/pull/1503)** | **The choices in Settings** ([1502](https://github.com/AndresHG/HyperMe/issues/1502)): how long the sound is kept, with a question before a limit deletes sound now; who writes the notes; whether they are made by themselves; one line before macOS 26. The default of `cleanup` stays Off here. "On this Mac" is shown only where the file has it, and says that the server may send the text on | R-27, R-40, R-50, AC-19 and #1502's own; `e2e::the_meeting_settings_are_followed`, images, the design pass | 2-5. #1497 changes the same files: whoever merges second keeps both sides |
 
 **What 2-1 decides where the spec leaves room** (each with its test). The architect's pass of 24 December said CHANGE FIRST, with 12 points; this is how it stands after them.
 
