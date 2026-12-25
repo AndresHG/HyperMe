@@ -2091,21 +2091,21 @@ mod tests {
     }
 
     /// AC-20: the app links the bubble's Swift runtime from /usr/lib/swift only when every place
-    /// that sets the minimum macOS says 13.0. tauri-build sets the deployment target of release
+    /// that sets the minimum macOS says 14.2. tauri-build sets the deployment target of release
     /// builds from `bundle.macOS.minimumSystemVersion` (10.13 when missing), overriding
     /// .cargo/config.toml; with 10.13 the first gate copy failed at launch (3 December 2026).
     #[test]
     fn every_minimum_macos_is_the_same() {
         let tauri: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
-        assert_eq!(tauri["bundle"]["macOS"]["minimumSystemVersion"], "13.0");
+        assert_eq!(tauri["bundle"]["macOS"]["minimumSystemVersion"], "14.2");
         assert!(
             include_str!("../../../.cargo/config.toml")
-                .contains("MACOSX_DEPLOYMENT_TARGET = \"13.0\"")
+                .contains("MACOSX_DEPLOYMENT_TARGET = \"14.2\"")
         );
         assert!(
             include_str!("../../../scripts/bundle-macos.sh")
-                .contains("<key>LSMinimumSystemVersion</key><string>13.0</string>")
+                .contains("<key>LSMinimumSystemVersion</key><string>14.2</string>")
         );
     }
 }
