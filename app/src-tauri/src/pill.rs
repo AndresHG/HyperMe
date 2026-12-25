@@ -173,12 +173,18 @@ pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
     }
 }
 
+/// Whether what is on the panel stays while a dictation runs: the sheet or a card (issue 561). The
+/// words of the last dictation do not.
+pub fn stays(kind: Option<&str>) -> bool {
+    matches!(kind, Some("sheet" | "card"))
+}
+
 /// The pill for a dictation's status with `kind` on the panel (issue 561): the sheet or a card
 /// stays, whether or not Hyper is shown (owner, 6 December 2026, Q-2: "Sheet stays"); otherwise
 /// [`change_with`]. A dictation's own result (a command's, question's or edit's card) takes the
 /// panel through its card, not through this; its message goes to [`dictation_message`].
 pub fn dictation_panel(status: &Status, kind: Option<&str>, hyper_shown: bool) -> Change {
-    if matches!(kind, Some("sheet" | "card")) {
+    if stays(kind) {
         Change::Keep
     } else {
         change_with(status, hyper_shown)
@@ -211,7 +217,7 @@ pub fn dictation_message(status: &Status) -> Option<View> {
 /// Whether the provider fallback notice (spec 96, R-28) waits instead of showing: during a
 /// dictation, and while the sheet or a card is on the panel, which it would replace (issue 561).
 pub fn notice_waits(busy: bool, kind: Option<&str>) -> bool {
-    busy || matches!(kind, Some("sheet" | "card"))
+    busy || stays(kind)
 }
 
 /// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
@@ -1324,7 +1330,7 @@ pub fn on_ready(
     kind: Option<&str>,
     own_writing_shown: bool,
 ) -> Ready {
-    let taken = matches!(kind, Some("sheet" | "card")) && !own_writing_shown;
+    let taken = stays(kind) && !own_writing_shown;
     match view.draft.as_mut() {
         Some(draft) if busy || taken => {
             draft.restored = true;
