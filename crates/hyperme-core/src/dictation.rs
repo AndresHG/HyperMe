@@ -83,6 +83,10 @@ const COUNTDOWN_S: u64 = 10;
 /// A shorter limit has no countdown: it would run through most of the dictation.
 const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
 
+/// How much more sound than its window a tap may be followed by before it is over (#1485): the
+/// microphone hands its sound over a little after it was said, and not evenly.
+const TAP_SLACK: Duration = Duration::from_millis(200);
+
 /// How long the audio that waits may take to go out after the release, on top of the length
 /// recorded (#1481). It covers opening the session too: up to 35 s, and as much for the fallback.
 const SENDING: Duration = Duration::from_secs(75);
@@ -109,8 +113,9 @@ fn cleanup_deadline(words: usize, base: Duration) -> Duration {
 enum Hold {
     /// The key is down: its release stops recording, or is a tap.
     Held,
-    /// A tap: a key-down before this moment locks recording.
-    Tapped(Instant),
+    /// A tap: a key-down before this moment locks recording, unless more samples than this were
+    /// taken before it.
+    Tapped(Instant, u64),
     /// Hands-free: the next key-down stops recording.
     Locked,
 }
@@ -736,13 +741,21 @@ where
         // the longest length, which stops the microphone, comes before them. So the last words
         // are never left out, and no key is acted on before the sound that came before it.
         loop {
+            let tapped = match hold {
+                // The window's sound is past and no press came with it: the tap is over, whatever
+                // still waits. The clock below says so only with an empty queue.
+                Hold::Tapped(_, sound) if samples > sound => {
+                    stop_mic(mic);
+                    discard(history);
+                    emit(Status::Cancelled);
+                    return Flow::Ended;
+                }
+                Hold::Tapped(until, _) => Some(until),
+                _ => None,
+            };
             if over && events.is_empty() {
                 break;
             }
-            let tapped = match hold {
-                Hold::Tapped(until) => Some(until),
-                _ => None,
-            };
             tokio::select! {
                 biased;
                 // R-7: as if the key had been released (AC-5). First, so a disk slower than the
@@ -760,6 +773,7 @@ where
                     over = true;
                     broken = Some(error);
                 }
+                () = &mut warm, if warming => warming = false,
                 event = events.recv() => match event {
                     None => {
                         stop_mic(mic);
@@ -790,14 +804,18 @@ where
                     // AC-1); without one it is cancelled when the window ends (AC-2).
                     Some(Event::KeyUp) => match hold {
                         Hold::Held if start.elapsed() < settings.min_hold => {
-                            hold = Hold::Tapped(Instant::now() + settings.double_tap);
+                            let sound = (settings.double_tap + TAP_SLACK).as_millis() as u64
+                                * u64::from(CAPTURE_RATE)
+                                / 1000;
+                            hold =
+                                Hold::Tapped(Instant::now() + settings.double_tap, samples + sound);
                         }
                         Hold::Held => break,
                         // AC-3: the key is not held in hands-free.
-                        Hold::Tapped(_) | Hold::Locked => {}
+                        Hold::Tapped(..) | Hold::Locked => {}
                     },
                     Some(Event::KeyDown | Event::CommandKeyDown) => match hold {
-                        Hold::Tapped(_) => {
+                        Hold::Tapped(..) => {
                             hold = Hold::Locked;
                             emit(Status::Locked);
                         }
@@ -829,7 +847,7 @@ where
                     emit(Status::Cancelled);
                     return Flow::Ended;
                 }
-                () = &mut warm, if warming => warming = false,
+                // Last: seconds that passed while sound waited are not worth more than the sound.
                 () = sleep_until(start + settings.max_length - Duration::from_secs(left_s)),
                     if left_s > 0 =>
                 {

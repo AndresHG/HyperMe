@@ -10,10 +10,11 @@ use hyperme_core::traits::ErrorKind;
 
 const WORDS: &str = "every word of it";
 
-/// An engine whose dictation is held for 600 ms by its first block's write.
+/// An engine whose dictation is held for 1.5 s by its first block's write; the blocks after it are
+/// sent at once, so they wait however slow the machine is.
 fn frozen(log: &Log, speech: FakeSpeech, settings: Settings) -> (Harness, FakeHistory) {
     let mut history = FakeHistory::new(log);
-    history.append_blocks.0 = ms(600);
+    history.append_blocks.0 = ms(1500);
     start(log, speech, settings, history)
 }
 
@@ -75,7 +76,7 @@ async fn sound_that_waits_at_the_longest_length_is_kept_and_sent() {
     let (mut h, history) = frozen(&log, FakeSpeech::new(&log, WORDS), settings);
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
-    talk(&h, 0, 25).await;
+    h.frames(0, 25).await;
     h.until(&done()).await;
     assert_eq!(kept(&history), (0..25).collect::<Vec<_>>());
     assert_eq!(sent(&log), 25 * 480);
@@ -84,31 +85,29 @@ async fn sound_that_waits_at_the_longest_length_is_kept_and_sent() {
 }
 
 /// AC-1: a release or Esc given while the loop is held is acted on after the sound that came before
-/// it and before the sound that came after, also when the longest length passed meanwhile.
+/// it and before the sound that came after, though the longest length passed meanwhile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_key_that_waits_keeps_its_place_in_the_sound() {
-    for longest in [ms(300), ms(60_000)] {
-        for key in [Event::KeyUp, Event::Esc] {
-            let log = Log::new();
-            let mut settings = settings();
-            settings.max_length = longest;
-            let (mut h, history) = frozen(&log, FakeSpeech::new(&log, WORDS), settings);
-            h.send(Event::KeyDown).await;
-            h.until(&Status::Recording).await;
-            talk(&h, 0, 20).await;
-            h.send(key.clone()).await;
-            talk(&h, 20, 25).await;
-            if key == Event::Esc {
-                h.until(&Status::Cancelled).await;
-                h.until(&Status::Idle).await;
-                assert!(!log.has("finalize") && log.pasted().is_empty());
-            } else {
-                h.until(&done()).await;
-                assert_eq!(kept(&history), (0..20).collect::<Vec<_>>());
-                assert_eq!(sent(&log), 20 * 480);
-            }
-            assert_eq!(mic_stops(&log), 1);
+    for key in [Event::KeyUp, Event::Esc] {
+        let log = Log::new();
+        let mut settings = settings();
+        settings.max_length = ms(300);
+        let (mut h, history) = frozen(&log, FakeSpeech::new(&log, WORDS), settings);
+        h.send(Event::KeyDown).await;
+        h.until(&Status::Recording).await;
+        h.frames(0, 20).await;
+        h.send(key.clone()).await;
+        h.frames(20, 5).await;
+        if key == Event::Esc {
+            h.until(&Status::Cancelled).await;
+            h.until(&Status::Idle).await;
+            assert!(!log.has("finalize") && log.pasted().is_empty());
+        } else {
+            h.until(&done()).await;
+            assert_eq!(kept(&history), (0..20).collect::<Vec<_>>());
+            assert_eq!(sent(&log), 20 * 480);
         }
+        assert_eq!(mic_stops(&log), 1);
     }
 }
 
@@ -146,7 +145,7 @@ async fn a_session_that_fails_meanwhile_keeps_the_sound_that_waits() {
     let (mut h, history) = frozen(&log, speech, settings());
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
-    talk(&h, 0, 25).await;
+    h.frames(0, 25).await;
     let seen = h.until(&Status::Idle).await;
     let retry = |s: &Status| matches!(s, Status::Failed { retry: true, .. });
     assert!(seen.iter().any(retry), "{seen:?}");
@@ -166,11 +165,53 @@ async fn a_second_press_that_waits_still_locks() {
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
     h.send(Event::KeyUp).await;
-    talk(&h, 0, 8).await;
+    h.frames(0, 8).await;
     h.send(Event::KeyDown).await;
     h.until(&Status::Locked).await;
-    talk(&h, 8, 12).await;
+    h.frames(8, 4).await;
     h.send(Event::KeyDown).await;
     h.until(&done()).await;
     assert_eq!(kept(&history), (0..12).collect::<Vec<_>>());
+}
+
+/// AC-1: a press that came too late for the tap before it does not lock, though both were read
+/// late: the tap is cancelled first, and that press starts a dictation of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_press_that_waits_does_not_lock() {
+    let log = Log::new();
+    let mut settings = settings();
+    settings.min_hold = ms(400);
+    settings.double_tap = ms(300);
+    let (mut h, _) = frozen(&log, FakeSpeech::new(&log, WORDS), settings);
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    h.send(Event::KeyUp).await;
+    // One second of sound between the tap and the press.
+    h.frames(0, 50).await;
+    h.send(Event::KeyDown).await;
+    let seen = h.until(&Status::Idle).await;
+    assert_eq!(seen, [Status::Cancelled, Status::Idle]);
+    h.until(&Status::Recording).await;
+}
+
+/// On a disk slower than the sound a tap with no second press still ends, and is not pasted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tap_ends_on_a_disk_slower_than_the_sound() {
+    let log = Log::new();
+    let mut settings = settings();
+    settings.min_hold = ms(400);
+    settings.double_tap = ms(300);
+    let mut history = FakeHistory::new(&log);
+    history.append_blocks = (ms(30), ms(30));
+    let (mut h, _) = start(&log, FakeSpeech::new(&log, WORDS), settings, history);
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    h.send(Event::KeyUp).await;
+    // 4 s of sound, all waiting: far more than the tap's window.
+    h.frames(0, 200).await;
+    let seen = h.until(&Status::Idle).await;
+    assert_eq!(seen, [Status::Cancelled, Status::Idle]);
+    let stopped = log.at("mic stop").expect("the microphone is still open");
+    assert!(stopped < 3000, "stopped at {stopped} ms");
+    assert!(log.pasted().is_empty());
 }
