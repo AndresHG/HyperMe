@@ -978,6 +978,33 @@ enter_after_dictation_verdict() {
   alert_key_taken "$d" || bad=1
   return "$bad"
 }
+# later_digits_verdict <folder>: spec 1291 AC-20 (R-24): with an alert that holds its keys, a real 2 before
+# ⌘K reaches the fixture (before). On another, a real ⌘K opens the choices and stays the alert's (opened);
+# then a letter closes them, and both it and the 2 after it reach the fixture (letter), with nothing put
+# off (kept). On a third, ⌘K, Esc, ⌘K and 2 are all the alert's (taken) and put the to-do off an hour
+# (moved, in seconds). Says each fault.
+later_digits_verdict() {
+  local d=$1 bad=0 k moved
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  alert_keys_kept "$d" before 19 || bad=1
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  alert_keys_kept "$d" letter 0 19 || bad=1
+  if grep -q "In 1 hour" "$d/letter.txt" 2> /dev/null; then echo "the choices are still open after the letter"; bad=1; fi
+  if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "the 2 after the letter put the to-do off"; bad=1; fi
+  for k in "opened 40" "taken 40" "taken 53" "taken 19"; do
+    if ! [ -r "$d/${k% *}-keys.txt" ]; then
+      echo "no log of the fixture's keys (${k% *}-keys.txt)"
+      bad=1
+    elif got_key "$d/${k% *}-keys.txt" "${k#* }"; then
+      echo "${k% *}: the alert's key ${k#* } reached the fixture"
+      bad=1
+    fi
+  done
+  moved=$(cat "$d/moved" 2> /dev/null)
+  case "$moved" in "" | *[!0-9]*) moved=0 ;; esac
+  if [ "$moved" -lt 3500 ] || [ "$moved" -gt 3700 ]; then echo "⌘K and 2 put the to-do off by '$(cat "$d/moved" 2> /dev/null)' s, not an hour"; bad=1; fi
+  return "$bad"
+}
 
 # panel_ask_box_cursor_verdict <folder>: AC-10, #1107: a click in the ask box gives it the cursor;
 # two letters land in it, not in the fixture; ⌘2 shows Chat with the text and the cursor kept; Tab

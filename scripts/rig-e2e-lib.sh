@@ -187,6 +187,8 @@ tests="$tests alert_answers_the_first_key keys_after_a_dictation"
 # Spec 1291 slice 3b, AC-12 to AC-17, in the same start: Remind me later in Home and the quick panel.
 # The last two in this order: one starts the app again, the other moves the clock on to a Monday.
 tests="$tests put_off_from_home put_off_to_a_chosen_day put_off_from_the_panel put_off_below_the_line"
+# Slice 4, AC-20 to AC-22, in the same start: Later on the alert itself. Each starts with no open to-do.
+tests="$tests later_on_an_alert pick_a_day_from_an_alert later_at_its_time later_on_several later_done_card"
 tests="$tests put_off_comes_back_once a_due_time_by_voice_brings_it_back"
 # Slice 2c-ii, last in that start: one starts the app again twice, and AC-9 goes on to the next two
 # workdays. Then AC-11, in a start of its own (`giveway`): a card and a Draft that give way.
@@ -5577,7 +5579,7 @@ alert_verdict() {
 }
 # AC-1 (R-1, R-2), on one line of time: three to-dos due two minutes apart, so each has its own
 # answer to the first card. One is left alone until its minute on screen ends, and speaks again at
-# its time; one gets its button and one Later, the commands ↵ and Esc run, and are silent then.
+# its time; one gets its button and one Close, the commands ↵ and Esc run, and are silent then.
 todo_alerts_ahead_and_on_time() {
   local t=todo_alerts_ahead_and_on_time why a b c early ahead gone=no pressed later again b_then c_then after saw
   alert_begin
@@ -5607,7 +5609,7 @@ todo_alerts_ahead_and_on_time() {
       "the third to-do, 10 minutes before" "Return the keys" "$later" \
       "at its time, left alone before" "Due at $(date -r "$a" +%H:%M) · now" "$again" \
       "at its time, its button pressed before" nothing "$b_then" \
-      "at its time, put away with Later before" nothing "$c_then" \
+      "at its time, put away with Close before" nothing "$c_then" \
       "20 minutes after" nothing "$after")
   fi
   clear_pill
@@ -5766,7 +5768,7 @@ alert_waits_for_someone() {
   report "$t" "$why"
 }
 # AC-11 (R-6): two to-dos come with the quick panel open: the mark and no card; then one alert with
-# both once it closes, and one press of Later answers both.
+# both once it closes, and one press of Close answers both.
 everything_held_rises_as_one() {
   local t=everything_held_rises_as_one why due open lit both later saw
   alert_begin
@@ -5862,7 +5864,7 @@ up_now() { if alert_up "$1"; then pill_text | tr '\n' ' '; else echo nothing; fi
 
 # AC-6 (R-7, R-8, R-10): two to-dos, a meeting that runs and one that starts in a minute, all come
 # with the screen locked. The button joins the one that starts; the other three stay, and it is then
-# the running one's; Later, which Esc runs, ends the alert.
+# the running one's; Close, which Esc runs, ends the alert. Later on such an alert: later_on_several.
 a_mixed_alert() {
   local t=a_mixed_alert why start all rest left first second gone=no after saw
   alert_begin
@@ -5896,10 +5898,10 @@ a_mixed_alert() {
         "Planning joined, the to-dos" "Call Ana" "$rest" \
         "both joined" "Send budget" "$left" \
         "both joined, its button" "Open Today" "$left" \
-        "after Later" nothing "$after"
+        "after Close" nothing "$after"
       state_verdict "links opened by the first press" "1 0" "$first" \
         "links opened by the second" "1 1" "$second" \
-        "Later ends it" yes "$gone")
+        "Close ends it" yes "$gone")
   fi
   clear_pill
   report "$t" "$why"
@@ -6627,6 +6629,257 @@ put_off_below_the_line() {
   fi
   gone_home
   panel_close
+  clear_pill
+  report "$t" "$why"
+}
+# --- Spec 1291 slice 4: Later on the alert itself --------------------------------------------------
+# These run by clicks, as this run holds no keys; the real ⌘K, digits and Esc are the live job's.
+# later_click <words>: the alert's button, or its choice, with those words, clicked.
+later_click() {
+  [ "$(js pill "const b = [...document.querySelectorAll('button')].find((b) => !b.disabled && [...b.childNodes].some((n) => n.textContent.trim() === $(jq -n --arg t "$1" '$t')));
+    if (b) b.click(); return !!b")" = true ]
+}
+# later_items: the choices open in the alert, joined with `|`, less each one's time; empty when closed.
+later_items() { js pill "return [...document.querySelectorAll('.task.pick span')].map((s) => s.textContent.trim()).join('|')" | jq -r '. // empty' 2> /dev/null; }
+later_shows() { [ "$(later_items)" = "$1" ]; }
+# later_open <choices>: Later clicked, and those choices are there. Prints why not.
+later_open() {
+  until_n 5 later_click "Later" || { echo "no Later on the alert: $(pill_text | tr '\n' ' ')"; return 1; }
+  until_n 5 later_shows "$1" || { echo "Later shows '$(later_items)', not '$1'"; return 1; }
+}
+later_done() { page_has pill "Put off to"; }
+# AC-20 (R-7, R-20, R-24): Back leaves the alert as it was, and Close ends it: it does not return.
+# Left alone for 15 s the choices close and the alert stays. In 1 hour puts a to-do off an hour, also
+# one still ahead of its due time, which is silent then; each comes back at its new time.
+later_on_an_alert() {
+  local t=later_on_an_alert why at due ahead items back quiet shut wash_asked wash bench_asked bench on_time came bench_came saw
+  remind_begin
+  at=$(alert_due 3)
+  due=$((at + 1500))
+  ahead="At $(date -r "$due" +%H:%M 2> /dev/null)|$PANEL_REMIND_ITEMS"
+  why=$(alert_put_off "Water basil" "$at" && alert_put_off "Wash car" $((at + 300)) && alert_task "Sand bench" "$due")
+  if [ -z "$why" ]; then
+    alert_at $((at + 2)) "Water basil"
+    if why=$(later_open "$PANEL_REMIND_ITEMS"); then
+      shot pill "$t"
+      later_click "Back"
+      until_n 5 later_shows ""
+      items=$(later_items)
+      back=$(up_now "Water basil")
+      later_click "Close"
+      until_n 5 alert_down "Water basil"
+      alert_at $((at + 90)) "Water basil"; quiet=$saw
+      alert_at $((at + 302)) "Wash car"
+      why=$(later_open "$PANEL_REMIND_ITEMS")
+    fi
+  fi
+  if [ -z "$why" ]; then
+    sleep 12
+    until_n 8 later_shows ""
+    shut=$(later_items)$(up_now "Wash car")
+    if why=$(later_open "$PANEL_REMIND_ITEMS"); then
+      wash_asked=$(alert_now)
+      later_click "In 1 hour"
+      until_n 10 remind_is_not "Wash car" $((at + 300))
+      wash=$(remind_at "Wash car")
+      clear_pill
+      alert_at $((due - 598)) "Sand bench"
+      why=$(later_open "$ahead")
+    fi
+  fi
+  if [ -z "$why" ]; then
+    bench_asked=$(alert_now)
+    later_click "In 1 hour"
+    until_n 10 remind_is_not "Sand bench" none
+    bench=$(remind_at "Sand bench")
+    clear_pill
+    alert_at $((due + 2)) "Sand bench"; on_time=$saw
+    if is_number "$wash" && is_number "$bench"; then
+      alert_at $((wash + 2)) "Wash car"; came=$saw
+      clear_pill
+      alert_at $((bench + 2)) "Sand bench"; bench_came=$saw
+    fi
+    why=$(remind_verdict "In 1 hour" +3600 "$wash_asked" "$wash" \
+        "In 1 hour, ahead of its due time" +3600 "$bench_asked" "$bench"
+      state_verdict "the choices after Back" "" "$items"
+      alert_verdict "the alert after Back" "Open Today" "$back" \
+        "closed, a minute and a half after its time" nothing "$quiet" \
+        "15 s after Later, the choices gone" "Wash car" "$shut" \
+        "put off, at its due time" nothing "$on_time" \
+        "an hour later" "Back now" "$came" \
+        "the other, an hour later" "Sand bench" "$bench_came"
+      state_verdict "15 s after Later, the choices" no "$(says "$shut" "In 1 hour")")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-20 (R-25): "Pick a day and time" opens the quick panel with the field on that to-do. Closed
+# without a day, the alert is back; "jueves" puts it off to that day at 9:00, and it is gone.
+pick_a_day_from_an_alert() {
+  local t=pick_a_day_from_an_alert why at line cursor=no kept back asked day after wanted="When to remind you of Trim fern"
+  remind_begin
+  mkdir -p "$work/panel"
+  at=$(alert_due 3)
+  why=$(alert_put_off "Trim fern" "$at")
+  if [ -z "$why" ]; then
+    alert_at $((at + 2)) "Trim fern"
+    if why=$(later_open "$PANEL_REMIND_ITEMS"); then
+      later_click "Pick a day and time"
+      until_n 10 box_line_is "$wanted"
+      line=$(panel_text "$work/panel/tree.jsonl" ask-line)
+      until_n 5 box_focused && cursor=yes
+      panel_keep "$t"
+      panel_close
+      back=$(alert_reads "Trim fern")
+      kept=$(remind_at "Trim fern")
+      why=$(later_open "$PANEL_REMIND_ITEMS")
+    fi
+  fi
+  if [ -z "$why" ]; then
+    later_click "Pick a day and time"
+    until_n 10 box_line_is "$wanted" || why="no field on the to-do the second time"
+    asked=$(alert_now)
+    ask_submit "jueves"
+    until_n 10 remind_is_not "Trim fern" "$at"
+    day=$(remind_at "Trim fern")
+    panel_close
+    after=$(alert_reads "Trim fern")
+    [ -n "$why" ] || why=$(state_verdict "the box asks" "$wanted" "$line" \
+        "the cursor in the box" yes "$cursor" \
+        "closed without a day, it keeps" "$at" "$kept"
+      alert_verdict "closed without a day" "Back now" "$back" \
+        "put off to a day" nothing "$after"
+      remind_verdict "jueves" "thursday 09:00" "$asked" "$day")
+  fi
+  panel_close
+  clear_pill
+  report "$t" "$why"
+}
+# AC-21 (R-20): on the alert ahead the first choice is its own time, with 0; it writes nothing to the
+# to-do, the alert goes, and there is another at that time.
+later_at_its_time() {
+  local t=later_at_its_time why due first gone=no kept on_time saw
+  remind_begin
+  due=$(alert_due 20)
+  first="At $(date -r "$due" +%H:%M 2> /dev/null)"
+  why=$(alert_task "Cut keys" "$due")
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Cut keys"
+    why=$(later_open "$first|$PANEL_REMIND_ITEMS")
+  fi
+  if [ -z "$why" ]; then
+    kept="$(js pill "return document.querySelector('.task.pick kbd').textContent" | jq -r '. // empty')"
+    later_click "$first"
+    until_n 10 alert_down "Cut keys" && gone=yes
+    kept="$kept $(remind_at "Cut keys")"
+    alert_at $((due + 2)) "Cut keys"; on_time=$saw
+    why=$(state_verdict "its digit, and its reminder after" "0 none" "$kept" "the alert gone" yes "$gone"
+      alert_verdict "at its time" "Due at $(date -r "$due" +%H:%M) · now" "$on_time")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# later_mixed <s> <meeting> <to-do…>: that meeting, which starts then, and to-dos that came back in the
+# minutes before, first to last, up as one alert 55 s before it, on an unlock. Leaves in the caller's
+# `why` why not; never run in $( ), which would lose the move of the clock.
+later_mixed() {
+  local start=$1 meeting=$2 title n=0
+  shift 2
+  why=""
+  for title in "$@"; do
+    n=$((n + 60))
+    why="$why$(alert_put_off "$title" $((start - 360 + n)))"
+  done
+  why="$why$(alert_meeting "$meeting" "$start")"
+  [ -n "$why" ] || presence locked || why="the rig did not take the lock"
+  [ -z "$why" ] || return 0
+  alert_go $((start - 55))
+  presence unlocked
+  until_n 10 alert_up "$meeting" || why="no alert of '$meeting': $(pill_text | tr '\n' ' ')"
+}
+# AC-22, AC-6 (R-7, R-23): an alert of three to-dos and a meeting, 20 s on the screen: Later puts the
+# three off, and once the Done card has run out the meeting is up alone, for the rest of its minute and
+# not another whole one. An hour later the three are back together.
+later_on_several() {
+  local t=later_on_several why start began used=0 done_says back lasted=0 at together saw
+  remind_begin
+  start=$(alert_due 15)
+  later_mixed "$start" "Budget call" "Dig bed" "Buy soil" "Mow lawn"
+  if [ -z "$why" ]; then
+    began=$(date +%s)
+    sleep 20
+    why=$(later_open "$PANEL_REMIND_ITEMS")
+    used=$(($(date +%s) - began))
+  fi
+  if [ -z "$why" ]; then
+    later_click "In 1 hour"
+    until_n 5 later_done
+    done_says=$(pill_text | tr '\n' ' ')
+    shot pill "$t"
+    until_n 15 alert_up "Budget call"
+    began=$(date +%s)
+    back=$(up_now "Budget call")
+    until_n 75 alert_down "Budget call"
+    lasted=$(($(date +%s) - began))
+    at=$(remind_at "Dig bed")
+    if is_number "$at"; then alert_at $((at + 2)) "3 to-dos"; together=$saw; fi
+    why=$(alert_verdict "once put off" "Put off to $(date -r "$at" +%H:%M 2> /dev/null)" "$done_says" \
+        "its to-dos" "Dig bed, Buy soil, and 1 more" "$done_says" \
+        "after the Done card" "Join" "$back" \
+        "an hour later" "and 1 more" "$together"
+      state_verdict "after the Done card, the to-dos" no "$(says "$back" "Dig bed")" \
+        "the three come back together" "$at $at" "$(remind_at "Buy soil") $(remind_at "Mow lawn")" \
+        "the meeting's minute: $used s before and $lasted s after" yes "$([ $((used + lasted)) -le 75 ] && echo yes || echo no)")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-22 (R-7, R-16, R-23): ⌘Z on the Done card, by its button, brings the three back as they were,
+# with no alert of them, and the meeting is up again; Close ends it. Then a dictation in the Done
+# card's 5 seconds: its words are pasted, the to-do stays put off, and the meeting is back after both.
+later_done_card() {
+  local t=later_done_card why start before undone back gone=no inserts at kept pasted after asked title
+  remind_begin
+  start=$(alert_due 15)
+  later_mixed "$start" "Team call" "Pack bag" "Book taxi" "Print pass"
+  before="$(remind_state "Pack bag"), $(remind_state "Book taxi"), $(remind_state "Print pass")"
+  [ -n "$why" ] || why=$(later_open "$PANEL_REMIND_ITEMS")
+  if [ -z "$why" ]; then
+    later_click "In 1 hour"
+    until_n 5 later_done || why="no Done card: $(pill_text | tr '\n' ' ')"
+    at=$(remind_at "Print pass")
+    later_click "Undo" || why="${why:-no Undo on the Done card}"
+    until_n 10 remind_is_not "Print pass" "$at"
+    undone="$(remind_state "Pack bag"), $(remind_state "Book taxi"), $(remind_state "Print pass")"
+    back=$(alert_reads "Team call")
+    later_click "Close"
+    until_n 5 alert_down "Team call" && gone=yes
+  fi
+  if [ -z "$why" ]; then
+    for title in "Pack bag" "Book taxi" "Print pass"; do task_act "$(task_id "$title")" drop; done
+    start=$(alert_due 15)
+    later_mixed "$start" "Client call" "Oil lock"
+    inserts=$(insert_times | grep -c .)
+    [ -n "$why" ] || why=$(later_open "$PANEL_REMIND_ITEMS")
+  fi
+  if [ -z "$why" ]; then
+    asked=$(alert_now)
+    later_click "In 1 hour"
+    until_n 5 later_done || why="no Done card before the dictation: $(pill_text | tr '\n' ' ')"
+    key_pressed || why="${why:-the rig sent no press}"
+    until_n 20 inserts_kept $((inserts + 1))
+    pasted=$(insert_verdict $((inserts + 1)))
+    until_n 30 alert_up "Client call"
+    after=$(up_now "Client call")
+    kept=$(remind_at "Oil lock")
+    [ -n "$why" ] || why=$(state_verdict "after ⌘Z" "$before" "$undone" \
+        "after ⌘Z, the alert names a to-do" no "$(says "$back" "Pack bag")" \
+        "Close ends the meeting's alert" yes "$gone" \
+        "the dictation" "" "$pasted" \
+        "after the dictation, the alert names the to-do" no "$(says "$after" "Oil lock")"
+      alert_verdict "after ⌘Z" "Join" "$back" "after the dictation" "Join" "$after"
+      remind_verdict "put off, after the dictation" +3600 "$asked" "$kept")
+  fi
   clear_pill
   report "$t" "$why"
 }
@@ -7969,6 +8222,8 @@ start_of() {
     an_alert_outlives_a_restart | morning_card_counts_as_the_alert) echo cards ;;
     an_alert_never_covers_an_answer | a_join_passes_a_draft_and_no_word_is_lost) echo giveway ;;
     put_off_from_home | put_off_to_a_chosen_day | put_off_from_the_panel) echo cards ;;
+    later_on_an_alert | pick_a_day_from_an_alert | later_at_its_time) echo cards ;;
+    later_on_several | later_done_card) echo cards ;;
     put_off_below_the_line | put_off_comes_back_once | a_due_time_by_voice_brings_it_back) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;

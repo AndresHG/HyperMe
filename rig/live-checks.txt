@@ -117,6 +117,10 @@ live::first_key_goes_to_the_app
 # pasted into the fixture, the alert is up taking clicks only, and a real ↵ reaches the fixture; 40 s
 # later a real ↵ joins the next alert's meeting.
 live::enter_after_a_dictation_goes_to_the_app
+# Spec 1291 AC-20 (slice 4, R-24): with a to-do's alert holding its keys, a real 2 before ⌘K reaches the
+# fixture; after a real ⌘K a letter closes the choices and reaches it, and so does the next 2, which puts
+# nothing off; on another alert ⌘K, Esc, ⌘K and 2 put the to-do off an hour and none reaches the fixture.
+live::digits_reach_the_app
 # Spec 1049 AC-10, #1107 (slice 5): a real click in the ask box gives it the cursor; real letters
 # land in it, not in the fixture; ⌘2 shows Chat with the text and cursor kept; Tab and ⌘4 do
 # nothing; Esc lets the box go with its text kept; a second Esc closes; after three closes and

@@ -1771,8 +1771,11 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 #               came first, ↵ still does (keyed); another alert, told the pointer came first, takes ↵
 #   dictation/  a time to join during a dictation: its words are pasted, ↵ reaches the fixture and
 #               the alert stays (after); 40 s later another alert takes ↵
+#   later/      Later on the alert of a to-do (AC-20, R-24): a digit before ⌘K reaches the fixture
+#               (before); ⌘K is the alert's (opened), then a letter and a digit are the fixture's
+#               (letter); on another alert ⌘K, Esc, ⌘K and 2 are the alert's (taken)
 alert_keys="$work/alert-keys"
-mkdir -p "$alert_keys"/{first,dictation}
+mkdir -p "$alert_keys"/{first,dictation,later}
 data_dir="$work/alert-keys/data"
 # alert_press <folder> <moment> <key…>: those real keys, the fixture's log of them and the alert's
 # words after them. 3 s first and last: a card that rises as somebody types holds no keys.
@@ -1848,6 +1851,31 @@ text = \"$cleaned\""; then
   alert_press "$d" taken return
   links_opened "$title" > "$d/joined"
   clear_pill
+
+  # AC-20: Later on the alert, and its digits.
+  d="$alert_keys/later"
+  front
+  at=$(alert_due 3)
+  said=$(for n in 0 1 2; do alert_put_off "Task $n" $((at + n * 300)); done)
+  if [ -n "$said" ]; then say "#   run 2i: $said"; else echo yes > "$d/started"; fi
+  title="Task 0"
+  alert_at $((at + 2)) "$title"
+  alert_press "$d" before 2
+  clear_pill
+  title="Task 1"
+  alert_at $((at + 302)) "$title"
+  # The choices stay for 15 s: the letter comes about 7 s after ⌘K.
+  alert_press "$d" opened cmd_k
+  alert_press "$d" letter a 2
+  if remind_is "$title" $((at + 300)); then echo yes > "$d/kept"; fi
+  clear_pill
+  title="Task 2"
+  alert_at $((at + 602)) "$title"
+  from=$(alert_now)
+  alert_press "$d" taken cmd_k escape cmd_k 2
+  moved=$(remind_at "$title")
+  if is_number "$moved"; then echo $((moved - from)) > "$d/moved"; fi
+  clear_pill
   stop
 else
   stop
@@ -1857,6 +1885,7 @@ data_dir=""
 fx "clear"
 report_check first_key_goes_to_the_app first_key_verdict "$alert_keys/first"
 report_check enter_after_a_dictation_goes_to_the_app enter_after_dictation_verdict "$alert_keys/dictation"
+report_check digits_reach_the_app later_digits_verdict "$alert_keys/later"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
