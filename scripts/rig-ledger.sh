@@ -33,6 +33,10 @@
 #                      `not ok <case>` or `ok <case> # SKIP` (or `# TODO`: not run), and
 #                      `# exit <code>` last
 #
+# A run cut in parts leaves one folder per part, `<name>-<k>of<n>`, each with a <name>.tap whose
+# first line is `# <name>` (e2e-1of2 and e2e-2of2; issue 1496). A part that is not there, for the
+# commit asked for, makes the whole run a failed one.
+#
 # --from-ci <sha> downloads the `rig-reports-<runner>` artifacts of the newest finished CI run of
 # that commit (a pull request's head, or a commit of master) into target/rig-reports-ci/<sha>/,
 # then judges them as above, for that commit.
@@ -524,6 +528,7 @@ def gather(reports, want, root):
     if not os.path.isdir(reports):
         res.notes.append(f"no reports at {reports}")
         return res
+    parts = {}  # (name, how many) -> the parts read, of a run cut in parts (issue 1496)
     for runner in sorted(os.listdir(reports)):
         folder = os.path.join(reports, runner)
         if not os.path.isdir(folder):
@@ -537,6 +542,11 @@ def gather(reports, want, root):
         if hit:  # the folder ran on a merge commit made from the commit asked for
             where += f", the merge commit of {short(commits[hit])}"
             res.merges.add(tested)
+        part = re.fullmatch(r"(.+)-(\d+)of(\d+)", runner)
+        if part and hit is not None:
+            there = parts.setdefault((part.group(1), int(part.group(3))), set())
+            if os.path.isfile(os.path.join(folder, part.group(1) + ".tap")):
+                there.add(int(part.group(2)))
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
             if name in ("commit", "run") or not os.path.isfile(path):
@@ -557,6 +567,9 @@ def gather(reports, want, root):
                 read_tap(path, runner, where, res)
             else:
                 res.notes.append(f"{runner}/{name}: not read, no known kind of report")
+    for (run_name, count), there in parts.items():
+        for k in sorted(set(range(1, count + 1)) - there):
+            res.add(run_name + "::(script)", run_name, "failed", f"{run_name}, part {k} of {count} left no report")
     return res
 
 

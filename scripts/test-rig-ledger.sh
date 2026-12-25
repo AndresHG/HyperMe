@@ -1188,6 +1188,35 @@ status=0
 sh "$ledger" --root "$S" --reports "$work/stand-ci" --runner linux --record-shell "$S/scripts/test-junk.sh" > /dev/null 2>&1 || status=$?
 if [ "$status" -eq 2 ]; then ok "T-2 AC-1 a record refuses a folder whose tested commit is another"; else not_ok "T-2 AC-1 a record refuses a folder whose tested commit is another"; fi
 
+# Issue 1496, AC-3: a report that comes in parts, one runner folder each (`e2e-1of2`, `e2e-2of2`). A
+# part that was lost, or left no report, makes the run a failed one: `e2e::*` cannot pass on the
+# part that is there, and a test of the lost part is not run.
+P="$work/parts"
+mkdir -p "$P/specs/5-parts"
+# shellcheck disable=SC2016 # the backquotes are the spec's own
+printf -- '- **AC-1** In the first half. `[check: e2e::in_one]`\n- **AC-2** In the second. `[check: e2e::in_two]`\n- **AC-3** All. `[check: e2e::*]`\n' > "$P/specs/5-parts/spec.md"
+part() { # <folder> <commit> <test, or empty for a run lost before its report>
+  mkdir -p "$P/reports/$1"
+  echo "$2" > "$P/reports/$1/commit"
+  if [ -n "$3" ]; then printf '# e2e\nok %s\n# exit 0\n' "$3" > "$P/reports/$1/e2e.tap"; fi
+}
+judge_parts() { sh "$ledger" --root "$P" --reports "$P/reports" --no-github --commit "$C" "$P/specs/5-parts" > "$P/out" 2>&1 || true; }
+part e2e-1of2 "$C" in_one
+part e2e-2of2 "$C" in_two
+judge_parts
+expect "1496 AC-3 both halves there: the first's test passed" "$P/out" AC-1 passed
+expect "1496 AC-3 both halves there: the second's test passed" "$P/out" AC-2 passed
+expect "1496 AC-3 both halves there: all of them passed" "$P/out" AC-3 passed
+for lost in gone unwritten stale; do
+  rm -r "$P/reports/e2e-2of2"
+  case "$lost" in unwritten) part e2e-2of2 "$C" "" ;; stale) part e2e-2of2 "$D" in_two ;; esac
+  judge_parts
+  expect "1496 AC-3 the second half's report $lost: its test is not run" "$P/out" AC-2 "not run"
+  expect "1496 AC-3 the second half's report $lost: the run failed" "$P/out" AC-3 failed
+  has "1496 AC-3 the second half's report $lost: the ledger says which half" "$P/out" "part 2 of 2 left no report"
+  part e2e-2of2 "$C" ""
+done
+
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed" >&2
   exit 1
