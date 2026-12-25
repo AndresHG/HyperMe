@@ -7529,12 +7529,13 @@ call_off() { rig_post "/rig/call/end/$CALL_APP" | jq -e '.ended == true' > /dev/
 # meeting_on <s|off>: HyperMe has recorded a meeting for that many seconds, or records none now.
 meeting_on() { rig_post "/rig/call/meeting/$1" | jq -e --arg s "$1" '.meeting == $s' > /dev/null 2>&1; }
 # AC-32 (R-60). A call holds a to-do and a reminder, with Hyper's mark lit, while a meeting comes at
-# its time, alone; the end of the call brings both in one alert. A second one starts with an alert up,
-# which goes, and is back an hour after its moment with the call still on. A third ends with the screen
-# locked: its to-do is there on the unlock. Then HyperMe records a meeting, with no app on the
+# its time, alone; the end of the call brings both in one alert. With an alert up, an app 20 s on the
+# microphone changes nothing; at its 30 s the alert goes, with no reading to say so, and is back when the
+# app lets go. Then a call starts with that alert up: it goes, and is back an hour after its moment
+# with the call still on. Another ends with the screen locked: its to-do is there on the unlock. Then HyperMe records a meeting, with no app on the
 # microphone (spec 1293 R-11): a call at once, until it ends. What is no call at all is alerts::what_is_a_call's.
 a_call_holds_todos() {
-  local t=a_call_holds_todos why due start held asked lit board ended up cut=no waits hour quiet locked back recorded stopped saw
+  local t=a_call_holds_todos why due start held asked lit board ended up soon grown=no after cut=no waits hour quiet locked back recorded stopped saw
   remind_begin
   due=$(alert_due 12)
   start=$((due - 240))
@@ -7556,7 +7557,13 @@ a_call_holds_todos() {
   fi
   if [ -z "$why" ]; then
     alert_at $((due + 2)) "Call Ana"; up=$saw
-    call_on 40 || why="the rig did not start the second call"
+    call_on 20 || why="the rig did not start the 20 seconds"
+    sleep 3
+    soon=$(alert_reads "Call Ana")
+    until_n 15 alert_down "Call Ana" && grown=yes
+    call_off || why="${why}the rig did not end the call of 20 seconds"
+    after=$(alert_reads "Call Ana")
+    call_on 40 || why="${why}the rig did not start the second call"
     until_n 5 alert_down "Call Ana" && cut=yes
     alert_at $((due + 3480)) "Call Ana"; waits=$saw
     alert_at $((due + 3690)) "Call Ana"; hour=$saw
@@ -7590,6 +7597,8 @@ a_call_holds_todos() {
       "the call over" "2 to-dos" "$ended" \
       "the call over, the reminder too" "Pack bag" "$ended" \
       "before the second call" "Call Ana" "$up" \
+      "an app 23 s on the microphone" "Call Ana" "$soon" \
+      "its call over" "Call Ana" "$after" \
       "58 minutes held" nothing "$waits" \
       "an hour held, the call still on" "Call Ana" "$hour" \
       "in the third call" nothing "$quiet" \
@@ -7599,6 +7608,7 @@ a_call_holds_todos() {
       "the meeting over" "Book table" "$stopped"
     state_verdict "Hyper's mark in a call" true "$lit" \
       "the meeting's card names a to-do" no "$(says "$board" "Also:")" \
+      "the card that was up goes at the 30 s" yes "$grown" \
       "the card that was up goes with the second call" yes "$cut")
   # As the tests after this one need them, whatever happened.
   call_off
