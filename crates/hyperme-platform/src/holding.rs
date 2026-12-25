@@ -93,7 +93,7 @@ pub(crate) fn read(
     keep: impl Fn(&Row) -> bool,
 ) -> Result<Vec<Row>> {
     let mut query = db.prepare(&format!("SELECT * FROM \"{table}\" {filter}"))?;
-    let names: Vec<String> = query.column_names().iter().map(|&n| n.to_owned()).collect();
+    let names: Vec<String> = query.column_names().map(str::to_owned).collect();
     let (mut rows, mut all) = (query.query(params)?, Vec::new());
     while let Some(found) = rows.next()? {
         let cell = |(n, name): (usize, &String)| found.get(n).map(|value| (name.clone(), value));
