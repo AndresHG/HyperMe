@@ -30,6 +30,7 @@ pub mod llm;
 pub mod mail;
 pub mod meeting;
 pub mod meeting_access;
+pub mod meeting_card;
 pub mod meeting_notes;
 pub mod meeting_steps;
 pub mod meeting_store;
