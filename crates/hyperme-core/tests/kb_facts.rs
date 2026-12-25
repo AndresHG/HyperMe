@@ -2811,7 +2811,7 @@ fn two_homes_that_agree() {
     let mut now = was.clone();
     now[0] = now[0].replace("- runs", "- leads");
     let leads = RUNS.replace("runs", "leads");
-    let (_, all) = three(&was, &now);
+    let (_, all) = round(&was, &now, None);
     assert_eq!(
         lines_with(&all, "f8d1x0m4rt"),
         [(); 3].map(|()| vec![leads.clone()])
