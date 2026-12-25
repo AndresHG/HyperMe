@@ -299,6 +299,7 @@ fn summary_said(steps: Vec<String>) -> Said {
         trace_key: None,
         retry_of: None,
         account: Some("google:personal".to_owned()),
+        again: None,
     }
 }
 

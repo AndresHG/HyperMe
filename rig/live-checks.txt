@@ -124,6 +124,11 @@ live::panel_click_outside_every_way
 # it opened again; then ⌥Space, a click on Hyper, and a real letter reaches the fixture. The race
 # itself lasts milliseconds: the unit tests of #1271 force it, this shows the app holds together.
 live::panel_closes_and_opens_again
+# #1559: HyperMe's own key filter goes as Escape, or a typed key, ends it, and a real release or press
+# of the mouse, or another key's release, sent within 0.8 ms behind that key is never lost, up to
+# 12 times each; Escape taken by the filter never reaches another app, one 5 ms later does, and a
+# filter made at once behind another takes its own.
+live::closing_keys_lose_no_click
 # #1251: a Draft picked while Hyper glides home, before the panel followed, opens beside Hyper.
 live::panel_draft_follows_hyper
 # Spec 1049 AC-12: the open panel and a grown mail row match their approved images in rig/look/.
@@ -149,6 +154,8 @@ live::quitting_puts_the_clipboard_back
 # #1498 AC-3, AC-4: a dictation still being written when HyperMe ends is neither pasted nor copied,
 # and the next start has it in History as failed.
 live::ending_pastes_nothing
+# #1567: a card that left the selected text out: a real ⇧↵ sends the text, and not before.
+live::shift_return_includes_the_selected_text
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).

@@ -1308,6 +1308,105 @@ async fn a_command_over_a_selection_takes_it_as_this() {
     assert!(position(&log, "command: ").is_none());
 }
 
+/// Issue 1567 AC-1 (spec 27 R-30, spec 271 R-14): with text selected, a command or a question
+/// whose words do not refer to it takes none of it, in both languages; words that may mean it
+/// take none either, and a command says so. Words that do refer to it still take it.
+#[tokio::test(start_paused = true)]
+async fn the_selection_goes_only_with_words_that_refer_to_it() {
+    let sent = format!(" | selection {SELECTED:?}");
+    let left_out = " | selection left out".to_owned();
+    for (said, want) in [
+        ("remind me to call the dentist this Friday", String::new()),
+        ("recuérdame llamar al dentista esta tarde", String::new()),
+        ("create a ticket for that", left_out.clone()),
+        ("crea un ticket con eso", left_out),
+        ("create a ticket for this paragraph", sent.clone()),
+        ("crea un ticket con lo seleccionado", sent),
+    ] {
+        let log = Log::new();
+        let edits = FakeEdits {
+            commands: Some(FakeCommands {
+                log: log.clone(),
+                ran: Some(Ran::Taken),
+            }),
+            ..FakeEdits::on(FakeSelection::text(&log, SELECTED))
+        };
+        let mut h = engine(&log, &format!("Hyper, {said}"), edits);
+        dictate(&h).await;
+        h.until(&Status::Acted).await;
+        assert!(
+            log.has(&format!(
+                "command: {said} | words Hyper, {said} | id Some(1) | app Some(\"TextEdit\"){want}"
+            )),
+            "{said}: {:?}",
+            log.entries()
+        );
+    }
+    for (said, want) in [
+        ("what's on today?", None),
+        ("¿qué tengo hoy?", None),
+        ("what does that mean?", None),
+        ("what does this mean?", Some(SELECTED)),
+        ("¿qué significa esto?", Some(SELECTED)),
+    ] {
+        let log = Log::new();
+        let edits = with_questions(
+            &log,
+            FakeSelection::text(&log, SELECTED),
+            Some(Asked::Answered),
+        );
+        let mut h = engine(&log, &format!("Hyper, {said}"), edits);
+        dictate(&h).await;
+        h.until(&Status::Answered).await;
+        assert!(
+            log.has(&format!(
+                "question: {said} | id Some(1) | selection {want:?} | app Some(\"TextEdit\")"
+            )),
+            "{said}: {:?}",
+            log.entries()
+        );
+    }
+}
+
+/// Issue 1567 AC-1: a question found out only after the first model call follows the same rule,
+/// as a command and as the question it turns out to be.
+#[tokio::test(start_paused = true)]
+async fn a_command_found_to_be_a_question_follows_the_same_rule() {
+    for (said, want) in [
+        ("remind me what is on this Friday", None),
+        ("remind me what this paragraph means", Some(SELECTED)),
+    ] {
+        let log = Log::new();
+        let edits = FakeEdits {
+            commands: Some(FakeCommands {
+                log: log.clone(),
+                ran: Some(Ran::Question),
+            }),
+            ..with_questions(
+                &log,
+                FakeSelection::text(&log, SELECTED),
+                Some(Asked::Answered),
+            )
+        };
+        let mut h = engine(&log, &format!("Hyper, {said}"), edits);
+        dictate(&h).await;
+        h.until(&Status::Answered).await;
+        let entries = log.entries();
+        let as_command = entries.iter().find(|e| e.starts_with("command: ")).unwrap();
+        assert_eq!(
+            as_command.contains(SELECTED),
+            want.is_some(),
+            "{as_command}"
+        );
+        assert!(
+            log.has(&format!(
+                "question: {said} | id Some(1) | selection {want:?} | app Some(\"TextEdit\")"
+            )),
+            "{entries:?}"
+        );
+    }
+}
+
 /// AC-B1 (review of PR 355): when the app cannot say what is selected, a command with a keyword
 /// goes to the handler with no ⌘C; one without a keyword goes once the copy finds nothing.
 #[tokio::test(start_paused = true)]
@@ -1423,6 +1522,48 @@ async fn the_command_key_routes_without_the_name() {
     })
     .await;
     assert!(position(&log, "command: ").is_none());
+}
+
+/// #1486 AC-1: Esc while a slow app still says what is selected: the words are heard and not yet
+/// known to be an edit, so they can be undone.
+#[tokio::test(flavor = "multi_thread")]
+async fn esc_during_a_slow_selection_read_can_be_undone() {
+    let log = Log::new();
+    let mut selection = FakeSelection::text(&log, SELECTED);
+    selection.probe_delay = ms(1500);
+    let mut h = engine(&log, "hello there", FakeEdits::on(selection));
+    dictate(&h).await;
+    while !log.has("final transcript") {
+        tokio::time::sleep(ms(5)).await;
+    }
+    h.send(Event::Esc).await;
+    h.until(&Status::CancelledKept { id: 1 }).await;
+    assert!(log.pasted().is_empty());
+}
+
+/// #1486 AC-4: Esc after the command key deletes the dictation, as before: its words were a
+/// command, and Undo would paste them.
+#[tokio::test(start_paused = true)]
+async fn esc_after_the_command_key_offers_no_undo() {
+    let log = Log::new();
+    let mut speech = FakeSpeech::new(&log, "remind me to call the dentist");
+    speech.finish_delay = ms(300);
+    let mut h = Harness::with_edits(
+        &log,
+        speech,
+        FakeCleanup::new(&log, "x"),
+        FakeFocus::textedit(),
+        with_commands(&log, Some(Ran::Taken), None),
+    );
+    h.send(Event::CommandKeyDown).await;
+    h.frames(0, 3).await;
+    tokio::time::sleep(ms(400)).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Transcribing).await;
+    h.send(Event::Esc).await;
+    let seen = h.until(&Status::Idle).await;
+    assert_eq!(seen, [Status::Cancelled, Status::Idle]);
+    assert!(log.has("history discard 1"), "{:?}", log.entries());
 }
 
 /// Spec 381 slice 5 (R-21, R-23; second review of PR 521): with nothing selected, "summarize

@@ -68,6 +68,9 @@ tests="$tests a_spoken_command_reaches_only_the_commands_host"
 # Spec 1037 AC-13: in `auto`, the Commands model is set under Advanced; it ends on Automatic, as
 # the tests above found it.
 tests="$tests the_commands_model_is_set_under_advanced"
+# #1567 (spec 27 R-30): with text selected, a spoken command sends it to the model only when its
+# words refer to it, in a start of its own (`selected`) that speaks three commands.
+tests="$tests the_selected_text_goes_only_when_the_words_refer_to_it"
 # #1086 (the owner: "Sí, con botón"): the "no key" card's button opens the Voice commands key
 # box, in a start of its own (`nokey`) whose Commands provider has no key.
 tests="$tests the_no_key_card_opens_the_key_box"
@@ -125,15 +128,20 @@ tests="$tests panel_chat_empty"
 # #1333: History with history off lists the failed dictations a page at a time, in a start of its
 # own (`historyoff`) whose config the run turns history off in, over a seeded store.
 tests="$tests history_off_loads_in_pages"
+# #1486, #1539: with history off, nothing of a cancelled dictation is left once Undo is over. The
+# same start, last.
+tests="$tests a_cancelled_dictation_leaves_nothing_with_history_off"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
 # Spec 1049 AC-7 (5.7, R-9; slice 4's mutants): Dictations follows a dictation that ends while it
 # shows, and an opening on Dictations reads first; the same start, after the test above.
 tests="$tests panel_dictations_follow_new_ones"
-# Issue 1261: "Retry last dictation" in the menu-bar menu, last in the same start, since it ends on
-# a dictation of its own.
+# Issue 1261: "Retry last dictation" in the menu-bar menu, in the same start after the panel's,
+# since it ends on a dictation of its own.
 tests="$tests a_failed_dictation_offers_retry_in_the_menu"
+# #1486: Esc once the key is released, then Undo; and with no Undo. The same start, last.
+tests="$tests esc_after_the_release_can_be_undone"
 # Spec 1049 slice 5 (AC-7's Chat part, AC-10, AC-10a, #1107), in a start of its own (`chat`): a
 # thread asked through the box, the clicks on it, Retry after a failed read of it, a typed question
 # streaming, a typed command's card, a dictation into the box, ⌘↑ on each tab, and, last, ↵ in the
@@ -178,6 +186,10 @@ tests="$tests an_old_length_limit_is_raised"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
+# #1481 AC-1, AC-2: speech stops reading in the middle of a dictation, in a start of its own
+# (`stall`, Hyper hidden, a limit of 18 s): the release, Esc and the limit still end it.
+tests="$tests a_stalled_dictation_ends_at_the_release a_stalled_dictation_ends_at_its_limit"
+tests="$tests esc_ends_a_stalled_dictation"
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
 # System Settings and a save panel come to the front.
 tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
@@ -604,6 +616,107 @@ a_dictation_at_its_limit_counts_down() {
 # The same hands-free, 30 s after the first ended: the pill keeps its hands-free look.
 a_hands_free_dictation_counts_down() {
   counts_down a_hands_free_dictation_counts_down locked countdown-hands-free 2
+}
+
+# --- Issue 1481: speech stops reading in the middle of a dictation --------------------------------
+# A Mac's loopback buffers take 11.6 s of sound before a send waits (554 KB, measured on
+# 25 December 2026), and the app gives a send up after 10 s more: 16 and 18 s fall between.
+
+# speech_stall <on|off>: the rig's speech stall (rig.rs `SPEECH_STALL`); fails when the rig did not
+# take it.
+speech_stall() {
+  [ "$(rig_post "/rig/speech-stall/$1" | jq -r '.speech_stalls | tostring' 2> /dev/null)" = "$([ "$1" = on ] && echo true || echo false)" ]
+}
+# hold <ms>: a press of the dictation key held that long.
+hold() { [ "$(rig_post "/rig/press/$1" | jq -r '.sent // empty' 2> /dev/null)" = press ]; }
+# The pill says recording only with Hyper hidden: otherwise Hyper draws it (pill.rs,
+# change_with).
+pill_kind_is() { [ "$(pill_view_now | jq -r '.ok.kind // empty' 2> /dev/null)" = "$1" ]; }
+# pill_left_recording: the app answered, and the pill no longer says recording.
+pill_left_recording() { pill_view_now | jq -e 'has("ok") and .ok.kind != "recording"' > /dev/null 2>&1; }
+# pill_over: the app answered, and the pill no longer records or works. A pill at rest has no view
+# (`{"ok":null}`), as right after Esc, which pill_settled never takes as an answer.
+pill_over() {
+  pill_view_now | jq -e 'has("ok") and (.ok.kind | IN("recording", "locked", "working") | not)' > /dev/null 2>&1
+}
+# stalled_verdict <seconds asked> <seconds until the pill left recording> <audio bytes kept>
+# <message>: recording ended when asked, the audio kept lasts as long (48000 bytes a second), and
+# the connection was given up on as stalled, so the send did wait. Says each fault.
+stalled_verdict() {
+  local bad=0
+  if [ "$2" -gt $(($1 + 3)) ]; then echo "recording ended after $2 s, not $1"; bad=1; fi
+  if [ "${3:-0}" -lt $((($1 - 1) * 48000)) ] || [ "${3:-0}" -gt $((($1 + 2) * 48000)) ]; then
+    echo "$((${3:-0} / 48000)) s of audio kept, not $1"
+    bad=1
+  fi
+  case "$4" in *"nothing more went through"*) ;; *) echo "it failed with '$4', not as a stalled connection"; bad=1 ;; esac
+  return "$bad"
+}
+# stalled_ends <hold in ms> <the second recording must end at>: one dictation under the stall, its
+# id left in $stalled. Prints why and fails when it did not end as a dropped connection does.
+stalled_ends() {
+  local was began took
+  clear_pill
+  was=$(newest_failed)
+  if ! speech_stall on; then echo "the rig took no speech stall"; return 1; fi
+  began=$(date +%s)
+  if ! hold "$1"; then echo "the rig sent no press"; return 1; fi
+  if ! until_n 5 pill_kind_is recording; then echo "the pill never said recording: $(pill_view_now)"; return 1; fi
+  if ! until_n 30 pill_left_recording; then echo "the pill still says recording"; return 1; fi
+  took=$(($(date +%s) - began))
+  if ! until_n 30 newer_failed "${was:-0}"; then echo "no failed dictation was kept"; return 1; fi
+  stalled=$(newest_failed)
+  stalled_verdict "$2" "$took" "$(sql "SELECT audio_bytes FROM dictations WHERE id = $stalled")" \
+    "$(sql "SELECT message FROM dictations WHERE id = $stalled")"
+}
+# AC-1, AC-2: the key goes up at 16 s, when the buffers are full and a send waits. Then speech reads
+# again, and Retry gives that dictation's words.
+a_stalled_dictation_ends_at_the_release() {
+  local t=a_stalled_dictation_ends_at_the_release why=""
+  if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+  # Not in a subshell: it leaves the dictation's id in $stalled.
+  stalled_ends 16000 16 > "$work/stalled.txt" || why=$(cat "$work/stalled.txt")
+  speech_stall off > /dev/null
+  if [ -z "$why" ]; then
+    invoke stall_retry home_retry "{\"id\":$stalled}"
+    answer stall_retry > /dev/null
+    until_n 60 dictation_done "$stalled" \
+      || why="after Retry dictation $stalled is '$(dictation_state "$stalled")', not done"
+  fi
+  until_n 20 pill_over
+  report "$t" "$why"
+}
+# AC-1: the key stays down past the limit of 18 s, which ends the recording.
+a_stalled_dictation_ends_at_its_limit() {
+  local why=""
+  stalled_ends 30000 18 > "$work/stalled.txt" || why=$(cat "$work/stalled.txt")
+  speech_stall off > /dev/null
+  # The key goes up at 30 s, before the next test's press.
+  sleep 12
+  report a_stalled_dictation_ends_at_its_limit "$why"
+}
+# AC-1, AC-2: Esc at about 15 s, with the key still down: gone within 3 s, and nothing kept.
+esc_ends_a_stalled_dictation() {
+  local why="" was
+  clear_pill
+  was=$(sql "SELECT count(*) FROM dictations")
+  if ! speech_stall on; then
+    why="the rig took no speech stall"
+  elif ! hold 19500; then
+    why="the rig sent no press"
+  elif ! until_n 5 pill_kind_is recording; then
+    why="the pill never said recording: $(pill_view_now)"
+  else
+    sleep 14
+    invoke stall_esc pill_hands_free '{"stop":false}'
+    if ! until_n 3 pill_over; then
+      why="3 s after Esc the pill still says '$(pill_text)'"
+    elif [ "$(sql "SELECT count(*) FROM dictations")" != "$was" ]; then
+      why="Esc kept the dictation"
+    fi
+  fi
+  speech_stall off > /dev/null
+  report esc_ends_a_stalled_dictation "$why"
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -1067,6 +1180,93 @@ a_spoken_command_reaches_only_the_commands_host() {
     fi
   fi
   report a_spoken_command_reaches_only_the_commands_host "$why"
+}
+
+# #1567 AC-1 (spec 27 R-30): the `selected` start reports SELECTED_TEXT as selected and speaks
+# four commands in turn (scripts/rig-e2e.sh): one that has nothing to do with it, two that may
+# mean it ("that"), and one that says "this text". Each reaches the model; as said, only the last
+# carries the selected text, in any request to any port, and the cards of the two say it was not used. The
+# third is not understood, so its card offers "Include the selected text": only that click sends
+# it, and the card that comes back offers nothing more.
+SELECTED_TEXT="the harbour ledger, page nine"
+SELECTED_NONE="water the plants"
+SELECTED_MAYBE="call the printer about that"
+SELECTED_LOST="look into that"
+SELECTED_THIS="check this text"
+INCLUDE_SELECTED="Include the selected text"
+# asked_with <words> [selection]: requests that hold those words, or those words and the selected
+# text; empty when the rig gave no JSON answer.
+asked_with() {
+  local body selected=""
+  if [ "${2:-}" = selection ]; then selected=$SELECTED_TEXT; fi
+  body=$(rig_get /rig/said)
+  [ -n "$body" ] && printf '%s' "$body" | jq -er --arg w "$1" --arg s "$selected" '
+    [.[] | .[] | .[] | select(contains($w) and contains($s))] | length' 2> /dev/null
+}
+was_asked() { [ "$(asked_with "$1")" -ge 1 ] 2> /dev/null; }
+was_asked_with_it() { [ "$(asked_with "$1" selection)" -ge 1 ] 2> /dev/null; }
+no_include() { pill_button "Try again" && ! pill_button "$INCLUDE_SELECTED"; }
+# say_over_selection <words> <0 or 1: the selected text goes with them> [the card's button, Undo]:
+# presses, waits for the model to get the words and for the card, and prints what went wrong.
+say_over_selection() {
+  local pressed with
+  pressed=$(rig_post /rig/press)
+  if [ "$(echo "$pressed" | jq -r '.sent // empty' 2> /dev/null)" != press ]; then
+    echo "'$1': the press was not sent: ${pressed:-no answer}"
+  elif ! until_n 60 was_asked "$1"; then
+    echo "'$1' never reached the model in 60 s; the pill: $(pill_text)"
+  elif ! until_n 20 pill_button "${3:-Undo}"; then
+    echo "'$1' showed no card with ${3:-Undo}: $(pill_text)"
+  else
+    with=$(asked_with "$1" selection)
+    if [ "$2" = 0 ] && [ "$with" != 0 ]; then
+      echo "'$1' sent the selected text in ${with:-?} request(s); want none"
+    elif [ "$2" = 1 ] && ! [ "$with" -ge 1 ] 2> /dev/null; then
+      echo "'$1' reached the model without the selected text"
+    fi
+  fi
+}
+the_selected_text_goes_only_when_the_words_refer_to_it() {
+  local why
+  # The morning card may be up at the start.
+  clear_pill
+  why=$(say_over_selection "$SELECTED_NONE" 0)
+  if [ -z "$why" ] && page_has pill "Selected text not used"; then
+    why="'$SELECTED_NONE' has nothing to do with the selected text, and its card speaks of it"
+  fi
+  if [ -z "$why" ]; then
+    clear_pill
+    why=$(say_over_selection "$SELECTED_MAYBE" 0)
+  fi
+  if [ -z "$why" ] && ! page_has pill "Selected text not used"; then
+    why="'$SELECTED_MAYBE' may mean the selected text, and its card does not say it was left out: $(pill_text)"
+  fi
+  if [ -z "$why" ]; then
+    shot pill selection-left-out
+    if pill_button "$INCLUDE_SELECTED"; then why="the card of a task already saved offers to run it again"; fi
+  fi
+  if [ -z "$why" ]; then
+    clear_pill
+    why=$(say_over_selection "$SELECTED_LOST" 0 "$INCLUDE_SELECTED")
+  fi
+  if [ -z "$why" ] && ! page_has pill "Selected text not used"; then
+    why="'$SELECTED_LOST' was not understood, and its card does not say the selected text was left out: $(pill_text)"
+  fi
+  if [ -z "$why" ]; then
+    shot pill selection-include
+    press_pill "$INCLUDE_SELECTED"
+    if ! until_n 20 was_asked_with_it "$SELECTED_LOST"; then
+      why="'$INCLUDE_SELECTED' did not send the selected text with '$SELECTED_LOST': $(pill_text)"
+    elif ! until_n 20 no_include; then
+      why="no card after '$INCLUDE_SELECTED', or one that offers it again: $(pill_text)"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    clear_pill
+    why=$(say_over_selection "$SELECTED_THIS" 1)
+  fi
+  clear_pill
+  report the_selected_text_goes_only_when_the_words_refer_to_it "$why"
 }
 
 routed() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'router'")" -ge 1 ] 2> /dev/null; }
@@ -3872,6 +4072,142 @@ a_failed_dictation_offers_retry_in_the_menu() {
   report "$t" "$why"
 }
 
+# --- Issue 1486: Esc once the key is released can be undone ------------------------------------------
+UNDO_LABEL="Cancelled · Undo"
+# speech_hold <on|off>: the rig's speech answers wait, or come (rig.rs `SPEECH_HOLD`).
+speech_hold() { rig_post "/rig/speech-hold/$1" | jq -e 'has("speech_held")' > /dev/null 2>&1; }
+speech_waits() { rig_get /rig/speech-hold | jq -e '.speech_held > 0' > /dev/null 2>&1; }
+# cancel_after_release: a press, and Esc once its words are on their way. Prints why and fails when
+# it did not come to that. The words stay held.
+cancel_after_release() {
+  if ! speech_hold on; then
+    echo "the rig did not hold speech"
+  elif ! press || ! until_n 30 speech_waits; then
+    echo "after a press no speech answer was waited for"
+  elif [ "$(rig_post /rig/esc | jq -r '.sent // empty' 2> /dev/null)" != esc ]; then
+    echo "the rig sent no Esc"
+  else
+    return 0
+  fi
+  return 1
+}
+# undo_shown, undo_clicked: the pill's page says Undo; the second clicks it in the same call, as the
+# offer is up for 3 s only. The state is asked for too: a hidden pill keeps its last words.
+undo_shown() { [ "$(js pill "return document.querySelector('#pill.undo .label')?.textContent === '$UNDO_LABEL'")" = true ]; }
+undo_clicked() {
+  [ "$(js pill "const label = document.querySelector('#pill.undo .label');
+    if (label?.textContent !== '$UNDO_LABEL') return false;
+    label.click(); return true")" = true ]
+}
+# cancelled_verdict <row>: AC-3: `state|message|has sound|has words` of a dictation cancelled and
+# not undone. Says the fault.
+cancelled_verdict() {
+  [ "$1" = "failed|Cancelled|1|0" ] || { echo "the cancelled dictation is '$1' (state, message, sound, words), not kept as cancelled with its sound"; return 1; }
+}
+cancelled_row() { sql "SELECT state || '|' || coalesce(message, '') || '|' || (audio_bytes > 44) || '|' || (text IS NOT NULL) FROM dictations WHERE id = $1"; }
+# AC-1, AC-2: Esc while the words are on their way: the pill offers Undo, and a click on it brings
+# that dictation back, pasted with its words (the start says the same words each time). AC-3,
+# #1539: with no click the offer goes, and the dictation stays in the history as cancelled, with
+# its sound, also once the words would have come; History shows it, with Retry.
+esc_after_the_release_can_be_undone() {
+  local t=esc_after_the_release_can_be_undone why="" was id words nth
+  clear_pill
+  # Undo pastes only into the app the words were said in; Finder ignores what is pasted.
+  open -a Finder 2> /dev/null
+  sleep 1
+  words=$(newest_done_text)
+  nth=$(($(insert_times | grep -c .) + 1))
+  was=$(sql "SELECT coalesce(max(id), 0) FROM dictations")
+  if why=$(cancel_after_release); then
+    if ! until_n 3 undo_clicked; then
+      why="after Esc the pill did not offer '$UNDO_LABEL': $(pill_view_now)"
+    elif ! speech_hold off; then
+      why="the rig did not let speech go"
+    else
+      id=$(sql "SELECT max(id) FROM dictations")
+      if [ "${id:-0}" -le "${was:-0}" ]; then
+        why="the cancelled dictation left no row"
+      elif ! until_n 60 dictation_done "$id"; then
+        why="after Undo dictation $id is '$(dictation_state "$id")', not done"
+      elif [ "$(sql "SELECT app FROM dictations WHERE id = $id")" != Finder ]; then
+        why="the dictation was said in '$(sql "SELECT app FROM dictations WHERE id = $id")', not Finder"
+      elif [ -z "$words" ] || [ "$(newest_done_text)" != "$words" ]; then
+        why="after Undo the words are '$(newest_done_text)', not '$words'"
+      elif ! until_n 10 inserts_kept "$nth" || ! why=$(insert_verdict "$nth"); then
+        why=${why:-"after Undo dictation $id left no trace of its insert"}
+      else
+        until_n 20 pill_settled
+        clear_pill
+        if why=$(cancel_after_release); then
+          if ! until_n 3 undo_shown; then
+            why="after the second Esc the pill did not offer '$UNDO_LABEL': $(pill_view_now)"
+          else
+            speech_hold off
+            sleep 5
+            if undo_shown; then
+              why="the pill still offers Undo after 5 s"
+            elif [ "$(sql "SELECT max(id) FROM dictations")" -le "$id" ]; then
+              why="the second cancelled dictation left no row"
+            else
+              id=$(sql "SELECT max(id) FROM dictations")
+              if why=$(cancelled_verdict "$(cancelled_row "$id")"); then
+                open_home history
+                if ! until_n 15 cancelled_on_page "$id"; then
+                  why="History does not show the cancelled dictation with Retry: $(js home 'return document.body.innerText.slice(0, 300)')"
+                fi
+                shot home history-cancelled
+                gone_home
+              fi
+            fi
+          fi
+        fi
+      fi
+    fi
+  fi
+  speech_hold off
+  clear_pill
+  report "$t" "$why"
+}
+
+# cancelled_on_page <id>: History lists that dictation as cancelled, with Retry.
+cancelled_on_page() {
+  [ "$(js home "const row = document.querySelector('#page-history .row[data-id=\"$1\"]');
+    return !!row && row.innerText.includes('Cancelled') && row.querySelector('.retry')?.textContent === 'Retry'")" = true ]
+}
+# left_of <id>: what the store holds of a dictation: `<rows>|<sound files>`.
+left_of() {
+  local files=0
+  if [ -e "$data_dir/history/audio/$1.wav" ]; then files=1; fi
+  echo "$(sql "SELECT count(*) FROM dictations WHERE id = $1")|$files"
+}
+left_is() { [ "$(left_of "$1")" = "$2" ]; }
+# AC-3, #1539: with history off, a cancelled dictation is kept only while Undo is offered: then
+# its row and its sound file are gone, and stay gone once the words would have come.
+a_cancelled_dictation_leaves_nothing_with_history_off() {
+  local t=a_cancelled_dictation_leaves_nothing_with_history_off why="" was id
+  clear_pill
+  was=$(sql "SELECT coalesce(max(id), 0) FROM dictations")
+  if why=$(cancel_after_release); then
+    if ! until_n 3 undo_shown; then
+      why="after Esc the pill did not offer '$UNDO_LABEL': $(pill_view_now)"
+    else
+      id=$(sql "SELECT max(id) FROM dictations")
+      if [ "${id:-0}" -le "${was:-0}" ] || ! left_is "$id" "1|1"; then
+        why="while Undo is offered the store holds '$(left_of "${id:-0}")' (rows, sound files) of dictation ${id:-none}, not 1|1"
+      elif ! until_n 8 left_is "$id" "0|0"; then
+        why="8 s after Esc the store still holds '$(left_of "$id")' (rows, sound files) of the cancelled dictation"
+      else
+        speech_hold off
+        sleep 3
+        if ! left_is "$id" "0|0"; then why="once its words came the store holds '$(left_of "$id")' (rows, sound files) of the cancelled dictation"; fi
+      fi
+    fi
+  fi
+  speech_hold off
+  clear_pill
+  report "$t" "$why"
+}
+
 # The line Dictations says with none (5.7, panel_dictations::EMPTY).
 PANEL_NO_DICTATIONS="No dictations yet"
 # panel_dictations_empty_verdict <tree> <dictations in the store>: AC-7 (5.7): with an empty
@@ -6213,6 +6549,7 @@ start_of() {
     a_saved_key_keeps_its_works_line) echo keysave ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
+    the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
     panel_tabs_show_the_seed | panel_todo_follows_a_change | no_web_sheet_with_the_native_panel) echo panel ;;
     panel_header | panel_event_card_says_when | panel_retry_after_a_failed_read) echo panel ;;
@@ -6231,8 +6568,9 @@ start_of() {
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
-    history_off_loads_in_pages) echo historyoff ;;
+    history_off_loads_in_pages | a_cancelled_dictation_leaves_nothing_with_history_off) echo historyoff ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
+    esc_after_the_release_can_be_undone) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out | panel_microphone_dictates) echo chat ;;
     # Spec 1049 AC-10a, Q-8: ⌘↑ on a selected row, after panel_pop_out.
@@ -6246,6 +6584,8 @@ start_of() {
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
     the_ask_box_waits_out_a_paste) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
+    a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
+    esc_ends_a_stalled_dictation) echo stall ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;

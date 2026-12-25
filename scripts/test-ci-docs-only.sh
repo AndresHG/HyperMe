@@ -56,6 +56,9 @@ expect true "a document a test compiles in" docs/config-rollback.md
 # with no fixture turned master red through a documentation-only pull request (PR 989).
 expect true "the changelog a test reads (994, AC-5)" CHANGELOG.md
 expect true "the changelog beside documents (994, AC-5)" docs/PRD.md CHANGELOG.md
+# Issue 1422: on `master` nothing else would run the test that reads it.
+expect true "the hands-on steps a test reads (1422, AC-2)" docs/results/0-3-1-hands-on-steps.md
+expect false "another version's steps" docs/results/0-3-5-hands-on-steps.md
 # Issue 711, AC-3: Rust is code wherever it sits, so `include!` and `#[path]` cannot reach a
 # Rust file that the rule reads as documentation.
 expect true "Rust under docs (711, AC-3)" docs/snippets/example.rs
@@ -74,8 +77,8 @@ got=$(printf 'docs/PRD.md\nCargo.toml' | sh "$classify")
 # AC-3: every file a Rust source compiles in (include_str!, include_bytes!, include!) must count
 # as code, or a change to it would skip the test that reads it. The path is resolved from the
 # source file's folder, as rustc does. Not covered: a test that opens a document when it runs
-# (std::fs, Node's readFileSync). One does: upgrade_fixtures.rs reads CHANGELOG.md (issue 994),
-# which scripts/ci-docs-only.sh lists; another that starts to must be listed there too.
+# (std::fs, Node's readFileSync). Two do: upgrade_fixtures.rs reads CHANGELOG.md (issue 994),
+# and test-hands-on.sh the steps of 0.3.1 (issue 1422), which scripts/ci-docs-only.sh lists; another that starts to must be listed there too.
 resolve() {
   # resolve <folder> <relative path>: prints the path from the repository root.
   out=$1
