@@ -478,7 +478,10 @@ AC-27.
 Readings taken where the spec leaves a choice open:
 
 - **A value HyperMe cannot read counts as that row's default**, and Settings shows the default. Everywhere else in
-  the file a bad value refuses the whole file, which turns daily tasks off and with them every alert.
+  the file a bad value refuses the whole file, which turns daily tasks off and with them every alert. For the
+  same reason a misspelt key in `[alerts]` does not refuse the file either. Both are lines in Settings, Setup.
+- **R-62's "Meetings" row reads "Meeting alerts"**, since Settings gets a Meetings group of its own, and its first
+  choice "As in Google Calendar, and 2 minutes before", which is what it does. The value is still `calendar`.
 - **A new lead moves the moment still open**; with the new time already past, it speaks at once. What was answered
   or let go stays so (R-16).
 - **Off takes the open moments away.** On again, those still to come are back; one whose time passed
@@ -486,6 +489,9 @@ Readings taken where the spec leaves a choice open:
 - With the first row off or "At the time", a reminder answered just before the due time silences nothing (R-5).
 - **The pause holds** the alerts, the morning card, and the notices of a job that failed or a server that needs an
   OK. A missing permission still shows: without it dictation does not work, and dictation is not paused.
+- What the pause holds outlives a dictation or a card in the quick panel's place, which drop what the panel alone
+  held. When it ends, a waiting alert shows first and the newest held card after it.
+- **The menu's line does what it says**: "Resume alerts" pressed as the pause ends starts no other.
 - During the pause the lists and Hyper's mark still follow what came; only the cards wait.
 - An alert on screen goes when the pause starts, with its moments still open. A morning card already on screen stays
   until it is closed.
@@ -507,4 +513,7 @@ Written, and neither compiled nor run: no build was allowed on the Mac it was wr
 - To do, with slice 5: a day typed or said with no hour ("Thursday") still comes back at 9:00.
   `commands/remind.rs` passes "at 9" to the reader of dates; it must pass `DayRules::no_hour`. The choices
   Tomorrow and Monday and a day of the calendar already follow the row.
+- Left, as rare: with the lead tried at 30 and set back to 10, what was answered or let go at 30 stays so, and
+  the alert at 10 does not come; and a morning card when the pause ends with the Mac asleep and it wakes
+  unlocked.
 - The migration's number, 19, is provisional: whoever merges second takes the next.
