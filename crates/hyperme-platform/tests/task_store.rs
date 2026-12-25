@@ -107,8 +107,9 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
-    // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 meetings (spec 1293).
-    assert_eq!(version, 16);
+    // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 meetings (spec 1293),
+    // 17 the open question of Stop and delete (#1490).
+    assert_eq!(version, 17);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -800,6 +801,7 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     db.execute_batch(
         "UPDATE task SET source_untrusted = 0;
          ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
+         ALTER TABLE meeting DROP COLUMN asked_delete;
          PRAGMA user_version = 10;",
     )
     .unwrap();
@@ -963,9 +965,12 @@ async fn link_key_upgrade(from: u32) {
     if from == 11 {
         db.execute_batch("DROP INDEX task_day_due").unwrap();
     }
-    // Neither had who closed a task yet (#749).
-    db.execute_batch("ALTER TABLE task DROP COLUMN closed_by_source")
-        .unwrap();
+    // Neither had who closed a task yet (#749), nor the question of Stop and delete (#1490).
+    db.execute_batch(
+        "ALTER TABLE task DROP COLUMN closed_by_source;
+         ALTER TABLE meeting DROP COLUMN asked_delete;",
+    )
+    .unwrap();
     db.execute_batch(&format!("PRAGMA user_version = {from}"))
         .unwrap();
     let count = |db: &rusqlite::Connection| -> i64 {
@@ -1059,6 +1064,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP INDEX task_day_due; ALTER TABLE task DROP COLUMN closed_by_source;
+         ALTER TABLE meeting DROP COLUMN asked_delete;
          PRAGMA user_version = 11;",
     )
     .unwrap();
@@ -1073,7 +1079,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        16
+        17
     );
     // Migration 14 (#749) adds `closed_by_source`, last, as 0: every other value is unchanged.
     let after: Vec<_> = rows(&db)

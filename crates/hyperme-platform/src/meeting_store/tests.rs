@@ -1726,6 +1726,31 @@ fn an_open_question_outlives_a_restart() {
     assert!(place.store.meeting(&other).unwrap().is_some());
 }
 
+/// AC-17 (R-21, #1490): a store from before the question could be written down keeps its meeting,
+/// asks nothing about it, and can write one down from then on.
+#[test]
+fn an_older_store_gains_the_question_and_keeps_its_meetings() {
+    let mut place = Place::new("asked-upgrade");
+    let id = place.meeting();
+    let before = place.store.meeting(&id).unwrap();
+    assert!(before.is_some());
+    // As the file was at the meetings' own migration.
+    place
+        .store
+        .tasks
+        .db()
+        .execute_batch("ALTER TABLE meeting DROP COLUMN asked_delete; PRAGMA user_version = 16;")
+        .unwrap();
+    place.relaunch();
+    assert_eq!(place.store.meeting(&id).unwrap(), before);
+    assert!(place.store.asked_delete().unwrap().is_empty());
+    place.store.ask_delete(&id).unwrap();
+    assert_eq!(
+        place.store.asked_delete().unwrap(),
+        std::slice::from_ref(&id)
+    );
+}
+
 /// AC-17 (R-21): Keep takes the question back, also for the next launch, and the steps are as they
 /// were.
 #[test]
