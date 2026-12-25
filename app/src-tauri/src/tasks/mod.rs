@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use hyperme_core::brief::{self, DayCounts, Meeting, MorningCard, Now, Part, Sources, TodayView};
 use hyperme_core::schedule::Zone;
-use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner};
+use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner, SyncRun};
 use hyperme_core::sync;
 use hyperme_core::tasks::{
     DayRules, Finish, Group, LaterLine, NewTask, Source, TaskId, TaskStore, TaskUpdate, order_later,
@@ -275,10 +275,11 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
             alerts,
             clock: AppClock,
             rules,
-            syncer: McpSyncer {
+            syncer: Arc::new(McpSyncer {
                 app: app.clone(),
                 store: store.clone(),
-            },
+            }),
+            syncs: Arc::default(),
             ui: AppUi(app.clone()),
         };
         hyperme_core::scheduler::run(hyperme_core::scheduler::Parts {
@@ -302,10 +303,11 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
         alerts: tasks_on(app)?.alerts.clone(),
         clock: AppClock,
         rules,
-        syncer: McpSyncer {
+        syncer: Arc::new(McpSyncer {
             app: app.clone(),
             store,
-        },
+        }),
+        syncs: Arc::default(),
         ui: AppUi(app.clone()),
     };
     runner.day_card().await
