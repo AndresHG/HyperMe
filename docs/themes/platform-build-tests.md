@@ -1053,6 +1053,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
 | --- | --- | --- |
 | Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
 | Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
+| The quick panel open, and after it closes (spec 1049, R-20, R-21) | grows the app by no more than the web panel and 12 MB at most; 2 MB at most left after 30 s; CPU within 0.02 points of Hyper alone | `panel-idle.yml` by hand, on a candidate: `scripts/panel-idle.sh` (#1458) |
 | Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 
