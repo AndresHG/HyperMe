@@ -34,8 +34,8 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::{
-    Body, Calls, REFUSED, REFUSED_CALL, arguments, checked, cut_off, declined, read_events,
-    reported, stopped, test_request, unsendable, whole,
+    Body, Calls, OUT_OF_FORM, OUT_OF_FORM_SIGNS, REFUSED, REFUSED_CALL, arguments, checked,
+    cut_off, declined, read_events, reported, stopped, test_request, unsendable, whole,
 };
 use crate::chat::ChatHost;
 
@@ -216,6 +216,21 @@ impl LanguageModel for OpenAiChat {
             let text = response.text().await.unwrap_or_default();
             if text.contains(REFUSED_CALL) {
                 on_event(Event::End(End::Other(REFUSED_CALL.to_owned())));
+                return Ok(());
+            }
+            let text = self.host.redact(&text);
+            return Err(self
+                .host
+                .failure(StatusCode::BAD_REQUEST, &text, &self.model));
+        }
+        // Groq says so of an answer out of its form, with what the model wrote: the user's own
+        // matters, which never go into an error's words.
+        if matches!(request.output, Output::Json { .. })
+            && response.status() == StatusCode::BAD_REQUEST
+        {
+            let text = response.text().await.unwrap_or_default();
+            if OUT_OF_FORM_SIGNS.iter().any(|sign| text.contains(sign)) {
+                on_event(Event::End(End::Other(OUT_OF_FORM.to_owned())));
                 return Ok(());
             }
             let text = self.host.redact(&text);

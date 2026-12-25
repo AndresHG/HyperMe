@@ -78,7 +78,7 @@ pub enum Output<'a> {
     Text,
     /// JSON held to a schema by the provider (spec 1293, 2-1b). It comes as [`Event::Text`], and is
     /// good only when the request ends with no error and [`End::Stop`]: a refusal ends with
-    /// [`End::Other`], and an answer out of the form with that or with an error (Groq's 400). Not
+    /// [`End::Other`], and so does an answer out of the form. Not
     /// every model can do it, and a server that does not know the field may ignore it, so who asks
     /// still reads the JSON with care. Ask for it whole (`stream: false`): Groq streams none.
     Json {

@@ -214,6 +214,14 @@ fn arguments(text: &str) -> Value {
 /// HTTP 400 `tool_use_failed`): an invalid answer, not a failure (spec 27, AC-4f).
 pub const REFUSED_CALL: &str = "tool_use_failed";
 
+/// The end reason of an answer that did not keep its form: Anthropic's own word, used for Groq's
+/// HTTP 400 too.
+pub const OUT_OF_FORM: &str = "schema_enforcement_failed";
+
+/// What Groq's HTTP 400 for such an answer holds: its message, or the field with what the model
+/// wrote (console.groq.com/docs/structured-outputs, 25 December 2026).
+const OUT_OF_FORM_SIGNS: [&str; 2] = ["does not match the expected schema", "failed_generation"];
+
 /// The end reason of an answer its provider's content filter stopped: an answer, not a failure,
 /// on a required call (issue #636).
 pub const FILTERED: &str = "content_filter";

@@ -674,6 +674,21 @@ async fn an_answer_refused_or_out_of_the_form_does_not_end_as_a_good_one() {
                 false,
                 "content_filter",
             ),
+            // Groq's way of saying it, by its message or by the field with what the model wrote.
+            (
+                Kind::Chat,
+                bad_request(
+                    &json!({"message": "Generated JSON does not match the expected schema."}),
+                ),
+                false,
+                "schema_enforcement_failed",
+            ),
+            (
+                Kind::Chat,
+                bad_request(&json!({"message": "Failed", "failed_generation": "{\"what\": 1}"})),
+                false,
+                "schema_enforcement_failed",
+            ),
         ]);
     for (kind, answer, stream, reason) in cases {
         let (base, _) = serve(models(), answer).await;
@@ -691,6 +706,32 @@ async fn an_answer_refused_or_out_of_the_form_does_not_end_as_a_good_one() {
             .await
             .unwrap();
         assert_eq!(ends, [End::Other(reason.to_owned())], "{kind:?}");
+    }
+}
+
+fn bad_request(error: &Value) -> Answer {
+    answer(
+        "400 Bad Request",
+        "application/json",
+        &json!({ "error": error }).to_string(),
+    )
+}
+
+/// Spec 1293, 2-1b: a service that does not take the form's schema is an error that says why.
+#[tokio::test]
+async fn a_schema_the_service_does_not_take_is_an_error() {
+    for kind in KINDS {
+        let refused = bad_request(&json!({"message": "Invalid schema for 'notes'"}));
+        let (base, _) = serve(models(), refused).await;
+        let result = client(kind, &base)
+            .stream(&form_request(ReasoningWire::Omit), &mut |_| {})
+            .await;
+        let error = result.unwrap_err();
+        assert!(
+            error.message.contains("Invalid schema"),
+            "{kind:?}: {}",
+            error.message
+        );
     }
 }
 
