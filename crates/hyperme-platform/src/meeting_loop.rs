@@ -124,7 +124,8 @@ impl Waiting {
         let record = AssertUnwindSafe(|| self.record(&mut recorder, now, &mut on));
         let ended = catch_unwind(record);
         // In this order: the sign shows for as long as a stream may be open (R-7).
-        drop(recorder);
+        // Letting go may panic too, and the sign must still go out.
+        let ended = ended.and(catch_unwind(AssertUnwindSafe(|| drop(recorder))));
         *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = None;
         on(None, vec![]);
         if let Err(panic) = ended {

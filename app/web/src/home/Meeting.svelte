@@ -156,13 +156,17 @@
   // ---- Deleting ----
   async function remove() {
     asking = '';
+    notice = '';
     try {
-      // Still recorded: the page stays, and says when it goes.
-      if (!(await commands.meetingsDelete(id))) await load();
-      else if (location.hash === `#meetings/${id}`) location.hash = 'meetings';
+      if (await commands.meetingsDelete(id)) {
+        if (location.hash === `#meetings/${id}`) location.hash = 'meetings';
+        return;
+      }
     } catch (e) {
       notice = String(e);
     }
+    // Still recorded, or it failed: the page stays, and says so.
+    await load();
   }
 
   // The question opens on Keep, so a stray Enter deletes nothing.
@@ -170,12 +174,11 @@
     if (asking) keepButton?.focus();
   });
 
-  // "Keep", Esc or a click outside the question. After Stop and delete the steps waited for it.
+  // "Keep", Esc or a click outside the question. It also takes back a Delete that is not done.
   async function keep() {
-    const stopped = asking === 'stopped';
     asking = '';
-    if (!stopped) return;
-    await goOn();
+    notice = '';
+    await commands.meetingsKeep(id).catch((e) => (notice = String(e)));
     await load();
   }
 
@@ -349,6 +352,8 @@
             {#if !view.to_delete}
               <Button variant="primary" disabled={stopping} onclick={() => stop(false)}>Stop</Button>
               <Button disabled={stopping} onclick={() => stop(true)}>Stop and delete</Button>
+            {:else}
+              <Button onclick={keep}>Keep</Button>
             {/if}
           </div>
           {#if view.sign}<p class="facts">{view.sign}</p>{/if}
@@ -369,6 +374,13 @@
       </Card>
     {:else if view.state === 'cut'}
       <p class="notice">HyperMe closed before this recording ended.</p>
+    {/if}
+    {#if view.to_delete && !recording}
+      <div class="now" id="not-deleted">
+        <p class="gap" role="status">This meeting could not be deleted yet.</p>
+        <Button onclick={remove}>Delete</Button>
+        <Button onclick={keep}>Keep</Button>
+      </div>
     {/if}
 
     {#if closed}

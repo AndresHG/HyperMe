@@ -372,6 +372,19 @@ impl SqliteMeetingStore {
         Ok(store)
     }
 
+    /// Writes down that this meeting is to be deleted, and no more: from here on it is not `HERE`,
+    /// and the next [`SqliteMeetingStore::open`] deletes it, also one with no end.
+    pub fn to_delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO meeting_gone (id, deleted_ms)
+                 SELECT id, ?2 FROM meeting WHERE id = ?1",
+                params![id.0, now_ms],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Runs `change` in one transaction.
     fn write<T>(
         &self,
@@ -1212,14 +1225,7 @@ impl MeetingStore for SqliteMeetingStore {
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {
         // First the wish, alone: whatever fails after it, the meeting is not `HERE` any more, and
         // the next launch goes on with it.
-        self.write(|tx| {
-            tx.execute(
-                "INSERT OR IGNORE INTO meeting_gone (id, deleted_ms)
-                 SELECT id, ?2 FROM meeting WHERE id = ?1",
-                params![id.0, now_ms],
-            )?;
-            Ok(())
-        })?;
+        self.to_delete(id, now_ms)?;
         let row = self.delete_row(&id.0);
         // None waits for another: a folder that stays must not keep the words, nor a busy file the
         // sound.

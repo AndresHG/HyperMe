@@ -1014,6 +1014,27 @@ async fn the_order_at_launch() {
     assert_eq!(*done.borrow(), ["record", "delete"]);
 }
 
+/// AC-17, AC-38 (R-21): Delete was pressed on a meeting whose recorder hung, and HyperMe quit. The
+/// next launch finds it with no end: it goes with its sound before anything is closed or read.
+#[tokio::test]
+async fn a_delete_written_down_at_quit_is_done_at_launch() {
+    let (mut rig, id) = Rig::recording("quit-delete");
+    rig.run(3_000);
+    rig.store.to_delete(&id, STARTED_MS + 3_000).unwrap();
+    drop(taken(&mut rig));
+
+    let root = rig.dir.join("meetings");
+    assert!(root.join(&id.0).exists());
+    let tasks = SqliteTaskStore::open(&rig.dir.join("hyperme.sqlite3")).unwrap();
+    let store = Arc::new(SqliteMeetingStore::open(Arc::new(tasks), root.clone()).unwrap());
+    let gone = || !root.join(&id.0).exists() && store.left_open().unwrap().is_empty();
+    assert!(gone());
+    assert!(store.left_to_do().unwrap().is_empty());
+    let steps = Steps::new(store.clone(), Arc::new(Reader), Host(root.clone()));
+    launch(&root, &*store, &steps, |_files| assert!(gone()), || {}).await;
+    assert!(gone() && store.all().unwrap().is_empty());
+}
+
 /// Takes the recorder out of the rig, for the loop to own.
 fn taken(rig: &mut Rig) -> Recorder<FakeCapture, Disk> {
     let other = recorder(&rig.dir, &rig.store, &rig.health, &rig.often, &rig.capture);
@@ -1115,6 +1136,8 @@ struct Noted {
     streams: FakeCapture,
     inbox: Inbox,
     notes: Arc<Mutex<Vec<(&'static str, bool)>>>,
+    /// Letting go of the streams panics.
+    dies: bool,
 }
 
 impl MeetingCapture for Noted {
@@ -1136,42 +1159,46 @@ impl Drop for Noted {
     fn drop(&mut self) {
         let seen = self.inbox.shown().is_some();
         self.notes.lock().unwrap().push(("streams gone", seen));
+        assert!(!self.dies, "the test says so");
     }
 }
 
 /// R-7: a recorder that dies lets go of its streams first; only then is nothing to be seen, and
-/// then an open page is told.
+/// then an open page is told, also when letting go of them panics.
 #[test]
 fn the_sign_outlives_the_streams() {
-    let rig = Rig::new("loop-order");
-    let (inbox, waiting) = inbox();
-    inbox.give(Input::Tick).unwrap();
-    let notes = Arc::new(Mutex::new(vec![]));
-    let streams = Noted {
-        streams: rig.capture.clone(),
-        inbox: inbox.clone(),
-        notes: notes.clone(),
-    };
-    let files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
-    let sense = Arc::new(Sense(rig.often.clone()));
-    let recorder = Recorder::new(Hearing::Nothing, streams, files, rig.store.clone(), sense);
-    let (now, told) = (ms(rig.now), notes.clone());
-    let thread = std::thread::spawn(move || {
-        waiting.run(
-            recorder,
-            || now,
-            |shown, _| {
-                assert!(shown.is_none(), "the test says so");
-                let seen = inbox.shown().is_some();
-                told.lock().unwrap().push(("told", seen));
-            },
+    for (name, dies) in [("loop-order", false), ("loop-drop", true)] {
+        let rig = Rig::new(name);
+        let (inbox, waiting) = inbox();
+        inbox.give(Input::Tick).unwrap();
+        let notes = Arc::new(Mutex::new(vec![]));
+        let streams = Noted {
+            streams: rig.capture.clone(),
+            inbox: inbox.clone(),
+            notes: notes.clone(),
+            dies,
+        };
+        let files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
+        let sense = Arc::new(Sense(rig.often.clone()));
+        let recorder = Recorder::new(Hearing::Nothing, streams, files, rig.store.clone(), sense);
+        let (now, told) = (ms(rig.now), notes.clone());
+        let thread = std::thread::spawn(move || {
+            waiting.run(
+                recorder,
+                || now,
+                |shown, _| {
+                    assert!(shown.is_none(), "the test says so");
+                    let seen = inbox.shown().is_some();
+                    told.lock().unwrap().push(("told", seen));
+                },
+            );
+        });
+        assert!(thread.join().is_err());
+        assert_eq!(
+            *notes.lock().unwrap(),
+            [("streams gone", true), ("told", false)]
         );
-    });
-    assert!(thread.join().is_err());
-    assert_eq!(
-        *notes.lock().unwrap(),
-        [("streams gone", true), ("told", false)]
-    );
+    }
 }
 
 /// R-7: where nothing can record, a yes is refused, no row is written, and there is nothing for a

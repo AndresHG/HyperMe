@@ -194,7 +194,8 @@ fn heard<R: Runtime>(app: &AppHandle<R>, told: &[Told], gone: bool) {
     changed(app);
 }
 
-/// HyperMe quits: a meeting that is recorded closes at once (R-12).
+/// HyperMe quits: a meeting that is recorded closes at once (R-12). One to be deleted that a
+/// recorder that hangs did not close goes at the next launch.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     let Some(meetings) = app.try_state::<Meetings>() else {
         return;
@@ -204,6 +205,7 @@ pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     let _ = meetings
         .inbox
         .give_and_wait(Input::MacLeft { left, at: now() });
+    meetings.keep_deletes();
 }
 
 /// Deletes the sound that is due (R-40), on a thread that neither draws nor records. For after the
@@ -235,16 +237,21 @@ fn delete_due<R: Runtime>(app: &AppHandle<R>, store: &SqliteMeetingStore) {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
 
     use hyperme_core::config_file::ConfigFile;
     use hyperme_core::meeting::Why;
+    use hyperme_core::meeting_access::Button;
     use hyperme_core::meeting_recorder::Ended;
+    use hyperme_core::meeting_steps::Pressed;
     use hyperme_core::meeting_store::{
         Had, MeetingCleanup, MeetingStore, NewMeeting, ReadSide, Sound, StartedBy, Step,
     };
     use tauri::Listener;
 
+    use super::super::mac::keep;
+    use super::super::{Runner, Running};
     use super::*;
 
     /// AC-19 (R-54): a step that begins or ends reaches an open page.
@@ -292,11 +299,8 @@ mod tests {
         id
     }
 
-    /// AC-17, AC-38 (R-21): Delete was pressed while the recorder hung. When it closes the meeting
-    /// at last, the meeting and its sound go.
-    #[test]
-    fn a_late_close_deletes_the_meeting() {
-        let dir = folder("late");
+    /// The meetings, open in `dir`, with one whose Delete was pressed while it is recorded.
+    fn to_delete(dir: &Path) -> (tauri::App<tauri::test::MockRuntime>, MeetingId) {
         let sound = dir.join("meetings");
         let app = tauri::test::mock_app();
         crate::bindings::events().mount_events(app.handle());
@@ -311,6 +315,34 @@ mod tests {
             .asked
             .delete(&id, || true, || panic!("not while it is recorded"));
         assert_eq!(pressed, Ok(false));
+        (app, id)
+    }
+
+    /// AC-17, AC-38 (R-21): Delete was pressed and HyperMe quits before the recorder closed the
+    /// meeting. The next launch deletes it with its sound.
+    #[test]
+    fn a_quit_keeps_the_delete() {
+        let dir = folder("quit");
+        let sound = dir.join("meetings");
+        let (app, id) = to_delete(&dir);
+        quit(app.handle());
+        drop(app);
+
+        let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+        let store = SqliteMeetingStore::open(tasks, sound.clone()).unwrap();
+        assert!(store.all().unwrap().is_empty());
+        assert!(!sound_path(&sound, &id, TurnSide::Me).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC-17, AC-38 (R-21): Delete was pressed while the recorder hung. When it closes the meeting
+    /// at last, the meeting and its sound go.
+    #[test]
+    fn a_late_close_deletes_the_meeting() {
+        let dir = folder("late");
+        let sound = dir.join("meetings");
+        let (app, id) = to_delete(&dir);
+        let meetings = app.state::<Meetings>();
         meetings.store.end(&id, 2_000, &[]).unwrap();
         let closed = Told::Closed(Ended {
             meeting: Some(id.clone()),
@@ -319,6 +351,63 @@ mod tests {
         heard(app.handle(), &[closed], false);
         assert_eq!(meetings.store.meeting(&id).unwrap(), None);
         assert!(!sound_path(&sound, &id, TurnSide::Me).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Notes the meetings whose steps were started.
+    struct Ran(mpsc::Sender<MeetingId>);
+
+    impl Runner for Ran {
+        fn after<'a>(&'a self, id: &'a MeetingId) -> Running<'a, ()> {
+            self.0.send(id.clone()).unwrap();
+            Box::pin(async { Ok(()) })
+        }
+        fn read_again<'a>(&'a self, _: &'a MeetingId) -> Running<'a, Pressed> {
+            unreachable!("nobody pressed it")
+        }
+        fn make_notes<'a>(&'a self, _: &'a MeetingId, _: &'a Button) -> Running<'a, Pressed> {
+            unreachable!("nobody pressed it")
+        }
+    }
+
+    /// AC-17, AC-38 (R-21): a Delete that failed, then Keep, then a quit. The steps ran, and the
+    /// next launch still has the meeting with its sound.
+    #[test]
+    fn a_keep_after_a_failed_delete_outlives_the_quit() {
+        let dir = folder("keep");
+        let sound = dir.join("meetings");
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        app.manage(ConfigFile::new(dir.join("config.toml")));
+        let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+        let store = Arc::new(SqliteMeetingStore::open(tasks, sound.clone()).unwrap());
+        let (inbox, _) = meeting_loop::inbox();
+        let (ran, runs) = mpsc::channel();
+        app.manage(Meetings::new(store.clone(), inbox, Arc::new(Ran(ran))));
+        // Of today, so that its sound is not due.
+        let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
+        let now_ms = now.whole_milliseconds() as i64;
+        let id = begun(&store, &sound, now_ms);
+        store.end(&id, now_ms + 1_000, &[]).unwrap();
+
+        let meetings = app.state::<Meetings>();
+        let error = Error {
+            kind: ErrorKind::Device,
+            message: "no".into(),
+        };
+        let pressed = meetings.asked.delete(&id, || false, || Err(error));
+        assert!(pressed.is_err() && meetings.asked.waits(&id));
+        keep(app.handle(), id.clone());
+        assert_eq!(runs.recv_timeout(Duration::from_secs(5)), Ok(id.clone()));
+        assert!(!meetings.asked.waits(&id));
+        quit(app.handle());
+        drop(app);
+
+        let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+        let store = SqliteMeetingStore::open(tasks, sound.clone()).unwrap();
+        let kept = store.meeting(&id).unwrap().expect("it was kept");
+        assert_eq!(kept.sound, Sound::Kept);
+        assert!(sound_path(&sound, &id, TurnSide::Me).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

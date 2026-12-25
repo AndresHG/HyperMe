@@ -528,10 +528,12 @@ export const commands = {
 	meetingsPage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<MeetingPage>("meetings_page", { id }, options),
 	/**
 	 *  Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
-	 *  until the user answers: `meetings_delete` or `meetings_go_on`.
+	 *  until the user answers, `meetings_delete` or `meetings_keep`, or leaves, `meetings_go_on`.
 	 */
 	meetingsStop: (id: string, asks: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_stop", { id, asks }, options),
-	/**  The user kept the meeting after Stop and delete: its steps run as after any Stop. */
+	/**  Keep was pressed: a Delete that is not done is taken back, and the steps that waited run. */
+	meetingsKeep: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_keep", { id }, options),
+	/**  The page was left with the question of Stop and delete open: the steps run as after any Stop. */
 	meetingsGoOn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_go_on", { id }, options),
 	/**  The switch "Make the notes" of this meeting (R-55). `false` when nothing changed. */
 	meetingsSwitchNotes: (id: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_switch_notes", { id, on }, options),
@@ -2547,7 +2549,10 @@ export type MeetingPage = {
 	state: string,
 	/**  While it records, what the red sign says, if anything. */
 	sign: string,
-	/**  It is still recorded, and Delete was pressed: it is deleted when the recording stops. */
+	/**
+	 *  Delete was pressed and it is still here: it is deleted when the recording stops, or, with
+	 *  none, it could not be deleted yet.
+	 */
 	to_delete: boolean,
 	/**  The switch "Make the notes" of this meeting (R-55). */
 	notes_by_themselves: boolean,
