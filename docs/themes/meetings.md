@@ -73,6 +73,11 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   A Delete is written down (`to_delete_ms`) when it is pressed. While the recorder hangs it waits until the recorder closes the meeting or dies,
   and the meeting stays in sight; after a crash or a quit the next launch does it first. The page says when one failed, and
   Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not.
+  An open question is written down too (`asked_delete`), before the streams close, but they never wait for it more than a moment
+  (`WRITTEN_WITHIN`): a write that is late ends by itself, and one whose question was answered meanwhile writes nothing. After a quit or a crash nothing of that meeting is read or
+  sent, its page asks again, and only an answer lets its steps run: leaving that page is none. A press on Make notes answers it for what its button
+  named, and the notes no longer make themselves. If the question could not be written down, the meeting waits while HyperMe runs and it is tried again at quit; after a
+  crash before that, the next launch treats the meeting as any other that closed.
 - `crates/hyperme-core/src/meeting_sign.rs`: what the red sign shows, its buttons and its words. `app/src-tauri/src/meetings/sign.rs` draws it each
   second, with the menu-bar icon in red, and tells the recorder whether macOS says that they can be seen. The window is
   `MeetingSign.swift`, a panel that never takes the keyboard. The recorder refuses a yes until the sign can be seen. The recording goes on while the sign or the red icon shows,

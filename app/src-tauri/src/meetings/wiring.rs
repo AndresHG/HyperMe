@@ -28,6 +28,7 @@ use hyperme_providers::llm::AnyModel;
 use tauri::{AppHandle, Manager, Runtime};
 use time::UtcDateTime;
 
+use super::Asked;
 use super::mac::{Meetings, changed, dictating, run_after, store};
 
 /// What records, once it is built. With none, every yes is refused and no sign can show.
@@ -126,6 +127,14 @@ fn open<R: Runtime>(
             return None;
         }
     };
+    // Before any step can run. If nobody knows what was asked nothing opens: its text could be sent.
+    let asked = match store.asked_delete() {
+        Ok(ids) => Asked::again(ids),
+        Err(e) => {
+            tracing::warn!("meetings: the open questions were not read: {e}");
+            return None;
+        }
+    };
     let host = AppHost {
         app: app.clone(),
         sound: sound.clone(),
@@ -145,7 +154,7 @@ fn open<R: Runtime>(
         // They stop when dropped: kept for the life of the app, as those of the to-dos.
         std::mem::forget(observers);
     }
-    app.manage(Meetings::new(store.clone(), inbox, steps.clone()));
+    app.manage(Meetings::new(store.clone(), asked, inbox, steps.clone()));
 
     let app = app.clone();
     let launch = std::thread::Builder::new()
@@ -215,8 +224,8 @@ fn heard<R: Runtime>(app: &AppHandle<R>, told: &[Told], gone: bool) {
 }
 
 /// HyperMe quits: a meeting that is recorded closes at once (R-12). One to be deleted that a
-/// recorder that hangs did not close goes at the next launch, also if it could not be written down
-/// when Delete was pressed.
+/// recorder that hangs did not close goes at the next launch, and one whose question is open is asked
+/// about there, also if that could not be written down when it was pressed.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     let Some(meetings) = app.try_state::<Meetings>() else {
         return;
@@ -226,7 +235,7 @@ pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     let _ = meetings
         .inbox
         .give_and_wait(Input::MacLeft { left, at: now() });
-    meetings.keep_deletes();
+    meetings.write_down();
 }
 
 /// Deletes the sound that is due (R-40), on a thread that neither draws nor records. For after the
@@ -261,18 +270,19 @@ mod tests {
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
 
+    use hyperme_core::config::DEFAULT_CONFIG;
     use hyperme_core::config_file::ConfigFile;
     use hyperme_core::meeting::Why;
-    use hyperme_core::meeting_access::Button;
+    use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
     use hyperme_core::meeting_recorder::Ended;
     use hyperme_core::meeting_steps::Pressed;
     use hyperme_core::meeting_store::{
-        Had, MeetingCleanup, MeetingStore, NewMeeting, ReadSide, Sound, StartedBy, Step,
+        Had, MeetingCleanup, MeetingStore, NewMeeting, ReadSide, Sound, StartedBy, Step, StepState,
     };
     use tauri::Listener;
 
-    use super::super::mac::keep;
-    use super::super::{Runner, Running};
+    use super::super::mac::{Press, keep, press};
+    use super::super::{Place, Runner, Running};
     use super::*;
 
     /// AC-19 (R-54): a step that begins or ends reaches an open page.
@@ -408,9 +418,48 @@ mod tests {
         fn read_again<'a>(&'a self, _: &'a MeetingId) -> Running<'a, Pressed> {
             unreachable!("nobody pressed it")
         }
+        /// The press comes to nothing.
         fn make_notes<'a>(&'a self, _: &'a MeetingId, _: &'a Button) -> Running<'a, Pressed> {
-            unreachable!("nobody pressed it")
+            Box::pin(async { Ok(Pressed::NothingToRead) })
         }
+    }
+
+    /// The meetings of `dir` as a launch opens them, with steps that are only noted.
+    fn noted(
+        dir: &Path,
+    ) -> (
+        tauri::App<tauri::test::MockRuntime>,
+        mpsc::Receiver<MeetingId>,
+    ) {
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        app.manage(ConfigFile::new(dir.join("config.toml")));
+        let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+        let store = SqliteMeetingStore::open(tasks, dir.join("meetings")).unwrap();
+        let asked = Asked::again(store.asked_delete().unwrap());
+        let (inbox, _) = meeting_loop::inbox();
+        let (ran, runs) = mpsc::channel();
+        let runner = Arc::new(Ran(ran));
+        app.manage(Meetings::new(Arc::new(store), asked, inbox, runner));
+        (app, runs)
+    }
+
+    /// One of now whose notes make themselves, closed by Stop and delete with its question open.
+    fn asked_about(meetings: &Meetings, sound: &Path) -> MeetingId {
+        // Of today, so that its sound is not due.
+        let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
+        let now_ms = now.whole_milliseconds() as i64;
+        let id = begun(&meetings.store, sound, now_ms);
+        for step in [Step::Read, Step::Notes] {
+            assert!(meetings.store.set_by_itself(&id, step, true).unwrap());
+        }
+        let close = || meetings.store.end(&id, now_ms + 1_000, &[]);
+        let (page, write) = (Some(Place::Page), meetings.question(&id));
+        // Written for sure, on a slow machine too.
+        let minute = Duration::from_secs(60);
+        let stopped = meetings.asked.stop_within(minute, &id, page, write, close);
+        stopped.unwrap();
+        id
     }
 
     /// AC-17, AC-38 (R-21): a Delete that failed, then Keep, then a quit. The steps ran, and the
@@ -426,7 +475,12 @@ mod tests {
         let store = Arc::new(SqliteMeetingStore::open(tasks, sound.clone()).unwrap());
         let (inbox, _) = meeting_loop::inbox();
         let (ran, runs) = mpsc::channel();
-        app.manage(Meetings::new(store.clone(), inbox, Arc::new(Ran(ran))));
+        app.manage(Meetings::new(
+            store.clone(),
+            Asked::default(),
+            inbox,
+            Arc::new(Ran(ran)),
+        ));
         // Of today, so that its sound is not due.
         let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
         let now_ms = now.whole_milliseconds() as i64;
@@ -452,6 +506,70 @@ mod tests {
         let kept = store.meeting(&id).unwrap().expect("it was kept");
         assert_eq!(kept.sound, Sound::Kept);
         assert!(sound_path(&sound, &id, TurnSide::Me).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC-17 (R-21, R-42): Stop and delete closed the meeting, and HyperMe crashes or quits with the
+    /// question open. The next launch reads nothing of it and asks again. Keep there runs its steps,
+    /// and the launch after that has no question.
+    #[test]
+    fn a_question_left_open_outlives_a_crash_and_a_quit() {
+        for crash in [true, false] {
+            let dir = folder(if crash { "asked-crash" } else { "asked-quit" });
+            let sound = dir.join("meetings");
+            let (app, _) = noted(&dir);
+            let id = asked_about(&app.state::<Meetings>(), &sound);
+            if !crash {
+                quit(app.handle());
+            }
+            drop(app);
+
+            // The real launch, with the real steps.
+            let app = tauri::test::mock_app();
+            crate::bindings::events().mount_events(app.handle());
+            app.manage(ConfigFile::new(dir.join("config.toml")));
+            let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+            let launch = open(app.handle(), tasks, sound.clone());
+            launch.expect("the store opened").join().unwrap();
+            let meetings = app.state::<Meetings>();
+            assert!(meetings.asked.waits(&id) && meetings.asked.asks_again(&id, false));
+            let lines = meetings.store.steps(&id).unwrap();
+            assert_eq!(lines.len(), 2);
+            for line in lines {
+                assert_eq!(line.state, StepState::Waiting, "{:?}", line.step);
+            }
+            drop(app);
+
+            let (app, runs) = noted(&dir);
+            keep(app.handle(), id.clone()).unwrap();
+            assert_eq!(runs.recv_timeout(Duration::from_secs(5)), Ok(id.clone()));
+            let meetings = app.state::<Meetings>();
+            assert!(meetings.store.asked_delete().unwrap().is_empty());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// AC-17 (R-21, R-28): Make notes pressed with the question open answers it, and says yes only to
+    /// what its button named: when the press comes to nothing, no later launch makes the notes.
+    #[test]
+    fn a_press_on_make_notes_answers_only_for_itself() {
+        let dir = folder("asked-notes");
+        let (app, _runs) = noted(&dir);
+        let meetings = app.state::<Meetings>();
+        let id = asked_about(&meetings, &dir.join("meetings"));
+        let text = format!("{DEFAULT_CONFIG}\n[meetings]\ncleanup = \"off\"\n");
+        let config = Config::parse(&text, Path::new("config.toml")).unwrap();
+        let start = meetings.store.meeting(&id).unwrap().unwrap().start;
+        let MayRead::IfPressed(button) = who_may_read(&start, &config, false) else {
+            panic!("there is a button");
+        };
+        let pressed = press(app.handle(), id.clone(), Press::Notes(button));
+        let pressed = tauri::async_runtime::block_on(pressed);
+        assert_eq!(pressed, Ok("nothing_to_read"));
+        assert!(!meetings.asked.waits(&id));
+        assert!(meetings.store.asked_delete().unwrap().is_empty());
+        let lines = meetings.store.steps(&id).unwrap();
+        assert!(!lines.iter().any(|l| l.step == Step::Notes && l.by_itself));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

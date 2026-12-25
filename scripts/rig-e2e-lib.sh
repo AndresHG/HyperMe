@@ -174,6 +174,8 @@ tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts
 tests="$tests meeting_needs_a_yes meeting_is_read_after meeting_sound_never_leaves"
 tests="$tests meeting_words_not_in_traces a_late_start_is_closed words_after_hang_up_are_gone"
 tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
+# AC-17 (R-21): the app is killed and started again in the middle of it.
+tests="$tests a_question_left_open_is_asked_again"
 # AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
 # last, since its card and its row are nobody else's.
 tests="$tests a_whole_meeting close_on_the_card_is_a_no no_sign_no_recording dictated_words_stay_out"
@@ -6451,6 +6453,58 @@ a_deleted_meeting_is_neither_read_nor_sent_fault() {
   if [ -n "$why" ]; then echo "after a Delete while it was recorded: $why"; fi
 }
 
+# AC-17 (R-21, R-42): "Stop and delete", and HyperMe is killed with the question open. Started again on
+# the same data it reads and sends nothing of that meeting, its page asks again, and Keep has it read.
+# The stand-ins count from none after the start, and the recognizer no longer knows what was said: what
+# is seen after Keep is that it reads.
+a_question_left_open_is_asked_again() {
+  local why
+  rm -f "$work/meet.asked"
+  why=$(a_question_is_left_open_fault)
+  # Not in a subshell: the new app's pid and session are this shell's.
+  if [ -z "$why" ] && ! meet_again; then why="the app did not start again on the meetings' folder"; fi
+  if [ -z "$why" ]; then why=$(a_question_is_asked_again_fault "$(cat "$work/meet.asked")"); fi
+  meet_report a_question_left_open_is_asked_again "$why"
+}
+# meet_again: the app killed and started again on the same data, where nothing has expired yet.
+meet_again() {
+  keep_keychain meetings
+  stop
+  echo 0 > "$work/meet.expired"
+  launch "$work/meetings/scenario.toml"
+}
+# meet_still_waits <id>: nothing was done with it since the app started. Says the fault.
+meet_still_waits() {
+  if [ "$(meet_now .readings)" != 0 ]; then echo "something was read: '$(meet_now .readings)' readings"; return; fi
+  if [ "$(meet_step "$1" read)" != waiting ]; then echo "its reading is '$(meet_step "$1" read)'"; return; fi
+  if [ "$(meet_sent "$MEET_THEM")" != 0 ]; then echo "its words were sent, or nobody can tell"; fi
+}
+meet_was_read() { local read; read=$(meet_now .readings); is_number "$read" && [ "$read" -gt 0 ]; }
+a_question_is_left_open_fault() {
+  local id
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  if ! { meet_open "$id" && until_n 10 meet_press '#recording' "Stop and delete"; }; then echo "no Stop and delete"; return; fi
+  until_n 10 page_has home "Delete this meeting?" || { echo "the page does not ask"; return; }
+  meet_closed || { echo "it asks with a stream open: $(rig_get /rig/meeting)"; return; }
+  echo "$id" > "$work/meet.asked"
+}
+a_question_is_asked_again_fault() { # <id>
+  local id=$1 why
+  # Time for the steps that a launch takes up.
+  sleep 5
+  why=$(meet_still_waits "$id")
+  if [ -n "$why" ]; then echo "after the restart: $why"; return; fi
+  meet_open "$id" || { echo "its page does not open after the restart"; return; }
+  until_n 10 page_has home "Delete this meeting?" || { echo "the page does not ask again"; return; }
+  why=$(meet_still_waits "$id")
+  if [ -n "$why" ]; then echo "with the question open again: $why"; return; fi
+  until_n 10 meet_press .answers "Keep" || { echo "no Keep"; return; }
+  until_n 20 meet_was_read || { echo "Keep did not have it read"; return; }
+  if page_has home "Delete this meeting?"; then echo "the page still asks after Keep"; fi
+}
+
 # AC-2, AC-5 (R-5, R-7, R-8, R-25): a whole meeting as its user has it. "Start meeting" is pressed in
 # the menu-bar menu; the card says its words, and until Transcribe is pressed there is no stream, no
 # meeting, no sound and nothing red. Then the sign is on the screen, red, with a time that goes on,
@@ -6660,7 +6714,7 @@ start_of() {
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     meeting_needs_a_yes | meeting_is_read_after | meeting_sound_never_leaves) echo meetings ;;
     meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
-    a_deleted_meeting_is_neither_read_nor_sent) echo meetings ;;
+    a_deleted_meeting_is_neither_read_nor_sent | a_question_left_open_is_asked_again) echo meetings ;;
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
