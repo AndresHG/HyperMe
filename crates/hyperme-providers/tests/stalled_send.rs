@@ -27,9 +27,12 @@ const SECOND: usize = 24_000;
 /// More seconds of audio than the buffers of both ends hold (14 MB; Linux grows them to 10 MB).
 const SECONDS: usize = 300;
 
-/// The audio of second `i` of a dictation, told apart from every other second.
+/// The audio of second `i` of a dictation. Each 100 ms piece, as the client sends them, has a value
+/// of its own, so a piece lost, repeated or out of place shows.
 fn second(i: usize) -> Vec<i16> {
-    vec![i as i16 + 1; SECOND]
+    (0..10)
+        .flat_map(|piece| vec![(i * 10 + piece + 1) as i16; SECOND / 10])
+        .collect()
 }
 
 /// The first `count` seconds of a dictation.
@@ -308,7 +311,7 @@ impl Dictation {
 
 const AT_ONCE: Duration = Duration::from_millis(1000);
 /// The app's own limit on all that is sent after a release: 75 s (`SENDING` in the core's
-/// `dictation.rs`) and the length recorded, here under a second. The stall ends well before it,
+/// `dictation.rs`) and the length recorded, here 21 s at most. The stall ends well before it,
 /// ten seconds after the last audio went through. When that was is the system's choice: a Mac
 /// takes a last 14 KB some 5 s into a stall, so the end comes 15 s after it began, and on Linux
 /// 10 s. Which of the two limits ended it is told by the message ([`STALL`]), and the ten seconds
@@ -383,7 +386,7 @@ async fn a_network_back_within_ten_seconds_loses_nothing() {
         })
         .await;
     assert!(matches!(ended, Status::Done { .. }), "{ended:?}");
-    assert_eq!(*d.pasted.lock().unwrap(), ["Still here"]);
+    assert_eq!(*d.pasted.lock().unwrap(), ["Still here."]);
     assert!(*sent.lock().unwrap() == seconds(1 + SECONDS + MORE));
 }
 
