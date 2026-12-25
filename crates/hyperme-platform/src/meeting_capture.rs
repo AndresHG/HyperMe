@@ -51,7 +51,7 @@ const TAIL: Duration = Duration::from_millis(300);
 /// than a dictated word.
 const TAIL_UNSURE: Duration = Duration::from_secs(1);
 /// A block said to be captured longer ago than this has no moment that can be believed.
-const MOST_LATE: Duration = Duration::from_secs(10);
+const MOST_LATE: Duration = Duration::from_secs(2);
 /// How long dropping the capture waits for its streams to close.
 const TO_CLOSE: Duration = Duration::from_secs(2);
 /// How often closing a stream is tried, and how many streams of a side may have a wrong rate.
@@ -698,9 +698,10 @@ impl<D: Devices> Owner<D> {
         if let Some(stream) = state.streams.get_mut(&self.number) {
             stream.seen = true;
         }
+        let mut may_be_heard = true;
         if access == Access::Asked {
             drop(state);
-            self.wait_for_the_answer(&mut ear);
+            may_be_heard = self.wait_for_sound(&mut ear);
             state = shared.state();
         }
         // Looked at and kept under the lock that `close` takes: an answer that comes late, or to
@@ -711,7 +712,7 @@ impl<D: Devices> Owner<D> {
             .get_mut(&self.meeting)
             .filter(|call| call.lease.holds(now))
             .and_then(|call| call.sides.get_mut(&self.side))
-            .filter(|start| start.number == self.number && access != Access::Asked);
+            .filter(|start| start.number == self.number && may_be_heard);
         if let Some(start) = mine {
             start.listening = Some(Listening::new(ear, self.flow.clone()));
             while self.is_wanted(&state) {
@@ -738,18 +739,28 @@ impl<D: Devices> Owner<D> {
     /// The system's question is on the screen, and nothing the stream gives is sound yet. After a
     /// No the side is told as refused. After a yes this stream ends too, since one that began with
     /// no permission may go on giving nothing: the side is lost, and the recorder asks again.
-    fn wait_for_the_answer(&self, ear: &mut Ear) {
+    ///
+    /// True when it is to be listened to all the same: the system gives a sample that is not zero
+    /// only after a yes, whatever it still says of the question.
+    fn wait_for_sound(&self, ear: &mut Ear) -> bool {
         let shared = &*self.shared;
         loop {
             match shared.devices.access(self.side) {
                 Access::Asked => {}
-                Access::Refused => return self.is_not_wanted_for(What::Refused),
-                Access::Allowed | Access::NotKnown => return,
+                Access::Refused => {
+                    self.is_not_wanted_for(What::Refused);
+                    return false;
+                }
+                Access::Allowed | Access::NotKnown => return false,
             }
-            while ear.next(None).is_some() {}
+            while ear.next(None).is_some() {
+                if ear.block.iter().any(|sample| *sample != 0.0) {
+                    return true;
+                }
+            }
             let state = shared.state();
             if !self.is_wanted(&state) {
-                return;
+                return false;
             }
             drop(shared.changed.wait_timeout(state, shared.every));
         }
