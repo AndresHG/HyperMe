@@ -111,6 +111,9 @@ pub trait StepsHost: Send + Sync {
     fn me(&self) -> String;
     /// The kept sound of one side, from the start of the meeting; `None` when it has no file.
     fn sound(&self, id: &MeetingId, side: TurnSide) -> Result<Option<Pieces>, Error>;
+    /// A step of this meeting began, ended or went back to waiting: an open page reads it again.
+    /// Called with the store free, and not to be waited on.
+    fn changed(&self, id: &MeetingId);
     /// The tokens of one answer, in and out.
     fn used(&self, _task: &ResolvedTask, _input: u64, _output: u64) {}
 }
@@ -332,10 +335,12 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             Ok(false) => {
                 let why = "the language's model is not on this Mac";
                 self.store.say_not_read(id, why)?;
+                self.host.changed(id);
                 return Ok(Pressed::NoRecognizer);
             }
             Err(e) => {
                 self.store.say_not_read(id, &e.message)?;
+                self.host.changed(id);
                 return Err(e);
             }
         }
@@ -349,6 +354,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         let Some(run) = begun else {
             return Ok(Pressed::NothingToRead);
         };
+        self.host.changed(id);
         let settled = match self.hear(&meeting).await {
             Ok(Found {
                 sides,
@@ -371,10 +377,12 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
                 settled
             }
         };
-        if settled? {
+        if matches!(settled, Ok(true)) {
             // Notes of the reading before are made again, if they run by themselves.
             self.store.wait(id, Step::Notes)?;
         }
+        self.host.changed(id);
+        settled?;
         Ok(Pressed::Ran)
     }
 
@@ -452,7 +460,9 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
     fn no_notes(&self, id: &MeetingId) -> Result<Pressed, Error> {
         if let Some(run) = self.store.begin(id, Step::Notes, "", "", true, now_ms())? {
             let saved = self.store.save_notes(&run, &Notes::default());
-            self.settle(&run, saved)?;
+            let settled = self.settle(&run, saved);
+            self.host.changed(id);
+            settled?;
         }
         Ok(Pressed::Ran)
     }
@@ -473,9 +483,12 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         let Some(run) = begun else {
             return Ok(Pressed::NothingToRead);
         };
+        self.host.changed(id);
         let made = self.write(id, press, &task).await;
         let saved = made.and_then(|notes| self.store.save_notes(&run, &notes));
-        self.settle(&run, saved)?;
+        let settled = self.settle(&run, saved);
+        self.host.changed(id);
+        settled?;
         Ok(Pressed::Ran)
     }
 
@@ -533,6 +546,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             MayRead::ByItself(task) => Ok(Some(task)),
             MayRead::IfPressed(_) | MayRead::NoServerHere => {
                 self.store.set_by_itself(id, Step::Notes, false)?;
+                self.host.changed(id);
                 Ok(None)
             }
         }

@@ -1616,3 +1616,48 @@ fn only_what_was_asked_for_runs_by_itself() {
     assert!(set(&place, &cut, Step::Notes, false).unwrap());
     assert_eq!(steps(&place, &cut), [read, failed]);
 }
+
+/// AC-12 (R-19): the language changes only for sound that can be read again now, and then the
+/// reading waits, so that a launch goes on with it. The text of before stays, and what a failed try
+/// found in the other language does not.
+#[test]
+fn the_language_changes_while_the_sound_can_be_read() {
+    let place = Place::new("language");
+    let language = |id: &MeetingId| place.store.meeting(id).unwrap().unwrap().start.language;
+    let open = place.recorded(&[Step::Read]);
+    assert!(!place.store.set_language(&open, "en-US").unwrap());
+
+    let id = place.meeting();
+    place.read(&id, &[]);
+    let run = place.begin(&id, Step::Read);
+    let tried = place.store.save_not_read(&run, &SIDES, "no words");
+    assert_eq!(tried, Ok(Saved::Yes));
+    assert!(place.store.set_language(&id, "en-US").unwrap());
+    let after = place.store.meeting(&id).unwrap().unwrap();
+    assert_eq!((after.tried, after.sides), (vec![], SIDES.to_vec()));
+    assert_eq!(language(&id), "en-US");
+    assert_eq!(place.step(&id, Step::Read).state, StepState::Waiting);
+    assert_eq!(place.store.meeting(&id).unwrap().unwrap().reading, Some(1));
+    let run = place.begin(&id, Step::Read);
+    assert!(!place.store.set_language(&id, "es-ES").unwrap());
+    let _ = place.store.end_step(&run, StepState::Failed).unwrap();
+
+    assert!(place.store.remove_sound(&id).unwrap());
+    assert!(!place.store.set_language(&id, "es-ES").unwrap());
+    assert_eq!(language(&id), "en-US");
+}
+
+/// AC-19: the list has every meeting, the newest first, also one that is still recorded, and none
+/// that was deleted.
+#[test]
+fn every_meeting_is_listed() {
+    let place = Place::new("all");
+    let (old, gone) = (place.meeting(), place.meeting());
+    let new = NewMeeting {
+        started_ms: 9_000,
+        ..place.store.meeting(&old).unwrap().unwrap().start
+    };
+    let new = place.store.create(&new, &[Step::Read]).unwrap();
+    place.store.delete(&gone, 10_000).unwrap();
+    assert_eq!(place.store.all().unwrap(), [new, old]);
+}

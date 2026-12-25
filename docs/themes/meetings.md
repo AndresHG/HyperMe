@@ -60,5 +60,8 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - `crates/hyperme-core/src/meeting.rs`: when a recording may start and every way it ends. The only place that makes a `Consent`. It is given
   events and the time and says what to do; it opens nothing. Slice 1c-2 puts streams and cards on it.
 - `crates/hyperme-core/src/meeting_store.rs` and `crates/hyperme-platform/src/meeting_store.rs`: what stays of a meeting, in the to-dos' database
-  (migration 16) with the sound beside it. A step saves only if the meeting has not changed since it began. Nothing in the app opens it yet; people,
-  notes and quotes have tables, and their functions come with the slices that write them.
+  (migration 16) with the sound beside it. A step saves only if the meeting has not changed since it began.
+- `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
+  Off for users: it shows only with `HYPERME_MEETINGS=1`. The recorder and the steps are not joined to it yet (`connect`); without them it lists and
+  shows what is kept, and Stop, Read and Make notes say they are not ready.
+  The app's `StepsHost::changed` must call `meetings::changed`, or an open page does not follow the steps.

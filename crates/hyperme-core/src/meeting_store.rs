@@ -333,6 +333,8 @@ pub trait MeetingStore: Send + Sync {
     fn end(&self, id: &MeetingId, ended_ms: i64, gaps: &[Gap]) -> Result<(), Error>;
     /// `None` when there is none or it was deleted.
     fn meeting(&self, id: &MeetingId) -> Result<Option<Meeting>, Error>;
+    /// Every meeting, the newest first.
+    fn all(&self) -> Result<Vec<MeetingId>, Error>;
     /// The meetings with no end: the one that is recorded, and those a crash cut.
     fn left_open(&self) -> Result<Vec<MeetingId>, Error>;
     /// The closed meetings with a step that runs by itself and has not ended, the newest first. One
@@ -344,6 +346,10 @@ pub trait MeetingStore: Send + Sync {
     /// service that may no longer read by itself is never asked later. Turning [`Step::Notes`] off
     /// turns [`Step::Clean`] off, and that one is turned on only beside it.
     fn set_by_itself(&self, id: &MeetingId, step: Step, on: bool) -> Result<bool, Error>;
+    /// Changes the language the sound is read in from now on (R-19), and the reading waits for it.
+    /// The text and the notes of before stay until the new ones. `false`, and nothing changes,
+    /// while the meeting is recorded or read, or when its sound or the meeting is gone.
+    fn set_language(&self, id: &MeetingId, language: &str) -> Result<bool, Error>;
     /// Makes a step that runs by itself wait again. Any other stays as it is: it waits for a press.
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error>;
     /// Begins a step with the service and model that do it. With `by_itself` it begins only if the

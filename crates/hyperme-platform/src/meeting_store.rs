@@ -619,6 +619,14 @@ impl MeetingStore for SqliteMeetingStore {
             .map_err(failed)
     }
 
+    fn all(&self) -> Result<Vec<MeetingId>, Error> {
+        self.tasks
+            .db()
+            .prepare("SELECT id FROM meeting ORDER BY started_ms DESC, id")
+            .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect())
+            .map_err(failed)
+    }
+
     fn left_to_do(&self) -> Result<Vec<MeetingId>, Error> {
         self.tasks
             .db()
@@ -653,6 +661,35 @@ impl MeetingStore for SqliteMeetingStore {
                 turn_off(tx, id, Step::Clean)?;
             }
             turn_off(tx, id, step)
+        })
+    }
+
+    fn set_language(&self, id: &MeetingId, language: &str) -> Result<bool, Error> {
+        self.write(|tx| {
+            let changed = tx.execute(
+                "UPDATE meeting SET language = ?2
+                 WHERE id = ?1 AND ended_ms IS NOT NULL AND sound = ?3
+                   AND NOT EXISTS (SELECT 1 FROM meeting_step
+                                   WHERE meeting = ?1 AND step = ?4 AND state = 'running')",
+                params![
+                    id.0,
+                    language,
+                    sound_text(Sound::Kept),
+                    step_text(Step::Read)
+                ],
+            )?;
+            if changed == 0 {
+                return Ok(false);
+            }
+            // They were of a try in the other language.
+            forget_try(tx, id)?;
+            // So that it is read at the next launch if this one ends before it.
+            tx.execute(
+                "UPDATE meeting_step SET state = 'waiting'
+                 WHERE meeting = ?1 AND step = ?2 AND by_itself",
+                params![id.0, step_text(Step::Read)],
+            )?;
+            Ok(true)
         })
     }
 

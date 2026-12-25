@@ -73,6 +73,8 @@ struct Reader {
     broken: AtomicBool,
     fails: AtomicBool,
     hangs: AtomicBool,
+    /// The language of each side it was given.
+    languages: Mutex<Vec<String>>,
     /// What Apple's recognizer says of the next side, through the code that listens to it.
     apple: Mutex<Vec<meeting_reader::Event>>,
 }
@@ -113,10 +115,11 @@ impl MeetingReader for Reader {
 
     async fn read(
         &self,
-        _: &str,
+        language: &str,
         mut sound: Pieces,
         on_heard: &mut (dyn FnMut(Heard) + Send),
     ) -> Result<(), Error> {
+        self.languages.lock().unwrap().push(language.to_owned());
         let says = std::mem::take(&mut *self.apple.lock().unwrap());
         if !says.is_empty() {
             let (to, mut events) = mpsc::unbounded_channel();
@@ -167,6 +170,10 @@ struct App {
     meanwhile: Mutex<Option<Meanwhile>>,
     /// Holds each answer back until it is told.
     gate: Mutex<Option<Arc<Notify>>>,
+    /// Where a page would read when it is told that something changed.
+    page: Mutex<Option<Arc<SqliteMeetingStore>>>,
+    /// The state of the reading and of the notes each time it was told.
+    shown: Mutex<Vec<[Option<StepState>; 2]>>,
 }
 
 struct Host(Arc<App>);
@@ -199,6 +206,15 @@ impl StepsHost for Host {
             }
             pieces
         }))
+    }
+
+    fn changed(&self, id: &MeetingId) {
+        if let Some(store) = &*self.0.page.lock().unwrap() {
+            let lines = store.steps(id).unwrap();
+            let state = |step: Step| lines.iter().find(|l| l.step == step).map(|l| l.state);
+            let shown = [Step::Read, Step::Notes].map(state);
+            self.0.shown.lock().unwrap().push(shown);
+        }
     }
 }
 
@@ -294,6 +310,8 @@ impl Place {
             forms: Mutex::default(),
             meanwhile: Mutex::default(),
             gate: Mutex::default(),
+            page: Mutex::default(),
+            shown: Mutex::default(),
         });
         let steps = Steps::new(store.clone(), reader.clone(), Host(app.clone()));
         Place {
@@ -410,7 +428,7 @@ impl Drop for Place {
 }
 
 use MeetingCleanup::{Cloud, Off, ThisMac};
-use StepState::{Done, Empty, Failed, Waiting};
+use StepState::{Done, Empty, Failed, Running, Waiting};
 
 /// AC-16: a reading that fails is written down, the notes wait for it, and it runs again alone;
 /// then the notes that waited are made.
@@ -439,6 +457,79 @@ async fn a_failed_reading_runs_again() {
     );
     assert_eq!(place.state(&id, Step::Read), Some(Done));
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
+}
+
+/// AC-19 (R-54): an open page is told as each step begins and as it ends, so the text shows while
+/// the notes are still being made, and a step that fails shows at once.
+#[tokio::test]
+async fn the_page_hears_of_every_step() {
+    let place = Place::new("page-hears");
+    *place.app.page.lock().unwrap() = Some(place.store.clone());
+    let shown = || -> Vec<[StepState; 2]> {
+        let shown = std::mem::take(&mut *place.app.shown.lock().unwrap());
+        shown.into_iter().map(|s| s.map(Option::unwrap)).collect()
+    };
+    place.steps.after(&place.whole()).await.unwrap();
+    assert_eq!(
+        shown(),
+        [
+            [Running, Waiting],
+            [Done, Waiting],
+            [Done, Running],
+            [Done, Done]
+        ]
+    );
+    place.reader.fails.store(true, Ordering::SeqCst);
+    assert_eq!(place.steps.after(&place.whole()).await, Err(broken()));
+    assert_eq!(shown(), [[Running, Waiting], [Failed, Waiting]]);
+}
+
+/// AC-12 (R-19): after a change of language the sound is read again in the new one, and the notes
+/// that run by themselves are made again.
+#[tokio::test]
+async fn another_language_reads_and_notes_again() {
+    let place = Place::new("language");
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    assert!(place.store.set_language(&id, "es-ES").unwrap());
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    let languages = place.reader.languages.lock().unwrap().clone();
+    assert_eq!(languages, ["en-US", "en-US", "es-ES", "es-ES"]);
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+    assert_eq!(place.asked().len(), 2);
+}
+
+/// AC-12, AC-19 (R-19, R-30): another language that gives no words leaves the text, the notes and
+/// the language of before, and the sound can be read again in either.
+#[tokio::test]
+async fn another_language_with_no_words_changes_nothing() {
+    use TurnSide::{Me, Them};
+    let place = Place::new("language-no-words");
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    let (words, items) = (place.words(&id), place.store.items(&id).unwrap());
+    let languages = || {
+        let meeting = place.store.meeting(&id).unwrap().unwrap();
+        (meeting.start.language, meeting.tried_language)
+    };
+    let quiet = [(Me, vec![HUSH]), (Them, vec![HUSH])];
+    place.sound(&quiet);
+    assert!(place.store.set_language(&id, "es-ES").unwrap());
+    assert!(place.steps.read_again(&id).await.is_err());
+    assert_eq!(languages(), ("en-US".into(), Some("es-ES".into())));
+    assert_eq!(place.words(&id), words);
+    assert_eq!(place.store.items(&id).unwrap(), items);
+
+    let read = || std::mem::take(&mut *place.reader.languages.lock().unwrap());
+    let _ = read();
+    place.sound(&[(Me, vec![REPORT]), (Them, vec![HUSH])]);
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(read(), ["en-US", "en-US"]);
+    assert_eq!(languages(), ("en-US".into(), None));
+    assert!(place.store.set_language(&id, "es-ES").unwrap());
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(read(), ["es-ES", "es-ES"]);
+    assert_eq!(languages(), ("es-ES".into(), None));
 }
 
 /// AC-16: with no language model the sound waits, and is read when the model arrives. The same when
@@ -921,6 +1012,27 @@ async fn one_run_at_a_time() {
     first.unwrap();
     assert_eq!(place.asked().len(), 1);
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
+}
+
+/// AC-21: a second press of Make notes while the first runs sends nothing.
+#[tokio::test]
+async fn a_second_press_sends_nothing() {
+    let place = Place::new("two-presses");
+    let id = place.meeting(Cloud, &by_themselves(|_| false));
+    place.steps.after(&id).await.unwrap();
+    let gate = Arc::new(Notify::new());
+    *place.app.gate.lock().unwrap() = Some(gate.clone());
+    let button = place.button(&id);
+    let (first, ()) = tokio::join!(place.steps.make_notes(&id, &button), async {
+        while place.asked().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let second = place.steps.make_notes(&id, &button).await;
+        assert_eq!(second, Ok(Pressed::AlreadyRunning));
+        gate.notify_one();
+    });
+    assert_eq!(first, Ok(Pressed::Ran));
+    assert_eq!(place.asked().len(), 1);
 }
 
 /// AC-38: with the setting or the switch off the meeting is read and nothing is sent, also after a
