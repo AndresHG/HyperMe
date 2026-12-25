@@ -366,6 +366,20 @@ test('settings-privacy-voice-edits', async ({ page }) => {
   await expect(page.locator('#privacy')).toContainText('when Hyper takes your words as an edit, the selected text go to');
 });
 
+// #1567 AC-4: what each provider gets, with the lines on the selected text, whole in their rows.
+test('settings-privacy-providers', async ({ page }) => {
+  await page.addInitScript(() => {
+    const groq = { name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false };
+    window.__mockSettingsPatch = { destinations: [{ ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const providers = page.locator('#privacy [data-words^="providers speech"]');
+  await expect(providers.locator('.row')).toHaveCount(2);
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(providers).toHaveScreenshot('settings-privacy-providers.png');
+});
+
 // #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
 // command takes any selected text, whatever its words. A question may go to the commands provider
 // first, as a command does; the answer's provider gets no selection, but the chat's earlier
@@ -4261,6 +4275,9 @@ test('pill-command-cards', async ({ page }) => {
   const include = page.locator('#card .more-row button');
   await expect(include).toHaveText('Include the selected text\u21e7\u21b5');
   expect(await layoutProblems(page)).toEqual([]);
+  // The last click left the mouse over a button.
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('pill-command-selected-text.png');
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third'))).toEqual([]);
   await include.click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third').map((c) => c.args.serial))).toEqual([6]);
@@ -4503,6 +4520,19 @@ test('pill-microphone-moved', async ({ page }) => {
   await expect(page.locator('.label')).toHaveText(longest);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-microphone-moved-longest.png');
+});
+
+// #1486 AC-1: a dictation cancelled after the key was released offers Undo on the pill, at the width
+// pill.rs gives it (`width_for`), and a click on it asks the app.
+test('pill-cancelled-undo', async ({ page }) => {
+  const label = 'Cancelled · Undo';
+  await open(page, 'pill.html', { width: Math.round(60 + label.length * 7.2), height: 32 });
+  await page.evaluate((label) => window.__mockEmit('pill', { kind: 'undo', label, hide_after_ms: 3000, retry: false }), label);
+  await expect(page.locator('.label')).toHaveText(label);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-cancelled-undo.png');
+  await page.locator('.label').click();
+  await expect.poll(async () => (await invokes(page, 'pill_clicked')).length).toBe(1);
 });
 
 // Spec 151, R-18, R-19, R-19a (review of PR 324): an edit that could not be pasted shows whole in
