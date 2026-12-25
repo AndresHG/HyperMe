@@ -367,8 +367,9 @@ test('settings-privacy-voice-edits', async ({ page }) => {
 });
 
 // #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
-// command takes any selected text, whatever its words; a question takes none, but its chat's
-// earlier messages, and the day's titles when it is about the day.
+// command takes any selected text, whatever its words. A question may go to the commands provider
+// first, as a command does; the answer's provider gets no selection, but the chat's earlier
+// messages, and the titles of the day when the chat is about it.
 test('settings-privacy-commands-and-questions', async ({ page }) => {
   await page.addInitScript(() => {
     window.__mockSettingsPatch = { destinations: [{ role: 'commands', name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false }] };
@@ -376,11 +377,21 @@ test('settings-privacy-commands-and-questions', async ({ page }) => {
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('privacy'));
   const privacy = page.locator('#privacy');
-  await expect(privacy).toContainText('Your command, the date and time zone, the app name, your dictionary and any text you have selected go to Groq');
+  await expect(privacy).toContainText('Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts and any text you have selected go to Groq');
   await expect(privacy).not.toContainText('when you say');
+  // The classifier is the cleanup model, and a commands model that fails hands over to another.
+  const others = privacy.locator('.row[data-words^="voice commands cleanup"]');
+  await expect(others).toContainText('The words of a command or a question may also go to your cleanup provider, to tell what you are asking for.');
+  await expect(others).toContainText('If the Voice commands provider fails or has no key, everything meant for it may go to your cleanup fallback or, if you have none, to your cleanup provider.');
   const questions = privacy.locator('.row[data-words^="chat question"]');
-  await expect(questions).toContainText('Your question, the earlier messages of that chat, the date and time zone, and your dictionary go to the provider set for “Chat and questions”.');
-  await expect(questions).toContainText("the titles and times of those days' to-dos and meetings, and which to-dos are done.");
+  await expect(questions).toContainText('HyperMe may first send a question to the Voice commands provider, as it does a command, to tell what you are asking for.');
+  await expect(questions).toContainText('To answer it, HyperMe sends your question, the earlier messages of that chat, the date, time and time zone, and your dictionary to the provider set for “Chat and questions”.');
+  await expect(questions).toContainText('In a chat about your day or week, it also sends the titles and times of your meetings and to-dos, and which to-dos are done or dropped.');
+  await expect(questions).toContainText('A chat about a mail goes to the provider set for “Email” instead.');
+  const searches = privacy.locator('.row[data-words^="searches connected"]');
+  await expect(searches).toContainText("When a ticket's card opens, HyperMe searches that GitHub or Linear account for similar issues with the ticket's title, before you press Enter.");
+  await expect(searches).toContainText("When an event's card opens, it may ask your Google Calendar for that day's events, to find clashes.");
+  await expect(searches).toContainText('If you ask for a mail summary and no mail on this Mac matches, it searches your Gmail with your words.');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 

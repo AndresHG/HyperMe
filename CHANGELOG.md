@@ -46,6 +46,9 @@ has 2 seconds to take a dictation, and History no longer jumps when you scroll u
   of them at once (#1333).
 - Undo on the Commands page takes away a to-do's first due time, day or note again; it used to stay
   (#1345).
+- Settings > Privacy now says what a command or a question to Hyper sends, and to which provider or
+  account. It said selected text goes only when you say "this"; it goes with any command, when the
+  app in front says what is selected. What HyperMe sends has not changed (#1567).
 - HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).
 
 ### Known issues
