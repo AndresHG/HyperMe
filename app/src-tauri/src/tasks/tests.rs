@@ -32,6 +32,7 @@ struct FakeUi {
     cards: Mutex<Vec<(MorningCard, bool)>>,
     nudges: Mutex<Vec<crate::pill::AlertView>>,
     ended: Mutex<Vec<String>>,
+    gone: Mutex<Vec<String>>,
 }
 
 impl Ui for Arc<FakeUi> {
@@ -43,6 +44,9 @@ impl Ui for Arc<FakeUi> {
     }
     fn nudge(&self, _id: &str, card: &crate::pill::AlertView) {
         self.nudges.lock().unwrap().push(card.clone());
+    }
+    fn gone(&self, id: &str) {
+        self.gone.lock().unwrap().push(id.to_owned());
     }
     fn sync_ended(&self, job: &str) {
         self.ended.lock().unwrap().push(job.to_owned());
@@ -133,14 +137,16 @@ fn setup(store: Arc<SqliteTaskStore>, at: UtcDateTime, feeds: Feeds, fail: bool)
     Setup {
         runner: DailyRunner {
             store: store.clone(),
+            alerts: Arc::new(Alerts::new(store.clone())),
             clock: FixedClock(at),
             rules: DayRules::default(),
-            syncer: FakeSyncer {
+            syncer: Arc::new(FakeSyncer {
                 store,
                 feeds,
                 fail,
                 calls: Arc::clone(&calls),
-            },
+            }),
+            syncs: Arc::default(),
             ui: ui.clone(),
         },
         ui,
@@ -181,6 +187,60 @@ fn sync_job() -> Job {
 
 fn block_on<F: Future>(f: F) -> F::Output {
     tauri::async_runtime::block_on(f)
+}
+
+/// A sync as the scheduler runs it: its reading, then what the app does with its end.
+fn run_sync(s: &mut Setup, job: &Job) -> Result<(), String> {
+    let outcome = block_on(s.runner.sync(job));
+    block_on(s.runner.synced(job, outcome))
+}
+
+/// Spec 1291, AC-6 (section 5): a sync that blocks its thread, as a Keychain question does, holds
+/// up neither the scheduler that waits for it nor the end of its time. The next one waits for it
+/// all the same, so no more than one thread is ever blocked (review of PR 1339).
+#[test]
+fn a_sync_that_blocks_its_thread_holds_nothing_up() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+    #[derive(Default)]
+    struct Blocks {
+        now: AtomicUsize,
+        most: AtomicUsize,
+        ended: AtomicUsize,
+    }
+    impl Syncer for Blocks {
+        async fn sync(&self, _: &str, _: &[String], _: UtcDateTime) -> Result<(), String> {
+            let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_secs(1));
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            self.ended.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn feeds(&self) -> Feeds {
+            Feeds::default()
+        }
+    }
+    let store = store("sync_blocks");
+    let blocks = Arc::new(Blocks::default());
+    let runner = DailyRunner {
+        store: store.clone(),
+        alerts: Arc::new(Alerts::new(store)),
+        clock: FixedClock(local(FRI, 9, 0)),
+        rules: DayRules::default(),
+        syncer: blocks.clone(),
+        syncs: Arc::default(),
+        ui: Arc::new(FakeUi::default()),
+    };
+    let began = Instant::now();
+    let limit = Duration::from_millis(100);
+    let first = runner.sync(&sync_job());
+    let ended = block_on(async { tokio::time::timeout(limit, first).await });
+    assert!(ended.is_err(), "still running");
+    assert!(began.elapsed() < Duration::from_millis(800));
+    block_on(runner.sync(&sync_job())).unwrap();
+    assert_eq!(blocks.ended.load(Ordering::SeqCst), 2);
+    assert_eq!(blocks.most.load(Ordering::SeqCst), 1, "one at a time");
 }
 
 /// AC-7 (app half), R-13: the roll-over job rolls yesterday's open task into today with a
@@ -265,7 +325,7 @@ fn without_a_mail_feed_the_card_counts_no_mail() {
     };
     let mut s = setup(store, at, feeds, false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&sync_job())).unwrap();
+    run_sync(&mut s, &sync_job()).unwrap();
     let cards = s.ui.cards.lock().unwrap();
     assert_eq!(cards[0].0.meetings, Part::Pending);
     assert_eq!(cards[0].0.mail_to_answer, Part::Ready(0));
@@ -282,7 +342,7 @@ fn a_sync_after_the_card_fills_in_the_meetings() {
     let at = local(FRI, 7, 40);
     let mut s = setup(store.clone(), at, calendar_feeds(), false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&sync_job())).unwrap();
+    run_sync(&mut s, &sync_job()).unwrap();
 
     assert_eq!(
         *s.calls.lock().unwrap(),
@@ -323,7 +383,7 @@ fn a_sync_saved_as_ok_makes_its_part_ready() {
 fn a_sync_before_the_card_only_refreshes_home() {
     let store = store("sync_first");
     let mut s = setup(store, local(FRI, 5, 0), calendar_feeds(), false);
-    block_on(s.runner.run(&sync_job())).unwrap();
+    run_sync(&mut s, &sync_job()).unwrap();
     assert!(s.ui.cards.lock().unwrap().is_empty());
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
 }
@@ -334,7 +394,7 @@ fn a_sync_before_the_card_only_refreshes_home() {
 fn a_failed_sync_is_returned_and_redraws_nothing() {
     let store = store("sync_fail");
     let mut s = setup(store, local(FRI, 9, 0), calendar_feeds(), true);
-    let result = block_on(s.runner.run(&sync_job()));
+    let result = run_sync(&mut s, &sync_job());
     assert_eq!(result, Err("no network".to_owned()));
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
     // Spec 232, R-17: Calendar hears the end even of a failed sync, so ⌘R is not blocked.
@@ -345,6 +405,7 @@ fn a_failed_sync_is_returned_and_redraws_nothing() {
 
 fn meeting(title: &str, start: UtcDateTime, minutes: i64) -> sync::Meeting {
     sync::Meeting {
+        id: "e1".into(),
         title: title.into(),
         start,
         end: start + SignedDuration::minutes(minutes),
@@ -986,86 +1047,229 @@ fn due_task(title: &str, h: u8, m: u8) -> NewTask {
     }
 }
 
-/// AC-10, R-22: a meeting at 10:30 is nudged at 10:28 and a task due at 16:00 at 15:50;
-/// moments already past, tasks with no due time and finished tasks get none.
-#[test]
-fn nudges_come_two_minutes_before_meetings_and_ten_before_due_times() {
-    let store = store("nudges_plan");
-    let due = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
-    block_on(store.add(task("No time", day(FRI), day(FRI)))).unwrap();
-    let done = block_on(store.add(due_task("Already done", 17, 0))).unwrap();
-    block_on(store.finish(done, Finish::Done, 0)).unwrap();
-    let now = local(FRI, 9, 0);
-    let snapshot = block_on(store.snapshot(day(FRI), 0)).unwrap();
-    let meetings = [
-        meeting("Standup", local(FRI, 8, 30), 15),
-        meeting("Weekly planning", local(FRI, 10, 30), 30),
-    ];
-    let nudges = nudges_for(&meetings, &snapshot, now, &FixedClock(now));
-    let got: Vec<(String, UtcDateTime, UtcDateTime)> =
-        nudges.into_iter().map(|n| (n.id, n.at, n.until)).collect();
-    assert_eq!(
-        got,
-        [
-            (
-                format!("meeting:{}", ms(local(FRI, 10, 30))),
-                local(FRI, 10, 28),
-                local(FRI, 10, 30)
-            ),
-            (format!("task:{due}"), local(FRI, 15, 50), local(FRI, 16, 0)),
-        ]
-    );
-}
-
 /// AC-10, R-22: the nudge card says what and when, with Join for a meeting's web link and
-/// Open Today for a task; a task finished meanwhile shows nothing.
+/// Open Today for a task; a task finished meanwhile shows nothing. Spec 1291, AC-1: at its time it
+/// says so, and one missed says when it was due.
 #[test]
 fn a_nudge_card_says_what_and_when() {
+    use hyperme_core::alerts::{ahead_key, join_key, on_time_key};
     let store = store("nudge_card");
     let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
-    let now = local(FRI, 10, 28);
-    let snapshot = block_on(store.snapshot(day(FRI), 0)).unwrap();
+    let open = store.open_now().unwrap();
+    let (ahead, on_time) = (ahead_key(&open[0]).unwrap(), on_time_key(&open[0]).unwrap());
     let meetings = [meeting("Weekly planning", local(FRI, 10, 30), 30)];
-    let zone = FixedClock(now);
-    let card = nudge_card(
-        &format!("meeting:{}", ms(local(FRI, 10, 30))),
-        &meetings,
-        &snapshot,
-        now,
-        &zone,
-    )
-    .unwrap();
-    assert_eq!(card.title, "Weekly planning in 2 min");
-    assert_eq!(card.detail, "10:30–11:00");
+    let card = |key: &str, tasks: &[hyperme_core::tasks::Task], at| {
+        nudge_card(key, &meetings, tasks, at, &FixedClock(at))
+    };
+    let join = card(&join_key(&meetings[0]), &open, local(FRI, 10, 28)).unwrap();
+    assert_eq!(join.title, "Weekly planning in 2 min");
+    assert_eq!(join.detail, "10:30–11:00");
     assert_eq!(
-        (card.action.as_str(), card.link.as_deref()),
+        (join.action.as_str(), join.link.as_deref()),
         ("Join", Some("https://meet.example/x"))
     );
+    let late = card(&join_key(&meetings[0]), &open, local(FRI, 10, 40)).unwrap();
+    assert_eq!(late.title, "Weekly planning started at 10:30");
 
-    let at = local(FRI, 15, 50);
-    let card = nudge_card(&format!("task:{id}"), &[], &snapshot, at, &FixedClock(at)).unwrap();
-    assert_eq!(card.title, "Send the numbers");
-    assert_eq!(card.detail, "Due at 16:00 · in 10 min");
-    assert_eq!(card.link.as_deref(), Some(TODAY_LINK));
+    for (key, at, detail) in [
+        (&ahead, local(FRI, 15, 50), "Due at 16:00 · in 10 min"),
+        (&on_time, local(FRI, 16, 0), "Due at 16:00 · now"),
+        (&on_time, local(FRI, 17, 5), "Due at 16:00"),
+        (&on_time, local(28, 9, 0), "Due Fri 27, 16:00"),
+    ] {
+        let card = card(key, &open, at).unwrap();
+        assert_eq!(
+            (card.title.as_str(), card.detail.as_str()),
+            ("Send the numbers", detail)
+        );
+        assert_eq!(card.link.as_deref(), Some(TODAY_LINK));
+    }
 
     block_on(store.finish(id, Finish::Done, 0)).unwrap();
-    let snapshot = block_on(store.snapshot(day(FRI), 0)).unwrap();
     assert_eq!(
-        nudge_card(&format!("task:{id}"), &[], &snapshot, at, &FixedClock(at)),
+        card(&ahead, &store.open_now().unwrap(), local(FRI, 15, 50)),
         None
     );
 }
 
-/// AC-10, R-22: the Nudge job shows the card through the UI, with no sound or refresh.
+/// AC-10, R-22: the Nudge job shows the card through the UI, with no sound or refresh. Spec 1291,
+/// section 5: it is up from then on, so neither another job nor a plan asks for it again.
 #[test]
 fn the_nudge_job_shows_its_card() {
     let store = store("nudge_job");
-    let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
     let mut s = setup(store, local(FRI, 15, 50), Feeds::default(), false);
-    block_on(s.runner.run(&job(&format!("task:{id}"), JobKind::Nudge))).unwrap();
+    let nudges = block_on(s.runner.plan_alerts());
+    let at: Vec<_> = nudges.iter().map(|n| n.at).collect();
+    assert_eq!(at, [local(FRI, 15, 50), local(FRI, 16, 0)]);
+    for _ in 0..2 {
+        block_on(s.runner.run(&job(&nudges[0].id, JobKind::Nudge))).unwrap();
+        assert_eq!(s.ui.nudges.lock().unwrap().len(), 1);
+    }
     assert_eq!(s.ui.nudges.lock().unwrap()[0].title, "Send the numbers");
+    assert_eq!(block_on(s.runner.plan_alerts()), nudges[1..]);
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
     assert!(s.ui.cards.lock().unwrap().is_empty());
+    assert!(s.ui.gone.lock().unwrap().is_empty());
+}
+
+/// Spec 1291, AC-1 (R-2), and "costly failure": answered at the first, a to-do is silent at its
+/// time, before the plan that writes it and after; let go at the first, it speaks once more.
+#[test]
+fn how_an_alert_left_decides_the_next() {
+    use hyperme_core::alerts::State;
+    for (state, left) in [(State::Answered, 0), (State::LetGo, 1)] {
+        let store = store(&format!("alert_left_{left}"));
+        block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+        store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+        let mut s = setup(store.clone(), local(FRI, 15, 51), Feeds::default(), false);
+        let first = block_on(s.runner.plan_alerts()).remove(0).id;
+        block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
+        s.runner.alerts.left(&first, state, local(FRI, 15, 51));
+        // The scheduler's own list is still the older one.
+        block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
+        assert_eq!(
+            s.ui.nudges.lock().unwrap().len(),
+            1,
+            "it never speaks again"
+        );
+        assert_eq!(block_on(s.runner.plan_alerts()).len(), left, "{state:?}");
+        // After a restart too: it is written down.
+        let mut again = setup(store, local(FRI, 15, 52), Feeds::default(), false);
+        assert_eq!(
+            block_on(again.runner.plan_alerts()).len(),
+            left,
+            "{state:?}"
+        );
+    }
+}
+
+/// Spec 1291, AC-1, "costly failure" (review of PR 1326): an answer is written when it is given, so
+/// a write that comes before the next plan, after the hour or not, cannot lose it; nor a quit.
+#[test]
+fn an_answer_survives_a_write_before_the_next_plan() {
+    use hyperme_core::alerts::State;
+    for case in ["a write after the hour", "ticked and undone", "a quit"] {
+        let store = store(&format!("alert_answer_{}", case.len()));
+        let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+        store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+        let mut s = setup(store.clone(), local(FRI, 15, 50), Feeds::default(), false);
+        let first = block_on(s.runner.plan_alerts()).remove(0).id;
+        block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
+        s.runner
+            .alerts
+            .left(&first, State::Answered, local(FRI, 15, 51));
+        let after = match case {
+            "a write after the hour" => {
+                store.plan_alerts_by(Arc::new(FixedClock(local(FRI, 16, 1))));
+                block_on(store.add(due_task("Call the garage", 18, 0))).unwrap();
+                local(FRI, 16, 1)
+            }
+            "ticked and undone" => {
+                store.plan_alerts_by(Arc::new(FixedClock(local(FRI, 15, 52))));
+                block_on(store.finish(id, Finish::Done, 0)).unwrap();
+                block_on(store.reopen(id)).unwrap();
+                local(FRI, 15, 52)
+            }
+            _ => {
+                s = setup(store.clone(), local(FRI, 15, 52), Feeds::default(), false);
+                local(FRI, 15, 52)
+            }
+        };
+        s.runner.clock = FixedClock(after);
+        let task = format!("task:{id}:");
+        let open = block_on(s.runner.plan_alerts());
+        assert!(
+            !open.iter().any(|n| n.id.starts_with(&task)),
+            "{case}: {open:?}"
+        );
+    }
+}
+
+/// Spec 1291, slice 1 (review of PR 1326): a card held past its hour says when it was due as it
+/// rises, not "now"; one whose to-do was done has nothing to say.
+#[test]
+fn a_held_alert_is_worded_as_it_rises() {
+    let store = store("alert_held");
+    let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 15, 55))).unwrap();
+    let mut s = setup(store.clone(), local(FRI, 16, 0), Feeds::default(), false);
+    let key = block_on(s.runner.plan_alerts()).remove(0).id;
+    block_on(s.runner.run(&job(&key, JobKind::Nudge))).unwrap();
+    assert_eq!(s.ui.nudges.lock().unwrap()[0].detail, "Due at 16:00 · now");
+    let late = FixedClock(local(FRI, 17, 5));
+    assert_eq!(
+        s.runner.alerts.card(&key, &late).unwrap().detail,
+        "Due at 16:00"
+    );
+    block_on(store.finish(id, Finish::Done, 0)).unwrap();
+    block_on(s.runner.plan_alerts());
+    assert_eq!(s.runner.alerts.card(&key, &late), None);
+}
+
+/// Spec 1291, AC-5 (R-16): a to-do done with its card up takes the card away, once, and nothing
+/// is left to come; undone, only its time is.
+#[test]
+fn a_closed_todo_takes_its_card() {
+    let store = store("alert_gone");
+    let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+    let mut s = setup(store.clone(), local(FRI, 15, 51), Feeds::default(), false);
+    let first = block_on(s.runner.plan_alerts()).remove(0).id;
+    block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
+    block_on(store.finish(id, Finish::Done, 0)).unwrap();
+    for _ in 0..2 {
+        assert!(block_on(s.runner.plan_alerts()).is_empty());
+        assert_eq!(s.ui.gone.lock().unwrap().join(","), first);
+    }
+    block_on(store.reopen(id)).unwrap();
+    let back = block_on(s.runner.plan_alerts());
+    assert_eq!(
+        back.iter().map(|n| n.at).collect::<Vec<_>>(),
+        [local(FRI, 16, 0)]
+    );
+}
+
+/// Spec 1291, AC-5, "When something fails": with the store failing, an alert planned before still
+/// rises with its title and time, an answer still silences the next one, and once the store works
+/// again the answer is written.
+#[cfg(feature = "rig")]
+#[test]
+fn alerts_rise_from_memory_while_the_store_fails() {
+    use hyperme_core::alerts::State;
+    let store = store("alert_memory");
+    block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    let mut s = setup(store.clone(), local(FRI, 9, 0), Feeds::default(), false);
+    assert_eq!(block_on(s.runner.plan_alerts()).len(), 2);
+
+    store.rig_fail_calls(true);
+    s.runner.clock = FixedClock(local(FRI, 15, 50));
+    let nudges = block_on(s.runner.plan_alerts());
+    assert_eq!(nudges.len(), 2, "planned from memory");
+    block_on(s.runner.run(&job(&nudges[0].id, JobKind::Nudge))).unwrap();
+    {
+        let shown = s.ui.nudges.lock().unwrap();
+        assert_eq!(shown[0].title, "Send the numbers");
+        assert_eq!(shown[0].detail, "Due at 16:00 · in 10 min");
+    }
+    s.runner
+        .alerts
+        .left(&nudges[0].id, State::Answered, local(FRI, 15, 51));
+    assert!(block_on(s.runner.plan_alerts()).is_empty());
+
+    // The store works again after the hour, and a write is the first to reach it (review of PR
+    // 1326).
+    store.rig_fail_calls(false);
+    store.plan_alerts_by(Arc::new(FixedClock(local(FRI, 16, 1))));
+    block_on(store.add(due_task("Call the garage", 9, 0))).unwrap();
+    s.runner.clock = FixedClock(local(FRI, 16, 1));
+    assert!(block_on(s.runner.plan_alerts()).is_empty());
+    let mut again = setup(store, local(FRI, 16, 5), Feeds::default(), false);
+    assert!(
+        block_on(again.runner.plan_alerts()).is_empty(),
+        "written down"
+    );
 }
 
 /// The connectors share the scheduler's store instead of opening the same file again on every
@@ -1079,6 +1283,7 @@ fn the_connectors_share_the_schedulers_store() {
     app.manage(Tasks {
         commands,
         store: store.clone(),
+        alerts: Arc::new(Alerts::new(store.clone())),
         rules: DayRules::default(),
         on: true,
     });
@@ -1107,6 +1312,7 @@ fn daily_tasks_refuse_while_off() {
         app.manage(Tasks {
             commands,
             store: store.clone(),
+            alerts: Arc::new(Alerts::new(store.clone())),
             rules: DayRules::default(),
             on,
         });
@@ -1153,9 +1359,11 @@ fn ac4a_the_jobs_never_build_a_model_request() {
     let _ = |runner: DailyRunner<FixedClock, FakeSyncer, Arc<FakeUi>>| {
         let DailyRunner {
             store: _,
+            alerts: _,
             clock: _,
             rules: _,
             syncer: _,
+            syncs: _,
             ui: _,
         } = runner;
     };
@@ -1702,7 +1910,7 @@ fn the_card_has_a_mail_part_newest_first() {
     let store = mail_store("morning_mail_part", at);
     let mut s = setup(store, at, mail_feeds(), false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    run_sync(&mut s, &mail_sync_job()).unwrap();
     let cards = s.ui.cards.lock().unwrap();
     assert_eq!(cards[0].0.mail, Some(Part::Pending));
     let Some(Part::Ready(items)) = &cards[1].0.mail else {
@@ -1731,7 +1939,7 @@ fn the_cards_reply_link_names_the_threads_account() {
     store.upsert(&[sent_thread("google:personal", at)]).unwrap();
     let mut s = setup(store, at, mail_feeds(), false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    run_sync(&mut s, &mail_sync_job()).unwrap();
     let cards = s.ui.cards.lock().unwrap();
     let Some(Part::Ready(items)) = &cards[1].0.mail else {
         panic!("the mail part should be ready after the pull");

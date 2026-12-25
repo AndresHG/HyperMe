@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use hyperme_core::brief::{self, DayCounts, Meeting, MorningCard, Now, Part, Sources, TodayView};
 use hyperme_core::schedule::Zone;
-use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner};
+use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner, SyncRun};
 use hyperme_core::sync;
 use hyperme_core::tasks::{
     DayRules, Finish, Group, LaterLine, NewTask, Source, TaskId, TaskStore, TaskUpdate, order_later,
@@ -36,10 +36,18 @@ pub use server::*;
 pub use sheet::*;
 pub use today::*;
 
+/// In a rig build, a clock a test moves (`POST /rig/clock/<ms>`, spec 1291 slice 1a).
+#[cfg(feature = "rig")]
+pub(crate) use crate::rig::clock::RigClock as AppClock;
+/// The app's clock, for everything the daily tasks do and the scheduler waits for: the Mac's own.
+#[cfg(not(feature = "rig"))]
+pub(crate) use hyperme_platform::presence::MacClock as AppClock;
+
 /// The scheduler's control channel and the store, kept while the app runs.
 pub struct Tasks {
     commands: tokio::sync::mpsc::UnboundedSender<hyperme_core::scheduler::Command>,
     store: Arc<SqliteTaskStore>,
+    alerts: Arc<Alerts>,
     rules: DayRules,
     /// Whether daily tasks run: the config loaded at start-up.
     on: bool,
@@ -172,11 +180,10 @@ async fn job_table(app: &tauri::AppHandle, store: &SqliteTaskStore) -> Result<Ve
     Ok(hyperme_core::scheduler::seed(stored, builtin))
 }
 
-/// Starts the scheduler (R-30). Called once from setup, on the main thread, where the presence
-/// observers must live. Without a store the app runs without daily tasks; with no config it
+/// Starts the scheduler (R-30) on `presence`, the events Hyper reads first
+/// (`native_bubble::mac::watch_presence`). Called once from setup. Without a store the app runs without daily tasks; with no config it
 /// opens the store and starts nothing else.
-pub fn start(app: &tauri::AppHandle) {
-    use hyperme_platform::presence::{MacClock, MacPresence};
+pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPresence) {
     use tauri::Manager;
 
     let path = crate::runtime::data_dir(app).join("hyperme.sqlite3");
@@ -198,10 +205,12 @@ pub fn start(app: &tauri::AppHandle) {
         .unwrap_or_default();
     let (commands, commands_rx) = tokio::sync::mpsc::unbounded_channel();
     let on = should_run_scheduler(loaded.as_deref());
+    let alerts = Arc::new(Alerts::new(store.clone()));
     // The store stays open either way: the connectors keep their counts and cache in it.
     app.manage(Tasks {
         commands,
         store: store.clone(),
+        alerts: alerts.clone(),
         rules,
         on,
     });
@@ -211,10 +220,8 @@ pub fn start(app: &tauri::AppHandle) {
         drop(commands_rx);
         return;
     }
-    let (presence, observers) = MacPresence::start();
-    // The observers deliver on the main queue and stop when dropped: keep them for the life of
-    // the app.
-    std::mem::forget(observers);
+    // From here every write to the store leaves its alerts right (specs/1291-alerts, R-16).
+    store.plan_alerts_by(Arc::new(AppClock));
     let (signals_tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
     // Home's Home page showed Today: what arrived until now is no longer "new" (R-21), the dot
     // goes, and Today's part of the mark on Hyper clears (spec 391, R-13). Its waiting part
@@ -263,19 +270,20 @@ pub fn start(app: &tauri::AppHandle) {
                 return;
             }
         };
-        plan_nudges(&app);
         let runner = DailyRunner {
             store: store.clone(),
-            clock: MacClock,
+            alerts,
+            clock: AppClock,
             rules,
-            syncer: McpSyncer {
+            syncer: Arc::new(McpSyncer {
                 app: app.clone(),
                 store: store.clone(),
-            },
+            }),
+            syncs: Arc::default(),
             ui: AppUi(app.clone()),
         };
         hyperme_core::scheduler::run(hyperme_core::scheduler::Parts {
-            clock: MacClock,
+            clock: AppClock,
             presence,
             runner,
             store: SharedStore(store),
@@ -292,12 +300,14 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
     let (store, rules) = state(app)?;
     let runner = DailyRunner {
         store: store.clone(),
-        clock: hyperme_platform::presence::MacClock,
+        alerts: tasks_on(app)?.alerts.clone(),
+        clock: AppClock,
         rules,
-        syncer: McpSyncer {
+        syncer: Arc::new(McpSyncer {
             app: app.clone(),
             store,
-        },
+        }),
+        syncs: Arc::default(),
         ui: AppUi(app.clone()),
     };
     runner.day_card().await
@@ -306,9 +316,8 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
 /// What Chat's `day_context` tool returns for `range` (spec 271, R-15): titles, times and
 /// states of the tasks and meetings, from the store and the calendar cache only.
 pub async fn day_context(app: &tauri::AppHandle, range: &str) -> Result<String, String> {
-    use hyperme_platform::presence::MacClock;
     let (store, rules) = state(app)?;
-    day_context_in(&store, &MacClock, &rules, MacClock.now(), range).await
+    day_context_in(&store, &AppClock, &rules, AppClock.now(), range).await
 }
 
 /// [`day_context`] from `store` at `now` in `zone`.
@@ -380,6 +389,8 @@ pub fn jobs_changed(app: &tauri::AppHandle) {
     let Ok(tasks) = tasks_on(app) else {
         return;
     };
+    // An account removed took its meetings with it (spec 1291, R-16).
+    plan_nudges(app);
     let (commands, store, app) = (tasks.commands.clone(), tasks.store.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
         match job_table(&app, &store).await {
@@ -418,14 +429,13 @@ pub(crate) fn command_rules(
 /// what arrived until now is no longer "new", and Today's part of the mark on Hyper clears;
 /// Home's dot follows the mark, so it stays while a waiting item is unseen (AC-12).
 pub(crate) fn today_seen(app: &tauri::AppHandle) {
-    use hyperme_platform::presence::MacClock;
     {
         // A read of Today that began before this look no longer sets the dot (review of PR 538).
         let mut reads = lock_reads();
         reads.look();
         if let Ok((store, rules)) = state(app) {
-            let now = UtcDateTime::now();
-            let (today, _) = today_of(&MacClock, &rules, now);
+            let now = AppClock.now();
+            let (today, _) = today_of(&AppClock, &rules, now);
             let _ = store.mark_seen(today, ms(now));
             crate::home::set_today_new(app, false);
         }
@@ -549,30 +559,48 @@ impl Ui for AppUi {
             crate::pill::OwnCard::nudge(id),
         );
     }
+    fn gone(&self, id: &str) {
+        crate::runtime::withdraw_alert(&self.0, id);
+    }
     fn sync_ended(&self, job: &str) {
         // ⌘R may start again, and an open Calendar reloads (spec 232, R-17, R-19).
         crate::calendar::sync_ended(&self.0, job);
     }
 }
 
-/// Computes the nudges still to come today and hands them to the scheduler. Called at start,
-/// after every job (a sync brings new meetings) and after every change in Home.
-fn plan_nudges(app: &tauri::AppHandle) {
-    use hyperme_platform::presence::MacClock;
+/// Asks the scheduler to plan the alerts again ([`Runner::plan_alerts`]). Called after every job
+/// (a sync brings new meetings), after every change in Home and when an alert left the screen.
+pub(crate) fn plan_nudges(app: &tauri::AppHandle) {
+    if let Ok(tasks) = tasks_on(app) {
+        let _ = tasks
+            .commands
+            .send(hyperme_core::scheduler::Command::PlanAlerts);
+    }
+}
+
+/// The card of the alert `key` in the words of now, for one that was held; `None` when it has
+/// nothing left to say.
+pub(crate) fn alert_card(app: &tauri::AppHandle, key: &str) -> Option<crate::pill::AlertView> {
+    tasks_on(app).ok()?.alerts.card(key, &AppClock)
+}
+
+/// An alert left the screen, answered or let go (specs/1291-alerts, R-7): it never speaks again,
+/// and answered before its task was due, neither does the one at its time. An answer is written
+/// before this returns, so a quit cannot lose it. One let go is written aside: a dictation may be
+/// what took its place, and must not wait for the store.
+pub(crate) fn alert_left(app: &tauri::AppHandle, key: &str, state: hyperme_core::alerts::State) {
     let Ok(tasks) = tasks_on(app) else {
         return;
     };
-    let (commands, store, rules) = (tasks.commands.clone(), tasks.store.clone(), tasks.rules);
-    tauri::async_runtime::spawn(async move {
-        let now = UtcDateTime::now();
-        let (today, day_began_ms) = today_of(&MacClock, &rules, now);
-        let (Ok(meetings), Ok(snapshot)) = (
-            sync::meetings_on(&*store, today, &MacClock),
-            store.snapshot(today, day_began_ms).await,
-        ) else {
-            return;
-        };
-        let nudges = nudges_for(&meetings, &snapshot, now, &MacClock);
-        let _ = commands.send(hyperme_core::scheduler::Command::SetNudges { nudges });
+    let now = AppClock.now();
+    if state == hyperme_core::alerts::State::Answered {
+        tasks.alerts.left(key, state, now);
+        plan_nudges(app);
+        return;
+    }
+    let (alerts, app, key) = (tasks.alerts.clone(), app.clone(), key.to_owned());
+    tauri::async_runtime::spawn_blocking(move || {
+        alerts.left(&key, state, now);
+        plan_nudges(&app);
     });
 }

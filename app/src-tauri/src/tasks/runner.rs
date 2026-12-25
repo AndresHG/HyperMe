@@ -29,9 +29,12 @@ pub trait Ui: Send + Sync {
     /// The morning card, built now. `update` is true when a sync filled in a card already
     /// shown today (R-18); the view replaces it only if it is still on screen.
     fn morning(&self, card: &MorningCard, update: bool);
-    /// A nudge before a meeting or a due time (R-22), by its job id (`meeting:<start ms>` or
-    /// `task:<id>`), so the card knows what it is about (spec 391, R-31, R-53).
+    /// A nudge before a meeting or at a due time (R-22), by its alert's key
+    /// (`hyperme_core::alerts`), so the card knows what it is about (spec 391, R-31, R-53).
     fn nudge(&self, id: &str, card: &crate::pill::AlertView);
+    /// The nudge `id` no longer applies: its card leaves the screen, with no mark (spec 1291,
+    /// R-16).
+    fn gone(&self, id: &str);
     /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
     fn sync_ended(&self, _job: &str) {}
 }
@@ -52,9 +55,14 @@ pub trait Syncer: Send + Sync {
 /// Does each job's work (R-13, R-15 to R-18, R-21).
 pub struct DailyRunner<C, Y, U> {
     pub store: Arc<SqliteTaskStore>,
+    pub alerts: Arc<Alerts>,
     pub clock: C,
     pub rules: DayRules,
-    pub syncer: Y,
+    /// Shared with the sync that runs beside the scheduler's loop.
+    pub syncer: Arc<Y>,
+    /// Held by the sync that runs until it truly ends: one stopped while it blocks its thread goes
+    /// on, and the next waits for it.
+    pub syncs: Arc<tokio::sync::Mutex<()>>,
     pub ui: U,
 }
 
@@ -293,7 +301,24 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
     }
 }
 
-impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
+/// A sync's task, stopped when the scheduler no longer waits for it.
+struct Beside(tauri::async_runtime::JoinHandle<Result<(), String>>);
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U> {
+    async fn plan_alerts(&mut self) -> Vec<hyperme_core::scheduler::Nudge> {
+        let planned = self.alerts.plan(&self.clock);
+        for key in &planned.gone {
+            self.ui.gone(key);
+        }
+        planned.nudges
+    }
+
     async fn run(&mut self, job: &Job) -> Result<(), String> {
         let now = self.clock.now();
         match &job.kind {
@@ -314,32 +339,50 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
                 self.ui.morning(&card, false);
                 self.ui.refresh();
             }
-            JobKind::Sync(id) => {
-                let synced = self.syncer.sync(id, &job.allowlist, now).await;
-                self.ui.sync_ended(&job.name);
-                synced?;
-                let (today, _) = self.today(now);
-                if let Some(shown) = self.store.morning_at(today).map_err(|e| e.to_string())? {
-                    let card = self.morning_card(now, shown, Some(&job.name)).await?;
-                    self.ui.morning(&card, true);
-                }
-                self.ui.refresh();
-            }
             JobKind::Nudge => {
-                let (today, day_began_ms) = self.today(now);
-                let meetings = sync::meetings_on(&*self.store, today, &self.clock)?;
-                let snapshot = self
-                    .store
-                    .snapshot(today, day_began_ms)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if let Some(card) = nudge_card(&job.name, &meetings, &snapshot, now, &self.clock) {
+                // The rows as they are now: it may have been answered, or its task done.
+                for key in &self.alerts.plan(&self.clock).gone {
+                    self.ui.gone(key);
+                }
+                if let Some(card) = self.alerts.rise(&job.name, &self.clock) {
                     self.ui.nudge(&job.name, &card);
                 }
             }
-            // The evening card and prompt jobs are later slices.
-            JobKind::Evening | JobKind::Prompt => {}
+            // The evening card and prompt jobs are later slices; a sync goes through `sync`.
+            JobKind::Evening | JobKind::Prompt | JobKind::Sync(_) => {}
         }
+        Ok(())
+    }
+
+    fn sync(&self, job: &Job) -> SyncRun {
+        let JobKind::Sync(id) = job.kind.clone() else {
+            return Box::pin(std::future::ready(Ok(())));
+        };
+        let (syncer, allowlist) = (self.syncer.clone(), job.allowlist.clone());
+        let syncs = self.syncs.clone();
+        let now = self.clock.now();
+        // A task of its own: reading the Keychain blocks its thread.
+        let mut run = Beside(tauri::async_runtime::spawn(async move {
+            let _one = syncs.lock().await;
+            syncer.sync(&id, &allowlist, now).await
+        }));
+        Box::pin(async move {
+            (&mut run.0)
+                .await
+                .unwrap_or_else(|_| Err("the sync stopped".to_owned()))
+        })
+    }
+
+    async fn synced(&mut self, job: &Job, outcome: Result<(), String>) -> Result<(), String> {
+        self.ui.sync_ended(&job.name);
+        outcome?;
+        let now = self.clock.now();
+        let (today, _) = self.today(now);
+        if let Some(shown) = self.store.morning_at(today).map_err(|e| e.to_string())? {
+            let card = self.morning_card(now, shown, Some(&job.name)).await?;
+            self.ui.morning(&card, true);
+        }
+        self.ui.refresh();
         Ok(())
     }
 }

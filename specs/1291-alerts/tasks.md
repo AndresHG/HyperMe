@@ -1,11 +1,11 @@
 # Slices: alerts and "Remind me later"
 
 Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
-for. Only slice 1 is planned here; each later one is planned when it is next.
+for. Slice 1 and the first part of slice 2 are planned here; each later one is planned when it is next.
 
-**Slice 1 has not started. It starts when the coordinator says, from `master` after spec 1276's
-quiet part** (built and reviewed on `feat/1276-hyper-rules`), since both touch the presence stream
-(coordinator, 24 December 2026). Read against `master` at 79b41cb;
+**Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
+(`feat/1276-hyper-rules`), and merges after it. **1b is built on `feat/1291-alert-at-the-hour`**, on
+top of 1a (24 December 2026); its E2E tests have not run on a Mac yet. Read against `master` at 79b41cb;
 code is named by function, since lines move.
 
 ## Slice 1: an alert at the hour, and one for a to-do set late
@@ -53,17 +53,18 @@ come up at some later, odd time.
   drops a late moment. **The call that plans again on wake:** `Scheduler::event`, on `Woke`,
   `ClockChanged` and `ZoneChanged`, calls a new `Runner::plan_alerts` before `recompute`. Today
   nothing there plans: `recompute` sets only the jobs' times, and `plan_nudges` runs at start,
-  after a job and after an edit. `DailyRunner` implements it with the function `plan_nudges` uses.
+  after a job and after an edit. `plan_alerts` returns the open moments, and `Command::PlanAlerts`
+  replaces `SetNudges`: `plan_nudges` only asks for a plan, so the scheduler alone writes its list.
 - `crates/hyperme-platform/src/task_store.rs`: table `alert` in the next free migration (16 today;
   look again before merging), and reconcile in one transaction with the write that caused it: add,
   done, drop, move, undo, and the sync's writes. Closed rows go after 30 days.
 - `app/src-tauri/src/tasks/nudges.rs`: `nudges_for` and its `due_at` go; the card's words stay, plus
-  those of *on time*. `mod.rs`: `plan_nudges` reads `open_now` and every cached meeting. It keeps in
+  those of *on time*. The new `Alerts` plans from the open to-dos and every cached meeting. It keeps in
   memory the last plan **and the to-dos and meetings it was made from**: the rows hold no titles, so
   with the store failing the card takes its words from there. A store that fails from the start has
   nothing to say, and planning tries again at the next event.
 - `app/src-tauri/src/tasks/runner.rs`: `plan_alerts`; the `Nudge` job finds its card by the moment's
-  key, in the store or, when that fails, in what `plan_nudges` kept.
+  key, in the store or, when that fails, in what `Alerts` kept.
 - `app/src-tauri/src/pill.rs` and `runtime.rs`: `OwnCard::nudge` takes the key; `own_left` and
   `own_answered` say how the card left (pressed, ran out, cut short) and with which key, so that
   row is closed. The mark's kinds do not change.
@@ -118,3 +119,30 @@ of 1a, so no test waits for real minutes. Each reads the words of the card.
   `runtime.rs` and `pill.rs` too: one writer at a time, and the coordinator says who.
 - Out of this slice: the Later choices, the list below the line, Google's reminders, one alert for
   several, and anything missed while locked or away (slices 2 to 6).
+
+## Slice 2: nothing is lost
+
+Three pull requests, each of use without the next. Only 2a is planned in detail.
+
+| # | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 2a | Syncs run beside the scheduler's loop, and one that never ends is ended | the slow-server clause of AC-6 | 1b |
+| 2b | The pure rules: `alerts::view`, which moments are one alert, what a press answers, each moment's 60 seconds | the `alerts::` checks of AC-6, AC-8 and AC-34 | 1b |
+| 2c | The app shows that view: `runtime.rs`, `pill.rs`, the morning card, away and nobody there, `POST /rig/presence/<event>` | the rest of AC-6 to AC-11, AC-34, AC-35 | 2b, and the native panel's pull requests and spec 1276's quiet part on `master`: they edit the same files |
+
+### 2a, built on `feat/1291-syncs-beside-the-loop` (24 December 2026)
+
+Before it, the loop awaited each sync, and the calls to a server have no limit of their own: a server
+that took a call and never answered stopped every alert, the morning card and the roll-over until
+HyperMe was opened again.
+
+- `crates/hyperme-core/src/scheduler.rs`: `Runner::sync` gives the reading of the server, which the
+  loop waits for beside its commands, events and timer; `Runner::synced` shows what it brought, in
+  the loop, so the scheduler stays the one writer of its table. One sync at a time, in the order
+  asked. One asked for while it runs itself runs once more after. After `SYNC_LIMIT` (5 minutes) it
+  counts as failed, and the next runs. A sleep or a change of the clock in the middle of one stops
+  it and is no failure: it runs again at once, or on the unlock if the Mac is locked.
+- `app/src-tauri/src/tasks/runner.rs`: the reading is a task of its own, since a Keychain question
+  blocks its thread. One stopped while it blocks goes on to its end, and the next waits for it.
+- The check: `e2e::a_slow_sync_does_not_hold_alerts`, in the start `slow`, whose calendar answers after
+  25 seconds. It has not run on a Mac yet.

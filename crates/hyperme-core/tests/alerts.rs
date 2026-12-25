@@ -1,0 +1,752 @@
+//! Spec 1291, slices 1 and 2: which moments a to-do and a meeting have, what a plan does to those
+//! already written down, and what an alert shows of them. Tests cite `specs/1291-alerts/spec.md`.
+
+use std::time::{Duration, Instant};
+
+use hyperme_core::alerts::{
+    Airtime, Conditions, Enter, May, Moment, Place, Row, State, View, close, join_key, may_say,
+    meetings_ahead, next, next_change, reconcile, view, wanted,
+};
+use hyperme_core::schedule::Zone;
+use hyperme_core::sync::{Event, Meeting};
+use hyperme_core::tasks::{Due, Source, Status, Task, TaskId};
+use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset};
+
+/// Madrid in 2026: +1, and +2 from 29 March 01:00 UTC to 25 October 01:00 UTC.
+struct Madrid;
+
+impl Zone for Madrid {
+    fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
+        let summer = at >= utc(Month::March, 29, 1, 0) && at < utc(Month::October, 25, 1, 0);
+        hours(if summer { 2 } else { 1 })
+    }
+}
+
+/// A zone with one offset all year.
+struct Fixed(i8);
+
+impl Zone for Fixed {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        hours(self.0)
+    }
+}
+
+fn hours(h: i8) -> UtcOffset {
+    UtcOffset::from_hms(h, 0, 0).unwrap()
+}
+
+fn date(month: Month, day: u8) -> Date {
+    Date::from_calendar_date(2026, month, day).unwrap()
+}
+
+fn utc(month: Month, day: u8, h: u8, m: u8) -> UtcDateTime {
+    UtcDateTime::new(date(month, day), Time::from_hms(h, m, 0).unwrap())
+}
+
+/// 27 November 2026 in Madrid (UTC+1).
+fn at(h: u8, m: u8) -> UtcDateTime {
+    utc(Month::November, 27, h, m) - SignedDuration::HOUR
+}
+
+fn due_on(id: TaskId, day: Date, h: u8, m: u8) -> Task {
+    Task {
+        id,
+        title: "Call Ana".into(),
+        notes: None,
+        status: Status::Open,
+        day: None,
+        due: Some(Due {
+            date: day,
+            time: Some(Time::from_hms(h, m, 0).unwrap()),
+        }),
+        source: Source::HyperMe,
+        created_at: 0,
+        arrived_day: day,
+        rolled: 0,
+        finished_at: None,
+        blocked_by: Vec::new(),
+        check_date: false,
+    }
+}
+
+fn due(id: TaskId, h: u8, m: u8) -> Task {
+    due_on(id, date(Month::November, 27), h, m)
+}
+
+fn meeting(id: &str, start: UtcDateTime) -> Meeting {
+    Meeting {
+        id: id.into(),
+        title: "Weekly planning".into(),
+        start,
+        end: start + SignedDuration::minutes(30),
+        account: "google:work".into(),
+        url: None,
+    }
+}
+
+/// One plan: what is wanted now against the rows, as the store does it.
+fn plan(
+    rows: &[Row],
+    tasks: &[Task],
+    meetings: &[Meeting],
+    now: UtcDateTime,
+    zone: &dyn Zone,
+) -> Vec<Row> {
+    reconcile(rows, &wanted(tasks, meetings, rows, zone), now)
+}
+
+fn states(rows: &[Row]) -> Vec<(UtcDateTime, State)> {
+    let mut states: Vec<_> = rows.iter().map(|r| (r.at, r.state)).collect();
+    states.sort_by_key(|(at, _)| *at);
+    states
+}
+
+/// AC-5 (R-4): a to-do with a day and no hour, with neither, or no longer open plans nothing.
+#[test]
+fn no_time_no_alert() {
+    let mut day_only = due(1, 16, 0);
+    day_only.due.as_mut().unwrap().time = None;
+    let mut undated = due(2, 16, 0);
+    undated.due = None;
+    let mut done = due(3, 16, 0);
+    done.status = Status::Done;
+    assert!(wanted(&[day_only, undated, done], &[], &[], &Madrid).is_empty());
+}
+
+/// AC-1 (R-1, R-2): 10 minutes before and at the hour; answered at the first, silent at the
+/// second; left alone at the first, it speaks once more and then never.
+#[test]
+fn ahead_then_on_time_unless_answered() {
+    let tasks = [due(1, 16, 0)];
+    let rows = plan(&[], &tasks, &[], at(15, 40), &Madrid);
+    assert_eq!(
+        states(&rows),
+        [(at(15, 50), State::Open), (at(16, 0), State::Open)]
+    );
+    let ahead = next(&rows)[0].key.clone();
+
+    let answered = close(&rows, &ahead, State::Answered, at(15, 51));
+    let after = plan(&answered, &tasks, &[], at(15, 51), &Madrid);
+    assert_eq!(states(&after), [(at(15, 50), State::Answered)]);
+
+    let left = close(&rows, &ahead, State::LetGo, at(15, 51));
+    let after = plan(&left, &tasks, &[], at(15, 51), &Madrid);
+    assert_eq!(
+        states(&after),
+        [(at(15, 50), State::LetGo), (at(16, 0), State::Open)]
+    );
+    let on_time = next(&after)[0].key.clone();
+    let after = close(&after, &on_time, State::LetGo, at(16, 1));
+    let after = plan(&after, &tasks, &[], at(17, 0), &Madrid);
+    assert!(next(&after).is_empty(), "never a third time");
+}
+
+/// AC-2, AC-4 (R-3, R-14): what is already past when it is first planned is let go, except a
+/// meeting's join before the meeting starts. An open moment stays open once its time comes.
+#[test]
+fn planned_late() {
+    let rows = plan(&[], &[due(1, 16, 0)], &[], at(15, 55), &Madrid);
+    assert_eq!(
+        states(&rows),
+        [(at(15, 50), State::LetGo), (at(16, 0), State::Open)],
+        "set 5 minutes ahead: only at its time"
+    );
+    let rows = plan(&rows, &[due(1, 16, 0)], &[], at(16, 5), &Madrid);
+    assert_eq!(next(&rows).len(), 1, "missed at 16:00, it still waits");
+
+    let rows = plan(&[], &[due(1, 16, 0)], &[], at(18, 0), &Madrid);
+    assert!(next(&rows).is_empty(), "past before it was ever planned");
+
+    let soon = [meeting("a", at(10, 0))];
+    let rows = plan(&[], &[], &soon, at(9, 59), &Madrid);
+    assert_eq!(states(&rows), [(at(9, 58), State::Open)]);
+    let rows = plan(&[], &[], &soon, at(10, 1), &Madrid);
+    assert_eq!(states(&rows), [(at(9, 58), State::LetGo)]);
+}
+
+/// Section 5: an open *ahead* goes at its due time and an open *join* when the meeting ends; an
+/// *on time* waits until it is shown.
+#[test]
+fn an_open_moment_past_its_until_goes() {
+    let tasks = [due(1, 10, 0)];
+    let meetings = [meeting("a", at(10, 0))];
+    let rows = plan(&[], &tasks, &meetings, at(9, 0), &Madrid);
+    assert_eq!(next(&rows).len(), 3);
+    let rows = plan(&rows, &tasks, &meetings, at(10, 5), &Madrid);
+    let open: Vec<_> = next(&rows).iter().map(|r| r.at).collect();
+    assert_eq!(open, [at(9, 58), at(10, 0)], "the ahead is over");
+    let rows = plan(&rows, &tasks, &meetings, at(10, 30), &Madrid);
+    let open: Vec<_> = next(&rows).iter().map(|r| r.at).collect();
+    assert_eq!(open, [at(10, 0)], "the meeting ended");
+}
+
+/// AC-3 (R-15): a due time beyond a change of clock, and one after the zone moves, alert at their
+/// local hour; an hour the clock skips alerts at the first minute after it, one it repeats at the
+/// first.
+#[test]
+fn keeps_the_local_hour() {
+    let on_time = |day, h, m, zone: &dyn Zone, now| {
+        let rows = plan(&[], &[due_on(1, day, h, m)], &[], now, zone);
+        next(&rows).last().unwrap().at
+    };
+    let october = utc(Month::October, 20, 8, 0);
+    assert_eq!(
+        on_time(date(Month::October, 26), 9, 0, &Madrid, october),
+        utc(Month::October, 26, 8, 0),
+        "planned in summer time, due in winter time"
+    );
+    assert_eq!(
+        on_time(date(Month::October, 25), 2, 30, &Madrid, october),
+        utc(Month::October, 25, 0, 30),
+        "02:30 happens twice"
+    );
+    assert_eq!(
+        on_time(
+            date(Month::March, 29),
+            2,
+            30,
+            &Madrid,
+            utc(Month::March, 20, 8, 0)
+        ),
+        utc(Month::March, 29, 1, 0),
+        "02:30 does not exist"
+    );
+
+    // Flown from Madrid to New York: 16:00 is six hours later, and one row is one row.
+    let tasks = [due(1, 16, 0)];
+    let rows = plan(&[], &tasks, &[], at(12, 0), &Madrid);
+    let moved = plan(&rows, &tasks, &[], at(12, 0), &Fixed(-5));
+    assert_eq!(
+        states(&moved),
+        [
+            (utc(Month::November, 27, 20, 50), State::Open),
+            (utc(Month::November, 27, 21, 0), State::Open)
+        ]
+    );
+    // Answered in Madrid, it does not speak again at New York's 16:00.
+    let ahead = next(&rows)[0].key.clone();
+    let answered = close(&rows, &ahead, State::Answered, at(15, 51));
+    let moved = plan(&answered, &tasks, &[], at(16, 30), &Fixed(-5));
+    assert!(next(&moved).is_empty());
+}
+
+/// AC-3: planning twice gives the same rows, also over closed ones and old ones that go.
+#[test]
+fn planning_twice_changes_nothing() {
+    let tasks = [due(1, 9, 0), due(2, 16, 0), due(3, 9, 30)];
+    let meetings = [meeting("a", at(10, 0)), meeting("b", at(10, 0))];
+    let mut rows = plan(&[], &tasks, &meetings, at(9, 25), &Madrid);
+    rows.push(Row {
+        key: "task:9:ahead:2026-10-01T09:00".into(),
+        at: at(9, 0) - SignedDuration::days(57),
+        until: None,
+        state: State::Answered,
+        closed_at: Some(at(9, 0) - SignedDuration::days(57)),
+    });
+    let once = plan(&rows, &tasks, &meetings, at(9, 26), &Madrid);
+    assert!(
+        !once.iter().any(|r| r.key.starts_with("task:9:")),
+        "closed 30 days ago"
+    );
+    assert_eq!(plan(&once, &tasks, &meetings, at(9, 26), &Madrid), once);
+}
+
+/// AC-5 (R-16, R-14): a tick undone at 15:52, and a time changed and set back, are silent for
+/// 15:50 and alert at 16:00.
+#[test]
+fn undo_plans_again() {
+    let open = [due(1, 16, 0)];
+    let rows = plan(&[], &open, &[], at(15, 0), &Madrid);
+    let ticked = plan(&rows, &[], &[], at(15, 45), &Madrid);
+    assert!(ticked.is_empty(), "its open moments go with it");
+    let back = plan(&ticked, &open, &[], at(15, 52), &Madrid);
+    assert_eq!(
+        states(&back),
+        [(at(15, 50), State::LetGo), (at(16, 0), State::Open)]
+    );
+
+    let later = plan(&rows, &[due(1, 18, 0)], &[], at(15, 45), &Madrid);
+    assert_eq!(next(&later)[0].at, at(17, 50));
+    let back = plan(&later, &open, &[], at(15, 52), &Madrid);
+    let open: Vec<_> = next(&back).iter().map(|r| r.at).collect();
+    assert_eq!(open, [at(16, 0)]);
+}
+
+/// AC-5 (R-16): a meeting moved or cancelled takes its old moments away, and the moved one alerts
+/// at its new time, also when the old one was answered. Two meetings at one time are two moments;
+/// one meeting in two accounts is one.
+#[test]
+fn a_meeting_that_moves() {
+    let rows = plan(&[], &[], &[meeting("a", at(10, 0))], at(9, 0), &Madrid);
+    let moved = [meeting("a", at(11, 0))];
+    let after = plan(&rows, &[], &moved, at(9, 1), &Madrid);
+    assert_eq!(states(&after), [(at(10, 58), State::Open)]);
+    let key = next(&rows)[0].key.clone();
+    let answered = close(&rows, &key, State::Answered, at(9, 58));
+    let after = plan(&answered, &[], &moved, at(9, 59), &Madrid);
+    assert_eq!(
+        next(&after).iter().map(|r| r.at).collect::<Vec<_>>(),
+        [at(10, 58)]
+    );
+    assert!(plan(&rows, &[], &[], at(9, 1), &Madrid).is_empty());
+
+    let mut copy = meeting("a", at(10, 0));
+    copy.account = "google:personal".into();
+    let three = [meeting("a", at(10, 0)), copy, meeting("b", at(10, 0))];
+    assert_eq!(wanted(&[], &three, &[], &Madrid).len(), 2);
+}
+
+/// Section 5: what is planned from the calendar is every cached meeting still to end, whatever
+/// its day; all-day and cancelled events are not meetings.
+#[test]
+fn every_meeting_still_to_end_is_planned() {
+    let event = |id: &str, start: UtcDateTime| Event {
+        account: "google:work".into(),
+        id: id.into(),
+        calendar: None,
+        title: id.into(),
+        start,
+        end: start + SignedDuration::minutes(30),
+        all_day: false,
+        url: None,
+        status: None,
+        organizer: None,
+        attendees: Vec::new(),
+    };
+    let mut holiday = event("holiday", at(9, 0));
+    holiday.all_day = true;
+    let mut cancelled = event("cancelled", at(17, 0));
+    cancelled.status = Some("cancelled".into());
+    let events = vec![
+        event("ended", at(8, 0)),
+        event("running", at(8, 50)),
+        holiday,
+        cancelled,
+        event("after midnight", at(23, 59) + SignedDuration::minutes(16)),
+    ];
+    let got: Vec<_> = meetings_ahead(events, at(9, 0))
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(got, ["running", "after midnight"]);
+}
+
+/// R-15: its first alert slept through and the one at its time answered, a to-do says nothing more
+/// when the Mac then flies west and ten minutes before is still to come there; nor let go.
+#[test]
+fn flying_west_does_not_bring_back_the_first_alert() {
+    let tasks = [due(7, 16, 0)];
+    for state in [State::Answered, State::LetGo] {
+        let rows = plan(&[], &tasks, &[], at(9, 0), &Madrid);
+        let rows = plan(&rows, &tasks, &[], at(16, 5), &Madrid);
+        assert_eq!(states(&rows), [(at(16, 0), State::Open)]);
+        let rows = close(&rows, "task:7:on-time:2026-11-27T16:00", state, at(16, 6));
+        let rows = plan(&rows, &tasks, &[], at(16, 10), &Fixed(0));
+        assert!(next(&rows).is_empty(), "{state:?}: {rows:?}");
+    }
+}
+
+/// "Costly failure" (review of PR 1326): ticked and undone with its card up, its row is let go; the
+/// answer on that card still counts, and one let go afterwards does not undo it.
+#[test]
+fn an_answer_counts_over_let_go() {
+    let tasks = [due(7, 16, 0)];
+    let ahead = "task:7:ahead:2026-11-27T16:00";
+    let rows = plan(&[], &tasks, &[], at(15, 52), &Madrid);
+    assert_eq!(states(&rows)[0], (at(15, 50), State::LetGo));
+    let rows = close(&rows, ahead, State::Answered, at(15, 53));
+    let rows = close(&rows, ahead, State::LetGo, at(15, 54));
+    let rows = plan(&rows, &tasks, &[], at(15, 54), &Madrid);
+    assert!(next(&rows).is_empty(), "{rows:?}");
+}
+
+/// The moments carry nothing of the to-do but its id and time as given: no title is written down,
+/// and one answered for 16:00 says nothing about 16:05.
+#[test]
+fn a_key_is_the_time_as_given() {
+    let keys = |zone: &dyn Zone| -> Vec<String> {
+        wanted(&[due(7, 16, 5)], &[], &[], zone)
+            .into_iter()
+            .map(|m: Moment| m.key)
+            .collect()
+    };
+    assert_eq!(
+        keys(&Madrid),
+        [
+            "task:7:ahead:2026-11-27T16:05",
+            "task:7:on-time:2026-11-27T16:05"
+        ]
+    );
+    assert_eq!(keys(&Madrid), keys(&Fixed(-5)));
+}
+
+// --- What an alert shows (slice 2) -----------------------------------------------------------
+
+/// The alert at `now`, with nothing on screen and nothing in its way.
+fn alert<'a>(
+    rows: &[Row],
+    tasks: &'a [Task],
+    meetings: &'a [Meeting],
+    now: UtcDateTime,
+) -> Option<View<'a>> {
+    view(rows, tasks, meetings, &[], May::Everything, now)
+}
+
+fn todo_ids(view: &Option<View<'_>>) -> Vec<TaskId> {
+    let view = view.as_ref();
+    view.map_or_else(Vec::new, |v| v.todos.iter().map(|t| t.id).collect())
+}
+
+fn meeting_ids<'a>(view: &Option<View<'a>>) -> Vec<&'a str> {
+    let view = view.as_ref();
+    view.map_or_else(Vec::new, |v| {
+        v.meetings.iter().map(|m| m.id.as_str()).collect()
+    })
+}
+
+/// What ↵ joins, `None` for Open Today.
+fn enter_joins<'a>(view: &Option<View<'a>>) -> Option<&'a str> {
+    match view.as_ref()?.enter {
+        Enter::Join(meeting) => Some(&meeting.id),
+        Enter::OpenToday => None,
+    }
+}
+
+fn with_link(id: &str, start: UtcDateTime) -> Meeting {
+    Meeting {
+        url: Some(format!("https://meet.example.com/{id}")),
+        ..meeting(id, start)
+    }
+}
+
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
+/// AC-6 (R-6, R-11): what passed while away is one alert, the one that waited longest first, each
+/// named once; a meeting that has ended is not named, nor is a to-do still to come.
+#[test]
+fn what_waits_is_one_alert() {
+    let tasks = [due(1, 12, 0), due(2, 11, 0), due(3, 11, 30), due(4, 18, 0)];
+    let meetings = [
+        meeting("ended", at(10, 0)),
+        meeting("running", at(11, 50)),
+        meeting("later", at(17, 0)),
+    ];
+    let rows = plan(&[], &tasks, &meetings, at(9, 0), &Madrid);
+    let shown = alert(&rows, &tasks, &meetings, at(12, 5));
+    assert_eq!(todo_ids(&shown), [2, 3, 1]);
+    assert_eq!(meeting_ids(&shown), ["running"]);
+    assert_eq!(shown.unwrap().keys.len(), 4);
+    assert_eq!(alert(&rows, &tasks, &meetings, at(9, 5)), None);
+}
+
+/// AC-8 (R-6): from ten minutes before to its time a to-do's alert goes on, naming it once.
+#[test]
+fn a_todo_is_named_once_across_its_time() {
+    let tasks = [due(7, 16, 0)];
+    let rows = plan(&[], &tasks, &[], at(9, 0), &Madrid);
+    let keys = |now| alert(&rows, &tasks, &[], now).unwrap().keys;
+    assert_eq!(keys(at(15, 59)), ["task:7:ahead:2026-11-27T16:00"]);
+    assert_eq!(keys(at(16, 0)), ["task:7:on-time:2026-11-27T16:00"]);
+}
+
+/// AC-6, AC-8 (R-7, R-8, R-10): ↵ joins the meeting that starts last, and it is named first. Two at
+/// the same start, or one with no web link, and ↵ opens Today.
+#[test]
+fn which_join() {
+    let running = with_link("running", at(11, 30));
+    let next_one = with_link("next", at(11, 51));
+    let same_start = with_link("same", at(11, 51));
+    let no_link = meeting("bare", at(11, 51));
+    let odd_link = Meeting {
+        url: Some("file:///etc/hosts".into()),
+        ..meeting("odd", at(11, 51))
+    };
+    let tasks = [due(1, 12, 0)];
+    let cases: [(&[Meeting], &[&str], Option<&str>); 6] = [
+        (
+            std::slice::from_ref(&running),
+            &["running"],
+            Some("running"),
+        ),
+        (
+            &[running.clone(), next_one.clone()],
+            &["next", "running"],
+            Some("next"),
+        ),
+        (
+            &[running.clone(), next_one, same_start],
+            &["next", "running", "same"],
+            None,
+        ),
+        (&[running.clone(), no_link], &["bare", "running"], None),
+        (&[odd_link], &["odd"], None),
+        (&[], &[], None),
+    ];
+    for (meetings, order, joins) in cases {
+        let rows = plan(&[], &tasks, meetings, at(9, 0), &Madrid);
+        let shown = alert(&rows, &tasks, meetings, at(11, 50));
+        assert_eq!(meeting_ids(&shown), order);
+        assert_eq!(enter_joins(&shown), joins, "{order:?}");
+        assert_eq!(todo_ids(&shown), [1], "a to-do never takes ↵ from a Join");
+    }
+}
+
+/// R-10 (review of PR 1341): what is named first does not change by itself as a time comes.
+#[test]
+fn the_names_keep_their_order() {
+    let tasks = [due(1, 12, 0), due(2, 12, 5)];
+    let meetings = [with_link("a", at(11, 58)), with_link("b", at(11, 58))];
+    let rows = plan(&[], &tasks, &meetings, at(9, 0), &Madrid);
+    for now in [at(11, 57), at(11, 58), at(12, 1)] {
+        let shown = alert(&rows, &tasks, &meetings, now);
+        assert_eq!(meeting_ids(&shown), ["a", "b"], "{now}");
+        assert_eq!(todo_ids(&shown), [1, 2], "{now}");
+    }
+}
+
+/// AC-6 (R-7): Join answers only its meeting; the other and the to-do stay up. Then Esc ends it.
+#[test]
+fn a_press_answers_what_it_is_about() {
+    let tasks = [due(1, 12, 0)];
+    let meetings = [
+        with_link("running", at(11, 30)),
+        with_link("next", at(11, 51)),
+    ];
+    let mut rows = plan(&[], &tasks, &meetings, at(9, 0), &Madrid);
+    let now = at(11, 50);
+    let Enter::Join(joined) = alert(&rows, &tasks, &meetings, now).unwrap().enter else {
+        panic!("no Join");
+    };
+    rows = close(&rows, &join_key(joined), State::Answered, now);
+    let rest = alert(&rows, &tasks, &meetings, now);
+    assert_eq!(meeting_ids(&rest), ["running"]);
+    assert_eq!(todo_ids(&rest), [1]);
+    for key in rest.unwrap().keys {
+        rows = close(&rows, &key, State::Answered, now);
+    }
+    assert_eq!(alert(&rows, &tasks, &meetings, now), None);
+}
+
+/// AC-6 (R-15): an hour passed by flying east waits at once; one answered does not wait again after
+/// flying back west.
+#[test]
+fn a_zone_change_neither_loses_nor_repeats() {
+    let tasks = [due(7, 16, 0)];
+    let rows = plan(&[], &tasks, &[], at(9, 0), &Madrid);
+    let now = at(14, 30);
+    assert_eq!(alert(&rows, &tasks, &[], now), None);
+    // Two hours east it is 16:30.
+    let rows = plan(&rows, &tasks, &[], now, &Fixed(3));
+    let shown = alert(&rows, &tasks, &[], now).expect("16:00 has passed there");
+    let rows = close(&rows, &shown.keys[0], State::Answered, now);
+    for later in [at(15, 50), at(16, 0), at(18, 0)] {
+        let rows = plan(&rows, &tasks, &[], later, &Madrid);
+        assert_eq!(alert(&rows, &tasks, &[], later), None, "{later}");
+    }
+}
+
+/// R-6, R-12, AC-11: who may speak, whatever else is on screen.
+#[test]
+fn who_may_speak() {
+    let free = Conditions::default();
+    let on = |place| Conditions { place, ..free };
+    let card = |s| on(Place::Card { untouched: secs(s) });
+    let draft = |s, editing| {
+        on(Place::Draft {
+            untouched: secs(s),
+            editing,
+        })
+    };
+    let old_card = card(300);
+    for (now, may) in [
+        (free, May::Everything),
+        (Conditions { away: true, ..free }, May::Nothing),
+        (
+            Conditions {
+                paused: true,
+                ..free
+            },
+            May::Nothing,
+        ),
+        (
+            Conditions {
+                panel_open: true,
+                ..free
+            },
+            May::Nothing,
+        ),
+        (
+            Conditions {
+                working: true,
+                ..free
+            },
+            May::Nothing,
+        ),
+        (Conditions { busy: true, ..free }, May::WhatIsUp),
+        // Two minutes left alone pass a card, but nothing else that holds.
+        (card(119), May::Nothing),
+        (card(120), May::Everything),
+        (
+            Conditions {
+                away: true,
+                ..old_card
+            },
+            May::Nothing,
+        ),
+        (
+            Conditions {
+                panel_open: true,
+                ..old_card
+            },
+            May::Nothing,
+        ),
+        (
+            Conditions {
+                working: true,
+                ..old_card
+            },
+            May::Nothing,
+        ),
+        (
+            Conditions {
+                busy: true,
+                ..old_card
+            },
+            May::WhatIsUp,
+        ),
+        // A Draft gives way to meetings only.
+        (draft(119, false), May::Nothing),
+        (draft(120, false), May::Meetings),
+        (draft(300, true), May::Nothing),
+        // Parked, it holds the to-dos under the alert that passed it too, and never opens the way
+        // over what the user just asked for.
+        (
+            Conditions {
+                draft_parked: true,
+                ..free
+            },
+            May::Meetings,
+        ),
+        (
+            Conditions {
+                draft_parked: true,
+                ..card(10)
+            },
+            May::Nothing,
+        ),
+        (
+            Conditions {
+                draft_parked: true,
+                ..old_card
+            },
+            May::Meetings,
+        ),
+        // The morning card is the to-dos' alert.
+        (
+            Conditions {
+                morning_due: true,
+                ..free
+            },
+            May::Meetings,
+        ),
+        (on(Place::Morning), May::Meetings),
+        (
+            Conditions {
+                morning_due: true,
+                ..card(10)
+            },
+            May::Nothing,
+        ),
+        (
+            Conditions {
+                morning_due: true,
+                ..old_card
+            },
+            May::Meetings,
+        ),
+    ] {
+        assert_eq!(may_say(&now), may, "{now:?}");
+    }
+}
+
+/// AC-11 (R-6, R-12): with to-dos held an alert names only the meeting; during a dictation the one
+/// that is up stays as it is, and with none up nothing rises.
+#[test]
+fn an_alert_shows_only_what_it_may() {
+    let tasks = [due(1, 12, 0), due(2, 12, 1)];
+    let meetings = [meeting("m", at(11, 53))];
+    let rows = plan(&[], &tasks, &meetings, at(9, 0), &Madrid);
+    let shown = |up: &[String], may, now| {
+        let v = view(&rows, &tasks, &meetings, up, may, now);
+        (todo_ids(&v), meeting_ids(&v).len())
+    };
+    let up = alert(&rows, &tasks, &meetings, at(11, 50)).unwrap().keys;
+    assert_eq!(shown(&up, May::Everything, at(11, 51)), (vec![1, 2], 1));
+    assert_eq!(shown(&up, May::Meetings, at(11, 51)), (vec![], 1));
+    assert_eq!(shown(&up, May::Nothing, at(11, 51)), (vec![], 0));
+    assert_eq!(shown(&[], May::WhatIsUp, at(11, 51)), (vec![], 0));
+    assert_eq!(shown(&up, May::WhatIsUp, at(11, 51)), (vec![1], 0));
+    // Its time comes during the dictation: the to-do is still the one that was up.
+    assert_eq!(shown(&up, May::WhatIsUp, at(12, 0)), (vec![1], 0));
+}
+
+/// AC-34 (R-70): 200 to-dos and nothing due is one timer, for the next that comes; with an alert up
+/// it is for the next that joins or has nothing left to say.
+#[test]
+fn one_timer_for_the_next() {
+    let tasks: Vec<Task> = (0..200)
+        .map(|i| due(i, 14 + (i / 60) as u8, (i % 60) as u8))
+        .collect();
+    let rows = plan(&[], &tasks, &[], at(9, 0), &Madrid);
+    assert_eq!(next_change(&rows, at(9, 0)), Some(at(13, 50)));
+    assert_eq!(next_change(&rows, at(13, 50)), Some(at(13, 51)));
+
+    let one = [due(7, 16, 0)];
+    let rows = plan(&[], &one, &[], at(9, 0), &Madrid);
+    assert_eq!(next_change(&rows, at(15, 50)), Some(at(16, 0)));
+    assert_eq!(next_change(&rows, at(16, 0)), None, "it waits until shown");
+    let done = close(&rows, &rows[1].key, State::Answered, at(16, 0));
+    assert_eq!(next_change(&done, at(16, 1)), None);
+}
+
+/// AC-8 (R-9): each moment has its own 60 seconds, counted from when it joined.
+#[test]
+fn each_moment_has_its_own_minute() {
+    let (budget, ana) = ("budget".to_owned(), "ana".to_owned());
+    let start = Instant::now();
+    let mut time = Airtime::default();
+    time.run(std::slice::from_ref(&budget), start);
+    assert_eq!(time.next_end(), Some(start + secs(60)));
+    time.run(&[budget.clone(), ana.clone()], start + secs(30));
+    assert!(time.used_up(start + secs(59)).is_empty());
+    assert_eq!(time.used_up(start + secs(60)), [budget]);
+    time.run(std::slice::from_ref(&ana), start + secs(60));
+    assert_eq!(time.next_end(), Some(start + secs(90)));
+    assert_eq!(time.used_up(start + secs(90)), [ana]);
+}
+
+/// AC-11, AC-7 (R-9, R-13): the time adds up over what cuts it short, and does not run meanwhile.
+#[test]
+fn time_on_screen_adds_up() {
+    let key = ["task:7:on-time:2026-11-27T16:00".to_owned()];
+    let start = Instant::now();
+    let mut time = Airtime::default();
+    time.run(&key, start);
+    time.run(&[], start + secs(20));
+    assert_eq!(time.next_end(), None);
+    assert!(time.used_up(start + secs(500)).is_empty());
+    time.run(&key, start + secs(500));
+    assert_eq!(time.next_end(), Some(start + secs(540)));
+
+    // Still open, it keeps what it used; closed, it is forgotten.
+    let tasks = [due(7, 16, 0)];
+    let rows = plan(&[], &tasks, &[], at(9, 0), &Madrid);
+    time.keep_open(&rows);
+    assert_eq!(time.next_end(), Some(start + secs(540)));
+    time.run(&[], start + secs(510));
+    time.keep_open(&close(&rows, &key[0], State::Answered, at(16, 0)));
+    time.run(&key, start + secs(600));
+    assert_eq!(time.next_end(), Some(start + secs(660)));
+}

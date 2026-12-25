@@ -3,16 +3,18 @@
 
 use std::path::{Path, PathBuf};
 
+use hyperme_core::alerts::PlanTime;
 use hyperme_core::connectors::AccountData;
 use hyperme_core::dictionary::Term;
 use hyperme_core::people::Mailbox;
+use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, EventStore, MailMeta, MailStore};
-use hyperme_core::tasks::{NewTask, RevertStep, Source, TaskGuard, TaskStore, TaskUpdate};
+use hyperme_core::tasks::{Due, NewTask, RevertStep, Source, TaskGuard, TaskStore, TaskUpdate};
 use hyperme_platform::dictionary_store::{self, DictionaryStore};
 use hyperme_platform::task_store::SqliteTaskStore;
 use rusqlite::Connection;
 use rusqlite::types::Value;
-use time::{Date, Duration, Month, Time, UtcDateTime};
+use time::{Date, Duration, Month, Time, UtcDateTime, UtcOffset};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -219,6 +221,78 @@ async fn no_other_way_out_leaves_words() {
     );
     store.unhide_mail("google:work", "t1").unwrap();
     assert_eq!(found(&dir, &["the boat is late"]), NOTHING, "shown again");
+}
+
+/// The clock the alerts are planned by: an hour before `nine`.
+struct Eight;
+
+impl Zone for Eight {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        UtcOffset::UTC
+    }
+}
+
+impl PlanTime for Eight {
+    fn plan_now(&self) -> UtcDateTime {
+        nine() - Duration::HOUR
+    }
+}
+
+/// The same with the alerts on (#1291), as in the app: each of these writes also plans them, in its
+/// own transaction, and the words still go.
+#[tokio::test]
+async fn words_go_while_alerts_are_planned() {
+    let dir = temp_dir("alerts");
+    let path = dir.join("hyperme.sqlite3");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    store.plan_alerts_by(std::sync::Arc::new(Eight));
+    let alerts = |of: &str| {
+        let is_one = |row: &&String| row.starts_with("alert: ") && row.contains(of);
+        rows(&path).iter().filter(is_one).count()
+    };
+    let at_ten = |title: &str| NewTask {
+        due: Some(Due {
+            date: nine().date(),
+            time: Some(Time::from_hms(10, 0, 0).unwrap()),
+        }),
+        ..todo(title, "")
+    };
+
+    let id = store.add(at_ten("Order the lanterns")).await.unwrap();
+    assert_eq!(alerts("task:"), 2);
+    let change = TaskUpdate {
+        title: Some("Water the plants".into()),
+        ..TaskUpdate::default()
+    };
+    store.update(id, change).await.unwrap();
+    assert_eq!(found(&dir, &["Order the lanterns"]), NOTHING, "reworded");
+    assert_eq!(alerts("task:"), 2);
+    store.remove(id).await.unwrap();
+    assert_eq!(found(&dir, &["Water the plants"]), NOTHING, "deleted");
+    assert_eq!(alerts("task:"), 0);
+
+    let id = store.add(at_ten("Paint the fence")).await.unwrap();
+    assert_eq!(alerts("task:"), 2);
+    let added = store.open().await.unwrap();
+    let added = added.iter().find(|task| task.id == id).unwrap();
+    let undo = vec![RevertStep::Remove(TaskGuard::of(added))];
+    assert_eq!(store.revert(undo, false).await.unwrap(), 1);
+    assert_eq!(found(&dir, &["Paint the fence"]), NOTHING, "undone");
+    assert_eq!(alerts("task:"), 0);
+
+    let (from, to) = (nine() - Duration::DAY, nine() + Duration::DAY);
+    let old = event("a", "Picnic on the hill", "Guest Example");
+    store.replace("google:work", from, to, &[old]).unwrap();
+    assert_eq!(alerts("meeting:"), 1);
+    let new = event("b", "Lunch indoors", "Other Person");
+    store.replace("google:work", from, to, &[new]).unwrap();
+    let gone = ["Picnic on the hill", "Guest Example"];
+    assert_eq!(found(&dir, &gone), NOTHING, "an event that went");
+    assert_eq!(alerts("meeting:"), 1);
+    store.delete_account("google:work").unwrap();
+    let gone = ["Lunch indoors", "Other Person"];
+    assert_eq!(found(&dir, &gone), NOTHING, "disconnected");
+    assert_eq!(alerts("meeting:"), 0);
 }
 
 /// The same for a word of the dictionary, how it was heard, and a suggestion. One that HyperMe learned
