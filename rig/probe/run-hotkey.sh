@@ -34,7 +34,7 @@ grep '^ready ' "$flog" || { echo "the fixture did not start"; exit 1; }
 fx() { echo "$*" >> "$ctl"; sleep 0.3; }
 centre() { sed -n "s/^ready .* $1=\\([0-9-]*\\),\\([0-9-]*\\),\\([0-9]*\\),\\([0-9]*\\).*/\\1 \\2 \\3 \\4/p" "$flog" | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }'; }
 
-# holder <name> <how> [tap]: starts one and waits for it.
+# holder <name> <how> [tap|slow]: starts one and waits for it.
 holder() {
   "$bin/hotkey" hold "$2" "$out/logs/$1.log" ${3:-} &
   pids="$pids $!"
@@ -43,9 +43,17 @@ holder() {
 }
 stop_holders() { for p in $pids; do kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; done; pids=""; sleep 0.5; }
 lines() { wc -l < "$1" | tr -d ' '; }
+# apart <log> <from line>: the most microseconds between the two times of one press, the nth `pressed`
+# against the nth first press the tap saw; `-` where only one of them saw it.
+apart() {
+  tail -n +$(($2 + 1)) "$1" | awk '{ s = $0; sub(/.*stamp=/, "", s) }
+    / pressed / { p[++np] = s } / tap-down repeat=0/ { t[++nt] = s }
+    END { n = np < nt ? np : nt; if (!n) { print "-"; exit }
+      for (i = 1; i <= n; i++) { d = p[i] - t[i]; if (d < 0) d = -d; if (d > m) m = d }; print m + 0 }'
+}
 new() { tail -n +$(($2 + 1)) "$1" | grep -c "$3"; }
 
-printf 'case\tpress\tfield\tround\tfixture_downs\tlength_before\tlength_after\tours_pressed\tours_released\ttap_downs\ttap_repeats\tother_pressed\tpressed_secure\n' > "$table"
+printf 'case\tpress\tfield\tround\tfixture_downs\tlength_before\tlength_after\tours_pressed\tours_released\ttap_downs\ttap_repeats\tother_pressed\tpressed_secure\ttap_ups\tus_apart\n' > "$table"
 # press <case> <variant> <text|secure> <rounds>: `ours` is HyperMe's stand-in, `other` another app.
 press() {
   local n f o t before after tag ours="$out/logs/$1-ours.log" other="$out/logs/$1-other.log"
@@ -65,8 +73,8 @@ press() {
     before=$(sed -n "s/^state $tag-before .* $3=\\([0-9]*\\).*/\\1/p" "$flog" | head -1)
     after=$(sed -n "s/^state $tag-after .* $3=\\([0-9]*\\).*/\\1/p" "$flog" | head -1)
     if ! grep -q "^state $tag-after active=1 key=1 .* responder=$3 " "$flog"; then echo "$tag: the fixture was not key with the $3 field"; bad=1; fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$n" "$(new "$flog" "$f" '^keydown code=49$')" "${before:-?}" "${after:-?}" \
-      "$(new "$ours" "$o" ' pressed ')" "$(new "$ours" "$o" ' released ')" "$(new "$ours" "$o" ' tap-down ')" "$(new "$ours" "$o" ' tap-down repeat=1')" "$(new "$other" "$t" ' pressed ')" "$(new "$ours" "$o" ' pressed secure=1$')" >> "$table"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$n" "$(new "$flog" "$f" '^keydown code=49$')" "${before:-?}" "${after:-?}" \
+      "$(new "$ours" "$o" ' pressed ')" "$(new "$ours" "$o" ' released ')" "$(new "$ours" "$o" ' tap-down ')" "$(new "$ours" "$o" ' tap-down repeat=1')" "$(new "$other" "$t" ' pressed ')" "$(new "$ours" "$o" ' pressed secure=1 ')" "$(new "$ours" "$o" ' tap-up ')" "$(apart "$ours" "$o")" >> "$table"
   done
 }
 
@@ -82,6 +90,11 @@ for v in repeat early fn caps shift; do press shared "$v" text 5; done
 for v in gesture option plain; do press shared "$v" secure 5; done
 press shared plain text 5 # the tap still hears after the password field
 stop_holders
+# The same with the main thread late: the two times of a press must still be the same (HyperMe counts
+# two reports within 200 ms as one press).
+holder late-ours shared slow
+press late option text 10; press late gesture text 5
+stop_holders
 # Another app with the same chord, shared; then exclusive, started before ours and after it.
 holder two-other shared; holder two-ours shared tap
 press two option text 5; stop_holders
@@ -96,7 +109,7 @@ press ended option text 3; stop_holders
 for l in "$out"/logs/*-ours.log "$out"/logs/*-other.log; do
   sed -nE "s/^[0-9]+ (registered.*|tap made.*|tap-disabled.*)/$(basename "$l" .log): \\1/p" "$l"
 done | tee "$out/registrations.txt"
-for c in shared two after; do
+for c in shared late two after; do
   grep -q 'registered how=shared status=0 handler=0$' "$out/logs/$c-ours.log" || { echo "$c-ours: not registered"; bad=1; }
 done
 grep -q 'how=shared status=0 handler=0$' "$out/logs/two-other.log" || { echo "two-other: not registered"; bad=1; }

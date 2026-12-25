@@ -1,10 +1,13 @@
 // #1493, a throwaway probe: what macOS does with a registered ⌥Space. Runs only on a GitHub-hosted
 // macOS runner (the checks of rig/probe/guard.sh).
 //
-//   hotkey hold shared|exclusive|none LOG [tap]
+//   hotkey hold shared|exclusive|none LOG [tap|slow]
 //       an accessory app, as HyperMe is, that registers ⌥Space that way and writes
 //       `registered status=<OSStatus>`, then `pressed` and `released`; with `tap`, a listen-only
-//       session tap like HyperMe's (hotkey/macos.rs) also writes each space bar it sees
+//       session tap like HyperMe's (hotkey/macos.rs) also writes each space bar it sees. Each press is written
+//       with its own time (`stamp`, in microseconds on the uptime clock), which must be the same from
+//       both. `slow`: the main thread stops for 400 ms at each press the tap sees, so the hotkey's
+//       handler runs late, as in a busy app
 //   hotkey post VARIANT
 //       posts one press at the HID level: `flag` as rig/fixture/Gesture.swift does (the flag only),
 //       `option` with the Option key pressed and let go around it, `repeat` held with 20 repeats,
@@ -21,13 +24,14 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
     exit(2)
 }
 func usage() -> Never {
-    FileHandle.standardError.write("usage: hotkey hold shared|exclusive|none LOG [tap] | post VARIANT\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: hotkey hold shared|exclusive|none LOG [tap|slow] | post VARIANT\n".data(using: .utf8)!)
     exit(64)
 }
 let args = Array(CommandLine.arguments.dropFirst())
 let space: CGKeyCode = 49
 nonisolated(unsafe) var log: FileHandle?
 nonisolated(unsafe) var tapPort: CFMachPort?
+nonisolated(unsafe) var slow = false
 func write(_ line: String) {
     log?.write("\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000) \(line)\n".data(using: .utf8)!)
 }
@@ -38,6 +42,8 @@ func post(_ variant: String) {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { exit(1) }
         if modifier { event.type = .flagsChanged }
         if again { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+        // As a keyboard's event carries it; one made in code has none.
+        event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         event.flags = flags
         event.post(tap: .cghidEventTap)
         usleep(wait)
@@ -106,7 +112,7 @@ func hold(_ how: String, tap: Bool) -> Never {
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         let installed = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             let kind = GetEventKind(event) == UInt32(kEventHotKeyPressed) ? "pressed" : "released"
-            write("\(kind) secure=\(IsSecureEventInputEnabled() ? 1 : 0)")
+            write("\(kind) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(Int(GetEventTime(event) * 1e6))")
             return noErr
         }, 2, &kinds, nil, nil)
         var held: EventHotKeyRef?
@@ -122,7 +128,8 @@ func hold(_ how: String, tap: Bool) -> Never {
                 // As HyperMe does: on again.
                 if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
             } else if event.getIntegerValueField(.keyboardEventKeycode) == Int64(space) {
-                write("tap-\(type == .keyDown ? "down" : "up") repeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)) secure=\(IsSecureEventInputEnabled() ? 1 : 0)")
+                write("tap-\(type == .keyDown ? "down" : "up") repeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(event.timestamp / 1000)")
+                if slow && type == .keyDown { usleep(400_000) }
             }
             return Unmanaged.passUnretained(event)
         }, userInfo: nil)
@@ -140,9 +147,10 @@ func hold(_ how: String, tap: Bool) -> Never {
 
 if args.count == 2, args[0] == "post" {
     post(args[1])
-} else if args.count == 3 || (args.count == 4 && args[3] == "tap"), args[0] == "hold", ["shared", "exclusive", "none"].contains(args[1]) {
+} else if args.count == 3 || (args.count == 4 && ["tap", "slow"].contains(args[3])), args[0] == "hold", ["shared", "exclusive", "none"].contains(args[1]) {
     FileManager.default.createFile(atPath: args[2], contents: nil)
     log = FileHandle(forWritingAtPath: args[2])
+    slow = args.last == "slow"
     hold(args[1], tap: args.count == 4)
 } else {
     usage()
