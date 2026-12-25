@@ -6,15 +6,32 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.5] - not yet released
+
+The quick panel is a native Mac panel: it moves with Hyper, changes size and keeps it. Dictations
+reach an app that is busy when they are pasted, and History no longer jumps when you scroll up fast.
+
 ### Changed
 
 - The quick panel (a click on Hyper, or ⌥Space) is a native Mac panel. It moves with Hyper when you
   drag it, changes size from its corner, and has three tabs: To do, Chat and Dictations. Hyper stays
   where you left it. For this version only, the old panel is still there: quit HyperMe, then run
   `open --env HYPERME_NATIVE_PANEL=0 -a HyperMe` (#1049).
+- After a dictation, what you had copied before comes back after 2 seconds; it was half a second.
+  Until then, ⌘V pastes the dictation again. Something you copy yourself in those seconds stays
+  (#1390).
 
 ### Fixed
 
+- A dictation could be missing from an app that was busy when it was pasted: the app read the
+  clipboard after your earlier copy was already back (#1390).
+- With Hyper hidden, the first dictation after a start often ended as "Copied" instead of being
+  pasted (#1266).
+- A fast flick up through History no longer makes the rows jump and come back (#1273).
+- With history turned off, History loads the failed dictations 50 at a time as you scroll, not all
+  of them at once (#1333).
+- Undo on the Commands page takes away a to-do's first due time, day or note again; it used to stay
+  (#1345).
 - HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).
 
 ## [0.3.4] - 2026-12-23
