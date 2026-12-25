@@ -1037,20 +1037,18 @@ impl Outcome {
     }
 }
 
-/// The answers a free run kept, by case and run; none when it has not started.
+/// The answers a free run kept, by case and run; none when it has not started. A line cut short,
+/// by a run stopped while it wrote, is skipped: its case is asked again.
 fn load_kept(path: &Path) -> Result<HashMap<(String, u32), Outcome>> {
     if !path.exists() {
         return Ok(HashMap::new());
     }
     let raw =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    raw.lines()
-        .map(|line| {
-            let line: Value = serde_json::from_str(line).unwrap_or_default();
-            Outcome::from_kept(&line)
-                .with_context(|| format!("{} has a line that is not a result", path.display()))
-        })
-        .collect()
+    Ok(raw
+        .lines()
+        .filter_map(|line| Outcome::from_kept(&serde_json::from_str::<Value>(line).ok()?))
+        .collect())
 }
 
 fn keep(path: &Path, id: &str, run: u32, outcome: &Outcome) -> Result<()> {
@@ -1062,7 +1060,9 @@ fn keep(path: &Path, id: &str, run: u32, outcome: &Outcome) -> Result<()> {
         .append(true)
         .open(path)
         .with_context(|| format!("opening {}", path.display()))?;
-    writeln!(file, "{}", outcome.kept(id, run))
+    // One write, and on a line of its own even after one that was cut short.
+    let line = format!("\n{}\n", outcome.kept(id, run));
+    file.write_all(line.as_bytes())
         .with_context(|| format!("writing {}", path.display()))
 }
 
@@ -1975,6 +1975,20 @@ mod tests {
         assert_eq!(allowance.over(), None);
         assert!(second.report.contains("| fields | 3 | 2 |"), "{}", second.report);
         assert_eq!(second.missed, ["c"]);
+        std::fs::remove_file(&kept).unwrap();
+    }
+
+    /// Spec 1291, AC-26: a line cut short is skipped, and what is kept after it is read.
+    #[tokio::test]
+    async fn a_line_cut_short_is_asked_again() {
+        let (cases, kept) = free_cases("cut", &["a"]);
+        std::fs::write(&kept, r#"{"id": "a", "run": 1, "la"#).unwrap();
+        let answers = vec![tool_answer("add_tasks", TODAY_TASK)];
+        let (first, _, asked) = free_start(&cases, &kept, 9, answers).await;
+        assert_eq!((asked, first.left), (1, 0));
+        let (second, _, asked) = free_start(&cases, &kept, 9, Vec::new()).await;
+        assert_eq!((asked, second.left), (0, 0));
+        assert!(second.report.contains("| fields | 1 | 1 |"), "{}", second.report);
         std::fs::remove_file(&kept).unwrap();
     }
 
