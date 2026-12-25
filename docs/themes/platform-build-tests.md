@@ -459,6 +459,14 @@ in the pull request for #841. The normal bundle's Info.plist is held byte for by
 `app/src-tauri/tests/fixtures/bundle-plist/` (master d88ec96); never regenerate those fixtures from
 the script. Its logs go to `~/Library/Logs/HyperMe Dev` since T-1 (#843).
 
+**A folder of its own** ([#1575](https://github.com/AndresHG/hyperme/issues/1575)). A test copy built from
+a branch whose files are newer than master's is opened with `open --env HYPERME_DEV_DATA=<absolute path>`:
+its data goes there and its logs and crash files in its `logs`, so the shared `HyperMe Dev` folder stays
+readable by the other copies. A path that is, holds or is inside a folder of HyperMe or HyperMe Dev is
+refused with exit status 3. The installed app ignores the variable. The keychain does not move: the
+copy still reads the "HyperMe Dev" entries. Neither does what macOS and WebKit keep by the bundle's
+identifier, nor a file saved to Downloads.
+
 **The dev app's first run** ([#849](https://github.com/AndresHG/hyperme/issues/849), after the
 owner's run of 10 December 2026). Its name comes from one place, `install::app_name` ("HyperMe
 Dev"; "HyperMe" for the installed app and a test copy by its place), and every text that tells the

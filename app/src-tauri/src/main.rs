@@ -146,7 +146,8 @@ pub(crate) fn crash_files(logs: &install::LogFolder) -> hyperme_platform::crash:
 /// refusal when this is the installed app started by a test script
 /// ([`install::REQUIRE_TEST_COPY`] set in the environment): a line on standard error and exit
 /// status [`install::REFUSED_EXIT`], before the crash hook (the first thing that touches a log
-/// folder) and before anything else opens a data folder, the keychain or a log. Otherwise this
+/// folder) and before anything else opens a data folder, the keychain or a log. The same for a
+/// test copy given a folder of its own that it may not use ([`install::DEV_DATA`]). Otherwise this
 /// process's log folder, made here once, with the crash hook installed in it; `main` hands it to
 /// the app as managed state.
 #[cfg(target_os = "macos")]
@@ -160,6 +161,10 @@ fn head() -> install::LogFolder {
             "HyperMe: {} is set, so a test script started this; the installed app does not start for one.",
             install::REQUIRE_TEST_COPY
         );
+        std::process::exit(install::REFUSED_EXIT);
+    }
+    if let Err(why) = install::take_own_data() {
+        eprintln!("HyperMe: {} {why}", install::DEV_DATA);
         std::process::exit(install::REFUSED_EXIT);
     }
     let logs = install::LogFolder::of_this_process();
