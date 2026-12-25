@@ -35,6 +35,9 @@ live::home_on_screen
 # rows never overlap or leave a blank, the row in view never moves against the flick, and a flick
 # up over rows never drawn covers at least 90% of the same flick over measured rows.
 live::history_flick_keeps_place
+# #1273: a real trackpad flick up to History's start, over rows never drawn, ends there: the scroll
+# at 0, the first day and the newest row in their places, nothing moving after it.
+live::history_flick_reaches_top
 # #1191 (spec 232 R-3c): a real trackpad flick over the calendar's hour grid moves the window by
 # the point, never by an hour's jump, and settles on a whole hour.
 live::calendar_flick_settles
@@ -50,13 +53,30 @@ live::a_real_key_press_is_timed
 # any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
 live::soak
 # Spec 1049 AC-6: a 10 s drag of Hyper through a hop, sampled at 60 Hz from the window server;
-# the panel keeps its offset to 1 pt outside the hop, hops once, and stays inside the screen.
-# Awaits slice 6 (rig/awaiting-checks.txt).
+# the panel keeps its offset to 1 pt outside the hop, hops once, and stays inside the screen; Rust
+# received one `placed` per hop with the new side, and Hyper turned to it.
 live::panel_follows_drag
+# Spec 1049 slice 6 (AC-6a, 5.2): Reset position with the panel open below Hyper at the top of the
+# screen; once the glide ends Rust places the panel once, and it stays inside the usable area.
+live::panel_follows_reset_position
+# Spec 1049 slice 6 (R-8, R-26): with a quiet time of 10 s, the panel stays open while the real
+# pointer rests on it and through a drag of Hyper longer than that, closes once the pointer leaves,
+# and after the drop closes no sooner than the quiet time.
+live::panel_idle_waits_for_the_pointer
+# Spec 1049 slice 6 (5.3, R-38 to R-40): a real drag on the grip, with the fixture in front, makes
+# the panel 40 pt smaller on each axis with its corner beside Hyper still (centred over Hyper, twice
+# that across, to no less than 360, with its middle still); it opens again at that size; a real
+# double-click returns it to 420 by 520; a real letter typed after the drag and one after the
+# double-click land in the fixture's field (R-42). Records whether the resize cursor shows over the
+# grip.
+live::panel_resizes_from_the_grip
 # #1107 (spec 1049 slice 3): a real click on Hyper opens the panel, and a real click on the Chat
 # tab, then on To do, at their frames from the accessibility reader, each switches the tab shown,
 # through Swift's own event path.
 live::panel_tab_click
+# #1221: a real click about 2 s after a start of the app ends with the button up: the system took
+# its press and its release.
+live::click_at_start_lets_go
 # Spec 1049 slice 3 (AC-8, R-10): the real pointer resting on To do's mail row grows it with Reply,
 # Draft and ⋯; leaving collapses it.
 live::panel_mail_row_hover

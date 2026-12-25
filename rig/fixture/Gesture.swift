@@ -33,6 +33,10 @@
 //                              to the second over that long (events paced for 120 a second, as
 //                              the slice 0 spike did), and the release there (spec 1049 AC-6);
 //                              prints the events posted and the rate the runner reached
+//   gesture cursor <out.png>   no input: the cursor the system shows now, whichever app set it, as
+//                              `arrow` or `other`, with its size and hot spot; its image to
+//                              <out.png> (spec 1049 5.3: whether the resize cursor shows over the
+//                              quick panel's grip while another app is in front). Evidence only
 //   gesture hold fn|right_option <ms> hid|session
 //                              that modifier key pressed and, that long after, let go, as the
 //                              two flags-changed events a keyboard sends; the right Option key
@@ -49,6 +53,9 @@
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
+// Each press and release of the mouse button is waited for (#1221, below): the helper ends when the
+// system has taken them. When it has not in 2 s, it says so and ends with status 3: posted, not taken.
+//
 // It is not part of any product.
 
 import AppKit
@@ -61,7 +68,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | cursor OUT.PNG | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -81,7 +88,56 @@ func post(_ event: CGEvent?) {
     event?.flags = []
     event?.post(tap: .cghidEventTap)
     usleep(60_000)
+    stayFor(event?.type)
 }
+
+// #1221: macOS refuses an event whose sender has ended by the time it handles it ("Sender is
+// prohibited from synthesizing events"), and while HyperMe starts it handled a release up to 661 ms
+// late: the button then stayed down (run 51431033257: 27 of 240 clicks with this helper gone within
+// 60 ms of the release, 0 of 160 with it there for 2 s). So after each press and release it stays
+// until the button reads as posted, at the HID level and in the login session. The press too: a
+// button not yet down reads as let go. Keys, moves and scrolls are not waited for.
+// BUTTON-WAIT begin
+/// What the system did not take in 2 s: the first press or release, said at the end.
+var untaken: String?
+
+func say(_ why: String) {
+    FileHandle.standardError.write("gesture: #1221: \(why)\n".data(using: .utf8)!)
+}
+
+func buttonReads(_ down: Bool) -> Bool {
+    [CGEventSourceStateID.hidSystemState, .combinedSessionState].allSatisfy { CGEventSource.buttonState($0, button: .left) == down }
+}
+
+/// Stays until the button reads as an event of this type leaves it; other events need no wait.
+func stayFor(_ type: CGEventType?, reads: (Bool) -> Bool = buttonReads,
+             clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 },
+             pause: () -> Void = { usleep(5_000) }) {
+    let down: Bool
+    switch type {
+    case .leftMouseDown: down = true
+    case .leftMouseUp: down = false
+    default: return
+    }
+    let from = clock()
+    while !reads(down) {
+        if clock() - from >= 2000 {
+            untaken = untaken ?? (down ? "press" : "release")
+            return
+        }
+        pause()
+    }
+    let waited = clock() - from
+    if waited > 100 { say("the system took the \(down ? "press" : "release") at least \(Int(waited)) ms late") }
+}
+
+/// The helper's status at its end: 3 when an event was posted and not taken.
+func status() -> Int32 {
+    guard let untaken else { return 0 }
+    say("the button's \(untaken) was posted, and the system had not taken it 2 s later")
+    return 3
+}
+// BUTTON-WAIT end
 
 // Option with the right Option key's device bit (NX_DEVICERALTKEYMASK, 0x40), as a keyboard's
 // right Option sends it.
@@ -261,6 +317,7 @@ case "drag":
     send(.mouseMoved, from)
     usleep(300_000)
     send(.leftMouseDown, from)
+    stayFor(.leftMouseDown)
     usleep(100_000)
     let n = max(1, Int(seconds * 120))
     let start = Date()
@@ -275,7 +332,18 @@ case "drag":
     let took = Date().timeIntervalSince(start)
     usleep(200_000)
     send(.leftMouseUp, to)
+    stayFor(.leftMouseUp)
     print(String(format: "posted %d drag events over %.1f s (%.0f a second; paced for 120)", n, took, Double(n) / took))
+case "cursor":
+    guard args.count == 2 else { usage() }
+    guard let cursor = NSCursor.currentSystem else { fail("the system named no cursor") }
+    let tiff = cursor.image.tiffRepresentation
+    if let tiff, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+        FileManager.default.createFile(atPath: args[1], contents: png)
+    }
+    let kind = tiff != nil && tiff == NSCursor.arrow.image.tiffRepresentation ? "arrow" : "other"
+    print(kind + String(format: " size %.0fx%.0f hotspot %.0f,%.0f", cursor.image.size.width,
+                        cursor.image.size.height, cursor.hotSpot.x, cursor.hotSpot.y))
 case "scroll":
     guard args.count == 5, let x = Double(args[1]), let y = Double(args[2]), let dy = Double(args[3]),
           let seconds = Double(args[4]), seconds > 0, dy != 0 else { usage() }
@@ -421,3 +489,5 @@ case "hold":
 default:
     usage()
 }
+
+exit(status())

@@ -537,7 +537,7 @@ fn a_question_dropped_mid_answer_is_in_chat_only() {
         store.items().unwrap().is_empty(),
         "no Retry item in History"
     );
-    assert!(store.failed_with_audio().unwrap().is_empty());
+    assert!(store.failed_with_audio(None, 50).unwrap().is_empty());
     let turns = store.turns(thread).unwrap();
     assert_eq!(turns[0].question, "Tell me a story");
     assert!(turns[0].has_audio);

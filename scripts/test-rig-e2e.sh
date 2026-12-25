@@ -512,13 +512,22 @@ if no_list; then fail "AC-10b: no window list is red"; else pass "AC-10b: no win
 
 # Spec 1049 slice 3: To do's verdicts, each on recorded lines (the reader's, the window list's, the
 # rig's answers), green on what the AC says and red on each way it can be wrong.
-# verdict_is <want 0|1> <case> <command...>: the command's status is the one wanted.
+# verdict_is <want 0|1> <case> <command...>: the command's status is the one wanted. A command that
+# does not exist (127) is never the wanted red: it says nothing about the case (#1333).
 verdict_is() {
-  local want=$1 name=$2 got=0
+  local want=$1 name=$2 got
   shift 2
-  ("$@") > "$scratch/v.out" 2>&1 || got=1
+  ("$@") > "$scratch/v.out" 2>&1
+  got=$?
+  case "$got" in 0 | 127) ;; *) got=1 ;; esac
   if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/v.out"))"; fi
 }
+said=$(verdict_is 1 missing no_such_command_1333)
+if [[ "$said" == "not ok missing"* ]]; then
+  pass "a command that does not exist is not the wanted red"
+else
+  fail "a command that does not exist is not the wanted red"
+fi
 # on_tree <lines> <verdict> [args...]: the verdict on a tree file holding those lines.
 on_tree() {
   local lines=$1
@@ -730,6 +739,51 @@ verdict_is 1 "AC-7: To do's empty line on Dictations is red" on_tree "$empty_lin
 verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dictations"'{"id":"row:dictation:1"}\n' panel_dictations_empty_verdict 0
 verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
 verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
+# #1333: History with history off (history_off_loads_in_pages, start `historyoff`).
+pages_say() { # <the line under the first page> <the line under the last>
+  setup failedpages > /dev/null
+  history_pages_verdict "$@"
+}
+verdict_is 0 "#1333: a first page with more to scroll to, then the end, is ok" pages_say "Scroll for more" ""
+verdict_is 1 "#1333: every failed dictation listed at once is red" pages_say "" ""
+verdict_is 1 "#1333: a list that never ends is red" pages_say "Scroll for more" "Scroll for more"
+verdict_is 1 "#1333: a page with no line under the list is red" pages_say nothing nothing
+list_is() { # <height now> <height before>: whether another page came in
+  setup failedpages > /dev/null
+  history_height() { echo "$height"; }
+  local height=$1
+  history_grew "$2"
+}
+verdict_is 0 "#1333: a list twice as tall after a delete has another page" list_is 6000 3000
+verdict_is 1 "#1333: a list one row shorter after a delete has no other page" list_is 2940 3000
+verdict_is 1 "#1333: no height read is red" list_is "" 3000
+verdict_is 1 "#1333: no height read before the delete is red" list_is 6000 null
+goes_on() { list_is 6000 null || true; }
+verdict_is 0 "#1333: no height read before the delete does not end the run" goes_on
+history_off_seed() { # the default config's sections, then the seed: what the store and config hold
+  local dir="$scratch/historyoff" db="$scratch/historyoff/history/history.sqlite3"
+  setup failedpages > /dev/null
+  mkdir -p "$dir/history/audio"
+  printf '[dictation]\nenabled = true\n[history]\n# Kept.\nenabled = true\nretention_days = 30\n[other]\nenabled = true\n' > "$dir/config.toml"
+  sqlite3 "$db" "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL, message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0)"
+  history_off_seeded "$dir" || return 1
+  grep -c '^enabled = false' "$dir/config.toml"
+  grep -A2 '^\[history\]' "$dir/config.toml" | tail -1
+  sqlite3 "$db" "SELECT count(*), max(id), count(DISTINCT started_ms), sum(state = 'failed'),
+    (SELECT id FROM dictations ORDER BY started_ms DESC LIMIT 1) FROM dictations WHERE finished_ms > (strftime('%s', 'now') - 3600) * 1000"
+  find "$dir/history/audio" -name '*.wav' -size +44c | grep -c .
+}
+got=$(history_off_seed | tr '\n' ' ')
+if [ "$got" = "1 enabled = false 120|120|120|120|120 120 " ]; then
+  pass "#1333: the start has history off and 120 failed dictations of the last hour, with audio"
+else
+  fail "#1333: the start has history off and 120 failed dictations of the last hour, with audio (got '$got')"
+fi
+if (setup failedpages > /dev/null && printf '[other]\nenabled = true\n' > "$scratch/no-history.toml" && ! history_off_config "$scratch/no-history.toml"); then
+  pass "#1333: a config with no history setting fails the start"
+else
+  fail "#1333: a config with no history setting fails the start"
+fi
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
@@ -1622,6 +1676,30 @@ for stored in laid block; do
     fail "the paragraphs test says $want for the $stored text (it printed: $(echo "$out" | tr '\n' ' '))"
   fi
 done
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the remembered size. <first> is the tree of
+# the first opening in a fresh data folder, <again> the tree after the size was saved through the
+# grip's own `resized` (`done`) and the app started again on the same folder.
+size_tree() { printf '{"depth":0,"role":"AXWindow","title":"Quick panel","frame":[100,200,%s,%s]}\n' "$2" "$3" > "$1"; }
+size_case() { # <want status> <first w h> <again w h | none>
+  local got=0
+  (
+    setup size > /dev/null
+    size_tree "$work/first.jsonl" "$2" "$3"
+    if [ "$4" = none ]; then : > "$work/again.jsonl"; else size_tree "$work/again.jsonl" "$4" "$5"; fi
+    panel_size_verdict "$work/first.jsonl" "$work/again.jsonl" 380 460
+  ) > /dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+size_expect() { # <case> <size_case args...>
+  local name=$1
+  shift
+  if size_case "$@"; then pass "R-40: $name"; else fail "R-40: $name"; fi
+}
+size_expect "the remembered size after a restart is green" 0 420 520 380 460
+size_expect "the default size after a restart (today's app) is red" 1 420 520 420 520
+size_expect "a size 2 pt off the remembered one is red" 1 420 520 382 458
+size_expect "a first opening at another size than 420 by 520 is red" 1 380 460 380 460
+size_expect "no window read after the restart is red" 1 420 520 none
 # #1233 AC-3: the countdown is ok only complete, in order, without bars and at one width.
 count_looks() { # <jq change to the ten looks> <what follows them>
   jq -nc "[{kind:\"recording\",label:\"\",width:120,bars:true}]
