@@ -47,7 +47,7 @@ Shipped with no step here, and why:
   (`app/ui-tests/pages.spec.mjs`, AC-4). It is text only; what HyperMe sends did not change.
 - #1493, ⌥Space also types a space into the app in front: not fixed, a known issue in `CHANGELOG.md`.
 - #1412, an app busy for more than 2 seconds can still miss a dictation: a limit that `CHANGELOG.md`
-  states, with the words in History.
+  states; with history on, the words are in History.
 
 ## What stopped the release, as it was written before the sitting
 
@@ -156,10 +156,13 @@ N-4 and N-35 left on 25 December 2026, on the coordinator's word.
 
 ## The owner's sitting
 
-Two steps, on the installed candidate, once every machine step above but N-4 and N-35 has passed.
-N-6 comes first. The coordinator takes N-35's reading on the owner's Mac during this sitting.
+Two steps, done on 25 December 2026 on the installed candidate, N-6 first. The coordinator read the
+panel's memory and CPU in the same sitting. By then the live run of the candidate (51827039566) had
+passed. The end-to-end tests had passed on the same content, in #1423's own run (51812159034 on
+b929cde, whose files are the candidate's), but the candidate's own run of them (51826916706) had not
+finished: 0.3.5 is not released until it is green.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
 | N-6 | [#1441](https://github.com/AndresHG/hyperme/issues/1441): the hop, and [#1243](https://github.com/AndresHG/hyperme/issues/1243): the shadow (spec 1049, 5.2) | On the Mac's own screen, not an external one; Reduce motion off, the quick panel open, N-5 passed | "Drag Hyper slowly across the whole screen until the panel changes side, then back, a few times. Then make the panel as tall as it goes, by dragging its corner farthest from Hyper, and drag Hyper slowly up and down the screen." | The panel is on its new side at once and fades in, in about a tenth of a second. Its shadow comes back a moment later, as after opening. The tall panel gets shorter as its side runs out of room, then changes side and may be taller there: that is meant. Say if you see a blink, a faint leftover on the old side, or a shadow that comes too late. In about half of the recordings on GitHub's virtual Mac one faint frame, about 17 ms, showed on the old side | Taste; N-5 has already checked that the panel changes side [person: P3] | The owner's answer, 25 December 2026: "Todo se ve bien" (one answer to one question that covered N-6 and N-29) |
-| N-29 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-17 | N-6 done | "Use the quick panel as you do every day: open it, change tab, rest the pointer on a mail row, change its size, close it." | It opens and closes softly, the row grows under the pointer, and nothing feels slow or jumps | Taste; the steps above have already checked that each works [person: P3] | The owner's answer, 25 December 2026: "Todo se ve bien" (one answer to one question that covered N-6 and N-29) |
+| N-29 | [#1049](https://github.com/AndresHG/hyperme/issues/1049) (spec 1049, PR 1330), AC-17 | N-6 done | "Use the quick panel as you do every day: open it, change tab, rest the pointer on a mail row, change its size, close it." | It opens and closes softly, the row grows under the pointer, and nothing feels slow or jumps | Taste; the steps above check that each works [person: P3] | The owner's answer, 25 December 2026: "Todo se ve bien" (one answer to one question that covered N-6 and N-29) |
