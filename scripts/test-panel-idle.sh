@@ -112,9 +112,16 @@ case "$4" in 99000[12]) ;; *) kib=30000; [ ! -s "$MARKS" ] || kib=33200 ;; esac
 echo "app [$4]: 64-bit    Footprint: $((kib * 1024)) B (16384 bytes per page)"
 SH
 printf '#!/bin/sh\necho 990001\necho 990002\n' > "$tree/bin/pgrep"
-printf '#!/bin/sh\napp=$1\nfor p in "$@"; do echo "$p $app"; done\n' > "$tree/bin/responsible"
+cat > "$tree/bin/responsible" <<'SH'
+#!/bin/sh
+app=$1
+for p in "$@"; do echo "$p $app"; done
+SH
 printf '#!/bin/sh\n/bin/sleep 0.02\n' > "$tree/bin/sleep"
-printf '#!/bin/sh\ncase "$1" in -v*) echo Sun ;; *) exec /bin/date "$@" ;; esac\n' > "$tree/bin/date"
+cat > "$tree/bin/date" <<'SH'
+#!/bin/sh
+case "$1" in -v*) echo Sun ;; *) exec /bin/date "$@" ;; esac
+SH
 chmod +x "$tree"/bin/*
 # loop NAME EXIT WORDS [MISSED CLICK]
 loop() {
