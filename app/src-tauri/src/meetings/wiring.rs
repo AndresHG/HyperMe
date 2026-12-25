@@ -16,7 +16,9 @@ use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::call_sense::macos::{MacCallSense, now};
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
 use hyperme_platform::meeting_loop::{self, Inbox, Waiting};
-use hyperme_platform::meeting_reader::{self, macos::AppleReader};
+use hyperme_platform::meeting_reader;
+#[cfg(not(feature = "rig"))]
+use hyperme_platform::meeting_reader::macos::AppleReader;
 use hyperme_platform::meeting_store::SqliteMeetingStore;
 use hyperme_platform::presence::{user_name, watch_leaving};
 use hyperme_platform::task_store::SqliteTaskStore;
@@ -30,9 +32,22 @@ use super::mac::{Meetings, changed, run_after, store};
 type Capture = Box<dyn MeetingCapture + Send>;
 
 /// The real streams go here. They say what they hear to `_news`, as [`Input::Capture`].
+#[cfg(not(feature = "rig"))]
 fn capture(_news: &Inbox) -> Option<Capture> {
     None
 }
+
+/// A rig build never opens the real ones, whatever its scenario says.
+#[cfg(feature = "rig")]
+use crate::rig::meeting::capture;
+
+/// What turns the sound into words.
+#[cfg(not(feature = "rig"))]
+fn reader() -> AppleReader {
+    AppleReader
+}
+#[cfg(feature = "rig")]
+use crate::rig::meeting::reader;
 
 /// What the steps need from the app.
 struct AppHost<R: Runtime> {
@@ -106,7 +121,7 @@ fn open<R: Runtime>(
         app: app.clone(),
         sound: sound.clone(),
     };
-    let steps = Arc::new(Steps::new(store.clone(), Arc::new(AppleReader), host));
+    let steps = Arc::new(Steps::new(store.clone(), Arc::new(reader()), host));
     let (inbox, waiting) = meeting_loop::inbox();
     // With nothing that records, the inbox has no other end from here on.
     let recording = capture(&inbox).map(|capture| (waiting, capture));

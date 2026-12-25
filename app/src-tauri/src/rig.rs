@@ -47,6 +47,7 @@ use serde::Deserialize;
 pub mod browser;
 pub mod github;
 pub mod google;
+pub mod meeting;
 
 /// The variable that names the scenario file.
 pub const ENV: &str = "HYPERME_RIG";
@@ -101,6 +102,10 @@ pub struct Scenario {
     /// #1233 AC-7: the first config has the length limit as HyperMe wrote it up to 0.3.2.
     #[serde(default)]
     pub old_max_length: bool,
+    /// Spec 1293: calls are recorded from made-up streams and read by a made-up recognizer
+    /// (`rig/meeting.rs`). The app's own switch, `HYPERME_MEETINGS`, is needed too.
+    #[serde(default)]
+    pub meetings: bool,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -646,8 +651,13 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   or null>}`; 409, `{"open": false}`, when no native panel shows.
 /// - `GET /rig/panel-log` (spec 1049 slice 6): every [`PanelNote`] kept so far, oldest first, each
 ///   with its `what` and `at` (Unix ms): 200, a JSON array, empty before the first.
+/// - `/rig/meeting…` (spec 1293): a scripted call ([`meeting::request`]).
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
+    let config = || crate::runtime::config(app?).ok();
+    if let Some(answer) = meeting::request(request, config) {
+        return Some(answer);
+    }
     let line = request.lines().next().unwrap_or("");
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
     // presses are sent (`runtime::rig_press`): 202 once sent, 503 before the app listens.
@@ -1981,6 +1991,7 @@ mod tests {
             day_start: None,
             max_length_s: None,
             old_max_length: false,
+            meetings: false,
         }
     }
 

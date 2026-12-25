@@ -96,6 +96,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         day_start: None,
         max_length_s: None,
         old_max_length: false,
+        meetings: false,
     }
 }
 
