@@ -898,6 +898,59 @@ verdict_is 0 "AC-7: Dictations shown with the new dictation first" on_tree "$dic
 verdict_is 1 "AC-7: the old rows first is red" on_tree "$dict_tab$old_first" panel_first_dictation_verdict 9 now
 verdict_is 1 "AC-7: no rows is red" on_tree "$dict_tab" panel_first_dictation_verdict 9 now
 verdict_is 1 "AC-7: To do shown is red" on_tree "$todo_tab$new_first" panel_first_dictation_verdict 9 now
+# The panel as the app has it: card_dismiss closes it as a click on Hyper does, with a fade during
+# which it still reads as open and a click opens it again (#1271). With <click> `dead` a click on
+# the open panel does nothing. Runs <function...> with the panel open, after dictation 8, then
+# prints the tap's results and the panel's last state.
+fading_panel() { # <click: closes|dead> <function...>
+  (
+    setup "fading-$1-$2" > /dev/null
+    click=$1
+    shift
+    mkdir -p "$work/panel"
+    echo open > "$work/state"
+    echo 8 > "$work/newest"
+    panel_read() {
+      case "$(cat "$work/state")" in
+        open) ;;
+        fading) echo faded > "$work/state" ;;
+        *) echo closed > "$work/state"; return 1 ;;
+      esac
+      printf '%b' "$dict_tab{\"depth\":2,\"id\":\"row:dictation:$(cat "$work/newest")\"}\n" > "$work/panel/tree.jsonl"
+    }
+    invoke() { if [ "$2" = card_dismiss ] && [ "$(cat "$work/state")" = open ]; then echo fading > "$work/state"; fi; }
+    answer() { echo '{"ok":null}'; }
+    rig_post() {
+      [ "$1" = /rig/bubble-click ] || return 0
+      if [ "$(cat "$work/state")" != open ]; then
+        echo open > "$work/state"
+      elif [ "$click" = closes ]; then
+        echo fading > "$work/state"
+      fi
+    }
+    panel_dictations() { panel_read; }
+    newest_done() { cat "$work/newest"; }
+    press() { echo $(($(cat "$work/newest") + 1)) > "$work/newest"; }
+    not_busy() { true; }
+    "$@" > /dev/null 2>&1
+    grep -oE '^(not )?ok ' "$tap"
+    if panel_read && panel_read; then echo open; else echo closed; fi
+  ) | tr -d '\n'
+}
+cleared_and_closed() { clear_panel; panel_close; }
+panel_ends() { # <want> <name> <click> <function>
+  local got
+  got=$(fading_panel "$3" "$4")
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (said: $got)"; fi
+}
+panel_ends closed "clear_panel, then panel_close: no click lands on the fade and opens the panel again" closes cleared_and_closed
+if grep -A1 '^ *clear_pill$' "$root/scripts/rig-e2e-lib.sh" | grep -q '^ *panel_close$'; then
+  fail "no test closes the panel right after clear_pill, which leaves it fading"
+else
+  pass "no test closes the panel right after clear_pill, which leaves it fading"
+fi
+panel_ends "ok closed" "AC-7: a click on Hyper closes the panel right after a dictation: green" closes panel_dictations_follow_new_ones
+panel_ends "not ok closed" "AC-7: a click on Hyper that leaves the panel open after a dictation is red" dead panel_dictations_follow_new_ones
 
 # AC-7 (frames A and C): the header's date and Open in HyperMe.
 day='{"id":"date","role":"AXStaticText","value":"Thursday 17 December"}\n'
