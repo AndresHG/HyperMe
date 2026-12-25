@@ -393,6 +393,21 @@ pub fn task_model(
     Ok(AnswersModel::new(built, wire))
 }
 
+/// The model of exactly this task, with its own key and no fallback, for requests that say their own
+/// reasoning: the notes of a meeting (spec 1293, R-28). It works without the dictation providers.
+pub fn own_task_model(
+    config: &Config,
+    task: &ResolvedTask,
+    keys: &dyn SecretStore,
+) -> Result<AnyModel, Error> {
+    let (provider, model) = (&task.provider, &task.model);
+    let protocol = protocol(config, provider)?;
+    let listed = config.listed_model(provider, model);
+    llm::check_level(provider, model, listed, task.reasoning.as_deref())?;
+    let key = key_for(config, provider, keys)?;
+    own_model(protocol, provider, &task.endpoint, model, &key, "tasks")
+}
+
 /// A model of the layer on its own host (spec 560, R-3, R-7): the client of the protocol its
 /// provider speaks. `role` names what it is for when the protocol cannot do it.
 fn own_model(

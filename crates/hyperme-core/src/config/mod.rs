@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use time::{Time, Weekday};
 
 use crate::connector_settings::AccountEntry;
+use crate::meeting_keep::KeepSound;
+use crate::meeting_store::MeetingCleanup;
 use crate::registry::{CustomServer, ToolLists};
 use crate::schedule::Schedule;
 use crate::tasks::{DayRules, WeekdaySet};
@@ -73,6 +75,10 @@ pub struct Config {
     /// Voice edits (specs/151-voice-edits). Optional: an older file takes the defaults.
     #[serde(default = "default_edit")]
     pub edit: Edit,
+    /// Meetings. Optional: a file without it takes the default. It has no line in the default file
+    /// until Settings shows it (spec 1293, slice 2-6).
+    #[serde(default)]
+    pub meetings: Meetings,
     /// Chat's deadline (specs/271-chat). Optional: an older file takes the defaults.
     #[serde(default = "default_answers")]
     pub answers: Answers,
@@ -136,6 +142,12 @@ fn documented_keys() -> &'static known::Known {
                 .or_default()
                 .insert("fallback".to_owned());
         }
+        // Not in the default file until Settings shows them. A misspelt one would keep sound for
+        // longer than asked, or make notes that were turned off.
+        known
+            .entry("meetings".to_owned())
+            .or_default()
+            .extend(["cleanup", "keep_sound", "make_notes"].map(str::to_owned));
         known
     })
 }
@@ -659,7 +671,7 @@ mod cost {
     #[ignore = "a measurement: run with --release -- --ignored --nocapture"]
     fn noting_cost() {
         const RUNS: u32 = 2000;
-        let text = format!("{DEFAULT_CONFIG}\n[meetings]\nmodel = \"x\"\n");
+        let text = format!("{DEFAULT_CONFIG}\n[gardening]\nmodel = \"x\"\n");
         let time = |f: &dyn Fn()| {
             for _ in 0..100 {
                 f();

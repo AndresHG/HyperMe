@@ -415,7 +415,7 @@ pub(super) fn is_weekday(word: &str) -> bool {
     weekday(&dictionary::key(word)).is_some()
 }
 
-fn weekday(token: &str) -> Option<Weekday> {
+pub(crate) fn weekday(token: &str) -> Option<Weekday> {
     Some(match token {
         "monday" | "lunes" => Weekday::Monday,
         "tuesday" | "martes" => Weekday::Tuesday,

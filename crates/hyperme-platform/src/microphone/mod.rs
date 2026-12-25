@@ -44,6 +44,8 @@ pub mod replay;
 pub use self::backend::{
     Clock, Format, Input, InputBackend, InputKind, InputStream, OnAudio, OnError, StreamError,
 };
+#[cfg(target_os = "macos")]
+pub(crate) use self::cpal::open_timed;
 pub use self::cpal::{CpalBackend, microphones, warm_up};
 pub use hyperme_core::microphones::LastUsed;
 use hyperme_core::microphones::{Moved, Silent};

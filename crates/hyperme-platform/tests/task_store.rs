@@ -115,8 +115,9 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
     // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 the alerts and 17 when
-    // a put-off task comes back (spec 1291).
-    assert_eq!(version, 18);
+    // a put-off task comes back (spec 1291), 18 what Google says of an event's reminders
+    // (spec 1291), 19 meetings (spec 1293), 20 the open question of Stop and delete (#1490).
+    assert_eq!(version, 20);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0, 0).await.unwrap();
@@ -862,6 +863,7 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     db.execute_batch(
         "UPDATE task SET source_untrusted = 0;
          ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
+         ALTER TABLE meeting DROP COLUMN asked_delete;
          PRAGMA user_version = 10;",
     )
     .unwrap();
@@ -1028,8 +1030,8 @@ async fn link_key_upgrade(from: u32) {
     if from == 11 {
         db.execute_batch("DROP INDEX task_day_due").unwrap();
     }
-    // Neither had who closed a task yet (#749).
-    db.execute_batch("ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source")
+    // Neither had who closed a task yet (#749), nor the question of Stop and delete (#1490).
+    db.execute_batch("ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE meeting DROP COLUMN asked_delete;")
         .unwrap();
     db.execute_batch(&format!("PRAGMA user_version = {from}"))
         .unwrap();
@@ -1124,6 +1126,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP INDEX task_day_due; ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source;
+         ALTER TABLE meeting DROP COLUMN asked_delete;
          PRAGMA user_version = 11;",
     )
     .unwrap();
@@ -1138,7 +1141,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        18
+        20
     );
     // Migration 14 (#749) adds `closed_by_source` as 0, and 17 (spec 1291) the reminder's two
     // columns, last, as null: every other value is unchanged.
@@ -1527,7 +1530,8 @@ async fn alert_migration_raises_nothing_old() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP TABLE alert; ALTER TABLE task DROP COLUMN remind_at;
-         ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; PRAGMA user_version = 15;",
+         ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind;
+         ALTER TABLE meeting DROP COLUMN asked_delete; PRAGMA user_version = 15;",
     )
     .unwrap();
     drop(db);
@@ -1638,7 +1642,7 @@ fn events_of_the_version_before_only_join() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response;
-         ALTER TABLE events DROP COLUMN kind; PRAGMA user_version = 17;",
+         ALTER TABLE events DROP COLUMN kind; ALTER TABLE meeting DROP COLUMN asked_delete; PRAGMA user_version = 17;",
     )
     .unwrap();
     drop(db);

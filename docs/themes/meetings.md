@@ -18,6 +18,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
   [spec 1293](../../specs/1293-meetings/spec.md), section 13. He approved the spec the same day.
 - Four more the same day: the card waits 5 seconds of call sound; the text may go to his own services; HyperMe goes on and asks
   when it cannot see the end; an accepted to-do carries no link to its meeting until contexts exist (0.6).
+- Until the others are heard, the sign says "I can't hear the others yet" ("Aún no oigo a los demás"; owner, 24 December 2026).
 
 ## Rules
 
@@ -25,18 +26,99 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
   independent reviews, and its proof comes from outside the app, not from our own state.
 - Tests use invented speech. Real meetings follow section 11 of the spec: only on the owner's Mac, no provider but Anthropic, totals only in public.
 - The sound never leaves the Mac, in any setting.
+- Sound is marked gone first and deleted after, so nobody reads half of it. If its files stay, the page says so and the daily look tries again (1356).
+- macOS does not say that system sound was refused (zeros, the same as silence), and not always that a side died: watch the frames that arrive.
+  A refused microphone it does say, also after a No to its question: `What::Refused`, and the meeting ends with `Fault::StreamsRefused`.
+- Dictated words are found by when the device captured each block, not by when it came; with no such moment a second more is left out.
+- A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
+- A reading is whole only when the recognizer took all the sound and ended by itself after it, within a time limit
+  (`crates/hyperme-core/src/meeting_reader.rs`). The level of the sound cannot tell speech from keys, so a side with sound and no
+  words fails the reading only when no side has any. What each side had is saved with the reading
+  (`Meeting::sides`). When there is no reading to show, why is in `Meeting::not_read` and what that try found in `Meeting::tried`,
+  never mixed with the sides of the text shown. A reading with no words never takes the place of one that has some: it fails, and
+  the meeting goes back to the language of its text.
+- A meeting closed after a crash with no sound on disk ends where it starts. Its length is not known, so it is never taken for a
+  short one (`Meeting::is_short`).
 
 ## Open questions
 
-- Everything slice 0 measures
-  ([tasks](../../specs/1293-meetings/tasks.md)).
-- Who writes the notes: a full choice, planned in the spec's section 7. Not run; it needs his yes.
+- What slice 0 has left for the owner's Mac: key-down with a meeting open, the level of the echo, Meet in Chrome and Safari, and his
+  steps O-1 to O-4 ([results](../results/2026-12-24-meetings-slice-0.md), "What is left").
+- Where no recognizer can run, HyperMe asks "Still in the meeting?" every 15 minutes: recommended, and it needs the owner's answer before slice 1c (spec 6.2).
+- With cleanup on this Mac there may be no notes: the model tried cannot write them, and R-27 promises them. The owner's, after the paid part.
+- Memory in the hour: at real speed the recognizers' part grows 7 MB from minute 5 to minute 60, and 22 in three hours. The recognizer is not started again during a meeting (night of 25 December 2026, [results](../results/2026-12-24-meetings-slice-0.md)); the rule itself is judged in slice 1, with capture and the window.
+- Who writes the notes: a full choice, planned in the spec's section 7. Its free part is done. He said yes to the paid part on 24 December, up to USD 10, and starts it himself (7.1).
+- Real meetings for the second reading (7.2): everybody on them has agreed, and none is of his day job. None is known yet; where they come from is the owner's.
+- The words of the menu while an update waits: "The update waits until the meeting ends" is proposed ([#1489](https://github.com/AndresHG/hyperme/issues/1489)). The owner's.
 
 ## Budgets
 
-Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. The hour's numbers are provisional until slice 0.
+Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. From files, the call costs 5.4 to 6.8% of a core and a footprint of 52 MB at minute 5, 59 at the hour and 74 after three (what a process has in RAM counts Apple's model files too: never use `rss` for a budget); capture and window are still to be added.
 
 ## Links
 
 - [Spec 1293](../../specs/1293-meetings/spec.md), issue [#1293](https://github.com/AndresHG/hyperme/issues/1293).
 - [Research](../research/2026-12-23-meetings-0-4.md) and [test T-1](../results/2026-12-23-two-recognizers.md).
+- `crates/hyperme-core/src/call_sense.rs`: which apps use the microphone and which play sound, and since when. One sensor for meetings and for
+  alerts (spec 1291), each with its own rule on top. The plain part only; the macOS side is slice 1a-2.
+- `crates/hyperme-core/src/meeting.rs`: when a recording may start and every way it ends. The only place that makes a `Consent`. It is given
+  events and the time and says what to do; it opens nothing. Slice 1c-2 puts streams and cards on it.
+- `crates/hyperme-core/src/meeting_store.rs` and `crates/hyperme-platform/src/meeting_store.rs`: what stays of a meeting, in the to-dos' database
+  (migration 19; the open question of Stop and delete, `asked_delete`, is 20) with the sound beside it. A step saves only if the meeting has not changed since it began.
+  A deletion writes the id in `meeting_gone` first; from then on the meeting is not read, shown or worked on, and a launch finishes what failed.
+- `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
+  Off for users: it shows only with `HYPERME_MEETINGS=1`, and without it nothing opens, starts or is deleted.
+- `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` gives the real streams, and
+  none before macOS 26, in a test or in a `rig` build: then every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
+  begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
+  A Delete is written down (`to_delete_ms`) when it is pressed. While the recorder hangs it waits until the recorder closes the meeting or dies,
+  and the meeting stays in sight; after a crash or a quit the next launch does it first. The page says when one failed, and
+  Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not.
+  An open question is written down too (`asked_delete`), before the streams close, but they never wait for it more than a moment
+  (`WRITTEN_WITHIN`): a write that is late ends by itself, and one whose question was answered meanwhile writes nothing. After a quit or a crash nothing of that meeting is read or
+  sent, its page asks again, and only an answer lets its steps run: leaving that page is none. A press on Make notes answers it for what its button
+  named, and the notes no longer make themselves. If the question could not be written down, the meeting waits while HyperMe runs and it is tried again at quit; after a
+  crash before that, the next launch treats the meeting as any other that closed.
+- `app/web/src/settings/Meetings.svelte` and `meetings_settings` in `meetings.rs` (#1502): the choices in Settings, only with Meetings on. Who gets
+  the text is asked of the card and of `who_may_read`, so the page says what a new meeting would do. A limit of the sound that would delete some
+  now is saved only after a yes that names how many meetings (`meetings_keep_sound`). "On this Mac" is not offered until a long meeting has been
+  measured on a local model; the page shows it only where the file has it. Cleaning the text and the size limit are not mentioned: they are not built.
+- `crates/hyperme-core/src/meeting_sign.rs`: what the red sign shows, its buttons and its words. `app/src-tauri/src/meetings/sign.rs` draws it each
+  second, with the menu-bar icon in red, and tells the recorder whether macOS says that they can be seen. The window is
+  `MeetingSign.swift`, a panel that never takes the keyboard. The recorder refuses a yes until the sign can be seen. The recording goes on while the sign or the red icon shows,
+  and stops after 5 seconds of answers that neither does, or 15 with no answer. Screens that sleep do not stop it; a lock does.
+  While red it is just under the level of the menus, so above full-screen windows and slide shows; while macOS asks about the microphone it goes back beside Hyper.
+  macOS does not say whether its question about the Mac's sound is open, so the sign may be over that one.
+- A question of Stop and delete belongs to the place where it was asked, the sign or the page (`Place` in `meetings.rs`): closing Home does not answer one
+  asked on the sign, and each meeting keeps its own. On the sign no press on it counts in its first 500 ms, since it comes up where Stop and delete was.
+- The Mac and its screen are kept awake while anything is recorded (R-17): `Awake` in `meeting_loop.rs` holds `KeepAwake` (`power.rs`).
+- An update waits for the meeting (R-17). `update.rs` decides, `updater.rs` installs and restarts as two steps, and each looks at
+  `meetings::holds_update` just before: a card "Transcribe?", anything recorded, or a question of Stop and delete that is on a
+  screen, or not written down yet, which the next launch would not know of. One left by the last run holds only while its page is open. `meetings::changed` tells the updater, so nothing is polled. Settings' own Restart does not wait.
+- `app/src-tauri/src/meetings/ask.rs`: "Start meeting" in the menu and "Transcribe?" on the pill's panel. It alone gives a yes, once, for the card that was
+  shown and as it was painted (`Asking` in `meeting_sign.rs`), and none in the card's first 500 ms; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
+- Permissions: the microphone's state is asked of macOS before the card and after a start that was refused, and the alert of
+  `permission_notice.rs` says so, with a button to its page. For the Mac's sound macOS says nothing, so the sign offers its page until the others are heard.
+- **Not proven yet.** The sign, the card and the icon were written with nothing built or run, and so were their
+  e2e checks (`a_whole_meeting`, `close_on_the_card_is_a_no`, `no_sign_no_recording`, `dictated_words_stay_out`), which need a hosted Mac.
+  The sign over full-screen apps and Spaces, the focus and a stray ↵ need a live check on a Mac.
+- `app/src-tauri/src/rig/meeting.rs`: whole meetings without a microphone, in `rig` builds with `meetings = true` in the scenario. Its routes
+  (`/rig/meeting/...`) give the voices, the hang-up, "Start meeting", a sign that fails and the recognizer's faults, on `fake_capture.rs` and
+  `fake_reader.rs`. **No route gives a yes**: the checks press the card's own button. They read the sign and the icon off the screen. The e2e
+  checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. A rig build has no other streams, so slice 1's real ones must stay behind
+  `not(feature = "rig")` in `wiring.rs`.
+- `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
+  is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
+- `crates/hyperme-platform/src/meeting_capture.rs` (macOS in `meeting_capture/macos.rs`): the real streams. One thread owns each stream and
+  is the only one to call macOS about it; another keeps the 5-second deadline and empties the queues; the audio thread only fills them. A
+  full queue ends the stream, so lost sound is always a gap. System sound counts as open from its first block, also when its start has not
+  returned, and a stream that macOS does not stop counts until
+  it has ended after all. A stream whose rate is 5% off for 6 seconds is lost; after three, one a minute is tried. The tap's
+  device no longer has `TapAutoStart`, so what slice 0 measured of system sound has to be measured again. By hand, on a Mac:
+  `cargo run --release -p hyperme-platform --example meeting_capture`, which opens nothing without its flag.
+- `crates/hyperme-platform/src/meeting_capture/dictating.rs`: a dictation beside a meeting (R-22, R-23). `Beside` goes around the
+  dictation's microphone and writes down when it records; `Heard` goes around its output and does not mute it while a meeting is recorded.
+  Both are put in place in `runtime.rs` (`wire`) and only hand on with Meetings off. A key-down sets numbers and takes no lock; a dictation
+  with no end is over 30 seconds after its longest. The capture hands on what was dictated as `What::Dictated`, which the recorder
+  writes as silence and which says nothing of the microphone. "Or a call is on" (R-22) still needs the call sensor to say so when nothing is recorded.
+- `app/web/src/home/player.svelte.ts`, `hold`: while the list says that a meeting is recorded, History plays nothing and says why.

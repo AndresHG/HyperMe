@@ -24,9 +24,9 @@ pub struct Section {
 
 /// The sidebar's sections in order (R-5, AC-4). Every view is a sidebar item, never a tab: Home
 /// is the day, History the dictations (V0.1 redesign, owner, 27 November 2026).
-/// The Dictionary appears only while the app holds a dictionary (R-21); Style and Meetings come
-/// with their own changes.
-pub fn sections(dictionary_present: bool) -> Vec<Section> {
+/// The Dictionary appears only while the app holds a dictionary (R-21), and Meetings only with its
+/// switch on ([`crate::meetings::SWITCH`]); Style comes with its own change.
+pub fn sections(dictionary_present: bool, meetings: bool) -> Vec<Section> {
     const KEYS: [&str; 9] = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"];
     // Spec 271, R-7 (CH-4): Chat second; #231: Commands after History.
     let mut list = vec![
@@ -40,8 +40,11 @@ pub fn sections(dictionary_present: bool) -> Vec<Section> {
     }
     // Spec 235, R-7: Insights after the Dictionary.
     list.push(("insights", "Insights", "home.html"));
-    // Spec 232, R-1: Calendar last.
+    // Spec 232, R-1: Calendar last, but for the unfinished Meetings.
     list.push(("calendar", "Calendar", "home.html"));
+    if meetings {
+        list.push(("meetings", "Meetings", "home.html"));
+    }
     list.into_iter()
         .zip(KEYS)
         .map(|((id, title, page), shortcut)| Section {
@@ -444,6 +447,25 @@ mod window {
         correction_changed: bool,
         /// How the quit History was last asked about ends: a quit or a restart (#375).
         ending: End,
+        /// That restart is the one into an update, which waits for a meeting (spec 1293, R-17).
+        updating: bool,
+        /// History was asked about a quit, and the correction has not changed state since. A
+        /// question that was cancelled counts too: the page does not say so.
+        quit_asked: bool,
+    }
+
+    impl HomeState {
+        /// History is to ask about this ending. `false` when an update would take over a quit that
+        /// the user asked for: it applies on the next start anyway.
+        fn asks(&mut self, how: End, updating: bool) -> bool {
+            if updating && self.quit_asked {
+                return false;
+            }
+            self.ending = how;
+            self.updating = updating;
+            self.quit_asked = how == End::Quit;
+            true
+        }
     }
 
     type State = Mutex<HomeState>;
@@ -470,7 +492,7 @@ mod window {
     }
 
     fn sections_now(app: &AppHandle) -> Vec<Section> {
-        sections(has_dictionary(app))
+        sections(has_dictionary(app), crate::meetings::on())
     }
 
     /// The window's size and position, kept between openings (R-4).
@@ -574,6 +596,12 @@ mod window {
         open_at(app, resolved);
     }
 
+    /// Opens Home at the page of a meeting (spec 1293, R-8).
+    pub fn open_meeting(app: &AppHandle, id: &str) {
+        let list = hash(resolve("meetings", &sections_now(app), &[]));
+        open_at(app, format!("{list}/{id}"));
+    }
+
     /// Home's window title: this copy's name as macOS shows it, so a person and a tool tell the
     /// dev app's Home ("HyperMe Dev") from the installed app's ("HyperMe", as before) (#849 AC-3).
     fn window_title() -> &'static str {
@@ -671,11 +699,23 @@ mod window {
     /// hidden or minimised. Only the app's own Quit and Restart come here: the system's quit at
     /// shutdown or logout never asks (AC-9).
     pub fn end(app: &AppHandle, how: End) {
+        end_as(app, how, false);
+    }
+
+    /// [`end`], for the restart into an installed update: when History asks first, a meeting may
+    /// begin before the answer, and the restart then waits for it (spec 1293, R-17).
+    pub fn restart_into_update(app: &AppHandle) {
+        end_as(app, End::Restart, true);
+    }
+
+    fn end_as(app: &AppHandle, how: End, updating: bool) {
         let (true, Some(window)) = (must_ask(app), app.get_webview_window(HOME)) else {
             finish(app, how);
             return;
         };
-        state(app).ending = how;
+        if !state(app).asks(how, updating) {
+            return;
+        }
         let _ = app.show();
         let _ = window.unminimize();
         bring_to_front(app);
@@ -743,7 +783,9 @@ mod window {
     #[tauri::command]
     #[specta::specta]
     pub fn home_draft_changed<R: tauri::Runtime>(app: AppHandle<R>, changed: bool) {
-        state(&app).correction_changed = changed;
+        let mut state = state(&app);
+        state.correction_changed = changed;
+        state.quit_asked = false;
     }
 
     /// #375, AC-3, AC-4, AC-7: History's Save (once saved) or Discard ends HyperMe as asked, by a
@@ -751,7 +793,13 @@ mod window {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn home_quit(app: AppHandle) {
-        let how = state(&app).ending;
+        let (how, updating) = {
+            let state = state(&app);
+            (state.ending, state.updating)
+        };
+        if updating && crate::updater::restart_waits(&app) {
+            return;
+        }
         finish(&app, how);
     }
 
@@ -763,6 +811,8 @@ mod window {
         crate::settings::sheet_gone();
         // Spec 232, R-14: the Calendar's fetched range goes with the window.
         crate::calendar::home_closed(app);
+        // Spec 1293, R-21: a meeting whose "Delete it?" was left without an answer is kept.
+        crate::meetings::home_closed(app);
         crate::lifecycle::update_dock_icon(app, HOME);
         free_closed_window(app);
     }
@@ -1497,6 +1547,29 @@ mod window {
             }
         }
 
+        /// Spec 1293 AC-8 (R-17), #375 AC-8: an update that is ready while History asks about a
+        /// quit leaves it a quit. The user's own later choice still replaces it, and once the
+        /// correction was saved or dropped the update may ask about the next one.
+        #[test]
+        fn an_update_never_takes_over_a_quit() {
+            let app = tauri::test::mock_app();
+            app.manage(State::default());
+            let app = app.handle();
+            assert!(state(app).asks(End::Quit, false));
+            assert!(!state(app).asks(End::Restart, true));
+            assert_eq!(state(app).ending, End::Quit);
+            assert!(!state(app).updating);
+
+            home_draft_changed(app.clone(), false);
+            home_draft_changed(app.clone(), true);
+            assert!(state(app).asks(End::Restart, true));
+            assert_eq!(state(app).ending, End::Restart);
+
+            assert!(state(app).asks(End::Quit, false));
+            assert!(state(app).asks(End::Restart, false), "Settings' Restart");
+            assert_eq!(state(app).ending, End::Restart);
+        }
+
         /// #634, AC-3: Quit asks only while Home is open with a correction the page reported
         /// changed; Home closed, a clean report, or the page going away lets it end at once.
         /// Reports go through Tauri's IPC as the page sends them, and the decision is the one
@@ -1561,9 +1634,9 @@ mod tests {
         let ids = |list: Vec<Section>| -> Vec<(&str, &str)> {
             list.iter().map(|s| (s.id, s.shortcut)).collect()
         };
-        assert_eq!(ids(sections(false))[4], ("insights", "⌘5"));
+        assert_eq!(ids(sections(false, false))[4], ("insights", "⌘5"));
         assert_eq!(
-            ids(sections(true)),
+            ids(sections(true, false)),
             [
                 ("home", "⌘1"),
                 ("chat", "⌘2"),
@@ -1574,6 +1647,8 @@ mod tests {
                 ("calendar", "⌘7")
             ]
         );
+        // Spec 1293: Meetings is there only with its switch on.
+        assert_eq!(ids(sections(true, true))[7], ("meetings", "⌘8"));
         // R-9: no Home block ships; the day is the Home page itself.
         assert!(blocks().is_empty());
     }
@@ -1582,7 +1657,7 @@ mod tests {
     /// anything else the Home page.
     #[test]
     fn targets_resolve() {
-        let s = sections(false);
+        let s = sections(false, false);
         let brief = [Block {
             id: "brief",
             title: "Brief",
@@ -1603,7 +1678,7 @@ mod tests {
     /// id, not the newest thread; a thread not known yet opens Chat as before.
     #[test]
     fn an_answer_opens_chat_at_its_own_thread() {
-        let on = sections(false);
+        let on = sections(false, false);
         assert_eq!(thread_hash(42, &on), "chat/42");
         assert_eq!(thread_hash(0, &on), "chat");
         assert_eq!(thread_hash(-3, &on), "chat");
@@ -1613,7 +1688,7 @@ mod tests {
     /// that dictation by its id; no id opens History as before.
     #[test]
     fn a_dictation_opens_history_at_it() {
-        let on = sections(false);
+        let on = sections(false, false);
         assert_eq!(dictation_hash(41, &on), "history/41");
         assert_eq!(dictation_hash(0, &on), "history");
     }

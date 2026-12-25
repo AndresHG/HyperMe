@@ -159,20 +159,20 @@ fn ac1_an_unknown_key_in_a_known_section_loads_with_a_warning_and_survives_a_sav
 /// #327 AC-2: the same for an unknown top-level section, and for a key under a provider entry.
 #[test]
 fn ac2_an_unknown_section_loads_with_a_warning_and_survives_a_save() {
-    let text = format!("{DEFAULT_CONFIG}\n[meetings]\nmodel = \"x\"\nkeep_days = 30\n");
+    let text = format!("{DEFAULT_CONFIG}\n[gardening]\nmodel = \"x\"\nkeep_days = 30\n");
     let config = parse(&text).unwrap();
     let keys: Vec<&str> = config
         .unknown_keys()
         .iter()
         .map(|u| u.key.as_str())
         .collect();
-    assert_eq!(keys, ["meetings"]);
+    assert_eq!(keys, ["gardening"]);
     assert_eq!(
         config.unknown_keys()[0].line,
-        Some(line_of(&text, "[meetings]"))
+        Some(line_of(&text, "[gardening]"))
     );
     let saved = hyperme_core::config::set_value(&text, "dictation", "min_hold_ms", "300").unwrap();
-    assert!(saved.contains("[meetings]\nmodel = \"x\""), "{saved}");
+    assert!(saved.contains("[gardening]\nmodel = \"x\""), "{saved}");
     assert_eq!(parse(&saved).unwrap().unknown_keys().len(), 1);
 
     // A file with nothing unknown has no warnings.
@@ -611,6 +611,46 @@ fn set_value_rewrites_one_line_and_keeps_comments() {
         parse(&text).unwrap().history.retention_days,
         Retention::Unlimited
     );
+}
+
+/// 1356 AC-2, and spec 1293's R-55: without a line the sound is kept 30 days and the notes are
+/// made; Settings can write each one.
+#[test]
+fn meetings_have_their_settings() {
+    use hyperme_core::config::set_value;
+    use hyperme_core::meeting_keep::KeepSound;
+    use hyperme_core::meeting_steps::AFTER;
+    let meetings = Config::default().meetings;
+    assert_eq!(meetings.keep_sound, KeepSound::ThirtyDays);
+    assert!(meetings.make_notes);
+    for (word, keep) in [
+        ("until-notes", KeepSound::UntilNotes),
+        ("7-days", KeepSound::SevenDays),
+        ("30-days", KeepSound::ThirtyDays),
+    ] {
+        let value = format!("\"{word}\"");
+        let text = set_value(DEFAULT_CONFIG, "meetings", "keep_sound", &value).unwrap();
+        let meetings = parse(&text).unwrap().meetings;
+        assert_eq!((meetings.keep_sound, meetings.make_notes), (keep, true));
+    }
+    // The name the steps use is the name in the file.
+    let text = set_value(DEFAULT_CONFIG, "meetings", AFTER[0].setting, "false").unwrap();
+    assert!(!parse(&text).unwrap().meetings.make_notes);
+}
+
+/// 1356: a limit that cannot be read, or a misspelt setting, is said and never guessed.
+#[test]
+fn a_wrong_meetings_setting_refuses_the_file() {
+    for (line, says) in [
+        ("keep_sound = \"3-days\"", "30-days"),
+        ("keep_sound = 0", "keep_sound"),
+        ("keep_sund = \"until-notes\"", "did you mean `keep_sound`"),
+        ("make_note = false", "did you mean `make_notes`"),
+    ] {
+        let text = format!("{DEFAULT_CONFIG}\n[meetings]\n{line}\n");
+        let message = parse(&text).unwrap_err().to_string();
+        assert!(message.contains(says), "{line}: {message}");
+    }
 }
 
 #[test]

@@ -1,0 +1,446 @@
+//! Spec 1293, section 9 (row 1b-3): a scenario with `meetings = true` runs whole meetings with no
+//! microphone, no system sound, no permission and no recognizer. The streams are
+//! [`FakeCapture`]'s and the recognizer is [`FakeReader`]; the recorder, the rules, the store, the
+//! steps and the page are the app's own.
+//!
+//! **A rig build has no other streams**: `wiring::capture` answers [`capture`] or nothing, so none
+//! can open the real microphone, with a scenario or without one. In a release this file is not
+//! compiled.
+//!
+//! The routes ([`request`]) stand for what a runner does not have, a call app and voices. **None
+//! gives a yes**: that is the card's own button. Stop, Delete and the rest are pressed too.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
+
+use hyperme_core::call_sense::{Cause, ProcessUse, Senses};
+use hyperme_core::meeting::Side;
+use hyperme_core::meeting_recorder::{Input, MeetingCapture, News, What};
+use hyperme_core::meeting_steps::{Heard, MeetingReader, Pieces};
+use hyperme_core::traits::{Error, ErrorKind};
+use hyperme_platform::call_sense::macos::now;
+use hyperme_platform::fake_capture::{Act, FakeCapture};
+use hyperme_platform::fake_reader::{FakeReader, Reads};
+use hyperme_platform::meeting_capture::Dictating;
+use hyperme_platform::meeting_loop::Inbox;
+use hyperme_platform::meeting_reader::macos::AppleReader;
+use serde_json::{Value, json};
+use tauri::AppHandle;
+
+/// The call app of the script: one on the list of call apps, which no runner has.
+const APP: &str = "us.zoom.xos";
+/// Above the highest process number of macOS, so it is nobody's.
+const PID: u32 = 1_000_000;
+
+/// How much sound the streams give at a time.
+const STEP: Duration = Duration::from_millis(100);
+
+static READER: LazyLock<FakeReader> = LazyLock::new(FakeReader::default);
+static RUN: OnceLock<Run> = OnceLock::new();
+static SIGN_FAILS: AtomicBool = AtomicBool::new(false);
+
+/// What the routes act on.
+struct Run {
+    inbox: Inbox,
+    streams: FakeCapture,
+    /// Who uses the microphone.
+    call: Mutex<Senses>,
+    dictating: Dictating,
+}
+
+/// Whether this run's meetings are made up.
+fn on() -> bool {
+    super::scenario().is_some_and(|scenario| scenario.meetings)
+}
+
+/// Whether the red sign is to fail, as if macOS did not show it: `meetings::sign` asks.
+pub fn sign_fails() -> bool {
+    SIGN_FAILS.load(Ordering::Relaxed)
+}
+
+/// What a side says, without what is dictated meanwhile, as the real streams leave it out (R-23).
+fn kept(dictating: &Dictating, side: Side, what: What) -> Vec<What> {
+    match what {
+        What::Sound { from, pcm } if side != Side::Them => dictating.leave_out(from, true, pcm),
+        what => vec![what],
+    }
+}
+
+/// What records in a rig build: made-up streams that give their sound to `inbox` as time goes on,
+/// both sides quiet, or nothing at all.
+pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Box<dyn MeetingCapture + Send>> {
+    if !on() {
+        return None;
+    }
+    let streams = FakeCapture::default();
+    for side in [Side::Me, Side::Them, Side::Room] {
+        streams.act(Act::Quiet(side));
+    }
+    let mut at = now();
+    // Nothing is open yet: this only sets their clock.
+    streams.pass(at);
+    let mut senses = Senses::new(at);
+    senses.read(at, Cause::ListChanged, Some(&[]));
+    let run = Run {
+        inbox: inbox.clone(),
+        streams: streams.clone(),
+        call: Mutex::new(senses),
+        dictating: dictating.clone(),
+    };
+    RUN.set(run).ok()?;
+    let (sound, inbox) = (streams.clone(), inbox.clone());
+    let play = move || {
+        loop {
+            std::thread::sleep(STEP);
+            let end = now();
+            while at < end {
+                at = end.min(at + STEP);
+                for News {
+                    meeting,
+                    side,
+                    what,
+                } in sound.pass(at)
+                {
+                    for what in kept(&dictating, side, what) {
+                        let news = News {
+                            meeting,
+                            side,
+                            what,
+                        };
+                        if inbox.give(Input::Capture(news)).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    std::thread::Builder::new()
+        .name("rig-meeting".into())
+        .spawn(play)
+        .ok()?;
+    Some(Box::new(streams))
+}
+
+/// The recognizer of a rig build.
+#[derive(Debug)]
+pub enum Reader {
+    Scripted(FakeReader),
+    /// With no scripted meetings, as any test copy.
+    Apple(AppleReader),
+}
+
+pub fn reader() -> Reader {
+    match on() {
+        true => Reader::Scripted(READER.clone()),
+        false => Reader::Apple(AppleReader),
+    }
+}
+
+impl MeetingReader for Reader {
+    fn provider(&self) -> &str {
+        match self {
+            Reader::Scripted(reader) => reader.provider(),
+            Reader::Apple(reader) => reader.provider(),
+        }
+    }
+
+    fn model(&self) -> &str {
+        match self {
+            Reader::Scripted(reader) => reader.model(),
+            Reader::Apple(reader) => reader.model(),
+        }
+    }
+
+    async fn ready(&self, language: &str) -> Result<bool, Error> {
+        match self {
+            Reader::Scripted(reader) => reader.ready(language).await,
+            Reader::Apple(reader) => reader.ready(language).await,
+        }
+    }
+
+    async fn read(
+        &self,
+        language: &str,
+        sound: Pieces,
+        on_heard: &mut (dyn FnMut(Heard) + Send),
+    ) -> Result<(), Error> {
+        match self {
+            Reader::Scripted(reader) => reader.read(language, sound, on_heard).await,
+            Reader::Apple(reader) => reader.read(language, sound, on_heard).await,
+        }
+    }
+}
+
+fn failed(why: &str) -> Error {
+    Error {
+        kind: ErrorKind::Other,
+        message: why.to_owned(),
+    }
+}
+
+/// Takes the menu-bar icon away from macOS, or puts it back.
+fn icon(app: Option<&AppHandle>, shows: bool) -> Result<(), Error> {
+    let icon = app.and_then(|app| app.tray_by_id("hyperme"));
+    let icon = icon.ok_or_else(|| failed("no menu-bar icon"))?;
+    icon.set_visible(shows).map_err(|e| failed(&e.to_string()))
+}
+
+impl Run {
+    fn call(&self) -> MutexGuard<'_, Senses> {
+        self.call.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The call app takes the microphone, or lets it go, and says so at once.
+    fn microphone(&self, senses: &mut Senses, in_use: bool) -> Result<(), Error> {
+        let process = ProcessUse {
+            pid: PID,
+            bundle_id: Some(APP.to_owned()),
+            ours: false,
+            microphone: in_use,
+            sound: in_use,
+        };
+        senses.read(now(), Cause::Notice { pid: PID }, Some(&[process]));
+        let reading = Arc::new(senses.reading().clone());
+        self.inbox.give_and_wait(Input::Sense(reading))
+    }
+
+    /// What the app shows, and what the streams and the recognizer say of themselves.
+    fn state(&self) -> Value {
+        let shown = self.inbox.shown();
+        let shown = shown.as_ref();
+        json!({
+            "state": shown.map(|s| format!("{:?}", s.state)),
+            "recording": shown.is_some_and(|s| s.recording),
+            "card": shown.and_then(|s| s.card).map(|card| format!("{:?}", card.kind)),
+            "meeting": shown.and_then(|s| s.meeting.as_ref()).map(|m| m.id.0.clone()),
+            "open": self.streams.is_open(),
+            "asked": self.streams.asked(),
+            "answered_late": self.streams.answered_late(),
+            // After `open`: a deadline that closed a stream is counted by the time it reads closed.
+            "expired": self.streams.expired(),
+            "readings": READER.readings(),
+            "dictating": self.dictating.ended_ago(now()) == Some(Duration::ZERO),
+        })
+    }
+
+    /// Carries out one route. `Ok(None)` when it is none of them.
+    fn act(&self, what: &str, body: &str, app: Option<&AppHandle>) -> Result<Option<Value>, Error> {
+        match what {
+            // As the menu's own event does it; the card and its yes are then the app's.
+            "start" => {
+                let app = app.ok_or_else(|| failed("no app yet"))?;
+                crate::runtime::menu_action(app, "start-meeting");
+            }
+            "call" => self.microphone(&mut self.call(), true)?,
+            "hang-up" => self.microphone(&mut self.call(), false)?,
+            "say/me" => self.say(Side::Me, body)?,
+            "say/them" => self.say(Side::Them, body)?,
+            "lose/me" => self.streams.act(Act::Lose(Side::Me)),
+            "lose/them" => self.streams.act(Act::Lose(Side::Them)),
+            "starts/late" => self.streams.act(Act::Wait),
+            "starts/now" => self.streams.act(Act::Answer),
+            "sign/fails" => SIGN_FAILS.store(true, Ordering::Relaxed),
+            "sign/shows" => SIGN_FAILS.store(false, Ordering::Relaxed),
+            "icon/gone" => icon(app, false)?,
+            "icon/shows" => icon(app, true)?,
+            "reader/well" => READER.reads(Reads::Well),
+            "reader/fails" => READER.reads(Reads::Fails),
+            "reader/no-model" => READER.reads(Reads::NoModel),
+            _ => return Ok(None),
+        }
+        Ok(Some(self.state()))
+    }
+
+    fn say(&self, side: Side, words: &str) -> Result<(), Error> {
+        let words = words.trim();
+        if words.is_empty() {
+            return Err(failed("no words to say"));
+        }
+        let value = READER.learn(words);
+        let value = value.ok_or_else(|| failed("too many phrases"))?;
+        self.streams.act(Act::Says(side, value));
+        Ok(())
+    }
+}
+
+/// The routes of a scripted meeting, on the cleanup stand-in's port with the rig's others:
+///
+/// - `GET /rig/meeting`: what the app shows (`state`, `recording`, `card`, `meeting`) and what the
+///   made-up streams and recognizer say of themselves: `open`, whether a stream is open or being
+///   opened; `asked`, how often one was asked for; `answered_late`, how many starts came after
+///   their meeting had closed; `expired`, how often the streams' deadline closed them because the
+///   app had not; `readings`, how often a side was read; `dictating`, whether the dictation's
+///   microphone is on. Each `POST` answers the same, 200, once it was carried out.
+/// - `POST /rig/meeting/start`: "Start meeting", as the menu's event gives it. Its card comes later.
+/// - `POST /rig/meeting/call`: a call app takes the microphone.
+/// - `POST /rig/meeting/say/<me|them>`, the words in the body: that side makes for a second the
+///   sound that stands for them, whether anybody records or not.
+/// - `POST /rig/meeting/lose/<me|them>`: that side's stream ends by itself.
+/// - `POST /rig/meeting/starts/<late|now>`: macOS does not answer the starts from now on; or it
+///   answers all that wait.
+/// - `POST /rig/meeting/hang-up`: the call app lets the microphone go.
+/// - `POST /rig/meeting/sign/<fails|shows>`: the red sign cannot be put on the screen; or it can.
+/// - `POST /rig/meeting/icon/<gone|shows>`: the menu-bar icon is taken away; or put back.
+/// - `POST /rig/meeting/reader/<well|fails|no-model>`: how the recognizer does from now on.
+///
+/// 404 for any other; 503 when no meeting can be scripted, when there was nothing to do it to (no
+/// app, no words), or with the app's own reason when it refused. `None` when the
+/// request is not for a meeting.
+pub fn request(request: &str, app: Option<&AppHandle>) -> Option<(&'static str, String)> {
+    let line = request.lines().next().unwrap_or("");
+    let state = line.starts_with("GET /rig/meeting ");
+    let what = line.strip_prefix("POST /rig/meeting/");
+    if !state && what.is_none() {
+        return None;
+    }
+    let refused = |why: &str| {
+        let body = json!({ "why": why }).to_string();
+        Some(("503 Service Unavailable", body))
+    };
+    let Some(run) = RUN.get() else {
+        return refused("this scenario has no meetings");
+    };
+    let Some(what) = what.and_then(|rest| rest.split(' ').next()) else {
+        return Some(("200 OK", run.state().to_string()));
+    };
+    let body = request.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+    match run.act(what, body, app) {
+        Ok(Some(answer)) => Some(("200 OK", answer.to_string())),
+        Ok(None) => Some(("404 Not Found", json!({ "why": what }).to_string())),
+        Err(e) => refused(&e.message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hyperme_core::call_sense::At;
+    use hyperme_core::config::Config;
+    use hyperme_core::lang::Lang;
+    use hyperme_core::meeting::Hearing;
+    use hyperme_core::meeting_card::TranscribeCard;
+    use hyperme_core::meeting_recorder::{Recorder, SignSeen};
+    use hyperme_core::meeting_store::{MeetingId, StartedBy};
+    use hyperme_platform::call_sense::macos::MacCallSense;
+    use hyperme_platform::meeting_files::SoundFiles;
+    use hyperme_platform::meeting_loop::inbox;
+    use hyperme_platform::meeting_store::SqliteMeetingStore;
+    use hyperme_platform::task_store::SqliteTaskStore;
+
+    use super::super::{Scenario, forced};
+    use super::*;
+
+    fn scenario(meetings: bool) -> forced::Guard {
+        let text = format!(
+            "data_dir = \"/tmp/none\"\nlogs_dir = \"/tmp/none\"\nmeetings = {meetings}\n\
+             [speech]\ntranscript = \"\"\n[cleanup]\ntext = \"\"\n"
+        );
+        forced::scenario(toml::from_str::<Scenario>(&text).unwrap())
+    }
+
+    fn ask(line: &str, body: &str) -> (&'static str, Value) {
+        let sent = format!("{line} HTTP/1.1\r\n\r\n{body}");
+        let (status, answer) = request(&sent, None).unwrap();
+        (status, serde_json::from_str(&answer).unwrap())
+    }
+
+    fn done(route: &str, body: &str) -> Value {
+        let (status, answer) = ask(&format!("POST /rig/meeting/{route}"), body);
+        assert_eq!(status, "200 OK", "{route}: {answer}");
+        answer
+    }
+
+    /// Spec 1293, section 9: a rig build has streams only when its scenario asks for meetings, and
+    /// then they are the made-up ones.
+    #[test]
+    fn no_streams_unless_the_scenario_asks() {
+        let (news, _waiting) = inbox();
+        assert!(capture(Dictating::default(), &news).is_none());
+        assert!(matches!(reader(), Reader::Apple(_)));
+        let _scenario = scenario(false);
+        assert!(capture(Dictating::default(), &news).is_none());
+        assert!(matches!(reader(), Reader::Apple(_)));
+    }
+
+    /// Spec 1293, AC-14 (R-23): what is dictated is left out of the user's own side alone.
+    #[test]
+    fn dictated_sound_is_left_out_of_my_side() {
+        let dictating = Dictating::default();
+        dictating.start(At::from_secs(5), Duration::from_secs(10));
+        let sound = What::Sound {
+            from: At::from_secs(6),
+            pcm: vec![7; 1_600],
+        };
+        let left = kept(&dictating, Side::Me, sound.clone());
+        let silence = What::Dictated {
+            from: At::from_secs(6),
+            samples: 1_600,
+        };
+        assert_eq!(left, vec![silence]);
+        assert_eq!(kept(&dictating, Side::Them, sound.clone()), vec![sound]);
+    }
+
+    /// Spec 1293, section 9 (row 1b-3): the routes run a meeting on the app's recorder, and none of
+    /// them gives a yes.
+    #[test]
+    fn the_routes_run_a_meeting() {
+        let _scenario = scenario(true);
+        let dir = std::env::temp_dir().join(format!("hyperme-rig-meeting-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sound = dir.join("meetings");
+        std::fs::create_dir_all(&sound).unwrap();
+        let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+        let store = SqliteMeetingStore::open(Arc::new(tasks), sound.clone()).unwrap();
+        let store = Arc::new(store);
+        let files = SoundFiles::after_the_last_run(sound, &*store).unwrap();
+        let (news, waiting) = inbox();
+        let dictating = Dictating::default();
+        let streams = capture(dictating.clone(), &news).expect("the made-up streams");
+        let sense = Arc::new(MacCallSense::of_this_mac());
+        let recorder = Recorder::new(Hearing::Nothing, streams, files, store, sense);
+        waiting.start(recorder, dictating, now, |_, _| {}).unwrap();
+
+        // Without the app there is no menu, and there are never words to say in no body.
+        for route in ["start", "say/me", "icon/gone"] {
+            let line = format!("POST /rig/meeting/{route}");
+            assert_eq!(ask(&line, "").0, "503 Service Unavailable");
+        }
+        for route in ["yes", "ask", "sing"] {
+            let line = format!("POST /rig/meeting/{route}");
+            assert_eq!(ask(&line, "").0, "404 Not Found");
+        }
+        done("call", "");
+        // What the sign and the card do in the app.
+        news.give_and_wait(Input::Ask { app: None }).unwrap();
+        let id = news.shown().unwrap().card.unwrap().id;
+        let seen = SignSeen {
+            at: now(),
+            sign: true,
+            icon: true,
+            dark: false,
+        };
+        news.give_and_wait(Input::Sign(seen)).unwrap();
+        let card = TranscribeCard::new(StartedBy::Hand, None, Lang::En, &Config::default());
+        news.give_and_wait(Input::yes(id, &card, 0, 0)).unwrap();
+        let (_, begun) = ask("GET /rig/meeting", "");
+        assert_eq!(begun["asked"], 2, "{begun}");
+        assert_eq!(
+            (&begun["open"], &begun["state"]),
+            (&json!(true), &json!("Recording"))
+        );
+        done("say/them", "We start on Monday");
+        // Its card comes after 2 seconds.
+        assert_eq!(done("hang-up", "")["state"], "Closing");
+        let id = MeetingId(begun["meeting"].as_str().unwrap().to_owned());
+        news.give_and_wait(Input::Stop(id)).unwrap();
+        let (_, closed) = ask("GET /rig/meeting", "");
+        assert_eq!(
+            (&closed["open"], &closed["meeting"], &closed["expired"]),
+            (&json!(false), &Value::Null, &json!(0))
+        );
+
+        assert!(request("GET /rig/marks HTTP/1.1\r\n\r\n", None).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

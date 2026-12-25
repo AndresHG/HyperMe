@@ -149,6 +149,31 @@ impl Place {
     }
 }
 
+/// The black dictation pill's size (spec 1364, R-2, R-3, R-7): held, hands-free, and with something
+/// open beside Hyper, when it is as wide as the cell so it never leaves it.
+pub const PILL_HELD: f64 = 120.0;
+pub const PILL_HANDS_FREE: f64 = 140.0;
+pub const PILL_BESIDE: f64 = CELL;
+pub const PILL_HEIGHT: f64 = 32.0;
+
+/// Where the black dictation pill goes (spec 1364, R-6, R-7): centred on Hyper's `cell`, slid
+/// sideways only as far as needed to stay `MARGIN` inside the usable `area`. `open`: a panel or a
+/// card is on screen beside Hyper.
+pub fn dictation_pill(cell: Rect, area: Rect, hands_free: bool, open: bool) -> Rect {
+    let width = match (open, hands_free) {
+        (true, _) => PILL_BESIDE,
+        (false, true) => PILL_HANDS_FREE,
+        (false, false) => PILL_HELD,
+    };
+    let centre = cell.centre();
+    Rect {
+        x: slide(centre.x, width, area.x, area.right()),
+        y: centre.y - PILL_HEIGHT / 2.0,
+        width,
+        height: PILL_HEIGHT,
+    }
+}
+
 /// How a shape grows from the bubble (R-10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Growth {
@@ -378,6 +403,48 @@ pub fn grow_from(place: Place, area: Rect, size: Size, growth: Growth) -> Rect {
         width: size.width,
         height: size.height,
     }
+}
+
+/// Where macOS puts its own questions, such as the one about the sound of the system: the middle
+/// of the screen, wide and tall enough for the largest.
+fn macos_question(area: Rect) -> Rect {
+    let (width, height) = (500.0, area.height * 0.6);
+    Rect {
+        x: area.centre().x - width / 2.0,
+        y: area.centre().y - height / 2.0,
+        width,
+        height,
+    }
+}
+
+/// Where the red sign of a meeting goes (spec 1293, R-7): above the bubble's `cell`, or below it
+/// near the top of `area`, else to its right or its left. Never over the bubble, nor over `taken`
+/// (the pill or a card), nor over a question of macOS. With no room beside the bubble it goes to a
+/// top corner: it always has a place, all of it on the screen.
+pub fn sign_place(cell: Rect, area: Rect, size: Size, taken: &[Rect]) -> Rect {
+    let at = |x: f64, y: f64| Rect {
+        x,
+        y,
+        width: size.width,
+        height: size.height,
+    };
+    let across = slide(cell.centre().x, size.width, area.x, area.right());
+    let along = slide(cell.centre().y, size.height, area.y, area.bottom());
+    let (top, right) = (area.y + MARGIN, area.right() - MARGIN - size.width);
+    let places = [
+        at(across, cell.y - GAP - size.height),
+        at(across, cell.bottom() + GAP),
+        at(cell.right() + GAP, along),
+        at(cell.x - GAP - size.width, along),
+        at(right, top),
+        at(area.x + MARGIN, top),
+    ];
+    let question = macos_question(area);
+    let free = |place: &&Rect| {
+        let clear = |other: &Rect| !place.overlaps(other);
+        area.holds(place, MARGIN) && clear(&cell) && clear(&question) && taken.iter().all(clear)
+    };
+    *places.iter().find(free).unwrap_or(&places[4])
 }
 
 /// Where the quick sheet lies from the bubble (R-10, owner's rule of 4 December 2026): it opens
@@ -3067,5 +3134,78 @@ mod tests {
                 height: 450.0,
             })
         );
+    }
+
+    /// Spec 1364, AC-7: from every edge, corner and the middle of each screen the pill is 12 pt
+    /// inside the area at both widths and level with Hyper; with something open it is the cell's
+    /// width and never leaves the cell.
+    #[test]
+    fn the_dictation_pill_fits_everywhere() {
+        for area in [LAPTOP, DESK, UPPER_LEFT] {
+            let xs = [area.x, area.centre().x, area.right()];
+            let ys = [area.y, area.centre().y, area.bottom()];
+            for (x, y) in xs.iter().flat_map(|x| ys.iter().map(move |y| (*x, *y))) {
+                let (_, place) = drop_at(Point { x, y }, &[area]).unwrap();
+                let cell = place.cell();
+                for (hands_free, width) in [(false, 120.0), (true, 140.0)] {
+                    let pill = dictation_pill(cell, area, hands_free, false);
+                    assert_eq!((pill.width, pill.height), (width, 32.0));
+                    assert!(area.holds(&pill, MARGIN), "{pill:?} in {area:?}");
+                    assert_eq!(pill.centre().y, cell.centre().y);
+                    if x == area.centre().x {
+                        assert_eq!(pill.centre().x, cell.centre().x, "slid for nothing");
+                    }
+                    let beside = dictation_pill(cell, area, hands_free, true);
+                    assert_eq!(beside.width, 96.0);
+                    assert!(cell.holds(&beside, 0.0), "{beside:?} leaves {cell:?}");
+                }
+            }
+        }
+    }
+
+    /// Spec 1293, AC-5 (R-7): the sign goes above Hyper, or below it near the top, and moves aside
+    /// for a card. Wherever Hyper is, all of the sign is on the screen, over neither Hyper, nor the
+    /// card, nor a question of macOS.
+    #[test]
+    fn the_sign_of_a_meeting_covers_nothing() {
+        let small = Size {
+            width: 220.0,
+            height: 28.0,
+        };
+        let open = Size {
+            width: 340.0,
+            height: 120.0,
+        };
+        let rest = Place::bottom_centre(LAPTOP).cell();
+        let above = sign_place(rest, LAPTOP, small, &[]);
+        assert_eq!(above.bottom(), rest.y - GAP);
+        assert_eq!(above.centre().x, rest.centre().x);
+        let top = Rect { y: 37.0, ..rest };
+        assert_eq!(sign_place(top, LAPTOP, small, &[]).y, top.bottom() + GAP);
+
+        for area in [LAPTOP, DESK, UPPER_LEFT] {
+            for size in [small, open] {
+                for (across, down) in (0..=10).flat_map(|a| (0..=10).map(move |d| (a, d))) {
+                    let room = |length: f64| length - 2.0 * MARGIN - CELL;
+                    let centre = Point {
+                        x: area.x + MARGIN + CELL / 2.0 + room(area.width) * across as f64 / 10.0,
+                        y: area.y + MARGIN + CELL / 2.0 + room(area.height) * down as f64 / 10.0,
+                    };
+                    let (_, place) = drop_at(centre, &[area]).unwrap();
+                    let card = Size {
+                        width: 420.0,
+                        height: 200.0,
+                    };
+                    let card = grow_from(place, area, card, Growth::Beside);
+                    for taken in [&[][..], &[card][..]] {
+                        let sign = sign_place(place.cell(), area, size, taken);
+                        assert!(area.holds(&sign, MARGIN), "{sign:?} in {area:?}");
+                        assert!(!sign.overlaps(&place.cell()), "{sign:?}");
+                        assert!(!sign.overlaps(&macos_question(area)), "{sign:?}");
+                        assert!(taken.iter().all(|card| !sign.overlaps(card)), "{sign:?}");
+                    }
+                }
+            }
+        }
     }
 }

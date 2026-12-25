@@ -161,6 +161,7 @@ fn open_weight_model() -> ModelEntry {
         reasoning_off: None,
         measured: None,
         tools: false,
+        json_schema: false,
         commands: Vec::new(),
     }
 }

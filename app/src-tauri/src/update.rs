@@ -4,6 +4,12 @@
 //!
 //! HyperMe checks only when the user clicks, and installs only when they click again: nothing
 //! leaves the Mac on its own, and nothing is replaced behind their back.
+//!
+//! While a meeting is open an update neither replaces the app nor restarts it (spec 1293, R-17):
+//! each of those two steps begins as [`State::Waiting`], and [`goes_on`] says when it is done.
+
+use hyperme_core::meeting;
+use hyperme_core::meeting_recorder::Shown;
 
 /// Where the update stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +22,9 @@ pub enum State {
     Available(String),
     /// Downloading, with the share done when the size is known.
     Downloading(Option<u8>),
+    /// The user pressed Install, and this step waits for a meeting to close (spec 1293, R-17).
+    /// Until [`Next::Install`] is done the app on disk is as it was.
+    Waiting(Next),
     /// Downloaded and verified; HyperMe restarts into it.
     Installing,
     /// Installed, but the restart into it was cancelled (#375, AC-8): it applies on the next
@@ -26,6 +35,15 @@ pub enum State {
     /// A test copy: it never checks for, downloads or installs an update, so it can never
     /// replace a bundle or restart into one beside the installed app (#750).
     TestCopy,
+}
+
+/// What is left of an install that was pressed, once it is downloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Replace the app on disk.
+    Install,
+    /// Restart into the one that was installed.
+    Restart,
 }
 
 /// One line of the menu: its text and whether a click does anything.
@@ -55,6 +73,8 @@ pub fn line(state: &State) -> Line {
         State::Available(version) => (format!("Install HyperMe {version} and restart"), true),
         State::Downloading(Some(percent)) => (format!("Downloading update… {percent}%"), false),
         State::Downloading(None) => ("Downloading update…".to_owned(), false),
+        // Proposed (#1489): the words are the owner's to choose.
+        State::Waiting(_) => ("The update waits until the meeting ends".to_owned(), false),
         State::Installing => ("Installing update…".to_owned(), false),
         State::Installed => (
             "Update installed: it applies on the next start".to_owned(),
@@ -73,9 +93,33 @@ pub fn on_click(state: &State) -> Action {
         State::Available(_) => Action::Install,
         State::Checking
         | State::Downloading(_)
+        | State::Waiting(_)
         | State::Installing
         | State::Installed
         | State::TestCopy => Action::Nothing,
+    }
+}
+
+/// Whether a meeting is open for an update (R-17), given what the recorder shows. "Transcribe?"
+/// counts: a yes to it starts the recording, and it goes by itself when nobody answers.
+pub fn meeting_open(shown: Option<&Shown>) -> bool {
+    shown.is_some_and(|shown| shown.recording || shown.state == meeting::State::Asked)
+}
+
+/// The step to do now. `None` while a meeting is open, and when nothing waits: only a press on
+/// Install makes something wait.
+pub fn goes_on(state: &State, meeting_open: bool) -> Option<Next> {
+    match state {
+        State::Waiting(next) if !meeting_open => Some(*next),
+        _ => None,
+    }
+}
+
+/// Where the update stands from the moment this step is done, so no other call does it again.
+pub fn doing(next: Next) -> State {
+    match next {
+        Next::Install => State::Installing,
+        Next::Restart => State::Installed,
     }
 }
 
@@ -162,6 +206,81 @@ mod tests {
         assert_eq!(line.text, "Update installed: it applies on the next start");
         assert!(!line.enabled);
         assert_eq!(on_click(&State::Installed), Action::Nothing);
+    }
+
+    fn shown(state: meeting::State, recording: bool) -> Shown {
+        Shown {
+            state,
+            recording,
+            meeting: None,
+            card: None,
+        }
+    }
+
+    /// Spec 1293 AC-8 (R-17): a meeting is open from its card until its last stream closes, so
+    /// also while it is closing. With Meetings off nothing is shown, and none is.
+    #[test]
+    fn a_meeting_is_open_from_its_card_to_its_last_stream() {
+        use meeting::{State, Why};
+        for (state, recording, open) in [
+            (State::Idle, false, false),
+            (State::Asked, false, true),
+            (State::Recording, true, true),
+            (State::Closing, true, true),
+            (State::Closed(Why::Stopped), true, true),
+            (State::Closed(Why::Stopped), false, false),
+        ] {
+            let shown = shown(state, recording);
+            assert_eq!(meeting_open(Some(&shown)), open, "{shown:?}");
+        }
+        assert!(!meeting_open(None));
+    }
+
+    /// Spec 1293 AC-8 (R-17): neither step is done while a meeting is open, however many come one
+    /// after another; each is done once when none is, and with none it does not wait at all.
+    #[test]
+    fn an_update_waits_for_every_meeting() {
+        for (next, done) in [
+            (Next::Install, State::Installing),
+            (Next::Restart, State::Installed),
+        ] {
+            let waiting = State::Waiting(next);
+            // Two meetings: the second one's card is up when the first closes.
+            for _ in 0..2 {
+                assert_eq!(goes_on(&waiting, true), None);
+            }
+            assert_eq!(goes_on(&waiting, false), Some(next));
+            assert_eq!(doing(next), done);
+            assert_eq!(goes_on(&done, false), None, "not twice");
+        }
+    }
+
+    /// Spec 1293 AC-8 (R-17): a meeting that closes installs nothing the user did not press, and
+    /// does not ask again for a restart that was cancelled in Home (#375, AC-8).
+    #[test]
+    fn a_meeting_that_closes_starts_no_update() {
+        for state in [
+            State::Idle,
+            State::Available("9.9.9".into()),
+            State::Downloading(None),
+            State::Installed,
+            State::Failed("no network".into()),
+            State::TestCopy,
+        ] {
+            assert_eq!(goes_on(&state, false), None, "{state:?}");
+        }
+    }
+
+    /// Spec 1293 AC-8 (R-17): the menu says why it waits, and a click does nothing.
+    #[test]
+    fn a_waiting_update_says_why() {
+        for next in [Next::Install, Next::Restart] {
+            let state = State::Waiting(next);
+            let line = line(&state);
+            assert_eq!(line.text, "The update waits until the meeting ends");
+            assert!(!line.enabled);
+            assert_eq!(on_click(&state), Action::Nothing);
+        }
     }
 
     /// #750 AC-2: a test copy's line says updates are off, and a click never checks or installs.

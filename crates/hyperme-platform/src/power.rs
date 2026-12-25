@@ -118,6 +118,34 @@ pub fn lid() -> Lid {
     Lid::None
 }
 
+/// Keeps the Mac and its screen from going to sleep by themselves while it lives (spec 1293, R-17).
+/// The user can still close the lid or lock it. `pmset -g assertions` lists it.
+///
+/// IOKit's assertion, and not the activity of `NSProcessInfo` that Hyper's animations use: this is
+/// a number, which any thread may let go, and the recorder's thread holds it.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub struct KeepAwake(u32);
+
+#[cfg(target_os = "macos")]
+impl KeepAwake {
+    /// `None` when macOS refuses it.
+    pub fn take() -> Option<Self> {
+        let taken = mac::keep_awake("HyperMe is recording a meeting").map(KeepAwake);
+        if taken.is_none() {
+            tracing::warn!("macOS did not let HyperMe keep the Mac awake");
+        }
+        taken
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for KeepAwake {
+    fn drop(&mut self) {
+        objc2_io_kit::IOPMAssertionRelease(self.0);
+    }
+}
+
 /// The Mac's power: Low Power Mode from `NSProcessInfo`, the battery from IOKit.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, Default)]
@@ -144,6 +172,25 @@ mod mac {
     };
 
     use super::{Battery, LidProperty};
+
+    /// Asks that the screen, and so the Mac, not sleep by itself. The number to let go of it with.
+    #[allow(unsafe_code)]
+    pub(super) fn keep_awake(why: &str) -> Option<u32> {
+        use objc2_io_kit::{IOPMAssertionCreateWithName, kIOPMAssertionLevelOn};
+        // `kIOPMAssertPreventUserIdleDisplaySleep` of IOPMLib.h, which the bindings leave out.
+        let kind = CFString::from_str("PreventUserIdleDisplaySleep");
+        let mut id = 0;
+        // SAFETY: both strings live until the call returns, and `id` is a valid place to write to.
+        let status = unsafe {
+            IOPMAssertionCreateWithName(
+                Some(&kind),
+                kIOPMAssertionLevelOn,
+                Some(&CFString::from_str(why)),
+                &mut id,
+            )
+        };
+        (status == 0).then_some(id)
+    }
 
     /// `AppleClamshellState` on `IOPMrootDomain`, which Apple's public header
     /// IOKit/pwr_mgt/IOPM.h documents as a boolean, true when the clamshell is closed and not
