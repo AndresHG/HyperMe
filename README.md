@@ -207,7 +207,7 @@ One minor version per phase; each version's list and gate are in
 | **0.2** | Voice commands and the to-do list: answers, voice edits, tasks, GitHub tickets, Chat, Commands, Insights, Hyper | ✅ Released 8 December 2026 |
 | **0.3** | Mail and calendar: mail waiting for you, draft-only replies, the Calendar page, events by voice, Linear | ✅ Released 9 December 2026 |
 | **0.3.1 to 0.3.4** | Fixes, dictations up to 5 minutes, AssemblyAI for speech, a model of their own for commands | ✅ Released, the last on 23 December 2026 |
-| **0.3.5** | The quick panel as a native Mac panel, and fixes to pasting and to a stuck network | This page |
+| **0.3.5** | The quick panel as a native Mac panel, and fixes to pasting and to a stuck network | ✅ Released 25 December 2026 |
 | **0.4** | Meetings: transcribed on your Mac, with notes and proposed tickets; reply drafts and questions handed to your own Claude Code or Codex, read-only | ⚪ Planned |
 | **0.5** | Agents: Hyper's own, and full hand-off to your own Claude Code or Codex | ⚪ Planned |
 | **0.6** | Memory: facts, decisions, people, companies and projects, in a folder on your Mac | ⚪ Planned |
