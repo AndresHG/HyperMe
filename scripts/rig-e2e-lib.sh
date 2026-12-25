@@ -3913,6 +3913,9 @@ cancelled_row() { sql "SELECT state || '|' || coalesce(message, '') || '|' || (a
 esc_after_the_release_can_be_undone() {
   local t=esc_after_the_release_can_be_undone why="" was id words nth
   clear_pill
+  # Undo pastes only into the app the words were said in; Finder ignores what is pasted.
+  open -a Finder 2> /dev/null
+  sleep 1
   words=$(newest_done_text)
   nth=$(($(insert_times | grep -c .) + 1))
   was=$(sql "SELECT coalesce(max(id), 0) FROM dictations")
@@ -3927,6 +3930,8 @@ esc_after_the_release_can_be_undone() {
         why="the cancelled dictation left no row"
       elif ! until_n 60 dictation_done "$id"; then
         why="after Undo dictation $id is '$(dictation_state "$id")', not done"
+      elif [ "$(sql "SELECT app FROM dictations WHERE id = $id")" != Finder ]; then
+        why="the dictation was said in '$(sql "SELECT app FROM dictations WHERE id = $id")', not Finder"
       elif [ -z "$words" ] || [ "$(newest_done_text)" != "$words" ]; then
         why="after Undo the words are '$(newest_done_text)', not '$words'"
       elif ! until_n 10 inserts_kept "$nth" || ! why=$(insert_verdict "$nth"); then
