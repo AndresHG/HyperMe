@@ -24,6 +24,8 @@ tests="$tests todays_rows_show_sender_subject_and_source"
 # inside Home, open under their button, are never seen at its corner and draw no lone separator
 # (#1093, #1099, #1116, #1098). After the dictation, the chat and Today's rows the tests above made.
 tests="$tests a_correction_box_fits_its_text a_menu_opens_inside_home a_one_item_menu_has_no_separator"
+# #1455: a search typed while History's first page is still being read (/rig/hold-history).
+tests="$tests a_search_typed_during_a_slow_read_is_listed"
 # #1167: Open on a GitHub or Linear row opens its issue's page (the rig records it).
 tests="$tests todays_issue_rows_open_their_page"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
@@ -1257,6 +1259,51 @@ home_opens_once() {
     not_ok "home_opens_once" "windows beyond the $baseline before Home, after each step:$steps; open now: $(wd GET "/session/$session/window/handles" | jq -c '.value')"
   fi
   if home_is_open; then gone_home; fi
+}
+
+# #1455: History opens and its first page is kept back once read (/rig/hold-history, rig.rs); a
+# search typed meanwhile is listed once that page is let go. Without the fix nothing reads the
+# search and the list stays blank. history_held says that a page is held; that no row shows yet
+# says it is History's.
+history_held() { [ "$(rig_get /rig/hold-history | jq -r '.held // empty' 2> /dev/null)" = true ]; }
+history_rows() { js home "return document.querySelectorAll('#page-history .row').length"; }
+history_search() { # <words>: typed in History's search box; fails when it is not there
+  [ "$(js home "const s = document.querySelector('#search'); if (!s) return false;
+    s.value = $(jq -n --arg w "$1" '$w'); s.dispatchEvent(new Event('input', {bubbles: true})); return true")" = true ]
+}
+history_found() { # <words>: the search box holds them and every row listed, one at least, has them
+  [ "$(js home "const w = $(jq -n --arg w "$1" '$w'), rows = [...document.querySelectorAll('#page-history .row')];
+    return document.querySelector('#search')?.value === w && rows.length > 0 && rows.every((r) => r.innerText.includes(w))")" = true ]
+}
+a_search_typed_during_a_slow_read_is_listed() {
+  local t=a_search_typed_during_a_slow_read_is_listed why="" rows
+  if ! until_n 90 in_history_db; then
+    why="no done dictation with the cleaned text in the history store"
+  elif [ "$(rig_post /rig/hold-history/on | jq -r '.hold_history // empty' 2> /dev/null)" != true ]; then
+    why="the rig did not take the hold"
+  else
+    open_home history
+    if ! until_n 15 history_held; then
+      why="History's first page was not held: $(js home 'return location.hash')"
+    elif rows=$(history_rows) && [ "$rows" != 0 ]; then
+      why="the page held is not History's: $rows rows show already"
+    elif ! until_n 10 history_search "$cleaned"; then
+      why="no search box on History"
+    else
+      # Longer than the page waits after the last key (120 ms).
+      sleep 1
+      if ! history_held; then
+        why="the page was let go before the search was typed"
+      else
+        rig_post /rig/hold-history/off > /dev/null
+        until_n 10 history_found "$cleaned" || why="the search is not listed: $(history_rows) rows, under the list '$(js home "return document.querySelector('#more')?.textContent ?? null" | jq -r '. // "nothing"')'"
+        shot home "$t"
+      fi
+    fi
+  fi
+  rig_post /rig/hold-history/off > /dev/null
+  gone_home
+  report "$t" "$why"
 }
 
 # #1028 (feedback item 45): a Dock click, the reopen Apple Event scripts/rig-reopen.swift sends,

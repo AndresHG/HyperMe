@@ -136,6 +136,9 @@
       if (mine === token) more = String(error);
     } finally {
       loading = false;
+      // The list was started again during this read, which kept it from reading: its first page is
+      // still to come (#1455).
+      if (mine !== token && before === null) loadMore();
     }
   }
 

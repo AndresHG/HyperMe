@@ -407,8 +407,8 @@ mod window {
     use std::time::{Duration, Instant};
 
     use hyperme_core::geometry::{Display, Rect, fit_window};
-    use hyperme_core::traits::{DictationId, Dictionary, History, Inserter};
-    use hyperme_platform::history::{Item, Stats};
+    use hyperme_core::traits::{DictationId, Dictionary, Error, History, Inserter};
+    use hyperme_platform::history::{Item, SqliteHistory, Stats};
     use hyperme_platform::paste::macos as mac;
     use serde::{Deserialize, Serialize};
     use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -943,6 +943,18 @@ mod window {
             .map(StatsView::from)
     }
 
+    /// One page of History's list, as the page draws it.
+    fn page_of(
+        app: &AppHandle,
+        read: impl FnOnce(&SqliteHistory) -> Result<Vec<Item>, Error>,
+    ) -> Result<Vec<ItemView>, String> {
+        let items = crate::runtime::with_history(app, read);
+        // #1455: a rig build may keep this answer back, with the store free again.
+        #[cfg(feature = "rig")]
+        crate::rig::hold_history_page();
+        items.map(|items| views(app, items))
+    }
+
     /// A page of History or Recent (R-8, R-10): items older than `before`, `[started_ms, id]`
     /// of the last item shown.
     #[tauri::command(async)]
@@ -952,8 +964,7 @@ mod window {
         before: Option<(i64, i64)>,
         limit: usize,
     ) -> Result<Vec<ItemView>, String> {
-        crate::runtime::with_history(&app, |h| h.page(before, limit.min(MAX_LIMIT)))
-            .map(|items| views(&app, items))
+        page_of(&app, |h| h.page(before, limit.min(MAX_LIMIT)))
     }
 
     /// History's search (R-12).
@@ -965,8 +976,7 @@ mod window {
         before: Option<(i64, i64)>,
         limit: usize,
     ) -> Result<Vec<ItemView>, String> {
-        crate::runtime::with_history(&app, |h| h.search(&query, before, limit.min(MAX_LIMIT)))
-            .map(|items| views(&app, items))
+        page_of(&app, |h| h.search(&query, before, limit.min(MAX_LIMIT)))
     }
 
     /// What the page needs to know once (R-19, R-21).
@@ -1005,8 +1015,7 @@ mod window {
         before: Option<(i64, i64)>,
         limit: usize,
     ) -> Result<Vec<ItemView>, String> {
-        crate::runtime::with_history(&app, |h| h.failed_with_audio(before, limit.min(MAX_LIMIT)))
-            .map(|items| views(&app, items))
+        page_of(&app, |h| h.failed_with_audio(before, limit.min(MAX_LIMIT)))
     }
 
     /// One item again, after an action changed it.
