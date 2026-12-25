@@ -7869,6 +7869,18 @@ for (const when of ['at-once', 'late']) {
   });
 }
 
+// AC-38 (R-21): a Keep that could not be written down says so, and the meeting stays to be deleted.
+test('meeting-keep-fails', async ({ page }) => {
+  await openMeetings(page, meeting({ to_delete: true }));
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_keep = () => { throw 'This meeting could not be kept, so it is still to be deleted.'; };
+  });
+  const line = page.locator('#not-deleted');
+  await line.getByRole('button', { name: 'Keep' }).click();
+  await expect(page.locator('#notice')).toContainText('could not be kept');
+  await expect(line).toBeVisible();
+});
+
 // AC-38 (R-21): leaving the page with that question open, or before it shows, deletes nothing, and
 // the steps go on as after Keep.
 for (const when of ['asked', 'stopping']) {

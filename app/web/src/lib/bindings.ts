@@ -532,7 +532,7 @@ export const commands = {
 	 */
 	meetingsStop: (id: string, asks: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_stop", { id, asks }, options),
 	/**  Keep was pressed: a Delete that is not done is taken back, and the steps that waited run. */
-	meetingsKeep: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_keep", { id }, options),
+	meetingsKeep: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_keep", { id }, options),
 	/**  The page was left with the question of Stop and delete open: the steps run as after any Stop. */
 	meetingsGoOn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_go_on", { id }, options),
 	/**  The switch "Make the notes" of this meeting (R-55). `false` when nothing changed. */
