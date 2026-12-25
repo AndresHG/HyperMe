@@ -93,7 +93,7 @@ Not here: the tools a command calls on a connector
 
 - When no ready command fits, Hyper tries to do it itself (owner, 24 December 2026): "Intenta matchear con alguno de los
   comandos … Y si no, es formato agéntico, igual que cuando le pides algo a Claude". Single tasks first, one card with several changes
-  later; it may read everything connected ("Todo lo conectado"), and every change waits for Enter. How is a draft, not approved
+  later; it may read everything connected ("Todo lo conectado"), and every change waits for Enter. How is a draft he has still to review, being built off for everyone
   ([spec 922](../../specs/922-hyper-agent/spec.md)); for 0.5.
 
 ## Rules
@@ -149,7 +149,11 @@ Not here: the tools a command calls on a connector
   anything: never say you did", and the model still claimed an action (#868). No prompt line
   is relied on: words that name an action are kept away from Chat.
 - Chat, mail summaries and, once built, the agent run on one loop, `hyperme_core::agent::run` (spec 922, R-8). Where they differ is
-  `agent::Params`; Chat's values are in `Answers::params`. Never a second loop.
+  `agent::Params`; Chat's values are in `Answers::params` and the agent's in `Params::agent`. Never a second loop.
+- What the agent may read is decided in one place, `hyperme_core::agent::access`, asked for what is offered and again at each call (spec 922,
+  R-17): HyperMe's own preset lists the tool as a read, no `[[actions]]` entry names it, and the user has not taken it away. A switch to Read
+  or a server's own word never makes a read. For now one connector is the only source; the web and every other tool are refused.
+- The agent runs only on a model whose prices the catalogue has, since its 25 cent stop cannot work without them (spec 922, R-47).
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
   is the panel's lock, then the slot's, never the reverse
@@ -241,7 +245,7 @@ Not here: the tools a command calls on a connector
 ## Open questions
 
 - Hyper as an agent: what a request may cost and take is decided with the test's results; the part of that test not paid to Anthropic waits for
-  the owner's word (24 December 2026; [spec 922](../../specs/922-hyper-agent/spec.md), section 2). Slice 1 is ready to start once the spec is approved
+  the owner's word (24 December 2026; [spec 922](../../specs/922-hyper-agent/spec.md), section 2). Being built, off for everyone, since the owner's go-ahead of the same day; he reviews the spec later
   ([tasks](../../specs/922-hyper-agent/tasks.md)).
 
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known

@@ -101,7 +101,9 @@ pub struct Request<'a> {
     /// Ask for the answer's reasoning items in a form a later request can pass back (Responses'
     /// `include: ["reasoning.encrypted_content"]`, R-14): only a tool loop needs them, Chat's
     /// and email's. Cleanup, the classifier and stage 3 ask none, so a model without reasoning
-    /// is never sent it (issue #641).
+    /// is never sent it (issue #641). With tools offered it also marks the request as a round of
+    /// a tool loop, which turns on prompt caching where it must be asked for and a write costs
+    /// more (Anthropic; spec 922, R-46).
     pub pass_back_reasoning: bool,
     /// What the request is for, as a network error names it: "cleanup" or "tasks".
     pub role: &'static str,
@@ -133,9 +135,15 @@ pub enum Event {
     /// An item to pass back in a tool loop: thinking (R-14), or on Responses a call's own item,
     /// replayed as it came.
     Reasoning(Opaque),
-    /// Tokens, thinking counted as output.
+    /// Tokens, thinking counted as output. `input` is the whole prompt on every protocol, however
+    /// the provider counts it; `cached` and `cache_written` are parts of it, never added to it, and
+    /// 0 where the provider reports none (spec 922, R-46).
     Usage {
         input: u64,
+        /// Read from the provider's prompt cache, at a lower price.
+        cached: u64,
+        /// Written to it, at a higher price on some providers.
+        cache_written: u64,
         output: u64,
     },
     End(End),

@@ -171,6 +171,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   decided the change of words on 10 December 2026 as a default, open to the owner's veto, because
   it names what failed. Removing `[models.commands]` stops
   at the first blank line or commented header after its last setting.
+- Prompt caching (spec 922, R-46): only a tool loop asks for it, and only on Anthropic, where it
+  must be asked for: `cache_control` on the system text in every round, and on the whole prompt in
+  every round but the last. OpenAI, Groq and Gemini cache by themselves, so they are sent nothing.
+  Cleanup, a command's stages and mail offer one round each and never ask: a write costs more and
+  nothing would read it. `Event::Usage` counts the whole prompt as `input` on every protocol, with
+  `cached` and `cache_written` as parts of it; only the agent's cost stop reads those two, at the
+  catalogue's cache prices (R-47).
 - A paid run on the owner's key needs his yes
   ([platform-build-tests.md](platform-build-tests.md), "Rules").
 - Cleanup pastes text only from an answer that reached its end

@@ -77,6 +77,54 @@ pub fn cleanup_usd(model: &ModelEntry, estimate: &Cleanup, minutes_per_day: u32)
             + estimate.estimate_output_tokens() * per_token(model.price_output_per_million_usd))
 }
 
+/// The tokens of one or more requests, as `llm::Event::Usage` counts them: `input` is the whole
+/// prompt, and `cached` and `cache_written` are parts of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tokens {
+    pub input: u64,
+    pub cached: u64,
+    pub cache_written: u64,
+    pub output: u64,
+}
+
+/// What a model's tokens cost, in USD per million, from its catalogue entry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TokenPrices {
+    input: f64,
+    cached: f64,
+    cache_write: f64,
+    output: f64,
+}
+
+impl TokenPrices {
+    /// The prices of `model`, or `None` when the catalogue lacks its input or its output price.
+    /// A missing cache price never counts too little: a cached token costs as a new one, and a
+    /// written one twice that (the dearest write of Anthropic's, the one-hour cache).
+    pub fn of(model: &ModelEntry) -> Option<Self> {
+        let input = model.price_input_per_million_usd?;
+        Some(TokenPrices {
+            input,
+            cached: model.price_cached_per_million_usd.unwrap_or(input),
+            cache_write: model
+                .price_cache_write_per_million_usd
+                .unwrap_or(2.0 * input),
+            output: model.price_output_per_million_usd?,
+        })
+    }
+
+    /// What `tokens` cost, in USD.
+    pub fn usd(&self, tokens: &Tokens) -> f64 {
+        let new = tokens
+            .input
+            .saturating_sub(tokens.cached + tokens.cache_written);
+        (new as f64 * self.input
+            + tokens.cached as f64 * self.cached
+            + tokens.cache_written as f64 * self.cache_write
+            + tokens.output as f64 * self.output)
+            / 1e6
+    }
+}
+
 /// "About $6 a month", or cents under a dollar.
 pub fn shown_as(usd: f64) -> String {
     if usd >= 1.0 {

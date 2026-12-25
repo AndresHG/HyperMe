@@ -1,9 +1,11 @@
 //! Spec 560, slice 1b: the provider layer's three clients against a local server with recorded
-//! event streams (AC-13, AC-14, AC-19, AC-20a). No test calls a paid API or needs a key.
+//! event streams (AC-13, AC-14, AC-19, AC-20a); spec 922's prompt caching (AC-41). No
+//! test calls a paid API or needs a key.
 
 mod chat_server;
 
 use chat_server::*;
+use hyperme_core::commands::tools::Tool;
 use hyperme_core::config::ReasoningWire;
 use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request, ToolChoice};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -167,6 +169,8 @@ async fn ac13_each_client_reads_its_stream_into_the_same_events() {
             usage,
             [&Event::Usage {
                 input: 42,
+                cached: 0,
+                cache_written: 0,
                 output: 30
             }],
             "{kind:?}"
@@ -524,6 +528,205 @@ async fn i3_every_documented_end_reason_on_each_client() {
                 ending(&events, &result),
                 want,
                 "{kind:?} {reason} stream={stream}: {result:?} {events:?}"
+            );
+        }
+    }
+}
+
+/// Spec 922, AC-41 (R-46): `layer::prompt_caching::*`.
+mod prompt_caching {
+    use super::*;
+
+    fn day_tool() -> Tool {
+        Tool::read_tool(
+            "day_context",
+            "The user's day.",
+            json!({"type": "object", "properties": {}}),
+        )
+        .unwrap()
+    }
+
+    /// The second round of a tool loop: the question, the first round's call and its result.
+    fn second_round<'a>(tools: &'a [&'a Tool]) -> Request<'a> {
+        Request {
+            messages: vec![
+                Message::User("What is on today?".to_owned()),
+                Message::ToolCall {
+                    id: "call_1".to_owned(),
+                    name: "day_context".to_owned(),
+                    arguments: json!({}),
+                },
+                Message::ToolResult {
+                    id: "call_1".to_owned(),
+                    content: "Nothing.".to_owned(),
+                },
+            ],
+            tools,
+            ..request()
+        }
+    }
+
+    /// The body `kind`'s client posts for `request`.
+    async fn posted(kind: Kind, request: &Request<'_>) -> Value {
+        let (base, seen) = serve(models(), recorded(kind)).await;
+        client(kind, &base)
+            .stream(request, &mut |_| {})
+            .await
+            .unwrap();
+        let sent = seen.lock().unwrap()[0].clone();
+        serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap()
+    }
+
+    /// AC-41: on Messages, a round of a tool loop asks for its whole prompt to be cached, and
+    /// marks the system text, which ends the part every round shares.
+    #[tokio::test]
+    async fn a_messages_round_marks_the_system_text_and_the_whole_prompt() {
+        let tool = day_tool();
+        let body = posted(Kind::Messages, &second_round(&[&tool])).await;
+        let mark = json!({"type": "ephemeral"});
+        assert_eq!(body["cache_control"], mark);
+        assert_eq!(
+            body["system"],
+            json!([{"type": "text", "text": "Rules.", "cache_control": mark}])
+        );
+    }
+
+    /// AC-41: the last round, which may call no tool, keeps the mark on the system text to read
+    /// the tools and the system from the cache, and writes nothing no later round would read.
+    #[tokio::test]
+    async fn the_last_messages_round_marks_the_system_text_alone() {
+        let tool = day_tool();
+        let tools = [&tool];
+        let last = Request {
+            tool_choice: ToolChoice::None,
+            ..second_round(&tools)
+        };
+        let body = posted(Kind::Messages, &last).await;
+        assert!(body.get("cache_control").is_none(), "{body}");
+        assert_eq!(
+            body["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+    }
+
+    /// AC-41: a request that is no tool loop asks for no caching, so it never pays for a write
+    /// nothing reads: one that offers no tools (mail), and one whose call ends it (stage 3).
+    #[tokio::test]
+    async fn a_messages_request_of_one_round_asks_for_none() {
+        let tool = day_tool();
+        let tools = [&tool];
+        let stage_3 = Request {
+            tools: &tools,
+            tool_choice: ToolChoice::Required,
+            pass_back_reasoning: false,
+            ..request()
+        };
+        for one_round in [request(), stage_3] {
+            let body = posted(Kind::Messages, &one_round).await;
+            assert!(!body.to_string().contains("cache_control"), "{body}");
+            assert_eq!(body["system"], "Rules.");
+        }
+    }
+
+    /// AC-41: OpenAI's two protocols cache by themselves, so a round sends no caching field a
+    /// strict host could refuse.
+    #[tokio::test]
+    async fn the_openai_protocols_send_no_caching_field() {
+        let tool = day_tool();
+        for kind in [Kind::Chat, Kind::Responses] {
+            let body = posted(kind, &second_round(&[&tool])).await;
+            assert!(!body.to_string().contains("cache"), "{kind:?}: {body}");
+        }
+    }
+
+    /// AC-41: the cached and written counts are read back on each protocol, streamed and whole,
+    /// and `input` is the whole prompt: 125 tokens, 100 of them read from the cache and 20
+    /// written to it. Anthropic counts those apart from `input_tokens`, and a stream may repeat its
+    /// running counts in `message_delta`; OpenAI's APIs count them inside.
+    #[tokio::test]
+    async fn the_cached_count_is_read_back() {
+        let details = json!({"cached_tokens": 100, "cache_write_tokens": 20});
+        let chat = json!({"prompt_tokens": 125, "completion_tokens": 3,
+            "prompt_tokens_details": details});
+        let responses = json!({"input_tokens": 125, "output_tokens": 3,
+            "input_tokens_details": details});
+        let messages = json!({"input_tokens": 5, "cache_read_input_tokens": 100,
+            "cache_creation_input_tokens": 20, "output_tokens": 3});
+        let whole = |body: Value| answer("200 OK", "application/json", &body.to_string());
+        let done = json!({"status": "completed", "output": [], "usage": responses});
+        let cases = [
+            (
+                Kind::Chat,
+                true,
+                chat_sse(&[
+                    json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+                    json!({"choices": [], "usage": chat}),
+                ]),
+            ),
+            (
+                Kind::Chat,
+                false,
+                whole(json!({"choices": [{"message": {"content": "OK"},
+                    "finish_reason": "stop"}], "usage": chat})),
+            ),
+            (
+                Kind::Responses,
+                true,
+                sse(&[json!({"type": "response.completed", "response": done})]),
+            ),
+            (Kind::Responses, false, whole(done.clone())),
+            (
+                Kind::Messages,
+                true,
+                sse(&[
+                    json!({"type": "message_start", "message": {"usage": messages}}),
+                    json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                        "usage": messages}),
+                    json!({"type": "message_stop"}),
+                ]),
+            ),
+            // The docs' own stream: `message_delta` carries the output alone, and the counts of
+            // `message_start` stand.
+            (
+                Kind::Messages,
+                true,
+                sse(&[
+                    json!({"type": "message_start", "message": {"usage": messages}}),
+                    json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                        "usage": {"output_tokens": 3}}),
+                    json!({"type": "message_stop"}),
+                ]),
+            ),
+            (
+                Kind::Messages,
+                false,
+                whole(json!({"content": [], "stop_reason": "end_turn", "usage": messages})),
+            ),
+        ];
+        for (kind, stream, reply) in cases {
+            let (base, _) = serve(models(), reply).await;
+            let mut events = Vec::new();
+            let request = Request {
+                stream,
+                ..request()
+            };
+            client(kind, &base)
+                .stream(&request, &mut |e| events.push(e))
+                .await
+                .unwrap();
+            let counted = Event::Usage {
+                input: 125,
+                cached: 100,
+                cache_written: 20,
+                output: 3,
+            };
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, Event::Usage { .. }))
+                    .collect::<Vec<_>>(),
+                [&counted],
+                "{kind:?} stream={stream}"
             );
         }
     }
