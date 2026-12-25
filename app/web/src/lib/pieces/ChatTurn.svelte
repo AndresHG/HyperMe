@@ -3,7 +3,7 @@
   // HTML (spec 271, R-18). Shared by Home's Chat and the quick sheet's Chat tab (spec 391, R-20,
   // R-44, D-7). `failed` replaces the answer with why it failed; `pending` is an answer still
   // coming, "Thinking…" until its first words. The page adds its own buttons under it. `plain`:
-  // a mail thread's turn (spec 381 R-27), shown as plain text with no live link.
+  // a mail thread's turn (spec 381 R-27) or the agent's (spec 922 R-30), shown as plain text with no live link.
   import type { Snippet } from 'svelte';
 
   let {

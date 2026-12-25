@@ -1,0 +1,417 @@
+//! The agent's calendar (specs/922-hyper-agent, R-14, R-16, R-21): one read, over the calendar
+//! pull's own tool, of every account that has the calendar on. The model gives words and days;
+//! every page is read, and what it gets back is each event's title and times, with a mark it
+//! writes beside what it uses. Attendees never go to a model (the preset's rule, #353): a search
+//! by a person's name says that the events match, not who is in them.
+
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use time::{Date, OffsetDateTime, UtcDateTime};
+
+use super::access::READ_LIMIT;
+use super::label::Used;
+use crate::chat::ToolRunner;
+use crate::commands::event::open_link;
+use crate::commands::tools::Tool;
+use crate::registry::{Connector, Pull};
+use crate::schedule::Zone;
+use crate::sync::{self, FoundEvent, SyncError, TOOK_TOO_LONG, ToolCaller};
+
+/// The read's name for the model.
+pub const READ_CALENDAR: &str = "read_calendar";
+
+/// The longest one account may take, so a slow one never costs what the others found: a read as a
+/// whole ends when the request's reads do (R-9).
+const ACCOUNT_LIMIT: Duration = Duration::from_secs(8);
+
+/// Left of a read's characters for what is said around the list.
+const AROUND: usize = 600;
+
+/// The longest title kept and sent, so one never takes the place of the events after it.
+const TITLE_LIMIT: usize = 200;
+
+/// The calendar pull of `connector`, and the read the model is offered over its tool.
+pub fn read_of(connector: &Connector) -> Option<(&Pull, Tool)> {
+    let pull = connector.pulls.iter().find(|p| p.into == "events")?;
+    let day = |what: &str, pattern: &str| json!({"type": "string", "pattern": pattern, "description": what});
+    let tool = Tool::read_over(
+        &connector.id,
+        &pull.tool,
+        READ_CALENDAR,
+        "The user's calendar: the events of a range of days, with their titles and times. With \
+words, only the events that hold every one of them in their title, description, place or \
+guests. An invitation the user declined is left out. For the last time something happened, give \
+words, start about two years back and end now; the newest comes first.",
+        json!({
+            "type": "object",
+            "properties": {
+                "words": {"type": "string", "minLength": 1, "maxLength": 100,
+                    "description": "The fewest words that find it, such as a person's name. Leave it out for every event of the days."},
+                "from": day("The first day, as YYYY-MM-DD.", r"^\d{4}-\d{2}-\d{2}$"),
+                "to": day("The last day, included, as YYYY-MM-DD, or \"now\" for events that have started already.",
+                    r"^(now|\d{4}-\d{2}-\d{2})$"),
+            },
+            "required": ["from", "to"],
+            "additionalProperties": false,
+        }),
+    )?;
+    Some((pull, tool))
+}
+
+/// One account whose calendar is on.
+#[derive(Debug)]
+pub struct Account<C> {
+    /// `google:personal`.
+    pub id: String,
+    /// The name the user gave it. It is shown to him, and never sent to a model.
+    pub label: String,
+    /// `None` when it cannot be asked at all, such as one that needs a new sign-in.
+    pub caller: Option<C>,
+}
+
+/// The runner of [`READ_CALENDAR`] for one request, and what its reads found.
+pub struct Calendar<'a, C> {
+    pub pull: &'a Pull,
+    pub accounts: Vec<Account<C>>,
+    pub now: UtcDateTime,
+    pub zone: &'a (dyn Zone + Sync),
+    /// Stores, before an account's first read, that the thread holds something of it (R-22).
+    /// What cannot be stored is not read.
+    pub keep: &'a (dyn Fn(&str) -> Result<(), String> + Sync),
+    /// Hears each step as it starts, with the exact words searched for (R-21).
+    pub step: &'a (dyn Fn(&str) + Sync),
+    pub seen: Seen,
+}
+
+impl<C> std::fmt::Debug for Calendar<'_, C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Calendar")
+            .field("accounts", &self.accounts.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the reads of one request found, for the answer.
+#[derive(Debug, Default)]
+pub struct Seen(Mutex<Found>);
+
+#[derive(Debug, Default)]
+struct Found {
+    /// Each event given to the model, once; its mark is its place here, from 1.
+    items: Vec<Used>,
+    /// A calendar answered.
+    answered: bool,
+    /// The reads of each account that did not end well. One starts here and leaves when
+    /// it succeeds, or another for the same words that covers its days.
+    unread: Vec<Unread>,
+    /// An event came without what an event needs.
+    unreadable: bool,
+    /// A list was longer than what was read or sent.
+    part: bool,
+}
+
+/// A read of one account that has not answered.
+#[derive(Debug)]
+struct Unread {
+    /// The account's name.
+    account: String,
+    words: Option<String>,
+    from: Date,
+    to: OffsetDateTime,
+}
+
+impl Unread {
+    /// Whether an answer to `asked` holds all that this read asked for.
+    fn covered(&self, asked: &Asked<'_>) -> bool {
+        self.words.as_deref() == asked.words && asked.from <= self.from && self.to <= asked.to
+    }
+}
+
+impl Seen {
+    fn found(&self) -> std::sync::MutexGuard<'_, Found> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The accounts that could not be read, or whose read was cut short, each once.
+    pub fn failed(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for unread in &self.found().unread {
+            if !names.contains(&unread.account) {
+                names.push(unread.account.clone());
+            }
+        }
+        names
+    }
+
+    /// Whether the calendars were read and held no event.
+    pub fn nothing(&self) -> bool {
+        let found = self.found();
+        found.answered && found.items.is_empty()
+    }
+
+    /// Whether some event could not be read (R-14).
+    pub fn unreadable(&self) -> bool {
+        self.found().unreadable
+    }
+
+    /// Whether a read gave only part of a list (R-14).
+    pub fn part(&self) -> bool {
+        self.found().part
+    }
+
+    /// `text` without the marks the model wrote (`[e2]`), and the items they name, each once and
+    /// in the order of the text. A mark that names nothing read goes too.
+    pub fn used(&self, text: &str) -> (String, Vec<Used>) {
+        let found = self.found();
+        let mut out = String::with_capacity(text.len());
+        let mut used: Vec<Used> = Vec::new();
+        let mut rest = text;
+        while let Some(at) = rest.find('[') {
+            let marks = rest[at + 1..]
+                .split_once(']')
+                .and_then(|(inside, after)| marks(inside).map(|marks| (marks, after)));
+            let Some((marks, after)) = marks else {
+                out.push_str(&rest[..=at]);
+                rest = &rest[at + 1..];
+                continue;
+            };
+            out.push_str(rest[..at].trim_end_matches(' '));
+            for item in marks
+                .into_iter()
+                .filter_map(|n| found.items.get(n.checked_sub(1)?))
+            {
+                if !used.contains(item) {
+                    used.push(item.clone());
+                }
+            }
+            rest = after;
+        }
+        out.push_str(rest);
+        (out.trim().to_owned(), used)
+    }
+}
+
+/// The numbers of `e1, e2`, when that is all `inside` holds.
+fn marks(inside: &str) -> Option<Vec<usize>> {
+    inside
+        .split(',')
+        .map(|mark| mark.trim().strip_prefix('e')?.parse().ok())
+        .collect()
+}
+
+/// An event's title as it shows: hidden characters dropped, on one line and never too long.
+fn title_of(text: &str) -> String {
+    // Each word cleaned by itself, so one of hidden characters alone leaves no gap.
+    let words: Vec<String> = text.split_whitespace().map(sync::shown).collect();
+    let line = words.join(" ");
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(TITLE_LIMIT) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
+}
+
+/// What the model asked for.
+struct Asked<'v> {
+    words: Option<&'v str>,
+    from: Date,
+    /// Midnight after the last day, or now.
+    to: OffsetDateTime,
+}
+
+impl<C: ToolCaller + Sync> Calendar<'_, C> {
+    fn asked<'v>(&self, arguments: &'v Value) -> Result<Asked<'v>, String> {
+        let day = |name: &str| {
+            let text = arguments[name].as_str().unwrap_or_default();
+            sync::day_of(text).ok_or_else(|| format!("{name} is not a day that exists"))
+        };
+        let from = day("from")?;
+        let to = if arguments["to"] == "now" {
+            self.now.to_offset(self.zone.offset_at(self.now))
+        } else {
+            let after = day("to")?.next_day().ok_or("to is too far away")?;
+            sync::local_midnight(after, self.zone)
+        };
+        if sync::local_midnight(from, self.zone) >= to {
+            return Err("from is after to".to_owned());
+        }
+        let words = arguments["words"].as_str().map(str::trim);
+        Ok(Asked {
+            words: words.filter(|w| !w.is_empty()),
+            from,
+            to,
+        })
+    }
+
+    async fn search(
+        &self,
+        account: &Account<C>,
+        asked: &Asked<'_>,
+    ) -> Result<sync::FoundEvents, SyncError> {
+        let caller = account.caller.as_ref().ok_or(SyncError::SignInAgain)?;
+        let search = sync::search_events(
+            caller,
+            &account.id,
+            self.pull,
+            asked.words,
+            (asked.from, asked.to),
+            self.now,
+            self.zone,
+        );
+        tokio::time::timeout(ACCOUNT_LIMIT, search)
+            .await
+            .unwrap_or_else(|_| Err(TOOK_TOO_LONG.into()))
+    }
+
+    /// When an event is, in the user's time zone.
+    fn when(&self, found: &FoundEvent) -> String {
+        let local = |at: UtcDateTime| at.to_offset(self.zone.offset_at(at));
+        let (start, end) = (local(found.event.start), local(found.event.end));
+        let day = |at: OffsetDateTime| {
+            let weekday = at.weekday().to_string();
+            format!("{} {}", &weekday[..3], at.date())
+        };
+        if found.event.all_day {
+            // The end of an all-day event is the midnight after its last day.
+            let last = end - time::Duration::SECOND;
+            return if last.date() > start.date() {
+                format!("{} to {}, all day", day(start), day(last))
+            } else {
+                format!("{}, all day", day(start))
+            };
+        }
+        let clock = |at: OffsetDateTime| format!("{:02}:{:02}", at.hour(), at.minute());
+        let until = if end.date() == start.date() {
+            clock(end)
+        } else {
+            format!("{} {}", day(end), clock(end))
+        };
+        format!("{} {} to {until}", day(start), clock(start))
+    }
+
+    /// The list for the model, each event with its mark, and whether it is all of them.
+    fn list(&self, events: &[FoundEvent]) -> (String, bool) {
+        let mut found = self.seen.found();
+        let (mut list, mut length) = (String::new(), 0);
+        for event in events {
+            let item = Used {
+                source: event.event.account.clone(),
+                id: event.event.id.clone(),
+                title: title_of(&event.event.title),
+                when: self.when(event),
+                page: event
+                    .page
+                    .as_ref()
+                    .and_then(|page| open_link(&json!({ "htmlLink": page }))),
+            };
+            let known = found
+                .items
+                .iter()
+                .position(|i| (&i.source, &i.id) == (&item.source, &item.id));
+            let mark = known.unwrap_or(found.items.len()) + 1;
+            // Only our marks have square brackets, so a title can never hold one.
+            let title = item.title.replace('[', "(").replace(']', ")");
+            let line = format!("[e{mark}] {}: {title}\n", item.when);
+            length += line.chars().count();
+            if length > READ_LIMIT - AROUND {
+                return (list, false);
+            }
+            if known.is_none() {
+                found.items.push(item);
+            }
+            list.push_str(&line);
+        }
+        (list, true)
+    }
+}
+
+impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
+    async fn run(&self, _: &str, arguments: &Value) -> Result<String, String> {
+        let asked = self.asked(arguments)?;
+        for account in &self.accounts {
+            (self.keep)(&account.id)
+                .map_err(|_| "the read could not be noted, so it did not run".to_owned())?;
+        }
+        (self.step)(&match asked.words {
+            Some(words) => format!("Looking at your calendar: {words}"),
+            None => "Looking at your calendar".to_owned(),
+        });
+        // Unread until it answers: a read dropped at the request's limit is named too (R-14).
+        let unread = self.accounts.iter().map(|account| Unread {
+            account: account.label.clone(),
+            words: asked.words.map(str::to_owned),
+            from: asked.from,
+            to: asked.to,
+        });
+        self.seen.found().unread.extend(unread);
+        let mut searches = Vec::with_capacity(self.accounts.len());
+        for account in &self.accounts {
+            searches.push(self.search(account, &asked));
+        }
+        let results = futures_util::future::join_all(searches).await;
+
+        let (mut events, mut whole, mut failed) = (Vec::new(), true, 0);
+        let mut unreadable = 0;
+        for (account, result) in self.accounts.iter().zip(results) {
+            match result {
+                Ok(found) => {
+                    whole &= found.whole;
+                    unreadable += found.unreadable;
+                    events.extend(found.events);
+                    let mut seen = self.seen.found();
+                    seen.answered = true;
+                    seen.unreadable |= found.unreadable > 0;
+                    seen.unread
+                        .retain(|u| u.account != account.label || !u.covered(&asked));
+                }
+                Err(error) => {
+                    failed += 1;
+                    // The kind only: the words may quote what the service answered (R-18).
+                    let kind = sync::error_kind(&error);
+                    tracing::warn!(kind, "the agent could not read a calendar");
+                }
+            }
+        }
+        if failed == self.accounts.len() {
+            return Err("no calendar could be read".to_owned());
+        }
+        // As each account was asked, so a list too long to send loses the same end.
+        let from = sync::local_midnight(asked.from, self.zone);
+        events.sort_by_key(|e: &FoundEvent| e.event.start);
+        if sync::newest_first(from, asked.to, self.now) {
+            events.reverse();
+        }
+        let (list, all) = self.list(&events);
+        whole &= all;
+        tracing::info!(
+            accounts = self.accounts.len(),
+            failed,
+            events = events.len(),
+            whole,
+            "the agent read the calendar"
+        );
+        let mut text = match (events.is_empty(), asked.words) {
+            (true, _) => {
+                "No event found. Only the main calendar of each account was searched.\n".to_owned()
+            }
+            (false, None) => "Events:\n".to_owned(),
+            (false, Some(_)) => "Events with those words in their title, description, place or \
+guests (which one is not said):\n"
+                .to_owned(),
+        };
+        text.push_str(&list);
+        if !whole {
+            self.seen.found().part = true;
+            text.push_str("There are more events than these.\n");
+        }
+        if unreadable > 0 {
+            text.push_str("Some events could not be read.\n");
+        }
+        if failed > 0 {
+            text.push_str("Another calendar of the user's could not be read.\n");
+        }
+        Ok(text)
+    }
+}

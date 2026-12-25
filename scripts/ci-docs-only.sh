@@ -20,6 +20,8 @@ while IFS= read -r path || [ -n "$path" ]; do
     # a document that is not listed here. CHANGELOG.md is read by upgrade_fixtures.rs when it
     # runs: a dated version needs its fixture (issue 994).
     docs/config-rollback.md | docs/results/2026-12-10-budgets-30-days.md | CHANGELOG.md) code=true ;;
+    # The agent's requests, read by crates/hyperme-core/tests/agent_door.rs (spec 922, AC-9).
+    specs/922-hyper-agent/requests.json) code=true ;;
     # Rust is code wherever it sits: `include!` and `#[path]` can reach it in any folder
     # (issue 711).
     *.rs) code=true ;;

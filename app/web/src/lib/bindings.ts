@@ -936,7 +936,10 @@ export type ChatThread_Deserialize = {
 	turns: number,
 	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
 	title?: string | null,
-	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	/**
+	 *  Tied to a mail thread, or the agent's: its turns show as plain text, links not live (spec
+	 *  381 R-27; spec 922, R-30).
+	 */
 	mail: boolean,
 };
 
@@ -950,7 +953,10 @@ export type ChatThread_Serialize = {
 	turns: number,
 	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
 	title: string | null,
-	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	/**
+	 *  Tied to a mail thread, or the agent's: its turns show as plain text, links not live (spec
+	 *  381 R-27; spec 922, R-30).
+	 */
 	mail: boolean,
 };
 
@@ -975,6 +981,8 @@ export type ChatTurn_Deserialize = {
 	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
 	 */
 	mail: boolean,
+	/**  Its thread is the agent's (spec 922, R-22, R-30): plain text too, and no Switch model. */
+	agent: boolean,
 };
 
 /**  One question and its answer. */
@@ -995,6 +1003,8 @@ export type ChatTurn_Serialize = {
 	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
 	 */
 	mail: boolean,
+	/**  Its thread is the agent's (spec 922, R-22, R-30): plain text too, and no Switch model. */
+	agent: boolean,
 };
 
 /**

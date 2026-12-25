@@ -20,7 +20,8 @@ pub struct ThreadView {
     pub turns: u32,
     /// A mail thread's sender and subject (spec 381 R-22): the list shows it for the question.
     pub title: Option<String>,
-    /// Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27).
+    /// Tied to a mail thread, or the agent's: its turns show as plain text, links not live (spec
+    /// 381 R-27; spec 922, R-30).
     pub mail: bool,
 }
 
@@ -33,7 +34,7 @@ impl From<Thread> for ThreadView {
             question: t.question,
             turns: u32::try_from(t.turns).unwrap_or(u32::MAX),
             title: t.title,
-            mail: t.mail,
+            mail: t.mail || t.agent,
         }
     }
 }
@@ -56,6 +57,8 @@ pub struct TurnView {
     /// Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
     /// Regenerate on a draft's line. Taken from the thread, not the page's list.
     pub mail: bool,
+    /// Its thread is the agent's (spec 922, R-22, R-30): plain text too, and no Switch model.
+    pub agent: bool,
 }
 
 impl From<Turn> for TurnView {
@@ -63,8 +66,8 @@ impl From<Turn> for TurnView {
         TurnView {
             id: t.id,
             asked_ms: t.asked_ms,
+            answer: t.shown_answer(),
             question: t.question,
-            answer: t.answer,
             state: match t.state {
                 TurnState::Asking => "asking",
                 TurnState::Answered => "answered",
@@ -75,6 +78,7 @@ impl From<Turn> for TurnView {
             model: t.model,
             has_audio: t.has_audio,
             mail: false,
+            agent: false,
         }
     }
 }
@@ -147,6 +151,14 @@ pub(crate) trait Threads {
     ) -> Result<(), String>;
 }
 
+/// What a new thread is, when it is not a plain question's.
+pub(crate) enum About {
+    /// A mail thread's summary (spec 381, R-22).
+    Mail(crate::mail_summary::Asked),
+    /// A request the router gave to the agent (spec 922, R-2).
+    Agent,
+}
+
 /// A turn about mail (spec 381, R-22, R-23): the thread read once the turn is kept, then the
 /// answers model with that read, wrapped, and no tools. The read lives only in this turn (R-14).
 pub(crate) struct MailTurn<'a> {
@@ -190,6 +202,21 @@ pub(crate) fn earlier_of(
     // Bounded like the thread itself (R-11), so a request never carries more (R-14).
     let skip = earlier.len().saturating_sub(MAX_TURNS - 1);
     earlier.into_iter().skip(skip).collect()
+}
+
+/// [`earlier_of`] for the agent, whose answer goes on while the next question is said: one not
+/// answered yet goes too, so "and before that?" has what it refers to (spec 922, R-2).
+pub(crate) fn earlier_or_asking(
+    turns: Vec<Turn>,
+    except: Option<i64>,
+) -> Vec<hyperme_core::chat::Earlier> {
+    let turns = turns.into_iter().map(|mut t| {
+        if t.state == TurnState::Asking {
+            t.answer = Some(hyperme_core::agent::request::UNANSWERED.to_owned());
+        }
+        t
+    });
+    earlier_of(turns.collect(), except)
 }
 
 impl Threads for AppHandle {
@@ -298,7 +325,7 @@ pub(crate) fn setup(
 /// question (moving the audio of `from`, the dictation it was spoken in), streams the answer to
 /// `on_text`, and keeps the answer or the failure in the thread. `except` is a turn the model
 /// does not see (Regenerate); `model` another model of the answers provider (Switch model,
-/// R-12). With `summary`, a new summary's first turn (spec 381, R-22). Returns the thread and
+/// R-12). With `about`, the first turn of a thread of its own kind. Returns the thread and
 /// the outcome for the card.
 #[allow(clippy::too_many_arguments)]
 async fn answer_any(
@@ -308,23 +335,23 @@ async fn answer_any(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     model: Option<&str>,
-    summary: Option<crate::mail_summary::Asked>,
+    about: Option<About>,
     on_thread: impl FnOnce(TurnKept),
-    on_text: impl FnMut(&str),
+    on_text: impl FnMut(&str) + Send,
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
-    // Spec 381 R-23a: every way to ask in a thread tied to a mail thread (typed, spoken,
-    // Regenerate, Switch model, Retry) re-reads the mail and offers no tools.
-    let mail = match (summary, thread) {
-        (Some(asked), _) => Some(asked),
-        (None, Some(id)) => crate::runtime::with_history(app, |h| h.mail_ref(id))?
-            .map(crate::mail_summary::Asked::FollowUp),
-        (None, None) => None,
-    };
-    if let Some(asked) = mail {
-        return crate::mail_summary::answer(
-            app, thread, except, question, from, model, asked, on_thread, on_text,
-        )
-        .await;
+    let kind = |id| crate::runtime::with_history(app, |h| kind_of(h, id));
+    match about_of(about, thread, model, kind)? {
+        Some(About::Agent) => {
+            return crate::agent::answer(app, thread, except, question, from, on_thread, on_text)
+                .await;
+        }
+        Some(About::Mail(asked)) => {
+            return crate::mail_summary::answer(
+                app, thread, except, question, from, model, asked, on_thread, on_text,
+            )
+            .await;
+        }
+        None => {}
     }
     let tools = AppTools(app.clone());
     run_question(
@@ -341,9 +368,41 @@ async fn answer_any(
     .await
 }
 
+/// What `thread` is about, as it is kept: the agent's, a mail thread's, or Chat's own (`None`).
+fn kind_of(
+    history: &hyperme_platform::history::SqliteHistory,
+    thread: i64,
+) -> Result<Option<About>, hyperme_core::traits::Error> {
+    if history.mark(thread)?.agent {
+        return Ok(Some(About::Agent));
+    }
+    let mail = history.mail_ref(thread)?;
+    Ok(mail.map(|mail| About::Mail(crate::mail_summary::Asked::FollowUp(mail))))
+}
+
+/// Who answers a question: a new thread's `about`, or what its `thread` is about (`kind`),
+/// whatever way it is asked (typed, spoken, Regenerate, Switch model, Retry). A mail thread
+/// re-reads the mail and offers no tools (spec 381 R-23a). The agent's thread goes to its model
+/// and no other (spec 922 R-22), so Switch model is refused there. `None`: Chat.
+fn about_of(
+    about: Option<About>,
+    thread: Option<i64>,
+    model: Option<&str>,
+    kind: impl FnOnce(i64) -> Result<Option<About>, String>,
+) -> Result<Option<About>, String> {
+    let about = match (about, thread) {
+        (None, Some(id)) => kind(id)?,
+        (about, _) => about,
+    };
+    if matches!(about, Some(About::Agent)) && model.is_some() {
+        return Err("This chat stays on the model set for Hyper".to_owned());
+    }
+    Ok(about)
+}
+
 /// The thread's line for a failure: what failed and who, never the provider's error body,
 /// which stays in the warnings file (review of PR 328).
-fn thread_message(message: &str) -> String {
+pub(crate) fn thread_message(message: &str) -> String {
     match message.find("HTTP ") {
         Some(at) => match message[at..].find(':') {
             Some(colon) => message[..at + colon].to_owned(),
@@ -362,11 +421,11 @@ pub(crate) struct TurnKept {
 
 /// A turn being answered. Dropped before it is settled, as when the card is closed while the
 /// answer streams, it is kept as cancelled (R-23), never left waiting.
-struct Pending<'a, T: Threads> {
-    threads: &'a T,
-    turn: i64,
-    root: Option<tracing::Span>,
-    settled: bool,
+pub(crate) struct Pending<'a, T: Threads> {
+    pub threads: &'a T,
+    pub turn: i64,
+    pub root: Option<tracing::Span>,
+    pub settled: bool,
 }
 
 impl<T: Threads> Drop for Pending<'_, T> {
@@ -629,8 +688,14 @@ impl hyperme_core::commands::questions::QuestionHandler for ChatQuestions {
     > {
         Box::pin(async move {
             use hyperme_core::commands::questions::Asked;
-            match ask_from_voice(&self.0, &question.text, question.dictation, &question.kept).await
-            {
+            let asked = ask_from_voice(
+                &self.0,
+                &question.text,
+                question.dictation,
+                &question.kept,
+                question.work_it_out,
+            );
+            match asked.await {
                 Ok(Spoken::Answered) => Asked::Answered,
                 Ok(Spoken::Failed(message)) => Asked::Failed {
                     message,
@@ -664,6 +729,11 @@ pub(crate) struct Slot {
     /// The thread the Chat page's answer is in, when the page holds the slot and asked in a
     /// thread it had open (#707).
     page_thread: Option<i64>,
+    /// The card's answer in the slot ends in Chat when another card takes its place, instead of
+    /// stopping: the agent's, once its turn is kept (spec 922, R-2).
+    goes_on: bool,
+    /// The answers whose card was replaced and which end in Chat.
+    going_on: Vec<std::sync::Arc<tokio::sync::Notify>>,
 }
 
 impl Slot {
@@ -683,12 +753,61 @@ impl Slot {
         card: bool,
         page_thread: Option<i64>,
     ) -> std::sync::Arc<tokio::sync::Notify> {
-        self.cancel();
+        match card {
+            true => self.replace(),
+            false => self.cancel(),
+        }
         let mine = std::sync::Arc::new(tokio::sync::Notify::new());
         self.current = Some(mine.clone());
         self.card = card;
         self.page_thread = page_thread;
+        self.goes_on = false;
         mine
+    }
+
+    /// The answer `mine`, if it still holds the slot, ends in Chat once its card is replaced.
+    pub(crate) fn let_go_on(&mut self, mine: &std::sync::Arc<tokio::sync::Notify>) {
+        self.goes_on = self.goes_on || (self.card && self.holds(mine));
+    }
+
+    /// What the page says of its answer that was cancelled: another took the slot, or nothing did
+    /// (the page left, its chat was deleted, or an account was disconnected).
+    fn why_stopped(&self) -> &'static str {
+        match self.current {
+            Some(_) => "Stopped: another answer started",
+            None => "Stopped",
+        }
+    }
+
+    /// Whether `mine` lost its card to another and ends in Chat.
+    fn goes_on(&self, mine: &std::sync::Arc<tokio::sync::Notify>) -> bool {
+        self.going_on
+            .iter()
+            .any(|a| std::sync::Arc::ptr_eq(a, mine))
+    }
+
+    /// Another card takes the place of the one the answer in flight streams into: the answer
+    /// goes on without a card, or stops.
+    fn replace(&mut self) {
+        if self.goes_on {
+            self.going_on.extend(self.current.take());
+        }
+        self.cancel();
+    }
+
+    /// [`Slot::replace`], when the answer in flight streams into the card.
+    pub(crate) fn replace_card(&mut self) {
+        if self.card {
+            self.replace();
+        }
+    }
+
+    /// Cancels every answer, those that go on without a card too.
+    pub(crate) fn cancel_all(&mut self) {
+        self.cancel();
+        for answer in self.going_on.drain(..) {
+            answer.notify_one();
+        }
     }
 
     /// Whether the Chat page's answer streams in `thread` now (#707): an answer card of that
@@ -699,14 +818,15 @@ impl Slot {
 
     /// Cancels the answer in flight, if any.
     pub(crate) fn cancel(&mut self) {
+        self.goes_on = false;
         if let Some(previous) = self.current.take() {
             previous.notify_one();
         }
     }
 
-    /// The answer card closed or was replaced: cancels the answer in flight only when it streams
-    /// into the card. An answer the Chat page took the slot for streams on (#707): the card that
-    /// closed was not its own.
+    /// The answer card closed: cancels the answer in flight only when it streams into the card. An
+    /// answer the Chat page took the slot for streams on (#707): the card that closed was not its
+    /// own.
     pub(crate) fn cancel_card(&mut self) {
         if self.card {
             self.cancel();
@@ -722,6 +842,7 @@ impl Slot {
 
     /// The answer holding `mine` ended: the slot is free, unless another took it since.
     pub(crate) fn done(&mut self, mine: &std::sync::Arc<tokio::sync::Notify>) {
+        self.going_on.retain(|a| !std::sync::Arc::ptr_eq(a, mine));
         if self
             .current
             .as_ref()
@@ -736,6 +857,8 @@ static IN_FLIGHT: std::sync::Mutex<Slot> = std::sync::Mutex::new(Slot {
     current: None,
     card: false,
     page_thread: None,
+    goes_on: false,
+    going_on: Vec::new(),
 });
 
 fn slot() -> std::sync::MutexGuard<'static, Slot> {
@@ -884,15 +1007,26 @@ fn after_last_card<T: Threads>(threads: &T, turn: i64, held: bool, spoken: Spoke
     Spoken::Cancelled
 }
 
-/// Stops the answer streaming, whichever: the page left, or a thread is being deleted.
+/// Stops the answer streaming, whichever: the page left.
 pub fn cancel_answer() {
     slot().cancel();
 }
 
-/// The answer card closed, or another card replaced it: an answer still streaming into the card
-/// stops, kept as cancelled; one the Chat page streams goes on (#707).
+/// Stops every answer, the agent's that go on without a card too: threads are being deleted.
+pub fn cancel_every_answer() {
+    slot().cancel_all();
+}
+
+/// The answer card closed: an answer still streaming into the card stops, kept as cancelled; one
+/// the Chat page streams goes on (#707).
 pub fn cancel_card_answer() {
     slot().cancel_card();
+}
+
+/// Something took the answer card's place: as [`cancel_card_answer`], but the agent's answer goes
+/// on and ends in Chat (spec 922, R-2).
+pub fn replace_card_answer() {
+    slot().replace_card();
 }
 
 /// The app a question was asked in, where ⌘↵ may paste its answer (review of PR 338).
@@ -906,16 +1040,22 @@ pub(crate) fn paste_allowed(target: Option<i32>, front: Option<i32>, secure: boo
 /// A spoken question from the router (spec 27 slice 8; spec 271, R-1 to R-6): a day question
 /// shows the day card (R-6); any other streams into the answer card, in the thread of the
 /// answer card on screen when there is one (R-5). The answer and any failure are kept in the
-/// thread either way.
+/// thread either way. One the router gave to the agent (`agent`; spec 922, R-2) goes on in that
+/// thread only when it is the agent's, and starts one of its own otherwise.
 pub async fn ask_from_voice(
     app: &AppHandle,
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     kept: &hyperme_core::commands::questions::Kept,
+    agent: bool,
 ) -> Result<Spoken, String> {
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
     let open = crate::runtime::open_answer_thread(app);
+    if agent {
+        let (open, about) = (agents_thread(app, open), Some(About::Agent));
+        return stream_into_card(app, open, None, question, from, kept, about, None).await;
+    }
     if open.is_none() && rows.is_day_question(question) {
         let answered = answer_day(app, question, from).await;
         if answered.is_ok() {
@@ -924,6 +1064,15 @@ pub async fn ask_from_voice(
         return answered.map(|_| Spoken::Answered);
     }
     stream_into_card(app, open, None, question, from, kept, None, None).await
+}
+
+/// `open` when it is the agent's thread: a request for the agent goes on there (spec 922, R-2).
+pub(crate) fn agents_thread(app: &AppHandle, open: Option<i64>) -> Option<i64> {
+    crate::runtime::with_history(app, |h| Ok(agents_of(h, open))).unwrap_or_default()
+}
+
+fn agents_of(history: &hyperme_platform::history::SqliteHistory, open: Option<i64>) -> Option<i64> {
+    open.filter(|id| history.mark(*id).is_ok_and(|mark| mark.agent))
 }
 
 /// A summary on the answer card (spec 381, R-22): a new Chat thread tied to its mail thread,
@@ -942,7 +1091,7 @@ pub async fn summary_into_card(
         words,
         from,
         &Default::default(),
-        Some(asked),
+        Some(About::Mail(asked)),
         None,
     )
     .await
@@ -956,7 +1105,24 @@ pub async fn summary_into_page(
     words: &str,
     asked: crate::mail_summary::Asked,
 ) -> Result<(i64, bool), String> {
-    ask_in_page(app, None, None, words, None, Some(asked)).await
+    ask_in_page(app, None, None, words, None, Some(About::Mail(asked))).await
+}
+
+/// A request typed after the name that the router gave to the agent (spec 922, R-2, R-6),
+/// answered in the page: in `thread` when it is the agent's, else in a new one. Returns the
+/// thread.
+pub async fn work_it_out(
+    app: &AppHandle,
+    thread: Option<i64>,
+    request: &str,
+) -> Result<i64, String> {
+    let thread = agents_thread(app, thread);
+    if let Some(id) = thread {
+        turn_limit(crate::runtime::with_history(app, |h| h.turns(id))?.len())?;
+    }
+    ask_in_page(app, thread, None, request, None, Some(About::Agent))
+        .await
+        .map(|(thread, _)| thread)
 }
 
 /// A follow-up typed in a mail thread that the router read as a question (spec 381, R-23):
@@ -1009,6 +1175,9 @@ struct CardStream<'a, P: AnswerPanel + ?Sized> {
     /// has shown since (#707).
     on_card: std::sync::Mutex<crate::pill::CardAt>,
     text: std::sync::Mutex<String>,
+    /// The engine no longer waits for this answer (the agent's, once its turn is kept): only the
+    /// card can say that it failed.
+    alone: std::sync::atomic::AtomicBool,
 }
 
 impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
@@ -1048,6 +1217,7 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
             turn: std::sync::atomic::AtomicI64::new(0),
             on_card,
             text: std::sync::Mutex::new(String::new()),
+            alone: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -1125,6 +1295,11 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
                 let why = short_failure(&error.message);
                 (AnswerState::Failed(why.clone()), Spoken::Failed(why))
             }
+            // Once the turn is kept, only keeping its end can fail; the thread says the same.
+            Err(_) if self.alone.load(Ordering::Relaxed) => {
+                let why = "The answer could not be saved".to_owned();
+                (AnswerState::Failed(why.clone()), Spoken::Failed(why))
+            }
             Err(message) => {
                 self.free();
                 return Err(message);
@@ -1133,11 +1308,31 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
         // Shown only while this answer holds the slot, then the slot is freed (#596). A card
         // closed or replaced just as the answer came has cancelled it: the answer counts as
         // stopped, and its turn is kept as cancelled (#707), so ⌘R never swaps the thread's
-        // answer after its card was closed.
-        let held = self.show(state);
+        // answer after its card was closed. The agent's, its card replaced, is whole in Chat.
+        let held = self.show(state) || self.goes_on();
         self.free();
         let spoken = after_last_card(threads, self.turn.load(Ordering::Relaxed), held, spoken);
         Ok((spoken, self.thread.load(Ordering::Relaxed)))
+    }
+
+    /// The turn is kept and the engine is free (spec 922, R-2). With `ends_in_chat`, the answer
+    /// goes on if another card takes this one's place.
+    fn alone(&self, ends_in_chat: bool) {
+        self.alone.store(true, std::sync::atomic::Ordering::Relaxed);
+        if !ends_in_chat {
+            return;
+        }
+        self.slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .let_go_on(&self.cancel);
+    }
+
+    fn goes_on(&self) -> bool {
+        self.slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .goes_on(&self.cancel)
     }
 
     fn free(&self) {
@@ -1160,7 +1355,7 @@ async fn stream_into_card(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     kept_question: &hyperme_core::commands::questions::Kept,
-    summary: Option<crate::mail_summary::Asked>,
+    about: Option<About>,
     serial: Option<u64>,
 ) -> Result<Spoken, String> {
     let Some(stream) = CardStream::begin(app, &IN_FLIGHT, &CARD_TURNS, thread, question, serial)
@@ -1171,6 +1366,11 @@ async fn stream_into_card(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+    // Spec 922 R-2: the agent's answer may take 20 s, so the engine is free once the turn is
+    // kept. With Keep chats off no thread outlives its card, so a replaced card stops it.
+    let agent = matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some();
+    let ends_in_chat =
+        agent && crate::runtime::config(app).is_ok_and(|config| config.history.keep_chats);
     let answer = answer_any(
         app,
         thread,
@@ -1178,10 +1378,16 @@ async fn stream_into_card(
         question,
         from,
         None,
-        summary,
+        about,
         |kept| {
-            kept_question.set();
+            match agent {
+                true => kept_question.set_and_go_on(),
+                false => kept_question.set(),
+            }
             stream.kept(kept);
+            if agent {
+                stream.alone(ends_in_chat);
+            }
         },
         |piece| stream.text(piece),
     );
@@ -1293,7 +1499,7 @@ async fn ask_in_page(
     except: Option<i64>,
     question: &str,
     model: Option<&str>,
-    summary: Option<crate::mail_summary::Asked>,
+    about: Option<About>,
 ) -> Result<(i64, bool), String> {
     use tauri_specta::Event as _;
     // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
@@ -1308,7 +1514,7 @@ async fn ask_in_page(
         question,
         None,
         model,
-        summary,
+        about,
         |kept| shown.store(kept.thread, std::sync::atomic::Ordering::Relaxed),
         |piece| {
             text.push_str(piece);
@@ -1328,7 +1534,7 @@ async fn ask_in_page(
     );
     let result = tokio::select! {
         result = answering => result,
-        () = cancel.notified() => return Err("Stopped: another answer started".to_owned()),
+        () = cancel.notified() => return Err(slot().why_stopped().to_owned()),
     };
     slot().done(&cancel);
     let (thread, outcome) = result?;
@@ -1449,11 +1655,14 @@ fn web_link(url: &str) -> Result<&str, String> {
 #[specta::specta]
 pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Result<(), String> {
     // Spec 381 R-27 (security review of PR 521): a mail thread's text is never a live link.
-    let mail = match thread {
-        Some(id) => crate::runtime::with_history(&app, |h| h.mail_ref(id))?,
-        None => None,
+    // Spec 922 R-30: nor is the agent's.
+    let (mail, agent) = match thread {
+        Some(id) => crate::runtime::with_history(&app, |h| {
+            Ok((h.mail_ref(id)?.is_some(), h.mark(id)?.agent))
+        })?,
+        None => (false, false),
     };
-    link_allowed(mail.is_some())?;
+    link_allowed(mail, agent)?;
     let url = web_link(&url)?;
     // Spec 1049 AC-10: under a scenario the rig records the checked address, as it would open.
     #[cfg(feature = "rig")]
@@ -1467,10 +1676,13 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
         .map_err(|e| e.to_string())
 }
 
-/// Whether a link from a thread may open: never from a mail thread (spec 381 R-27).
-fn link_allowed(mail: bool) -> Result<(), String> {
+/// Whether a link from a thread may open: never from a mail thread (spec 381 R-27), nor from the
+/// agent's (spec 922, R-30).
+fn link_allowed(mail: bool, agent: bool) -> Result<(), String> {
     if mail {
         Err("Links in a chat about mail do not open from HyperMe".to_owned())
+    } else if agent {
+        Err("Links in this chat do not open from HyperMe".to_owned())
     } else {
         Ok(())
     }
@@ -2114,7 +2326,8 @@ mod tests {
             let unlocked = body.find("\n    };\n").expect("the lock's block ends");
             assert!(
                 !body[unlocked..].contains("cancel_answer")
-                    && !body[unlocked..].contains("cancel_card_answer"),
+                    && !body[unlocked..].contains("cancel_card_answer")
+                    && !body[unlocked..].contains("replace_card_answer"),
                 "{head} cancels after its lock"
             );
             // #707: a card closed or replaced stops only an answer that streams into the card.
@@ -2272,7 +2485,7 @@ mod tests {
             now.1 = Some(card);
             shown(crate::pill::CardAt::at(now.0));
             if let Some((_, true)) = gone {
-                self.slot.lock().unwrap().cancel_card();
+                self.slot.lock().unwrap().replace_card();
             }
             true
         }
@@ -2487,6 +2700,155 @@ mod tests {
         assert_eq!(panel.shows(), Some(thinking("second?")));
     }
 
+    /// Spec 922 R-2 (review of PR 1413): a second question's card takes the place of the agent's,
+    /// whose answer goes on and is whole in Chat; closed (Esc), or its chat deleted, it stops.
+    #[test]
+    fn spec922_a_replaced_agent_answer_ends_in_chat() {
+        use super::{CardStream, Spoken, TurnKept};
+        use std::task::Poll;
+        let slot = Mutex::new(super::Slot::default());
+        let made = Mutex::new(std::collections::BTreeSet::new());
+        let panel = FakePanel::new(&slot);
+        let threads = store("spec922-replaced");
+        // How the first answer ends once `then` happened to its card, and its turn's state.
+        let ended = |then: &dyn Fn()| {
+            let (come, comes) = tokio::sync::oneshot::channel::<()>();
+            let (thread, turn) = threads.ask(None, "last lunch?", None).unwrap();
+            let first = CardStream::begin(&panel, &slot, &made, None, "last lunch?", None).unwrap();
+            let mut run = Box::pin(first.run(&threads, async {
+                first.kept(TurnKept { thread, turn });
+                first.alone(true);
+                comes.await.unwrap();
+                threads.answered(turn, "On Tuesday", "m").unwrap();
+                answered("On Tuesday")
+            }));
+            assert!(poll(run.as_mut()).is_pending());
+            then();
+            let _ = come.send(());
+            let Poll::Ready(Ok((spoken, _))) = poll(run.as_mut()) else {
+                panic!("the answer ended")
+            };
+            let state = threads.lock().unwrap().turns(thread).unwrap()[0].state;
+            (spoken, state)
+        };
+
+        let replace = || {
+            CardStream::begin(&panel, &slot, &made, None, "second?", None).unwrap();
+        };
+        assert_eq!(ended(&replace), (Spoken::Answered, TurnState::Answered));
+        assert_eq!(panel.shows(), Some(thinking("second?")), "its card stays");
+        assert!(slot.lock().unwrap().going_on.is_empty());
+
+        // Cancelled before it could answer: which of the two is polled first is not fixed, so
+        // only the card's end and the slot are asserted.
+        let close = || super::AnswerPanel::close_when(&panel, &mut |_| true);
+        assert_eq!(ended(&close).0, Spoken::Cancelled);
+        let deleted = || {
+            replace();
+            slot.lock().unwrap().cancel_all();
+        };
+        assert_eq!(ended(&deleted).0, Spoken::Cancelled);
+    }
+
+    /// Spec 922 R-2 (review of PR 1413): the agent's answer that cannot be saved says so on its
+    /// card, since the engine has gone and nobody else can. Chat's own still tells the engine.
+    #[test]
+    fn spec922_an_answer_not_saved_is_told_on_its_card() {
+        use super::{CardStream, Spoken, TurnKept};
+        use crate::pill::{AnswerState, answer_card};
+        use std::task::Poll;
+        let slot = Mutex::new(super::Slot::default());
+        let made = Mutex::new(std::collections::BTreeSet::new());
+        let panel = FakePanel::new(&slot);
+        let threads = store("spec922-not-saved");
+        let end = |agent: bool| {
+            let (thread, turn) = threads.ask(None, "last lunch?", None).unwrap();
+            let stream = CardStream::begin(&panel, &slot, &made, None, "last lunch?", None);
+            let stream = stream.unwrap();
+            let mut run = Box::pin(stream.run(&threads, async {
+                stream.kept(TurnKept { thread, turn });
+                if agent {
+                    stream.alone(true);
+                }
+                // The store fails as the answer is written.
+                Err("index: disk full".to_owned())
+            }));
+            let Poll::Ready(ended) = poll(run.as_mut()) else {
+                panic!("the answer ended")
+            };
+            (ended.map(|(spoken, _)| spoken), thread)
+        };
+        let why = "The answer could not be saved".to_owned();
+        let (ended, thread) = end(true);
+        assert_eq!(ended, Ok(Spoken::Failed(why.clone())));
+        assert_eq!(
+            panel.shows(),
+            Some(answer_card(thread, "last lunch?", AnswerState::Failed(why)))
+        );
+        assert!(slot.lock().unwrap().current.is_none());
+        assert_eq!(end(false).0, Err("index: disk full".to_owned()));
+    }
+
+    /// Review of PR 1413: the page says another answer started only when one did.
+    #[test]
+    fn a_stopped_page_answer_says_why() {
+        let mut slot = super::Slot::default();
+        slot.take_page(None);
+        slot.cancel_all();
+        assert_eq!(slot.why_stopped(), "Stopped");
+        slot.take_page(None);
+        slot.take_card();
+        assert_eq!(slot.why_stopped(), "Stopped: another answer started");
+    }
+
+    /// Spec 922 R-2 (review of PR 1413): a request for the agent goes on in the open thread only
+    /// when that thread is the agent's; Chat's, one gone, or none, starts a new one.
+    #[test]
+    fn spec922_a_request_goes_on_in_the_agents_open_thread() {
+        let threads = store("spec922-follow-up");
+        let (chat, _) = threads.ask(None, "Capital of Peru?", None).unwrap();
+        let (agents, _) = threads.ask(None, "When was my last lunch?", None).unwrap();
+        let mut store = threads.lock().unwrap();
+        store.mark_agent(agents).unwrap();
+        assert_eq!(super::agents_of(&store, Some(agents)), Some(agents));
+        for open in [Some(chat), Some(0), None] {
+            assert_eq!(super::agents_of(&store, open), None, "{open:?}");
+        }
+    }
+
+    /// Spec 922 R-22, R-48 (review of PR 1413): what is asked in the agent's thread goes to the
+    /// agent, switch on or off, and never to Chat's provider; off, the agent refuses it before
+    /// anything is read. Switch model is refused. Chat's threads and mail's go where they went.
+    #[test]
+    fn spec922_a_question_in_the_agents_thread_never_goes_to_chat() {
+        use super::About;
+        use crate::voice_commands::stand_in::with_agent;
+        let threads = store("spec922-routing");
+        let (agents, _) = threads.ask(None, "When was my last lunch?", None).unwrap();
+        let (chat, _) = threads.ask(None, "Capital of Peru?", None).unwrap();
+        let (mails, _) = threads.ask(None, "summarize the mail", None).unwrap();
+        let mail = hyperme_platform::history::MailRef {
+            account: "google:personal".to_owned(),
+            thread: "t-1".to_owned(),
+        };
+        threads.tie_mail(mails, &mail, "Offsite").unwrap();
+        threads.lock().unwrap().mark_agent(agents).unwrap();
+        let about = |thread: i64, model: Option<&str>| {
+            super::about_of(None, Some(thread), model, |id| {
+                super::kind_of(&threads.lock().unwrap(), id).map_err(|e| e.message)
+            })
+        };
+        assert!(matches!(about(agents, None), Ok(Some(About::Agent))));
+        assert!(about(agents, Some("another-model")).is_err());
+        assert!(matches!(about(chat, Some("another-model")), Ok(None)));
+        assert!(matches!(about(mails, None), Ok(Some(About::Mail(_)))));
+
+        assert!(crate::agent::fit(&with_agent(true)).is_ok());
+        for off in [with_agent(false), Config::default()] {
+            assert_eq!(crate::agent::fit(&off).err(), Some(crate::agent::OFF));
+        }
+    }
+
     /// #707, AC-5 (spec 271, R-20): with Keep chats off, an answer card closing takes its thread
     /// only when every turn in it a card made, while the page asks in it nothing and no other
     /// card of it shows. On the real store: the page answering in it; the page's answer ended
@@ -2597,15 +2959,36 @@ mod tests {
             message: None,
             model: None,
             has_audio: false,
+            used: Vec::new(),
+            // Shown under the answer, and never sent with it (spec 922, R-14).
+            note: Some("I could not read this calendar: studio.".to_owned()),
         };
+        assert_eq!(
+            super::TurnView::from(turn(1)).answer.as_deref(),
+            Some("A1\n\nI could not read this calendar: studio.")
+        );
         let earlier = super::earlier_of((1..=3).map(turn).collect(), Some(3));
         assert_eq!(
             earlier
                 .iter()
-                .map(|e| e.question.as_str())
+                .map(|e| (e.question.as_str(), e.answer.as_str()))
                 .collect::<Vec<_>>(),
-            ["Q1", "Q2"]
+            [("Q1", "A1"), ("Q2", "A2")]
         );
+        // The agent's thread sends one still being worked out too; a failed one stays out.
+        let still = |state| Turn {
+            answer: None,
+            state,
+            ..turn(2)
+        };
+        let earlier = |state| super::earlier_or_asking(vec![turn(1), still(state)], None);
+        let asking = earlier(TurnState::Asking);
+        assert_eq!(asking.len(), 2);
+        assert_eq!(
+            (asking[1].question.as_str(), asking[1].answer.as_str()),
+            ("Q2", hyperme_core::agent::request::UNANSWERED)
+        );
+        assert_eq!(earlier(TurnState::Failed).len(), 1);
         let many = super::earlier_of((1..=40).map(turn).collect(), None);
         assert_eq!(many.len(), super::MAX_TURNS - 1);
         assert_eq!(many[0].question, "Q22");
@@ -2875,13 +3258,30 @@ mod tests {
             .unwrap();
         let turns = threads.lock().unwrap().turns(thread).unwrap();
         assert!(
-            super::with_mail_flag(turns.clone(), true)
+            super::with_flags(turns.clone(), true, false)
                 .iter()
                 .all(|t| t.mail)
         );
-        assert!(super::with_mail_flag(turns, false).iter().all(|t| !t.mail));
-        assert!(super::link_allowed(true).is_err());
-        assert!(super::link_allowed(false).is_ok());
+        assert!(
+            super::with_flags(turns.clone(), false, false)
+                .iter()
+                .all(|t| !t.mail && !t.agent)
+        );
+        // Spec 922 R-22, R-30: the agent's thread, told apart from a mail thread.
+        assert!(
+            super::with_flags(turns, false, true)
+                .iter()
+                .all(|t| t.agent && !t.mail)
+        );
+        assert_eq!(
+            super::link_allowed(true, false).unwrap_err(),
+            "Links in a chat about mail do not open from HyperMe"
+        );
+        assert_eq!(
+            super::link_allowed(false, true).unwrap_err(),
+            "Links in this chat do not open from HyperMe"
+        );
+        assert!(super::link_allowed(false, false).is_ok());
     }
 
     /// Spec 381 AC-1 (R-1): a question with no mail turn takes the 0.2 path unchanged: the
@@ -2959,16 +3359,20 @@ pub fn chat_thread(app: AppHandle, thread: i64) -> Result<Option<ThreadView>, St
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_turns(app: AppHandle, thread: i64) -> Result<Vec<TurnView>, String> {
-    crate::runtime::with_history(&app, |h| Ok((h.turns(thread)?, h.mail_ref(thread)?)))
-        .map(|(turns, mail)| with_mail_flag(turns, mail.is_some()))
+    crate::runtime::with_history(&app, |h| {
+        Ok((h.turns(thread)?, h.mail_ref(thread)?, h.mark(thread)?))
+    })
+    .map(|(turns, mail, mark)| with_flags(turns, mail.is_some(), mark.agent))
 }
 
-/// Each turn marked with its thread's mail tie (spec 381 R-27).
-fn with_mail_flag(turns: Vec<Turn>, mail: bool) -> Vec<TurnView> {
+/// Each turn marked with its thread's mail tie (spec 381 R-27), and as the agent's (spec 922,
+/// R-22).
+fn with_flags(turns: Vec<Turn>, mail: bool, agent: bool) -> Vec<TurnView> {
     turns
         .into_iter()
         .map(|t| TurnView {
             mail,
+            agent,
             ..TurnView::from(t)
         })
         .collect()
@@ -2979,7 +3383,7 @@ fn with_mail_flag(turns: Vec<Turn>, mail: bool) -> Vec<TurnView> {
 #[specta::specta]
 pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
     // An answer streaming into it stops first, so it never writes into a deleted thread.
-    cancel_answer();
+    cancel_every_answer();
     crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))?;
     crate::mail_summary::prune(&app);
     Ok(())
@@ -2989,7 +3393,7 @@ pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_clear(app: AppHandle) -> Result<(), String> {
-    cancel_answer();
+    cancel_every_answer();
     crate::runtime::with_history_mut(&app, |h| h.clear_chats())?;
     crate::mail_summary::prune(&app);
     Ok(())

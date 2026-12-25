@@ -94,6 +94,28 @@ impl Tool {
             ToolSource::BuiltIn,
         )
     }
+
+    /// A read HyperMe gives the agent over a connector's own tool `tool`, under a name and with
+    /// fields of its own (spec 922, R-16); `None` when its schema does not compile. Whether it
+    /// may run is `agent::access`'s to say, by the connector's tool.
+    pub fn read_over(
+        connector: &str,
+        tool: &str,
+        name: &str,
+        description: &str,
+        schema: Value,
+    ) -> Option<Tool> {
+        Tool::new(
+            name.to_owned(),
+            description.to_owned(),
+            schema,
+            ToolClass::Read,
+            ToolSource::Connector {
+                connector: connector.to_owned(),
+                tool: tool.to_owned(),
+            },
+        )
+    }
 }
 
 /// A tool as an MCP server lists it (`tools/list`): what the client hands in.

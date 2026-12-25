@@ -402,7 +402,10 @@ impl Config {
             config.legacy_models = true;
         }
         for name in config.models.keys() {
-            if name != DEFAULT_MODEL && !Task::ALL.iter().any(|t| t.key() == name) {
+            if name != DEFAULT_MODEL
+                && name != Task::Agent.key()
+                && !Task::ALL.iter().any(|t| t.key() == name)
+            {
                 let key = format!("{MODELS}.{name}");
                 config.unknown.push(UnknownKey {
                     line: unknown_line(text, &key),

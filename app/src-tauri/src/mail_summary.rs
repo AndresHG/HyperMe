@@ -902,7 +902,8 @@ mod app {
                 crate::runtime::command_from_box(app, *step, card);
                 Ok(in_mail.thread)
             }
-            crate::voice_commands::Typed::Chat => {
+            // The door to the agent is never offered in a mail thread (spec 922, R-6).
+            crate::voice_commands::Typed::Chat | crate::voice_commands::Typed::WorkItOut => {
                 crate::chats::ask_in_thread(app, in_mail.thread, text).await
             }
             crate::voice_commands::Typed::Failed(why) => Err(why),

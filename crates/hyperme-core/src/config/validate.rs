@@ -360,15 +360,21 @@ impl Config {
                 )?;
             }
         }
-        for task in Task::ALL {
+        // The agent's only when it is set: it never takes the default (spec 922, R-45).
+        let agent = self
+            .models
+            .contains_key(Task::Agent.key())
+            .then_some(Task::Agent);
+        for task in Task::ALL.into_iter().chain(agent) {
             let t = self.task(task);
             let key = |field: &str| format!("{}.{field}", t.section);
-            // Commands call tools, so they need a provider that does tasks. Chat and email ask
+            // Commands and the agent call tools, so they need a provider that does tasks. Chat and email ask
             // in words, as `[answers]` did on any cleanup provider (the server on this Mac, one
             // added in Settings), so either role will do.
+            let calls_tools = matches!(task, Task::Commands | Task::Agent);
             let fits = |entry: &ProviderEntry| {
                 entry.roles.contains(&Role::Commands)
-                    || (task != Task::Commands && entry.roles.contains(&Role::Cleanup))
+                    || (!calls_tools && entry.roles.contains(&Role::Cleanup))
             };
             let entry = match self.providers.get(&t.provider) {
                 Some(entry) if fits(entry) => entry,
@@ -414,7 +420,7 @@ impl Config {
             let listed = entry.models.iter().find(|m| m.id == t.model);
             // R-25: a model the catalogue lists as not calling tools cannot run commands. A model
             // it does not list is the user's to test (Settings says so).
-            if task == Task::Commands
+            if calls_tools
                 && let Some(model) = listed
                 && !model.tools
             {

@@ -666,6 +666,8 @@ pub struct FakeEdits {
     pub commands: Option<FakeCommands>,
     /// A mail thread's answer card is on screen (spec 381 R-23).
     pub in_mail: bool,
+    /// The agent's door is open: a question goes to the command handler first (spec 922 R-2a).
+    pub door: bool,
 }
 
 impl FakeEdits {
@@ -678,14 +680,17 @@ impl FakeEdits {
             questions: None,
             commands: None,
             in_mail: false,
+            door: false,
         }
     }
 }
 
-/// A [`FakeCommands`] that says whether a mail thread's answer card is open (spec 381 R-23).
+/// A [`FakeCommands`] that says whether a mail thread's answer card is open (spec 381 R-23), and
+/// whether questions come to it first (spec 922 R-2a).
 struct MailAware {
     inner: FakeCommands,
     in_mail: bool,
+    door: bool,
 }
 
 impl hyperme_core::commands::handler::CommandHandler for MailAware {
@@ -700,6 +705,10 @@ impl hyperme_core::commands::handler::CommandHandler for MailAware {
 
     fn in_mail_thread(&self) -> bool {
         self.in_mail
+    }
+
+    fn routes_question(&self, _: &str) -> bool {
+        self.door
     }
 }
 
@@ -738,11 +747,13 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
 }
 
 /// A question handler that logs what it is asked and answers `answer`; `None` never answers.
-/// `holds` sets the question's kept flag first, as Chat does once its thread holds it.
+/// `holds` sets the question's kept flag first, as Chat does once its thread holds it (and
+/// lets the agent's answer go on). An answer that `takes` time logs "question answered" when it comes.
 pub struct FakeQuestions {
     pub log: Log,
     pub answer: Option<hyperme_core::commands::questions::Asked>,
     pub holds: bool,
+    pub takes: Duration,
 }
 
 impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
@@ -753,16 +764,40 @@ impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
         Box<dyn std::future::Future<Output = hyperme_core::commands::questions::Asked> + Send + '_>,
     > {
         self.log.push(format!(
-            "question: {} | id {:?} | selection {:?} | app {:?}",
-            question.text, question.dictation, question.selection, question.app
+            "question: {} | id {:?} | selection {:?} | app {:?}{}",
+            question.text,
+            question.dictation,
+            question.selection,
+            question.app,
+            if question.work_it_out { " | agent" } else { "" }
         ));
         if self.holds {
-            question.kept.set();
+            match question.work_it_out {
+                true => question.kept.set_and_go_on(),
+                false => question.kept.set(),
+            }
+        }
+        /// Says when the handler's future is dropped with no answer given.
+        struct Dropped<'a>(&'a Log, bool);
+        impl Drop for Dropped<'_> {
+            fn drop(&mut self) {
+                if self.1 {
+                    self.0.push("question dropped");
+                }
+            }
         }
         let answer = self.answer.clone();
         Box::pin(async move {
+            let mut dropped = Dropped(&self.log, true);
+            if !self.takes.is_zero() {
+                sleep(self.takes).await;
+                self.log.push("question answered");
+            }
             match answer {
-                Some(answer) => answer,
+                Some(answer) => {
+                    dropped.1 = false;
+                    answer
+                }
                 None => std::future::pending().await,
             }
         })
@@ -1021,6 +1056,7 @@ impl Harness {
                         Arc::new(MailAware {
                             inner: commands,
                             in_mail: edits.in_mail,
+                            door: edits.door,
                         }),
                     ),
                 ));

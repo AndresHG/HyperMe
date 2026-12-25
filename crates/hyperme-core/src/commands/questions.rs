@@ -17,16 +17,30 @@ use crate::traits::DictationId;
 /// knows it even when it drops the handler's future on Esc or at the [`BACKSTOP`]: it then
 /// discards the history entry instead of keeping a second copy for Retry (review of PR 338).
 #[derive(Debug, Clone, Default)]
-pub struct Kept(Arc<AtomicBool>);
+pub struct Kept {
+    held: Arc<AtomicBool>,
+    goes_on: Arc<AtomicBool>,
+}
 
 impl Kept {
     /// The handler holds the question now.
     pub fn set(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.held.store(true, Ordering::SeqCst);
     }
 
     pub fn get(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.held.load(Ordering::SeqCst)
+    }
+
+    /// [`Kept::set`], and the answer goes on without the engine, which is free to record again:
+    /// the agent's, which may take 20 s (spec 922, R-2).
+    pub fn set_and_go_on(&self) {
+        self.set();
+        self.goes_on.store(true, Ordering::SeqCst);
+    }
+
+    pub fn goes_on(&self) -> bool {
+        self.goes_on.load(Ordering::SeqCst)
     }
 }
 
@@ -55,6 +69,8 @@ pub struct Question {
     pub app: Option<String>,
     /// The handler sets it once its thread holds the question.
     pub kept: Kept,
+    /// The router gave it to the agent, not to Chat (spec 922, R-2).
+    pub work_it_out: bool,
 }
 
 /// How the question ended, for the pill, and whether the handler kept it.
@@ -87,7 +103,9 @@ pub const BACKSTOP: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Answers a question. Implemented in the app; tests use fakes. Esc on the pill drops the
 /// future, which cancels the question; so does the engine's [`BACKSTOP`]. A dropped question
-/// counts as kept only if the handler set [`Question::kept`] before it was dropped.
+/// counts as kept only if the handler set [`Question::kept`] before it was dropped. One kept with
+/// [`Kept::set_and_go_on`] goes on by itself: from then on only the handler's own cancel, or the
+/// backstop, ends it.
 pub trait QuestionHandler: Send + Sync {
     fn ask(&self, question: Question) -> Pin<Box<dyn Future<Output = Asked> + Send + '_>>;
 }

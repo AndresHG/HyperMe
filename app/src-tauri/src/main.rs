@@ -5,6 +5,8 @@
 //! providers and devices to it and shows its states in the pill and the menu.
 
 #[cfg(target_os = "macos")]
+mod agent;
+#[cfg(target_os = "macos")]
 mod approvals;
 // Spec 391, slice 4: the quick sheet's ask box.
 #[cfg(target_os = "macos")]

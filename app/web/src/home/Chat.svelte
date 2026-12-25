@@ -65,6 +65,8 @@
   // show as plain text with no live link.
   // Taken from the open thread's own turns, never the list, which a search may leave it out of.
   const mail = $derived(turns.some((t) => t.mail));
+  // The agent's thread (spec 922 R-22, R-30): plain text too, and it stays on the agent's model.
+  const agent = $derived(turns.some((t) => t.agent));
 
   // The newest load, so ↵ in the list can wait for a search already sent (review of PR 511).
   let loading: Promise<void> = Promise.resolve();
@@ -482,18 +484,18 @@
       {/if}
       <div class="turns">
         {#each turns as t, i (t.id)}
-          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail} onlink={openLink}>
+          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail || agent} onlink={openLink}>
             {#snippet actions()}
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
               {#if i === turns.length - 1 && !(mail && DRAFT_LINES.includes(t.answer ?? ''))}
                 <Button size="small" variant="borderless" onclick={() => regenerate(null)}>Regenerate</Button>
-                <Button size="small" variant="borderless" onclick={switchModel}>Switch model…</Button>
+                {#if !agent}<Button size="small" variant="borderless" onclick={switchModel}>Switch model…</Button>{/if}
               {/if}
             {/snippet}
           </Turn>
         {/each}
         {#if asking && (asking.thread === open || (asking.from === null && open === null))}
-          <Turn pending question={asking.question} answer={asking.text} plain={mail} onlink={openLink} />
+          <Turn pending question={asking.question} answer={asking.text} plain={mail || agent} onlink={openLink} />
         {/if}
       </div>
     </div>

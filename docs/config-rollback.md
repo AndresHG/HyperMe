@@ -23,4 +23,6 @@ Your dictation, speech, cleanup, history, timing, task, provider and connector s
 
 One exception from 327 on: the `[connectors]` block stays strict, because saving a connector rewrites that whole block and would drop a line it does not know. A connector setting from a newer build stops an older one with "unknown field". Remove that line.
 
+Hyper's own chats ([spec 922](../specs/922-hyper-agent/spec.md)) need no line removed, but an older build does not know their mark: it shows them as plain chats, so a follow-up there sends the answers, which may hold what was read from your calendar, to Chat's model. Delete those chats first if you do not want that.
+
 To check, open the older build. If it still stops, its message names the line it does not know: remove that line too.

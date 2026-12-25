@@ -17,6 +17,23 @@ impl Config {
             && own.endpoint == self.endpoint_of(&provider, default.endpoint.as_deref())
     }
 
+    /// The agent's model, or `None` when Hyper may not work things out: the switch is off (spec
+    /// 922, R-48), `[models.agent]` names no model, or the one it names has not passed the run at
+    /// that level (R-7), calls no tools, or has no price to stop it by (R-47).
+    pub fn agent(&self) -> Option<AgentModel> {
+        if !self.commands.work_it_out {
+            return None;
+        }
+        let named = self.models.get(Task::Agent.key())?;
+        named.provider.as_ref().and(named.model.as_ref())?;
+        let task = self.task(Task::Agent);
+        let model = self.listed_model(&task.provider, &task.model)?;
+        let level = task.reasoning.as_deref().unwrap_or_default();
+        let fit = model.tools && model.agent.iter().any(|fit| fit.reasoning == level);
+        let prices = crate::cost::TokenPrices::of(model).filter(|_| fit)?;
+        Some(AgentModel { task, prices })
+    }
+
     /// The provider, model, endpoint and reasoning level `task` uses (R-20 to R-21c): its
     /// override when it names a provider and model, else `[models.default]`, else the default
     /// file's.
