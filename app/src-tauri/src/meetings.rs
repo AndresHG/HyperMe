@@ -2014,7 +2014,121 @@ mod tests {
             let mut call = kept(meeting(MeetingCleanup::Cloud), vec![]);
             call.meeting.sound = sound;
             call.has_sound = file;
-            assert_eq!(page(&call, &config("cloud", ""), None).has_sound, there);
+            let shown = page(&call, &config("cloud", ""), None);
+            assert_eq!(shown.has_sound, there);
+            assert_eq!(shown.sound_gone, sound == Sound::Gone);
+        }
+    }
+
+    /// AC-19 (R-49): the list says how long a meeting lasted, in seconds.
+    #[test]
+    fn the_list_says_how_long_it_lasted() {
+        let call = meeting(MeetingCleanup::Cloud);
+        assert_eq!(listed(&call, &[], false).lasted, 30 * 60);
+    }
+
+    /// AC-19 (R-25): a text that is there stays in sight when a later reading of it fails or is cut
+    /// off, and its notes can still be made. With no text there is nothing to make them from.
+    #[test]
+    fn a_later_reading_that_fails_leaves_the_text() {
+        let cloud = config("cloud", "");
+        for (state, reading, says, offered) in [
+            (StepState::Failed, Some(1), "text", true),
+            (StepState::CutOff, Some(1), "text", true),
+            (StepState::Failed, None, "read_failed", false),
+            (StepState::Waiting, None, "to_read", false),
+        ] {
+            let call = Meeting {
+                reading,
+                ..meeting(MeetingCleanup::Cloud)
+            };
+            let steps = vec![step_line(Step::Read, state, true)];
+            let shown = page(&kept(call, steps), &cloud, None);
+            assert_eq!(shown.state, says, "{state:?}, {reading:?}");
+            assert_eq!(!shown.button.is_empty(), offered, "{state:?}, {reading:?}");
+        }
+    }
+
+    /// AC-17 (R-42): a meeting with no words is offered for deletion however long it was.
+    #[test]
+    fn a_meeting_with_no_words_is_offered_for_deletion() {
+        let empty = vec![step_line(Step::Read, StepState::Empty, true)];
+        let call = kept(meeting(MeetingCleanup::Cloud), empty);
+        let shown = page(&call, &config("cloud", ""), None);
+        assert_eq!(shown.worthless, "no_words");
+    }
+
+    /// AC-18: what the user forgot leaves no empty line in the text; the rest of it shows.
+    #[test]
+    fn forgotten_words_do_not_show() {
+        let said = open_item(Owner::Me, ItemState::Proposed, None)
+            .turns
+            .remove(0);
+        let forgotten = Turn {
+            id: TurnId(8),
+            raw: String::new(),
+            erased: true,
+            ..said.clone()
+        };
+        let mut call = kept(meeting(MeetingCleanup::Cloud), vec![]);
+        call.turns = vec![said, forgotten];
+        let shown = page(&call, &config("cloud", ""), None);
+        let turns: Vec<_> = shown.turns.iter().map(|turn| turn.id).collect();
+        assert_eq!(turns, [7]);
+    }
+
+    /// AC-19, AC-38: the page has each step with how it went, who did it by name and how many lines
+    /// were left out. A step that is not built (R-45) does not show.
+    #[test]
+    fn the_page_says_how_each_step_went() {
+        let notes = StepLine {
+            service: "groq".into(),
+            left_out: 2,
+            ..step_line(Step::Notes, StepState::Done, true)
+        };
+        let clean = step_line(Step::Clean, StepState::Waiting, true);
+        let cut = step_line(Step::Read, StepState::CutOff, true);
+        let config = config("cloud", "");
+        let call = kept(meeting(MeetingCleanup::Cloud), vec![cut, clean, notes]);
+        let shown = page(&call, &config, None).steps;
+        let shown: Vec<_> = shown
+            .iter()
+            .map(|s| (s.step, s.state, s.left_out))
+            .collect();
+        assert_eq!(shown, [("read", "failed", 0), ("notes", "done", 2)]);
+        let name = &config.provider("groq").unwrap().name;
+        assert_eq!(page(&call, &config, None).steps[1].by, *name);
+    }
+
+    /// AC-38: what came of a press reaches the page by the key that it has a sentence for.
+    #[test]
+    fn a_press_says_what_came_of_it() {
+        for (pressed, key) in [
+            (Pressed::Ran, "ran"),
+            (Pressed::AlreadyRunning, "already_running"),
+            (Pressed::OtherButton, "other_button"),
+            (Pressed::NothingToRead, "nothing_to_read"),
+            (Pressed::NoRecognizer, "no_recognizer"),
+        ] {
+            assert_eq!(said(pressed), key);
+        }
+    }
+
+    /// AC-20: a step that failed says what the user can do about it, and nothing of what the
+    /// service answered, which may hold words of the meeting.
+    #[test]
+    fn a_failure_is_said_in_our_words() {
+        for (kind, says) in [
+            (ErrorKind::Auth, "Check it in Settings."),
+            (ErrorKind::Network, "Check the connection."),
+            (ErrorKind::Busy, "Try again later."),
+            (ErrorKind::Limited, "Try again later."),
+            (ErrorKind::Other, "It did not work. Try again."),
+        ] {
+            let message = "the orange boat".into();
+            let shown = why(&Error { kind, message });
+            assert!(shown.ends_with(says), "{kind:?}: {shown}");
+            assert!(!shown.contains("orange boat"));
         }
     }
 
@@ -2113,6 +2227,16 @@ mod tests {
         assert_eq!(line(&unknown, &guests).unwrap().owner, "");
         let removed = open_item(Owner::Me, ItemState::Removed, None);
         assert_eq!(line(&removed, &guests), None);
+    }
+
+    /// AC-25: an item shows as accepted once it became a to-do, and not before, or nobody could
+    /// accept it.
+    #[test]
+    fn an_item_shows_whether_it_was_accepted() {
+        for (state, accepted) in [(ItemState::Proposed, false), (ItemState::Accepted, true)] {
+            let shown = line(&open_item(Owner::Me, state, None), &[]).unwrap();
+            assert_eq!(shown.accepted, accepted, "{state:?}");
+        }
     }
 
     /// AC-25: an accepted item is an ordinary to-do, with the user's words, its day, and no origin.
