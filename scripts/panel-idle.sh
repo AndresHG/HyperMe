@@ -4,6 +4,7 @@
 # and the native one in turns, in one sitting on one machine.
 #
 #   scripts/panel-idle.sh [--rounds N] [--seconds N] [--settle N] [--out FILE] RIG_BINARY WORK_DIR
+#   scripts/panel-idle.sh --reopen [--settle N] [--out FILE] RIG_BINARY WORK_DIR
 #
 # It is a rig build of the commit, not the released app, so Hyper alone, the web panel and the native
 # panel are all read from that one build and compared with each other only.
@@ -32,8 +33,16 @@
 # the owner's display, whose pixels are twice as dense each way. A rig build runs only on a
 # GitHub-hosted Mac, and so does this script.
 #
+# --reopen asks another question: does what the native panel leaves grow with each opening? One start,
+# made as above: the footprint of Hyper alone, then the panel opened and closed 100 times by the same
+# click, a second open and a second closed each time, and the footprint 30 s after closes 1, 10, 50 and
+# 100. The rule, written before the first run (the coordinator, 25 December 2026): a leak (exit 1) is
+# over 1 MB of growth from close 10 to close 100, or a rise at every reading. Exit 2, not measured,
+# when a reading is missing or was not of the same processes. It says nothing of R-20's 2 MB.
+#
 # HM_PANEL_SAMPLER (scripts/test-panel-idle.sh) stands in for a round: called with SIDE and N, it
-# prints what one round prints: "alone_kib open_kib after_kib alone_cpu_pct open_cpu_pct".
+# prints what one round prints: "alone_kib open_kib after_kib alone_cpu_pct open_cpu_pct". With --reopen
+# it is called with "reopen 1" and prints "alone_kib close1_kib close10_kib close50_kib close100_kib".
 set -eu
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,12 +57,14 @@ rounds=3
 seconds=100
 settle=30
 out=""
+reopen=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --rounds) rounds="$2"; shift 2 ;;
     --seconds) seconds="$2"; shift 2 ;;
     --settle) settle="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
+    --reopen) reopen=1; shift ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -135,11 +146,11 @@ no_card() {
   [ "$(grep -c '^workdays = ' "$1")" = 1 ] && grep -qxF "workdays = [\"$day\"]" "$1"
 }
 
-# real_round SIDE N: one measured start of the app, in WORK_DIR/SIDE-N. Prints the five numbers, or the
-# reason it was not measured.
-real_round() {
+# start_measured SIDE NAME: the measured start of the app, in WORK_DIR/NAME, settled; sets `pid`, `marks`
+# and `url`. Fails with the reason printed.
+start_measured() {
   side=$1
-  d="$work/$side-$2"
+  d="$work/$2"
   mkdir -p "$d"
   d=$(cd "$d" && pwd)
   marks="$d/marks.tsv"
@@ -163,15 +174,21 @@ TOML
   while [ ! -s "$d/data/config.toml" ] && [ $n -lt 40 ]; do sleep 0.5; n=$((n + 1)); done
   sleep 5
   stop
-  no_card "$d/data/config.toml" || { echo "the morning card could not be moved off today"; return 0; }
+  no_card "$d/data/config.toml" || { echo "the morning card could not be moved off today"; return 1; }
   # The panel's two quiet minutes (R-8) would end inside the reading: ten here.
   HYPERME_NATIVE_PANEL=$native HYPERME_RIG_SHEET_IDLE_MS=600000 HYPERME_NO_WALKTHROUGH=1 \
     HYPERME_PERF_LOG="$marks" HYPERME_RIG="$d/scenario.toml" "$binary" > "$d/app.out" 2>&1 &
   pid=$!
   sleep "$settle"
   port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "$d/data/config.toml" 2> /dev/null | head -1)
-  [ -n "$port" ] || { stop; echo "the rig did not answer"; return 0; }
+  [ -n "$port" ] || { stop; echo "the rig did not answer"; return 1; }
   url="http://127.0.0.1:$port"
+}
+
+# real_round SIDE N: one measured start, in WORK_DIR/SIDE-N. Prints the five numbers, or the reason it
+# was not measured.
+real_round() {
+  start_measured "$1" "$1-$2" || return 0
   alone=$(reading)
   if is_open "$marks" "$side"; then alone=""; fi
   [ -n "$alone" ] || { stop; echo "no reading of Hyper alone"; return 0; }
@@ -190,6 +207,90 @@ TOML
   [ -n "$after" ] || { echo "no reading after the close"; return 0; }
   echo "${alone#* } ${open#* } $after ${alone% *} ${open% *}"
 }
+
+# reopen_reading NAME: adds the footprint now to `line`, and each process's own to processes.tsv; fails
+# with no reading, or one of other processes than the first.
+reopen_reading() {
+  now_pids=$(processes)
+  [ -n "$now_pids" ] || { echo "no reading at $1"; return 1; }
+  [ "${first_pids:=$now_pids}" = "$now_pids" ] || { echo "other processes at $1: '$now_pids', not '$first_pids'"; return 1; }
+  k=$(footprint_now "$now_pids")
+  [ -n "$k" ] || { echo "no reading at $1"; return 1; }
+  for p in $now_pids; do printf '%s\t%s\t%s\n' "$1" "$p" "$(hm_footprint_exact_kib "$p")"; done >> "$d/processes.tsv"
+  line="$line $k"
+}
+
+# reopen_round: one start, 100 openings. Prints the five footprints, or the reason it was not measured.
+reopen_round() {
+  start_measured native reopen || return 0
+  line=""
+  first_pids=""
+  if is_open "$marks" native; then stop; echo "the panel was open before the first click"; return 0; fi
+  reopen_reading "alone" || { stop; return 0; }
+  closes=0
+  while [ $closes -lt 100 ]; do
+    code=$(click "$url") || true
+    wait_until open "$marks" native || { stop; echo "opening $((closes + 1)): the panel did not open (the click answered ${code:-nothing})"; return 0; }
+    sleep 1
+    code=$(click "$url") || true
+    wait_until shut "$marks" native || { stop; echo "opening $((closes + 1)): the panel did not close (the click answered ${code:-nothing})"; return 0; }
+    closes=$((closes + 1))
+    case $closes in
+      1 | 10 | 50 | 100)
+        sleep 30
+        reopen_reading "close $closes" || { stop; return 0; }
+        if is_open "$marks" native; then stop; echo "the panel opened during the reading of close $closes"; return 0; fi ;;
+      *) sleep 1 ;;
+    esac
+  done
+  stop
+  echo "${line# }"
+}
+
+if [ "$reopen" = 1 ]; then
+  if [ -n "${HM_PANEL_SAMPLER:-}" ]; then
+    line=$("$HM_PANEL_SAMPLER" reopen 1)
+  else
+    # Not in a subshell: `pid` must reach the trap.
+    reopen_round > "$work/round.txt"
+    line=$(cat "$work/round.txt")
+  fi
+  if ! echo "$line" | awk 'NF != 5 { exit 1 } { for (i = 1; i <= 5; i++) if ($i !~ /^[0-9]+$/) exit 1 }'; then
+    echo "NOT MEASURED: ${line:-no reading}" >&2
+    exit 2
+  fi
+  report=$(echo "$line" | awk '
+    function mb(k) { return sprintf("%.2f MB", k / 1024) }
+    {
+      split("- 1 10 50 100", at, " ")
+      print "| Closes | Memory | Over Hyper alone | Since the reading before |"
+      print "| --- | --- | --- | --- |"
+      printf "| none yet (Hyper alone) | %s | | |\n", mb($1)
+      rises = 1
+      for (i = 2; i <= 5; i++) {
+        printf "| %s | %s | %+.2f MB | %+d KiB |\n", at[i], mb($i), ($i - $1) / 1024, $i - $(i - 1)
+        if (i > 2 && $i <= $(i - 1)) rises = 0
+      }
+      grew = $5 - $3
+      printf "\nFrom close 10 to close 100: %+d KiB\n\n", grew
+      if (grew > 1024) why = "; over 1 MB from close 10 to close 100"
+      if (rises) why = why "; a rise at every reading"
+      print (why == "" ? "verdict: FLAT" : "verdict: RISING (" substr(why, 3) ")")
+    }')
+  full="# The quick panel opened 100 times: does its memory grow? (#1458), $(date +%Y-%m-%d)
+
+- Machine: $(sysctl -n hw.model 2> /dev/null || uname -m), macOS $(sw_vers -productVersion 2> /dev/null || uname -r), GitHub-hosted
+- Build: one rig build of commit ${GITHUB_SHA:-unknown}, not the released app
+- One start, the native panel; $settle s to settle, 30 s before each reading; no pointer or key event posted; the morning card moved to another day
+- Memory: the footprint of the app and its WebKit helpers together
+- A leak, by the rule written before the run: over 1 MB from close 10 to close 100, or a rise at every reading
+
+$report"
+  printf '%s\n' "$full"
+  if [ -n "$out" ]; then mkdir -p "$(dirname "$out")"; printf '%s\n' "$full" > "$out"; fi
+  case "$report" in *"verdict: FLAT"*) exit 0 ;; esac
+  exit 1
+fi
 
 results="$work/rounds.tsv"
 : > "$results"

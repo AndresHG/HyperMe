@@ -17,10 +17,11 @@ SH
 chmod +x "$work/sampler"
 export SAMPLES="$work"
 
-# expect NAME EXIT WORDS: runs the script on the two sides' files; its exit and its words.
+# expect NAME EXIT WORDS [OPTION]: runs the script on the sides' files; its exit and its words.
 expect() {
   code=0
-  HM_PANEL_SAMPLER="$work/sampler" sh "$here/panel-idle.sh" --out "$work/report.md" none "$work/run" > "$work/out" 2>&1 || code=$?
+  # shellcheck disable=SC2086 # no option, or one
+  HM_PANEL_SAMPLER="$work/sampler" sh "$here/panel-idle.sh" ${4:-} --out "$work/report.md" none "$work/run" > "$work/out" 2>&1 || code=$?
   if [ "$code" = "$2" ] && grep -qF -- "$3" "$work/out"; then echo "ok: $1"
   else echo "FAIL: $1 (exit $code, not $2 with '$3')" >&2; cat "$work/out" >&2; failures=$((failures + 1)); fi
 }
@@ -63,6 +64,24 @@ native "$good" "$good"
 expect "a missing round is not measured" 2 "NOT MEASURED: round 3, native: no reading"
 native "60000 68000 0.01 0.02" "$good" "$good"
 expect "four numbers are not a round" 2 "NOT MEASURED: round 1, native"
+
+# --reopen: "alone close1 close10 close50 close100", in KiB.
+reopened() { rm -f "$work/report.md"; printf '%s\n' "$1" > "$work/reopen"; }
+reopened "52000 55200 55300 55280 55310"
+expect "the same few MB after 100 openings are flat" 0 "verdict: FLAT" --reopen
+grep -q "verdict: FLAT" "$work/report.md" || { echo "FAIL: --reopen --out has no verdict" >&2; failures=$((failures + 1)); }
+reopened "52000 55200 55300 56400 56324"
+expect "exactly 1 MB from close 10 to close 100" 0 "verdict: FLAT" --reopen
+reopened "52000 55200 55300 56400 56325"
+expect "1 KiB over 1 MB" 1 "verdict: RISING (over 1 MB from close 10 to close 100)" --reopen
+reopened "52000 55200 55216 55232 55248"
+expect "a small rise at every reading" 1 "verdict: RISING (a rise at every reading)" --reopen
+reopened "52000 58000 55300 55400 55500"
+expect "a first close above the rest is no rise at every reading" 0 "verdict: FLAT" --reopen
+reopened "opening 37: the panel did not open (the click answered 503)"
+expect "an opening that failed is not measured" 2 "NOT MEASURED: opening 37" --reopen
+reopened "52000 55200 55300 55400"
+expect "a missing reading is not measured" 2 "NOT MEASURED: 52000" --reopen
 
 # Without stand-in rounds it starts a rig build, so it refuses anywhere but a hosted Mac.
 code=0

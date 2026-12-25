@@ -5,9 +5,16 @@ name: Panel idle
 # over R-20's or R-21's limits. By hand only, on a release candidate; about 30 minutes of
 # readings after a release build:
 #   gh workflow run panel-idle.yml --ref <branch or tag of the candidate>
+# With `-f reopen=true` it only opens and closes the native panel 100 times in one start, and says
+# whether the memory grows (about 10 minutes of readings).
 
 on:
   workflow_dispatch:
+    inputs:
+      reopen:
+        description: Only open and close the native panel 100 times, and say whether its memory grows
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,9 +59,10 @@ jobs:
       - name: Measure, in turns
         env:
           HM_RESPONSIBLE_PID: ${{ runner.temp }}/responsible-pid
+          REOPEN: ${{ inputs.reopen && '--reopen' || '' }}
         run: |
           code=0
-          sh scripts/panel-idle.sh --out "$RUNNER_TEMP/panel-idle/report.md" \
+          sh scripts/panel-idle.sh $REOPEN --out "$RUNNER_TEMP/panel-idle/report.md" \
             target/release/hyperme "$RUNNER_TEMP/panel-idle" 2> >(tee "$RUNNER_TEMP/panel-idle.err" >&2) || code=$?
           { echo "Commit $GITHUB_SHA"; echo; cat "$RUNNER_TEMP/panel-idle/report.md" 2> /dev/null || tail -1 "$RUNNER_TEMP/panel-idle.err"; echo; echo "Exit: $code"; } >> "$GITHUB_STEP_SUMMARY"
           [ "$code" = 0 ]
@@ -67,6 +75,7 @@ jobs:
             ${{ runner.temp }}/panel-idle/report.md
             ${{ runner.temp }}/panel-idle/rounds.tsv
             ${{ runner.temp }}/panel-idle/*/marks.tsv
+            ${{ runner.temp }}/panel-idle/*/processes.tsv
             ${{ runner.temp }}/panel-idle/*/*.out
             ${{ runner.temp }}/panel-idle/*/logs
             ${{ runner.temp }}/panel-idle.err
