@@ -1833,7 +1833,14 @@ impl AccountData for SqliteTaskStore {
             )
             .map_err(|error| format!("{table}: {error}"))?;
         }
-        // Its meetings went, and their alerts with them.
+        // Its meetings went, and their alerts with them. The closed ones too: a key names the account
+        // and the event (#1513).
+        for row in alert_rows(&tx).map_err(|e| e.to_string())? {
+            if alerts::is_of_account(account, &row.key) {
+                tx.execute("DELETE FROM alert WHERE key = ?1", [&row.key])
+                    .map_err(|error| format!("alert: {error}"))?;
+            }
+        }
         self.plan_after(&tx, None);
         tx.commit().map_err(|e| e.to_string())?;
         empty_log_after(&db);

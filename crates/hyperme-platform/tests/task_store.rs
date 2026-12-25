@@ -1730,6 +1730,40 @@ async fn a_write_takes_its_alerts_with_it() {
     assert_eq!(open_now(), none);
 }
 
+/// #1513 (spec 1291, R-16): an account that is disconnected takes every alert of its meetings with
+/// it, answered or let go too, since a key names the account and the event. Another account's stay,
+/// even one whose name begins the same.
+#[test]
+fn a_disconnected_account_leaves_no_alert() {
+    use hyperme_core::alerts::State;
+    let path = temp_db("alert_account");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    store.plan_alerts_by(std::sync::Arc::new(TestClock::at(9, 0)));
+    for account in ["google:work", "google:work2"] {
+        let mut event = meeting_at(10, Some(vec![30]));
+        event.account = account.into();
+        store
+            .replace(account, fri(0, 0), fri(23, 0), &[event])
+            .unwrap();
+    }
+    let start = fri(10, 0).unix_timestamp() * 1000;
+    let key = |kind: &str, account: &str| format!("meeting:{start}:{kind}:{account}:e1");
+    for account in ["google:work", "google:work2"] {
+        store.close_alert(&key("calendar:30", account), State::Answered, fri(9, 31));
+        store.close_alert(&key("join", account), State::LetGo, fri(9, 59));
+    }
+    assert_eq!(alerts_in(&path).len(), 4);
+
+    store.delete_account("google:work").unwrap();
+    assert_eq!(
+        alerts_in(&path),
+        [
+            row(key("calendar:30", "google:work2"), "answered"),
+            row(key("join", "google:work2"), "let go"),
+        ]
+    );
+}
+
 /// AC-1, AC-5 (R-2, R-16): an answer is written and planned in one go, so its *on time* goes with
 /// it; an undo of the tick does not open the answered one again. A removed to-do takes its closed
 /// rows too: the next one may get its id.
