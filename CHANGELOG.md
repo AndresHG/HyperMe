@@ -22,6 +22,8 @@ has 2 seconds to take a dictation, and History no longer jumps when you scroll u
 - After a dictation, what you had copied before comes back after 2 seconds; it was half a second.
   Until then, ⌘V pastes the dictation again. Something you copy yourself in those seconds stays
   (#1390).
+- HyperMe now says it needs macOS 14.2 or later. It said macOS 13, but the program already used
+  parts of macOS that older systems don't have, so there it should not have opened (#1477).
 
 ### Fixed
 
