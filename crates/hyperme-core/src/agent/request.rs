@@ -17,6 +17,10 @@ use crate::traits::{Error, ErrorKind};
 /// meanwhile has what it refers to.
 pub const UNANSWERED: &str = "(Not answered yet: this is still being looked up.)";
 
+/// Why a request looks at nothing while several accounts have the calendar on.
+pub const MORE_THAN_ONE: &str = "Hyper can look at only one Google calendar for now: \
+turn the calendar off in your other accounts";
+
 /// What the user asked.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
@@ -45,7 +49,7 @@ pub enum Reply {
 }
 
 /// Takes `request` to its end on `model`, the agent's own (R-18), with `calendar` as its one
-/// read. With no calendar to look at, no model is asked.
+/// read. With no calendar to look at, or with more than one account's, no model is asked.
 pub async fn work_it_out<M: AnswerModel + Sync, C: ToolCaller + Sync>(
     model: &M,
     prices: TokenPrices,
@@ -61,6 +65,11 @@ pub async fn work_it_out<M: AnswerModel + Sync, C: ToolCaller + Sync>(
     };
     if calendar.accounts.is_empty() {
         return unready("Connect a calendar first: Hyper has nothing to look at");
+    }
+    // The words of a later look may come from what another account held, and nothing checks them
+    // before they go to the next one until slice 6 (R-19).
+    if calendar.accounts.len() > 1 {
+        return unready(MORE_THAN_ONE);
     }
     let Some((pull, tool)) = read_of(connector) else {
         return unready("This calendar cannot be read");
