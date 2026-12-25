@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
-    Conditions, Input, Now, Place, Row, Speaker, State, about, close, joins, reconcile, wanted,
-    words,
+    Conditions, Input, Now, Place, Row, Speaker, State, about, close, joins, reconcile,
+    waiting_todos, wanted, words,
 };
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::Meeting;
@@ -85,6 +85,9 @@ struct Mac {
     input: Input,
     /// When the card or the Draft in the alert's place was last touched.
     touched: Option<Instant>,
+    /// The morning card's moments while it is up, and while it waits under an alert.
+    card: Option<Vec<String>>,
+    under: Option<Vec<String>>,
     /// What the alert on screen names, and whether it takes clicks only.
     up: Vec<String>,
     clicks: bool,
@@ -111,6 +114,8 @@ impl Mac {
             instant: Instant::now(),
             input: Input::default(),
             touched: None,
+            card: None,
+            under: None,
             up: Vec::new(),
             clicks: false,
             while_away: false,
@@ -131,7 +136,7 @@ impl Mac {
             |key: &String| (self.rows.iter()).any(|r| r.key == *key && r.state == State::Open);
         self.asked.retain(open);
         // Again until nothing changes, as the app does after each show.
-        for _ in 0..4 {
+        for _ in 0..6 {
             let mut conditions = self.conditions;
             if let Some(touched) = self.touched {
                 let left = self.instant - touched;
@@ -152,7 +157,8 @@ impl Mac {
                 instant: self.instant,
                 input: self.input,
             };
-            let said = (self.speaker).say(&self.rows, &self.tasks, &self.meetings, &self.up, &now);
+            let up = self.card.as_ref().unwrap_or(&self.up);
+            let said = (self.speaker).say(&self.rows, &self.tasks, &self.meetings, up, &now);
             for key in &said.let_go {
                 self.rows = close(&self.rows, key, State::LetGo, self.now);
             }
@@ -174,6 +180,22 @@ impl Mac {
             self.joins = shown.map(joins).unwrap_or_default();
             let keys = said.alert.map(|v| v.keys).unwrap_or_default();
             (self.clicks, self.while_away, self.again) = (said.clicks, said.while_away, said.again);
+            if self.card.is_some() {
+                if !said.over && keys.is_empty() {
+                    return;
+                }
+                // It had its time, or an alert took its place.
+                self.under = self.card.take().filter(|_| !said.over);
+                self.conditions.place = Place::Free;
+                self.conditions.morning_due = self.under.is_some();
+                self.up = keys;
+                continue;
+            }
+            if keys.is_empty() && !self.up.is_empty() && self.under.is_some() {
+                self.up.clear();
+                self.card_up(self.under.clone());
+                continue;
+            }
             if std::mem::replace(&mut self.up, keys.clone()) == keys {
                 return;
             }
@@ -201,6 +223,18 @@ impl Mac {
             self.input.key += Duration::from_secs(1);
             self.wait(1);
         }
+    }
+
+    fn card_up(&mut self, moments: Option<Vec<String>>) {
+        (self.card, self.under) = (moments, None);
+        self.conditions.place = Place::Morning;
+        self.conditions.morning_due = false;
+    }
+
+    /// The morning card rises, with the to-dos that wait.
+    fn card_rises(&mut self) {
+        self.card_up(Some(waiting_todos(&self.rows, self.now)));
+        self.ask();
     }
 
     /// The user pressed something about `keys`: closed, and their marks go, as the app does.
@@ -634,4 +668,100 @@ fn a_draft_left_alone_gives_way_to_a_join_only() {
     mac.touch(DRAFT);
     mac.wait(120);
     assert_eq!(mac.names(), ["Budget review"]);
+}
+
+/// AC-9 (R-12): with the card about to rise on return, the to-dos get no alert of their own: the
+/// card is it. It has their minute, and then they are let go.
+#[test]
+fn the_morning_card_is_the_to_dos_alert() {
+    let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+    mac.set(|c| (c.away, c.morning_due) = (true, true));
+    mac.now = at(10, 0);
+    mac.set(|c| c.away = false);
+    assert!(mac.up.is_empty());
+    mac.card_rises();
+    assert_eq!(mac.card.as_ref().unwrap().len(), 3);
+    assert_eq!((mac.clicks, mac.open()), (false, 3));
+    mac.wait(59);
+    assert!(mac.card.is_some());
+    mac.wait(1);
+    assert!(mac.card.is_none() && mac.up.is_empty());
+    assert_eq!((mac.open(), mac.marks.len()), (0, 3));
+}
+
+/// AC-9 (R-12, R-13), costly failure: risen with nobody there, the card lets nothing go until
+/// somebody comes; and cut short, its to-dos speak in an alert.
+#[test]
+fn a_card_nobody_sees_lets_nothing_go() {
+    let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+    mac.set(|c| c.morning_due = true);
+    mac.input.any = Duration::from_secs(300);
+    mac.input.key = mac.input.any;
+    mac.now = at(9, 32);
+    mac.card_rises();
+    mac.alone(1800);
+    assert_eq!(mac.card.as_ref().map(Vec::len), Some(2));
+    assert_eq!((mac.clicks, mac.open()), (true, 3));
+    mac.input = Input::default();
+    mac.wait(40);
+    assert_eq!(mac.open(), 3);
+    // Something else took its place.
+    mac.card = None;
+    mac.set(|c| c.place = Place::Free);
+    assert_eq!(mac.up.len(), 3, "the one that came while it was up too");
+}
+
+/// AC-9 (R-12): a meeting takes the card's place and the card is back after it, with what was left
+/// of its time; a to-do whose time comes meanwhile waits until the card has gone.
+#[test]
+fn a_meeting_takes_the_cards_place() {
+    let tasks = vec![put_off(1, "Call Ana", 9, 0), put_off(2, "Book", 9, 21)];
+    let mut mac = Mac::new(
+        tasks,
+        vec![meeting("e1", "Budget review", at(9, 22))],
+        at(8, 59),
+    );
+    mac.set(|c| c.away = true);
+    mac.now = at(9, 19);
+    mac.conditions.away = false;
+    mac.card_rises();
+    mac.wait(20);
+    mac.now = at(9, 21);
+    mac.ask();
+    assert_eq!(mac.names(), ["Budget review"]);
+    assert_eq!((mac.joins.len(), mac.open()), (1, 3));
+    mac.answer(mac.joins.clone());
+    assert!(mac.up.is_empty());
+    assert_eq!(mac.card.as_ref().map(Vec::len), Some(1));
+    mac.wait(39);
+    assert_eq!(mac.open(), 2);
+    mac.wait(1);
+    assert!(mac.card.is_none());
+    assert_eq!(mac.names(), ["Book"]);
+}
+
+/// AC-9 (R-12), costly failure: a card that has not risen a minute after it could holds no to-do
+/// back; and one that rose before a reminder's hour leaves it its alert.
+#[test]
+fn a_card_that_does_not_rise_holds_nothing_back() {
+    let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+    mac.set(|c| (c.away, c.morning_due) = (true, true));
+    mac.now = at(10, 0);
+    mac.set(|c| c.away = false);
+    assert_eq!(mac.again, Some(Duration::from_secs(60)));
+    mac.wait(59);
+    assert!(mac.up.is_empty());
+    mac.wait(1);
+    assert_eq!(mac.up.len(), 3);
+    mac.wait(30);
+    assert_eq!(mac.up.len(), 3, "it stays");
+
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 0));
+    mac.card_rises();
+    assert_eq!(mac.card, Some(Vec::new()));
+    // It went back into the dot by itself.
+    mac.card = None;
+    mac.set(|c| c.place = Place::Free);
+    mac.wait(3600);
+    assert_eq!(mac.names(), ["Call Ana"]);
 }

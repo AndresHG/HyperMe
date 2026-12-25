@@ -20,6 +20,8 @@ pub const AFTER_DICTATION: Duration = Duration::from_secs(30);
 /// How often the time since the last input is read, while an alert waits for someone (R-70). Also
 /// how soon a show the panel refused is tried again.
 pub const LOOK_AGAIN: Duration = Duration::from_secs(10);
+/// The morning card holds the to-dos back for this long after it could rise, and no longer (R-12).
+pub const CARD_LATE: Duration = Duration::from_secs(60);
 
 /// How long ago somebody last touched the Mac, and how long ago with a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,6 +46,8 @@ pub struct Say<'a> {
     pub let_go: Vec<String>,
     /// The alert to have on screen; with `None` one that is up goes.
     pub alert: Option<View<'a>>,
+    /// Every to-do of the morning card on screen was let go, or answered: it goes (R-12).
+    pub over: bool,
     /// It holds no keys (R-13).
     pub clicks: bool,
     /// Several to-dos, and one of them came while the user was away (R-10).
@@ -64,6 +68,10 @@ pub struct Speaker {
     alone_since: Option<Instant>,
     /// The alert on screen takes clicks only.
     clicks: bool,
+    /// The morning card is up, with to-dos: these fields are about it.
+    card: bool,
+    /// Since when the morning card that is due could have risen.
+    card_due: Option<Instant>,
     dictating: bool,
     dictated: Option<Instant>,
     away: bool,
@@ -75,7 +83,8 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    /// What to do now. `up` are the moments of the alert on screen, empty with none. Called again
+    /// What to do now. `up` are the moments of the alert on screen, or of the morning card
+    /// ([`Place::Morning`]), which is the to-dos' alert (R-12); empty with none. Called again
     /// right after an alert was shown or changed, its time on screen starts there.
     pub fn say<'a>(
         &mut self,
@@ -85,7 +94,14 @@ impl Speaker {
         up: &[String],
         now: &Now,
     ) -> Say<'a> {
-        let conditions = &now.conditions;
+        let card = now.conditions.place == Place::Morning && !up.is_empty();
+        let rose = card && !self.card;
+        self.card = card;
+        let late = self.card_late(now, up);
+        let conditions = &Conditions {
+            morning_due: now.conditions.morning_due && late != Some(Duration::ZERO),
+            ..now.conditions
+        };
         if conditions.away {
             self.away = true;
         } else if std::mem::take(&mut self.away) || self.back.is_none() {
@@ -98,10 +114,12 @@ impl Speaker {
         let after_dictation = conditions.busy
             || (self.dictated).is_some_and(|end| now.instant - end < AFTER_DICTATION);
 
-        if up.is_empty() {
-            // What a new alert starts with, should one rise now.
+        if up.is_empty() || rose {
+            // What a new alert starts with, should one rise now, or the card that just did.
             self.alone_since = (now.input.any >= NOBODY).then_some(now.instant);
             self.clicks = self.alone_since.is_some() || after_dictation;
+        }
+        if up.is_empty() {
             if !conditions.panel_open {
                 self.shown.clear();
             }
@@ -129,11 +147,22 @@ impl Speaker {
         }
         self.air.keep_open(&rows);
 
-        let alert = view(&rows, tasks, meetings, up, may_say(conditions), now.at);
+        // An alert has the card's place, and names none of its to-dos.
+        let of_alert = if card { &[] } else { up };
+        let alert = view(
+            &rows,
+            tasks,
+            meetings,
+            of_alert,
+            may_say(conditions),
+            now.at,
+        );
         let waiting = view(&rows, tasks, meetings, &[], May::Everything, now.at)
             .map(|v| v.keys)
             .unwrap_or_default();
-        let on_screen = |key: &String| alert.as_ref().is_some_and(|v| v.keys.contains(key));
+        let on_card = |key: &String| card && up.contains(key);
+        let on_screen =
+            |key: &String| on_card(key) || alert.as_ref().is_some_and(|v| v.keys.contains(key));
         // Marked while it waited, and no longer open: one let go keeps its mark.
         let mut unmark = Vec::new();
         self.marked.retain(|key| {
@@ -155,14 +184,24 @@ impl Speaker {
         let shows = alert
             .as_ref()
             .map(|v| v.keys.as_slice())
-            .unwrap_or_default();
+            .unwrap_or(if card { up } else { &[] });
         let again = if shows.is_empty() {
             // What Hyper is about to show may come to nothing, and then nothing else asks.
             let held = conditions.working && !conditions.away && !waiting.is_empty();
             held.then_some(LOOK_AGAIN).or_else(|| {
                 // Behind a card or a Draft: when it will have been left alone long enough (R-6).
-                let (left, alone) = left_alone(conditions)?;
-                view(&rows, tasks, meetings, up, may_say(&alone), now.at)?;
+                // Behind a morning card that does not rise: when it is late (R-12).
+                let (left, then) = left_alone(conditions).or(late.map(|left| {
+                    let morning_due = false;
+                    (
+                        left,
+                        Conditions {
+                            morning_due,
+                            ..*conditions
+                        },
+                    )
+                }))?;
+                view(&rows, tasks, meetings, up, may_say(&then), now.at)?;
                 Some(left)
             })
         } else if up.is_empty() || self.alone_since.is_some() {
@@ -171,6 +210,8 @@ impl Speaker {
             let end = self.air.next_end();
             end.map(|end| end.saturating_duration_since(now.instant))
         };
+        let open = |key: &String| (rows.iter()).any(|r| r.key == *key && r.state == State::Open);
+        let over = card && !up.iter().any(open);
         let while_away = alert.as_ref().is_some_and(|v| {
             v.todos.len() > 1
                 && rows.iter().any(|r| {
@@ -184,10 +225,24 @@ impl Speaker {
             clicks: self.clicks,
             while_away,
             alert,
+            over,
             mark,
             unmark,
             again,
         }
+    }
+
+    /// How much longer the morning card may hold the to-dos back; `None` while it could not rise,
+    /// or is not due.
+    fn card_late(&mut self, now: &Now, up: &[String]) -> Option<Duration> {
+        let c = &now.conditions;
+        if !c.morning_due || c.away {
+            self.card_due = None;
+        } else if up.is_empty() && !c.busy && !c.panel_open && c.place == Place::Free {
+            self.card_due.get_or_insert(now.instant);
+        }
+        let waited = now.instant.saturating_duration_since(self.card_due?);
+        Some(CARD_LATE.saturating_sub(waited))
     }
 
     /// The user opened Today: what the alert shows, or showed until the quick panel took its place,

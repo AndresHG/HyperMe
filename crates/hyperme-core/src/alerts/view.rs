@@ -208,6 +208,16 @@ fn waits(row: &Row, now: UtcDateTime) -> bool {
     row.state == State::Open && row.at <= now && row.until.is_none_or(|until| until > now)
 }
 
+/// The to-dos' moments that wait at `now`, whatever Hyper may say: those the morning card is the
+/// alert of when it rises (R-12).
+pub fn waiting_todos(rows: &[Row], now: UtcDateTime) -> Vec<String> {
+    next(rows)
+        .into_iter()
+        .filter(|row| waits(row, now) && task_of(&row.key).is_some())
+        .map(|row| row.key.clone())
+        .collect()
+}
+
 /// When what waits changes by itself: the next moment that comes, or that has nothing left to say.
 /// With an alert up its [`Airtime::next_end`] counts too, and with one held, [`LEFT_ALONE`]:
 /// [`super::Speaker::say`] asks for both.

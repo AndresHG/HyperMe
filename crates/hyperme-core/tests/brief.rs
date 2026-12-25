@@ -52,6 +52,7 @@ fn ready_sources() -> Sources {
         yesterday: None,
         mail: None,
         mail_off: false,
+        alerting: vec![],
     }
 }
 
@@ -108,6 +109,23 @@ fn the_morning_card_shows_five_tasks_in_order_and_counts_the_rest() {
     );
 }
 
+/// Spec 1291 AC-9 (R-12): the to-dos the card is the alert of come first, in the day's order, and
+/// so are never among the "n more".
+#[test]
+fn the_to_dos_the_card_is_the_alert_of_come_first() {
+    let snapshot: Vec<Task> = (1..=7).map(|id| planned(id, &format!("Task {id}"))).collect();
+    let sources = Sources {
+        alerting: vec![7, 6],
+        ..ready_sources()
+    };
+    let card = morning(&snapshot, &now(), &sources);
+    assert_eq!(
+        top_titles(&card),
+        ["Task 6", "Task 7", "Task 1", "Task 2", "Task 3"]
+    );
+    assert_eq!(card.more, 2);
+}
+
 /// AC-9 (data), R-18: the card builds from local data while calendar and mail have not
 /// synced, with those parts pending; when the sync returns, they fill in, meetings in order.
 #[test]
@@ -120,6 +138,7 @@ fn parts_that_need_a_sync_are_pending_until_it_returns() {
         yesterday: None,
         mail: None,
         mail_off: false,
+        alerting: vec![],
     };
     let card = morning(&snapshot, &now(), &pending);
     assert_eq!(card.meetings, Part::Pending);
