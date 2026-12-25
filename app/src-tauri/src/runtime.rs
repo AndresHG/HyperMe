@@ -640,7 +640,8 @@ fn warm_commands(app: &AppHandle) {
 
 /// The quick-sheet shortcut (spec 391, R-6, QS-4): only when not turned off, and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
 /// Right Option, and is then not listened to until another is chosen in Settings). Each press
-/// opens the sheet with the cursor in the ask box, or closes it.
+/// opens the sheet with the cursor in the ask box, or closes it, and does not reach the app in
+/// front (#1493).
 fn sheet_shortcut_listener(
     permit: &global_keys::Permit,
     app: &AppHandle,
@@ -652,7 +653,7 @@ fn sheet_shortcut_listener(
     }
     // Turned off in Settings: nothing is listened to.
     let shortcut = config.dictation.sheet_shortcut()?;
-    let (tx, mut rx) = mpsc::channel(8);
+    let (tx, heard) = mpsc::channel(8);
     let listener = match global_keys::listen(permit, &shortcut, tx) {
         Ok(listener) => listener,
         Err(error) => {
@@ -660,12 +661,18 @@ fn sheet_shortcut_listener(
             return None;
         }
     };
+    // Held back from the app in front too, and acted on whichever tells of the press (#1493).
+    let held = global_keys::hold_back(permit, app, &shortcut);
     let app = app.clone();
+    // Opening the panel waits for the main thread, so it has a task of its own: `each_press` must
+    // take each report as it comes.
+    let (pressed, mut presses) = mpsc::channel(8);
+    tauri::async_runtime::spawn(global_keys::each_press(heard, held, move || {
+        let _ = pressed.try_send(());
+    }));
     tauri::async_runtime::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            if event == Event::KeyDown {
-                sheet_shortcut(&app);
-            }
+        while presses.recv().await.is_some() {
+            sheet_shortcut(&app);
         }
     });
     Some(listener)

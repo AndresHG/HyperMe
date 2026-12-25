@@ -113,6 +113,12 @@ live::panel_ask_box_cursor
 # Spec 1049 #1107 (slice 5): a real ⌥Space over the fixture opens the panel with the cursor in the
 # box; Esc gives the keyboard back, and a real letter lands in the fixture's field.
 live::panel_esc_gives_the_keyboard_back
+# #1493: a real ⌥Space opens the panel and a second one closes it; the text of the fixture's field and
+# its caret or selection are as before, the fixture received no space bar, and a plain space
+# and ⇧⌥Space still reach it. The same when it closes a panel a click opened, when the first press is
+# held down for 1.2 s, with the ask box's text as it was, and with the
+# cursor in the password field, whose length is as it was.
+live::panel_shortcut_is_held
 # Spec 1049 5.5 (slice 5): a real click in the fixture's field closes the panel and puts the caret
 # there.
 live::panel_click_outside

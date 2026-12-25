@@ -1283,6 +1283,12 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             second Esc closes the panel; three closes and opens, the box still takes the cursor
 #   escape/   ⌥Space opens the panel with the cursor in the box; Esc gives the keyboard back: a
 #             real letter then lands in the fixture's field (#1107)
+#   held-*/   ⌥Space opens the panel and closes it again; the field's text and its caret
+#             (held-caret) or selection (held-selection) are as before and the fixture received no
+#             space bar; a plain space then reaches it. held-click: the same with the panel opened
+#             by a click, the fixture key when ⌥Space closes it; the ask box's text is as it was.
+#             held-repeat: the first ⌥Space held for 1.2 s opens it once. held-secure: the caret in
+#             the password field, whose length is as it was (#1493)
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
 #   again/    eight times, a real click on Hyper and a real Esc at about the same moment, in
 #             either order; a second after, whether the window shows, whether Rust holds the
@@ -1327,7 +1333,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,busy,key,late,copied,quit} "$outside_ways"/{shortcut,drag} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,held-base,held-caret,held-selection,held-click,held-repeat,held-secure,outside,again,paste,busy,key,late,copied,quit} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1450,6 +1456,57 @@ title = \"Water the plants\""; then
     fi
     close_panel
 
+    # #1493: ⌥Space is HyperMe's alone, with a caret in the fixture's field and with text selected.
+    # `click`: opened by a click on Hyper, so the fixture is key when ⌥Space closes it. `repeat`:
+    # the first press held down. `caret`: ⇧⌥Space too, which stays the app's. `secure`: the
+    # caret in the password field, whose length alone is read.
+    # `base`: the ask box's text before, in a panel a click opened and a click closes.
+    front
+    open_panel "$ask_box/held-base"
+    close_panel
+    for way in caret selection click repeat secure; do
+      d="$ask_box/held-$way"
+      fx "clear"
+      front
+      # The fixture reads its commands every 100 ms: the letters wait for the cursor.
+      if [ "$way" = secure ]; then fx "focus secure"; sleep 0.5; fi
+      "$gesture" type aaa hid
+      sleep 0.5
+      if [ "$way" = selection ]; then fx "select 0 2"; fi
+      fx "value $d/value-before.txt"
+      fixture_state "$d" before
+      from=$(wc -l < "$flog")
+      log_from=$(panel_log_count)
+      case "$way" in
+        click) open_panel "$d" ;;
+        repeat) "$gesture" key option_space_held hid ;;
+        *) "$gesture" key option_space hid ;;
+      esac
+      if until_n 10 panel_read; then
+        cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+        "$gesture" key option_space hid
+        # Gone, and still gone a second later: a press that acts twice would open it again.
+        until_n 5 panel_gone && sleep 1 && panel_gone && echo yes > "$d/gone"
+        panel_log_since "$log_from" > "$d/panel-log.json"
+        fx "value $d/value-after.txt"
+        fixture_state "$d" after
+        since "$from" > "$d/keys.txt"
+        from=$(wc -l < "$flog")
+        "$gesture" key space hid
+        sleep 1
+        since "$from" > "$d/plain.txt"
+        if [ "$way" = caret ]; then
+          from=$(wc -l < "$flog")
+          "$gesture" key shift_option_space hid
+          sleep 1
+          since "$from" > "$d/shift.txt"
+          if panel_read; then echo yes; else echo no; fi > "$d/shift-panel"
+        fi
+      fi
+      close_panel
+    done
+    fx "focus text"
+
     # 5.5: a click outside closes the panel.
     d="$ask_box/outside"
     front
@@ -1460,8 +1517,8 @@ title = \"Water the plants\""; then
 
     # #1256: the same after ⌥Space, which opens the panel with the cursor in the box, and after a
     # real drag of Hyper with the panel open (dragged back after).
-    # The field first holds one letter: with the texts of the checks before, the space ⌥Space types
-    # in the app in front (#1493) most likely wrapped or scrolled it, and a click at its left edge
+    # The field first holds one letter: with the texts of the checks before, the space ⌥Space typed
+    # in the app in front until #1493 most likely wrapped or scrolled it, and a click at its left edge
     # put the caret at 73 (run 51713773706).
     d="$outside_ways/shortcut"
     front
@@ -1855,6 +1912,7 @@ report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
+report_check panel_shortcut_is_held panel_shortcut_held_verdict "$ask_box"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
 report_check panel_click_outside_every_way panel_outside_ways_verdict "$outside_ways"
 report_check panel_draft_follows_hyper draft_follows_verdict "$draft_follows"

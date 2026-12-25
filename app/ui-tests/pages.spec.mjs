@@ -1707,7 +1707,7 @@ test('history-correct-buttons-in-view', async ({ page }) => {
 });
 
 // #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
-// type (⌥Space play/pause, ⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
+// type (⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
 test('history-correct-audio', async ({ page }) => {
   await silentAudio(page);
   await open(page, 'home.html#history');
@@ -1719,7 +1719,7 @@ test('history-correct-audio', async ({ page }) => {
   const play = sheet.locator('.player button');
   const clock = sheet.locator('.clock');
   await expect(sheet.locator('.player')).toBeVisible();
-  await expect(sheet.locator('.hint', { hasText: '⌥Space' })).toContainText('⌥⌘←');
+  await expect(sheet.locator('.hint', { hasText: '⌥⌘←' })).not.toContainText('Space');
   await editor.fill('Send the weekly update to the team before lunch, please.');
   await editor.evaluate((t) => t.setSelectionRange(9, 15));
   const kept = async () => {
@@ -1728,21 +1728,21 @@ test('history-correct-audio', async ({ page }) => {
     expect(await editor.evaluate((t) => [t.selectionStart, t.selectionEnd])).toEqual([9, 15]);
   };
 
-  await page.keyboard.press('Alt+Space');
+  // A step starts the audio.
+  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Pause');
   await kept();
-  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(clock).toHaveText('0:05 / 0:12');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(clock).toHaveText('0:10 / 0:12');
   await page.keyboard.press('Alt+Meta+ArrowLeft');
   await expect(clock).toHaveText('0:05 / 0:12');
   await kept();
-  await page.keyboard.press('Alt+Space');
-  await expect(play).toHaveAttribute('aria-label', 'Play');
-  await kept();
 
   // The mouse: the play button and a click on the bar leave the editor as it was.
+  await play.click();
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await kept();
   await play.click();
   await expect(play).toHaveAttribute('aria-label', 'Pause');
   await kept();
@@ -1754,7 +1754,36 @@ test('history-correct-audio', async ({ page }) => {
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
 });
 
-// #374, AC-1: with Settings (⌘,) over the details, ⌥Space and ⌥⌘← ⌥⌘→ never reach the details'
+// #1493, AC-10: in the details Space plays and pauses while the player has the focus, on its button and
+// on its bar. ⌥Space, the quick panel's own shortcut, never does, should it reach the page.
+test('history-player-space', async ({ page }) => {
+  await silentAudio(page);
+  await open(page, 'home.html#history');
+  await page.locator('.row[data-id="4"] time').click();
+  const sheet = page.locator('#details');
+  const play = sheet.locator('.player button');
+  const bar = sheet.locator('input[type="range"]');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  for (const at of [play, bar]) {
+    await at.focus();
+    await page.keyboard.press('Space');
+    await expect(play).toHaveAttribute('aria-label', 'Pause');
+    await expect(at).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(play).toHaveAttribute('aria-label', 'Play');
+    await page.keyboard.press('Alt+Space');
+    await expect(play).toHaveAttribute('aria-label', 'Play');
+  }
+  await page.locator('.sheet').evaluate((s) => {
+    s.tabIndex = -1;
+    s.focus();
+  });
+  await page.keyboard.press('Alt+Space');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await expect(sheet).toBeVisible();
+});
+
+// #374, AC-1: with Settings (⌘,) over the details, ⌥⌘← ⌥⌘→ never reach the details'
 // player. Also holds the case AC-2 names (Settings drawn on top, Esc closes it first), which page
 // order already gave; `controls-sheet-order` is the case that tells the fix apart.
 test('history-details-under-settings', async ({ page }) => {
@@ -1778,7 +1807,6 @@ test('history-details-under-settings', async ({ page }) => {
   const settings = page.getByRole('dialog', { name: 'Settings' });
   await expect(page.locator('.settings')).toBeVisible();
   // AC-1: the player's keys stay with Settings.
-  await page.keyboard.press('Alt+Space');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Play');
@@ -1792,7 +1820,7 @@ test('history-details-under-settings', async ({ page }) => {
   await expect(page.locator('.settings')).toHaveCount(0);
   await expect(sheet).toBeVisible();
   // With Settings gone the keys reach the player again.
-  await page.keyboard.press('Alt+Space');
+  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Pause');
 });
 
