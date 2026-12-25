@@ -211,6 +211,15 @@ jobs_of 118 1 "$(printf '%s' "$lost" | jq -c '. + [{"name":"Rust (Linux)","concl
 go track 118
 wrote "AC-2 a lost runner beside a real failure is tracked" "body=CI \\(ci.yml\\): failure on master"
 
+# Issue 1496, AC-3: one half of End to end lost while the other passed: re-run first, then tracked.
+half_lost='[{"name":"End to end, half 1 of 2 (macos-26)","conclusion":"success","runner_name":"r","steps":[{}],"labels":["macos-26"]},{"name":"End to end, half 2 of 2 (macos-26)","conclusion":"cancelled","runner_name":null,"steps":[],"labels":["macos-26"]}]'
+fresh; issues '[]'; one "$(r 120 e2e.yml "End to end" push completed failure)"; newest_of e2e.yml 120; jobs_of 120 1 "$half_lost"
+go track 120
+wrote_nothing "1496 AC-3 a half that lost its Mac, being re-run, opens nothing"
+fresh; issues '[]'; one "$(r 121 e2e.yml "End to end" push completed failure 2)"; newest_of e2e.yml 121; jobs_of 121 2 "$half_lost"
+go track 121
+wrote "1496 AC-3 a half that lost its Mac twice is tracked" "body=End to end \\(e2e.yml\\): cancelled twice on master at abcdef1, attempt 2"
+
 # ... replaced by a newer push, which is tracked itself: silent. Replaced by a run by hand, which is
 # not: tracked, because the re-run leaves it too.
 for event in push workflow_dispatch; do
