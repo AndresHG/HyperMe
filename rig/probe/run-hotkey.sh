@@ -72,12 +72,12 @@ press() {
 
 # The control: no hotkey, as HyperMe is today.
 holder today-ours none tap
-for v in gesture option repeat early fn caps shift plain; do press today "$v" text 3; done
+for v in gesture flag option repeat early fn caps shift plain; do press today "$v" text 3; done
 press today option secure 3
 stop_holders
 # The design: a shared registration beside the listener.
 holder shared-ours shared tap
-for v in gesture option; do press shared "$v" text 10; done
+for v in gesture flag option; do press shared "$v" text 10; done
 for v in repeat early fn caps shift; do press shared "$v" text 5; done
 for v in gesture option plain; do press shared "$v" secure 5; done
 press shared plain text 5 # the tap still hears after the password field
@@ -96,19 +96,20 @@ press ended option text 3; stop_holders
 for l in "$out"/logs/*-ours.log "$out"/logs/*-other.log; do
   sed -nE "s/^[0-9]+ (registered.*|tap made.*|tap-disabled.*)/$(basename "$l" .log): \\1/p" "$l"
 done | tee "$out/registrations.txt"
-for c in shared two before after; do
+for c in shared two after; do
   grep -q 'registered how=shared status=0 handler=0$' "$out/logs/$c-ours.log" || { echo "$c-ours: not registered"; bad=1; }
 done
 grep -q 'how=shared status=0 handler=0$' "$out/logs/two-other.log" || { echo "two-other: not registered"; bad=1; }
 grep -q 'how=exclusive status=0 handler=0$' "$out/logs/before-other.log" || { echo "before-other: not registered"; bad=1; }
-# after-other's status is a result, not a fault: refused, the `after` rows are the shared case again.
+# The status of before-ours and after-other is a result, not a fault. With after-other refused, the
+# `after` rows are the shared case again.
 for l in "$out"/logs/*-ours.log; do grep -q ' tap made=1$' "$l" || { echo "$l: no tap"; bad=1; }; done
 awk -F '\t' 'NR == 1 { next }
-  { want = ($2 == "repeat" || $2 == "early") ? 21 : 1 }
+  { want = $2 == "early" ? 26 : ($2 == "repeat" ? 21 : 1) }
   $6 == "?" || $7 == "?" { print "not read: " $0; n++; next }
   $6 < 3 { print "the field was not prepared: " $0; n++ }
-  $1 == "today" && ($5 < want || $7 <= $6) { print "control, fixture: " $0; n++ }
-  $1 == "today" && $3 == "text" && $10 < want { print "control, tap: " $0; n++ }
+  ($1 == "today" || $1 == "ended") && ($5 < want || $7 <= $6) { print "control, fixture: " $0; n++ }
+  ($1 == "today" || $1 == "ended") && $3 == "text" && $10 < want { print "control, tap: " $0; n++ }
   $1 == "shared" && $2 == "plain" && $3 == "text" && ($10 < 1 || $5 < 1) { print "control, after the password field: " $0; n++ }
   END { exit (n > 0) }' "$table" || bad=1
 column -t -s "$(printf '\t')" "$table"

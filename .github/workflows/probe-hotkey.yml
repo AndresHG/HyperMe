@@ -18,10 +18,11 @@ jobs:
   hotkey:
     name: Registered hotkey (macos-26)
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: bash rig/probe/run-hotkey.sh "$RUNNER_TEMP/hotkey"
+        timeout-minutes: 20
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -77,7 +77,7 @@ func post(_ variant: String) {
         send(option, true, caps, modifier: true)
         send(space, true, caps)
         send(space, false, caps)
-        send(option, false, .maskAlphaShift, modifier: true)
+        send(option, false, [], modifier: true)
     case "shift":
         let shift: CGKeyCode = 56
         let shifted = CGEventFlags(rawValue: CGEventFlags.maskShift.rawValue | 0x2) // the left key's bit
