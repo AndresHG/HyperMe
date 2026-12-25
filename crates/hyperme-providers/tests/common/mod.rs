@@ -38,6 +38,9 @@ pub enum Reply {
     CloseWith(u16, &'static str),
     /// Drops the TCP connection without a Close frame.
     Drop,
+    /// Reads nothing more and keeps the connection open, as a stalled network looks to the
+    /// client (#1481).
+    Stall,
 }
 
 pub struct Seen {
@@ -150,6 +153,7 @@ pub async fn serve_greeting(
                     return Seen { auth, uri, got };
                 }
                 Reply::Drop => return Seen { auth, uri, got },
+                Reply::Stall => std::future::pending().await,
             }
         }
         'outer: while let Some(Ok(message)) = socket.next().await {
@@ -186,6 +190,7 @@ pub async fn serve_greeting(
                         break 'outer;
                     }
                     Reply::Drop => break 'outer,
+                    Reply::Stall => std::future::pending().await,
                 }
             }
         }
