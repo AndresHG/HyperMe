@@ -247,6 +247,13 @@ async fn the_reading_by_hand_is_the_one_by_notice() {
         let before = in_use(&noticed.borrow());
         for mac in [&hears, &deaf] {
             mac.with(|state| state.now = s(10 * (step as u64 + 1)));
+        }
+        // A reading takes its time first. The one under way may have the old time, so the change
+        // waits until it is over and another has begun.
+        for _ in 0..2 {
+            deaf.is_read_after(deaf.lists());
+        }
+        for mac in [&hears, &deaf] {
             change(mac);
         }
         let said = until(&mut noticed, |r| in_use(r) != before).await;
