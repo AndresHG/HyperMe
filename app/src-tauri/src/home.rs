@@ -996,11 +996,17 @@ mod window {
         }
     }
 
-    /// History while history is off: the failed dictations still waiting for a retry (R-19).
+    /// History while history is off (R-19): a page of the failed dictations still waiting for a
+    /// retry, older than `before` as in `home_page` (#1333).
     #[tauri::command(async)]
     #[specta::specta]
-    pub fn home_failed(app: AppHandle) -> Result<Vec<ItemView>, String> {
-        crate::runtime::with_history(&app, |h| h.failed_with_audio()).map(|i| views(&app, i))
+    pub fn home_failed(
+        app: AppHandle,
+        before: Option<(i64, i64)>,
+        limit: usize,
+    ) -> Result<Vec<ItemView>, String> {
+        crate::runtime::with_history(&app, |h| h.failed_with_audio(before, limit.min(MAX_LIMIT)))
+            .map(|items| views(&app, items))
     }
 
     /// One item again, after an action changed it.
