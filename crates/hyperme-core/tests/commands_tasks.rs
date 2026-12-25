@@ -1319,6 +1319,9 @@ async fn said_back(said: &str, name: &str, args: Value) -> String {
     };
     if let Some(due) = task(&store, id).await.due {
         line += &format!(", due {:02}", due.date.day());
+        if let Some(time) = due.time {
+            line += &format!(" {:02}:{:02}", time.hour(), time.minute());
+        }
     }
     line
 }
@@ -1511,6 +1514,94 @@ async fn every_time_in_a_reminder_is_accounted_for() {
             with("due", "el viernes", "2026-11-27"),
             "none, due 27",
         ),
+        // A deadline's hour from 1 to 6 is the model's, or asks. "Recordatorio … para" is none.
+        (
+            "recuérdame enviar el informe para las 5",
+            with("remind", "para las 5", "2026-11-26T17:00"),
+            "none, due 26 17:00",
+        ),
+        (
+            "recuérdame enviar el informe para las 5",
+            with("due", "las 5", "2026-11-26T17:00"),
+            "none, due 26 17:00",
+        ),
+        (
+            "recuérdame enviar el informe para las 5",
+            json!({"title": "Enviar el informe", "remind": "para las 5"}),
+            "asks",
+        ),
+        (
+            "recuérdame enviar el informe antes de las 5",
+            with("remind", "antes de las 5", "2026-11-26T17:00"),
+            "none, due 26 17:00",
+        ),
+        (
+            "ponme un recordatorio de llamar a Ana para mañana a las 5",
+            with("remind", "para mañana a las 5", "2026-11-27T17:00"),
+            "27 17:00",
+        ),
+        (
+            "ponme un recordatorio de llamar a Ana para mañana",
+            with("remind", "para mañana", "2026-11-27"),
+            "27 09:00",
+        ),
+        // Hours and minutes in words.
+        (
+            "remind me at five thirty to call Ana",
+            with("remind", "at five", "2026-11-26T17:30"),
+            "asks",
+        ),
+        (
+            "remind me at five thirty to call Ana",
+            with("remind", "at five thirty", "2026-11-26T17:30"),
+            "26 17:30",
+        ),
+        (
+            "recuérdame a las cinco y veinticinco llamar a Ana",
+            with("remind", "a las cinco", "2026-11-26T17:25"),
+            "asks",
+        ),
+        (
+            "recuérdame a las diecisiete llamar a Ana",
+            title("Llamar a Ana"),
+            "26 17:00",
+        ),
+        (
+            "recuérdame llamar a Ana a las 5 y comprar leche",
+            json!({"title": "Llamar a Ana y comprar leche", "remind": "a las 5"}),
+            "26 17:00",
+        ),
+        // A repetition or two times in the model's own words, and an hour its value leaves out.
+        (
+            "remind me every Monday at 9 to call Ana",
+            with("remind", "every Monday at 9", "2026-11-30T09:00"),
+            "asks",
+        ),
+        (
+            "recuérdame todos los lunes llamar a Ana",
+            with("remind", "todos los lunes", "2026-11-30"),
+            "asks",
+        ),
+        (
+            "remind me on Monday and on Friday to call Ana",
+            with("remind", "on Monday and on Friday", "2026-11-30"),
+            "asks",
+        ),
+        (
+            "remind me at 5 or 6 to call Ana",
+            with("remind", "at 5 or 6", "2026-11-26T17:00"),
+            "asks",
+        ),
+        (
+            "remind me tomorrow at half past five to call Ana",
+            with("remind", "tomorrow at half past five", "2026-11-27"),
+            "asks",
+        ),
+        (
+            "recuérdame no llegar tarde",
+            title("No llegar tarde"),
+            "none",
+        ),
     ] {
         let got = said_back(said, "add_tasks", json!({"tasks": [item]})).await;
         assert_eq!(got, wanted, "{said}: {item}");
@@ -1522,6 +1613,20 @@ async fn every_time_in_a_reminder_is_accounted_for() {
     let monday = json!({"task": "the Monday report", "remind": "tomorrow"});
     let said = "remind me of the Monday report tomorrow";
     assert_eq!(said_back(said, "update_task", monday).await, "27 09:00");
+
+    // Two to-dos and a time on the first only: the second asks for its own.
+    let store = MemoryTaskStore::default();
+    let said = "remind me tomorrow to call Ana and buy milk";
+    let args = json!({"tasks": [{"title": "Call Ana", "remind": "tomorrow"},
+                                {"title": "Buy milk"}]});
+    let plan = plan_at(&store, said, "add_tasks", args, TWO, &[])
+        .await
+        .unwrap();
+    assert!(
+        matches!(plan.questions.as_slice(), [Question::When { at: Some(1), .. }]),
+        "{:?}",
+        plan.questions
+    );
 }
 
 /// Spec 1291, AC-23: without "remind me", an hour the model put under `remind` beside a day is not

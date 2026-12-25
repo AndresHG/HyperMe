@@ -87,6 +87,8 @@ fn reads_reminders_in_spanish() {
             ("a las 5", "26 17:00"),
             ("a las cinco y media", "26 17:30"),
             ("a la una", "27 13:00"),
+            ("a las diecisiete", "26 17:00"),
+            ("a las veinte", "26 20:00"),
             ("a las 8", "26 20:00"),
             ("a las 8 de la mañana", "27 08:00"),
             ("esta tarde", "26 16:00"),

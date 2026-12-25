@@ -438,7 +438,11 @@ Readings taken where the spec left a choice open:
 - A day and an hour in two fields are one time, wherever they were said. "Remind me by Friday" is due on
   Friday, with no reminder. A deadline word counts only right before the date, or with an article or "on"
   between: "para cenar mañana" is no deadline.
-- With several to-dos and a time left over, it asks for each.
+- With several to-dos and a time left over, it asks for each. With a time on one of them only, it asks for
+  those with neither a reminder nor a due date.
+- The hour of a deadline from 1 to 6 ("para las 5") is the model's value, or it asks. After "recordatorio",
+  "para" is the reminder's.
+- A repetition or two times in the words of one reminder ("every Monday", "at 5 or 6") asks.
 - "It" is never a to-do of the morning card: that card draws more than those whose time has come, so after it "it" is
   the last one by voice, or a question. A to-do done meanwhile is not "it" either.
 - A second click within half a second of a choice card showing does nothing, as on Later.
@@ -459,6 +463,10 @@ Readings taken where the spec left a choice open:
 - Nothing here has been compiled or run: the unit tests, the E2E tests `remind_me_by_voice`,
   `remind_me_of_it` and `later_with_no_time_asks` (start `cards`) and AC-26's run wait for a Mac.
 - With "remind me", a word of time that is not one ("the 3rd draft", "may", "the Monday report") asks when.
+- A second time in a to-do's title with no "of" ("de") before it asks, and so does "book a 2 hour meeting".
+- "Daily at 9" asks only when the model takes "daily" with the hour; else it is one reminder.
+- "A week from Monday" asks, and so does "llegar más tarde".
+- "A las 5 y 7" asks only when the model leaves the 7 out; else its value stands.
 - "After lunch" and "after the meeting" are not seen as a time: the to-do is added with no reminder and no question.
 - The hour of a day given with none is `remind::day_hour` for voice and typed words. A day picked in the
   calendar takes `Reminder::on`'s own. Slice 7's setting must reach both.

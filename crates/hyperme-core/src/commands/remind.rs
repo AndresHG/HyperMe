@@ -269,6 +269,15 @@ const AT: [&str; 10] = [
 /// What joins a second number to an hour: "las 5 y 20", "at 5 or 6".
 const AND: [&str; 6] = ["y", "menos", "or", "o", "to", "and"];
 
+/// Said before an hour: "half past five", "a las cinco".
+const CLOCK: [&str; 7] = ["at", "las", "la", "past", "to", "around", "about"];
+
+/// In the words of one reminder, they make it more than one: "todos los lunes", "from 5 to 7".
+const SEVERAL: [&str; 13] = [
+    "every", "each", "cada", "todos", "todas", "los", "daily", "weekly", "monthly", "between",
+    "entre", "from", "desde",
+];
+
 /// Just before a date, they make it another thing's, or more than one: "la demo del jueves",
 /// "every Monday".
 const ELSE: [&str; 15] = [
@@ -352,8 +361,8 @@ pub(super) fn asked(said: &str) -> bool {
 }
 
 /// Whether `words`, a date in the command `said`, is a deadline there: the word that says so is
-/// their first or just before them. "Un recordatorio para el viernes" is none, nor is "para cenar
-/// mañana".
+/// their first or just before them. "Para cenar mañana" is none, nor is any "para" after
+/// "recordatorio": "un recordatorio de llamar a Ana para el viernes".
 pub(super) fn is_deadline(words: &str, said: &str) -> bool {
     let (words, said) = (spoken(words), spoken(said));
     let at = (0..said.len()).find(|&at| !words.is_empty() && said[at..].starts_with(&words));
@@ -380,6 +389,10 @@ pub(super) fn is_deadline(words: &str, said: &str) -> bool {
         by = if of { before.saturating_sub(1) } else { before };
     }
     let asks = by.checked_sub(1).map_or("", |i| said[i].as_str());
+    let noun = |word: &String| matches!(word.as_str(), "recordatorio" | "reminder");
+    if said[by] == "para" && said[..by].iter().any(noun) {
+        return false;
+    }
     DEADLINE.contains(&said[by].as_str())
         && !matches!(asks, "recordatorio" | "reminder")
         && !asks.starts_with("recuerdame")
@@ -421,9 +434,13 @@ pub(super) fn find(
 }
 
 /// Whether the command `said` has a time that `saved`, the words of what will be saved, leave out,
-/// or have only a part of. One in `names`, what the command calls a to-do on the list, is not, nor
-/// one that is a title's own ("Thursday's demo"), in `titles`.
+/// or have only a part of, or whether one of `saved` is more than one time. A time in `names`, what
+/// the command calls a to-do on the list, does not count, nor one that is a title's own
+/// ("Thursday's demo"), in `titles`.
 pub(super) fn left_out(said: &str, saved: &[String], names: &[String], titles: &[String]) -> bool {
+    if saved.iter().any(|part| is_several(&spoken(part))) {
+        return true;
+    }
     let words = spoken(said);
     let mut used = vec![false; words.len()];
     for name in names {
@@ -434,15 +451,64 @@ pub(super) fn left_out(said: &str, saved: &[String], names: &[String], titles: &
         take(&words, &mut used, &spoken(part));
     }
     let titles = spoken(&titles.join(" "));
-    (0..words.len())
-        .filter(|&i| !named[i] && is_time(&words, i))
-        .any(|i| {
-            if used[i] {
-                is_of_another(&words, &used, i)
-            } else {
-                !(is_owned(&words, i) && titles.contains(&words[i]))
-            }
-        })
+    // "Las cinco y veinticinco": minutes, unless a title says "comprar leche" there.
+    let minutes = |i: usize| {
+        i > 1 && matches!(words[i - 1].as_str(), "y" | "menos") && is_clock(&words, i - 2)
+    };
+    (0..words.len()).filter(|&i| !named[i]).any(|i| {
+        if used[i] {
+            is_time(&words, i) && is_of_another(&words, &used, i)
+        } else {
+            let titled = titles.contains(&words[i]);
+            (minutes(i) && !titled) || (is_time(&words, i) && !(titled && is_owned(&words, i)))
+        }
+    })
+}
+
+/// Whether `words`, saved as one time, are a repetition or two times: "every Monday at 9", "at 5
+/// or 6".
+fn is_several(words: &[String]) -> bool {
+    let is = |i: usize, some: &[&str]| some.contains(&words[i].as_str());
+    let day = |i: usize| {
+        dates::weekday(&words[i]).is_some()
+            || is(i, &["today", "tomorrow", "hoy"])
+            || (is(i, &["mañana"]) && !(i > 0 && is(i - 1, &["la"])))
+    };
+    let days = |word: &String| {
+        let one = word.strip_suffix('s').and_then(dates::weekday);
+        one.is_some() && dates::weekday(word).is_none()
+    };
+    if words.iter().any(days) || (0..words.len()).any(|i| is(i, &SEVERAL)) {
+        return true;
+    }
+    let joins = |&j: &usize| is(j, &["and", "or", "y", "o", "to", "a", "al"]);
+    (1..words.len()).filter(joins).any(|j| {
+        let marks = |i: usize| is(i, &["at", "las", "la", "el"]);
+        let skipped = |i: usize| is(i, &BETWEEN) || is(i, &["at", "a"]);
+        let Some(next) = (j + 1..words.len()).find(|&i| !skipped(i)) else {
+            return false;
+        };
+        let hour = is_hour(&words[next]) && (is(j, &["and", "or", "o"]) || (j..next).any(marks));
+        let clock = (0..j).any(|i| is_clock(words, i));
+        (hour && clock) || (day(next) && (clock || (0..j).any(day)))
+    })
+}
+
+/// Whether `words` have an hour, read or not: "tomorrow at half past five".
+pub(super) fn has_hour(words: &str) -> bool {
+    let words = spoken(words);
+    let named = |i: usize| matches!(words[i].as_str(), "midnight" | "midday" | "medianoche");
+    (0..words.len()).any(|i| named(i) || is_clock(&words, i))
+}
+
+/// Whether `words[i]` is an hour, by its form or by the word before it.
+fn is_clock(words: &[String], i: usize) -> bool {
+    let word = words[i].as_str();
+    let ends = |end: &&str| word.ends_with(*end);
+    word.contains(':')
+        || matches!(word, "am" | "pm")
+        || (is_digit(word) && ["am", "pm", "h"].iter().any(ends))
+        || (is_hour(word) && i > 0 && CLOCK.contains(&words[i - 1].as_str()))
 }
 
 /// Marks `part` as used in `words`: together where it was said so, else word by word.
@@ -511,7 +577,9 @@ fn is_time(words: &[String], i: usize) -> bool {
     let next = words.get(i + 1).map_or("", String::as_str);
     let ends = |ends: &[&str]| is_digit(word) && ends.iter().any(|end| word.ends_with(end));
     let joined = AND.contains(&prev) && is_hour(back(2)) && AT.contains(&back(3));
-    let minutes = is_digit(word) && is_hour(prev) && AT.contains(&back(2));
+    // "At five thirty", and not "at five a call".
+    let count = is_number(word) && !matches!(word, "a" | "an" | "one" | "un" | "una" | "uno");
+    let minutes = count && is_hour(prev) && AT.contains(&back(2));
     match word {
         // "At once".
         "once" if !matches!(prev, "las" | "la") => false,
@@ -520,6 +588,8 @@ fn is_time(words: &[String], i: usize) -> bool {
         "quarter" | "half" if matches!(next, "to" | "past") => true,
         "half" if prev == "at" || (prev == "a" && back(2) == "and") => true,
         "rato" | "soon" | "pronto" => true,
+        // "No llegar tarde".
+        "tarde" => matches!(prev, "la" | "esta" | "mas") || is_day(prev),
         "bit" | "while" | "moment" | "momento" => matches!(back(2), "in" | "en"),
         _ if UNITS.contains(&word) => is_number(prev) || COUNTS.contains(&prev) || next == "que",
         _ => {

@@ -8,7 +8,7 @@
 use std::slice;
 
 use serde_json::Value;
-use time::{Date, SignedDuration, Time, UtcDateTime};
+use time::{Date, PrimitiveDateTime, SignedDuration, Time, UtcDateTime};
 
 use super::dates::{self, CheckedDate, DateCheck, Reading};
 use super::remind::{self, Choice, NoReminder};
@@ -387,12 +387,11 @@ fn times(
 
     // A day the user must be done by is a deadline: the task's day is the reminder's (R-23).
     let mut due_said = due.and_then(|_| text(item, "due"));
-    for key in ["day", "remind"] {
+    for key in ["due", "day", "remind"] {
         let by = text(item, key).filter(|words| remind::is_deadline(words, heard.said));
-        if let Some(by) = by.filter(|_| due.is_none()) {
+        if let Some(by) = by.filter(|_| key == "due" || due.is_none()) {
             let iso = text(item, &format!("{key}_iso"));
-            let read = check(&remind::date_of(&by), iso.as_deref());
-            due = read.map(|(date, time)| Due { date, time });
+            due = deadline(&by, iso.as_deref(), local, heard.rules);
             due_said = due.and(Some(by));
         }
     }
@@ -435,9 +434,34 @@ fn times(
     }
 }
 
+/// The due date `by` says in a command with "remind me". "Para las 5" may be 5:00, as due times are
+/// read, or 17:00, as reminders are: the model's value says which, and with none it is not known.
+fn deadline(
+    by: &str,
+    iso: Option<&str>,
+    now: PrimitiveDateTime,
+    rules: &DayRules,
+) -> Option<Due> {
+    let words = remind::date_of(by);
+    let read = |reading| dates::resolve_on(&words, now, rules, reading);
+    if let Some(said) = read(Reading::Task).filter(|said| read(Reading::Event) == Some(*said)) {
+        return Some(Due {
+            date: said.date,
+            time: said.time,
+        });
+    }
+    let (date, time) = iso.and_then(parse_iso)?;
+    let kept = match time {
+        Some(time) => date.with_time(time) > now,
+        None => !remind::has_hour(by),
+    };
+    kept.then_some(Due { date, time })
+}
+
 /// Every time in a command with "remind me" is the reminder, the due date, or a part of what its
 /// task is called. With one left over, or cut short, all its tasks ask when: a needless question
-/// costs less than a wrong hour or a time that is lost.
+/// costs less than a wrong hour or a time that is lost. Of several tasks, one with no time asks
+/// when another has one: "remind me tomorrow to call Ana and buy milk".
 fn account(items: &[Value], all: &mut [Times], heard: &Heard<'_>) {
     if !remind::asked(heard.said) {
         return;
@@ -451,11 +475,11 @@ fn account(items: &[Value], all: &mut [Times], heard: &Heard<'_>) {
     } else {
         Vec::new()
     };
-    if !remind::left_out(heard.said, &saved, &names, &titles) {
-        return;
-    }
+    let lost = remind::left_out(heard.said, &saved, &names, &titles);
+    let timed = all.iter().any(|times| !times.is_empty());
     for times in all {
-        if !matches!(times.remind, Some(Remind::Ask { .. })) {
+        let asks = matches!(times.remind, Some(Remind::Ask { .. }));
+        if (lost && !asks) || (timed && times.is_empty()) {
             times.remind = Some(Remind::Ask { past: false });
         }
     }
@@ -490,6 +514,8 @@ fn read_reminder(words: &str, iso: Option<&str>, heard: &Heard<'_>) -> Remind {
         Ok(reminder) => Remind::At(reminder),
         Err(NoReminder::NotRead) => iso
             .and_then(parse_iso)
+            // "Tomorrow at half past five" with only a date: the hour would be lost.
+            .filter(|(_, time)| time.is_some() || !remind::has_hour(words))
             .map(|(date, time)| {
                 let time = time.unwrap_or_else(remind::day_hour);
                 Reminder::on(date, Some(time), heard.zone)
