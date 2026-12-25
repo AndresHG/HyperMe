@@ -6389,7 +6389,7 @@ home_refuses() { [ -n "$(home_refused)" ]; }
 # AC-12 (R-20, R-22, R-23, R-26): ⋯ on a to-do in Home has no Tomorrow; each of the choices, one by
 # its digit and the rest by the mouse, sets its time, and ⌘Z puts the to-do back as it was.
 put_off_from_home() {
-  local t=put_off_from_home why title="Order the paint" due before tools="" choice label asked at back left="" times=()
+  local t=put_off_from_home why title="Order the paint" due before tools="" choice label asked at back left="" checks=()
   remind_begin
   due=$(alert_due 240)
   why=$(alert_task "$title" "$due")
@@ -6408,7 +6408,7 @@ put_off_from_home() {
       if [ "$label" = "In 1 hour" ]; then home_key 2; else home_pick "$label"; fi
       until_n 10 remind_is_not "$title" none
       at=$(remind_at "$title")
-      times+=("$label" "${choice#*=}" "$asked" "$at")
+      checks+=("$label" "${choice#*=}" "$asked" "$at")
       until_n 10 home_titles_are later "$title" || left="$left; $label: not below the line"
       home_key z meta
       until_n 10 remind_state_is "$title" "$before"
@@ -6418,7 +6418,7 @@ put_off_from_home() {
     done
     shot home "$t"
     if [ -z "$why" ]; then
-      why=$(remind_verdict "${times[@]}"
+      why=$(remind_verdict "${checks[@]}"
         state_verdict "⋯ holds" "Remind me later|Drop" "$tools" "each ⌘Z, from '$before'" "" "${left#; }")
     fi
   fi

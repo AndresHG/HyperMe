@@ -145,6 +145,10 @@ const hoverOpen = async (page, row) => {
   }).toPass({ timeout: 15000 });
 };
 
+// Linux's WebKit gives a clicked button the focus, and a key pressed then makes it visible, which holds
+// its row open, as for anyone on the keyboard. The Mac's does not. Before going to a row again, let it go.
+const letFocusGo = (page) => page.evaluate(() => document.activeElement?.blur());
+
 test('home-today-rows', async ({ page }) => {
   await open(page, 'home.html#home');
   const rows = page.locator('#today-root .tasks [data-piece="task-row"]');
@@ -310,6 +314,7 @@ test('home-today-remind-me-later', async ({ page }) => {
   const row = page.locator('#today-root .tasks [data-piece="task-row"]').nth(2);
   const acts = () => invokes(page, 'tasks_act');
   const choices = async () => {
+    await letFocusGo(page);
     await hoverOpen(page, row);
     await row.getByRole('button', { name: /^More actions/ }).click();
     await page.getByRole('menuitem', { name: 'Remind me later' }).click();
@@ -377,6 +382,7 @@ test('today tries a failed undo again', async ({ page }) => {
   const row = (n) => page.locator('#today-root .tasks [data-piece="task-row"]').nth(n);
   const ids = [];
   for (const n of [0, 1, 2]) {
+    await letFocusGo(page);
     await hoverOpen(page, row(n));
     await row(n).getByRole('button', { name: /^More actions/ }).click();
     await page.getByRole('menuitem', { name: 'Remind me later' }).click();
