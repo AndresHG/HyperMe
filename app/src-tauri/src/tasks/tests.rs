@@ -29,6 +29,8 @@ impl Clock for FixedClock {
 #[derive(Default)]
 struct FakeUi {
     refreshes: Mutex<usize>,
+    /// How often a put-off to-do was back.
+    came_back: Mutex<usize>,
     cards: Mutex<Vec<(MorningCard, bool)>>,
     /// How often it was told that the alert may have changed.
     alerts: Mutex<usize>,
@@ -38,6 +40,9 @@ struct FakeUi {
 impl Ui for Arc<FakeUi> {
     fn refresh(&self) {
         *self.refreshes.lock().unwrap() += 1;
+    }
+    fn came_back(&self) {
+        *self.came_back.lock().unwrap() += 1;
     }
     fn morning(&self, card: &MorningCard, update: bool) {
         self.cards.lock().unwrap().push((card.clone(), update));
@@ -2625,7 +2630,8 @@ fn bring_back_now_puts_it_first_in_today() {
 }
 
 /// Specs/1291-alerts AC-16 (R-33): both lists are read again when a reminder comes, once, also when
-/// its time passed with the Mac asleep and the plan on waking is the first to see it.
+/// its time passed with the Mac asleep and the plan on waking is the first to see it. Home is never
+/// told to start afresh for it: that would lose what is typed there and let the alert go.
 #[test]
 fn the_lists_are_read_again_when_a_todo_comes_back() {
     for asleep in [false, true] {
@@ -2644,7 +2650,7 @@ fn the_lists_are_read_again_when_a_todo_comes_back() {
         ))
         .unwrap();
         block_on(s.runner.plan_alerts());
-        assert_eq!(*s.ui.refreshes.lock().unwrap(), 0, "nothing came back yet");
+        assert_eq!(*s.ui.came_back.lock().unwrap(), 0, "nothing came back yet");
         s.runner.clock = FixedClock(local(FRI, 10, 0));
         if asleep {
             block_on(s.runner.plan_alerts());
@@ -2652,7 +2658,8 @@ fn the_lists_are_read_again_when_a_todo_comes_back() {
             block_on(s.runner.run(&job("nudge", JobKind::Nudge))).unwrap();
         }
         block_on(s.runner.plan_alerts());
-        assert_eq!(*s.ui.refreshes.lock().unwrap(), 1, "asleep: {asleep}");
+        assert_eq!(*s.ui.came_back.lock().unwrap(), 1, "asleep: {asleep}");
+        assert_eq!(*s.ui.refreshes.lock().unwrap(), 0, "asleep: {asleep}");
     }
 }
 

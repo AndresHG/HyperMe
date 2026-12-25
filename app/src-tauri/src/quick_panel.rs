@@ -3188,7 +3188,7 @@ pub mod mac {
                         crate::runtime::ask_release(app, true);
                     }
                     // An open Home shows it moved.
-                    crate::tasks::today_changed(app);
+                    crate::tasks::today_moved(app);
                     Ok(())
                 }
                 Err(why) => {
@@ -3202,7 +3202,7 @@ pub mod mac {
                 match crate::tasks::tasks_act(app.clone(), id, "put_back".to_owned(), None).await {
                     Ok(_) => {
                         todo().todo.undone(entry);
-                        crate::tasks::today_changed(app);
+                        crate::tasks::today_moved(app);
                         Ok(())
                     }
                     Err(why) => {

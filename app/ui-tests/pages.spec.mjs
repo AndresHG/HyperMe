@@ -360,6 +360,41 @@ test('home-today-remind-me-later', async ({ page }) => {
   await expect.poll(async () => (await acts()).filter((a) => a.action === 'put_back')).toEqual(Array(4).fill({ id: 3, action: 'put_back', value: null }));
 });
 
+// Specs/1291-alerts AC-16 (R-33, R-9): a to-do that comes back joins the open list where it is: the
+// new task being typed and another row's open field stay, and the page does not say again that it
+// was looked at, which would let go of the alert that has just risen.
+test('today takes a to-do that comes back in place', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__back = false;
+    window.__mockOverrides = {
+      home_today: () => {
+        const day = window.__fixtureHomeToday;
+        const line = { ...day.lines[0], id: 21, title: 'Call the bank', marks: [], source: { key: 'you', label: 'You' } };
+        return window.__back ? { ...day, lines: [{ ...line, returned: true }, ...day.lines] } : { ...day, later: [{ ...line, back: '15:30' }] };
+      },
+    };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 1000 });
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed' && e.payload === 'today').length);
+  await expect.poll(looks).toBe(1);
+  const row = page.locator('#today-root .tasks [data-piece="task-row"]').nth(2);
+  await hoverOpen(page, row);
+  await row.getByRole('button', { name: /^More actions/ }).click();
+  await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+  await page.keyboard.press('6');
+  const words = page.getByRole('textbox', { name: /^When to remind you of/ });
+  await words.fill('thurs');
+  const adder = page.getByRole('textbox', { name: 'New task for today' });
+  await adder.fill('Order the pa');
+  await page.evaluate(() => { window.__back = true; window.__mockEmit('home://refresh', 'today'); });
+  await expect(page.locator('#today-root .tasks .title').first()).toHaveText('Call the bank');
+  await expect(page.locator('#later')).toHaveCount(0);
+  await expect(words).toHaveValue('thurs');
+  await expect(adder).toHaveValue('Order the pa');
+  await expect(adder).toBeFocused();
+  expect(await looks()).toBe(1);
+});
+
 // Specs/1291-alerts AC-15 (R-30 to R-32, R-34; #531 AC-5, AC-6): the to-dos that are not for now sit
 // under a thin line below today's, with no heading, the next to come back first, three of them and
 // "Show n more"; today's number leaves them out. Such a row is quieter, with when it returns at its

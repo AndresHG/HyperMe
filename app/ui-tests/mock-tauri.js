@@ -321,6 +321,8 @@
   window.__mockCalls = [];
   // Every command with its arguments, for checks that look at what a page saved.
   window.__mockInvokes = [];
+  // Every event the page sent, for checks that look at what it told the app.
+  window.__mockEmitted = [];
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args) => {
@@ -358,6 +360,7 @@
         listeners.set(args.event, [...(listeners.get(args.event) || []), args.handler]);
         return args.handler;
       }
+      if (cmd === 'plugin:event|emit') window.__mockEmitted.push({ event: args.event, payload: args.payload });
       if (cmd.startsWith('plugin:event|')) return null;
       return window.__TAURI__.core.invoke(cmd, args);
     },

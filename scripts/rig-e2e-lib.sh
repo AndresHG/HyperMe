@@ -6129,7 +6129,7 @@ put_off_below_the_line() {
 # once, first, with no alert. The other, put off an hour, comes back first and alerts once; nobody
 # answers, and neither ten minutes later nor after a restart does it alert again; it is still first.
 put_off_comes_back_once() {
-  local t=put_off_comes_back_once why day created other="Mend the kite" title="Book the table" planned brought quiet at waits came first gone=no again restarted after saw
+  local t=put_off_comes_back_once why day created other="Mend the kite" title="Book the table" planned brought quiet at waits came stays first gone=no again restarted after saw
   remind_begin
   created=$(now_ms)
   day=$(date -r $(($(alert_now) + 172800)) +%F 2> /dev/null)
@@ -6159,6 +6159,9 @@ put_off_comes_back_once() {
     until_n 10 home_titles_are today "$title|$other|Hang the lamp"
     first=$(home_titles today)
     shot home "$t"
+    # Home, open behind, read its list again, and the alert is still up: nobody looked.
+    sleep 5
+    stays=$(alert_reads "$title")
     until_n 75 alert_down "$title" && gone=yes
     alert_at $((at + 600)) "$title"; again=$saw
     gone_home
@@ -6182,6 +6185,7 @@ put_off_comes_back_once() {
           "after a restart, today" "$title|$other|Hang the lamp" "$after"
         alert_verdict "Bring back now" nothing "$quiet" \
           "when it comes" "Back now" "$came" \
+          "some seconds later, with Home open" "Back now" "$stays" \
           "left alone for its minute" yes "$gone" \
           "ten minutes later" nothing "$again" \
           "after a restart" nothing "$restarted")

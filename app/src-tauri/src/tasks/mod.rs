@@ -524,9 +524,22 @@ impl Reads {
 /// connector's OK may have begun or ended (spec 391, slice 5, R-12).
 pub(crate) fn today_changed(app: &tauri::AppHandle) {
     crate::home::refresh(app, "home");
+    plan_nudges(app);
+    today_follows(app);
+}
+
+/// A to-do was put off, came back or was put back with Home not asking (specs/1291-alerts, R-33):
+/// an open Home reads its list again in place, so what is being typed stays, and the page does not
+/// say it was looked at, which would let go of the alert that has just risen.
+pub(crate) fn today_moved(app: &tauri::AppHandle) {
+    crate::home::refresh(app, "today");
+    today_follows(app);
+}
+
+/// What follows a change in Today outside Home's page: the quick panel and the mark.
+fn today_follows(app: &tauri::AppHandle) {
     // Spec 1049 (#1107): the native panel's To do follows a task added or changed elsewhere.
     crate::quick_panel::mac::todo_changed(app);
-    plan_nudges(app);
     let began = lock_reads().begin();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -556,6 +569,9 @@ struct AppUi(tauri::AppHandle);
 impl Ui for AppUi {
     fn refresh(&self) {
         today_changed(&self.0);
+    }
+    fn came_back(&self) {
+        today_moved(&self.0);
     }
     fn morning(&self, card: &MorningCard, update: bool) {
         let view = crate::pill::Card::Morning(crate::pill::morning_view_in(

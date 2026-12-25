@@ -26,6 +26,9 @@ pub struct Feeds {
 pub trait Ui: Send + Sync {
     /// Today changed: Home reloads it if open.
     fn refresh(&self);
+    /// A put-off to-do is back in today's list (specs/1291-alerts, R-33): the lists show it where
+    /// they are. Nobody looked, so nothing typed in Home and no alert goes.
+    fn came_back(&self);
     /// The morning card, built now. `update` is true when a sync filled in a card already
     /// shown today (R-18); the view replaces it only if it is still on screen.
     fn morning(&self, card: &MorningCard, update: bool);
@@ -310,7 +313,7 @@ impl<C: Clock, Y, U: Ui> DailyRunner<C, Y, U> {
     /// alert (specs/1291-alerts, R-33): also one whose time passed with the Mac asleep.
     fn read_lists_again(&self) {
         if self.alerts.came_back(self.clock.now()) {
-            self.ui.refresh();
+            self.ui.came_back();
         }
     }
 }
