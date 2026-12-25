@@ -1432,6 +1432,27 @@ verdict_is 1 "1291: Monday at another hour is red" comes_back week "monday 09:00
 verdict_is 1 "1291: the Monday after is red" comes_back week "monday 09:00" 1795701600 1796634000
 verdict_is 1 "1291: a to-do not put off is red" comes_back hour +3600 1795701600 none
 
+# Spec 1291 slice 7: the menu's pause, a row of Settings, and an event moved in the stand-in.
+menu_pause() { # <the menu opens> <it has the item>
+  setup s5 > /dev/null
+  tray_open() { "$opens" || { echo "no menu"; return 1; }; }
+  tray_choose() { "$has"; }
+  tray_opened() { false; }
+  local opens=$1 has=$2 why
+  why=$(hyper_menu pause "Pause alerts for 1 hour") && [ -z "$why" ]
+}
+verdict_is 0 "1291: the menu's item pressed says nothing" menu_pause true true
+verdict_is 1 "1291: a menu without the item is red" menu_pause true false
+verdict_is 1 "1291: a menu that does not open is red" menu_pause false true
+row_saved() { setup s5 > /dev/null && answer() { echo "$said"; } && local said=$1 && [ -z "$(set_alerts todos 30)" ]; }
+verdict_is 0 "1291: a saved row says nothing" row_saved '{"ok":null}'
+verdict_is 1 "1291: a row that was not saved is red" row_saved '{"err":"no"}'
+verdict_is 1 "1291: a row with no answer is red" row_saved '{"pending":true}'
+event_moved() { setup s5 > /dev/null && rig_post() { echo "$said"; } && local said=$1 && event_at event-own 1795701600; }
+verdict_is 0 "1291: an event moved in the one account" event_moved '{"event":"event-own","accounts":1}'
+verdict_is 1 "1291: an event no account has is red" event_moved '{"event":"event-own","accounts":0}'
+verdict_is 1 "1291: a rig that does not answer is red" event_moved ""
+
 parked() { setup s5 > /dev/null && panel_parked_verdict "$@"; }
 verdict_is 0 "AC-10a: the Draft parked by the click comes back when the panel closes" parked yes yes yes yes
 verdict_is 1 "AC-10a: a Draft not parked by the click is red" parked no yes yes yes

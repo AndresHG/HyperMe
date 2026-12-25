@@ -194,10 +194,15 @@ tests="$tests put_off_from_home put_off_to_a_chosen_day put_off_from_the_panel p
 # Slice 4, AC-20 to AC-22, in the same start: Later on the alert itself. Each starts with no open to-do.
 tests="$tests later_on_an_alert pick_a_day_from_an_alert later_at_its_time later_on_several later_done_card"
 tests="$tests put_off_comes_back_once a_due_time_by_voice_brings_it_back"
+# Slice 7, AC-30, in the same start: the rows of Settings. It starts with no open to-do.
+tests="$tests alert_settings"
 # Slice 2c-ii, last in that start: one starts the app again twice, and AC-9 goes on to the next two
 # workdays. Then AC-11, in a start of its own (`giveway`): a card and a Draft that give way.
 tests="$tests an_alert_outlives_a_restart morning_card_counts_as_the_alert"
 tests="$tests an_alert_never_covers_an_answer a_join_passes_a_draft_and_no_word_is_lost"
+# Slice 7: AC-31 in a start of its own (`pause`), whose clock is the Mac's until the app starts again;
+# and AC-27 in another (`calendar`), whose stand-in calendar has reminders.
+tests="$tests pause_alerts calendar_reminder_alerts"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -7273,6 +7278,193 @@ a_slow_sync_does_not_hold_alerts() {
   clear_pill
   report "$t" "$why"
 }
+# --- Spec 1291 slice 7: Settings, the pause, and the calendar's own reminders ----------------------
+# set_alerts <key> <JSON value>: a row of Settings' Alerts, saved as the page saves it. Prints why not.
+set_alerts() {
+  invoke pick settings_set "{\"section\":\"alerts\",\"key\":\"$1\",\"value\":$2}"
+  answer pick | jq -r 'if has("ok") then empty else "settings_set: \(.)" end' 2>&1
+}
+# AC-30 (R-62), one clock through the three rows. To-dos: 30 minutes before reaches a to-do already
+# waiting, at once; "At the time" says nothing before; off is silent, and a reminder asked for still
+# comes. Meetings: only 2 minutes before; off. A day with no hour: Tomorrow comes back at that hour.
+alert_settings() {
+  local t=alert_settings why due before at_once ahead on_time off asked start popup join silent now_s back saw
+  remind_begin
+  due=$(alert_due 20)
+  why=$(alert_task "Send forms" "$due")
+  if [ -z "$why" ]; then
+    alert_at "$(alert_now)" "Send forms"; before=$saw
+    why=$(set_alerts todos 30)
+    at_once=$(alert_reads "Send forms")
+    clear_pill
+  fi
+  if [ -z "$why" ]; then
+    due=$(alert_due 20)
+    why=$(set_alerts todos 0; alert_task "Order labels" "$due")
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Order labels"; ahead=$saw
+    alert_at $((due + 2)) "Order labels"; on_time=$saw
+    clear_pill
+    due=$(alert_due 12)
+    why=$(set_alerts todos '"off"'; alert_task "Ring Ana" "$due"; alert_put_off "Pack bag" $((due + 60)))
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Ring Ana"; off=$saw
+    alert_at $((due + 62)) "Pack bag"; asked=$saw
+    clear_pill
+    start=$(alert_due 45)
+    why=$(set_alerts meetings '"join"'; alert_meeting "Board" "$start" 30)
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((start - 1798)) "Board"; popup=$saw
+    alert_at $((start - 118)) "Board"; join=$saw
+    clear_pill
+    start=$(alert_due 10)
+    # Planned with the row on, so off has a moment to take away.
+    why=$(alert_meeting "Town hall" "$start"; set_alerts meetings '"off"')
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((start - 118)) "Town hall"; silent=$saw
+    now_s=$(alert_now)
+    why=$(set_alerts no_hour '"08:00"'; remind_add "Read notes"; remind_act "Read notes" remind 4)
+    until_n 10 remind_is_not "Read notes" none
+    back=$(remind_at "Read notes")
+  fi
+  # As the tests after this one need them, whatever happened.
+  why="$why$(set_alerts todos 10; set_alerts meetings '"calendar"'; set_alerts no_hour '"09:00"')"
+  [ -n "$why" ] || why=$(alert_verdict \
+      "20 minutes before, by 10" nothing "$before" \
+      "the row set to 30, at once" "Send forms" "$at_once" \
+      "at the time: 10 minutes before" nothing "$ahead" \
+      "at the time" "Order labels" "$on_time" \
+      "to-dos off, at its time" nothing "$off" \
+      "to-dos off, a reminder asked for" "Pack bag" "$asked" \
+      "only 2 minutes before: Google's 30" nothing "$popup" \
+      "only 2 minutes before" "Board in 2 min" "$join" \
+      "meetings off, 2 minutes before" nothing "$silent"
+    remind_verdict "a day with no hour" "tomorrow 08:00" "$now_s" "$back")
+  clear_pill
+  report "$t" "$why"
+}
+# hyper_menu <name> <title>: Hyper's menu opened with a real click and that item pressed. Prints why
+# not, with the menu closed again: an open one holds the app's main thread.
+hyper_menu() {
+  tray_open "$1" || return 1
+  if ! tray_choose "$2"; then
+    echo "'$2' could not be chosen: $(head -c 300 "$work/panel/chose.json" 2> /dev/null)"
+    if tray_opened; then real_gesture key escape hid; fi
+    return 1
+  fi
+  # Off the icon.
+  real_gesture move 5 5 || true
+}
+PAUSE_ITEM="Pause alerts for 1 hour"
+RESUME_ITEM="Resume alerts"
+# pause_restart: the app stopped and started again in the `pause` start, on the Mac's own clock.
+pause_restart() {
+  keep_keychain pause
+  stop
+  alert_ahead=0
+  launch "$work/pause/scenario.toml" || return 1
+  presence pointer && presence displays-on && presence unlocked
+}
+# AC-31 (R-61): paused from the menu, HyperMe starts again and what comes shows only Hyper's mark; the
+# hour over, one alert has both. Paused again, which the menu offers only once the first is over, Resume
+# raises what came at once. The clock is not moved before the restart: a start has the Mac's clock, and
+# one set back by more than five minutes ends a pause.
+pause_alerts() {
+  local t=pause_alerts why at over held lit still ended again resumed saw
+  presence pointer && presence displays-on && presence unlocked
+  morning_away
+  clear_pill
+  at=$(alert_due 5)
+  why=$(alert_put_off "Water palm" "$at" && alert_put_off "Ring bank" $((at + 60)))
+  if [ -z "$why" ]; then why=$(hyper_menu "$t-pause" "$PAUSE_ITEM"); fi
+  over=$(($(alert_now) + 3600))
+  if [ -z "$why" ] && ! pause_restart; then why="the app did not start again"; fi
+  if [ -z "$why" ]; then
+    alert_at $((at + 62)) "Water palm"; held=$saw
+    lit=$(ring_lit)
+    alert_at $((over - 60)) "Water palm"; still=$saw
+    alert_at $((over + 5)) "Water palm"; ended=$saw
+    clear_pill
+    at=$(alert_due 5)
+    why=$(alert_put_off "Feed cat" "$at")
+  fi
+  if [ -z "$why" ]; then why=$(hyper_menu "$t-again" "$PAUSE_ITEM"); fi
+  if [ -z "$why" ]; then
+    alert_at $((at + 2)) "Feed cat"; again=$saw
+    why=$(hyper_menu "$t-resume" "$RESUME_ITEM")
+  fi
+  if [ -z "$why" ]; then
+    resumed=$(alert_reads "Feed cat")
+    why=$(alert_verdict \
+        "paused, and started again" nothing "$held" \
+        "a minute before the pause ends" nothing "$still" \
+        "the pause over" "Water palm" "$ended" \
+        "the pause over, the second in the same alert" "Ring bank" "$ended" \
+        "paused again" nothing "$again" \
+        "Resume" "Feed cat" "$resumed"
+      state_verdict "Hyper's mark while paused" true "$lit")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# event_at <id> <s>: the stand-in's event moved to that time; the app sees it at its next sync.
+event_at() { rig_post "/rig/google/event/$1/$2" | jq -e '.accounts == 1' > /dev/null 2>&1; }
+# event_planned <id> <s>: the app has that event at that time, with its alerts planned; asks for a sync
+# while it has not.
+event_planned() {
+  if [ "$(task_db "SELECT count(*) FROM events WHERE id = '$1' AND starts_at = $2")" = 1 ] \
+    && [ -n "$(task_db "SELECT key FROM alert WHERE key LIKE 'meeting:%:join:%:$1'")" ]; then return 0; fi
+  refresh_says true
+  return 1
+}
+# AC-27 (R-50, R-51) from the calendar's answer to the card (rig/google/reminders.toml): the calendar's own
+# pop-up at 10 minutes and not its mail at 30; an event's own at 30, whose 5 is left to the join; and one
+# with none. Each has its alert 2 minutes before, the only one with Join.
+calendar_reminder_alerts() {
+  local t=calendar_reminder_alerts why="" first own none mail ten two thirty five own_two no_ten none_two saw
+  alert_begin
+  first=$(alert_due 45)
+  own=$((first + 2700))
+  none=$((own + 1200))
+  if ! { event_at event-defaults "$first" && event_at event-own "$own" && event_at event-none "$none"; }; then
+    why="the stand-in's events were not moved"
+  elif ! { until_n 90 event_planned event-defaults "$first" && until_n 30 event_planned event-own "$own" \
+    && until_n 30 event_planned event-none "$none"; }; then
+    why="the calendar's events were not planned: $(task_db "SELECT id || ' ' || starts_at || ' ' || coalesce(popups, '-') FROM events" | tr '\n' ';')"
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((first - 1798)) "Design review"; mail=$saw
+    alert_at $((first - 598)) "Design review"; ten=$saw
+    clear_pill
+    alert_at $((first - 118)) "Design review"; two=$saw
+    clear_pill
+    alert_at $((own - 1798)) "Hiring sync"; thirty=$saw
+    clear_pill
+    alert_at $((own - 298)) "Hiring sync"; five=$saw
+    alert_at $((own - 118)) "Hiring sync"; own_two=$saw
+    clear_pill
+    alert_at $((none - 598)) "Budget call"; no_ten=$saw
+    alert_at $((none - 118)) "Budget call"; none_two=$saw
+    why=$(alert_verdict \
+        "the calendar's mail reminder" nothing "$mail" \
+        "the calendar's pop-up" "Design review in 10 min" "$ten" \
+        "the calendar's pop-up, the button" "Open Today" "$ten" \
+        "2 minutes before" "Design review in 2 min" "$two" \
+        "2 minutes before, the button" "Join" "$two" \
+        "the event's own at 30" "Hiring sync in 30 min" "$thirty" \
+        "the event's own at 5" nothing "$five" \
+        "the event's own, 2 minutes before" "Hiring sync in 2 min" "$own_two" \
+        "no reminders, 10 minutes before" nothing "$no_ten" \
+        "no reminders, 2 minutes before" "Budget call in 2 min" "$none_two"
+      state_verdict "a Join on the calendar's pop-up" no "$(says "$ten" "Join")")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
 # home_marked: marks the Home page on screen, so a redraw, which builds the page again, loses it.
 home_marked() { [ "$(js home "const p = document.getElementById('page-home'); if (!p) return false; p.dataset.before = '1'; return true")" = true ]; }
 home_redrawn() { [ "$(js home "const p = document.getElementById('page-home'); return !!p && !p.dataset.before")" = true ]; }
@@ -8431,6 +8623,9 @@ start_of() {
     alert_answers_the_first_key | keys_after_a_dictation) echo cards ;;
     an_alert_outlives_a_restart | morning_card_counts_as_the_alert) echo cards ;;
     an_alert_never_covers_an_answer | a_join_passes_a_draft_and_no_word_is_lost) echo giveway ;;
+    alert_settings) echo cards ;;
+    pause_alerts) echo pause ;;
+    calendar_reminder_alerts) echo calendar ;;
     put_off_from_home | put_off_to_a_chosen_day | put_off_from_the_panel) echo cards ;;
     later_on_an_alert | pick_a_day_from_an_alert | later_at_its_time) echo cards ;;
     later_on_several | later_done_card) echo cards ;;

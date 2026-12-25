@@ -145,7 +145,9 @@ finish() {
 # timed press: its second launch is over old stores (start_app). `idle` is `chat`
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
-# app again on the same folder. Every start scripts the two add_tasks calls of #1027.
+# app again on the same folder. `pause` (spec 1291 slice 7), the same: its test pauses the alerts and
+# starts the app again. `calendar` (AC-27), no press: one account with only a calendar, whose events
+# have reminders (rig/google/reminders.toml). Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
   if [ "$1" != main ]; then
@@ -304,22 +306,25 @@ scenario() {
       printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
+    # waiting; no task either. Nor `pause`'s, `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
     # `cards`', `historyoff`'s, `rebuild`'s (a mail would add to-dos to its store), `size`'s or
     # `update`'s.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != size ] && [ "$1" != update ]; then
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != pause ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
+      calendar) echo "seed = \"$root/rig/google/reminders.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
-    # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own.
+    # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own. AC-27
+    # (`calendar`): no mail, which would bring to-dos.
     case "$1" in
       giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
+      calendar) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["calendar"]\n' ;;
       *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
     esac
     if [ "$1" != main ]; then
