@@ -629,6 +629,12 @@ measured, the report ends with an exit other than 0 and every step tagged `live`
 the only red one there is no second try either, and a step on the quarantined check itself is "not
 run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
+**An active event tap is turned off first and removed later** (#1559): removed straight after it handled
+a key, it takes with it the click or key that macOS had waiting behind that key, and the button or
+key stays down for every app (run 51794621274: 42 of 80 releases behind Escape lost, 0 of 80 without
+the tap or with it turned off at once and removed 300 ms later). A tap that only listens does not. The
+live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/KeyFilter.swift`).
+
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
 to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it
