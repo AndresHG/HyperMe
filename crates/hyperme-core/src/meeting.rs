@@ -84,12 +84,7 @@ pub enum Sides {
 }
 
 /// Who spoke.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Side {
-    Me,
-    Them,
-    Room,
-}
+pub use crate::meeting_store::TurnSide as Side;
 
 const EVERYBODY: [Side; 3] = [Side::Me, Side::Them, Side::Room];
 

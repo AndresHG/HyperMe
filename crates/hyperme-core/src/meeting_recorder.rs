@@ -20,11 +20,10 @@ use crate::meeting::{
     Card, CardId, CardKind, Consent, Do, Event, Fault, Hearing, Kind, Left, Meeting, MeetingNo,
     Session, Side, Sides, State, Why,
 };
-use crate::meeting_store::{MeetingId, MeetingStore, NewMeeting, StartedBy, Step};
+use crate::meeting_reader::RATE;
+use crate::meeting_store::{Gap, MeetingId, MeetingStore, NewMeeting, StartedBy, Step};
 use crate::traits::Error;
 
-/// Samples a second of a meeting's sound, mono.
-pub const RATE: u32 = 16_000;
 /// Free space to start with, and to go on (R-9).
 pub const TO_START: u64 = 1_000_000_000;
 pub const TO_GO_ON: u64 = 300_000_000;
@@ -35,7 +34,7 @@ pub const DEADLINE: Duration = Duration::from_secs(5);
 const BEAT: Duration = Duration::from_secs(1);
 /// A side with no frames for this long is lost, whether or not anybody said so, and is asked for
 /// again (6.5). In the one run measured, sound came back 2 to 3 seconds after a device change.
-const NO_FRAMES: Duration = Duration::from_secs(4);
+pub const NO_FRAMES: Duration = Duration::from_secs(4);
 
 /// How many samples a time holds.
 pub fn samples_in(time: Duration) -> u64 {
@@ -45,6 +44,11 @@ pub fn samples_in(time: Duration) -> u64 {
 /// How long so many samples last.
 pub fn length_of(samples: u64) -> Duration {
     Duration::from_nanos(samples.saturating_mul(1_000_000_000 / u64::from(RATE)))
+}
+
+/// A time in a meeting as the store keeps it.
+pub fn millis(time: Duration) -> i64 {
+    i64::try_from(time.as_millis()).unwrap_or(i64::MAX / 2)
 }
 
 /// The streams of a meeting. No call waits for macOS: what comes of it arrives as [`News`].
@@ -147,16 +151,6 @@ pub struct Ended {
     /// no end in the store, and no step runs before the next launch closes it.
     pub meeting: Option<MeetingId>,
     pub why: Why,
-    /// When a side was lost, for the page (R-30).
-    pub gaps: Vec<Gap>,
-}
-
-/// A stretch with no sound of one side, from the start of the meeting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Gap {
-    pub side: Side,
-    pub from: Duration,
-    pub to: Duration,
 }
 
 /// What is to be seen now.
@@ -471,11 +465,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
     /// The streams first, whatever happens to the rest. A meeting that could not be written down
     /// as ended is closed at the next launch.
     fn close(&mut self, meeting: MeetingNo, cut_from: Option<At>, why: Why) -> Ended {
-        let mut ended = Ended {
-            meeting: None,
-            why,
-            gaps: Vec::new(),
-        };
+        let mut ended = Ended { meeting: None, why };
         let Some(open) = self.open.take_if(|o| o.session.meeting() == meeting) else {
             return ended;
         };
@@ -485,34 +475,34 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         let cut_from = cut_from.into_iter().chain(left).min();
         let since_start = |at: At| at.saturating_sub(open.start);
         let closed = self.files.close(cut_from.map(since_start));
-        let end = since_start(cut_from.unwrap_or(self.now));
-        let ended_ms = open.started_ms + i64::try_from(end.as_millis()).unwrap_or(i64::MAX / 2);
+        let end = millis(since_start(cut_from.unwrap_or(self.now)));
+        let ended_ms = open.started_ms + end;
         let no_sound = open.tracks.iter().all(|t| t.until == open.start);
         if why == Why::Fault(Fault::StreamsRefused) && no_sound {
             self.delete(&open.id, ended_ms);
             self.last = None;
             return ended;
         }
-        // With an end in the store its sound would be read, and it may still hold what had to go.
-        if let Err(e) = closed.and_then(|()| self.store.end(&open.id, ended_ms)) {
-            tracing::warn!("a meeting was not closed well, and waits for the next launch: {e}");
-        }
         let lost = open.tracks.iter().filter(|t| t.lost).map(|t| Gap {
             side: t.side,
-            from: since_start(t.until),
-            to: end,
+            from_ms: millis(since_start(t.until)),
+            to_ms: end,
         });
-        ended.gaps = open
+        let gaps: Vec<Gap> = open
             .gaps
             .iter()
             .copied()
             .chain(lost)
-            .filter(|gap| gap.from < end)
+            .filter(|gap| gap.from_ms < end)
             .map(|gap| Gap {
-                to: gap.to.min(end),
+                to_ms: gap.to_ms.min(end),
                 ..gap
             })
             .collect();
+        // With an end in the store its sound would be read, and it may still hold what had to go.
+        if let Err(e) = closed.and_then(|()| self.store.end(&open.id, ended_ms, &gaps)) {
+            tracing::warn!("a meeting was not closed well, and waits for the next launch: {e}");
+        }
         ended.meeting = Some(open.id);
         ended
     }
@@ -587,8 +577,8 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         if was_lost {
             open.gaps.push(Gap {
                 side: news.side,
-                from: track.until - open.start,
-                to: from.max(track.until) - open.start,
+                from_ms: millis(track.until - open.start),
+                to_ms: millis(from.max(track.until) - open.start),
             });
         }
         track.until = track.until.max(from + length_of(pcm.len() as u64));

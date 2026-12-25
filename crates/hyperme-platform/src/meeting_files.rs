@@ -10,13 +10,14 @@
 
 use std::fmt::Display;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hyperme_core::meeting::Side;
-use hyperme_core::meeting_recorder::{MeetingFiles, RATE, length_of, samples_in};
-use hyperme_core::meeting_store::{MeetingId, MeetingStore};
+use hyperme_core::meeting_reader::RATE;
+use hyperme_core::meeting_recorder::{MeetingFiles, NO_FRAMES, length_of, millis, samples_in};
+use hyperme_core::meeting_store::{Gap, MeetingId, MeetingStore};
 use hyperme_core::traits::{Error, ErrorKind};
 
 use crate::wav_file::{self, HEADER_BYTES};
@@ -109,9 +110,7 @@ impl Part {
         let mut file = wav_file::reopen(&self.path)?;
         let skip = place.saturating_sub(self.start).min(self.len);
         file.seek(SeekFrom::Start(HEADER_BYTES + skip * 2))?;
-        let mut bytes = vec![0; HEADER_BYTES as usize];
-        file.read_to_end(&mut bytes)?;
-        Ok(wav_file::samples(&bytes))
+        wav_file::next(&mut file, (self.len - skip) as usize)
     }
 }
 
@@ -333,7 +332,8 @@ pub fn close_left_open(root: &Path, store: &dyn MeetingStore) -> Result<(), Erro
 }
 
 /// One that cannot be cut keeps no end, so that nobody reads it, and is tried again at the next
-/// launch.
+/// launch. Of its gaps only a side that ends well before the meeting can still be told: the others
+/// are silence in the file.
 fn close_one(root: &Path, id: &MeetingId, store: &dyn MeetingStore) -> Result<(), Error> {
     let Some(meeting) = store.meeting(id)? else {
         return Ok(());
@@ -347,16 +347,27 @@ fn close_one(root: &Path, id: &MeetingId, store: &dyn MeetingStore) -> Result<()
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(failed(e)),
     };
-    let mut longest = 0;
+    let mut lengths = vec![];
     for side in [Side::Me, Side::Them, Side::Room] {
-        match close_side(&sound_path(root, id, side), cut_from) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            len => longest = longest.max(len.map_err(failed)?),
-        }
+        let len = match close_side(&sound_path(root, id, side), cut_from) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            len => len.map_err(failed)?,
+        };
+        lengths.push((side, length_of(len)));
     }
-    let length = length_of(cut_from.unwrap_or(longest)).as_millis();
-    let length = i64::try_from(length).unwrap_or(0);
-    store.end(id, meeting.start.started_ms + length)?;
+    let longest = lengths.iter().map(|(_, length)| *length).max();
+    let end = cut_from.map(length_of).or(longest).unwrap_or_default();
+    let sides = meeting.start.started_by.sides();
+    let gaps: Vec<Gap> = lengths
+        .into_iter()
+        .filter(|(side, length)| sides.contains(side) && *length + NO_FRAMES < end)
+        .map(|(side, length)| Gap {
+            side,
+            from_ms: millis(length),
+            to_ms: millis(end),
+        })
+        .collect();
+    store.end(id, meeting.start.started_ms + millis(end), &gaps)?;
     match cut_from {
         Some(_) => std::fs::remove_file(cut_file).map_err(failed),
         None => Ok(()),

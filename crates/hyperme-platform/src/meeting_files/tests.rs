@@ -1,15 +1,21 @@
 //! Spec 1293: the recorder on real files and the real store, with streams that follow a script.
-//! AC-2, AC-6 to AC-9, AC-16 and AC-36, their plain part. Every sample says when it was made.
+//! AC-2, AC-6 to AC-9, AC-16, AC-17 and AC-36, their plain part. Every sample says when it was made.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hyperme_core::call_sense::{AppKey, At, CallSense, Cause, ProcessUse, Reading, Senses};
+use hyperme_core::config::{Config, ResolvedTask};
+use hyperme_core::llm::{Event, LanguageModel, Request};
 use hyperme_core::meeting::{CardId, Fault, Hearing, Left, State, Why};
+use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::meeting_recorder::{
-    Ended, Gap, Hears, Input, MeetingCapture, News, Recorder, Shown, TO_GO_ON, TO_START, Told, What,
+    Ended, Hears, Input, MeetingCapture, News, Recorder, Shown, TO_GO_ON, TO_START, Told, What,
 };
-use hyperme_core::meeting_store::{MeetingCleanup, NewMeeting, StartedBy, Step};
+use hyperme_core::meeting_steps::{Heard, MeetingReader, Pieces, Steps, StepsHost};
+use hyperme_core::meeting_store::{
+    Had, MeetingCleanup, NewMeeting, ReadSide, Sound, StartedBy, Step, StepState,
+};
 use tokio::sync::watch;
 
 use super::*;
@@ -305,6 +311,10 @@ impl Rig {
         meeting.ended_ms.map(|ended| ended - STARTED_MS)
     }
 
+    fn gaps(&self, id: &MeetingId) -> Vec<Gap> {
+        self.store.meeting(id).unwrap().unwrap().gaps
+    }
+
     /// Both files hold the sound of these moments, all of it and nothing else, and are closed.
     fn assert_kept(&self, id: &MeetingId, from: u64, to: u64) {
         assert_eq!(self.files(id), ["me.wav", "them.wav"]);
@@ -581,7 +591,7 @@ fn a_hung_loop_closes_the_streams() {
     let me = rig.sound(&id, Side::Me);
     assert_eq!(me.len(), 12_000 * 16);
     assert!(me[10_000 * 16..] == said(Side::Me, 20_000, 22_000));
-    assert_eq!(rig.last_ended().gaps.len(), 2);
+    assert_eq!(rig.gaps(&id).len(), 2);
 }
 
 /// AC-36, R-30: a side that sends no frames is shown as lost within 10 seconds and asked for
@@ -609,11 +619,11 @@ fn a_lost_side_comes_back() {
     rig.send(Input::Stop(id.clone()));
 
     assert_eq!(
-        rig.last_ended().gaps,
+        rig.gaps(&id),
         [Gap {
             side: Side::Them,
-            from: ms(10_000),
-            to: ms(15_000),
+            from_ms: 10_000,
+            to_ms: 15_000,
         }]
     );
     assert!(rig.sound(&id, Side::Me) == said(Side::Me, 10_000, 26_000));
@@ -808,4 +818,183 @@ fn a_row_with_no_folder_is_closed() {
     rig.crash();
     assert_eq!(rig.ended(&id), Some(0));
     assert!(rig.store.left_open().unwrap().is_empty());
+}
+
+/// AC-9, AC-36: killed while a side was lost, the meeting says from when.
+#[test]
+fn a_crash_tells_the_side_that_was_lost() {
+    let (mut rig, id) = Rig::recording("crash-lost");
+    rig.run(2_000);
+    rig.capture.act(Act::Wait);
+    rig.capture.act(Act::Stuck(Side::Them));
+    rig.run(6_000);
+    rig.crash();
+    assert_eq!(
+        rig.gaps(&id),
+        [Gap {
+            side: Side::Them,
+            from_ms: 2_000,
+            to_ms: 8_000,
+        }]
+    );
+}
+
+/// Says the first sample of each second that is not silence, so its words show which sound it got.
+struct Reader;
+
+impl MeetingReader for Reader {
+    fn provider(&self) -> &str {
+        "test"
+    }
+
+    fn model(&self) -> &str {
+        "script"
+    }
+
+    async fn ready(&self, _: &str) -> Result<bool, Error> {
+        Ok(true)
+    }
+
+    async fn read(
+        &self,
+        _: &str,
+        mut sound: Pieces,
+        on_heard: &mut (dyn FnMut(Heard) + Send),
+    ) -> Result<(), Error> {
+        let mut start_ms = 0;
+        while let Some(piece) = sound.recv().await {
+            let piece = piece?;
+            let end_ms = start_ms + piece.len() as i64 / 16;
+            if piece[0] != 0 {
+                on_heard(Heard {
+                    start_ms,
+                    end_ms,
+                    words: piece[0].to_string(),
+                    settled: true,
+                });
+            }
+            start_ms = end_ms;
+        }
+        Ok(())
+    }
+}
+
+/// Nobody makes notes here.
+enum NoModel {}
+
+impl LanguageModel for NoModel {
+    fn provider(&self) -> &str {
+        match *self {}
+    }
+
+    fn model(&self) -> &str {
+        match *self {}
+    }
+
+    async fn stream(
+        &self,
+        _: &Request<'_>,
+        _: &mut (dyn FnMut(Event) + Send),
+    ) -> Result<(), Error> {
+        match *self {}
+    }
+
+    fn forces_call(&self, _: &Request<'_>) -> bool {
+        match *self {}
+    }
+
+    async fn warm(&self) -> Result<(), Error> {
+        match *self {}
+    }
+
+    async fn check(&self) -> Result<(), Error> {
+        match *self {}
+    }
+}
+
+/// The folder given to the store.
+struct Host(PathBuf);
+
+impl StepsHost for Host {
+    type Model = NoModel;
+
+    fn config(&self) -> Result<Arc<Config>, Error> {
+        Ok(Arc::new(Config::default()))
+    }
+
+    fn model(&self, _: &ResolvedTask) -> Result<NoModel, Error> {
+        Err(failed("no notes here"))
+    }
+
+    fn me(&self) -> String {
+        "Alex".into()
+    }
+
+    fn sound(&self, id: &MeetingId, side: Side) -> Result<Option<Pieces>, Error> {
+        crate::meeting_reader::sound(&sound_path(&self.0, id, side))
+    }
+}
+
+/// AC-16, AC-17, AC-36: a call from the streams to the end of its sound. What was recorded is what
+/// is read, each side at its own time; after 30 days the sound is gone, and the text and the gap
+/// stay.
+#[tokio::test]
+async fn a_call_is_recorded_read_and_its_sound_deleted() {
+    const DAYS_30: i64 = 30 * 24 * 60 * 60 * 1000;
+    let (mut rig, id) = Rig::recording("whole-way");
+    rig.run(3_000);
+    rig.capture.act(Act::Wait);
+    rig.capture.act(Act::Stuck(Side::Them));
+    rig.run(5_000);
+    rig.capture.act(Act::Answer);
+    rig.run(2_000);
+    rig.send(Input::Stop(id.clone()));
+
+    let root = rig.dir.join("meetings");
+    let steps = Steps::new(rig.store.clone(), Arc::new(Reader), Host(root.clone()));
+    steps.after(&id).await.unwrap();
+    assert_eq!(rig.store.steps(&id).unwrap()[0].state, StepState::Done);
+    let turns = rig.store.turns(&id).unwrap();
+    let heard = |side: Side| -> Vec<(i64, &str)> {
+        let own = turns.iter().filter(|turn| turn.side == side);
+        own.map(|turn| (turn.start_ms / 1_000, turn.raw.as_str()))
+            .collect()
+    };
+    // The meeting began at 10 seconds, and a sample says its tenth of a second (`said_at`).
+    let me = heard(Side::Me);
+    assert_eq!((me.len(), me[0], me[9]), (10, (0, "101"), (9, "191")));
+    assert_eq!(
+        heard(Side::Them),
+        [
+            (0, "-101"),
+            (1, "-111"),
+            (2, "-121"),
+            (8, "-181"),
+            (9, "-191")
+        ]
+    );
+    let read = rig.store.meeting(&id).unwrap().unwrap();
+    let words = [Side::Me, Side::Them].map(|side| ReadSide {
+        side,
+        had: Had::Words,
+    });
+    assert_eq!(read.sides, words);
+    let lost = Gap {
+        side: Side::Them,
+        from_ms: 3_000,
+        to_ms: 8_000,
+    };
+    assert_eq!(read.gaps, [lost]);
+
+    let due = STARTED_MS + 10_000 + DAYS_30;
+    let sweep = |now_ms| delete_old_sound(&*rig.store, KeepSound::ThirtyDays, now_ms).unwrap();
+    assert!(sweep(due - 1).is_empty());
+    assert!(sound_path(&root, &id, Side::Them).exists());
+    assert_eq!(sweep(due), [id.clone()]);
+    assert!(!root.join(&id.0).exists());
+    let mut after = rig.store.meeting(&id).unwrap().unwrap();
+    assert_eq!(after.sound, Sound::Gone);
+    after.sound = Sound::Kept;
+    assert_eq!(after, read);
+    assert_eq!(rig.store.turns(&id).unwrap(), turns);
 }
