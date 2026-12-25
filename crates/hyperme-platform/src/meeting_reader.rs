@@ -98,11 +98,25 @@ impl Event {
             2 => Event::Words { at, text: text() },
             3 => Event::StretchEnd { at },
             4 => Event::Done { read_ms: end_ms },
-            5 => Event::Failed(text()),
+            5 => Event::Failed(error_name(&text())),
             6 => Event::Looked(u8::try_from(start_ms).unwrap_or(0)),
             _ => return None,
         })
     }
+}
+
+/// The name of an error: one of SpeechReader.swift's own, or macOS's domain and number. Anything
+/// else could be words of the meeting, and what comes of this is kept and shown (AC-20).
+fn error_name(text: &str) -> String {
+    let ours = ["no memory", "no model", "format", "no recognizer"].contains(&text);
+    let macos = text.split_once(' ').is_some_and(|(domain, code)| {
+        let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+        (domain.contains('.') || domain.contains("Error"))
+            && domain.chars().all(part)
+            && code.parse::<i64>().is_ok()
+    });
+    let name = if ours || macos { text } else { "no name" };
+    name.to_owned()
 }
 
 /// What the Mac said about a language: `false` when its model could be downloaded and is not here.
@@ -532,7 +546,10 @@ mod tests {
         assert_eq!(raw(2, -1, 4), Some(words(None, "hi")));
         assert_eq!(raw(3, 3, 4), Some(Event::StretchEnd { at: at(3, 4) }));
         assert_eq!(raw(4, -1, 9), Some(Event::Done { read_ms: 9 }));
-        assert_eq!(raw(5, -1, -1), Some(Event::Failed("hi".into())));
+        for name in ["SFSpeechErrorDomain 1", "Speech.Failure -3", "no model"] {
+            let failed = Event::from_raw(5, -1, -1, name.as_bytes());
+            assert_eq!(failed, Some(Event::Failed(name.into())));
+        }
         assert_eq!(raw(6, 2, -1), Some(Event::Looked(2)));
         assert_eq!(raw(7, 0, 0), None);
     }

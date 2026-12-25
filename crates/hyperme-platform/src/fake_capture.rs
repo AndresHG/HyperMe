@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hyperme_core::call_sense::At;
 use hyperme_core::meeting::{MeetingNo, Session, Side};
-use hyperme_core::meeting_recorder::{DEADLINE, MeetingCapture, News, What, samples_in};
+use hyperme_core::meeting_recorder::{Lease, MeetingCapture, News, What, samples_in};
 
 /// One line of the script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,21 +37,21 @@ pub enum Act {
 struct Call {
     /// Since when each gives frames.
     open: BTreeMap<Side, At>,
-    /// Asked for, with no answer yet.
+    /// Asked for, with no answer yet. macOS may still give one after the end.
     opening: BTreeSet<Side>,
     stuck: BTreeSet<Side>,
-    alive: At,
+    lease: Lease,
 }
 
 impl Call {
     fn close(&mut self) {
         self.open.clear();
-        self.opening.clear();
         self.stuck.clear();
+        self.lease.end();
     }
 
-    fn is_open(&self) -> bool {
-        !(self.open.is_empty() && self.opening.is_empty())
+    fn is_open(&self, now: At) -> bool {
+        !self.open.is_empty() || (self.lease.holds(now) && !self.opening.is_empty())
     }
 }
 
@@ -66,6 +66,7 @@ struct Streams {
     clings: bool,
     slow: bool,
     asked: usize,
+    answered_late: usize,
     news: Vec<News>,
 }
 
@@ -95,7 +96,8 @@ impl FakeCapture {
 
     /// What is done to a side is done to the last meeting's.
     pub fn act(&self, act: Act) {
-        let mut s = self.streams();
+        let mut streams = self.streams();
+        let s = &mut *streams;
         let now = s.now;
         match act {
             Act::Zeros(side) => {
@@ -109,10 +111,14 @@ impl FakeCapture {
             Act::Slow => s.slow = true,
             Act::Answer => {
                 s.waits = false;
-                if let Some((_, call, _)) = s.last() {
+                for call in s.calls.values_mut() {
                     let answered = std::mem::take(&mut call.opening);
-                    call.open
-                        .extend(answered.into_iter().map(|side| (side, now)));
+                    if call.lease.holds(now) {
+                        call.open
+                            .extend(answered.into_iter().map(|side| (side, now)));
+                    } else {
+                        s.answered_late += answered.len();
+                    }
                 }
             }
             Act::Stuck(side) => {
@@ -133,6 +139,7 @@ impl FakeCapture {
             Act::Refuse => {
                 if let Some((meeting, call, news)) = s.last() {
                     call.close();
+                    call.opening.clear();
                     news.push(News {
                         meeting,
                         side: Side::Me,
@@ -164,7 +171,7 @@ impl FakeCapture {
                     what: What::Sound { from, pcm },
                 });
             }
-            if to > call.alive + DEADLINE {
+            if call.is_open(from) && !call.lease.holds(to) {
                 let sides = call.open.keys().chain(&call.opening);
                 s.news.extend(sides.map(|&side| News {
                     meeting,
@@ -184,10 +191,15 @@ impl FakeCapture {
 
     /// Whether this meeting has a stream open or being opened.
     pub fn is_open_for(&self, meeting: MeetingNo) -> bool {
-        self.streams()
-            .calls
+        let s = self.streams();
+        s.calls
             .get(&meeting)
-            .is_some_and(Call::is_open)
+            .is_some_and(|call| call.is_open(s.now))
+    }
+
+    /// How many starts macOS answered after their meeting had closed. Each was closed at once.
+    pub fn answered_late(&self) -> usize {
+        self.streams().answered_late
     }
 
     /// How many times a stream was asked for.
@@ -203,7 +215,9 @@ impl MeetingCapture for FakeCapture {
         s.asked += 1;
         s.last = Some(session.meeting());
         let call = s.calls.entry(session.meeting()).or_default();
+        call.lease.renew(s.now);
         call.open.remove(&side);
+        call.opening.remove(&side);
         call.stuck.remove(&side);
         if s.waits {
             call.opening.insert(side);
@@ -226,11 +240,12 @@ impl MeetingCapture for FakeCapture {
         let mut s = self.streams();
         let now = s.now;
         if let Some(call) = s.calls.get_mut(&session.meeting()) {
-            call.alive = now;
+            call.lease.renew(now);
         }
     }
 
     fn is_open(&self) -> bool {
-        self.streams().calls.values().any(Call::is_open)
+        let s = self.streams();
+        s.calls.values().any(|call| call.is_open(s.now))
     }
 }

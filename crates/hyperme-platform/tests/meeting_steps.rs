@@ -1,4 +1,4 @@
-//! Spec 1293, AC-16, AC-21 and AC-38: the steps after a meeting, on the real store, with a reader
+//! Spec 1293, AC-16, AC-20, AC-21 and AC-38: the steps after a meeting, on the real store, with a reader
 //! and a model that answer from a script. All words are invented.
 
 use std::collections::HashMap;
@@ -17,10 +17,14 @@ use hyperme_core::meeting_store::{
     Had, MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Saved, Service, StartedBy,
     Step, StepState, TurnSide,
 };
+use hyperme_core::trace::{self, FinishedTrace, TraceSink};
 use hyperme_core::traits::{Error, ErrorKind};
+use hyperme_core::warnings::{LineSink, WarningsLayer};
+use hyperme_platform::meeting_reader::{self, Recognizer};
 use hyperme_platform::meeting_store::SqliteMeetingStore;
 use hyperme_platform::task_store::SqliteTaskStore;
 use tokio::sync::{Notify, mpsc};
+use tracing::Instrument;
 
 const REPORT: &str = "I will send the report on Friday";
 const GROQ: &str = "https://api.groq.com/openai/v1";
@@ -71,6 +75,26 @@ struct Reader {
     hangs: AtomicBool,
     /// The language of each side it was given.
     languages: Mutex<Vec<String>>,
+    /// What Apple's recognizer says of the next side, through the code that listens to it.
+    apple: Mutex<Vec<meeting_reader::Event>>,
+}
+
+/// Says its script at the end of the sound.
+struct Apple {
+    to: mpsc::UnboundedSender<meeting_reader::Event>,
+    says: Mutex<Vec<meeting_reader::Event>>,
+}
+
+impl Recognizer for Apple {
+    fn feed(&self, _: &[i16]) {
+        self.to.send(meeting_reader::Event::Taken).unwrap();
+    }
+
+    fn end(&self) {
+        for event in self.says.lock().unwrap().drain(..) {
+            self.to.send(event).unwrap();
+        }
+    }
 }
 
 impl MeetingReader for Reader {
@@ -96,6 +120,14 @@ impl MeetingReader for Reader {
         on_heard: &mut (dyn FnMut(Heard) + Send),
     ) -> Result<(), Error> {
         self.languages.lock().unwrap().push(language.to_owned());
+        let says = std::mem::take(&mut *self.apple.lock().unwrap());
+        if !says.is_empty() {
+            let (to, mut events) = mpsc::unbounded_channel();
+            let says = Mutex::new(says);
+            let apple = Apple { to, says };
+            let ended = meeting_reader::listen(&apple, &mut events, sound, on_heard).await?;
+            return ended.whole();
+        }
         let mut at = 0;
         while let Some(piece) = sound.recv().await {
             if self.fails.load(Ordering::SeqCst) {
@@ -576,6 +608,68 @@ async fn sound_with_no_words() {
             );
         }
     }
+}
+
+/// All that HyperMe would write in its log or print, and its traces.
+#[derive(Default)]
+struct Written(Mutex<Vec<String>>);
+
+impl LineSink for Written {
+    fn write_line(&self, line: &str) {
+        self.0.lock().unwrap().push(line.to_owned());
+    }
+}
+
+impl TraceSink for Written {
+    fn finished(&self, trace: &FinishedTrace) {
+        self.0.lock().unwrap().push(format!("{trace:?}"));
+    }
+}
+
+/// AC-20: a reading that fails after words were heard, or with an error that holds some, leaves
+/// none of them in the reason that is kept, in the log or in a trace.
+#[tokio::test]
+async fn a_failed_reading_tells_no_words() {
+    const MARKER: &str = "zanzibar";
+    let written = Arc::new(Written::default());
+    let log = WarningsLayer::new(written.clone(), None).echo(written.clone());
+    let traces: Arc<dyn TraceSink> = written.clone();
+    let subscriber = trace::subscriber_with(vec![traces], log);
+    let _default = tracing::dispatcher::set_default(&subscriber);
+
+    let place = Place::new("marker");
+    *place.app.sound.lock().unwrap() = HashMap::from([(TurnSide::Me, vec![HUSH, HUSH])]);
+    // As SpeechReader.swift sends them: an error (5), or an end before the sound's (4).
+    for (kind, text) in [
+        (5, "cannot read zanzibar"),
+        (5, "zanzibar 7"),
+        (5, "zanzibar"),
+        (4, ""),
+    ] {
+        let event = |kind, end, text: &str| {
+            meeting_reader::Event::from_raw(kind, 0, end, text.as_bytes()).unwrap()
+        };
+        *place.reader.apple.lock().unwrap() = vec![
+            event(2, 900, MARKER),
+            event(3, 900, ""),
+            event(2, 950, MARKER),
+            event(kind, 0, text),
+        ];
+        let id = place.whole();
+        let left = place.steps.left();
+        left.instrument(trace::typed_command()).await.unwrap();
+        assert_eq!(place.state(&id, Step::Read), Some(Failed));
+        assert!(place.words(&id).is_empty());
+        let why = place.not_read(&id).unwrap();
+        assert!(
+            why.contains("the recognizer") && !why.contains(MARKER),
+            "{why}"
+        );
+    }
+    let written = written.0.lock().unwrap().join("\n");
+    assert!(written.contains("a step of a meeting failed"), "{written}");
+    assert!(written.contains("FinishedTrace"), "{written}");
+    assert!(!written.contains(MARKER), "{written}");
 }
 
 /// AC-16: a recognizer that hangs fails its meeting, and the next one is read.
