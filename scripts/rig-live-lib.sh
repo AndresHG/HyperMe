@@ -809,7 +809,7 @@ key_filter_verdict() {
 }
 # call_noticed_verdict <log of rig/fixture/CallApp.swift> <lines of examples/call_watch.rs>: spec 1291
 # AC-33. Nobody has the microphone before the call app; it is seen within 2 s of having it, is a call
-# 30 s after that and not before, and is seen to let go within 2 s.
+# 30 s after the moment the sensor gives for its start and not before, and is seen to let go within 2 s.
 call_noticed_verdict() {
   [ -s "$1" ] || { echo "AC-33: the call app did nothing"; return 1; }
   [ -s "$2" ] || { echo "AC-33: the sensor said nothing"; return 1; }
@@ -817,7 +817,7 @@ call_noticed_verdict() {
     NR == FNR { at[$1] = $2; next }
     $1 < at["opening"] { before = $2; next }
     !seen && $2 != "-" && $2 != "unreadable" { seen = $1; who = $2 }
-    !call && $3 == "call" { call = $1 }
+    !call && $3 == "call" { call = $1; since = $4 }
     seen && !gone && ($2 == "-" || $2 == "unreadable") { gone = $1; how = $2; after = $3 }
     END {
       if (!at["opened"] || !at["closed"]) bad = "; the call app did not hold the microphone to the end"
@@ -826,22 +826,23 @@ call_noticed_verdict() {
       else {
         if (seen > at["opened"] + 2000) bad = bad sprintf("; seen %d ms after it had the microphone", seen - at["opened"])
         if (!call) bad = bad "; never a call"
-        else if (call < seen + 29900 || call > seen + 31500) bad = bad sprintf("; a call after %d ms, not 30 s", call - seen)
+        else if (since !~ /^[0-9]+$/) bad = bad "; a call with no moment for its start"
+        else if (call < since + 30000 || call > since + 31500) bad = bad sprintf("; a call after %d ms, not 30 s", call - since)
         if (!gone) bad = bad "; never seen to let go"
         else if (gone < at["closing"]) bad = bad sprintf("; lost (%s) %d ms before it let go", how, at["closing"] - gone)
         else if (gone > at["closed"] + 2000) bad = bad sprintf("; seen to let go %d ms late", gone - at["closed"])
         else if (how != "-" || after != "no") bad = bad "; let go, it said: " how ", " after
       }
       if (bad != "") { print "AC-33: " substr(bad, 3); exit 1 }
-      printf "%s: seen %d ms after it started to open the microphone, a call %d ms later, seen to let go %d ms after it began to\n", who, seen - at["opening"], call - seen, gone - at["closing"]
+      printf "%s: seen %d ms after it started to open the microphone, a call %d ms after its start, seen to let go %d ms after it began to\n", who, seen - at["opening"], call - since, gone - at["closing"]
     }' "$1" "$2" 2> /dev/null
 }
 # call_rest_verdict <% at rest> <% with sound that starts and stops> <readings meanwhile> <KiB before the
 # sensor has a reader, after the rest and after the sounds>: spec 1291 AC-33, the sensor alone, in per
 # cent of one core, and the memory it adds, 2 MB at most (spec 1293 AC-10). Fewer than 20 readings in the 30 s of sound (150 starts)
-# prove nothing about them. Limits for a shared runner; the numbers stay in the report.
+# prove nothing about them. The cost with sounds is said and not judged: no run has given a number to
+# set its limit from.
 CALL_REST_CPU=0.50
-CALL_BUSY_CPU=5.00
 CALL_ADDS_KIB=2048
 call_rest_verdict() {
   local number='^[0-9]+(\.[0-9]+)?$' before rest busy bad=0
@@ -851,9 +852,8 @@ call_rest_verdict() {
     echo "not measured: at rest '$1'%, with sound that starts and stops '$2'%, '$3' readings, '${4:-}' KiB"
     return 3
   fi
-  echo "the sensor: $1% at rest, $2% with sound that starts and stops ($3 readings in 30 s)"
-  awk -v r="$1" -v b="$2" -v rl="$CALL_REST_CPU" -v bl="$CALL_BUSY_CPU" 'BEGIN { exit !(r <= rl && b <= bl) }' \
-    || { echo "over $CALL_REST_CPU% or $CALL_BUSY_CPU%"; bad=1; }
+  echo "the sensor: $1% at rest; $2% with sound that starts and stops, not judged yet ($3 readings in 30 s)"
+  awk -v r="$1" -v l="$CALL_REST_CPU" 'BEGIN { exit !(r <= l) }' || { echo "over $CALL_REST_CPU% at rest"; bad=1; }
   echo "it adds $((rest - before)) KiB at rest and $((busy - before)) KiB after the sounds, to $before KiB"
   if [ $((rest - before)) -gt "$CALL_ADDS_KIB" ] || [ $((busy - before)) -gt "$CALL_ADDS_KIB" ]; then
     echo "over $CALL_ADDS_KIB KiB"

@@ -1,8 +1,9 @@
 //! The app's sensor of who uses the microphone and the alerts' rule over it, in a process of its own
 //! (specs/1291-alerts, AC-33), for the live job: its rig build has a scripted sensor. One line for each
 //! reading, and one when a use becomes a call: the moment in milliseconds, on the sensor's clock;
-//! the apps with the microphone, `-` for none or `unreadable`; and `no`, `soon` or `call`. It
-//! opens no sound itself, and runs until it is stopped.
+//! the apps with the microphone, `-` for none or `unreadable`; `no`, `soon` or `call`; and since when
+//! the first of those apps has it, on the same clock, or `-`. It opens no sound itself, and runs
+//! until it is stopped.
 //!
 //! `call_watch [<seconds>]` waits that long before the sensor has a reader, so that what the
 //! sensor adds can be told from the rest: Core Audio is there first, as in the app at its launch.
@@ -26,9 +27,12 @@ fn main() {
                 let at = now();
                 calls.hear(&reading, at);
                 let call = calls.at(at);
+                let mut since = None;
                 let holders = match &*reading {
                     Reading::Unreadable { .. } => "unreadable".to_owned(),
                     Reading::Apps(apps) => {
+                        let starts = apps.iter().filter_map(|a| a.microphone);
+                        since = starts.map(|s| s.at).min();
                         let uses = apps.iter().filter(|a| a.microphone.is_some());
                         let names: Vec<String> = uses.map(|a| format!("{:?}", a.app)).collect();
                         if names.is_empty() {
@@ -43,7 +47,9 @@ fn main() {
                     Call::Soon(_) => "soon",
                     Call::On(_) => "call",
                 };
-                println!("{}\t{holders}\t{says}", at.as_millis());
+                let since = since.map(|at| at.as_millis().to_string());
+                let since = since.as_deref().unwrap_or("-");
+                println!("{}\t{holders}\t{says}\t{since}", at.as_millis());
                 let next = readings.changed();
                 let goes_on = match call {
                     // Its own time is over: no reading says that it is a call now.

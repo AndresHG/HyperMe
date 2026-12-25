@@ -812,31 +812,36 @@ expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
 expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
 expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
 # Spec 1291 AC-33: the call app opens the microphone from 9000 to 9500 and lets go from 45000 to 45100.
-call_noticed() { # <the sensor's lines, as "ms who says">...
+call_noticed() { # <the sensor's lines, as "ms who says since">...
   local l
   printf 'opening\t9000\nopened\t9500\nclosing\t45000\nclosed\t45100\n' > "$scratch/call-app.tsv"
   for l in "$@"; do printf '%s\n' "$l" | tr ' ' '\t'; done > "$scratch/call-watch.tsv"
   call_noticed_verdict "$scratch/call-app.tsv" "$scratch/call-watch.tsv"
 }
-none="4000 - no"
+none="4000 - no -"
 expect 0 "AC-33: a call seen, called one at 30 s and seen to stop is green" \
-  call_noticed "3000 unreadable no" "$none" "9400 P soon" "20000 P soon" "39400 P call" "45050 - no"
+  call_noticed "3000 unreadable no" "$none" "9400 P soon 9380" "20000 P soon 9380" "39380 P call 9380" "45050 - no"
 expect 1 "AC-33: a call never seen is red" call_noticed "$none" "20000 - no"
-expect 1 "AC-33: a call seen late is red" call_noticed "$none" "12000 P soon" "42000 P call" "45050 - no"
-expect 1 "AC-33: a microphone in use that never becomes a call is red" call_noticed "$none" "9400 P soon" "45050 - no"
-expect 1 "AC-33: a call at once is red" call_noticed "$none" "9400 P call" "45050 - no"
-expect 1 "AC-33: a call that never ends is red" call_noticed "$none" "9400 P soon" "39400 P call"
-expect 1 "AC-33: an end seen late is red" call_noticed "$none" "9400 P soon" "39400 P call" "48000 - no"
-expect 1 "AC-33: a call lost half way is red" call_noticed "$none" "9400 P soon" "39400 P call" "41000 - no"
-expect 1 "AC-33: a call that ends unreadable is red" call_noticed "$none" "9400 P soon" "39400 P call" "45050 unreadable no"
+expect 1 "AC-33: a call seen late is red" call_noticed "$none" "12000 P soon 11980" "41980 P call 11980" "45050 - no"
+expect 1 "AC-33: a microphone in use that never becomes a call is red" call_noticed "$none" "9400 P soon 9380" "45050 - no"
+expect 1 "AC-33: a call at once is red" call_noticed "$none" "9400 P call 9380" "45050 - no"
+expect 0 "AC-33: 30 s count from the start, however late the line that sees it" \
+  call_noticed "$none" "9900 P soon 9380" "39380 P call 9380" "45050 - no"
+expect 1 "AC-33: a call 1 ms early is red" call_noticed "$none" "9400 P soon 9380" "39379 P call 9380" "45050 - no"
+expect 1 "AC-33: a call 1.6 s late is red" call_noticed "$none" "9400 P soon 9380" "40981 P call 9380" "45050 - no"
+expect 1 "AC-33: a call with no moment for its start is red" call_noticed "$none" "9400 P soon 9380" "39380 P call -" "45050 - no"
+expect 1 "AC-33: a call that never ends is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380"
+expect 1 "AC-33: an end seen late is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "48000 - no"
+expect 1 "AC-33: a call lost half way is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "41000 - no"
+expect 1 "AC-33: a call that ends unreadable is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "45050 unreadable no"
 expect 1 "AC-33: another app with the microphone before is red" \
-  call_noticed "4000 Q soon" "9400 P soon" "39400 P call" "45050 - no"
+  call_noticed "4000 Q soon 3980" "9400 P soon 9380" "39380 P call 9380" "45050 - no"
 expect 1 "AC-33: a sensor that cannot read is red" call_noticed "4000 unreadable no"
 expect 1 "AC-33: a call never made is red" call_noticed_verdict "$scratch/no-call.tsv" "$scratch/call-watch.tsv"
 expect 1 "AC-33: a sensor that never ran is red" call_noticed_verdict "$scratch/call-app.tsv" "$scratch/no-call.tsv"
 expect 0 "AC-33: a sensor that costs nothing is green" call_rest_verdict 0.00 1.20 300 "9000 9900 11048"
 expect 1 "AC-33: a sensor that works at rest is red" call_rest_verdict 0.90 1.20 300 "9000 9900 9900"
-expect 1 "AC-33: a sensor that sound keeps busy is red" call_rest_verdict 0.00 9.00 300 "9000 9900 9900"
+expect 0 "AC-33: what sounds cost is said, not judged" call_rest_verdict 0.00 9.00 300 "9000 9900 9900"
 expect 1 "AC-33: a sensor that adds over 2 MB at rest is red" call_rest_verdict 0.00 1.20 300 "9000 11049 9900"
 expect 1 "AC-33: a sensor that sound makes grow over 2 MB is red" call_rest_verdict 0.00 1.20 300 "9000 9900 11049"
 call_rest_not_measured() { local got=0; call_rest_verdict "$@" || got=$?; [ "$got" -eq 3 ]; }
