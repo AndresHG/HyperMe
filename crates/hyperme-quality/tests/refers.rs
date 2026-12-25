@@ -41,7 +41,7 @@ fn the_rule_misses_no_more_than_it_did() {
         (1, 80, 45, 11),
         (2, 80, 60, 1),
         (3, 80, 47, 0),
-        (4, 30, 20, 0),
+        (4, 31, 21, 0),
     ] {
         let need: Vec<_> = phrases
             .iter()

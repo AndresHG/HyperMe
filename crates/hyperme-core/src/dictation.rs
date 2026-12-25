@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::audio::{CAPTURE_RATE, Notch, WARNING_HEARD, WARNING_HZ, WARNING_LISTEN};
-use crate::commands::handler::{Command, Commands, Ran};
+use crate::commands::handler::{Command, Commands, LeftOut, Ran};
 use crate::commands::questions::{self, Asked, Question, Questions};
 use crate::commands::refers::{Refers, refers};
 use crate::commands::route::{Route, route};
@@ -895,16 +895,16 @@ where
             let is_question = |text: &str| questions.as_ref().is_some_and(|q| q.is_question(text));
             let reads_as_edit = |text: &str| edit::reads_as_edit(text, &edits.config.verbs);
             // Spec 27 R-30, #1567: the selection goes with a command or a question only when its
-            // words refer to it; `true` when they may and it stays here.
+            // words refer to it; when they may, it stays here, held apart.
             let referred = |text: &str| match &probe {
                 Probe::Text { text: selected, .. } if !selected.trim().is_empty() => {
                     match refers(text) {
-                        Refers::Yes => (Some(selected.clone()), false),
-                        Refers::Unsure => (None, true),
-                        Refers::No => (None, false),
+                        Refers::Yes => (Some(selected.clone()), None),
+                        Refers::Unsure => (None, Some(LeftOut::new(selected.clone()))),
+                        Refers::No => (None, None),
                     }
                 }
-                _ => (None, false),
+                _ => (None, None),
             };
             let early = match (&routed, commands.as_ref()) {
                 // Spec 381 R-21, R-23: with nothing selected, words a 0.3 row names reach the
@@ -914,7 +914,7 @@ where
                         && (!reads_as_edit(text)
                             || c.wins_over_edit(text, matches!(probe, Probe::Empty))) =>
                 {
-                    Some((c, text.clone(), (None, false)))
+                    Some((c, text.clone(), (None, None)))
                 }
                 (Route::Edit { instruction }, Some(c))
                     if c.is_command(instruction)
@@ -927,14 +927,14 @@ where
             };
             let handed = early.is_some();
             let mut handed_question = None;
-            if let Some((c, text, (selection, selection_left_out))) = early {
+            if let Some((c, text, (selection, left_out))) = early {
                 let command = Command {
                     text: text.clone(),
                     words: heard.substituted.text.clone(),
                     dictation: id,
                     app: app.clone(),
                     selection,
-                    selection_left_out,
+                    left_out,
                     trace_key: Some(trace.key()),
                 };
                 match hand_over(
@@ -1059,7 +1059,7 @@ where
                             dictation: id,
                             app: app.clone(),
                             selection: None,
-                            selection_left_out: false,
+                            left_out: None,
                             trace_key: Some(trace.key()),
                         };
                         match hand_over(

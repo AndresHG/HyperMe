@@ -912,6 +912,8 @@ pub struct CommandView {
     pub main: Option<String>,
     /// The second button's word: Paste as text on a best guess.
     pub second: Option<String>,
+    /// The third button's words, on a row of its own: Include the selected text (#1567).
+    pub third: Option<String>,
     /// The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
     /// rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
     pub attention: Option<u32>,
@@ -1612,6 +1614,8 @@ pub enum CardAnswer {
     CommandMain,
     /// A command card's second action: Paste as text.
     CommandSecond,
+    /// ⇧↵, a command card's third action: Include the selected text (#1567).
+    CommandThird,
     /// A pick on a command's choice card, 1 to 3.
     Pick(u8),
     /// ⌘K on a draft's card: its actions (spec 381 R-18).
@@ -1892,6 +1896,10 @@ impl Card {
                 if view.second.is_some() && view.step != CommandStep::Confirm {
                     keys.push(CardKey::CmdReturn);
                 }
+                // #1567. Not ⌘R: that reloads the page the text may be selected on.
+                if view.third.is_some() {
+                    keys.push(CardKey::ShiftReturn);
+                }
                 // Spec 381 R-18: ⌘K on a draft's card.
                 if view.draft.is_some() {
                     keys.push(CardKey::CmdK);
@@ -1970,6 +1978,7 @@ impl Card {
                     Some(CardAnswer::CommandMain)
                 }
                 (_, CardKey::CmdReturn) if view.second.is_some() => Some(CardAnswer::CommandSecond),
+                (_, CardKey::ShiftReturn) if view.third.is_some() => Some(CardAnswer::CommandThird),
                 (CommandStep::Choose, CardKey::Digit(n))
                     if (1..=view.options.len()).contains(&usize::from(n)) =>
                 {
@@ -2019,6 +2028,7 @@ impl Card {
                         (view.similar.len() + 1) as f64 * CARD_LINE
                     }
                     + if view.note.is_some() { CARD_LINE } else { 0.0 }
+                    + if view.third.is_some() { CARD_LINE } else { 0.0 }
                     + CARD_KEYS,
             ),
         }
@@ -3467,6 +3477,7 @@ mod level_tests {
                 options: options.iter().map(|o| (*o).to_owned()).collect(),
                 main: Some("Undo".into()),
                 second: second.map(str::to_owned),
+                third: None,
                 attention: None,
                 similar: Vec::new(),
                 note: None,
@@ -3502,6 +3513,24 @@ mod level_tests {
         let ticket = card(CommandStep::Confirm, &[], None);
         assert_eq!(ticket.keys(0), [CardKey::Return, CardKey::Escape]);
         assert_eq!(ticket.answer(CardKey::CmdReturn, 0), None);
+        assert_eq!(ticket.answer(CardKey::ShiftReturn, 0), None);
+
+        // #1567: Include the selected text has its own key and row.
+        let (_, height) = ticket.size();
+        let Card::Command(mut view) = ticket else {
+            unreachable!()
+        };
+        view.third = Some("Include the selected text".into());
+        let offers = Card::Command(view);
+        assert_eq!(
+            offers.keys(0),
+            [CardKey::Return, CardKey::ShiftReturn, CardKey::Escape]
+        );
+        assert_eq!(
+            offers.answer(CardKey::ShiftReturn, 0),
+            Some(CardAnswer::CommandThird)
+        );
+        assert_eq!(offers.size().1, height + super::CARD_LINE);
 
         let choose = card(
             CommandStep::Choose,
@@ -3900,6 +3929,7 @@ mod draft_card_tests {
             options: vec![],
             main: Some("Save draft".into()),
             second: None,
+            third: None,
             attention: None,
             similar: Vec::new(),
             note: None,

@@ -739,7 +739,7 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
                 .selection
                 .map(|s| format!(" | selection {s:?}"))
                 .unwrap_or_default(),
-            if command.selection_left_out {
+            if command.left_out.is_some() {
                 " | selection left out"
             } else {
                 ""

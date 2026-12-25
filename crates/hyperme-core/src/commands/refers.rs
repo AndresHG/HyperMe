@@ -218,7 +218,9 @@ const VERBS: &[&str] = &[
 ];
 
 /// Words that may follow a pause without being what the user dictates.
-const POLITE: &[&str] = &["please", "thanks", "thank", "por", "gracias", "porfa"];
+const POLITE: &[&str] = &[
+    "please", "thanks", "thank", "por", "favor", "gracias", "porfa",
+];
 
 /// Words before an "it" that may be the selected text: "a ticket for it", "add it to my list".
 const OBJECT_OF: &[&str] = &[

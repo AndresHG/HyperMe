@@ -2338,6 +2338,11 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                         card_command_second(app.clone(), serial);
                     }
                 }
+                Some(pill::CardAnswer::CommandThird) => {
+                    if let Some(serial) = command {
+                        card_command_third(app.clone(), serial);
+                    }
+                }
                 Some(pill::CardAnswer::Pick(n)) => {
                     if let Some(serial) = command {
                         card_command_pick(app.clone(), serial, n);
@@ -3077,6 +3082,19 @@ pub fn card_command_second(app: AppHandle, serial: u64) {
     settle(&app);
     tauri::async_runtime::spawn(async move {
         let next = crate::voice_commands::second(&app, step).await;
+        next_command_card(&app, next);
+    });
+}
+
+/// A command card's third button, or ⇧↵: Include the selected text (#1567).
+#[tauri::command]
+#[specta::specta]
+pub fn card_command_third(app: AppHandle, serial: u64) {
+    let Some(step) = lock(&app).command.take_for(serial) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let next = crate::voice_commands::third(&app, step).await;
         next_command_card(&app, next);
     });
 }

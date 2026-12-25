@@ -1178,13 +1178,17 @@ a_spoken_command_reaches_only_the_commands_host() {
 }
 
 # #1567 AC-1 (spec 27 R-30): the `selected` start reports SELECTED_TEXT as selected and speaks
-# three commands in turn (scripts/rig-e2e.sh): one that has nothing to do with it, one that may
+# four commands in turn (scripts/rig-e2e.sh): one that has nothing to do with it, two that may
 # mean it ("that"), and one that says "this text". Each reaches the model; only the last carries
-# the selected text, in any request to any port, and the second's card says it was not used.
+# the selected text, in any request to any port, and the cards of the two say it was not used. The
+# third is not understood, so its card offers "Include the selected text": only that click sends it,
+# once, and the card that comes back offers nothing more.
 SELECTED_TEXT="the harbour ledger, page nine"
 SELECTED_NONE="water the plants"
 SELECTED_MAYBE="call the printer about that"
+SELECTED_LOST="look into that"
 SELECTED_THIS="check this text"
+INCLUDE_SELECTED="Include the selected text"
 # asked_with <words> [selection]: requests that hold those words, or those words and the selected
 # text; empty when the rig gave no JSON answer.
 asked_with() {
@@ -1195,8 +1199,10 @@ asked_with() {
     [.[] | .[] | .[] | select(contains($w) and contains($s))] | length' 2> /dev/null
 }
 was_asked() { [ "$(asked_with "$1")" -ge 1 ] 2> /dev/null; }
-# say_over_selection <words> <0 or 1: the selected text goes with them>: presses, waits for the
-# model to get the words and for the card, and prints what went wrong.
+was_asked_with_it() { [ "$(asked_with "$1" selection)" -ge 1 ] 2> /dev/null; }
+no_include() { pill_button "Try again" && ! pill_button "$INCLUDE_SELECTED"; }
+# say_over_selection <words> <0 or 1: the selected text goes with them> [the card's button, Undo]:
+# presses, waits for the model to get the words and for the card, and prints what went wrong.
 say_over_selection() {
   local pressed with
   pressed=$(rig_post /rig/press)
@@ -1204,8 +1210,8 @@ say_over_selection() {
     echo "'$1': the press was not sent: ${pressed:-no answer}"
   elif ! until_n 60 was_asked "$1"; then
     echo "'$1' never reached the model in 60 s; the pill: $(pill_text)"
-  elif ! until_n 20 pill_button Undo; then
-    echo "'$1' showed no card with Undo: $(pill_text)"
+  elif ! until_n 20 pill_button "${3:-Undo}"; then
+    echo "'$1' showed no card with ${3:-Undo}: $(pill_text)"
   else
     with=$(asked_with "$1" selection)
     if [ "$2" = 0 ] && [ "$with" != 0 ]; then
@@ -1232,6 +1238,25 @@ the_selected_text_goes_only_when_the_words_refer_to_it() {
   fi
   if [ -z "$why" ]; then
     shot pill selection-left-out
+    if pill_button "$INCLUDE_SELECTED"; then why="the card of a task already saved offers to run it again"; fi
+  fi
+  if [ -z "$why" ]; then
+    clear_pill
+    why=$(say_over_selection "$SELECTED_LOST" 0 "$INCLUDE_SELECTED")
+  fi
+  if [ -z "$why" ] && ! page_has pill "Selected text not used"; then
+    why="'$SELECTED_LOST' was not understood, and its card does not say the selected text was left out: $(pill_text)"
+  fi
+  if [ -z "$why" ]; then
+    shot pill selection-include
+    press_pill "$INCLUDE_SELECTED"
+    if ! until_n 20 was_asked_with_it "$SELECTED_LOST"; then
+      why="'$INCLUDE_SELECTED' did not send the selected text with '$SELECTED_LOST': $(pill_text)"
+    elif ! until_n 20 no_include; then
+      why="no card after '$INCLUDE_SELECTED', or one that offers it again: $(pill_text)"
+    fi
+  fi
+  if [ -z "$why" ]; then
     clear_pill
     why=$(say_over_selection "$SELECTED_THIS" 1)
   fi

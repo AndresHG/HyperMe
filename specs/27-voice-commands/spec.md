@@ -184,7 +184,10 @@ EARS form. "The app" is HyperMe on macOS.
   they may ("that", "it", "this meeting", "here"), nothing is sent and the command's first card
   says "Selected text not used. To use it, say “this text”"; not so a mail summary or draft, nor a
   command that failed, whose steps on the Commands page say it. A voice edit still always takes the
-  selection.
+  selection. Where nothing was created yet (a ticket's or an event's preview, "Didn't understand"),
+  that card offers "Include the selected text" (⇧↵, not ⌘R, which reloads the page the text may be
+  selected on): the same command again, with it, ending in a card that waits for ↵. Until then the
+  text is held in memory, only while that card is up. A to-do, saved at once, does not offer it.
 
 ### Cards, states and failure
 

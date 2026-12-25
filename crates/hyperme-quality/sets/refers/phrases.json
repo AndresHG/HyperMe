@@ -559,5 +559,6 @@
   {"set": 4, "lang": "en", "refers": false, "text": "Remind me to call Ana as this is urgent"},
   {"set": 4, "lang": "en", "refers": false, "text": "Remind me to pay the rent and tell Ana this is important"},
   {"set": 4, "lang": "en", "refers": false, "text": "Create a ticket saying this happens on every Mac"},
-  {"set": 4, "lang": "en", "refers": false, "text": "Create a ticket called this is broken"}
+  {"set": 4, "lang": "en", "refers": false, "text": "Create a ticket called this is broken"},
+  {"set": 4, "lang": "es", "refers": true, "text": "Por favor, crea un ticket con esto"}
 ]

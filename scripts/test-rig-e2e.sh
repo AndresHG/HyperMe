@@ -1733,14 +1733,18 @@ else
   fail "no start is entered twice (entered again: $(entered_again | paste -sd' ' -))"
 fi
 
-# #1567: the selected text's check is ok only when the model got the three commands, with the
-# selected text in the last one alone, and only the second's card says it was left out.
-selected_with() { # the selected text sent with each of the three (0 or 1), each card's note (0 or 1) -> line
+# #1567: the selected text's check is ok only when the model got the commands, with the selected
+# text in the last one alone, only the second's card says it was left out, and the one that was not
+# understood sends it by its button and not before.
+# The selected text sent with the first, second and last (0 or 1), each one's note (0 or 1), and
+# whether the button sends it (1, the default) -> line
+selected_with() {
   (
     setup "selected-$RANDOM" > /dev/null
-    sent_with=("$1" "$2" "$3") noted=("$4" "$5" "$6")
-    titles=("$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_THIS")
+    sent_with=("$1" "$2" 0 "$3") noted=("$4" "$5" 1 "$6") button="${7:-1}"
+    titles=("$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_LOST" "$SELECTED_THIS")
     : > "$work/presses"
+    rm -f "$work/included"
     presses() { grep -c . "$work/presses"; }
     invoke() { :; }
     answer() { echo '{"ok":null}'; }
@@ -1752,9 +1756,21 @@ selected_with() { # the selected text sent with each of the three (0 or 1), each
       for ((i = 0; i < n; i++)); do
         bodies+=("${titles[i]}$([ "${sent_with[i]}" = 1 ] && echo " <selection>$SELECTED_TEXT")")
       done
+      if [ -e "$work/included" ] && [ "$button" = 1 ]; then
+        bodies+=("$SELECTED_LOST <selection>$SELECTED_TEXT")
+      fi
       jq -nc '{"4321": {"rig": $ARGS.positional}}' --args "${bodies[@]}"
     }
-    pill_button() { [ "$1" = Undo ]; }
+    press_pill() { if [ "$1" = "$INCLUDE_SELECTED" ]; then touch "$work/included"; fi; }
+    pill_button() {
+      case "$(presses),$1" in
+        "3,$INCLUDE_SELECTED") [ ! -e "$work/included" ] ;;
+        "3,Try again") true ;;
+        3,*) false ;;
+        "$(presses),$INCLUDE_SELECTED") false ;;
+        *) [ "$1" = Undo ] ;;
+      esac
+    }
     pill_text() { :; }
     page_has() { [ "${noted[$(($(presses) - 1))]}" = 1 ]; }
     the_selected_text_goes_only_when_the_words_refer_to_it > /dev/null 2>&1
@@ -1763,10 +1779,11 @@ selected_with() { # the selected text sent with each of the three (0 or 1), each
 }
 verdicts="$(selected_with 0 0 1 0 1 0) $(selected_with 1 0 1 0 1 0) $(selected_with 0 1 1 0 1 0)"
 verdicts="$verdicts $(selected_with 0 0 0 0 1 0) $(selected_with 0 0 1 0 0 0) $(selected_with 0 0 1 1 1 0)"
-if [ "$verdicts" = "ok no no no no no" ]; then
+verdicts="$verdicts $(selected_with 0 0 1 0 1 0 0)"
+if [ "$verdicts" = "ok no no no no no no" ]; then
   pass "the selected text's check needs it in the last command alone, and the second's card to say so"
 else
-  fail "the selected text's check needs it in the last command alone, and the second's card to say so ($verdicts, not ok no no no no no)"
+  fail "the selected text's check needs it in the last command alone, and the second's card to say so ($verdicts, not ok no no no no no no)"
 fi
 
 # Spec 1037 AC-13 (review of PR 1105): the Advanced test reads the config of the start it runs in

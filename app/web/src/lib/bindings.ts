@@ -296,6 +296,8 @@ export const commands = {
 	cardSimilarOpen: (serial: number, index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_similar_open", { serial, index }, options),
 	/**  A command card's second button, or ⌘↵: Paste as text on a best guess (R-23). */
 	cardCommandSecond: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_second", { serial }, options),
+	/**  A command card's third button, or ⇧↵: Include the selected text (#1567). */
+	cardCommandThird: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_third", { serial }, options),
 	/**  A pick on a command's choice card, 1 to 3, by click or key (R-24). */
 	cardCommandPick: (serial: number, n: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_pick", { serial, n }, options),
 	settingsView: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("settings_view", undefined, options),
@@ -1048,6 +1050,8 @@ export type CommandCard_Deserialize = {
 	main?: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second?: string | null,
+	/**  The third button's words, on a row of its own: Include the selected text (#1567). */
+	third?: string | null,
 	/**
 	 *  The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
 	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
@@ -1094,6 +1098,8 @@ export type CommandCard_Serialize = {
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second: string | null,
+	/**  The third button's words, on a row of its own: Include the selected text (#1567). */
+	third: string | null,
 	/**
 	 *  The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
 	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).

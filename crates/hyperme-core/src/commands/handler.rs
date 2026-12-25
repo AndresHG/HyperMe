@@ -35,12 +35,40 @@ pub struct Command {
     /// only to the user's own Commands provider, like a voice edit's selection, and never with
     /// ⌘C.
     pub selection: Option<String>,
-    /// Text was selected and the words may mean it, but do not say so: it stayed on the Mac, and
-    /// the card says it (#1567).
-    pub selection_left_out: bool,
+    /// Text was selected and the words may mean it, but do not say so: it stays on the Mac, and
+    /// the card says it (#1567). Held in memory only, for the key on that card that includes it.
+    pub left_out: Option<LeftOut>,
     /// The dictation's trace key, so the command log row finds its own trace (spec 27 R-29;
     /// review of PR 365). `None` outside a dictation (Retry).
     pub trace_key: Option<u64>,
+}
+
+impl Command {
+    /// The same command with the selected text that was left out: only for the user's own key on
+    /// the card that says so (#1567).
+    #[must_use]
+    pub fn with_left_out(mut self) -> Self {
+        if let Some(LeftOut(text)) = self.left_out.take() {
+            self.selection = Some(text);
+        }
+        self
+    }
+}
+
+/// Selected text that was not sent (#1567). Its `Debug` never shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LeftOut(String);
+
+impl LeftOut {
+    pub fn new(text: impl Into<String>) -> Self {
+        LeftOut(text.into())
+    }
+}
+
+impl std::fmt::Debug for LeftOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LeftOut(…)")
+    }
 }
 
 /// What the handler made of the command.

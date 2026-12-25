@@ -4010,6 +4010,21 @@ test('pill-command-cards', async ({ page }) => {
   }));
   await paste.click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
+
+  // #1567: a card that left the selected text out offers it on a row of its own (⇧↵), with the
+  // panel's room for it (pill.rs `Card::size`): the title, one line, the words, that row, the keys.
+  await page.setViewportSize({ width: 360, height: 40 + 24 + 3 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 6, step: 'confirm', title: 'Didn\u2019t understand', main: 'Try again', second: 'Paste as text',
+    lines: ['Selected text not used. To use it, say \u201cthis text\u201d'], note: 'Hyper, add a task to look into that',
+    third: 'Include the selected text',
+  }));
+  const include = page.locator('#card .more-row button');
+  await expect(include).toHaveText('Include the selected text\u21e7\u21b5');
+  expect(await layoutProblems(page)).toEqual([]);
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third'))).toEqual([]);
+  await include.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third').map((c) => c.args.serial))).toEqual([6]);
 });
 
 // #748 AC-1, AC-2, AC-7: a ticket for a tracker that cannot take it says so on a notice card,

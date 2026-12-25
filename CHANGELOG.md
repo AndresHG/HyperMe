@@ -17,7 +17,8 @@ All notable changes to HyperMe are recorded here. The format follows
 
 - A voice command sends the text you have selected only when your words refer to it, such as "this",
   "this paragraph" or "lo seleccionado". If they might mean it, it stays on your Mac and the card
-  says so (#1567).
+  says so. A ticket's or an event's preview and "Didn't understand" then offer "Include the selected
+  text" (⇧↵), which runs the command again with it (#1567).
 - HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).
 
 ## [0.3.4] - 2026-12-23

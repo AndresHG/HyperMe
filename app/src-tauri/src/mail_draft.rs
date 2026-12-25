@@ -467,6 +467,7 @@ pub fn said(target: &Target) -> Said {
         trace_key: None,
         retry_of: None,
         account: Some(target.account.clone()),
+        again: None,
     }
 }
 
@@ -512,6 +513,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         options: vec![],
         main: main.map(str::to_owned),
         second: None,
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: None,
