@@ -165,6 +165,8 @@ scenario() {
   fi
   # Spec 1037 AC-10: a command stage 1 cannot decide, said with the name.
   if [ "$1" = auto ]; then said="Hyper, pasa lo del seguro del coche al lunes"; fi
+  # #1567: three commands over the same selected text; the last one's words come after the list.
+  if [ "$1" = selected ]; then said="Hyper, add a task to $SELECTED_THIS"; fi
   if [ "$1" = languages ]; then
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
@@ -197,11 +199,15 @@ scenario() {
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
+    if [ "$1" = selected ]; then echo "selection = \"$SELECTED_TEXT\""; fi
     echo "[speech]"
     echo "transcript = \"$said\""
     if [ "$1" = dictations ]; then
       printf 'transcripts = ["the lighthouse keeper waved", "%s"]\n' \
         "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
+    fi
+    if [ "$1" = selected ]; then
+      printf 'transcripts = ["Hyper, add a task to %s", "Hyper, add a task to %s"]\n' "$SELECTED_NONE" "$SELECTED_MAYBE"
     fi
     echo "delay_ms = $delay"
     if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
@@ -252,6 +258,13 @@ scenario() {
     # #1345: the first day and due time a task gets, for the undo on the Commands page.
     printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
       '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
+    # #1567: what the commands stand-in answers to the three commands.
+    if [ "$1" = selected ]; then
+      for title in "$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_THIS"; do
+        printf "[[commands]]\nwhen = \"%s\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+          "$title" "{\"tasks\":[{\"title\":\"$title\"}]}"
+      done
+    fi
     # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
     if [ "$1" = auto ]; then
       printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"

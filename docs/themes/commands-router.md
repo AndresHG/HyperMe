@@ -263,6 +263,11 @@ Not here: the tools a command calls on a connector
   no milestone (9 December 2026).
 - A saved config keeps its old keyword list, so new default keywords never reach existing users
   ([#575](https://github.com/AndresHG/hyperme/issues/575)).
+- The selected text goes with a command only when its words refer to it: `commands::refers`, plain
+  words, English and Spanish, no model ([#1567](https://github.com/AndresHG/hyperme/issues/1567)).
+  Counted on 320 invented phrases written blind (`crates/hyperme-quality/sets/refers`): none of the
+  160 that do not mean it sends it; of the 80 in the set it was not adjusted to, 66 send it, 13
+  leave it out and the card says so, 1 leaves it out silently. Each new noun goes in one list.
 - "This" in apps that do not report the selection ([#359](https://github.com/AndresHG/hyperme/issues/359)); a Commands page row for
   edits ([#364](https://github.com/AndresHG/hyperme/issues/364)).
 - The ask box's new placeholder, "Ask a question, or “Hyper, …” for a command", was

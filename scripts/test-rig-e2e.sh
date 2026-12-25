@@ -1717,6 +1717,42 @@ else
   fail "the joined-call check needs the words on the scored port once, on no other port, and a joined trace ($verdicts, not ok no no no no no no no)"
 fi
 
+# #1567: the selected text's check is ok only when the model got the three commands, with the
+# selected text in the last one alone, and only the second's card says it was left out.
+selected_with() { # the selected text sent with each of the three (0 or 1), each card's note (0 or 1) -> line
+  (
+    setup "selected-$RANDOM" > /dev/null
+    sent_with=("$1" "$2" "$3") noted=("$4" "$5" "$6")
+    titles=("$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_THIS")
+    : > "$work/presses"
+    presses() { grep -c . "$work/presses"; }
+    invoke() { :; }
+    answer() { echo '{"ok":null}'; }
+    shot() { :; }
+    rig_post() { echo press >> "$work/presses"; echo '{"sent":"press"}'; }
+    rig_get() {
+      local i n bodies=()
+      n=$(presses)
+      for ((i = 0; i < n; i++)); do
+        bodies+=("${titles[i]}$([ "${sent_with[i]}" = 1 ] && echo " <selection>$SELECTED_TEXT")")
+      done
+      jq -nc '{"4321": {"rig": $ARGS.positional}}' --args "${bodies[@]}"
+    }
+    pill_button() { [ "$1" = Undo ]; }
+    pill_text() { :; }
+    page_has() { [ "${noted[$(($(presses) - 1))]}" = 1 ]; }
+    the_selected_text_goes_only_when_the_words_refer_to_it > /dev/null 2>&1
+    grep -E '^(not )?ok the_selected_text_goes_only_when_the_words_refer_to_it$' "$tap" | cut -c1-2
+  )
+}
+verdicts="$(selected_with 0 0 1 0 1 0) $(selected_with 1 0 1 0 1 0) $(selected_with 0 1 1 0 1 0)"
+verdicts="$verdicts $(selected_with 0 0 0 0 1 0) $(selected_with 0 0 1 0 0 0) $(selected_with 0 0 1 1 1 0)"
+if [ "$verdicts" = "ok no no no no no" ]; then
+  pass "the selected text's check needs it in the last command alone, and the second's card to say so"
+else
+  fail "the selected text's check needs it in the last command alone, and the second's card to say so ($verdicts, not ok no no no no no)"
+fi
+
 # Spec 1037 AC-13 (review of PR 1105): the Advanced test reads the config of the start it runs in
 # (data_dir), not main's: a pick in `auto` with main's config holding another pick is found, and
 # Automatic there is not hidden by main's section.

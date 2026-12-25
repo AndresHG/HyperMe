@@ -1280,6 +1280,66 @@ async fn a_command_over_a_selection_takes_it_as_this() {
     assert!(position(&log, "command: ").is_none());
 }
 
+/// Issue 1567 AC-1 (spec 27 R-30, spec 271 R-14): with text selected, a command or a question
+/// whose words do not refer to it takes none of it, in both languages; words that may mean it
+/// take none either, and a command says so. Words that do refer to it still take it.
+#[tokio::test(start_paused = true)]
+async fn the_selection_goes_only_with_words_that_refer_to_it() {
+    let sent = format!(" | selection {SELECTED:?}");
+    let left_out = " | selection left out".to_owned();
+    for (said, want) in [
+        ("remind me to call the dentist this Friday", String::new()),
+        ("recuérdame llamar al dentista esta tarde", String::new()),
+        ("create a ticket for that", left_out.clone()),
+        ("crea un ticket con eso", left_out),
+        ("create a ticket for this paragraph", sent.clone()),
+        ("crea un ticket con lo seleccionado", sent),
+    ] {
+        let log = Log::new();
+        let edits = FakeEdits {
+            commands: Some(FakeCommands {
+                log: log.clone(),
+                ran: Some(Ran::Taken),
+            }),
+            ..FakeEdits::on(FakeSelection::text(&log, SELECTED))
+        };
+        let mut h = engine(&log, &format!("Hyper, {said}"), edits);
+        dictate(&h).await;
+        h.until(&Status::Acted).await;
+        assert!(
+            log.has(&format!(
+                "command: {said} | words Hyper, {said} | id Some(1) | app Some(\"TextEdit\"){want}"
+            )),
+            "{said}: {:?}",
+            log.entries()
+        );
+    }
+    for (said, want) in [
+        ("what's on today?", None),
+        ("¿qué tengo hoy?", None),
+        ("what does that mean?", None),
+        ("what does this mean?", Some(SELECTED)),
+        ("¿qué significa esto?", Some(SELECTED)),
+    ] {
+        let log = Log::new();
+        let edits = with_questions(
+            &log,
+            FakeSelection::text(&log, SELECTED),
+            Some(Asked::Answered),
+        );
+        let mut h = engine(&log, &format!("Hyper, {said}"), edits);
+        dictate(&h).await;
+        h.until(&Status::Answered).await;
+        assert!(
+            log.has(&format!(
+                "question: {said} | id Some(1) | selection {want:?} | app Some(\"TextEdit\")"
+            )),
+            "{said}: {:?}",
+            log.entries()
+        );
+    }
+}
+
 /// AC-B1 (review of PR 355): when the app cannot say what is selected, a command with a keyword
 /// goes to the handler with no ⌘C; one without a keyword goes once the copy finds nothing.
 #[tokio::test(start_paused = true)]

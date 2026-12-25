@@ -65,6 +65,9 @@ tests="$tests privacy_names_the_automatic_commands_provider a_commands_test_chec
 # Spec 1037 AC-10: in `auto` too, a spoken command that stage 1 cannot decide reaches the scored
 # Commands host alone, on a port of its own.
 tests="$tests a_spoken_command_reaches_only_the_commands_host"
+# #1567 (spec 27 R-30): with text selected, a spoken command sends it to the model only when its
+# words refer to it, in a start of its own (`selected`) that speaks three commands.
+tests="$tests the_selected_text_goes_only_when_the_words_refer_to_it"
 # Spec 1037 AC-13: in `auto`, the Commands model is set under Advanced; it ends on Automatic, as
 # the tests above found it.
 tests="$tests the_commands_model_is_set_under_advanced"
@@ -1172,6 +1175,66 @@ a_spoken_command_reaches_only_the_commands_host() {
     fi
   fi
   report a_spoken_command_reaches_only_the_commands_host "$why"
+}
+
+# #1567 AC-1 (spec 27 R-30): the `selected` start reports SELECTED_TEXT as selected and speaks
+# three commands in turn (scripts/rig-e2e.sh): one that has nothing to do with it, one that may
+# mean it ("that"), and one that says "this text". Each reaches the model; only the last carries
+# the selected text, in any request to any port, and the second's card says it was not used.
+SELECTED_TEXT="the harbour ledger, page nine"
+SELECTED_NONE="water the plants"
+SELECTED_MAYBE="call the printer about that"
+SELECTED_THIS="check this text"
+# asked_with <words> [selection]: requests that hold those words, or those words and the selected
+# text; empty when the rig gave no JSON answer.
+asked_with() {
+  local body selected=""
+  if [ "${2:-}" = selection ]; then selected=$SELECTED_TEXT; fi
+  body=$(rig_get /rig/said)
+  [ -n "$body" ] && printf '%s' "$body" | jq -er --arg w "$1" --arg s "$selected" '
+    [.[] | .[] | .[] | select(contains($w) and contains($s))] | length' 2> /dev/null
+}
+was_asked() { [ "$(asked_with "$1")" -ge 1 ] 2> /dev/null; }
+# say_over_selection <words> <0 or 1: the selected text goes with them>: presses, waits for the
+# model to get the words and for the card, and prints what went wrong.
+say_over_selection() {
+  local pressed with
+  pressed=$(rig_post /rig/press)
+  if [ "$(echo "$pressed" | jq -r '.sent // empty' 2> /dev/null)" != press ]; then
+    echo "'$1': the press was not sent: ${pressed:-no answer}"
+  elif ! until_n 60 was_asked "$1"; then
+    echo "'$1' never reached the model in 60 s; the pill: $(pill_text)"
+  elif ! until_n 20 pill_button Undo; then
+    echo "'$1' showed no card with Undo: $(pill_text)"
+  else
+    with=$(asked_with "$1" selection)
+    if [ "$2" = 0 ] && [ "$with" != 0 ]; then
+      echo "'$1' sent the selected text in ${with:-?} request(s); want none"
+    elif [ "$2" = 1 ] && ! [ "$with" -ge 1 ] 2> /dev/null; then
+      echo "'$1' reached the model without the selected text"
+    fi
+  fi
+}
+the_selected_text_goes_only_when_the_words_refer_to_it() {
+  local why
+  why=$(say_over_selection "$SELECTED_NONE" 0)
+  if [ -z "$why" ] && page_has pill "Selected text not used"; then
+    why="'$SELECTED_NONE' has nothing to do with the selected text, and its card speaks of it"
+  fi
+  if [ -z "$why" ]; then
+    clear_pill
+    why=$(say_over_selection "$SELECTED_MAYBE" 0)
+  fi
+  if [ -z "$why" ] && ! page_has pill "Selected text not used"; then
+    why="'$SELECTED_MAYBE' may mean the selected text, and its card does not say it was left out: $(pill_text)"
+  fi
+  if [ -z "$why" ]; then
+    shot pill selection-left-out
+    clear_pill
+    why=$(say_over_selection "$SELECTED_THIS" 1)
+  fi
+  clear_pill
+  report the_selected_text_goes_only_when_the_words_refer_to_it "$why"
 }
 
 routed() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'router'")" -ge 1 ] 2> /dev/null; }
@@ -6318,6 +6381,7 @@ start_of() {
     a_saved_key_keeps_its_works_line) echo keysave ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
+    the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
     panel_tabs_show_the_seed | panel_todo_follows_a_change | no_web_sheet_with_the_native_panel) echo panel ;;
     panel_header | panel_event_card_says_when | panel_retry_after_a_failed_read) echo panel ;;

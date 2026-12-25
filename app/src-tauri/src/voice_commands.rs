@@ -103,7 +103,11 @@ impl Said {
             class: "local",
             fields: None,
             field: None,
-            steps: Vec::new(),
+            steps: if command.selection_left_out {
+                vec![SELECTION_LEFT_OUT.to_owned()]
+            } else {
+                Vec::new()
+            },
             link: None,
             trace_key: command.trace_key,
             retry_of: None,
@@ -488,6 +492,17 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
     }
 }
 
+/// Text was selected and the words may mean it, but do not say so (#1567): it was not sent.
+const SELECTION_LEFT_OUT: &str = "Selected text not used. To use it, say \u{201c}this text\u{201d}";
+
+/// Says on the command's first card that the selected text was left out, when it was. A card with
+/// a quiet line of its own keeps it; the command's steps say it in every case.
+fn say_left_out(card: &mut CommandView, said: &Said) {
+    if card.note.is_none() && said.steps.iter().any(|s| s == SELECTION_LEFT_OUT) {
+        card.note = Some(SELECTION_LEFT_OUT.to_owned());
+    }
+}
+
 /// What a spoken command's answer comes to: its card, or the "didn't understand" card when the
 /// router found no command in it (R-23 as amended 5 December 2026: words routed by the name or
 /// the command key are never pasted on their own). Typed text and a Retry from the Commands page
@@ -498,7 +513,12 @@ fn spoken(
     said: &Said,
 ) -> Result<(Step, Option<CommandView>), Handed> {
     match found? {
-        Some(found) => Ok(found),
+        Some((step, mut card)) => {
+            if let Some(card) = card.as_mut() {
+                say_left_out(card, said);
+            }
+            Ok((step, card))
+        }
         None => {
             let (step, card) = unclear(command.clone(), said.clone());
             Ok((step, Some(card)))
@@ -517,6 +537,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
         dictation: None,
         app: None,
         selection: None,
+        selection_left_out: false,
         trace_key: None,
     };
     let mut said = Said::of(&command);
@@ -586,6 +607,7 @@ fn typed_command(text: &str) -> Command {
         dictation: None,
         app: None,
         selection: None,
+        selection_left_out: false,
         trace_key: None,
     }
 }
@@ -1433,13 +1455,18 @@ async fn save(
             said.field = lines.first().cloned();
             said.steps
                 .extend(lines.iter().map(|line| format!("{title}: {line}")));
+            let mut card = done_card(title, lines);
+            // Saved at once, this is the first card.
+            if !confirmed {
+                say_left_out(&mut card, &said);
+            }
             (
                 Step::Done {
                     undo: Some(applied.undo),
                     said,
                     confirmed,
                 },
-                done_card(title, lines),
+                card,
             )
         }
         Err(why) => failed(app, &said, "Not saved", &why),
@@ -2852,6 +2879,7 @@ mod tests {
             dictation: Some(7),
             app: Some("TextEdit".to_owned()),
             selection: None,
+            selection_left_out: false,
             trace_key: Some(1),
         }
     }
@@ -2913,6 +2941,33 @@ mod tests {
             spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard),
             Err(Handed::Failed(m)) if m == "Groq: offline"
         ));
+    }
+
+    /// #1567 (spec 27 R-30): when the words may mean the selected text and it was not sent, the
+    /// card says so in its quiet line, unless it has a line of its own; the steps always do.
+    #[test]
+    fn a_card_says_that_the_selected_text_was_left_out() {
+        let mut command = spoken_command();
+        let card = |command: &Command, note: Option<&str>| {
+            let heard = Said::of_said(command, None);
+            let (step, mut view) = notice_for(Some(&heard), "No task", "");
+            view.note = note.map(str::to_owned);
+            let Ok((_, Some(view))) = spoken(Ok(Some((step, Some(view)))), command, &heard) else {
+                panic!("no card");
+            };
+            (view.note, heard.steps)
+        };
+        assert_eq!(card(&command, None), (None, Vec::new()));
+        command.selection_left_out = true;
+        let line = SELECTION_LEFT_OUT.to_owned();
+        assert_eq!(
+            card(&command, None),
+            (Some(line.clone()), vec![line.clone()])
+        );
+        assert_eq!(
+            card(&command, Some("Its own")),
+            (Some("Its own".to_owned()), vec![line])
+        );
     }
 
     /// #539 AC-2 (reviews of #539): Try again never writes: a change that would save at once
@@ -3565,6 +3620,30 @@ mod tests {
         assert!(matches!(step, Step::Notice(_)));
         assert_eq!(app.changes(), 2, "not saved: nothing changed");
         assert_eq!(rows(&app.rows).last().unwrap().outcome, O::Failed);
+    }
+
+    /// #1567: a task saved at once shows no card before "Added", so that card says the selected
+    /// text was left out; after a card that said it, "Added" does not say it again.
+    #[test]
+    fn a_task_saved_at_once_says_the_selected_text_was_left_out() {
+        let app = Writes::new("left-out");
+        let note = |left_out: bool, confirmed: bool| {
+            let mut command = spoken_command();
+            command.selection_left_out = left_out;
+            let title = "Check the mark".to_owned();
+            let (_, card) = tauri::async_runtime::block_on(save(
+                &app,
+                add_today(&title),
+                Said::of_said(&command, None),
+                "Added",
+                vec![title],
+                confirmed,
+            ));
+            card.note
+        };
+        assert_eq!(note(true, false).as_deref(), Some(SELECTION_LEFT_OUT));
+        assert_eq!(note(true, true), None);
+        assert_eq!(note(false, false), None);
     }
 
     /// The same for a task said while offline: saved as heard, Today changed once.

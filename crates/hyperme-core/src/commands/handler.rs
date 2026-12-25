@@ -30,10 +30,14 @@ pub struct Command {
     pub dictation: Option<DictationId>,
     /// The frontmost app's name (R-9, R-17).
     pub app: Option<String>,
-    /// The selected text, when the app said what is selected: what "this" means (R-17). It goes
+    /// The selected text, when the app said what is selected and the words refer to it: what
+    /// "this" means (R-17, [`super::refers`]). It goes
     /// only to the user's own Commands provider, like a voice edit's selection, and never with
     /// ⌘C.
     pub selection: Option<String>,
+    /// Text was selected and the words may mean it, but do not say so: it stayed on the Mac, and
+    /// the card says it (#1567).
+    pub selection_left_out: bool,
     /// The dictation's trace key, so the command log row finds its own trace (spec 27 R-29;
     /// review of PR 365). `None` outside a dictation (Retry).
     pub trace_key: Option<u64>,

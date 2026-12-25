@@ -23,6 +23,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::audio::{CAPTURE_RATE, Notch, WARNING_HEARD, WARNING_HZ, WARNING_LISTEN};
 use crate::commands::handler::{Command, Commands, Ran};
 use crate::commands::questions::{self, Asked, Question, Questions};
+use crate::commands::refers::{Refers, refers};
 use crate::commands::route::{Route, route};
 use crate::config::{self, CleanupLevel, Config};
 use crate::dictionary::Dictionary;
@@ -888,11 +889,23 @@ where
             // edit goes to the command handler, which works out what was meant within its
             // deadline; the engine then ends, and the handler's card follows once the dictation
             // is idle. Over a selection (R-5, R-17), words a keyword row names as a command
-            // ("create a ticket for this") go too, with the selection as "this" when the app
-            // said what it is, never with ⌘C; so do words with a keyword when the app cannot
-            // say what is selected, so no ⌘C is spent on them.
+            // ("create a ticket for this") go too, with the selection as "this" when they
+            // refer to it and the app said what it is, never with ⌘C; so do words with a keyword
+            // when the app cannot say what is selected, so no ⌘C is spent on them.
             let is_question = |text: &str| questions.as_ref().is_some_and(|q| q.is_question(text));
             let reads_as_edit = |text: &str| edit::reads_as_edit(text, &edits.config.verbs);
+            // Spec 27 R-30, #1567: the selection goes with a command or a question only when its
+            // words refer to it; `true` when they may and it stays here.
+            let referred = |text: &str| match &probe {
+                Probe::Text { text: selected, .. } if !selected.trim().is_empty() => {
+                    match refers(text) {
+                        Refers::Yes => (Some(selected.clone()), false),
+                        Refers::Unsure => (None, true),
+                        Refers::No => (None, false),
+                    }
+                }
+                _ => (None, false),
+            };
             let early = match (&routed, commands.as_ref()) {
                 // Spec 381 R-21, R-23: with nothing selected, words a 0.3 row names reach the
                 // router even when they open with an edit's verb ("summarize …").
@@ -901,30 +914,27 @@ where
                         && (!reads_as_edit(text)
                             || c.wins_over_edit(text, matches!(probe, Probe::Empty))) =>
                 {
-                    Some((c, text.clone(), None))
+                    Some((c, text.clone(), (None, false)))
                 }
                 (Route::Edit { instruction }, Some(c))
                     if c.is_command(instruction)
                         && !is_question(instruction)
                         && !reads_as_edit(instruction) =>
                 {
-                    let selection = match &probe {
-                        Probe::Text { text, .. } if !text.trim().is_empty() => Some(text.clone()),
-                        _ => None,
-                    };
-                    Some((c, instruction.clone(), selection))
+                    Some((c, instruction.clone(), referred(instruction)))
                 }
                 _ => None,
             };
             let handed = early.is_some();
             let mut handed_question = None;
-            if let Some((c, text, selection)) = early {
+            if let Some((c, text, (selection, selection_left_out))) = early {
                 let command = Command {
                     text: text.clone(),
                     words: heard.substituted.text.clone(),
                     dictation: id,
                     app: app.clone(),
                     selection,
+                    selection_left_out,
                     trace_key: Some(trace.key()),
                 };
                 match hand_over(
@@ -947,7 +957,8 @@ where
             }
             // Spec 27, R-13 "Read": a question goes to the question handler, which answers it
             // in its own card (spec 271); the engine does not answer it. The selection goes
-            // along only when the app said what it is: a question never copies with ⌘C.
+            // along only when the app said what it is and the words refer to it: a question never
+            // copies with ⌘C.
             let asked = match (&routed, questions.as_ref()) {
                 (Route::Edit { instruction: text } | Route::Command { text }, Some(q))
                     if q.is_question(text) || handed_question.as_ref() == Some(text) =>
@@ -957,10 +968,7 @@ where
                 _ => None,
             };
             if let Some((q, text)) = asked {
-                let selection = match &probe {
-                    Probe::Text { text, .. } if !text.trim().is_empty() => Some(text.clone()),
-                    _ => None,
-                };
+                let (selection, _) = referred(&text);
                 return ask_question(
                     q,
                     text,
@@ -1051,6 +1059,7 @@ where
                             dictation: id,
                             app: app.clone(),
                             selection: None,
+                            selection_left_out: false,
                             trace_key: Some(trace.key()),
                         };
                         match hand_over(

@@ -179,6 +179,10 @@ EARS form. "The app" is HyperMe on macOS.
   reports it through Accessibility. In apps that do not (Slack, VS Code, many browsers, or a probe
   that times out), "this" is not read, and the command uses the spoken words alone. Reading it
   there with the copy fallback, as voice edits do, is [#359](https://github.com/AndresHG/hyperme/issues/359).
+  *As built, 25 December 2026 ([#1567](https://github.com/AndresHG/hyperme/issues/1567)):* the
+  selection goes only when a plain word rule (`commands::refers`) says the words refer to it. When
+  they may ("that", "this meeting", "here"), nothing is sent and the card says "Selected text not
+  used. To use it, say “this text”". A voice edit still always takes the selection.
 
 ### Cards, states and failure
 

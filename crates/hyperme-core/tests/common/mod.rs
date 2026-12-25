@@ -730,7 +730,7 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
         Box<dyn std::future::Future<Output = hyperme_core::commands::handler::Ran> + Send + '_>,
     > {
         self.log.push(format!(
-            "command: {} | words {} | id {:?} | app {:?}{}",
+            "command: {} | words {} | id {:?} | app {:?}{}{}",
             command.text,
             command.words,
             command.dictation,
@@ -738,7 +738,12 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
             command
                 .selection
                 .map(|s| format!(" | selection {s:?}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            if command.selection_left_out {
+                " | selection left out"
+            } else {
+                ""
+            }
         ));
         let ran = self.ran.clone();
         Box::pin(async move {
