@@ -17,6 +17,7 @@ use std::time::Duration;
 use hyperme_core::meeting::Side;
 use hyperme_core::meeting_reader::RATE;
 use hyperme_core::meeting_recorder::{MeetingFiles, NO_FRAMES, length_of, millis, samples_in};
+use hyperme_core::meeting_steps::{MeetingReader, Steps, StepsHost};
 use hyperme_core::meeting_store::{Gap, MeetingId, MeetingStore};
 use hyperme_core::traits::{Error, ErrorKind};
 
@@ -193,8 +194,20 @@ pub struct SoundFiles {
 }
 
 impl SoundFiles {
-    /// `root`: the folder given to the store.
-    pub fn new(root: PathBuf) -> Result<Self, Error> {
+    /// The files to record with, once the meetings that the last run left open are closed. **The
+    /// only way to get them**: `close_left_open` would close a meeting that is being recorded
+    /// too, so it has to be over before anybody can record.
+    ///
+    /// `root`: the folder given to the store. A meeting that cannot be closed waits for the next
+    /// launch and does not keep the others from being recorded.
+    pub fn after_the_last_run(root: PathBuf, store: &dyn MeetingStore) -> Result<Self, Error> {
+        if let Err(e) = close_left_open(&root, store) {
+            tracing::warn!("a meeting of the last run was not closed: {e}");
+        }
+        Self::new(root)
+    }
+
+    fn new(root: PathBuf) -> Result<Self, Error> {
         std::fs::create_dir_all(&root).map_err(failed)?;
         Ok(SoundFiles {
             folder: root.clone(),
@@ -317,10 +330,32 @@ fn delete_held(root: &Path) -> io::Result<()> {
     done
 }
 
+/// What is done at launch, in this order: the meetings that the last run left open are closed, and
+/// only then `record` gets the files; the steps left are run; and `delete` takes the sound that is
+/// due, also that of the notes just made. `root` is the folder given to the store.
+///
+/// It works on files and waits for a language model: not for a thread that draws or records.
+pub async fn launch<S: MeetingStore, R: MeetingReader, H: StepsHost>(
+    root: &Path,
+    store: &S,
+    steps: &Steps<S, R, H>,
+    record: impl FnOnce(SoundFiles),
+    delete: impl FnOnce(),
+) {
+    match SoundFiles::after_the_last_run(root.to_owned(), store) {
+        Ok(files) => record(files),
+        Err(e) => tracing::warn!("no meeting can be recorded: {e}"),
+    }
+    if let Err(e) = steps.left().await {
+        tracing::warn!("the steps left of the meetings were not run: {:?}", e.kind);
+    }
+    delete();
+}
+
 /// Once, at launch, before anything is recorded or the steps left are run: deletes every held file
 /// that was left, and closes the meetings with no end, at the end the rules gave or else at their
 /// last sound (R-13, R-16). Tries every meeting, also after one that fails.
-pub fn close_left_open(root: &Path, store: &dyn MeetingStore) -> Result<(), Error> {
+fn close_left_open(root: &Path, store: &dyn MeetingStore) -> Result<(), Error> {
     let mut done = match delete_held(root) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(e)),
         _ => Ok(()),

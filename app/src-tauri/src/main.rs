@@ -366,7 +366,7 @@ fn main() {
             tasks::start(app.handle());
             // Spec 1293: Meetings, behind its switch; it keeps its rows beside the to-dos.
             #[cfg(target_os = "macos")]
-            meetings::init(app.handle());
+            meetings::init(app.handle(), meetings::on());
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());
@@ -428,7 +428,10 @@ fn main() {
                 walkthrough::bring_to_front(_app);
                 open_links(_app, links.ready());
             }
-            tauri::RunEvent::Exit => runtime::flush_exports(),
+            tauri::RunEvent::Exit => {
+                meetings::quit(_app);
+                runtime::flush_exports();
+            }
             // `hyperme://` links from outside the app: a notification, a browser, `open`
             // (#140). The bundle's Info.plist registers the scheme (scripts/bundle-macos.sh);
             // macOS hands the links over at launch, maybe before setup, and while running.

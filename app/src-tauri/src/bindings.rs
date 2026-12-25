@@ -155,6 +155,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::meetings::meetings_list,
         crate::meetings::meetings_page,
         crate::meetings::meetings_stop,
+        crate::meetings::meetings_keep,
         crate::meetings::meetings_go_on,
         crate::meetings::meetings_switch_notes,
         crate::meetings::meetings_read_again,

@@ -148,11 +148,12 @@
     try {
       // The recording is closed before the question shows (R-21).
       await commands.meetingsStop(meeting, thenAsk);
-      if (thenAsk && left) return void goOn(meeting);
-      if (thenAsk) asking = 'stopped';
     } catch (e) {
       notice = String(e);
     }
+    // Also after an error: a recorder that was late may still close it, and its steps wait for this.
+    if (thenAsk && left) return void goOn(meeting);
+    if (thenAsk) asking = 'stopped';
     stopping = false;
     await load();
   }
@@ -171,12 +172,17 @@
   // ---- Deleting ----
   async function remove() {
     asking = '';
+    notice = '';
     try {
-      await commands.meetingsDelete(id);
-      if (location.hash === `#meetings/${id}`) location.hash = 'meetings';
+      if (await commands.meetingsDelete(id)) {
+        if (location.hash === `#meetings/${id}`) location.hash = 'meetings';
+        return;
+      }
     } catch (e) {
       notice = String(e);
     }
+    // Still recorded, or it failed: the page stays, and says so.
+    await load();
   }
 
   // The question opens on Keep, so a stray Enter deletes nothing.
@@ -184,12 +190,11 @@
     if (asking) keepButton?.focus();
   });
 
-  // "Keep", Esc or a click outside the question. After Stop and delete the steps waited for it.
+  // "Keep", Esc or a click outside the question. It also takes back a Delete that is not done.
   async function keep() {
-    const stopped = asking === 'stopped';
     asking = '';
-    if (!stopped) return;
-    await goOn();
+    notice = '';
+    await commands.meetingsKeep(id).catch((e) => (notice = String(e)));
     await load();
   }
 
@@ -360,15 +365,25 @@
             <strong>Recording</strong>
             <span class="clock">{clock(now - view.started_ms)}</span>
             <span class="gap"></span>
-            <Button variant="primary" disabled={stopping} onclick={() => stop(false)}>Stop</Button>
-            <Button disabled={stopping} onclick={() => stop(true)}>Stop and delete</Button>
+            {#if !view.to_delete}
+              <Button variant="primary" disabled={stopping} onclick={() => stop(false)}>Stop</Button>
+              <Button disabled={stopping} onclick={() => stop(true)}>Stop and delete</Button>
+            {:else if !view.not_deleted}
+              <Button onclick={keep}>Keep</Button>
+            {/if}
           </div>
           {#if view.sign}<p class="facts">{view.sign}</p>{/if}
-          <label class="now">
-            <span class="gap">Make the notes when it ends</span>
-            <Switch bind:checked={() => notesOn, (value) => switchNotes(value ?? false)} disabled={!notesOn && view.switch_blocked !== ''} />
-          </label>
-          {#if view.switch_blocked === 'no_server'}
+          {#if !view.to_delete}
+            <label class="now">
+              <span class="gap">Make the notes when it ends</span>
+              <Switch bind:checked={() => notesOn, (value) => switchNotes(value ?? false)} disabled={!notesOn && view.switch_blocked !== ''} />
+            </label>
+          {/if}
+          {#if view.not_deleted}
+            <!-- Said below, with Delete and Keep. -->
+          {:else if view.to_delete}
+            <p role="status">This meeting will be deleted when the recording has stopped.</p>
+          {:else if view.switch_blocked === 'no_server'}
             <p class="facts">{NO_SERVER}</p>
           {:else if view.switch_blocked === 'press'}
             <p class="facts">With your settings nobody reads the text by itself. You can press Make notes here after the call.</p>
@@ -377,6 +392,13 @@
       </Card>
     {:else if view.state === 'cut'}
       <p class="notice">HyperMe closed before this recording ended.</p>
+    {/if}
+    {#if view.not_deleted}
+      <div class="now" id="not-deleted">
+        <p class="gap" role="status">This meeting could not be deleted yet.</p>
+        <Button onclick={remove}>Delete</Button>
+        <Button onclick={keep}>Keep</Button>
+      </div>
     {/if}
 
     {#if closed}
@@ -496,7 +518,7 @@
 <Sheet bind:open={() => asking !== '', (open) => !open && keep()} label="Delete meeting" size="alert">
   <h3>Delete this meeting?</h3>
   <p class="question">
-    {asking === 'stopped' ? 'The recording has stopped. ' : ''}Its sound, text and notes are deleted, and this cannot be undone. To-dos you accepted stay.
+    {asking === 'stopped' && !notice ? 'The recording has stopped. ' : ''}Its sound, text and notes are deleted, and this cannot be undone. To-dos you accepted stay.
   </p>
   <div class="answers">
     <Button bind:ref={keepButton} onclick={keep}>Keep</Button>

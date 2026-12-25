@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hyperme_core::config::{Config, DEFAULT_CONFIG, ResolvedTask};
+use hyperme_core::config::{Config, DEFAULT_CONFIG, ResolvedTask, Task};
 use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request};
 use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
 use hyperme_core::meeting_steps::{
@@ -29,6 +29,10 @@ use tracing::Instrument;
 const REPORT: &str = "I will send the report on Friday";
 const GROQ: &str = "https://api.groq.com/openai/v1";
 const LOCAL: &str = "[models.meeting_notes]\nprovider = \"local\"\nmodel = \"tiny\"\n";
+
+/// A model of the catalogue that is not marked as one that can hold to a form.
+const UNMARKED: &str =
+    "[models.meeting_notes]\nprovider = \"gemini\"\nmodel = \"gemini-3.5-flash-lite\"\n";
 
 /// Notes that quote [`REPORT`].
 const GOOD: &str = r#"{"title": "The report", "summary": [], "decisions": [], "open": [
@@ -75,6 +79,8 @@ struct Reader {
     hangs: AtomicBool,
     /// The language of each side it was given.
     languages: Mutex<Vec<String>>,
+    /// Runs while it is asked whether it is ready.
+    asked: Mutex<Option<Meanwhile>>,
     /// What Apple's recognizer says of the next side, through the code that listens to it.
     apple: Mutex<Vec<meeting_reader::Event>>,
 }
@@ -103,10 +109,14 @@ impl MeetingReader for Reader {
     }
 
     fn model(&self) -> &str {
-        "fake"
+        "script"
     }
 
     async fn ready(&self, _: &str) -> Result<bool, Error> {
+        let meanwhile = self.asked.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         if self.broken.load(Ordering::SeqCst) {
             return Err(broken());
         }
@@ -174,6 +184,10 @@ struct App {
     page: Mutex<Option<Arc<SqliteMeetingStore>>>,
     /// The state of the reading and of the notes each time it was told.
     shown: Mutex<Vec<[Option<StepState>; 2]>>,
+    /// Runs the next time it is told that something changed.
+    told: Mutex<Option<Meanwhile>>,
+    /// The user is asked whether to delete the meeting.
+    waits: AtomicBool,
 }
 
 struct Host(Arc<App>);
@@ -215,6 +229,14 @@ impl StepsHost for Host {
             let shown = [Step::Read, Step::Notes].map(state);
             self.0.shown.lock().unwrap().push(shown);
         }
+        let told = self.0.told.lock().unwrap().take();
+        if let Some(told) = told {
+            told();
+        }
+    }
+
+    fn waits(&self, _: &MeetingId) -> bool {
+        self.0.waits.load(Ordering::SeqCst)
     }
 }
 
@@ -312,6 +334,8 @@ impl Place {
             gate: Mutex::default(),
             page: Mutex::default(),
             shown: Mutex::default(),
+            told: Mutex::default(),
+            waits: AtomicBool::default(),
         });
         let steps = Steps::new(store.clone(), reader.clone(), Host(app.clone()));
         Place {
@@ -497,6 +521,105 @@ async fn another_language_reads_and_notes_again() {
     assert_eq!(languages, ["en-US", "en-US", "es-ES", "es-ES"]);
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
     assert_eq!(place.asked().len(), 2);
+}
+
+/// AC-12 (R-19): a language changed while the recognizer says if it is ready is the one read, and
+/// the one the reading is kept with.
+#[tokio::test]
+async fn a_language_changed_as_the_reading_begins() {
+    let place = Place::new("language-late");
+    let id = place.whole();
+    let (store, changed) = (place.store.clone(), id.clone());
+    *place.reader.asked.lock().unwrap() = Some(Box::new(move || {
+        assert!(store.set_language(&changed, "es-ES").unwrap());
+    }));
+    place.steps.after(&id).await.unwrap();
+    let languages = place.reader.languages.lock().unwrap().clone();
+    assert_eq!(languages, ["es-ES", "es-ES"]);
+    assert_eq!(place.state(&id, Step::Read), Some(Done));
+}
+
+/// AC-17: the user deleted a meeting whose steps were all to do, and the deletion failed half way.
+/// The next launch runs none of them, so its sound is not read and its text goes to nobody.
+#[tokio::test]
+async fn a_meeting_that_was_to_be_deleted_runs_no_step() {
+    let mut place = Place::new("to-delete");
+    let id = place.whole();
+    let db = rusqlite::Connection::open(place.dir.join("hyperme.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER stays BEFORE DELETE ON meeting
+         BEGIN SELECT raise(ABORT, 'the test says so'); END",
+    )
+    .unwrap();
+    drop(db);
+    assert!(place.store.delete(&id, 9_000).is_err());
+    place.relaunch();
+    place.steps.left().await.unwrap();
+    place.steps.after(&id).await.unwrap();
+    let pressed = place.steps.read_again(&id).await;
+    assert_eq!(pressed, Ok(Pressed::NothingToRead));
+    assert!(place.reader.languages.lock().unwrap().is_empty());
+    assert!(place.asked().is_empty());
+}
+
+/// AC-38 (R-21): the question of Stop and delete opens while the sound is being read. The reading
+/// ends and nothing is sent; when the user keeps the meeting its notes are made.
+#[tokio::test]
+async fn the_question_holds_the_steps_that_run() {
+    let place = Place::new("asked-reading");
+    let id = place.whole();
+    let app = place.app.clone();
+    // The first change is that the reading began.
+    *place.app.told.lock().unwrap() = Some(Box::new(move || {
+        app.waits.store(true, Ordering::SeqCst);
+    }));
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.state(&id, Step::Read), Some(Done));
+    assert_eq!(place.state(&id, Step::Notes), Some(Waiting));
+    assert!(place.asked().is_empty());
+
+    place.app.waits.store(false, Ordering::SeqCst);
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.asked().len(), 1);
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+}
+
+/// AC-38 (R-21): the question opens during the first request of the notes. The second is not made,
+/// and the notes are neither failed nor half made: they are made if the user keeps the meeting.
+#[tokio::test]
+async fn the_question_holds_the_second_request() {
+    let place = Place::new("asked-notes");
+    *place.app.answer.lock().unwrap() = Ok(LOST);
+    let app = place.app.clone();
+    place.meanwhile(move || app.waits.store(true, Ordering::SeqCst));
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.asked().len(), 1);
+    assert_eq!(place.state(&id, Step::Notes), Some(Waiting));
+    assert!(place.store.items(&id).unwrap().is_empty());
+
+    *place.app.answer.lock().unwrap() = Ok(GOOD);
+    place.app.waits.store(false, Ordering::SeqCst);
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.asked().len(), 2);
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+}
+
+/// AC-16: a store that fails as the reading has just begun leaves it as failed, with its button,
+/// and not as running until the next launch.
+#[tokio::test]
+async fn a_store_that_fails_as_the_reading_begins() {
+    let place = Place::new("begin-fails");
+    let id = place.whole();
+    let db = rusqlite::Connection::open(place.dir.join("hyperme.sqlite3")).unwrap();
+    *place.app.told.lock().unwrap() = Some(Box::new(move || {
+        // From here on the meeting cannot be read, and its steps can.
+        let broke = db.execute("UPDATE meeting SET started_ms = 'no number'", []);
+        assert_eq!(broke.unwrap(), 1);
+    }));
+    assert!(place.steps.after(&id).await.is_err());
+    assert_eq!(place.state(&id, Step::Read), Some(Failed));
+    assert!(place.reader.languages.lock().unwrap().is_empty());
 }
 
 /// AC-12, AC-19 (R-19, R-30): another language that gives no words leaves the text, the notes and
@@ -899,9 +1022,13 @@ async fn the_text_goes_only_where_chosen() {
 /// 2-1c: the notes ask for the form only of a model whose entry says that it can hold to one.
 #[tokio::test]
 async fn the_form_is_asked_of_a_model_that_can() {
-    for (name, more, form) in [("can", "", true), ("cannot", LOCAL, false)] {
+    for (name, more, form) in [("can", "", true), ("cannot", UNMARKED, false)] {
         let place = Place::new(&format!("form-{name}"));
         place.set(Cloud, more);
+        let config = config(Cloud, more);
+        let task = config.task(Task::MeetingNotes);
+        let listed = config.listed_model(&task.provider, &task.model);
+        assert!(listed.is_some(), "{name}: {}", task.model);
         let id = place.meeting(Cloud, &[Step::Read]);
         place.steps.after(&id).await.unwrap();
         let press = place.steps.make_notes(&id, &place.button(&id)).await;
@@ -935,6 +1062,63 @@ async fn cleanup_turned_off_between_the_two_requests() {
     assert_eq!(place.asked().len(), 1);
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
     assert_eq!(place.store.items(&id).unwrap().len(), 1);
+}
+
+/// AC-21 (R-27, R-28): the setting names another service while the first request is answered, of notes
+/// made by themselves or by a press. Nothing more goes to the old one, and nothing to the new one
+/// before the press that names it. What was checked of the first stays.
+#[tokio::test]
+async fn another_service_between_the_two_requests() {
+    for (name, cleanup) in [("by-itself", Cloud), ("pressed", Off)] {
+        let place = Place::new(&format!("other-service-{name}"));
+        place.set(cleanup, "");
+        *place.app.answer.lock().unwrap() = Ok(LOST);
+        let app = place.app.clone();
+        place.meanwhile(move || *app.config.lock().unwrap() = config(cleanup, LOCAL));
+        let id = place.meeting(cleanup, &by_themselves(|_| true));
+        place.steps.after(&id).await.unwrap();
+        if cleanup == Off {
+            assert!(place.asked().is_empty());
+            let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+            assert_eq!(pressed, Ok(Pressed::Ran));
+        }
+        assert_eq!(place.asked(), ["groq"], "{name}");
+        assert_eq!(place.state(&id, Step::Notes), Some(Done), "{name}");
+        assert_eq!(place.store.items(&id).unwrap().len(), 1, "{name}");
+        place.steps.left().await.unwrap();
+        assert_eq!(place.asked(), ["groq"], "{name}");
+
+        *place.app.answer.lock().unwrap() = Ok(GOOD);
+        let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+        assert_eq!(pressed, Ok(Pressed::Ran), "{name}");
+        assert_eq!(place.asked(), ["groq", "local"], "{name}");
+    }
+}
+
+/// AC-21 (R-25): a step that is done says which service and model made it, also when another one
+/// makes it again.
+#[tokio::test]
+async fn a_done_step_says_who_made_it() {
+    let place = Place::new("who-made-it");
+    let id = place.whole();
+    let groq = place.button(&id).names().model.clone();
+    assert!(!groq.is_empty());
+    let made_by = |step: Step| {
+        let lines = place.store.steps(&id).unwrap();
+        let line = lines.into_iter().find(|l| l.step == step).unwrap();
+        assert_eq!(line.state, Done);
+        (line.service, line.model)
+    };
+    let by = |service: &str, model: &str| (service.to_owned(), model.to_owned());
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(made_by(Step::Read), by("fake", "script"));
+    assert_eq!(made_by(Step::Notes), by("groq", &groq));
+
+    place.set(Cloud, LOCAL);
+    let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+    assert_eq!(pressed, Ok(Pressed::Ran));
+    assert_eq!(made_by(Step::Read), by("fake", "script"));
+    assert_eq!(made_by(Step::Notes), by("local", "tiny"));
 }
 
 /// AC-21: words forgotten while the model answers are in no request after that.
@@ -1121,15 +1305,23 @@ async fn a_correction_in_the_middle() {
     assert_eq!(place.asked().len(), 3);
 }
 
-/// AC-21: a service that never answers fails the notes, which can then be asked for again.
+/// AC-21 (R-25): a service that never answers is waited for 10 minutes and no longer. Then the notes
+/// have failed, and can be asked for again.
 #[tokio::test(start_paused = true)]
 async fn a_service_that_never_answers() {
     let place = Place::new("no-answer");
     let id = place.whole();
     *place.app.gate.lock().unwrap() = Some(Arc::new(Notify::new()));
-    let hour = Duration::from_secs(3_600);
-    let ended = tokio::time::timeout(hour, place.steps.after(&id)).await;
-    assert!(ended.expect("it ends by itself").is_err());
+    let mut run = std::pin::pin!(place.steps.after(&id));
+    let just_before = Duration::from_secs(10 * 60 - 1);
+    let early = tokio::time::timeout(just_before, run.as_mut()).await;
+    assert!(early.is_err(), "it still waits");
+    assert_eq!(place.asked(), ["groq"]);
+    assert_eq!(place.state(&id, Step::Notes), Some(Running));
+    let ended = tokio::time::timeout(Duration::from_secs(2), run).await;
+    let error = ended.expect("it ends by itself").unwrap_err();
+    assert_eq!(error.message, "groq did not answer in time");
+    assert_eq!(place.asked(), ["groq"]);
     assert_eq!(place.state(&id, Step::Notes), Some(Failed));
 
     *place.app.gate.lock().unwrap() = None;

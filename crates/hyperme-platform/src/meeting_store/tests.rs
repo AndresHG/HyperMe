@@ -791,6 +791,47 @@ fn a_folder_that_stays_keeps_no_words() {
     assert!(!place.sound(&id).exists());
 }
 
+/// AC-17: a deletion that fails after the wish was kept shows the meeting nowhere, before and
+/// after a launch that fails too; the first launch that can takes the rest, words included.
+#[test]
+fn a_deletion_that_fails_half_way_is_finished_later() {
+    let mut place = Place::new("half-way");
+    let id = place.meeting();
+    let run = place.begin(&id, Step::Read);
+    let turns = [turn(TurnSide::Me, 0, 1_000, "secret-words")];
+    let save = |place: &Place, run: &Run| place.store.save_reading(run, "es-ES", &SIDES, &turns);
+    assert_eq!(save(&place, &run).unwrap(), Saved::Yes);
+    let read = place.store.turns(&id).unwrap();
+    place.item(&id, "proposed", None, &[read[0].id], "secret-words");
+    let again = place.begin(&id, Step::Read);
+    let no_delete = "CREATE TRIGGER stays BEFORE DELETE ON meeting
+                     BEGIN SELECT raise(ABORT, 'the test says so'); END";
+    place.store.tasks.db().execute_batch(no_delete).unwrap();
+
+    assert!(place.store.delete(&id, 1).is_err(), "it says so");
+    assert_eq!(save(&place, &again).unwrap(), Saved::No);
+    for _ in 0..2 {
+        let store = &place.store;
+        assert!(store.meeting(&id).unwrap().is_none());
+        assert!(store.all().unwrap().is_empty());
+        assert!(store.left_to_do().unwrap().is_empty());
+        assert!(store.with_sound().unwrap().is_empty());
+        assert!(store.steps(&id).unwrap().is_empty());
+        assert!(store.turns(&id).unwrap().is_empty());
+        assert!(store.items(&id).unwrap().is_empty());
+        assert!(!place.sound(&id).exists());
+        assert_eq!(place.count("meeting"), 1);
+        place.relaunch();
+    }
+
+    let db = place.store.tasks.db();
+    db.execute_batch("DROP TRIGGER stays").unwrap();
+    drop(db);
+    place.relaunch();
+    assert_eq!(place.count("meeting"), 0);
+    assert!(!place.on_disk("secret-words"));
+}
+
 /// Somebody else reading the file: the words go when they can, at the next launch at the latest.
 #[test]
 fn a_busy_file_is_swept_later() {

@@ -17,6 +17,8 @@ use std::time::Duration;
 
 use crate::config::{Config, ProviderEntry, Task, on_this_mac};
 use crate::lang::Lang;
+use crate::meeting::Side;
+use crate::meeting_recorder::Hears;
 use crate::meeting_store::{MeetingCleanup, NewMeeting, Service, StartedBy};
 
 pub const TRANSCRIBE: &str = "Transcribe";
@@ -26,6 +28,19 @@ pub const COPY_MESSAGE: &str = "Copy message";
 pub const TELL_THE_OTHERS: &str = "Tell the others that you are transcribing.";
 /// On the sign, until the first sound of the other side arrives (6.5).
 pub const CANNOT_HEAR_THEM: &str = "I can't hear the others yet";
+
+/// What the red sign says of the sides it cannot hear (6.5, R-30); empty when all is well. A silence
+/// of the user's own side is nothing to tell.
+pub fn cannot_hear(sides: &[(Side, Hears)]) -> String {
+    let lines = sides.iter().filter_map(|side| match side {
+        (Side::Me, Hears::Lost) => Some("I can't hear you"),
+        (Side::Them, Hears::Lost) => Some("I can't hear the others"),
+        (Side::Room, Hears::Lost) => Some("I can't hear the room"),
+        (Side::Them, Hears::NothingYet) => Some(CANNOT_HEAR_THEM),
+        _ => None,
+    });
+    lines.collect::<Vec<_>>().join(". ")
+}
 
 /// The language the card proposes (R-18): that of the last meeting, else the Mac's, else English.
 /// Both are tags such as `es-ES`; any language but the two is passed over.
@@ -60,15 +75,9 @@ struct Reader {
 }
 
 impl TranscribeCard {
-    /// `app` is the name of the one the call is in, when it is known. `notes_setting` is "Make the
-    /// notes when a meeting ends" (R-55).
-    pub fn new(
-        started_by: StartedBy,
-        app: Option<&str>,
-        language: Lang,
-        notes_setting: bool,
-        config: &Config,
-    ) -> Self {
+    /// `app` is the name of the one the call is in, when it is known. Whether the notes are made
+    /// when it ends comes from `[meetings] make_notes` (R-55).
+    pub fn new(started_by: StartedBy, app: Option<&str>, language: Lang, config: &Config) -> Self {
         let task = config.task(Task::MeetingNotes);
         let here = on_this_mac(&task.endpoint);
         // What is said to be read on this Mac is kept so: a later press cannot send it outside.
@@ -94,7 +103,7 @@ impl TranscribeCard {
             language,
             cleanup,
             reader,
-            notes_setting,
+            notes_setting: config.meetings.make_notes,
         }
     }
 
@@ -332,7 +341,23 @@ mod tests {
 
     fn card(language: Lang, notes_setting: bool, config: &Config) -> TranscribeCard {
         let app = Some("Google Chrome");
-        TranscribeCard::new(StartedBy::Card, app, language, notes_setting, config)
+        let mut config = config.clone();
+        config.meetings.make_notes = notes_setting;
+        TranscribeCard::new(StartedBy::Card, app, language, &config)
+    }
+
+    /// AC-36: the sign says which side it cannot hear, and nothing when all is well.
+    #[test]
+    fn the_sign_says_which_side() {
+        use Hears::{Lost, NothingYet, Sound};
+        for (me, them, says) in [
+            (Sound, Sound, ""),
+            (NothingYet, NothingYet, CANNOT_HEAR_THEM),
+            (Lost, Sound, "I can't hear you"),
+            (Lost, Lost, "I can't hear you. I can't hear the others"),
+        ] {
+            assert_eq!(cannot_hear(&[(Side::Me, me), (Side::Them, them)]), says);
+        }
     }
 
     /// AC-21: for every setting, the card says who gets the text.
@@ -581,7 +606,7 @@ mod tests {
     #[test]
     fn the_title_names_the_app() {
         let config = config(Off, "");
-        let title = |by, app| TranscribeCard::new(by, app, Lang::En, true, &config).title();
+        let title = |by, app| TranscribeCard::new(by, app, Lang::En, &config).title();
         assert_eq!(
             title(StartedBy::Card, Some("Google Chrome")),
             "In a call in Google Chrome. Transcribe?"

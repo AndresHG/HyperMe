@@ -20,7 +20,9 @@ use crate::meeting::{
     Card, CardId, CardKind, Consent, Do, Event, Fault, Hearing, Kind, Left, Meeting, MeetingNo,
     Session, Side, Sides, State, Why,
 };
+use crate::meeting_card::TranscribeCard;
 use crate::meeting_reader::RATE;
+use crate::meeting_steps::by_themselves;
 use crate::meeting_store::{Gap, MeetingId, MeetingStore, NewMeeting, StartedBy, Step};
 use crate::traits::Error;
 
@@ -97,6 +99,22 @@ pub trait MeetingCapture {
     fn is_open(&self) -> bool;
 }
 
+/// The app gives the real streams in a box, so that it can also say that there are none.
+impl<C: MeetingCapture + ?Sized> MeetingCapture for Box<C> {
+    fn open(&mut self, session: &Session, side: Side) {
+        (**self).open(session, side);
+    }
+    fn close(&mut self, session: Session) {
+        (**self).close(session);
+    }
+    fn keep_open(&mut self, session: &Session) {
+        (**self).keep_open(session);
+    }
+    fn is_open(&self) -> bool {
+        (**self).is_open()
+    }
+}
+
 /// What the streams say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct News {
@@ -164,6 +182,21 @@ pub enum Input {
     Capture(News),
     /// The time [`Recorder::next_at`] gave has come.
     Tick,
+}
+
+impl Input {
+    /// The yes to `card`, on the screen as `id`. What the card said is what is kept and what runs
+    /// by itself after the call: no setting is read again (R-55).
+    pub fn yes(id: CardId, card: &TranscribeCard, started_ms: i64, utc_offset_min: i32) -> Self {
+        Input::Yes {
+            card: id,
+            start: card.starts(started_ms, utc_offset_min),
+            steps: by_themselves(|after| match after.step {
+                Step::Notes => card.notes_by_themselves(),
+                _ => false,
+            }),
+        }
+    }
 }
 
 /// What is told once.

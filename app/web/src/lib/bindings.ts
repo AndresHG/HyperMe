@@ -528,10 +528,12 @@ export const commands = {
 	meetingsPage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<MeetingPage>("meetings_page", { id }, options),
 	/**
 	 *  Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
-	 *  until the user answers: `meetings_delete` or `meetings_go_on`.
+	 *  until the user answers, `meetings_delete` or `meetings_keep`, or leaves, `meetings_go_on`.
 	 */
 	meetingsStop: (id: string, asks: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_stop", { id, asks }, options),
-	/**  The user kept the meeting after Stop and delete: its steps run as after any Stop. */
+	/**  Keep was pressed: a Delete that is not done is taken back, and the steps that waited run. */
+	meetingsKeep: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_keep", { id }, options),
+	/**  The page was left with the question of Stop and delete open: the steps run as after any Stop. */
 	meetingsGoOn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_go_on", { id }, options),
 	/**  The switch "Make the notes" of this meeting (R-55). `false` when nothing changed. */
 	meetingsSwitchNotes: (id: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_switch_notes", { id, on }, options),
@@ -561,9 +563,10 @@ export const commands = {
 	meetingsMakeMine: (item: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_make_mine", { item }, options),
 	/**
 	 *  Deletes a meeting with everything of it but the accepted to-dos (R-42); the page asks once
-	 *  before calling. One that is recorded must be stopped first.
+	 *  before calling. `false` while it is still recorded: it is deleted when the recording stops,
+	 *  and nothing is done with it until then.
 	 */
-	meetingsDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_delete", { id }, options),
+	meetingsDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_delete", { id }, options),
 	/**  The Today block for Home. */
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */
@@ -2546,6 +2549,13 @@ export type MeetingPage = {
 	state: string,
 	/**  While it records, what the red sign says, if anything. */
 	sign: string,
+	/**
+	 *  Delete was pressed and it is still here: it is deleted when the recording stops, or see
+	 *  `not_deleted`.
+	 */
+	to_delete: boolean,
+	/**  That could not be done yet: nothing records it any more, or it could not be written down. */
+	not_deleted: boolean,
 	/**  The switch "Make the notes" of this meeting (R-55). */
 	notes_by_themselves: boolean,
 	/**  Why that switch cannot be turned on: `press`, `no_server`, or empty when it can. */
