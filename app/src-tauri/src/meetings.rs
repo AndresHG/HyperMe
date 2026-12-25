@@ -1,0 +1,1119 @@
+//! The Meetings section of Home (specs/1293-meetings, R-31 to R-38, R-42, R-49, R-54, R-55): the
+//! list, the page of one meeting from the moment it records, and what the user does there.
+//!
+//! **The costly failures are text sent to a service the button did not name, or of another
+//! meeting, and a delete that takes the wrong one.** So every action carries the meeting's own id,
+//! and a press carries what its button named: [`same_button`] asks the rule again for that meeting.
+//!
+//! It is off for users until the rest of the piece is there: [`SWITCH`].
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+use std::future::Future;
+use std::pin::Pin;
+
+use hyperme_core::config::{Config, on_this_mac};
+use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
+use hyperme_core::meeting_card::name_of;
+use hyperme_core::meeting_notes::{Guest, Kind, Owner, raw_matters, shown};
+use hyperme_core::meeting_steps::{MeetingReader, Pressed, Steps, StepsHost};
+use hyperme_core::meeting_store::{
+    Item, ItemState, Meeting, MeetingId, MeetingStore, NewMeeting, Sound, StartedBy, Step,
+    StepLine, StepState, Turn, TurnSide,
+};
+use hyperme_core::tasks::{Due, NewTask, Source};
+use hyperme_core::traits::{Error, ErrorKind};
+use serde::{Deserialize, Serialize};
+use time::Date;
+
+/// Shows the section when it is exactly `1`, as `HYPERME_NATIVE_PANEL` does its panel.
+pub const SWITCH: &str = "HYPERME_MEETINGS";
+
+/// A meeting under this is offered for deletion (R-42).
+const SHORT_S: i64 = 20;
+
+/// One meeting in the list (R-49).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingListed {
+    pub id: String,
+    pub title: String,
+    pub started_ms: i64,
+    /// In seconds; 0 until it ends.
+    pub lasted: i64,
+    /// A key the page has words for.
+    pub state: &'static str,
+}
+
+/// Everything the page of one meeting shows. Its text is what people said: plain text, always.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingPage {
+    pub id: String,
+    pub title: String,
+    pub started_ms: i64,
+    /// In seconds; 0 until it ends.
+    pub lasted: i64,
+    /// As in the list.
+    pub state: &'static str,
+    /// While it records, what the red sign says, if anything.
+    pub sign: String,
+    /// The switch "Make the notes" of this meeting (R-55).
+    pub notes_by_themselves: bool,
+    /// Why that switch cannot be turned on: `press`, `no_server`, or empty when it can.
+    pub switch_blocked: &'static str,
+    pub steps: Vec<MeetingStep>,
+    /// What Make notes, or its Try again, would send to; empty when there is nothing to press.
+    pub button: Vec<NotesButton>,
+    /// The notes could be made, but only a server on this Mac may read and none is chosen.
+    pub no_server: bool,
+    pub sound_gone: bool,
+    /// Offered for deletion (R-42): `short`, `no_words`, or empty.
+    pub worthless: &'static str,
+    /// The summary, the decisions and the open items, without the removed ones.
+    pub lines: Vec<MeetingLine>,
+    /// What the reading shown found on each side.
+    pub sides: Vec<MeetingSide>,
+    /// When a side was lost while it was recorded, in order of time.
+    pub gaps: Vec<MeetingGap>,
+    /// The last try to read its sound gave no reading.
+    pub not_read: bool,
+    pub turns: Vec<MeetingTurn>,
+}
+
+/// How a step went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingStep {
+    /// `read` or `notes`.
+    pub step: &'static str,
+    /// `waiting`, `running`, `done`, `empty` or `failed`.
+    pub state: &'static str,
+    /// Who did it, by name; empty when nobody did yet.
+    pub by: String,
+    /// The user corrected the text after it.
+    pub older: bool,
+    /// Lines left out because the text does not hold them.
+    pub left_out: u32,
+}
+
+/// What a press on Make notes says yes to: this service, this address and this model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct NotesButton {
+    pub provider: String,
+    pub model: String,
+    pub endpoint: String,
+    /// The service as the button calls it.
+    pub name: String,
+    pub on_this_mac: bool,
+}
+
+/// One line of the notes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingLine {
+    pub id: i64,
+    /// `summary`, `decision` or `open`.
+    pub kind: &'static str,
+    pub text: String,
+    /// Whose it is: a name, or empty when it is not clear.
+    pub owner: String,
+    /// It is the user's own.
+    pub mine: bool,
+    /// `YYYY-MM-DD`, or empty.
+    pub due: String,
+    /// The day as it was said, or empty.
+    pub due_said: String,
+    /// It became a to-do.
+    pub accepted: bool,
+    pub quotes: Vec<MeetingQuote>,
+}
+
+/// Where a line comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingQuote {
+    pub turn: i64,
+    /// Empty when the line only rests on the turn.
+    pub words: String,
+    /// `me`, `them` or `room`.
+    pub side: &'static str,
+    /// Milliseconds from the start of the meeting.
+    pub at: i64,
+    /// The turn as it was heard, when a number or a "no" differs from what was read (R-33).
+    pub heard: String,
+}
+
+/// What a reading found on one side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingSide {
+    /// `me`, `them` or `room`.
+    pub side: &'static str,
+    /// `words`, `silence`, `sound_no_words` or `no_file`. The page warns of the last two.
+    pub had: &'static str,
+}
+
+/// A stretch with no sound of one side, from the start of the meeting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingGap {
+    /// `me`, `them` or `room`.
+    pub side: &'static str,
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+/// What somebody said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingTurn {
+    pub id: i64,
+    /// `me`, `them` or `room`.
+    pub side: &'static str,
+    /// Milliseconds from the start of the meeting.
+    pub at: i64,
+    pub words: String,
+}
+
+impl NotesButton {
+    fn of(button: &Button, config: &Config) -> Self {
+        let task = button.names();
+        NotesButton {
+            name: name_of(&task.provider, &task.endpoint, config),
+            on_this_mac: on_this_mac(&task.endpoint),
+            provider: task.provider.clone(),
+            model: task.model.clone(),
+            endpoint: task.endpoint.clone(),
+        }
+    }
+}
+
+/// The button of the meeting that began as `start`, with the settings of now, if it still names
+/// what the page showed. Anything else is `None`, and nothing is sent (R-28, AC-21).
+pub fn same_button(start: &NewMeeting, named: &NotesButton, config: &Config) -> Option<Button> {
+    match who_may_read(start, config, false) {
+        MayRead::IfPressed(button) if NotesButton::of(&button, config) == *named => Some(button),
+        _ => None,
+    }
+}
+
+/// Its title, or its time in the zone it was held in until something gives one (R-48).
+fn title_of(meeting: &Meeting) -> String {
+    if let Some(title) = &meeting.title {
+        return title.clone();
+    }
+    let start = &meeting.start;
+    let minute = start.started_ms.div_euclid(60_000) + i64::from(start.utc_offset_min);
+    let (hour, minute) = (minute.div_euclid(60).rem_euclid(24), minute.rem_euclid(60));
+    format!("Call, {hour:02}:{minute:02}")
+}
+
+fn lasted(meeting: &Meeting) -> i64 {
+    let ended = meeting.ended_ms.unwrap_or(meeting.start.started_ms);
+    (ended - meeting.start.started_ms).max(0) / 1000
+}
+
+fn line_of(steps: &[StepLine], step: Step) -> Option<&StepLine> {
+    steps.iter().find(|line| line.step == step)
+}
+
+/// Where a meeting stands. `recorded` is whether the recorder has it now: a row with no end that
+/// nobody records was cut by a crash.
+fn state_of(meeting: &Meeting, steps: &[StepLine], recorded: bool) -> &'static str {
+    if meeting.ended_ms.is_none() {
+        return if recorded { "recording" } else { "cut" };
+    }
+    match line_of(steps, Step::Read).map(|line| line.state) {
+        Some(StepState::Running) => return "reading",
+        Some(StepState::Empty) => return "no_words",
+        Some(StepState::Done) => {}
+        // The text of a reading before is still there.
+        _ if meeting.reading.is_some() => {}
+        Some(StepState::Failed | StepState::CutOff) => return "read_failed",
+        Some(StepState::Waiting) | None => return "to_read",
+    }
+    match line_of(steps, Step::Notes).map(|line| line.state) {
+        Some(StepState::Running) => "making_notes",
+        Some(StepState::Done) => "notes",
+        Some(StepState::Empty) => "nothing_found",
+        Some(StepState::Failed | StepState::CutOff) => "notes_failed",
+        Some(StepState::Waiting) | None => "text",
+    }
+}
+
+/// One line of the list.
+pub fn listed(meeting: &Meeting, steps: &[StepLine], recorded: bool) -> MeetingListed {
+    MeetingListed {
+        id: meeting.id.0.clone(),
+        title: title_of(meeting),
+        started_ms: meeting.start.started_ms,
+        lasted: lasted(meeting),
+        state: state_of(meeting, steps, recorded),
+    }
+}
+
+/// What the store has of one meeting.
+#[derive(Debug)]
+pub struct Kept {
+    pub meeting: Meeting,
+    pub steps: Vec<StepLine>,
+    pub turns: Vec<Turn>,
+    pub items: Vec<Item>,
+    pub guests: Vec<Guest>,
+}
+
+/// What is missing from a meeting's text. **[`Heard::of`] is the one place where the store's values
+/// go in.** [`ReadSide`], [`Had`] and [`Gap`] are those of `meeting_store` on the reader's branch:
+/// when it is joined, they are imported from there instead.
+struct Heard {
+    sides: Vec<ReadSide>,
+    gaps: Vec<Gap>,
+    /// Why the last try gave no reading, in technical words that the page never shows.
+    not_read: Option<String>,
+}
+
+struct ReadSide {
+    side: TurnSide,
+    had: Had,
+}
+
+#[allow(dead_code, reason = "the store does not say it before the join")]
+enum Had {
+    Words,
+    Silence,
+    SoundNoWords,
+    NoFile,
+}
+
+#[allow(dead_code, reason = "the store does not say it before the join")]
+struct Gap {
+    side: TurnSide,
+    from_ms: i64,
+    to_ms: i64,
+}
+
+impl Heard {
+    /// Until the join every side counts as heard, so the page warns of nothing.
+    fn of(meeting: &Meeting) -> Self {
+        let sides: &[TurnSide] = match meeting.start.started_by {
+            StartedBy::Room => &[TurnSide::Room],
+            StartedBy::Card | StartedBy::Hand => &[TurnSide::Me, TurnSide::Them],
+        };
+        let heard = |side: &TurnSide| ReadSide {
+            side: *side,
+            had: Had::Words,
+        };
+        Heard {
+            sides: sides.iter().map(heard).collect(),
+            gaps: vec![],
+            not_read: None,
+        }
+    }
+}
+
+fn side(read: &ReadSide) -> MeetingSide {
+    MeetingSide {
+        side: side_key(read.side),
+        had: match read.had {
+            Had::Words => "words",
+            Had::Silence => "silence",
+            Had::SoundNoWords => "sound_no_words",
+            Had::NoFile => "no_file",
+        },
+    }
+}
+
+fn gap(gap: &Gap) -> MeetingGap {
+    MeetingGap {
+        side: side_key(gap.side),
+        from_ms: gap.from_ms,
+        to_ms: gap.to_ms,
+    }
+}
+
+/// Whether Make notes is there to press: the meeting is closed, it was read, and the notes are not
+/// being made, about to be made by themselves, or made already from the words of now.
+fn may_press(kept: &Kept, config: &Config) -> bool {
+    let meeting = &kept.meeting;
+    let words = match line_of(&kept.steps, Step::Read).map(|line| line.state) {
+        Some(StepState::Done) => true,
+        Some(StepState::Failed | StepState::CutOff) => meeting.reading.is_some(),
+        _ => false,
+    };
+    if meeting.ended_ms.is_none() || !words {
+        return false;
+    }
+    let Some(notes) = line_of(&kept.steps, Step::Notes) else {
+        return true;
+    };
+    match notes.state {
+        StepState::Running => false,
+        StepState::Done | StepState::Empty => notes.from_older_words,
+        StepState::Failed => true,
+        StepState::Waiting | StepState::CutOff => !matches!(
+            who_may_read(&meeting.start, config, notes.by_itself),
+            MayRead::ByItself(_)
+        ),
+    }
+}
+
+/// The page of one meeting. `sign` is what the red sign says while the recorder has it now.
+pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
+    let meeting = &kept.meeting;
+    let listed = listed(meeting, &kept.steps, sign.is_some());
+    let (mut button, mut no_server) = (vec![], false);
+    if may_press(kept, config) {
+        match who_may_read(&meeting.start, config, false) {
+            MayRead::IfPressed(may) => button.push(NotesButton::of(&may, config)),
+            MayRead::NoServerHere => no_server = true,
+            // Never the answer without `by_itself`.
+            MayRead::ByItself(_) => {}
+        }
+    }
+    let silent = line_of(&kept.steps, Step::Read).is_some_and(|l| l.state == StepState::Empty);
+    let (lines, heard) = (kept.items.iter(), Heard::of(meeting));
+    MeetingPage {
+        sign: sign.unwrap_or_default().to_owned(),
+        notes_by_themselves: line_of(&kept.steps, Step::Notes).is_some_and(|line| line.by_itself),
+        switch_blocked: blocked(&meeting.start, config),
+        steps: kept.steps.iter().filter_map(|l| step(l, config)).collect(),
+        button,
+        no_server,
+        sound_gone: meeting.sound == Sound::Gone,
+        worthless: match meeting.ended_ms {
+            Some(_) if silent => "no_words",
+            Some(_) if listed.lasted < SHORT_S => "short",
+            _ => "",
+        },
+        lines: lines.filter_map(|item| line(item, &kept.guests)).collect(),
+        sides: heard.sides.iter().map(side).collect(),
+        gaps: heard.gaps.iter().map(gap).collect(),
+        not_read: heard.not_read.is_some(),
+        turns: kept.turns.iter().filter(|t| !t.erased).map(turn).collect(),
+        id: listed.id,
+        title: listed.title,
+        started_ms: listed.started_ms,
+        lasted: listed.lasted,
+        state: listed.state,
+    }
+}
+
+/// Why "Make the notes" cannot be turned on for this meeting (R-55): no service would read it by
+/// itself, so the switch would promise what does not happen.
+fn blocked(start: &NewMeeting, config: &Config) -> &'static str {
+    match who_may_read(start, config, true) {
+        MayRead::ByItself(_) => "",
+        MayRead::IfPressed(_) => "press",
+        MayRead::NoServerHere => "no_server",
+    }
+}
+
+fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
+    Some(MeetingStep {
+        step: match line.step {
+            Step::Read => "read",
+            Step::Notes => "notes",
+            // Not built (R-45).
+            Step::Clean | Step::Facts => return None,
+        },
+        state: match line.state {
+            StepState::Waiting => "waiting",
+            StepState::Running => "running",
+            StepState::Done => "done",
+            StepState::Empty => "empty",
+            StepState::Failed | StepState::CutOff => "failed",
+        },
+        by: config
+            .provider(&line.service)
+            .map_or_else(|| line.service.clone(), |p| p.name.clone()),
+        older: line.from_older_words,
+        left_out: line.left_out,
+    })
+}
+
+fn side_key(side: TurnSide) -> &'static str {
+    match side {
+        TurnSide::Me => "me",
+        TurnSide::Them => "them",
+        TurnSide::Room => "room",
+    }
+}
+
+fn turn(turn: &Turn) -> MeetingTurn {
+    MeetingTurn {
+        id: turn.id.0,
+        side: side_key(turn.side),
+        at: turn.start_ms,
+        words: turn.words().to_owned(),
+    }
+}
+
+/// `None` for a line the user removed, or whose words were forgotten.
+fn line(item: &Item, guests: &[Guest]) -> Option<MeetingLine> {
+    let line = &item.line;
+    if item.state == ItemState::Removed || line.text.is_empty() {
+        return None;
+    }
+    let quotes = line.quotes.iter().zip(&item.turns);
+    Some(MeetingLine {
+        id: item.id.0,
+        kind: match line.kind {
+            Kind::Summary => "summary",
+            Kind::Decision => "decision",
+            Kind::Open => "open",
+        },
+        text: line.text.clone(),
+        owner: match &line.owner {
+            Owner::Me => "Me".to_owned(),
+            Owner::Guest(id) => guests
+                .iter()
+                .find(|guest| guest.id == *id)
+                .map(|guest| guest.name.clone())
+                .unwrap_or_default(),
+            Owner::Said(name) => name.clone(),
+            Owner::Unknown => String::new(),
+        },
+        mine: line.owner == Owner::Me,
+        due: line.due.map(|day| day.to_string()).unwrap_or_default(),
+        due_said: line.due_said.clone().unwrap_or_default(),
+        accepted: item.state == ItemState::Accepted,
+        quotes: quotes
+            .map(|(quote, turn)| MeetingQuote {
+                turn: turn.id.0,
+                words: quote
+                    .words
+                    .as_deref()
+                    .map(|words| shown(turn, words))
+                    .unwrap_or_default(),
+                side: side_key(turn.side),
+                at: turn.start_ms,
+                heard: if raw_matters(turn) {
+                    turn.raw.clone()
+                } else {
+                    String::new()
+                },
+            })
+            .collect(),
+    })
+}
+
+/// The to-do an accepted item becomes, with the user's words for it: an ordinary one, with nothing
+/// that says where it came from (R-37). It is planned for its day, or for today.
+pub fn to_do(item: &Item, title: &str, today: Date, now_ms: i64) -> Result<NewTask, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("Type what to do".to_owned());
+    }
+    let due = item.line.due;
+    Ok(NewTask {
+        title: title.to_owned(),
+        notes: None,
+        day: Some(due.map_or(today, |day| day.max(today))),
+        due: due.map(|date| Due { date, time: None }),
+        source: Source::HyperMe,
+        blocked_by: Vec::new(),
+        created_at: now_ms,
+        arrived_day: today,
+        check_date: false,
+    })
+}
+
+/// A press's end as the page's key for it.
+fn said(pressed: Pressed) -> &'static str {
+    match pressed {
+        Pressed::Ran => "ran",
+        Pressed::AlreadyRunning => "already_running",
+        Pressed::OtherButton => "other_button",
+        Pressed::NothingToRead => "nothing_to_read",
+        Pressed::NoRecognizer => "no_recognizer",
+    }
+}
+
+/// Why a step failed, never in the service's own words.
+fn why(error: &Error) -> String {
+    match error.kind {
+        ErrorKind::Auth => "The service refused the key. Check it in Settings.",
+        ErrorKind::Network => "The service could not be reached. Check the connection.",
+        ErrorKind::Busy | ErrorKind::Limited => {
+            "The service takes no more requests for now. Try again later."
+        }
+        ErrorKind::Device | ErrorKind::Other => "It did not work. Try again.",
+    }
+    .to_owned()
+}
+
+/// A run of a step, boxed so that the page needs to know neither its recognizer nor its model.
+pub type Running<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
+
+/// What the page asks of [`Steps`].
+pub trait Runner: Send + Sync {
+    fn after<'a>(&'a self, id: &'a MeetingId) -> Running<'a, ()>;
+    fn read_again<'a>(&'a self, id: &'a MeetingId) -> Running<'a, Pressed>;
+    fn make_notes<'a>(&'a self, id: &'a MeetingId, button: &'a Button) -> Running<'a, Pressed>;
+}
+
+impl<S, R, H> Runner for Steps<S, R, H>
+where
+    S: MeetingStore + 'static,
+    R: MeetingReader + 'static,
+    H: StepsHost + 'static,
+{
+    fn after<'a>(&'a self, id: &'a MeetingId) -> Running<'a, ()> {
+        Box::pin(Steps::after(self, id))
+    }
+
+    fn read_again<'a>(&'a self, id: &'a MeetingId) -> Running<'a, Pressed> {
+        Box::pin(Steps::read_again(self, id))
+    }
+
+    fn make_notes<'a>(&'a self, id: &'a MeetingId, button: &'a Button) -> Running<'a, Pressed> {
+        Box::pin(Steps::make_notes(self, id, button))
+    }
+}
+
+/// What the page needs of the recorder.
+pub trait Recorder: Send + Sync {
+    /// While it records this meeting, what the red sign says: empty when all is well.
+    fn sign(&self, id: &MeetingId) -> Option<String>;
+    /// Closes the streams of this meeting and writes its end down before it returns. It runs no
+    /// step: whoever asked does. Nothing happens when it does not record this one.
+    fn stop(&self, id: &MeetingId) -> Result<(), Error>;
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::*;
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::sync::{Arc, OnceLock};
+
+    use hyperme_core::meeting_access::Button;
+    use hyperme_core::meeting_steps::Pressed;
+    use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step};
+    use hyperme_core::traits::Error;
+    use hyperme_platform::meeting_store::SqliteMeetingStore;
+    use hyperme_platform::presence::MacClock;
+    use hyperme_platform::task_store::DayCounter;
+    use tauri::{AppHandle, Manager};
+    use time::UtcDateTime;
+
+    use super::{
+        Kept, MeetingListed, MeetingPage, NotesButton, Recorder, Runner, SWITCH, blocked, listed,
+        page, said, same_button, to_do, why,
+    };
+
+    struct Meetings {
+        store: Arc<SqliteMeetingStore>,
+        parts: OnceLock<Parts>,
+    }
+
+    struct Parts {
+        recorder: Arc<dyn Recorder>,
+        runner: Arc<dyn Runner>,
+    }
+
+    const OFF: &str = "Meetings is not on.";
+    const GONE: &str = "This meeting is no longer here.";
+    const NOT_CONNECTED: &str = "This part of Meetings is not ready yet.";
+
+    /// Whether the section shows. Read once: it does not change while HyperMe runs.
+    pub fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| crate::quick_panel::switch_on(std::env::var(SWITCH).ok().as_deref()))
+    }
+
+    /// Opens the meetings, with the switch on only. Called once at setup, after the to-dos, whose
+    /// database holds them.
+    pub fn init(app: &AppHandle) {
+        if !on() {
+            return;
+        }
+        let Some(tasks) = crate::tasks::shared_store(app) else {
+            tracing::warn!("meetings: the to-dos did not open");
+            return;
+        };
+        let sound = crate::runtime::data_dir(app).join("meetings");
+        match SqliteMeetingStore::open(tasks, sound) {
+            Ok(store) => {
+                app.manage(Meetings {
+                    store: Arc::new(store),
+                    parts: OnceLock::new(),
+                });
+            }
+            Err(e) => tracing::warn!("meetings: the store did not open: {e}"),
+        }
+    }
+
+    /// Gives the page the recorder and the steps, which must use [`store`]. Called once.
+    #[expect(
+        dead_code,
+        reason = "the recorder and the steps are joined in the next piece"
+    )]
+    pub fn connect(app: &AppHandle, recorder: Arc<dyn Recorder>, runner: Arc<dyn Runner>) {
+        if let Some(meetings) = app.try_state::<Meetings>() {
+            let _ = meetings.parts.set(Parts { recorder, runner });
+        }
+    }
+
+    /// The one store of the app; `None` while the switch is off.
+    pub fn store(app: &AppHandle) -> Option<Arc<SqliteMeetingStore>> {
+        app.try_state::<Meetings>().map(|m| m.store.clone())
+    }
+
+    /// An open list or page reads again: something changed.
+    pub fn changed(app: &AppHandle) {
+        crate::home::refresh(app, "meetings");
+    }
+
+    fn open(app: &AppHandle) -> Result<Arc<SqliteMeetingStore>, String> {
+        store(app).ok_or_else(|| OFF.to_owned())
+    }
+
+    fn recorder(app: &AppHandle) -> Option<Arc<dyn Recorder>> {
+        let meetings = app.try_state::<Meetings>()?;
+        meetings.parts.get().map(|parts| parts.recorder.clone())
+    }
+
+    fn runner(app: &AppHandle) -> Option<Arc<dyn Runner>> {
+        let meetings = app.try_state::<Meetings>()?;
+        meetings.parts.get().map(|parts| parts.runner.clone())
+    }
+
+    fn sign(app: &AppHandle, id: &MeetingId) -> Option<String> {
+        recorder(app).and_then(|recorder| recorder.sign(id))
+    }
+
+    fn words(error: Error) -> String {
+        error.message
+    }
+
+    /// Runs what is left of a closed meeting, apart from the page.
+    fn run_after(app: &AppHandle, id: MeetingId) {
+        let Some(runner) = runner(app) else { return };
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = runner.after(&id).await {
+                tracing::warn!("a step of a meeting failed: {:?}", e.kind);
+            }
+            changed(&app);
+        });
+    }
+
+    enum Press {
+        Read,
+        Notes(Button),
+    }
+
+    /// Runs what was pressed, in a task of its own: closing the page does not cut it.
+    async fn press(app: &AppHandle, id: MeetingId, what: Press) -> Result<&'static str, String> {
+        let runner = runner(app).ok_or(NOT_CONNECTED)?;
+        let run = tauri::async_runtime::spawn(async move {
+            match what {
+                Press::Read => runner.read_again(&id).await,
+                Press::Notes(button) => runner.make_notes(&id, &button).await,
+            }
+        });
+        let done = run.await;
+        changed(app);
+        match done {
+            Ok(Ok(pressed)) => Ok(said(pressed)),
+            Ok(Err(e)) => Err(why(&e)),
+            Err(_) => Err("It stopped before the end. Try again.".to_owned()),
+        }
+    }
+
+    /// Every meeting, the newest first.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_list(app: AppHandle) -> Result<Vec<MeetingListed>, String> {
+        let store = open(&app)?;
+        let mut list = Vec::new();
+        for id in store.all().map_err(words)? {
+            // One deleted since is passed over.
+            if let Some(meeting) = store.meeting(&id).map_err(words)? {
+                let steps = store.steps(&id).map_err(words)?;
+                list.push(listed(&meeting, &steps, sign(&app, &id).is_some()));
+            }
+        }
+        Ok(list)
+    }
+
+    /// The page of one meeting.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_page(app: AppHandle, id: String) -> Result<MeetingPage, String> {
+        let (store, id) = (open(&app)?, MeetingId(id));
+        let kept = Kept {
+            meeting: store.meeting(&id).map_err(words)?.ok_or(GONE)?,
+            steps: store.steps(&id).map_err(words)?,
+            turns: store.turns(&id).map_err(words)?,
+            items: store.items(&id).map_err(words)?,
+            guests: store.guests(&id).map_err(words)?,
+        };
+        let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
+        Ok(page(&kept, &config, sign(&app, &id).as_deref()))
+    }
+
+    /// Stops the recording. With `ask`, for Stop and delete (R-21), nothing is done with the sound
+    /// until the user answers: `meetings_delete` or `meetings_go_on`.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_stop(app: AppHandle, id: String, ask: bool) -> Result<(), String> {
+        let id = MeetingId(id);
+        let stopped = recorder(&app).ok_or(NOT_CONNECTED)?.stop(&id);
+        changed(&app);
+        stopped.map_err(words)?;
+        if !ask {
+            run_after(&app, id);
+        }
+        Ok(())
+    }
+
+    /// The user kept the meeting after Stop and delete: its steps run as after any Stop.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_go_on(app: AppHandle, id: String) {
+        run_after(&app, MeetingId(id));
+    }
+
+    /// The switch "Make the notes" of this meeting (R-55). `false` when nothing changed.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_switch_notes(app: AppHandle, id: String, on: bool) -> Result<bool, String> {
+        let (store, id) = (open(&app)?, MeetingId(id));
+        if on {
+            let meeting = store.meeting(&id).map_err(words)?.ok_or(GONE)?;
+            let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
+            if !blocked(&meeting.start, &config).is_empty() {
+                return Ok(false);
+            }
+        }
+        store.set_by_itself(&id, Step::Notes, on).map_err(words)
+    }
+
+    /// Reads the sound again. Answers when it ended, with what came of the press.
+    #[tauri::command]
+    #[specta::specta]
+    pub async fn meetings_read_again(app: AppHandle, id: String) -> Result<&'static str, String> {
+        press(&app, MeetingId(id), Press::Read).await
+    }
+
+    /// Make notes, pressed on the page of meeting `id` whose button named `named`. Answers when it
+    /// ended, with what came of the press: `other_button` when that meeting's button names
+    /// something else by now, and then nothing was sent.
+    #[tauri::command]
+    #[specta::specta]
+    pub async fn meetings_make_notes(
+        app: AppHandle,
+        id: String,
+        named: NotesButton,
+    ) -> Result<&'static str, String> {
+        let id = MeetingId(id);
+        let meeting = open(&app)?.meeting(&id).map_err(words)?.ok_or(GONE)?;
+        let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
+        match same_button(&meeting.start, &named, &config) {
+            Some(button) => press(&app, id, Press::Notes(button)).await,
+            None => Ok(said(Pressed::OtherButton)),
+        }
+    }
+
+    /// Makes an open item of this meeting a to-do, with `title` as the user left it. `false`, and
+    /// no to-do, when it no longer waits.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_accept(
+        app: AppHandle,
+        id: String,
+        item: i64,
+        title: String,
+    ) -> Result<bool, String> {
+        let store = open(&app)?;
+        let (tasks, rules) = crate::tasks::state(&app)?;
+        let items = store.items(&MeetingId(id)).map_err(words)?;
+        let Some(item) = items.into_iter().find(|i| i.id == ItemId(item)) else {
+            return Ok(false);
+        };
+        let now = UtcDateTime::now();
+        let (today, _) = crate::tasks::today_of(&MacClock, &rules, now);
+        let now_ms = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+        let task = to_do(&item, &title, today, now_ms)?;
+        if store.accept(item.id, &task).map_err(words)?.is_none() {
+            return Ok(false);
+        }
+        if let Err(e) = tasks.count(today, DayCounter::Captured, 1) {
+            tracing::warn!("an accepted to-do was not counted: {e}");
+        }
+        crate::tasks::today_changed(&app);
+        Ok(true)
+    }
+
+    /// Takes a line away; `meetings_put_back` undoes it. `false` when it no longer waits.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_remove(app: AppHandle, item: i64) -> Result<bool, String> {
+        open(&app)?.remove_item(ItemId(item)).map_err(words)
+    }
+
+    /// Undoes `meetings_remove`. `false` when the line was not removed.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_put_back(app: AppHandle, item: i64) -> Result<bool, String> {
+        open(&app)?.put_back(ItemId(item)).map_err(words)
+    }
+
+    /// Makes somebody else's item the user's own (R-38). `false` when it no longer waits.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_make_mine(app: AppHandle, item: i64) -> Result<bool, String> {
+        open(&app)?.make_mine(ItemId(item)).map_err(words)
+    }
+
+    /// Deletes a meeting with everything of it but the accepted to-dos (R-42); the page asks once
+    /// before calling. One that is recorded must be stopped first.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_delete(app: AppHandle, id: String) -> Result<(), String> {
+        let (store, id) = (open(&app)?, MeetingId(id));
+        if sign(&app, &id).is_some() {
+            return Err("Stop the recording first.".to_owned());
+        }
+        let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
+        let deleted = store.delete(&id, now.whole_milliseconds() as i64);
+        changed(&app);
+        deleted.map_err(words)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use hyperme_core::config::DEFAULT_CONFIG;
+    use hyperme_core::meeting_notes::{Line, Quote};
+    use hyperme_core::meeting_store::{
+        ItemId, MeetingCleanup, PersonId, Service, TurnId, WordsFrom,
+    };
+    use time::macros::date;
+
+    use super::*;
+
+    const GROQ: &str = "https://api.groq.com/openai/v1";
+
+    fn config(cleanup: &str, more: &str) -> Config {
+        let text = format!("{DEFAULT_CONFIG}\n[meetings]\ncleanup = \"{cleanup}\"\n{more}");
+        Config::parse(&text, Path::new("config.toml")).unwrap()
+    }
+
+    /// One of 30 minutes that was read, from 10:30 where it was held.
+    fn meeting(cleanup: MeetingCleanup) -> Meeting {
+        let started_ms = 1_766_655_000_000;
+        Meeting {
+            id: MeetingId("m1".into()),
+            start: NewMeeting {
+                started_ms,
+                utc_offset_min: 60,
+                started_by: StartedBy::Hand,
+                language: "en-US".into(),
+                cleanup,
+                named: Some(Service {
+                    provider: "groq".into(),
+                    endpoint: GROQ.into(),
+                }),
+            },
+            ended_ms: Some(started_ms + 30 * 60_000),
+            title: None,
+            sound: Sound::Kept,
+            reading: Some(1),
+        }
+    }
+
+    fn step_line(step: Step, state: StepState, by_itself: bool) -> StepLine {
+        StepLine {
+            step,
+            state,
+            service: String::new(),
+            model: String::new(),
+            from_older_words: false,
+            left_out: 0,
+            by_itself,
+        }
+    }
+
+    fn kept(meeting: Meeting, steps: Vec<StepLine>) -> Kept {
+        Kept {
+            meeting,
+            steps,
+            turns: vec![],
+            items: vec![],
+            guests: vec![],
+        }
+    }
+
+    fn open_item(owner: Owner, state: ItemState, due: Option<Date>) -> Item {
+        let turn = Turn {
+            id: TurnId(7),
+            side: TurnSide::Them,
+            start_ms: 65_000,
+            end_ms: 70_000,
+            raw: "I will not send the plan.".into(),
+            cleaned: None,
+            corrected: None,
+            erased: false,
+        };
+        Item {
+            id: ItemId(3),
+            meeting: MeetingId("m1".into()),
+            state,
+            line: Line {
+                kind: Kind::Open,
+                text: "Send the plan".into(),
+                owner,
+                due_said: due.map(|_| "Friday".into()),
+                due,
+                quotes: vec![Quote {
+                    turn: TurnId(7),
+                    words: Some("send the plan".into()),
+                    from: WordsFrom::Raw,
+                }],
+            },
+            turns: vec![turn],
+        }
+    }
+
+    /// AC-19: the state in the list is that of the step it is at; one with no end that nobody
+    /// records was cut.
+    #[test]
+    fn the_list_says_where_each_meeting_stands() {
+        use StepState::{CutOff, Done, Empty, Failed, Running, Waiting};
+        let mut unread = meeting(MeetingCleanup::Cloud);
+        unread.reading = None;
+        for (state, said) in [
+            (Waiting, "to_read"),
+            (Running, "reading"),
+            (Empty, "no_words"),
+            (Failed, "read_failed"),
+            (CutOff, "read_failed"),
+        ] {
+            let steps = [step_line(Step::Read, state, true)];
+            assert_eq!(listed(&unread, &steps, false).state, said, "{state:?}");
+        }
+        let read = meeting(MeetingCleanup::Cloud);
+        for (state, said) in [
+            (Waiting, "text"),
+            (Running, "making_notes"),
+            (Done, "notes"),
+            (Empty, "nothing_found"),
+            (Failed, "notes_failed"),
+        ] {
+            let steps = [
+                step_line(Step::Read, Done, true),
+                step_line(Step::Notes, state, true),
+            ];
+            assert_eq!(listed(&read, &steps, false).state, said, "{state:?}");
+        }
+        let mut open = read;
+        open.ended_ms = None;
+        assert_eq!(listed(&open, &[], true).state, "recording");
+        let cut = listed(&open, &[], false);
+        assert_eq!((cut.state, cut.lasted), ("cut", 0));
+        assert_eq!(cut.title, "Call, 10:30");
+    }
+
+    /// AC-21: a press sends the text of its own meeting only to what its button named. The button
+    /// of one meeting does nothing for another that may not be read outside, nor after a change of
+    /// model, address or setting.
+    #[test]
+    fn a_press_is_for_its_meeting_and_what_it_named() {
+        let outside = meeting(MeetingCleanup::Off).start;
+        let here_only = meeting(MeetingCleanup::ThisMac).start;
+        let off = config("off", "");
+        let MayRead::IfPressed(button) = who_may_read(&outside, &off, false) else {
+            panic!("it waits for the press")
+        };
+        let named = NotesButton::of(&button, &off);
+        assert_eq!(
+            (named.provider.as_str(), named.on_this_mac),
+            ("groq", false)
+        );
+        assert_eq!(same_button(&outside, &named, &off), Some(button));
+        assert_eq!(same_button(&here_only, &named, &off), None);
+
+        let notes = |model: &str, more: &str| {
+            format!("[models.meeting_notes]\nprovider = \"groq\"\nmodel = \"{model}\"\n{more}")
+        };
+        let model = config("off", &notes("another", ""));
+        let proxy = "endpoint = \"https://proxy.example/v1\"\n";
+        let moved = config("off", &notes(&named.model, proxy));
+        for now in [model, moved, config("this-mac", "")] {
+            assert_eq!(same_button(&outside, &named, &now), None);
+        }
+    }
+
+    /// AC-38: the button is there when the notes did not run by themselves or failed, and not while
+    /// they run, are about to, or are made. Without a server on this Mac the page says so.
+    #[test]
+    fn the_button_shows_when_the_notes_wait_for_a_press() {
+        use StepState::{Done, Failed, Running, Waiting};
+        let read = step_line(Step::Read, Done, true);
+        let cloud = config("cloud", "");
+        for (notes, shows) in [
+            (None, true),
+            (Some((Waiting, true)), false),
+            (Some((Waiting, false)), true),
+            (Some((Running, false)), false),
+            (Some((Done, true)), false),
+            (Some((Failed, false)), true),
+        ] {
+            let mut steps = vec![read.clone()];
+            steps.extend(notes.map(|(state, itself)| step_line(Step::Notes, state, itself)));
+            let shown = page(&kept(meeting(MeetingCleanup::Cloud), steps), &cloud, None);
+            assert_eq!(!shown.button.is_empty(), shows, "{notes:?}");
+        }
+        let here_only = kept(meeting(MeetingCleanup::ThisMac), vec![read]);
+        let shown = page(&here_only, &cloud, None);
+        assert_eq!((shown.button, shown.no_server), (vec![], true));
+        assert_eq!(shown.switch_blocked, "no_server");
+    }
+
+    /// AC-19: the page is told of each side what its reading had, and nothing else.
+    #[test]
+    fn each_side_says_what_it_had() {
+        for (had, key) in [
+            (Had::Words, "words"),
+            (Had::Silence, "silence"),
+            (Had::SoundNoWords, "sound_no_words"),
+            (Had::NoFile, "no_file"),
+        ] {
+            let side_of = TurnSide::Them;
+            let shown = side(&ReadSide { side: side_of, had });
+            assert_eq!((shown.side, shown.had), ("them", key));
+        }
+    }
+
+    /// AC-22, AC-25: an item shows whose it is and its quote with the "no" before it; a removed one
+    /// does not show.
+    #[test]
+    fn an_item_shows_whose_it_is_and_its_quote() {
+        let guests = [Guest {
+            id: PersonId(1),
+            name: "Ana".into(),
+        }];
+        let theirs = open_item(Owner::Guest(PersonId(1)), ItemState::Proposed, None);
+        let shown = line(&theirs, &guests).unwrap();
+        assert_eq!((shown.owner.as_str(), shown.mine), ("Ana", false));
+        assert_eq!(shown.quotes[0].words, "not send the plan");
+        assert_eq!((shown.quotes[0].side, shown.quotes[0].at), ("them", 65_000));
+        let unknown = open_item(Owner::Unknown, ItemState::Proposed, None);
+        assert_eq!(line(&unknown, &guests).unwrap().owner, "");
+        let removed = open_item(Owner::Me, ItemState::Removed, None);
+        assert_eq!(line(&removed, &guests), None);
+    }
+
+    /// AC-25: an accepted item is an ordinary to-do, with the user's words, its day, and no origin.
+    #[test]
+    fn an_accepted_item_is_an_ordinary_to_do() {
+        let today = date!(2026 - 12 - 25);
+        let friday = date!(2027 - 01 - 01);
+        let item = open_item(Owner::Me, ItemState::Proposed, Some(friday));
+        let task = to_do(&item, " Send the plan to Ana ", today, 5).unwrap();
+        assert_eq!(task.title, "Send the plan to Ana");
+        assert_eq!((task.notes, task.source), (None, Source::HyperMe));
+        assert_eq!(task.day, Some(friday));
+        assert_eq!(task.due.map(|due| due.date), Some(friday));
+        let late = open_item(Owner::Me, ItemState::Proposed, Some(date!(2026 - 12 - 01)));
+        assert_eq!(to_do(&late, "x", today, 5).unwrap().day, Some(today));
+        assert!(to_do(&item, "  ", today, 5).is_err());
+    }
+}

@@ -1419,3 +1419,18 @@ fn only_what_was_asked_for_runs_by_itself() {
     assert!(set(&place, &cut, Step::Notes, false).unwrap());
     assert_eq!(steps(&place, &cut), [read, failed]);
 }
+
+/// AC-19: the list has every meeting, the newest first, also one that is still recorded, and none
+/// that was deleted.
+#[test]
+fn every_meeting_is_listed() {
+    let place = Place::new("all");
+    let (old, gone) = (place.meeting(), place.meeting());
+    let new = NewMeeting {
+        started_ms: 9_000,
+        ..place.store.meeting(&old).unwrap().unwrap().start
+    };
+    let new = place.store.create(&new, &[Step::Read]).unwrap();
+    place.store.delete(&gone, 10_000).unwrap();
+    assert_eq!(place.store.all().unwrap(), [new, old]);
+}

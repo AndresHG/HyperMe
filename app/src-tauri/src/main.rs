@@ -110,6 +110,9 @@ mod mail_summary;
 // Spec 381 slice 6, AC-17: the marker-word test over every store and log.
 #[cfg(all(test, target_os = "macos"))]
 mod mail_privacy_tests;
+// Spec 1293: the Meetings section; what a page shows is pure and tested everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod meetings;
 #[cfg(target_os = "macos")]
 mod native_bubble;
 #[cfg(target_os = "macos")]
@@ -361,6 +364,9 @@ fn main() {
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
+            // Spec 1293: Meetings, behind its switch; it keeps its rows beside the to-dos.
+            #[cfg(target_os = "macos")]
+            meetings::init(app.handle());
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());

@@ -72,9 +72,9 @@
   // Only the section it names redraws: a command ending refreshes Commands, not the page you
   // are reading (#284).
   // Commands reloads its own rows in place, keeping its filter, search and open sheet; Calendar
-  // likewise keeps the day shown (spec 232, R-19).
+  // likewise keeps the day shown (spec 232, R-19), and Meetings what is open or being edited.
   on('home://refresh', (target) => {
-    if (target === route.id && target !== 'commands' && target !== 'calendar') generation++;
+    if (target === route.id && target !== 'commands' && target !== 'calendar' && target !== 'meetings') generation++;
   });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {
@@ -146,6 +146,11 @@
         <!-- Spec 232: its own chunk, fetched the first time Calendar opens. -->
         {#await import('./Calendar.svelte') then { default: Calendar }}
           <Calendar />
+        {/await}
+      {:else if route.id === 'meetings'}
+        <!-- Spec 1293: its own chunk; listed only with HYPERME_MEETINGS=1 (home.rs `sections`). -->
+        {#await import('./Meetings.svelte') then { default: Meetings }}
+          <Meetings id={route.block} />
         {/await}
       {:else if route.id === 'dictionary'}
         <!-- Spec 93, D4: the Dictionary page lives only here, as in Wispr Flow (V0.1 redesign). -->

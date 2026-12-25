@@ -210,7 +210,7 @@ impl TranscribeCard {
 
 /// The provider's name, with the host beside it when the address is not the one HyperMe ships for
 /// it: a proxy, or a provider the user wrote, whose name may say less than where the text goes.
-fn name_of(provider: &str, endpoint: &str, config: &Config) -> String {
+pub fn name_of(provider: &str, endpoint: &str, config: &Config) -> String {
     let name = config.provider(provider).map_or(provider, |p| &p.name);
     let shipped = Config::default();
     let same =

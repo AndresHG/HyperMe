@@ -560,6 +560,27 @@ async fn one_run_at_a_time() {
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
 }
 
+/// AC-21: a second press of Make notes while the first runs sends nothing.
+#[tokio::test]
+async fn a_second_press_sends_nothing() {
+    let place = Place::new("two-presses");
+    let id = place.meeting(Cloud, &by_themselves(|_| false));
+    place.steps.after(&id).await.unwrap();
+    let gate = Arc::new(Notify::new());
+    *place.app.gate.lock().unwrap() = Some(gate.clone());
+    let button = place.button(&id);
+    let (first, ()) = tokio::join!(place.steps.make_notes(&id, &button), async {
+        while place.asked().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let second = place.steps.make_notes(&id, &button).await;
+        assert_eq!(second, Ok(Pressed::AlreadyRunning));
+        gate.notify_one();
+    });
+    assert_eq!(first, Ok(Pressed::Ran));
+    assert_eq!(place.asked().len(), 1);
+}
+
 /// AC-38: with the setting or the switch off the meeting is read and nothing is sent, also after a
 /// launch, until the press; turned on for one meeting, only that one's notes are made.
 #[tokio::test]

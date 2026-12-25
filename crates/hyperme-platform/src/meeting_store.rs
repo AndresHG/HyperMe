@@ -510,6 +510,14 @@ impl MeetingStore for SqliteMeetingStore {
             .map_err(failed)
     }
 
+    fn all(&self) -> Result<Vec<MeetingId>, Error> {
+        self.tasks
+            .db()
+            .prepare("SELECT id FROM meeting ORDER BY started_ms DESC, id")
+            .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect())
+            .map_err(failed)
+    }
+
     fn left_to_do(&self) -> Result<Vec<MeetingId>, Error> {
         self.tasks
             .db()
