@@ -600,6 +600,10 @@ How it works:
 - **The start of a call outlives a time when nothing could be read**: an app that already had the microphone at the
   first reading after it goes on with the call from before.
 
+- **A meeting HyperMe records is a call at once** (spec 1293, R-11), with no 30 seconds, since the user said yes to
+  it. With another app on the microphone too it is one call, from the earlier start. `tasks::meeting_recorded` is
+  what the recorder calls; until its slice joins, only the rig does.
+
 Readings taken where the spec leaves a choice open:
 
 - **An alert of to-dos already up goes when the call reaches its 30 seconds**, keeping what is left of its minute, and

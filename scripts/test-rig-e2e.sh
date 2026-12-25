@@ -1463,6 +1463,9 @@ verdict_is 1 "1291: a call the rig refused is red" call_said '{"error":"no"}' ca
 verdict_is 1 "1291: a call with no answer is red" call_said '' call_on 40
 verdict_is 0 "1291: a call the rig ended" call_said '{"call":"com.example.Talk","ended":true}' call_off
 verdict_is 1 "1291: the end of no call is red" call_said '{"call":"com.example.Talk"}' call_off
+verdict_is 0 "1291: a meeting the rig recorded" call_said '{"meeting":"0"}' meeting_on 0
+verdict_is 0 "1291: a meeting the rig ended" call_said '{"meeting":"off"}' meeting_on off
+verdict_is 1 "1291: a meeting the rig refused is red" call_said '{"error":"no"}' meeting_on 0
 event_moved() { setup s5 > /dev/null && rig_post() { echo "$said"; } && local said=$1 && event_at event-own 1795701600; }
 verdict_is 0 "1291: an event moved in the one account" event_moved '{"event":"event-own","accounts":1}'
 verdict_is 1 "1291: an event no account has is red" event_moved '{"event":"event-own","accounts":0}'

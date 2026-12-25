@@ -10,7 +10,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use hyperme_core::brief::{self, DayCounts, Meeting, MorningCard, Now, Part, Sources, TodayView};
-use hyperme_core::call_sense::{CallSense, Reading};
+use hyperme_core::call_sense::{At, CallSense, Reading};
 use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner, SyncRun};
 use hyperme_core::sync;
@@ -780,6 +780,22 @@ async fn notice_calls(mut readings: watch::Receiver<Arc<Reading>>, alerts: Arc<A
         if readings.changed().await.is_err() {
             return;
         }
+    }
+}
+
+/// HyperMe records a meeting since `since`, on the clock of [`crate::call_sense::now`], or none any
+/// more: that is a call for the alerts, with no 30 seconds (specs/1293-meetings, R-11). Any thread;
+/// it waits for nothing, and does nothing while there are no daily tasks.
+#[cfg_attr(
+    not(feature = "rig"),
+    expect(dead_code, reason = "the meetings' recorder calls it (#1293); until then only the rig")
+)]
+pub(crate) fn meeting_recorded(app: &tauri::AppHandle, since: Option<At>) {
+    let Ok(tasks) = tasks_on(app) else {
+        return;
+    };
+    if tasks.alerts.record(since, crate::call_sense::now()) {
+        alerts_changed();
     }
 }
 

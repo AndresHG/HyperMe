@@ -697,7 +697,7 @@ static SPEECH_STALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
-    if let Some(answer) = clock::request(line, app).or_else(|| call::request(line)) {
+    if let Some(answer) = clock::request(line, app).or_else(|| call::request(line, app)) {
         return Some(answer);
     }
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed

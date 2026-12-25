@@ -1217,6 +1217,59 @@ fn who_may_speak() {
     }
 }
 
+/// Spec 1293 R-11 (AC-32): a meeting HyperMe records is a call at once, with no app on the
+/// microphone and while nothing can be read. It starts with the app that was there first, and the
+/// two are one call, whichever ends before the other.
+#[test]
+fn a_meeting_that_is_recorded_is_a_call() {
+    let talk = ProcessUse {
+        pid: 4,
+        bundle_id: Some("com.example.Talk".into()),
+        ours: false,
+        microphone: true,
+        sound: true,
+    };
+    let mut senses = Senses::new(secs(0));
+    let mut reading = |at: u64, processes: Option<&[ProcessUse]>| {
+        senses.read(secs(at), Cause::ListChanged, processes);
+        senses.reading().clone()
+    };
+    let on = |s| Call::On(secs(s));
+    let uses = std::slice::from_ref(&talk);
+
+    // In a room.
+    let mut calls = Calls::default();
+    calls.hear(&reading(1, Some(&[])), secs(1));
+    assert!(calls.record(Some(secs(100)), secs(100)));
+    assert!(!calls.record(Some(secs(100)), secs(101)));
+    assert_eq!(calls.at(secs(100)), on(0));
+    calls.hear(&reading(200, None), secs(200));
+    assert_eq!(calls.at(secs(200)), on(100));
+    assert!(calls.record(None, secs(300)));
+    assert_eq!(calls.at(secs(300)), Call::No);
+
+    // Said yes 10 seconds into a call that goes on after the recording.
+    calls.hear(&reading(1000, Some(&[])), secs(1000));
+    calls.hear(&reading(1010, Some(uses)), secs(1010));
+    calls.record(Some(secs(1020)), secs(1020));
+    assert_eq!(calls.at(secs(1020)), on(10));
+    calls.record(None, secs(1100));
+    assert_eq!(calls.at(secs(1100)), on(90));
+
+    // The app lets go first, and the call is still the one from 1010.
+    calls.record(Some(secs(1200)), secs(1200));
+    calls.hear(&reading(1300, Some(&[])), secs(1300));
+    assert_eq!(calls.at(secs(1300)), on(290));
+    calls.record(None, secs(1330));
+    assert_eq!(calls.at(secs(1330)), Call::No);
+
+    // A meeting that ends with an app only just on the microphone: that is no call yet.
+    calls.record(Some(secs(2000)), secs(2000));
+    calls.hear(&reading(2090, Some(uses)), secs(2090));
+    calls.record(None, secs(2100));
+    assert_eq!(calls.at(secs(2100)), Call::Soon(secs(20)));
+}
+
 /// AC-32 (R-60): one other app with the microphone for 30 seconds is a call, whatever app it is.
 /// HyperMe itself, sound alone, two apps one after the other and what cannot be read are not. The
 /// call starts when the first app did, also after a time when nothing could be read.

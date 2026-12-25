@@ -59,7 +59,13 @@ pub(super) fn send(app: AppKey, since: Option<At>) {
 ///   seconds. 202, `{"call": <bundle id>, "seconds": <s>}`; 400 when `<s>` is no whole number up to a day.
 /// - `POST /rig/call/end/<bundle id>`: it lets go of it now. 202, `{"call": <bundle id>, "ended":
 ///   true}`; 404 when it was not using it.
-pub(super) fn request(line: &str) -> Option<(&'static str, String)> {
+/// - `POST /rig/call/meeting/<s|off>`: HyperMe has recorded a meeting for that many seconds, or
+///   records none now, as the recorder tells the alerts. 202, `{"meeting": <s|off>}`; 400 for
+///   anything else, 503 before the app listens.
+pub(super) fn request(
+    line: &str,
+    app: Option<&tauri::AppHandle>,
+) -> Option<(&'static str, String)> {
     let path = line.strip_prefix("POST /rig/call/")?.split(' ').next()?;
     let (what, rest) = path.split_once('/')?;
     match what {
@@ -85,6 +91,20 @@ pub(super) fn request(line: &str) -> Option<(&'static str, String)> {
             let answer = json!({"call": rest, "ended": true});
             Some(("202 Accepted", answer.to_string()))
         }
+        "meeting" => {
+            let ago = rest.parse::<u64>().ok().filter(|&s| s <= LONGEST);
+            if ago.is_none() && rest != "off" {
+                let why = "not a whole number of seconds up to a day, or off";
+                return Some(("400 Bad Request", json!({"error": why}).to_string()));
+            }
+            let Some(app) = app else {
+                let why = "the app does not listen yet";
+                return Some(("503 Service Unavailable", json!({"error": why}).to_string()));
+            };
+            let since = ago.map(|s| now().saturating_sub(Duration::from_secs(s)));
+            crate::tasks::meeting_recorded(app, since);
+            Some(("202 Accepted", json!({"meeting": rest}).to_string()))
+        }
         _ => None,
     }
 }
@@ -99,7 +119,7 @@ mod tests {
     fn a_scripted_call_starts_and_ends() {
         let clock = &crate::rig::clock::MOVING;
         let _still = clock.lock().unwrap_or_else(|p| p.into_inner());
-        let post = |path: &str| request(&format!("POST {path} HTTP/1.1"));
+        let post = |path: &str| request(&format!("POST {path} HTTP/1.1"), None);
         let sense = crate::call_sense::make();
         let mut readings = sense.subscribe();
         assert_eq!(**readings.borrow_and_update(), Reading::Apps(Vec::new()));
@@ -111,7 +131,16 @@ mod tests {
         let end = "/rig/call/end/com.example.Talk";
         assert_eq!(post(end).unwrap().0, "404 Not Found");
         assert!(post("/rig/call/pause/com.example.Talk").is_none());
-        assert!(request("GET /rig/call/end/com.example.Talk HTTP/1.1").is_none());
+        assert!(request("GET /rig/call/end/com.example.Talk HTTP/1.1", None).is_none());
+        for (what, status) in [
+            ("soon", "400 Bad Request"),
+            ("86401", "400 Bad Request"),
+            ("40", "503 Service Unavailable"),
+            ("off", "503 Service Unavailable"),
+        ] {
+            let answer = post(&format!("/rig/call/meeting/{what}")).unwrap();
+            assert_eq!(answer.0, status, "{what}");
+        }
         assert!(!readings.has_changed().unwrap());
 
         let start = post("/rig/call/start/com.example.Talk/90").unwrap();

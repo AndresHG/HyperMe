@@ -138,6 +138,11 @@ impl Alerts {
         self.calls().hear(reading, now)
     }
 
+    /// HyperMe records a meeting since then, or none any more. True when that is news.
+    pub fn record(&self, since: Option<At>, now: At) -> bool {
+        self.calls().record(since, now)
+    }
+
     /// Whether the user is in a call at `now`, on the sensor's clock.
     pub fn call(&self, now: At) -> Call {
         self.calls().at(now)

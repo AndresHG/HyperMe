@@ -7526,12 +7526,15 @@ CALL_APP=com.example.Talk
 # call_on <s>: another app has used the microphone for that many seconds; call_off: it lets go now.
 call_on() { rig_post "/rig/call/start/$CALL_APP/$1" | jq -e --argjson s "$1" '.seconds == $s' > /dev/null 2>&1; }
 call_off() { rig_post "/rig/call/end/$CALL_APP" | jq -e '.ended == true' > /dev/null 2>&1; }
+# meeting_on <s|off>: HyperMe has recorded a meeting for that many seconds, or records none now.
+meeting_on() { rig_post "/rig/call/meeting/$1" | jq -e --arg s "$1" '.meeting == $s' > /dev/null 2>&1; }
 # AC-32 (R-60). A call holds a to-do and a reminder, with Hyper's mark lit, while a meeting comes at
 # its time, alone; the end of the call brings both in one alert. A second one starts with an alert up,
 # which goes, and is back an hour after its moment with the call still on. A third ends with the screen
-# locked: its to-do is there on the unlock. What is no call at all is alerts::what_is_a_call's.
+# locked: its to-do is there on the unlock. Then HyperMe records a meeting, with no app on the
+# microphone (spec 1293 R-11): a call at once, until it ends. What is no call at all is alerts::what_is_a_call's.
 a_call_holds_todos() {
-  local t=a_call_holds_todos why due start held asked lit board ended up cut=no waits hour quiet locked back saw
+  local t=a_call_holds_todos why due start held asked lit board ended up cut=no waits hour quiet locked back recorded stopped saw
   remind_begin
   due=$(alert_due 12)
   start=$((due - 240))
@@ -7570,6 +7573,15 @@ a_call_holds_todos() {
     locked=$(alert_reads "Water palm")
     presence unlocked
     back=$(alert_reads "Water palm")
+    clear_pill
+    due=$(alert_due 3)
+    why="$why$(alert_put_off "Book table" "$due")"
+  fi
+  if [ -z "$why" ] && ! meeting_on 0; then why="the rig did not record a meeting"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Book table"; recorded=$saw
+    meeting_on off || why="the rig did not end the meeting"
+    stopped=$(alert_reads "Book table")
   fi
   [ -n "$why" ] || why=$(alert_verdict \
       "in a call, 10 minutes before" nothing "$held" \
@@ -7582,12 +7594,15 @@ a_call_holds_todos() {
       "an hour held, the call still on" "Call Ana" "$hour" \
       "in the third call" nothing "$quiet" \
       "the call over, the screen locked" nothing "$locked" \
-      "on the unlock" "Water palm" "$back"
+      "on the unlock" "Water palm" "$back" \
+      "a meeting recorded" nothing "$recorded" \
+      "the meeting over" "Book table" "$stopped"
     state_verdict "Hyper's mark in a call" true "$lit" \
       "the meeting's card names a to-do" no "$(says "$board" "Also:")" \
       "the card that was up goes with the second call" yes "$cut")
   # As the tests after this one need them, whatever happened.
   call_off
+  meeting_on off
   presence unlocked
   clear_pill
   report "$t" "$why"
