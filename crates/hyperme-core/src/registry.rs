@@ -19,7 +19,7 @@ use std::path::Path;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::config::looks_like_secret;
+use crate::config::{looks_like_secret, on_this_mac};
 
 /// The built-in presets a preset file or custom server of the user's may replace: those that
 /// shipped after a user could have named an entry the same (review of PR 423; #675, AC-2a).
@@ -1017,18 +1017,8 @@ fn check_id(id: &str) -> Result<(), String> {
 
 /// `https://`, or plain `http://` only to this Mac (a local server or a test).
 fn check_url(url: &str) -> Result<(), String> {
-    if url.starts_with("https://") {
+    if url.starts_with("https://") || (url.starts_with("http://") && on_this_mac(url)) {
         return Ok(());
-    }
-    if let Some(rest) = url.strip_prefix("http://") {
-        let host = if rest.starts_with("[::1]") {
-            "[::1]"
-        } else {
-            rest.split(['/', ':', '?']).next().unwrap_or_default()
-        };
-        if matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
-            return Ok(());
-        }
     }
     Err(format!(
         "{url:?} must use https:// (plain http:// only to 127.0.0.1 or localhost)"
@@ -1481,6 +1471,7 @@ mod tests {
         assert!(check_url("http://[::1]:9/mcp").is_ok());
         assert!(check_url("http://example.com/mcp").is_err());
         assert!(check_url("http://127.0.0.1.example.com/mcp").is_err());
+        assert!(check_url("http://localhost:x@example.com").is_err());
         assert!(check_url("ftp://example.com").is_err());
     }
 
