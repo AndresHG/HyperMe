@@ -808,6 +808,55 @@ fn few_words_go_only_with_their_passage() {
     );
 }
 
+/// AC-8b: of the facts that one read gave, only those with the forgotten one's own words lose them. One
+/// with other words of the same mail keeps its own.
+#[test]
+fn other_words_of_the_same_passage_stay() {
+    let home = home();
+    let three = [
+        MIXED[0],
+        ("Acme", "has an offer", false),
+        ("Acme", "gets paid", false),
+    ];
+    let (asked, mut facts) = home.read(TEXT, &three);
+    let other = "and Lee Wong pays it";
+    facts[2].1.quote = other.to_owned();
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let shown = plan(&home, "m100000000");
+    assert_eq!(shown.sources, ["has an offer"]);
+    forgets(&home, &shown).unwrap();
+    let rows = learned::list(&home.folder()).unwrap();
+    let mut said: Vec<_> = rows.iter().map(|r| (&*r.words, &*r.said)).collect();
+    said.sort_unstable();
+    assert_eq!(
+        said,
+        [("gets paid", other), ("has an offer", "(forgotten)")]
+    );
+    no_byte_of(&home, "signs");
+}
+
+/// AC-8a: a merge also writes down the page's last line, when it had no line ending. If that is the
+/// forgotten fact, it goes from there too.
+#[test]
+fn the_last_line_that_a_merge_wrote_down() {
+    let home = after_a_read();
+    write(&home, ANA, |page| page.trim_end().to_owned());
+    assert!(home.page(ANA).ends_with(LINE));
+    let calm = "- is calm (2026-01-01) ^calm000000";
+    let gone = format!("---\nid: anita\ntype: person\n---\n# Anita\n\n## Now\n\n{calm}\n");
+    std::fs::write(home.0.join("kb/people/Anita.md"), &gone).unwrap();
+    joins(&home, ANA, "people/Anita.md", "join");
+    assert!(log(&home).iter().any(|line| line.contains("lastline")));
+    forgets(&home, &plan(&home, "m100000000")).unwrap();
+    no_byte_of(&home, "signs");
+    let join = home.folder().change("join").unwrap().unwrap();
+    home.folder().commit(&undo(&join, "u1", AT)).unwrap();
+    assert_eq!(home.page("people/Anita.md"), gone);
+    assert!(!home.page(ANA).contains(calm));
+    no_byte_of(&home, "signs");
+}
+
 /// AC-8g: a page that cannot be read may have it: it is named, and nothing changes.
 #[test]
 fn a_page_that_cannot_be_read_stops_it() {
@@ -829,7 +878,7 @@ fn a_page_that_cannot_be_read_stops_it() {
 fn undoing_a_merge_brings_back_the_others() {
     let home = after_a_read();
     let was = home.page(ANA);
-    let kept = "---\nid: anita\ntype: person\naliases: [Ana Ruiz]\n---\n# Anita\n";
+    let kept = "---\nid: anita\ntype: person\naliases: [Ana Ruiz]\n---\n# Anita";
     std::fs::write(home.0.join("kb/people/Anita.md"), kept).unwrap();
     joins(&home, "people/Anita.md", ANA, "join");
     assert!(home.page("people/Anita.md").contains("^old0000ana"));
@@ -837,7 +886,7 @@ fn undoing_a_merge_brings_back_the_others() {
     let join = home.folder().change("join").unwrap().unwrap();
     home.folder().commit(&undo(&join, "u1", AT)).unwrap();
     assert_eq!(home.page(ANA), was.replace(&format!("{LINE}\n"), ""));
-    assert!(!home.page("people/Anita.md").contains("^old0000ana"));
+    assert_eq!(home.page("people/Anita.md"), kept);
     no_byte_of(&home, "signs");
 }
 
