@@ -381,7 +381,7 @@ fn a_right_rate_is_left_alone() {
         })
     });
     check("four missing in every window", |b| {
-        ![20, 60, 100, 140].contains(&(b % 200)).then_some(b * 10)
+        (![20, 60, 100, 140].contains(&(b % 200))).then_some(b * 10)
     });
 }
 
