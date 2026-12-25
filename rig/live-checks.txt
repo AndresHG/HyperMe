@@ -146,6 +146,9 @@ live::busy_app_gets_the_dictation
 live::a_copy_after_a_dictation_is_kept
 # #1390 AC-6: HyperMe quitting right after a paste puts the user's clipboard back.
 live::quitting_puts_the_clipboard_back
+# #1498 AC-3, AC-4: a dictation still being written when HyperMe ends is neither pasted nor copied,
+# and the next start has it in History as failed.
+live::ending_pastes_nothing
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).

@@ -101,6 +101,10 @@ pub struct Scenario {
     /// #1233 AC-7: the first config has the length limit as HyperMe wrote it up to 0.3.2.
     #[serde(default)]
     pub old_max_length: bool,
+    /// #1498 AC-4: how long the app's end takes, as when it has traces to send or a meeting to
+    /// close ([`hold_exit`]).
+    #[serde(default)]
+    pub exit_ms: u64,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -1114,6 +1118,13 @@ pub fn begin() {
     }
 }
 
+/// Called in `RunEvent::Exit`, on the main thread: the scenario's `exit_ms`.
+pub fn hold_exit() {
+    if let Some(scenario) = scenario() {
+        std::thread::sleep(Duration::from_millis(scenario.exit_ms));
+    }
+}
+
 /// Makes the scenario's folders, binds the stand-ins' ports and starts them, and writes the
 /// providers into a new `config.toml`. A config already there (a restart within one run) keeps
 /// its text, and the stand-ins take the ports it names, so a setting changed before the restart
@@ -2003,6 +2014,7 @@ mod tests {
             day_start: None,
             max_length_s: None,
             old_max_length: false,
+            exit_ms: 0,
         }
     }
 
