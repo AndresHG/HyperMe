@@ -64,5 +64,9 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   then it gives none, so every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
   begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
   A Delete pressed while the recorder hangs is kept, in memory only, and done when the recorder closes the meeting or dies. The card, the red sign and the icon are not there yet.
+- `app/src-tauri/src/rig/meeting.rs`: whole meetings without a microphone, in `rig` builds with `meetings = true` in the scenario. Its routes
+  (`/rig/meeting/...`) give the yes, the voices, the hang-up and the recognizer's faults, on `fake_capture.rs` and `fake_reader.rs`. The e2e
+  checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. A rig build has no other streams, so slice 1's real ones must stay behind
+  `not(feature = "rig")` in `wiring.rs`.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
