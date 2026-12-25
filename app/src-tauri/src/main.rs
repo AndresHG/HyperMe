@@ -430,8 +430,9 @@ fn main() {
                 open_links(_app, links.ready());
             }
             tauri::RunEvent::Exit => {
-                hyperme_platform::paste::macos::put_back_now();
                 deep_draft::quit(&runtime::data_dir(_app));
+                // After the agent has ended: this waits for the clipboard, which another app can hold.
+                hyperme_platform::paste::macos::put_back_now();
                 runtime::flush_exports();
                 // #1465: last, so its line says that all of the above ran.
                 #[cfg(feature = "rig")]
