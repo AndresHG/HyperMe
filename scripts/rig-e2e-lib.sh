@@ -712,12 +712,15 @@ esc_ends_a_stalled_dictation() {
     fi
   fi
   speech_stall off > /dev/null
+  # The key goes up at 19.5 s, before the next test's press.
+  sleep 6
   report esc_ends_a_stalled_dictation "$why"
 }
 
 # --- Issue 1485: the recording loop is held while sound and keys wait ----------------------------
-# The rig holds it inside the first block's write to History (`POST /rig/hold-loop/<ms>`). Without
-# the fix a queue of 1,024 blocks, 20.5 s of sound, is full before the key goes up at 23 s.
+# The rig holds it inside a block's write to History (`POST /rig/hold-loop/<ms>`), from 1 to 3 s
+# into the recording: the speech session opens on the same task, and must be open by then. Without
+# the fix a queue of 1,024 blocks, 20.5 s of sound, is full before the key goes up at 25 s.
 
 # held_loop_verdict <seconds of sound> <state> <audio bytes kept>: the dictation was written, with
 # all the sound up to its end and none after it (48000 bytes a second). Says each fault.
@@ -737,29 +740,30 @@ held_loop() {
   local was id
   clear_pill
   was=$(newest_dictation)
+  if ! hold "$2"; then echo "the rig sent no press"; return 1; fi
+  if ! until_n 5 pill_kind_is recording; then echo "the pill never said recording: $(pill_view_now)"; return 1; fi
+  sleep 1
+  id=$(newest_dictation)
+  if [ "$id" = "$was" ]; then echo "no dictation was begun"; return 1; fi
   if [ "$(rig_post "/rig/hold-loop/$1" | jq -r '.hold_loop_ms // empty' 2> /dev/null)" != "$1" ]; then
     echo "the rig took no hold of the loop"
     return 1
   fi
-  if ! hold "$2"; then echo "the rig sent no press"; return 1; fi
-  if ! until_n 5 pill_kind_is recording; then echo "the pill never said recording: $(pill_view_now)"; return 1; fi
-  id=$(newest_dictation)
-  if [ "$id" = "$was" ]; then echo "no dictation was begun"; return 1; fi
   until_n 60 dictation_done "$id" || true
   held_loop_verdict "$3" "$(dictation_state "$id")" "$(sql "SELECT audio_bytes FROM dictations WHERE id = $id")"
 }
-# AC-2: a limit of 18 s passes while the loop is held for 21 s: all 21 s are kept.
+# AC-2: a limit of 18 s passes while the loop is held for 21 s: all is kept, 22 to 24 s.
 a_held_loop_keeps_the_sound_at_the_limit() {
   local why
-  why=$(held_loop 21000 30000 21)
+  why=$(held_loop 21000 30000 23)
   # The key goes up at 30 s, before the next test's press.
   sleep 10
   report a_held_loop_keeps_the_sound_at_the_limit "$why"
 }
-# AC-1: the key goes up at 23 s while the loop is held for 26 s: it ends there, not at the limit.
+# AC-1: the key goes up at 25 s while the loop is held for 25 s: it ends there, not at the limit.
 a_held_loop_keeps_the_release() {
   local why
-  why=$(held_loop 26000 23000 23)
+  why=$(held_loop 25000 25000 25)
   report a_held_loop_keeps_the_release "$why"
 }
 
