@@ -14,9 +14,11 @@ use crate::scheduler::Clock;
 use crate::sync::{Event, Meeting};
 use crate::tasks::{Reminder, Status, Task, TaskId};
 
+mod call;
 mod speaker;
 mod view;
 mod words;
+pub use call::*;
 pub use speaker::*;
 pub use view::*;
 pub use words::*;

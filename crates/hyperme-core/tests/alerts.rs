@@ -5,10 +5,11 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
-    self, Airtime, Conditions, Enter, May, MeetingAlerts, Moment, PAUSE, Place, Row, Rules, State,
-    View, follow_zone, join_key, may_say, meetings_ahead, next, next_change, only_ahead, paused,
-    reconcile, view,
+    self, Airtime, Call, Calls, Conditions, Enter, May, MeetingAlerts, Moment, PAUSE, Place, Row,
+    Rules, State, View, follow_zone, join_key, may_say, meetings_ahead, next, next_change,
+    only_ahead, paused, reconcile, view,
 };
+use hyperme_core::call_sense::{Cause, ProcessUse, Senses};
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, Meeting};
 use hyperme_core::tasks::{DayRules, Due, Reminder, Source, Status, Task, TaskId, TaskUpdate};
@@ -1081,6 +1082,10 @@ fn who_may_speak() {
         })
     };
     let old_card = card(300);
+    let in_call = |now| Conditions {
+        call: Call::On(secs(60)),
+        ..now
+    };
     for (now, may) in [
         (free, May::Everything),
         (Conditions { away: true, ..free }, May::Nothing),
@@ -1194,9 +1199,86 @@ fn who_may_speak() {
             },
             May::Meetings,
         ),
+        // A call holds the to-dos, opens no other way, and leaves up what a dictation does (R-60).
+        (in_call(free), May::Meetings),
+        (in_call(card(10)), May::Nothing),
+        (in_call(old_card), May::Meetings),
+        (in_call(draft(120, false)), May::Joins),
+        (in_call(Conditions { busy: true, ..free }), May::WhatIsUp),
+        (
+            Conditions {
+                call: Call::Soon(secs(1)),
+                ..free
+            },
+            May::Everything,
+        ),
     ] {
         assert_eq!(may_say(&now), may, "{now:?}");
     }
+}
+
+/// AC-32 (R-60): one other app with the microphone for 30 seconds is a call, whatever app it is.
+/// HyperMe itself, sound alone, two apps one after the other and what cannot be read are not. The
+/// call starts when the first app did, also after a time when nothing could be read.
+#[test]
+fn what_is_a_call() {
+    let process = |pid, id: &str, microphone, sound| ProcessUse {
+        pid,
+        bundle_id: Some(id.into()),
+        ours: id == "org.hyperme.HyperMe",
+        microphone,
+        sound,
+    };
+    let hyper = process(1, "org.hyperme.HyperMe", true, true);
+    let music = process(2, "com.example.Player", false, true);
+    let notes = process(3, "com.example.Recorder", true, false);
+    let talk = process(4, "com.example.Talk", true, true);
+    let mut senses = Senses::new(secs(0));
+    let mut calls = Calls::default();
+    let mut hears = |at: u64, processes: Option<&[&ProcessUse]>| {
+        let processes: Option<Vec<ProcessUse>> =
+            processes.map(|all| all.iter().map(|p| (*p).clone()).collect());
+        senses.read(secs(at), Cause::ListChanged, processes.as_deref());
+        let news = calls.hear(senses.reading(), secs(at));
+        (news, calls)
+    };
+    let on = |s| Call::On(secs(s));
+    let soon = |s| Call::Soon(secs(s));
+
+    let (news, calls) = hears(1, Some(&[&hyper, &music]));
+    assert_eq!((news, calls.at(secs(900))), (false, Call::No));
+
+    let (news, calls) = hears(1000, Some(&[&hyper, &music, &talk]));
+    assert!(news);
+    assert_eq!(calls.at(secs(1029)), soon(1));
+    assert_eq!(calls.at(secs(1030)), on(30));
+    // Every 2 seconds in a meeting, and when the music stops: nothing new.
+    assert!(!hears(1002, Some(&[&hyper, &music, &talk])).0);
+    assert!(!hears(1040, Some(&[&talk])).0);
+    // Another app takes over in the middle, and the call goes on.
+    assert!(!hears(1050, Some(&[&talk, &notes])).0);
+    let (_, calls) = hears(1090, Some(&[&notes]));
+    assert_eq!(calls.at(secs(1090)), on(90));
+    // It lets go: the sensor still names it once.
+    let (news, calls) = hears(1100, Some(&[]));
+    assert_eq!((news, calls.at(secs(1100))), (true, Call::No));
+
+    // 20 seconds of one and 20 of another are no call.
+    hears(2000, Some(&[&talk]));
+    let (_, calls) = hears(2020, Some(&[&notes]));
+    assert_eq!(calls.at(secs(2040)), soon(10));
+
+    // A call from 2020 that cannot be read for a while.
+    let (news, calls) = hears(3000, None);
+    assert_eq!((news, calls.at(secs(3000))), (true, Call::No));
+    let (_, calls) = hears(3010, Some(&[&notes]));
+    assert_eq!(calls.at(secs(3010)), soon(30));
+    assert_eq!(calls.at(secs(3040)), on(1020));
+    // Over while it could not be read: the next one starts afresh.
+    hears(3100, None);
+    hears(3110, Some(&[]));
+    let (_, calls) = hears(3200, Some(&[&talk]));
+    assert_eq!(calls.at(secs(3230)), on(30));
 }
 
 /// AC-11 (R-6, R-12): with to-dos held an alert names only the meeting; during a dictation the one

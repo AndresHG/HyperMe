@@ -7,8 +7,10 @@ use std::time::{Duration, Instant};
 
 use time::{SignedDuration, UtcDateTime};
 
+use super::view::waits;
 use super::{
-    Airtime, Conditions, LEFT_ALONE, May, Place, Row, State, View, close, may_say, task_of, view,
+    Airtime, Call, Conditions, HELD, LEFT_ALONE, May, Place, Row, State, View, close, may_say,
+    task_of, view, waiting_todos,
 };
 use crate::sync::Meeting;
 use crate::tasks::Task;
@@ -77,7 +79,11 @@ pub struct Speaker {
     away: bool,
     /// When the user was last back; `None` before the first look, which counts as a return.
     back: Option<UtcDateTime>,
-    /// What the alert showed last, until something else than the quick panel takes its place.
+    /// The to-dos are up in a call because one had waited its hour: they stay until they have left
+    /// (R-60).
+    hour_over: bool,
+    /// What the alert showed last, until something else than the quick panel takes its place; and
+    /// the to-dos only a call holds.
     shown: Vec<String>,
     marked: HashSet<String>,
 }
@@ -151,6 +157,21 @@ impl Speaker {
 
         // An alert has the card's place, and names none of its to-dos.
         let of_alert = if card { &[] } else { up };
+        let held = self.held_by_call(&rows, of_alert, now);
+        let without_call = Conditions {
+            call: Call::No,
+            ..*conditions
+        };
+        let conditions = if held.is_some() {
+            conditions
+        } else {
+            &without_call
+        };
+        if held.is_some() && may_say(&without_call) == May::Everything {
+            let todos = waiting_todos(&rows, now.at);
+            self.shown.retain(|key| !todos.contains(key));
+            self.shown.extend(todos);
+        }
         let alert = view(
             &rows,
             tasks,
@@ -209,6 +230,12 @@ impl Speaker {
             let end = self.air.next_end();
             end.map(|end| end.saturating_duration_since(now.instant))
         };
+        // The sensor says nothing when a use of the microphone has lasted long enough to be a call.
+        let soon = match now.conditions.call {
+            Call::Soon(left) if alert.as_ref().is_some_and(|v| !v.todos.is_empty()) => Some(left),
+            _ => None,
+        };
+        let again = [again, held, soon].into_iter().flatten().min();
         let open = |key: &String| (rows.iter()).any(|r| r.key == *key && r.state == State::Open);
         let over = card && !up.iter().any(open);
         let while_away = alert.as_ref().is_some_and(|v| {
@@ -231,6 +258,26 @@ impl Speaker {
         }
     }
 
+    /// How much longer a call may hold the to-dos that wait; `None` when it holds none: there is no
+    /// call, or one of them has waited its hour, and then they all show (R-60). `up`: the moments
+    /// of the alert on screen.
+    fn held_by_call(&mut self, rows: &[Row], up: &[String], now: &Now) -> Option<Duration> {
+        let was_over = std::mem::take(&mut self.hour_over);
+        let Call::On(lasted) = now.conditions.call else {
+            return None;
+        };
+        let todos: Vec<&Row> = (rows.iter())
+            .filter(|r| waits(r, now.at) && task_of(&r.key).is_some())
+            .collect();
+        // From the later of the moment and the start of the call, each on its own clock.
+        let waited = (todos.iter())
+            .map(|r| (now.at - r.at).unsigned_abs().min(lasted))
+            .max()?;
+        let is_up = |row: &&Row| up.iter().any(|key| task_of(key) == task_of(&row.key));
+        self.hour_over = waited >= HELD || (was_over && todos.iter().any(is_up));
+        (!self.hour_over).then(|| HELD - waited)
+    }
+
     /// How much longer the morning card may hold the to-dos back; `None` while it could not rise,
     /// or is not due.
     fn card_late(&mut self, now: &Now, up: &[String]) -> Option<Duration> {
@@ -251,7 +298,7 @@ impl Speaker {
     }
 
     /// The user opened Today: what the alert shows, or showed until the quick panel took its place,
-    /// is let go (R-9). The caller writes it down.
+    /// or would show but for a call, is let go (R-9). The caller writes it down.
     pub fn looked(&mut self) -> Vec<String> {
         std::mem::take(&mut self.shown)
     }

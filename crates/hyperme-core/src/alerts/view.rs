@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use time::UtcDateTime;
 
-use super::{Row, State, ahead_key, is_about, join_key, next, on_time_key, reminder_key, task_of};
+use super::{
+    Call, Row, State, ahead_key, is_about, join_key, next, on_time_key, reminder_key, task_of,
+};
 use crate::sync::Meeting;
 use crate::tasks::{Status, Task};
 
@@ -53,6 +55,8 @@ pub struct Conditions {
     pub morning_due: bool,
     /// A Draft is parked, whatever stands in its place now, the alert itself too.
     pub draft_parked: bool,
+    /// A call holds the to-dos back (R-60).
+    pub call: Call,
     pub place: Place,
 }
 
@@ -107,7 +111,7 @@ pub fn join_link(meeting: &Meeting) -> Option<&str> {
     meeting.url.as_deref().filter(|u| u.starts_with("https://"))
 }
 
-/// What Hyper may say while `now` is true (R-6, R-12).
+/// What Hyper may say while `now` is true (R-6, R-12, R-60).
 pub fn may_say(now: &Conditions) -> May {
     if now.away || now.paused || now.panel_open || now.working {
         return May::Nothing;
@@ -124,7 +128,8 @@ pub fn may_say(now: &Conditions) -> May {
         Place::Draft { untouched, editing } if untouched >= LEFT_ALONE && !editing => true,
         Place::Card { .. } | Place::Draft { .. } => return May::Nothing,
     };
-    match (to_dos_held, draft) {
+    let in_call = matches!(now.call, Call::On(_));
+    match (to_dos_held || in_call, draft) {
         (false, _) => May::Everything,
         (true, false) => May::Meetings,
         (true, true) => May::Joins,
@@ -221,7 +226,7 @@ pub fn view<'a>(
 }
 
 /// Its time has come and it still has something to say.
-fn waits(row: &Row, now: UtcDateTime) -> bool {
+pub(super) fn waits(row: &Row, now: UtcDateTime) -> bool {
     row.state == State::Open && row.at <= now && row.until.is_none_or(|until| until > now)
 }
 
