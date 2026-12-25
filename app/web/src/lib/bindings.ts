@@ -11,7 +11,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/**
-	 *  A click on the pill: Retry when it offers Retry (R-31); on the bead, Settings for now;
+	 *  A click on the pill: Retry when it offers Retry (R-31), or Undo (#1486); on the bead, Settings for now;
 	 *  nothing while hands-free, whose buttons have their own command; otherwise the state goes
 	 *  away.
 	 */
