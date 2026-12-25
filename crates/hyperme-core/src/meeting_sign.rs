@@ -36,8 +36,8 @@ const SLOW: Duration = Duration::from_secs(3);
 /// the text that was dictated.
 pub const AFTER_DICTATION: Duration = Duration::from_secs(30);
 
-/// No press counts for this long after "Transcribe?" shows: the second click of a double-click on
-/// "Start meeting", or on what was there before, is not an answer to it.
+/// No press counts for this long after "Transcribe?" or the question of Stop and delete shows: the
+/// second click of a double-click on what was there before is not an answer to it.
 pub const SETTLE: Duration = Duration::from_millis(500);
 
 /// "Transcribe?" while it is on the panel.
@@ -195,6 +195,8 @@ pub struct Held {
     /// Stop and delete was pressed on the sign, and nobody answered its question yet; the newest
     /// last. Each keeps its question until it has its own answer.
     asks: Vec<MeetingId>,
+    /// The meeting whose question is on the sign, and since when.
+    asked: Option<(MeetingId, At)>,
     /// The meeting that is recorded.
     meeting: Option<MeetingId>,
     /// The meeting recorded last, whose question needs no other name.
@@ -222,16 +224,39 @@ impl Held {
         self.over = over.then(|| self.over.unwrap_or(now));
         // Answered on the page, or left there: one question, whichever place answers it.
         self.asks.retain(|id| waits(id));
+        self.asked = self.question(shown).cloned().map(|id| {
+            let same = self.asked.as_ref().filter(|(asked, _)| *asked == id);
+            let since = same.map_or(now, |(_, since)| *since);
+            (id, since)
+        });
     }
 
-    /// A click on the sign. Of an open question of Stop and delete, answers the meeting that was
-    /// left with no answer, which is never a Delete.
-    pub fn clicked(&mut self) -> Option<MeetingId> {
+    /// The meeting whose Stop and delete the sign asks about: none while it is red.
+    fn question(&self, shown: Option<&Shown>) -> Option<&MeetingId> {
+        let red = self.starting || shown.is_some_and(|shown| shown.recording);
+        self.asks.last().filter(|_| !red)
+    }
+
+    /// Whether a press on this button counts: Keep and Delete only for the question on the sign, and
+    /// not before [`SETTLE`], since it comes up under the pointer that pressed Stop and delete.
+    pub fn counts(&self, act: &Act, now: At) -> bool {
+        let (Act::Keep(id) | Act::Delete(id)) = act else {
+            return true;
+        };
+        let asked = self.asked.as_ref();
+        asked.is_some_and(|(asked, since)| asked == id && now >= *since + SETTLE)
+    }
+
+    /// A click on the words of the sign. It opens or closes the sign of a meeting; on a question that
+    /// may be answered it gives the meeting left with no answer, which is never a Delete.
+    pub fn clicked(&mut self, now: At) -> Option<MeetingId> {
         if self.meeting.is_some() {
             self.open = !self.open;
             return None;
         }
-        self.asks.pop()
+        let (id, _) = self.asked.take_if(|(_, since)| now >= *since + SETTLE)?;
+        self.asks.retain(|other| *other != id);
+        Some(id)
     }
 
     /// Stop and delete was pressed on the sign.
@@ -253,7 +278,7 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
         if held.starting {
             return Some(red(STARTING));
         }
-        let id = held.asks.last()?;
+        let id = held.question(shown)?;
         let line = match held.last.as_ref().is_none_or(|last| last == id) {
             true => STOPPED,
             false => STOPPED_EARLIER,
@@ -261,7 +286,8 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
         return Some(Sign {
             line: line.to_owned(),
             text: DELETE.to_owned(),
-            acts: vec![Act::Keep(id.clone()), Act::Delete(id.clone())],
+            // Keep in the place that Stop and delete had.
+            acts: vec![Act::Delete(id.clone()), Act::Keep(id.clone())],
             ..Sign::default()
         });
     };
@@ -418,7 +444,7 @@ mod tests {
     fn a_click_opens_and_closes_it() {
         let shown = recorded(Hears::Sound);
         let mut held = held(&shown, s(10));
-        assert_eq!(held.clicked(), None);
+        assert_eq!(held.clicked(s(11)), None);
         let acts = sign(Some(&shown), &held, s(11)).unwrap().acts;
         let labels: Vec<_> = acts.iter().map(Act::label).collect();
         assert_eq!(labels, ["Stop", "Stop and delete", "Open the page"]);
@@ -427,7 +453,7 @@ mod tests {
         let mut after = held.clone();
         after.seen(Some(&next), s(12), |_| true);
         assert!(sign(Some(&next), &after, s(12)).unwrap().acts.is_empty());
-        held.clicked();
+        held.clicked(s(12));
         assert!(sign(Some(&shown), &held, s(12)).unwrap().acts.is_empty());
     }
 
@@ -438,7 +464,7 @@ mod tests {
         let opened = |them| {
             let shown = recorded(them);
             let mut held = held(&shown, s(10));
-            held.clicked();
+            held.clicked(s(20));
             sign(Some(&shown), &held, s(20)).unwrap()
         };
         let now = opened(Hears::NothingYet);
@@ -476,13 +502,49 @@ mod tests {
         asked.seen(Some(&shown), s(1), |_| true);
         let now = sign(Some(&shown), &asked, s(1)).unwrap();
         assert!(!now.red);
-        assert_eq!(now.acts, [Act::Keep(id("a")), Act::Delete(id("a"))]);
+        assert_eq!(now.acts, [Act::Delete(id("a")), Act::Keep(id("a"))]);
 
         let mut answered = asked.clone();
         answered.seen(Some(&shown), s(2), |_| false);
         assert_eq!(sign(Some(&shown), &answered, s(2)), None);
-        assert_eq!(asked.clicked(), Some(id("a")));
+        assert_eq!(asked.clicked(s(2)), Some(id("a")));
+        assert_eq!(asked.clicked(s(2)), None);
         assert_eq!(sign(Some(&shown), &asked, s(2)), None);
+    }
+
+    /// AC-38, R-21: the question comes up under the pointer that pressed Stop and delete, so the
+    /// second click of a double-click answers nothing, wherever it lands. Nor does a click while the
+    /// sign says Stopping or Starting, with a question that waits behind it.
+    #[test]
+    fn a_double_click_answers_no_question() {
+        let mut now = held(&recorded(Hears::Sound), s(10));
+        now.ask(id("a"));
+        now.seen(Some(&closed(true)), s(20), |_| true);
+        assert_eq!(now.clicked(s(25)), None);
+
+        let over = closed(false);
+        let answers = |of| [Act::Keep(id(of)), Act::Delete(id(of))];
+        let counts = |held: &Held, of, at| answers(of).map(|act| held.counts(&act, at));
+        now.seen(Some(&over), s(30), |_| true);
+        let settled = s(30) + SETTLE;
+        let early = settled - Duration::from_millis(1);
+        // Drawn again while it is up, it is not a new question.
+        now.seen(Some(&over), early, |_| true);
+        assert_eq!(counts(&now, "a", early), [false, false]);
+        assert_eq!(now.clicked(early), None);
+        assert_eq!(counts(&now, "a", settled), [true, true]);
+        assert_eq!(counts(&now, "b", settled), [false, false]);
+
+        let mut starting = now.clone();
+        starting.starting = true;
+        let asked = Shown {
+            state: State::Asked,
+            ..closed(false)
+        };
+        starting.seen(Some(&asked), s(40), |_| true);
+        assert_eq!(starting.clicked(s(45)), None);
+        assert_eq!(counts(&starting, "a", s(45)), [false, false]);
+        assert_eq!(now.clicked(settled), Some(id("a")));
     }
 
     /// AC-38, R-21: Stop and delete of a second meeting, with the first still not answered. Each
@@ -502,7 +564,7 @@ mod tests {
             let sign = sign(Some(&over), held, s(30)).unwrap();
             (sign.line, sign.acts)
         };
-        let of = |name| vec![Act::Keep(id(name)), Act::Delete(id(name))];
+        let of = |name| vec![Act::Delete(id(name)), Act::Keep(id(name))];
         let earlier = (STOPPED_EARLIER.to_owned(), of("a"));
         assert_eq!(shown(&mut not_asked), earlier);
 
@@ -510,7 +572,7 @@ mod tests {
         assert_eq!(shown(&mut now), (STOPPED.to_owned(), of("b")));
         now.seen(Some(&over), s(31), |asked| *asked != id("b"));
         assert_eq!(shown(&mut now), earlier);
-        assert_eq!(now.clicked(), Some(id("a")));
+        assert_eq!(now.clicked(s(32)), Some(id("a")));
         assert_eq!(sign(Some(&over), &now, s(32)), None);
     }
 

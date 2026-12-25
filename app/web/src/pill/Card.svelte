@@ -14,10 +14,10 @@
   const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
   // Spec 1293, R-3: a meeting's card that may not hold its keys names none.
   const meetingKeys = $derived(held && card?.kind === 'meeting' && card.keys);
-  // The card whose message was copied, by its serial.
-  let copied = $state(0);
-  async function copyMessage(serial: number) {
-    if (await commands.meetingsCopyMessage(serial)) copied = serial;
+  // The card whose message was copied, and the language it was copied in.
+  let copied = $state({ serial: 0, language: '' });
+  async function copyMessage(serial: number, language: string) {
+    if (await commands.meetingsCopyMessage(serial)) copied = { serial, language };
   }
   // Spec 1293: no click counts in the first 500 ms of a meeting's card, so the second one of a
   // double-click does not answer it. Rust refuses the others; Close is the page's.
@@ -108,7 +108,7 @@
     <div class="reads">{card.who_reads}</div>
     <div class="line">Tell the others that you are transcribing.</div>
     <div class="more-row">
-      <button class="more" onclick={() => copyMessage(card.serial)}>{copied === card.serial ? 'Copied' : 'Copy message'}</button>
+      <button class="more" onclick={() => copyMessage(card.serial, card.language)}>{copied.serial === card.serial && copied.language === card.language ? 'Copied' : 'Copy message'}</button>
     </div>
     <div class="keys">
       <button class="main" onclick={() => commands.meetingsTranscribe(card.serial)}>Transcribe{#if meetingKeys}<kbd>↵</kbd>{/if}</button>
