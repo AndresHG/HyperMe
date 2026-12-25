@@ -295,14 +295,14 @@ pub struct Question {
 pub fn call_ended(left: Duration) -> Question {
     Question {
         text: format!("Call ended. Stopping in {} s", up(left, 1)),
-        buttons: &[Press::KeepGoing, Press::StopNow],
+        buttons: &[Press::StopNow, Press::KeepGoing],
     }
 }
 
 pub fn still_there(left: Duration) -> Question {
     Question {
         text: format!("Still in the meeting? Stopping in {} s", up(left, 1)),
-        buttons: &[Press::KeepGoing, Press::StopNow],
+        buttons: &[Press::StopNow, Press::KeepGoing],
     }
 }
 
@@ -674,7 +674,7 @@ mod tests {
             nobody_yet(seconds(0)).text,
             "I haven't heard anyone yet. I'll stop in 1 minute"
         );
-        let both = [Press::KeepGoing, Press::StopNow];
+        let both = [Press::StopNow, Press::KeepGoing];
         assert_eq!(call_ended(seconds(30)).buttons, both);
         assert_eq!(still_there(seconds(30)).buttons, both);
         assert_eq!(nobody_yet(seconds(180)).buttons, [Press::StopNow]);
