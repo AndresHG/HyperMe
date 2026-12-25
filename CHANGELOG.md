@@ -29,10 +29,12 @@ has 2 seconds to take a dictation, and History no longer jumps when you scroll u
   clipboard after your earlier copy was already back. An app that stays busy for more than 2 seconds
   can still miss it; with history on, the words are in History (#1390, #1412).
 - When the network got stuck during a dictation, letting go of the key or pressing Esc could do
-  nothing until it came back, and after a very long wait part of what you had said could be missing
+  nothing until it came back, and after a long wait part of what you had said could be missing
   without a warning. Now the microphone stops at once. If the network is back within about ten
-  seconds, what you said is pasted as usual. If not, the dictation ends as "Connection lost · Retry"
-  once you let go, and its sound is kept for Retry, even with history off, for 24 hours (#1481).
+  seconds, what you said is pasted as usual. If it is stuck for longer, you can go on talking; after
+  you let go, your fallback speech provider answers if you set one. If not, the dictation ends,
+  sometimes after a wait, as "Connection lost · Retry", with all its sound kept for Retry (for 24
+  hours if history is off) (#1481).
 - With Hyper hidden, the first dictation after a start often ended as "Copied" instead of being
   pasted (#1266).
 - A fast flick up through History no longer makes the rows jump and come back (#1273).

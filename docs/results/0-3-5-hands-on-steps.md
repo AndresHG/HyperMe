@@ -29,9 +29,11 @@ Shipped with no step here, and why:
   what CI runs when (PRs 1242, 1253 and 1423): nothing a person sees.
 - #1360, only listed open-weight models through OpenRouter in the project's own runs: the app never
   calls that code.
-- #1481's network that comes back within ten seconds: tests with stand-ins only
-  (`a_stall_that_ends_loses_no_audio`, `a_stalled_send_is_a_drop_and_a_slow_one_is_not`). No check of
-  the running app.
+- #1481's other cases have no check of the running app, and nothing was tried on a real network.
+  Tests with stand-ins cover a network back within ten seconds (`a_stall_that_ends_loses_no_audio`,
+  `a_stalled_send_is_a_drop_and_a_slow_one_is_not`; the second also covers the fallback provider
+  answering) and a slow network, AC-4 (`a_slow_network_does_not_delay_the_release`). A network that
+  comes back later than that, while the key is still held, has no test in this version.
 - #1390's AC-4 and AC-5, a second paste or a voice edit within the 2 seconds: unit tests
   (`pastes_of_two_inserters_restore_the_users_clipboard`,
   `a_restore_due_during_the_copy_is_no_selection`,
@@ -117,7 +119,7 @@ it. When the row goes, one line here names the three results.
 | N-21 | As N-20 | As N-20 | "Flick up to the start of the list." | It ends on the newest dictation, with nothing moving after it | MACHINE: live check, real mouse and key events (trackpad) [run: live::history_flick_reaches_top] | — |
 | N-22 | [#1333](https://github.com/AndresHG/hyperme/issues/1333) (PR 1353) | History turned off, 120 failed dictations | "Open History, delete the newest, and scroll to the end." | The first page says "Scroll for more"; the deleted row goes and the next page loads without a scroll; the oldest is listed at the end | MACHINE: E2E [run: e2e::history_off_loads_in_pages] | `app/web/src/home/History.svelte` |
 | N-23 | [#1345](https://github.com/AndresHG/hyperme/issues/1345) (PR 1346) | A to-do with no due time | "Type a command that gives it one, then press Undo on the Commands page." | The due time is gone | MACHINE: E2E; the command is typed and Undo is pressed on the real page [run: e2e::the_commands_page_undoes_a_first_due_time] | — |
-| N-36 | [#1481](https://github.com/AndresHG/hyperme/issues/1481) AC-1, AC-2 (PR 1484) | Hyper hidden; the network stuck from the start of the dictation | "Hold the key for 16 seconds and let go. When the network is back, press Retry." | The recording ends when you let go, the dictation fails as a lost connection with all its sound, and Retry ends as done | MACHINE: E2E; speech is a stand-in that stops reading. Retry is asked through the app's own command, not a click, and its words are not compared [run: e2e::a_stalled_dictation_ends_at_the_release] | — |
+| N-36 | [#1481](https://github.com/AndresHG/hyperme/issues/1481) AC-1, AC-2 (PR 1484) | Hyper hidden; the network stuck from the start of the dictation | "Hold the key for 16 seconds and let go. When the network is back, press Retry." | The recording ends when you let go, the dictation fails as a lost connection with all its sound, and Retry ends as done | MACHINE: E2E; speech is a stand-in that stops reading. Retry is asked through the app's own command, not a click, and its words are not compared. The test allows 3 seconds and the longest length is 18 seconds, so the exact moment of the release is proved by a unit test (`a_release_stops_the_microphone_while_a_send_hangs`) [run: e2e::a_stalled_dictation_ends_at_the_release] | — |
 | N-37 | #1481 AC-1 (PR 1484) | As N-36, with a longest length of 18 seconds | "Hold the key past the longest length." | The recording ends at the longest length, with all its sound kept | MACHINE: E2E, as N-36 [run: e2e::a_stalled_dictation_ends_at_its_limit] | — |
 | N-38 | #1481 AC-1, AC-2 (PR 1484) | As N-36 | "Press Esc while you still hold the key." | The dictation is gone within 3 seconds and nothing is kept | MACHINE: E2E, through the pill's own cancel command, not a real key [run: e2e::esc_ends_a_stalled_dictation] | — |
 
