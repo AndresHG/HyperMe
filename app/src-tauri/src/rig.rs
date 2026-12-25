@@ -583,6 +583,21 @@ pub fn hold_main_now() {
     });
 }
 
+/// #1485: how long the next block of sound holds the recording loop on its way to History, in ms
+/// (`POST /rig/hold-loop/<ms>`), as a disk that does not answer would; 0 for not at all.
+static HOLD_LOOP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The longest hold of the loop a test may ask for.
+const HOLD_LOOP_MAX_MS: u64 = 60_000;
+
+/// A block goes to History (`runtime::SharedHistory`): the loop waits as long as the test asked, once.
+pub fn hold_loop_now() {
+    let ms = HOLD_LOOP.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if ms > 0 {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
 /// #1266 AC-4: how much longer the next paste counts as on its way after it is over, in ms
 /// (`POST /rig/keep-pasting/<ms>`), taken once; 0 for not at all.
 static KEEP_PASTING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -613,6 +628,9 @@ static SPEECH_STALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   AppKit, or AppKit answers again ([`PANELS_KEY`], issue 561). 202, `{"panels_key": …}`.
 /// - `POST /rig/hold-main/<ms>` (#1266): the next paste holds the app's main thread that long, once
 ///   ([`hold_main_now`]). 202, `{"hold_main_ms": <ms>}`; 400 for no whole number up to 5000.
+/// - `POST /rig/hold-loop/<ms>` (#1485): the next block of a dictation's sound holds the recording
+///   loop that long, once ([`hold_loop_now`]). 202, `{"hold_loop_ms": <ms>}`; 400 for no whole
+///   number up to 60000.
 /// - `POST /rig/keep-pasting/<ms>` (#1266): the next paste counts as on its way that much longer
 ///   after it is over, once ([`keep_pasting`]). 202, `{"keep_pasting_ms": <ms>}`; 400 for no whole
 ///   number up to 15000.
@@ -728,6 +746,22 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             _ => (
                 "400 Bad Request",
                 json!({"why": "not a whole number of ms up to 5000"}).to_string(),
+            ),
+        });
+    }
+    // #1485: the next block of sound holds the recording loop ([`hold_loop_now`]).
+    if let Some(ms) = line
+        .strip_prefix("POST /rig/hold-loop/")
+        .and_then(|rest| rest.split(' ').next())
+    {
+        return Some(match ms.parse::<u64>() {
+            Ok(ms) if ms <= HOLD_LOOP_MAX_MS => {
+                HOLD_LOOP.store(ms, std::sync::atomic::Ordering::SeqCst);
+                ("202 Accepted", json!({"hold_loop_ms": ms}).to_string())
+            }
+            _ => (
+                "400 Bad Request",
+                json!({"why": "not a whole number of ms up to 60000"}).to_string(),
             ),
         });
     }
@@ -3075,6 +3109,26 @@ reasoning = ["off"]
         assert_eq!(body, r#"{"todo_read_fails":false}"#);
         assert!(!todo_read_fails());
         assert!(panel_request(&post("/rig/todo-read-fault/maybe"), None).is_none());
+    }
+
+    /// #1485: `POST /rig/hold-loop/<ms>` takes a whole number of ms up to a minute, and one block of
+    /// sound is held for it.
+    #[test]
+    fn the_rig_takes_a_hold_of_the_recording_loop() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        for bad in ["60001", "-1", "soon"] {
+            let (status, _) = panel_request(&post(&format!("/rig/hold-loop/{bad}")), None).unwrap();
+            assert_eq!(status, "400 Bad Request", "{bad}");
+        }
+        let (status, body) = panel_request(&post("/rig/hold-loop/50"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"hold_loop_ms":50}"#)
+        );
+        let started = std::time::Instant::now();
+        hold_loop_now();
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        assert_eq!(HOLD_LOOP.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     /// #1266: `POST /rig/hold-main/<ms>` takes a whole number of ms up to 5000 and nothing else, and

@@ -1050,9 +1050,12 @@ impl Pipeline {
         );
         let events = &self.events;
         self.framer.push(&self.resampled, |frame| {
-            // A full channel means the state machine is seconds behind; dropping a frame is
+            // #1485: the queue is shared with the keys, and its last 1/64 is left to them. Sound
+            // that finds no other place means the state machine is far behind; dropping it is
             // better than blocking the audio thread.
-            let _ = events.try_send(Event::Audio(frame));
+            if events.capacity() > events.max_capacity() / 64 {
+                let _ = events.try_send(Event::Audio(frame));
+            }
         });
     }
 }

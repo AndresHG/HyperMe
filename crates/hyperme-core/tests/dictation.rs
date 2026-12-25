@@ -2030,7 +2030,7 @@ async fn a_network_that_only_trickles_ends_by_itself() {
     assert!(released.elapsed() >= ms(77_000) && released.elapsed() < ms(78_000));
 }
 
-/// #1481 AC-1: the app puts sound and keys in one queue of 1,024 (256 here) and drops a key that finds it full
+/// #1481 AC-1: the app puts sound and keys in one queue (256 here) and drops a key that finds it full
 /// (`try_send`). After a stall of 30 s, more blocks than it holds, a release and Esc still get in.
 #[tokio::test(start_paused = true)]
 async fn a_long_stall_never_fills_the_queue_the_keys_share() {

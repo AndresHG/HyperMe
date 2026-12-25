@@ -178,10 +178,14 @@ tests="$tests an_old_length_limit_is_raised"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
+# #1485 AC-1: in the same start, the recording loop is held while the key goes up.
+tests="$tests a_held_loop_keeps_the_release"
 # #1481 AC-1, AC-2: speech stops reading in the middle of a dictation, in a start of its own
 # (`stall`, Hyper hidden, a limit of 18 s): the release, Esc and the limit still end it.
 tests="$tests a_stalled_dictation_ends_at_the_release a_stalled_dictation_ends_at_its_limit"
 tests="$tests esc_ends_a_stalled_dictation"
+# #1485 AC-2: in the same start, the recording loop is held while the limit passes.
+tests="$tests a_held_loop_keeps_the_sound_at_the_limit"
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
 # System Settings and a save panel come to the front.
 tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
@@ -709,6 +713,54 @@ esc_ends_a_stalled_dictation() {
   fi
   speech_stall off > /dev/null
   report esc_ends_a_stalled_dictation "$why"
+}
+
+# --- Issue 1485: the recording loop is held while sound and keys wait ----------------------------
+# The rig holds it inside the first block's write to History (`POST /rig/hold-loop/<ms>`). Without
+# the fix a queue of 1,024 blocks, 20.5 s of sound, is full before the key goes up at 23 s.
+
+# held_loop_verdict <seconds of sound> <state> <audio bytes kept>: the dictation was written, with
+# all the sound up to its end and none after it (48000 bytes a second). Says each fault.
+held_loop_verdict() {
+  local bad=0
+  if [ "$2" != done ]; then echo "the dictation is '$2', not done"; bad=1; fi
+  if [ "${3:-0}" -lt $((($1 - 1) * 48000)) ] || [ "${3:-0}" -gt $((($1 + 2) * 48000)) ]; then
+    echo "$((${3:-0} / 48000)) s of sound kept, not $1"
+    bad=1
+  fi
+  return "$bad"
+}
+# newest_dictation: the id of the newest dictation; 0 when none.
+newest_dictation() { sql "SELECT coalesce(max(id), 0) FROM dictations"; }
+# held_loop <ms the loop is held> <ms the key is held> <seconds of sound to keep>: prints why not.
+held_loop() {
+  local was id
+  clear_pill
+  was=$(newest_dictation)
+  if [ "$(rig_post "/rig/hold-loop/$1" | jq -r '.hold_loop_ms // empty' 2> /dev/null)" != "$1" ]; then
+    echo "the rig took no hold of the loop"
+    return 1
+  fi
+  if ! hold "$2"; then echo "the rig sent no press"; return 1; fi
+  if ! until_n 5 pill_kind_is recording; then echo "the pill never said recording: $(pill_view_now)"; return 1; fi
+  id=$(newest_dictation)
+  if [ "$id" = "$was" ]; then echo "no dictation was begun"; return 1; fi
+  until_n 60 dictation_done "$id" || true
+  held_loop_verdict "$3" "$(dictation_state "$id")" "$(sql "SELECT audio_bytes FROM dictations WHERE id = $id")"
+}
+# AC-2: a limit of 18 s passes while the loop is held for 21 s: all 21 s are kept.
+a_held_loop_keeps_the_sound_at_the_limit() {
+  local why
+  why=$(held_loop 21000 30000 21)
+  # The key goes up at 30 s, before the next test's press.
+  sleep 10
+  report a_held_loop_keeps_the_sound_at_the_limit "$why"
+}
+# AC-1: the key goes up at 23 s while the loop is held for 26 s: it ends there, not at the limit.
+a_held_loop_keeps_the_release() {
+  local why
+  why=$(held_loop 26000 23000 23)
+  report a_held_loop_keeps_the_release "$why"
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -6352,7 +6404,8 @@ start_of() {
     the_ask_box_waits_out_a_paste) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
-    esc_ends_a_stalled_dictation) echo stall ;;
+    esc_ends_a_stalled_dictation | a_held_loop_keeps_the_sound_at_the_limit) echo stall ;;
+    a_held_loop_keeps_the_release) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;

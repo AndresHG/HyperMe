@@ -405,6 +405,11 @@ pub fn refresh_usage(app: &AppHandle) {
     });
 }
 
+/// The places of the queue that sound and keys share (#1485): about 21 minutes of 20 ms blocks,
+/// twice the longest length a user can set, and 1,024 that `Pipeline::push` leaves to the keys. Its
+/// memory is taken as it fills, 63 MB at most.
+const QUEUE: usize = 65_536;
+
 fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String> {
     let dir = data_dir(app);
     let config = config(app).map_err(|e| format!("Config: {e}"))?;
@@ -433,9 +438,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     }
     open_history(&history, &dir, &config);
 
-    let (events, events_rx) = mpsc::channel(1024);
-    // The microphone's frames pass through a task that feeds the level meter.
-    let (mic_tx, mic_rx) = mpsc::channel(1024);
+    let (events, events_rx) = mpsc::channel(QUEUE);
     // The gate's measuring build (spec 391, slice 1a) runs beside the owner's copy and sends the
     // presses of both keys nowhere. Since T-1 a test copy starts no key listener unless started
     // with `HYPERME_DEV_KEYS=1`, so its idle costs leave out the listeners' event taps.
@@ -480,7 +483,8 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     } else {
         Duration::ZERO
     };
-    let mic = CpalMicrophone::with_settings(mic_tx, SAMPLE_RATE, microphones, last_microphone);
+    let mic =
+        CpalMicrophone::with_settings(events.clone(), SAMPLE_RATE, microphones, last_microphone);
     // The first dictation would otherwise build the stream on key-down (#441); only with the
     // permission granted, so a launch never prompts.
     mic.prepare(hyperme_platform::permissions::microphone().granted());
@@ -536,11 +540,13 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let dictionary_updates = engine.dictionary_updates();
     let (pasted_tx, pasted_rx) = mpsc::unbounded_channel();
     engine.tell_pasted(pasted_tx);
+    let (sound_tx, sound_rx) = mpsc::channel(4);
+    engine.tell_sound(sound_tx);
     tauri::async_runtime::spawn(after_paste(app.clone(), pasted_rx));
     // The first dictation would otherwise start Core Audio on key-down (#250).
     hyperme_platform::microphone::warm_up();
     tauri::async_runtime::spawn(engine.run(events_rx));
-    tauri::async_runtime::spawn(forward_audio(app.clone(), mic_rx, events.clone()));
+    tauri::async_runtime::spawn(show_levels(app.clone(), sound_rx));
     tauri::async_runtime::spawn(show_statuses(app.clone(), status_rx));
     if let Some(taps) = std::env::var("HYPERME_PERF_TAPS")
         .ok()
@@ -749,7 +755,8 @@ pub fn rig_press(app: &AppHandle, hold: Duration) -> bool {
 }
 
 /// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
-/// a key-down `at` after the call and its key-up `hold` later, in order. With `mark`, each
+/// a key-down `at` after the call and its key-up `hold` later, in order, dropped as the listener's
+/// are when the queue is full (#1485). With `mark`, each
 /// key-down is stamped `press` in the `HYPERME_PERF_LOG` file. `perf_taps` and a rig scenario's
 /// keys (spec 671, R-27) both send theirs here.
 async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duration)>, mark: bool) {
@@ -760,10 +767,10 @@ async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duratio
         if mark {
             hyperme_platform::perf_marks::mark("press");
         }
-        let _ = events.send(Event::KeyDown).await;
-        let _ = events.send(Event::PressedAt(pressed)).await;
+        let _ = events.try_send(Event::KeyDown);
+        let _ = events.try_send(Event::PressedAt(pressed));
         tokio::time::sleep(hold).await;
-        let _ = events.send(Event::KeyUp).await;
+        let _ = events.try_send(Event::KeyUp);
     }
 }
 
@@ -1132,20 +1139,14 @@ fn field_watcher() -> &'static hyperme_platform::field_watcher::MacFieldWatcher 
     WATCHER.get_or_init(Default::default)
 }
 
-/// Passes each frame on to the state machine and sends the level to the pill (R-4).
-async fn forward_audio(
-    app: AppHandle,
-    mut frames: mpsc::Receiver<Event>,
-    events: mpsc::Sender<Event>,
-) {
+/// Sends the level of a dictation's sound to the pill (R-4).
+async fn show_levels(app: AppHandle, mut sound: mpsc::Receiver<Vec<i16>>) {
     let mut last = Instant::now() - LEVEL_EVERY;
     let mut bubble = crate::native_bubble::LevelGate::default();
-    while let Some(event) = frames.recv().await {
-        if let Event::Audio(frame) = &event
-            && last.elapsed() >= LEVEL_EVERY
-        {
+    while let Some(frame) = sound.recv().await {
+        if last.elapsed() >= LEVEL_EVERY {
             last = Instant::now();
-            let level = pill::level(frame);
+            let level = pill::level(&frame);
             // Spec 391, R-48, R-51: while Hyper draws the dictation, hands-free included, the
             // page draws no bars, so it gets no level (review of PR 506).
             if pill::page_wants_level(crate::native_bubble::mac::draws_dictation()) {
@@ -1157,9 +1158,6 @@ async fn forward_audio(
             if crate::native_bubble::mac::active() {
                 bubble_level(&app, &mut bubble, level);
             }
-        }
-        if events.send(event).await.is_err() {
-            return;
         }
     }
 }
@@ -4970,6 +4968,8 @@ impl History for SharedHistory {
     }
 
     fn append(&mut self, id: DictationId, pcm: &[i16]) -> Result<(), Error> {
+        #[cfg(feature = "rig")]
+        crate::rig::hold_loop_now();
         self.inner().store()?.append(id, pcm)
     }
 

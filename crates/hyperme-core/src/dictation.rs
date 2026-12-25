@@ -339,6 +339,8 @@ pub struct Engine<M, S, C, I, F, H, N> {
     speech_terms: Option<Vec<String>>,
     /// Where each pasted dictation is told (spec 93, D6).
     pasted: Option<mpsc::UnboundedSender<Pasted>>,
+    /// Where a copy of each block of sound goes, for the level meter (#1485).
+    sound: Option<mpsc::Sender<Vec<i16>>>,
     /// Voice edits (spec 151).
     edits: Option<Edits>,
     /// Questions (spec 27, R-13 "Read"; spec 271).
@@ -481,6 +483,7 @@ where
             dictionary_line: None,
             speech_terms: None,
             pasted: None,
+            sound: None,
             edits: None,
             questions: None,
             commands: None,
@@ -508,6 +511,12 @@ where
     /// Tells `to` of each dictation pasted (spec 93, D6): learning and use counts.
     pub fn tell_pasted(&mut self, to: mpsc::UnboundedSender<Pasted>) {
         self.pasted = Some(to);
+    }
+
+    /// Copies each block of a dictation's sound to `to` as it is taken (#1485); one that finds
+    /// `to` full is not copied, so whoever reads it never holds a dictation back.
+    pub fn tell_sound(&mut self, to: mpsc::Sender<Vec<i16>>) {
+        self.sound = Some(to);
     }
 
     /// Where Settings sends a changed dictionary (spec 93, R-10a).
@@ -569,6 +578,7 @@ where
             dictionary_line,
             speech_terms,
             pasted,
+            sound,
             edits,
             questions,
             commands,
@@ -639,7 +649,13 @@ where
         if let Some(id) = id {
             trace.history_id(id);
         }
-        let stop_mic = |mic: &mut M| {
+        // Once: the longest length and a failed session stop it before the sound that waits is
+        // taken (#1485).
+        let mut stopped = false;
+        let mut stop_mic = |mic: &mut M| {
+            if std::mem::replace(&mut stopped, true) {
+                return;
+            }
             mic.stop();
             if settings.sounds {
                 sounds.play(Sound::Stop);
@@ -710,13 +726,40 @@ where
         // Spec 235, R-1: the audio's length, counted here so it is known without a history.
         let mut samples: u64 = 0;
         let mut hold = Hold::Held;
+        // #1485: the microphone is stopped, and the sound and keys that waited are being taken.
+        let mut over = false;
+        // Why the speech session failed, told once that sound is kept.
+        let mut broken = None;
 
+        // #1485: this loop can be held, by a disk that does not answer or a Mac out of breath,
+        // while sound and keys wait in `events`. Each is then taken in its order, and nothing but
+        // the longest length, which stops the microphone, comes before them. So the last words
+        // are never left out, and no key is acted on before the sound that came before it.
         loop {
+            if over && events.is_empty() {
+                break;
+            }
             let tapped = match hold {
                 Hold::Tapped(until) => Some(until),
                 _ => None,
             };
             tokio::select! {
+                biased;
+                // R-7: as if the key had been released (AC-5). First, so a disk slower than the
+                // sound cannot keep the microphone open.
+                () = &mut max_length, if !over => {
+                    stop_mic(mic);
+                    left_s = 0;
+                    over = true;
+                }
+                // R-19, R-31: the audio so far is kept for a retry. It ends well only once `blocks`
+                // is dropped, after this loop.
+                Err(error) = &mut speaking, if broken.is_none() => {
+                    stop_mic(mic);
+                    left_s = 0;
+                    over = true;
+                    broken = Some(error);
+                }
                 event = events.recv() => match event {
                     None => {
                         stop_mic(mic);
@@ -728,6 +771,9 @@ where
                             first_audio = true;
                             // #1224: asked now, so its clock and the trace's meet here.
                             trace.first_audio(mic.input_kind(), mic.first_sample_ago());
+                        }
+                        if let Some(to) = sound {
+                            let _ = to.try_send(pcm.clone());
                         }
                         warning.take_if(|(_, until)| samples >= *until);
                         if let Some((notch, _)) = &mut warning {
@@ -777,17 +823,10 @@ where
                     Some(Event::Stop | Event::Retry(_)) => {}
                 },
                 // R-5, AC-2: no second key-down; dropping the session closes it (AC-4).
-                () = sleep_until(tapped.unwrap_or(start)), if tapped.is_some() => {
+                () = sleep_until(tapped.unwrap_or(start)), if tapped.is_some() && events.is_empty() => {
                     stop_mic(mic);
                     discard(history);
                     emit(Status::Cancelled);
-                    return Flow::Ended;
-                }
-                // R-19, R-31: the audio so far is kept for a retry. It ends well only once `blocks`
-                // is dropped, after this loop.
-                Err(error) = &mut speaking => {
-                    stop_mic(mic);
-                    fail_speech(history, failed, &mut trace, &error);
                     return Flow::Ended;
                 }
                 () = &mut warm, if warming => warming = false,
@@ -813,9 +852,11 @@ where
                     }
                     left_s -= 1;
                 }
-                // R-7: as if the key had been released (AC-5).
-                () = &mut max_length => break,
             }
+        }
+        if let Some(error) = broken {
+            fail_speech(history, failed, &mut trace, &error);
+            return Flow::Ended;
         }
 
         trace.released();
