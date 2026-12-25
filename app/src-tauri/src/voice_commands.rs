@@ -659,10 +659,6 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
 }
 
 /// What text typed in the quick sheet's ask box comes to (spec 391, R-23).
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one is made for each typed text and used at once"
-)]
 pub enum Typed {
     /// A command: its step and first card, shown from the sheet with its usual preview.
     Card(Box<Step>, Option<Box<CommandView>>),
