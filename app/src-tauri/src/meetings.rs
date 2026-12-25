@@ -1816,6 +1816,16 @@ mod tests {
         }
     }
 
+    /// AC-11 (R-20): Copy message copies as the rest of HyperMe does, which first drops what is still
+    /// to be put back on the clipboard. Written straight to it, the message could be undone a moment
+    /// later, and the user would paste what they had copied before.
+    #[test]
+    fn copy_message_copies_as_the_rest_of_the_app() {
+        let ask: String = include_str!("meetings/ask.rs").split_whitespace().collect();
+        assert!(ask.contains("crate::home::copy_text(&message).await?;"));
+        assert!(!ask.contains("Pasteboard"));
+    }
+
     /// AC-19: what the store keeps of a call with one side missing and a gap in the other reaches
     /// the page, with the text there is; and so does what a later try found, when it fails.
     #[cfg(target_os = "macos")]
