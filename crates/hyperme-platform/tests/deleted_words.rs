@@ -7,7 +7,7 @@ use hyperme_core::connectors::AccountData;
 use hyperme_core::dictionary::Term;
 use hyperme_core::people::Mailbox;
 use hyperme_core::sync::{Event, EventStore, MailMeta, MailStore};
-use hyperme_core::tasks::{NewTask, Source, TaskStore, TaskUpdate};
+use hyperme_core::tasks::{NewTask, RevertStep, Source, TaskGuard, TaskStore, TaskUpdate};
 use hyperme_platform::dictionary_store::{self, DictionaryStore};
 use hyperme_platform::task_store::SqliteTaskStore;
 use rusqlite::Connection;
@@ -159,7 +159,70 @@ fn dropped_events_and_mail_leave_no_words() {
     assert_eq!(found(&dir, &gone), NOTHING);
 }
 
-/// The same for a word of the dictionary, how it was heard, and a suggestion.
+/// The same for every other way that words go: Undo of an added to-do, a ticket that is reworded, what
+/// got too old, and a hidden mail thread.
+#[tokio::test]
+async fn no_other_way_out_leaves_words() {
+    let dir = temp_dir("other_ways");
+    let store = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+    let id = store.add(todo("Order the lanterns", "")).await.unwrap();
+    let open = store.open().await.unwrap();
+    let added = open.iter().find(|task| task.id == id).unwrap();
+    let undo = vec![RevertStep::Remove(TaskGuard::of(added))];
+    assert_eq!(store.revert(undo, false).await.unwrap(), 1);
+    assert_eq!(found(&dir, &["Order the lanterns"]), NOTHING, "undone");
+
+    let ticket = |title: &str| NewTask {
+        source: Source::Mirror {
+            name: "github".into(),
+            account: None,
+            reference: "7".into(),
+            url: None,
+            untrusted: false,
+        },
+        ..todo(title, "")
+    };
+    store
+        .upsert_mirror(ticket("Paint the fence"), None)
+        .await
+        .unwrap();
+    store
+        .upsert_mirror(ticket("Mend the gate"), None)
+        .await
+        .unwrap();
+    assert_eq!(found(&dir, &["Paint the fence"]), NOTHING, "reworded");
+
+    let (from, to) = (nine() - Duration::DAY, nine() + Duration::DAY);
+    let old = event("a", "Picnic on the hill", "Guest Example");
+    store.replace("google:work", from, to, &[old]).unwrap();
+    let later = nine() + Duration::days(60);
+    assert_eq!(EventStore::retain(&store, later, later).unwrap(), 1);
+    assert_eq!(
+        found(&dir, &["Picnic on the hill"]),
+        NOTHING,
+        "an old event"
+    );
+    store.upsert(&[mail("t1", "About the kites", "")]).unwrap();
+    assert_eq!(MailStore::retain(&store, later).unwrap(), 1);
+    assert_eq!(found(&dir, &["About the kites"]), NOTHING, "old mail");
+
+    store
+        .hide_mail("google:work", "t1", 0, "see you at the pier")
+        .unwrap();
+    store
+        .hide_mail("google:work", "t1", 1, "the boat is late")
+        .unwrap();
+    assert_eq!(
+        found(&dir, &["see you at the pier"]),
+        NOTHING,
+        "hidden again"
+    );
+    store.unhide_mail("google:work", "t1").unwrap();
+    assert_eq!(found(&dir, &["the boat is late"]), NOTHING, "shown again");
+}
+
+/// The same for a word of the dictionary, how it was heard, and a suggestion. One that HyperMe learned
+/// stays in the list of those not to learn again (spec 93, R-19).
 #[test]
 fn a_deleted_dictionary_word_leaves_nothing() {
     let dir = temp_dir("dictionary");
