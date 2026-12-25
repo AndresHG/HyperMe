@@ -5,9 +5,9 @@
 // failed answer with the ask's Retry; slice 6: the grip in each corner and a hop's start, middle and
 // end; at the default size (420 by 520) and the smallest (360 by 400),
 // against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
-// `cacheDisplay`, the panel being a tree of views). The panel's material is drawn as a flat colour
-// (the pill's background), since an `NSVisualEffectView` does not render offscreen faithfully; the
-// live captures of AC-12 hold the real material. As for the bubble, the references are made on the
+// `cacheDisplay`, the panel being a tree of views). The panel is flat, in the web sheet's colours
+// (7.3), so an offscreen render has the colours the screen has; its shadow is only on screen. As for
+// the bubble, the references are made on the
 // CI runner by the "Approve images" workflow (`HYPER_RECORD=1 swift test --filter RenderTests`),
 // never on a developer's Mac (spec 671, R-25), and each render is listed in
 // Tests/HyperReferences/renders.txt.
@@ -137,6 +137,13 @@ final class QuickPanelRenderTests: XCTestCase {
                 (turns?.lastObject as? NSMutableDictionary)?.addEntries(from: ["answer": NSNull(), "state": "thinking"])
                 ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["phase": "working", "line": ""])
             }),
+            // The ask box listening to a dictation (5.5, Q-7): "Listening…" under the empty box.
+            ("chat-listening", try model("v1-chat.json") {
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: [
+                    "phase": "listening", "line": "Listening…", "text": "", "caret": 0,
+                ])
+                $0["info"] = NSNull()
+            }),
             // A mail thread's turn (spec 381 R-27): its address in plain text, never a link, under
             // a turn whose link is drawn as one.
             ("chat-mail", try model("v1-chat.json") {
@@ -156,19 +163,38 @@ final class QuickPanelRenderTests: XCTestCase {
     private static let reduceMotion = "todo-reduce-motion"
 
     /// Every render, `before` drawn first when there is one.
-    private static func renders() throws -> [(name: String, model: [UInt8], before: [UInt8]?, reduced: Bool)] {
-        try cases().map { ($0.name, $0.model, nil, false) }
-            + [(reduceMotion, try todo { $0["selected"] = "mail:14" }, try todo(), true)]
+    private static func renders() throws
+        -> [(name: String, model: [UInt8], before: [UInt8]?, reduced: Bool, cursor: Bool)]
+    {
+        try cases().map { ($0.name, $0.model, nil, false, false) } + [
+            (reduceMotion, try todo { $0["selected"] = "mail:14" }, try todo(), true, false),
+            // #1329, AC-5: the cursor in the box, with its ring.
+            ("todo-ask-cursor", try todo {
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["text": "And on Friday?", "caret": 14])
+            }, nil, false, true),
+            // Three lines typed, all of them shown and clear of the microphone.
+            ("todo-ask-lines", try todo {
+                let text = Array(repeating: "And what is left for Friday?", count: 5).joined(separator: " ")
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["text": text, "caret": text.count])
+            }, nil, false, true),
+            // What a click on the microphone gives: the ring, the red glyph and the line together.
+            ("todo-ask-listening", try todo {
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["phase": "listening", "line": "Listening…"])
+            }, nil, false, true),
+        ]
     }
 
     /// The panel opened off every screen at `size` with `model` drawn (after `before`, when given),
     /// with Reduce motion `reduced`; no timer runs, so the image is the state the change leaves at
-    /// once.
+    /// once. `seen` gets the view the image is of, while the panel is still open.
     private func render(
-        _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false, side: UInt8 = 1
+        _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false, side: UInt8 = 1,
+        cursor: Bool = false, seen: (QuickPanelView) throws -> Void = { _ in }
     ) throws -> CGImage {
         _ = NSApplication.shared
-        let c = QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil })
+        let c = kept(QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil }))
+        c.takeKey = { _ in }
+        c.movesOpenAndClose = false
         let frame = NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size)
         c.apply(.open(model: try Self.golden("v1-empty.json"), frame: frame, side: side, parented: false))
         let panel = try XCTUnwrap(c.panel)
@@ -181,19 +207,92 @@ final class QuickPanelRenderTests: XCTestCase {
             panel.contentView?.layoutSubtreeIfNeeded()
         }
         c.apply(.update(model))
+        if cursor {
+            c.apply(.focusBox(true))
+            // The caret blinks: it is not in the image.
+            (view.askField.currentEditor() as? NSTextView)?.insertionPointColor = .clear
+        }
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
         layerTree(try XCTUnwrap(view.layer)).forEach { $0.removeAllAnimations() }
         // AppKit's own drawing of the view tree, at 2x whatever the screen: CARenderer on the
         // view's layer draws image views' contents upside down.
-        let rep = try XCTUnwrap(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(size.width * OffscreenRender.scale),
-            pixelsHigh: Int(size.height * OffscreenRender.scale), bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        rep.size = size
-        view.cacheDisplay(in: view.bounds, to: rep)
+        func drawn() throws -> NSBitmapImageRep {
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(size.width * OffscreenRender.scale),
+                pixelsHigh: Int(size.height * OffscreenRender.scale), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            rep.size = size
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return rep
+        }
+        // The image is the second drawing: hidden after a first one, the inner views stay out of it;
+        // hidden before any, the labels still came out twice (run 51733878450; why is not known).
+        _ = try drawn()
+        Self.paintTextOnce(view)
+        let rep = try drawn()
+        try seen(view)
         c.apply(.close(cause: 0))
         return try XCTUnwrap(rep.cgImage)
+    }
+
+    /// AppKit's `cacheDisplay` paints a label's text twice (#1501): the label paints it, and so does
+    /// a view of AppKit's own inside it, so text of 55% comes out at 80%. The screen has it once.
+    /// Those inner views are hidden for the image, a button's title being such a label too; the box
+    /// that has the cursor keeps its editor.
+    private static func paintTextOnce(_ view: NSView) {
+        for part in view.subviews {
+            if let label = part as? NSTextField, label.currentEditor() == nil {
+                label.subviews.forEach { $0.isHidden = true }
+            } else {
+                paintTextOnce(part)
+            }
+        }
+    }
+
+    /// `color` drawn over the grey `under` (0 to 1), as a level of 255.
+    private static func level(_ color: NSColor, over under: CGFloat) -> Int {
+        Int(((color.redComponent * color.alphaComponent + under * (1 - color.alphaComponent)) * 255).rounded())
+    }
+
+    /// AC-11, #1501: a row's title and the grey texts (a label, a button's title, the ask box's
+    /// placeholder) are drawn in their token's colour, not a lighter one: the brightest pixel in
+    /// each one's place is the token over what is behind it.
+    func testTheTextHasItsTokensColour() throws {
+        var places: [(name: String, rect: CGRect)] = []
+        let image = try render(try Self.todo(), size: Self.sizes[0].size) { view in
+            let sprint = try XCTUnwrap(view.rowList.row("task:16"))
+            let review = try XCTUnwrap(view.rowList.row("waiting:connector:gmail")?.buttons["review"])
+            for (name, part) in [
+                ("title", sprint.titleLabel), ("note", sprint.noteLabel), ("button", review),
+                ("placeholder", view.askField),
+            ] as [(String, NSView)] {
+                let r = part.convert(part.bounds, to: view)
+                places.append((name, CGRect(
+                    x: r.minX, y: view.isFlipped ? r.minY : view.bounds.height - r.maxY,
+                    width: r.width, height: r.height)))
+            }
+        }
+        let panel = Tokens.Color.contentBg.redComponent
+        let box = CGFloat(Self.level(Tokens.Color.fill, over: panel)) / 255
+        let want = [
+            "title": Self.level(Tokens.Color.label, over: panel),
+            "note": Self.level(Tokens.Color.labelSecondary, over: panel),
+            "button": Self.level(Tokens.Color.labelSecondary, over: panel),
+            "placeholder": Self.level(Tokens.Color.labelSecondary, over: box),
+        ]
+        let pixels = OffscreenRender.pixels(image)
+        for (name, rect) in places {
+            let r = rect.applying(.init(scaleX: OffscreenRender.scale, y: OffscreenRender.scale))
+                .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            var brightest = 0
+            for y in Int(r.minY)..<Int(r.maxY) {
+                for x in Int(r.minX)..<Int(r.maxX) {
+                    brightest = max(brightest, Int(pixels[(y * image.width + x) * 4]))
+                }
+            }
+            XCTAssertEqual(Double(brightest), Double(try XCTUnwrap(want[name])), accuracy: 6, name)
+        }
     }
 
     /// AC-11: each To do state at each size matches its reference within the tolerance.
@@ -203,7 +302,7 @@ final class QuickPanelRenderTests: XCTestCase {
         for c in try Self.renders() {
             for s in Self.sizes {
                 let name = "panel-\(c.name)-\(s.name).png"
-                let image = try render(c.model, size: s.size, before: c.before, reduced: c.reduced)
+                let image = try render(c.model, size: s.size, before: c.before, reduced: c.reduced, cursor: c.cursor)
                 try OffscreenRender.writeOut(image, name)
                 if OffscreenRender.record {
                     try OffscreenRender.write(image, reference: name)
@@ -255,18 +354,17 @@ final class QuickPanelRenderTests: XCTestCase {
         ("top-left", 1), ("top-right", 3), ("bottom-left", 4), ("bottom-right", 6),
     ]
 
-    /// A hop from Hyper's up-left to its up-right: its start (sliding out on the old side,
-    /// halfway), middle (sliding in on the new side, halfway) and end (at rest on the new side).
+    /// A hop from Hyper's up-left to its up-right, on the new side all along (#1441): its start (a
+    /// quarter in), middle (halfway in) and end (at rest).
     private static let hopTimes: [(name: String, t: TimeInterval)] = [
-        ("start", QuickPanelHop.out / 2), ("middle", QuickPanelHop.out + QuickPanelHop.into / 2),
-        ("end", QuickPanelHop.out + QuickPanelHop.into),
+        ("start", QuickPanelHop.into / 4), ("middle", QuickPanelHop.into / 2), ("end", QuickPanelHop.into),
     ]
 
-    /// The hop at `t` as the screen shows it: the panel at rest on the side it is on then, drawn at
-    /// the hop's opacity and moved away from Hyper inside the panel's own window, which clips it.
+    /// The hop at `t` as the screen shows it: the panel at rest on its new side, drawn at the
+    /// hop's opacity and moved away from Hyper inside the panel's own window, which clips it.
     private func hopFrame(_ t: TimeInterval, size: CGSize) throws -> CGImage {
         let look = QuickPanelHop.look(at: t)
-        let side: UInt8 = look.arrived ? 3 : 1
+        let side: UInt8 = 3
         let image = try render(try Self.todo(), size: size, side: side)
         let away = QuickPanelHop.away(from: 1, to: 3, on: side)
         let context = try XCTUnwrap(CGContext(

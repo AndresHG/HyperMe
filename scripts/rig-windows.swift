@@ -7,6 +7,8 @@
 //       the others. A window's name is visible only to a process
 //       allowed to record the screen: on a hosted runner the job's shell is (the image grants
 //       bash), so the names of the app's windows are read.
+//   rig-windows screens
+//       Each screen's frame, `x,y,WxH` in points from the main screen's top left, main screen first.
 //   swift scripts/rig-windows.swift pointer
 //       `pointer X Y left up` (or `down`): the pointer, top-left points as the list's, and whether
 //       the window server has the left button pressed.
@@ -14,10 +16,12 @@
 //       The number of distinct colours in the image, below its top SKIP_TOP points (a window's
 //       title bar; the image's own scale is read from its width against the window's, so give
 //       points): a window whose page never drew is one or two flat colours there.
-//   swift scripts/rig-windows.swift compare CAPTURE.png APPROVED.png
+//   swift scripts/rig-windows.swift compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...]
 //       One line for scripts/rig-live-lib.sh's look_verdict (spec 671 AC-31): `diff N TOTAL`, the
 //       pixels whose red, green, blue or alpha differ by more than 24 of 255, of all; `size WxH
 //       WxH` when the two differ in size; `no-capture` or `no-approved` when one cannot be read.
+//       With the window's WIDTH in points, the rectangles after it (points from its top left) are
+//       left out of both images and of the total.
 //   swift scripts/rig-windows.swift words FILE.png…
 //       The words macOS's own text recogniser reads in each image, one line an image (#1233: the countdown in
 //       Hyper's pill). The image is read four times larger: the digits are 13 points tall.
@@ -95,23 +99,30 @@ func rgba(_ path: String) -> (pixels: [UInt8], width: Int, height: Int)? {
     return (pixels, width, height)
 }
 
-func compare(_ capture: String, _ approved: String) {
+/// `ignored`: rectangles left out of both images, in points of a window `width` points wide.
+func compare(_ capture: String, _ approved: String, width: Double = 0, ignored: [CGRect] = []) {
     guard let a = rgba(capture) else { print("no-capture"); return }
     guard let b = rgba(approved) else { print("no-approved"); return }
     guard a.width == b.width, a.height == b.height else {
         print("size \(a.width)x\(a.height) \(b.width)x\(b.height)")
         return
     }
+    let scale = width > 0 ? Double(a.width) / width : 1
+    let left = ignored.map { $0.applying(CGAffineTransform(scaleX: scale, y: scale)) }
     var differing = 0
-    var i = 0
-    while i < a.pixels.count {
+    var compared = 0
+    var i = -4
+    while i + 4 < a.pixels.count {
+        i += 4
+        let at = CGPoint(x: i / 4 % a.width, y: i / 4 / a.width)
+        if left.contains(where: { $0.contains(at) }) { continue }
+        compared += 1
         for c in 0..<4 where abs(Int(a.pixels[i + c]) - Int(b.pixels[i + c])) > 24 {
             differing += 1
             break
         }
-        i += 4
     }
-    print("diff \(differing) \(a.width * a.height)")
+    print("diff \(differing) \(compared)")
 }
 
 func colours(_ path: String, skipTop: Int) {
@@ -257,6 +268,11 @@ func frames(pid: Int, seconds: Double, out: String) {
 let arguments = CommandLine.arguments
 switch arguments.count > 1 ? arguments[1] : "" {
 case "list": list()
+case "screens":
+    let main = NSScreen.screens.first?.frame.height ?? 0
+    for f in NSScreen.screens.map(\.frame) {
+        print("\(Int(f.minX)),\(Int(main - f.maxY)),\(Int(f.width))x\(Int(f.height))")
+    }
 case "pointer": pointer()
 case "frames" where arguments.count == 5:
     guard let pid = Int(arguments[2]), let seconds = Double(arguments[3]), seconds > 0 else {
@@ -268,7 +284,11 @@ case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
 case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
 case "words" where arguments.count >= 3: arguments.dropFirst(2).forEach(words)
 case "compare" where arguments.count == 4: compare(arguments[2], arguments[3])
+case "compare" where arguments.count > 5:
+    let rects = arguments[5...].map { $0.split(separator: ",").compactMap { Double($0) } }
+    guard let width = Double(arguments[4]), width > 0, rects.allSatisfy({ $0.count == 4 }) else { exit(2) }
+    compare(arguments[2], arguments[3], width: width, ignored: rects.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | pointer | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | screens | pointer | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
     exit(2)
 }

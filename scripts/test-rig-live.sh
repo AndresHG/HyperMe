@@ -1229,6 +1229,22 @@ good_folder() {
       echo yes > "$d/gone"
       s5_state 1 1 0,0 5 > "$d/after.state"
       ;;
+    ways)
+      for n in shortcut drag hidden draft returned; do
+        mkdir -p "$d/$n"
+        cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
+        echo yes | tee "$d/$n/gone" > "$d/$n/back"
+        s5_state 1 1 0,0 5 > "$d/$n/after.state"
+      done
+      ;;
+    again)
+      for n in 1 3 5 7; do echo "$n window=yes rust=true hyper=true"; done > "$d/rounds.txt"
+      for n in 2 4 6 8; do echo "$n window=no rust=false hyper=false"; done >> "$d/rounds.txt"
+      echo yes > "$d/gone"
+      printf '{"id":"ask","value":"","focused":true}\n' > "$d/box.jsonl"
+      s5_state 1 1 0,0 5 > "$d/before.state"
+      s5_state 1 1 1,0 6 > "$d/after.state"
+      ;;
   esac
 }
 # s5_case <want 0|1|3> <name> <check> <verdict> [<shell that breaks the folder, in it>]
@@ -1287,6 +1303,27 @@ s5_case 3 "5.5: no panel opened is not measured" outside panel_click_outside_ver
 s5_case 1 "5.5: the panel still open after the click is red" outside panel_click_outside_verdict 'rm gone'
 s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
 s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
+
+s5_case 3 "5.5: a caret at the start of an empty field is not measured" outside panel_click_outside_verdict "s5_state 1 1 0,0 0 > after.state"
+s5_case 0 "#1256: a click outside closes the panel after each way of opening it" ways panel_outside_ways_verdict
+s5_case 3 "#1256: a way that was not run is not measured" ways panel_outside_ways_verdict 'rm hidden/opened.jsonl'
+s5_case 1 "#1256: the panel left open after one way is red" ways panel_outside_ways_verdict 'rm drag/gone'
+s5_case 1 "#1256: a drag that closes the panel is red" ways panel_outside_ways_verdict 'touch drag/dragged-shut'
+s5_case 3 "#1256: a caret at the start of an empty field is not measured" ways panel_outside_ways_verdict 's5_state 1 1 0,0 0 > hidden/after.state'
+s5_case 1 "#1256: a way that is red is red though another was not run" ways panel_outside_ways_verdict 'rm shortcut/gone hidden/opened.jsonl'
+s5_case 1 "#1256: a Draft that did not come back is red" ways panel_outside_ways_verdict 'rm returned/back'
+s5_case 0 "#1271: after Esc and a click on Hyper the window, Rust and Hyper agree, each round" again panel_again_verdict
+s5_case 3 "#1271: no panel opened is not measured" again panel_again_verdict 'rm opened.jsonl'
+s5_case 3 "#1271: a panel that opened again in only one round is not measured" again panel_again_verdict 'sed -i.bak "2,8s/window=yes rust=true hyper=true/window=no rust=false hyper=false/" rounds.txt'
+s5_case 1 "#1271: ⌥Space at the end without the cursor in the box is red" again panel_again_verdict "echo '{\"id\":\"ask\",\"focused\":false}' > box.jsonl"
+s5_case 1 "#1271: no window while Rust holds the panel for open is red" again panel_again_verdict 'sed -i.bak "3s/window=yes/window=no/" rounds.txt'
+s5_case 1 "#1271: a window Rust holds for closed is red" again panel_again_verdict 'sed -i.bak "3s/rust=true/rust=false/" rounds.txt'
+s5_case 1 "#1271: Hyper told of a panel that is not open is red" again panel_again_verdict 'sed -i.bak "6s/hyper=false/hyper=true/" rounds.txt'
+s5_case 1 "#1271: a round not read is red" again panel_again_verdict 'sed -i.bak 8d rounds.txt'
+s5_case 1 "#1271: an answer that could not be read is red" again panel_again_verdict 'sed -i.bak "6s/rust=false/rust=/" rounds.txt'
+s5_case 1 "#1271: a panel that does not close at the end is red" again panel_again_verdict 'rm gone'
+s5_case 1 "#1271: a letter that did not reach the fixture at the end is red" again panel_again_verdict "s5_state 1 1 0,0 5 > after.state"
+s5_case 1 "#1271: the fixture not key at the end is red" again panel_again_verdict "s5_state 1 0 1,0 6 > after.state"
 
 # Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
 pastes() { # <setup in the folder>: the verdict on a good folder after it
@@ -1544,6 +1581,9 @@ verdict_for() {
     paste_lands) echo paste_verdict ;;
     secure_field_is_silent) echo secure_verdict ;;
     native_look) echo look_verdict ;;
+    panel_look) echo look_verdict ;;
+    panel_draft_follows_hyper) echo draft_follows_verdict ;;
+    panel_open_ms) echo panel_open_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
@@ -1553,6 +1593,8 @@ verdict_for() {
     panel_follows_reset_position) echo reset_verdict ;;
     panel_idle_waits_for_the_pointer) echo idle_pointer_verdict ;;
     panel_resizes_from_the_grip) echo grip_verdict ;;
+    panel_hops_when_unusable) echo hop_verdict ;;
+    panel_fades_out) echo fade_verdict ;;
     panel_tab_click) echo tab_click_verdict ;;
     panel_paste_again) echo paste_again_verdict ;;
     panel_double_click_opens_history) echo double_click_verdict ;;
@@ -1567,6 +1609,8 @@ verdict_for() {
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
+    panel_click_outside_every_way) echo panel_outside_ways_verdict ;;
+    panel_closes_and_opens_again) echo panel_again_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_dictation_pastes_while_busy) echo panel_busy_paste_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
@@ -1659,6 +1703,90 @@ none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.ta
 expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
 
 # --- AC-31: the native look ----------------------------------------------------------------------
+# #1251: one round on the runner's 1024 pt screen: the panel beside Hyper at 212 spans 268 to 688,
+# and a Draft beside Hyper at home, 512, spans 302 to 722.
+follows() { # <Draft's x> <the notes, comma separated> [<panel's old x>]
+  rm -rf "$scratch/follows" && mkdir "$scratch/follows"
+  printf '{"role":"AXWindow","frame":[%s,100,420,520]}\n' "${3:-268}" > "$scratch/follows/1-panel.jsonl"
+  echo "$2" | jq -Rc --argjson x "$1" 'split(",") | map({what: ., x: $x, y: 100, w: 420, h: 520})' > "$scratch/follows/1-log.json"
+  echo "512 700" > "$scratch/follows/1-hyper.txt"
+  draft_follows_verdict "$scratch/follows"
+}
+status_is 0 "#1251: a Draft beside Hyper's new place is green" follows 302 hyper_moved,closed,draft
+status_is 1 "#1251: a Draft at the panel's old place is red" follows 268 hyper_moved,closed,draft
+status_is 3 "#1251: a Draft that opened before Hyper moved is not measured" follows 302 closed,draft,hyper_moved
+status_is 3 "#1251: a Draft that opened once the panel had followed is not measured" follows 302 hyper_moved,place,closed,draft
+status_is 3 "#1251: no Draft is not measured" follows 302 hyper_moved,closed
+status_is 3 "#1251: an old place centred on Hyper's new one is not measured" follows 302 hyper_moved,closed,draft 302
+# AC-13: every start's opens in a file of its own, its first one apart.
+opens() { # <web|native> <first of each start> <each of the rest, by turns...>
+  local side=$1 first=$2 s n
+  shift 2
+  for ((s = 1; s <= OPEN_MS_STARTS; s++)); do
+    echo "$first" > "$scratch/open-ms-$side-$s.tsv"
+    for ((n = 0; n < OPEN_MS_OPENS; n++)); do
+      set -- "$@" "$1"
+      echo "$1" >> "$scratch/open-ms-$side-$s.tsv"
+      shift
+    done
+  done
+}
+open_case() {
+  status_is "$1" "$2" panel_open_verdict "$scratch"
+  cp "$scratch/out" "$scratch/said"
+}
+says() { grep -qF "$1" "$scratch/said"; } # what the last open_case printed
+opens web 150.0 50.0 60.0
+opens native 120.0 45.0 55.0
+open_case 0 "AC-13: the native panel faster than the web one is green"
+opens native 120.0 66.6 76.6
+open_case 0 "AC-13: slower by less than a frame is green"
+expect 0 "AC-13: a green one prints both medians" says "ordinary opens, 60 each: web median 55.0 ms, native 71.6"
+expect 0 "AC-13: and the difference with its interval" says "native slower by 16.6 ms (95% interval "
+opens native 120.0 66.8 76.8
+open_case 1 "AC-13: slower by more than a frame is red"
+expect 0 "AC-13: a red one prints the difference too" says "native slower by 16.8 ms (95% interval "
+opens native 900.0 45.0 55.0
+open_case 0 "AC-13: a slow first open is not red"
+expect 0 "AC-13: a slow first open is printed" says "first opens, 6 each, not judged: web median 150.0 ms, native 900.0"
+opens native 120.0 45.0 55.0
+sed -i.bak '$d' "$scratch/open-ms-native-4.tsv"
+open_case 1 "AC-13: one open too few is red"
+expect 0 "AC-13: and names its start" says "native, start 4: 10 of 11 opens timed"
+opens native 120.0 45.0 55.0
+rm "$scratch/open-ms-native-6.tsv"
+open_case 1 "AC-13: a start with no times is red"
+expect 0 "AC-13: and names it" says "native, start 6: 0 of 11 opens timed"
+opens native 120.0 45.0 55.0
+sed -i.bak '$s/.*/x/' "$scratch/open-ms-native-2.tsv"
+open_case 1 "AC-13: a time that is no number is red"
+expect 0 "AC-13: and its start does not count" says "native, start 2: 0 of 11 opens timed"
+enough_opens() { [ $((OPEN_MS_STARTS * OPEN_MS_OPENS)) -ge 60 ] && [ "$OPEN_MS_STARTS" -ge 6 ]; }
+expect 0 "AC-13 (the coordinator, 25 December 2026): at least 60 ordinary opens and 6 first ones a side" enough_opens
+open_order() { [ "$(for s in 1 2 3 4; do open_sides "$s"; done | paste -sd ' ' -)" = "web native native web web native native web" ]; }
+expect 0 "AC-13: the two panels take turns, and turns at going first" open_order
+printf 'click\t1000000\ndrawn panel\t21500000\ndrawn panel\t30000000\nclick\t40000000\nclick\t50000000\ndrawn panel\t60000000\n' > "$scratch/marks.tsv"
+marks_named() { # the names run 2g reads are the ones the app writes
+  grep -qF 'DrawnMark.write("drawn panel"' "$here/crates/hyperme-platform/swift/HyperMeBubble/Sources/HyperMeBubble/QuickPanelController.swift" &&
+    grep -qF 'mark("click")' "$here/app/src-tauri/src/native_bubble.rs" &&
+    grep -qF 'mark="drawn panel"' "$here/scripts/rig-live.sh" && grep -qF 'mark="drawn sheet"' "$here/scripts/rig-live.sh"
+}
+expect 0 "AC-13: the marks run 2g reads are the ones the app writes" marks_named
+if [ "$(open_times "$scratch/marks.tsv" "drawn panel" | paste -sd ' ' -)" = "20.5 10.0" ]; then pass "AC-13: each click to the first frame after it"; else fail "AC-13: each click to the first frame after it"; fi
+cat > "$scratch/look.jsonl" <<'EOF'
+{"role":"AXWindow","frame":[500,100,420,520]}
+{"id":"date","frame":[512,110,180,20]}
+{"id":"open-home","frame":[800,108,108,24]}
+{"id":"row:event:e1","frame":[508,180,404,56]}
+{"id":"join:event:e1","frame":[850,198,50,28]}
+{"id":"row:mail:m1","frame":[508,260,404,84]}
+EOF
+ignored_is() { [ "$(panel_look_ignored "$scratch/look.jsonl")" = "$1" ]; }
+expect 0 "AC-12: the date, the event's words and the mail's age are left out" ignored_is "420 12,10,288,20 8,80,342,56 316,160,96,28"
+sed -i.bak '/"date"/d' "$scratch/look.jsonl"
+expect 1 "AC-12: a tree without the date says nothing" panel_look_ignored "$scratch/look.jsonl"
+printf 'panel diff 400 100000\n' > "$scratch/look.txt"
+status_is 1 "AC-12: the panel has a tighter limit" look_verdict "$scratch/look.txt" panel 3
 # look_verdict <results>: one line a window, `<name> <result>` as rig-live.sh writes it from
 # `rig-windows.swift compare`: `diff <differing> <total>`, `size <capture> <approved>`,
 # `no-capture` or `no-approved`.
@@ -2177,6 +2305,62 @@ by_id() {
 expect 0 "5.3: the grip's own element, when the panel names one, is where the pointer goes" by_id
 toward_hyper() { [ "$(toward "538 438" "960 1000" 40)" = "578 478" ] && [ "$(toward "1400 438" "960 1000" 40)" = "1360 478" ]; }
 expect 0 "5.3: the grip's drag goes 40 pt toward Hyper on each axis" toward_hyper
+
+# #1239 AC-6: on the runner's usable area, the panel made very tall then very wide and dropped.
+hop_case() { # <want status> <name> <shell that breaks the folder>
+  local d="$scratch/hop" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  win 302 80 420 520 | tee "$d/tall-opened.jsonl" > "$d/wide-opened.jsonl"
+  win 302 43 420 549 > "$d/tall-made.jsonl"
+  echo "512 150" > "$d/tall-hyper.txt"
+  win 302 206 420 490 > "$d/tall-dropped.jsonl"
+  win 12 176 862 520 > "$d/wide-made.jsonl"
+  echo "250 648" > "$d/wide-hyper.txt"
+  win 306 176 706 520 > "$d/wide-dropped.jsonl"
+  printf '# usable 0 31 1024 677\n' | tee "$d/tall-frames.tsv" > "$d/wide-frames.tsv"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  hop_verdict "$d" > "$scratch/hop.out" 2>&1 || got=$?
+  [ "$got" = "$1" ] && { [ -z "$2" ] || grep -qF "$2" "$scratch/hop.out"; }
+}
+expect 0 "#1239: both dropped on the other side, usable and inside the margin, is green" hop_case 0 ""
+expect 0 "#1239: a very tall panel left a strip above Hyper is red" hop_case 1 "tall: dropped, the panel is 420 by 51" "win 302 43 420 51 > tall-dropped.jsonl"
+expect 0 "#1239: a very wide panel left where it was, off the screen, is red" hop_case 1 "wide: dropped at -668 176 862 520, the panel passes the margin" "win -668 176 862 520 > wide-dropped.jsonl"
+expect 0 "#1239: usable but over the old side is red" hop_case 1 "not on the other side" "win 80 206 420 490 > wide-dropped.jsonl"
+expect 0 "#1239: no panel after the drop is red" hop_case 1 "tall: no panel read after the drop" "rm tall-dropped.jsonl"
+expect 0 "#1239: the grip's drag that made no panel to read is red" hop_case 1 "wide: no panel read after the grip" "rm wide-made.jsonl"
+expect 0 "#1239: a panel the other side holds whole is not measured" hop_case 3 "was made 420 pt" "win 12 176 420 520 > wide-made.jsonl"
+expect 0 "#1239: Hyper dropped where the old side is still usable is not measured" hop_case 3 "still has" "echo '512 560' > tall-hyper.txt"
+expect 0 "#1239: a red one beside one not measured is red" hop_case 1 "tall: dropped" "win 302 43 420 51 > tall-dropped.jsonl; rm wide-frames.tsv"
+expect 0 "#1239: a panel that never opened is not measured" hop_case 3 "never opened" "rm tall-opened.jsonl wide-opened.jsonl"
+expect 0 "#1239: a panel that did not open for the wide one is not measured, not red" hop_case 3 "wide: not measured: the panel never opened" "rm wide-*"
+expect 0 "#1239: a panel that touches Hyper, without the 8 pt gap, is red" hop_case 1 "not on the other side" "win 302 198 420 490 > tall-dropped.jsonl"
+
+# --- #1243: the panel fades out (fade_verdict) ---
+fade_case() { # <want status> <words> <last frame with the panel, ms> [shell that breaks the folder]
+  local d="$scratch/fade" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  awk -v last="$3" 'BEGIN {
+    print "# usable 0 31 1024 677\n# clock 1000000"
+    for (t = 0; t <= 3000; t += 16) print t "\t464\t600\t96\t96\t" (t <= last ? "302\t80\t420\t520" : "-\t-\t-\t-")
+    print "# cost samples=188"
+  }' > "$d/frames.tsv"
+  echo '[{"what":"placed","at":1000100},{"what":"closed","at":1001000}]' > "$d/log.json"
+  if [ -n "${4:-}" ]; then (cd "$d" && eval "$4"); fi
+  fade_verdict "$d" > "$scratch/fade.out" 2>&1 || got=$?
+  [ "$got" = "$1" ] && grep -qF "$2" "$scratch/fade.out"
+}
+expect 0 "#1243: a panel gone 136 ms after its close is green" fade_case 0 "for 136 ms" 1140
+expect 0 "#1243: a panel gone at once is red" fade_case 1 "it did not fade" 1010
+expect 0 "#1243: a panel that lingers is red" fade_case 1 "over 500" 1700
+expect 0 "#1243: a panel that never left is red" fade_case 1 "still on screen" 3000
+expect 0 "#1243: a fade with no samples as it ends is not measured, not red" fade_case 3 "no frame from" 1140 "awk -F'\\t' '/^#/ || \$1 < 1060 || \$1 > 1150' frames.tsv > f; mv f frames.tsv"
+expect 0 "#1243: a click so late that the sampling ends in the fade is not measured" fade_case 3 "the frames end" 1070 "awk -F'\\t' '/^#/ || \$1 < 1070' frames.tsv > f; mv f frames.tsv"
+expect 0 "#1243: a click that closed nothing is red" fade_case 1 "did not close" 3000 "echo '[]' > log.json"
+expect 0 "#1243: a panel in no frame is not measured" fade_case 3 "in none" -1
+expect 0 "#1243: no frames is not measured" fade_case 3 "never opened" 1140 "rm frames.tsv"
+expect 0 "#1243: frames with no clock are not measured" fade_case 3 "no clock" 1140 "grep -v clock frames.tsv > f; mv f frames.tsv"
 
 # Live run 51259004857: both tries posted the calendar flick and the page saw no wheel event. The
 # morning card can lie over Home's middle: run 2f dismisses it before each flick, and names any
