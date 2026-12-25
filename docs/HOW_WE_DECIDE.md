@@ -92,6 +92,8 @@ lines what is being built before building tooling or a simulator for it.
 
 - Say what a paid run is for and roughly what it costs before it starts; the coordinator holds
   what the owner has already agreed to, in private notes, because it changes.
+- The plan of a paid run lists, for each model, which key pays and roughly how much, before the
+  owner's yes. `CLAUDE.md`, "Working rules", says what OpenRouter may pay for.
 - References, labels and judging can be done by a strong model in a Claude session. The app's own
   keys are for runs where the app's real path, its speed or its cost is what is measured. A
   session says nothing about either of those two.

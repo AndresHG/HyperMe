@@ -268,6 +268,31 @@ fn config(path: Option<&Path>) -> Result<(Config, String), String> {
     }
 }
 
+/// Refuses a closed model on OpenRouter (`hyperme_core::own_runs`) among the endpoint and model
+/// pairs a run will call, before any key is read.
+fn check_models<'a>(calls: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<(), String> {
+    calls
+        .into_iter()
+        .try_for_each(|(endpoint, model)| hyperme_core::own_runs::check_endpoint(endpoint, model))
+}
+
+/// [`check_models`] for the cleanup model and its fallback.
+fn check_cleanup(config: &Config) -> Result<(), String> {
+    let fallback = config.cleanup_fallback();
+    check_models(
+        std::iter::once(&config.cleanup)
+            .chain(&fallback)
+            .map(|c| (c.endpoint.as_str(), c.model.as_str())),
+    )
+}
+
+/// [`check_models`] for the email task's model and the judge, a provider and a model.
+fn check_mail(config: &Config, judge: Option<(&str, &str)>) -> Result<(), String> {
+    let email = config.task(hyperme_core::config::Task::Email);
+    let judge = judge.and_then(|(id, model)| Some((config.provider(id)?.endpoint.as_str(), model)));
+    check_models(std::iter::once((email.endpoint.as_str(), email.model.as_str())).chain(judge))
+}
+
 /// A provider's key from the environment, or from the app's keychain entry. Never printed.
 fn key(provider: &str) -> Result<String, String> {
     let var = format!("{}_API_KEY", provider.to_uppercase().replace('-', "_"));
@@ -368,6 +393,7 @@ fn edit(o: &Options) -> Result<(), String> {
     set::check_location(dir)?;
     let samples = edits::load(dir, &o.only)?;
     let (config, config_from) = config(o.config.as_deref())?;
+    check_cleanup(&config)?;
     let editor = hyperme_providers::any::cleanup_with_fallback(&config, &EnvOrKeychain(&config))
         .map_err(|e| e.message)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -452,6 +478,11 @@ fn mail(o: &Options) -> Result<(), String> {
     if let Some(m) = &o.judge_model {
         eprintln!("Judge: {judge_provider} `{m}`");
     }
+    let judge = o
+        .judge_model
+        .as_deref()
+        .map(|m| (judge_provider.as_str(), m));
+    check_mail(&config, judge)?;
     if o.dry_run {
         return Ok(());
     }
@@ -615,6 +646,7 @@ fn run(o: &Options) -> Result<(), String> {
     };
     // The app's own builders, fallbacks included, so a replay times the path a dictation takes
     // (specs/96, AC-15).
+    check_cleanup(&config)?;
     let cleanup = hyperme_providers::any::cleanup_with_fallback(&config, &EnvOrKeychain(&config))
         .map_err(|e| e.message)?
         .with_dictionary(&dictionary.prompt_line(config.dictation.dictionary_prompt_cap as usize));
@@ -998,6 +1030,44 @@ mod tests {
     fn pasted_names_its_file() {
         let o = Options::parse(&args("--set x --pasted p.json")).unwrap();
         assert_eq!(o.pasted, Some(PathBuf::from("p.json")));
+    }
+
+    /// Owner's rule of 24 December 2026: a config whose cleanup or its fallback is a closed model
+    /// on OpenRouter is refused; an open-weight one, and the built-in config, are not.
+    #[test]
+    fn a_closed_cleanup_model_on_openrouter_is_refused() {
+        use hyperme_core::config::{DEFAULT_CONFIG, Role, choose_provider, set_fallback};
+        let path = Path::new("config.toml");
+        let on = |model: &str| {
+            let text = choose_provider(DEFAULT_CONFIG, Role::Cleanup, "openrouter", model).unwrap();
+            check_cleanup(&Config::parse(&text, path).unwrap())
+        };
+        assert!(on("openai/gpt-6-luna").is_err());
+        assert_eq!(on("openai/gpt-oss-20b"), Ok(()));
+        assert_eq!(check_cleanup(&Config::default()), Ok(()));
+        let fallback = Some(("openrouter", "openai/gpt-6-luna"));
+        let text = set_fallback(DEFAULT_CONFIG, Role::Cleanup, fallback).unwrap();
+        assert!(check_cleanup(&Config::parse(&text, path).unwrap()).is_err());
+    }
+
+    /// The same rule for `mail`: a closed email model or a closed judge on OpenRouter is refused;
+    /// open ones, and a closed judge on its own API, are not.
+    #[test]
+    fn a_closed_email_model_or_judge_on_openrouter_is_refused() {
+        use hyperme_core::config::{DEFAULT_CONFIG, Task, choose_task_model};
+        let (closed, open) = ("openai/gpt-6-luna", "openai/gpt-oss-20b");
+        let email = |model: &str| {
+            let text =
+                choose_task_model(DEFAULT_CONFIG, Task::Email, "openrouter", model, None).unwrap();
+            Config::parse(&text, Path::new("config.toml")).unwrap()
+        };
+        assert!(check_mail(&email(closed), None).is_err());
+        assert!(check_mail(&email(open), Some(("openrouter", closed))).is_err());
+        assert_eq!(check_mail(&email(open), Some(("openrouter", open))), Ok(()));
+        assert_eq!(
+            check_mail(&email(open), Some(("openai", "gpt-6-luna"))),
+            Ok(())
+        );
     }
 
     /// Spec 671 AC-10 (issue 753): `--input-delay-ms N` is read as N ms; without the replay
