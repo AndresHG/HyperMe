@@ -227,10 +227,13 @@ impl Ear {
     }
 }
 
+/// From when to when; with no end while it goes on.
+type Span = (At, Option<At>);
+
 /// When the user dictates (R-23). The dictation holds one clone and the capture another; both
 /// calls only write down a moment of the capture's clock.
 #[derive(Debug, Clone, Default)]
-pub struct Dictating(Arc<Mutex<Vec<(At, Option<At>)>>>);
+pub struct Dictating(Arc<Mutex<Vec<Span>>>);
 
 impl Dictating {
     fn times(&self) -> MutexGuard<'_, Vec<(At, Option<At>)>> {
