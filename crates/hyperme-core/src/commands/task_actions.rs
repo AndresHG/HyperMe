@@ -436,12 +436,7 @@ fn times(
 
 /// The due date `by` says in a command with "remind me". "Para las 5" may be 5:00, as due times are
 /// read, or 17:00, as reminders are: the model's value says which, and with none it is not known.
-fn deadline(
-    by: &str,
-    iso: Option<&str>,
-    now: PrimitiveDateTime,
-    rules: &DayRules,
-) -> Option<Due> {
+fn deadline(by: &str, iso: Option<&str>, now: PrimitiveDateTime, rules: &DayRules) -> Option<Due> {
     let words = remind::date_of(by);
     let read = |reading| dates::resolve_on(&words, now, rules, reading);
     if let Some(said) = read(Reading::Task).filter(|said| read(Reading::Event) == Some(*said)) {
