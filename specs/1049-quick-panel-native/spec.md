@@ -883,7 +883,10 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   window but Hyper and the panel, stopped by its pid): idle memory and CPU with Hyper alone, with
   the panel never opened, open 100 s, and 30 s after it closes, the panel opened by Rust with no
   posted event. The same for today's web panel in slice 0. No pointer or key event is posted in
-  this slot. [needs his Mac: M] [record: docs/results/<date>-quick-panel-native-memory.md]
+  this slot. *(the coordinator, 25 December 2026)* This holds the release of 0.3.5, not the merge of
+  the switch: it is measured on the candidate, on his Mac only for what a hosted one cannot tell
+  (step N-7 of 0.3.5, #1458). A number over its limit is not released before the coordinator has seen it.
+  [needs his Mac: M] [record: docs/results/<date>-quick-panel-native-memory.md]
 - AC-14a (R-18, R-19 on the owner's 120 Hz display): 20 opens and a 10 s drag recorded at 120 Hz,
   with the offset of R-19 measured, run only in a screen slot the coordinator hands out from the
   screen queue, with the owner told first, since the drag moves his real pointer. [needs his Mac:
@@ -942,6 +945,9 @@ checks are green.
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its
 own pull request, and every row is closed before slice 7 turns the native panel on for the user.
+*(the coordinator, 25 December 2026)* The seven rows of slice 6 do not hold slice 7's merge: they stay
+open until their mutants runs, on hosted Macs after 0.3.5. Beside each row, issue 1107 says what the
+live checks and a reading show until then.
 
 Until slice 7, the native panel was used only when the app started with `HYPERME_NATIVE_PANEL=1`, so
 no slice shipped an unfinished panel to the owner. Slice 7 makes it the default and `0` the way back
