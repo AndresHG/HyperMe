@@ -62,7 +62,7 @@ impl std::fmt::Display for StoreError {
             Self::NoFolder => write!(f, "the knowledge folder is not there"),
             Self::NotOurs(name) => write!(
                 f,
-                "your folder {name} has other files in it, and HyperMe keeps what it knows in a folder of that name. Move or rename yours first"
+                "there is already a folder named {name}, in capitals or not, with other files in it. HyperMe keeps what it knows in a folder of that name: move or rename yours first"
             ),
             Self::ReadOnly => write!(f, "another Mac writes this knowledge folder"),
             Self::NotAPage(path) => write!(f, "{path} is not a page of the knowledge folder"),

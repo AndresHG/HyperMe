@@ -342,6 +342,8 @@ fn a_folder_with_other_files_is_left_alone() {
     let (root, mac) = (dir.join("HyperMe"), dir.join("mac"));
     std::fs::create_dir_all(root.join("people")).unwrap();
     std::fs::write(root.join("README.md"), "theirs").unwrap();
+    // Only a folder of that name marks HyperMe's own.
+    std::fs::write(root.join(".hyperme"), "theirs").unwrap();
     let not = open(&root, &mac, at("2026-12-24T09:00:00.1Z")).unwrap_err();
     let why = StoreError::NotOurs("HyperMe".to_owned());
     assert_eq!(not, Why::Other(why.to_string()));
@@ -350,7 +352,7 @@ fn a_folder_with_other_files_is_left_alone() {
         .map(|entry| entry.unwrap().file_name())
         .collect();
     names.sort();
-    assert_eq!(names, ["README.md", "people"]);
+    assert_eq!(names, [".hyperme", "README.md", "people"]);
     assert!(
         std::fs::read_dir(root.join("people"))
             .unwrap()
