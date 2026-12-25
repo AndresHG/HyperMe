@@ -215,3 +215,21 @@ async fn a_tap_ends_on_a_disk_slower_than_the_sound() {
     assert!(stopped < 3000, "stopped at {stopped} ms");
     assert!(log.pasted().is_empty());
 }
+
+/// The level meter gets each block as it was said, and one that reads nothing holds nothing back.
+#[tokio::test(start_paused = true)]
+async fn a_stuck_level_meter_does_not_hold_the_dictation() {
+    let log = Log::new();
+    let history = FakeHistory::new(&log);
+    let (mut h, history) = start(&log, FakeSpeech::new(&log, WORDS), settings(), history);
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    talk(&h, 0, 25).await;
+    h.send(Event::KeyUp).await;
+    h.until(&done()).await;
+    assert_eq!(kept(&history), (0..25).collect::<Vec<_>>());
+    let told: Vec<i16> = std::iter::from_fn(|| h.sound.try_recv().ok())
+        .map(|block| block[0])
+        .collect();
+    assert_eq!(told, [0, 1, 2, 3]);
+}

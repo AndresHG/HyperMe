@@ -127,7 +127,8 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - Sound and keys wait in one queue and are taken in their order
   ([#1485](https://github.com/AndresHG/HyperMe/issues/1485)). It holds twice the longest length a user
   can set, and sound never takes its last places, so a key always gets in. The longest length and a
-  failed session stop the microphone at once and end the recording only when nothing waits. The
+  failed session stop the microphone as soon as the loop runs and end the recording only when nothing
+  waits. The
   level meter gets a copy from the engine and never stands between the microphone and the queue.
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from

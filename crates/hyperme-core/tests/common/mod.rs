@@ -799,6 +799,8 @@ pub struct Harness {
     pub dictionary: hyperme_core::dictation::DictionaryUpdates,
     /// Each pasted dictation, as the app's learning hears of it (spec 93, D6).
     pub pasted: mpsc::UnboundedReceiver<hyperme_core::dictation::Pasted>,
+    /// The sound as the level meter hears of it, with room for four blocks as in the app (#1485).
+    pub sound: mpsc::Receiver<Vec<i16>>,
     pub status: mpsc::UnboundedReceiver<Status>,
     pub log: Log,
     /// Replaces the providers, as Settings does (specs/96-provider-settings, R-8).
@@ -1056,6 +1058,8 @@ impl Harness {
         let dictionary = engine.dictionary_updates();
         let (pasted_tx, pasted) = mpsc::unbounded_channel();
         engine.tell_pasted(pasted_tx);
+        let (sound_tx, sound) = mpsc::channel(4);
+        engine.tell_sound(sound_tx);
         // Spec 182: the engine's spans go to a timing sink and a trace collector, as in the app.
         let traces = FakeTraces::default();
         let sinks: Vec<Arc<dyn TraceSink>> = vec![
@@ -1080,6 +1084,7 @@ impl Harness {
             events,
             dictionary,
             pasted,
+            sound,
             status,
             log: log.clone(),
             switch,
