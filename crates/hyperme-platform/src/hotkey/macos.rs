@@ -186,6 +186,10 @@ fn run(
                 CGEventType::KeyUp,
             ],
             move |_proxy, event_type, event| {
+                let keycode =
+                    event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+                let repeat =
+                    event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT) != 0;
                 // A key HyperMe posted itself (the paste's ⌘V) is never the hotkey; its key-down
                 // still counts as typing for a card that rises just after it, as before the tag
                 // (review of PR 1143: no change to the cards' typing grace).
@@ -194,7 +198,7 @@ fn run(
                 ) && matches!(event_type, CGEventType::KeyDown | CGEventType::KeyUp)
                 {
                     if matches!(event_type, CGEventType::KeyDown) {
-                        crate::card_keys::note_key_down();
+                        crate::card_keys::note_key_down(keycode, repeat);
                     }
                     return CallbackResult::Keep;
                 }
@@ -202,7 +206,7 @@ fn run(
                     CGEventType::FlagsChanged => Kind::FlagsChanged,
                     CGEventType::KeyDown => {
                         // A card that rises now must not catch the user's next ↵ (card keys).
-                        crate::card_keys::note_key_down();
+                        crate::card_keys::note_key_down(keycode, repeat);
                         Kind::KeyDown
                     }
                     CGEventType::KeyUp => Kind::KeyUp,
@@ -214,11 +218,9 @@ fn run(
                 };
                 let raw = RawKey {
                     kind,
-                    keycode: event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE)
-                        as u16,
+                    keycode,
                     flags: event.get_flags().bits(),
-                    repeat: event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT)
-                        != 0,
+                    repeat,
                 };
                 let result = matcher.lock().map(|mut m| m.on(raw));
                 if let Ok(Some(event_out)) = result {
