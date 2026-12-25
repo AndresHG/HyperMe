@@ -54,21 +54,9 @@ pub const PAST: &str = "That time has already passed";
 /// What the field says to words with no time in them.
 pub const NOT_A_TIME: &str = "Type a day or a time, like “Thursday” or “in 2 hours”";
 
-/// The choices with their times. Those that are a day come back at the hour Settings has for a day
-/// with none (R-62).
-fn timed_choices(now: UtcDateTime, zone: &dyn Zone, rules: &DayRules) -> Vec<remind::Choice> {
-    let mut choices = remind::choices(now, zone, rules);
-    for choice in &mut choices {
-        if let Some(local) = choice.reminder.local {
-            choice.reminder = Reminder::on(local.date(), Some(rules.no_hour), zone);
-        }
-    }
-    choices
-}
-
 /// The choices 1 to 5 now; "6 Pick a day and time" has no time yet, so the lists add it.
 pub fn remind_choices(now: UtcDateTime, zone: &dyn Zone, rules: &DayRules) -> Vec<RemindChoice> {
-    timed_choices(now, zone, rules)
+    remind::choices(now, zone, rules)
         .into_iter()
         .map(|c| RemindChoice {
             key: c.key,
@@ -105,7 +93,7 @@ pub async fn put_off(
     let reminder = match when {
         When::Now => None,
         When::Choice(key) => Some(
-            timed_choices(now, zone, rules)
+            remind::choices(now, zone, rules)
                 .into_iter()
                 .find(|c| c.key == key)
                 .ok_or_else(|| format!("{key} is not a choice"))?
@@ -117,7 +105,7 @@ pub async fn put_off(
                 NoReminder::NotRead | NoReminder::Open => NOT_A_TIME,
             },
         )?),
-        When::Day(day) => Some(Reminder::on(day, Some(rules.no_hour), zone)),
+        When::Day(day) => Some(Reminder::on(day, rules.no_hour, zone)),
     };
     let mut before = Vec::new();
     let mut steps = Vec::new();

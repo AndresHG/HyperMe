@@ -1805,7 +1805,7 @@ async fn a_write_plans_by_the_settings() {
     assert_eq!(at, [fri(15, 30), fri(16, 0)]);
 
     // Answered twenty minutes before, inside the thirty: silent at the due time.
-    let reminder = Reminder::on(day(FRI), Time::from_hms(15, 35, 0).ok(), &clock);
+    let reminder = Reminder::on(day(FRI), Time::from_hms(15, 35, 0).unwrap(), &clock);
     put_off(&store, id, reminder, &clock).await;
     clock.set(15, 40);
     let key = hyperme_core::alerts::reminder_key(id, &reminder);
@@ -1876,7 +1876,7 @@ async fn every_open_task_is_in_one_list() {
     let clock = TestClock::at(0, 0);
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let days = [None, Some(THU), Some(FRI), Some(FRI + 1)];
-    let hour = |d: u8, h: u8| Reminder::on(day(d), Some(Time::from_hms(h, 0, 0).unwrap()), &clock);
+    let hour = |d: u8, h: u8| Reminder::on(day(d), Time::from_hms(h, 0, 0).unwrap(), &clock);
     let reminders = [
         None,
         Some(hour(THU, 18)),
@@ -1962,7 +1962,7 @@ async fn a_sync_keeps_the_reminder() {
         .upsert_mirror(issue("7", "Budget"), None)
         .await
         .unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     put_off(&store, id, monday, &clock).await;
 
     let moved = NewTask {
@@ -2001,7 +2001,7 @@ async fn putting_off_and_its_undo_plan_at_once() {
         .unwrap();
     store.roll_over(day(THU)).await.unwrap();
     let before = store.task(id).await.unwrap().unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     let undo = put_off(&store, id, monday, &clock).await;
     assert_eq!(open_moments(&path, id), ["reminder"]);
 
@@ -2049,7 +2049,7 @@ async fn the_same_reminder_given_again_alerts_again() {
     let clock = TestClock::at(9, 0);
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let id = store.add(new("Budget")).await.unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     put_off(&store, id, monday, &clock).await;
     store.close_alert(&reminder_key(id, &monday), State::Answered, fri(9, 1));
     assert!(open_moments(&path, id).is_empty());
@@ -2057,7 +2057,7 @@ async fn the_same_reminder_given_again_alerts_again() {
     assert_eq!(open_moments(&path, id), ["reminder"]);
 
     let due = store.add(due_at("Call", 16, 0)).await.unwrap();
-    let soon = Reminder::on(day(FRI), Some(Time::from_hms(15, 55, 0).unwrap()), &clock);
+    let soon = Reminder::on(day(FRI), Time::from_hms(15, 55, 0).unwrap(), &clock);
     put_off(&store, due, soon, &clock).await;
     clock.set(15, 56);
     store.close_alert(&reminder_key(due, &soon), State::Answered, fri(15, 56));
@@ -2078,7 +2078,7 @@ async fn a_reminder_answered_closes_the_due_time_with_it() {
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let id = store.add(due_at("Call", 16, 0)).await.unwrap();
     let other = store.add(due_at("Budget", 16, 0)).await.unwrap();
-    let soon = Reminder::on(day(FRI), Some(Time::from_hms(15, 55, 0).unwrap()), &clock);
+    let soon = Reminder::on(day(FRI), Time::from_hms(15, 55, 0).unwrap(), &clock);
     put_off(&store, id, soon, &clock).await;
     store.close_alert(&reminder_key(id, &soon), State::Answered, fri(15, 56));
     assert!(open_moments(&path, id).is_empty());
@@ -2106,7 +2106,7 @@ async fn a_plan_in_another_zone_moves_the_reminder() {
     let clock = TestClock::at(9, 0);
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let id = store.add(new("Budget")).await.unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     put_off(&store, id, monday, &clock).await;
     let rows = alerts_in(&path);
 
@@ -2129,7 +2129,7 @@ async fn keep_and_a_new_arrival_end_the_reminder() {
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let kept = store.add(planned("Kept", WED)).await.unwrap();
     let back = store.upsert_mirror(issue("8", "Back"), None).await.unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     for id in [kept, back] {
         put_off(&store, id, monday, &clock).await;
     }

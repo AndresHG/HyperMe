@@ -12,6 +12,7 @@ use hyperme_core::alerts::{
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, Meeting};
 use hyperme_core::tasks::{DayRules, Due, Reminder, Source, Status, Task, TaskId, TaskUpdate};
+use time::macros::time;
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset};
 
 /// Madrid in 2026: +1, and +2 from 29 March 01:00 UTC to 25 October 01:00 UTC.
@@ -677,7 +678,7 @@ fn brought_back_alerts_again() {
 /// falls before it, a day without an hour counting to its end; a day clears it, ahead or past.
 #[test]
 fn a_later_due_time_keeps_the_reminder() {
-    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    let monday = Reminder::on(date(Month::November, 30), time!(9:00), &Madrid);
     let task = put_off(&due(1, 16, 0), monday, at(9, 0));
     assert_eq!(task.due, due(1, 16, 0).due);
     let given = |change: TaskUpdate| {
@@ -729,7 +730,7 @@ fn a_put_off_todo_takes_the_day_of_its_reminder() {
         (Some(date(Month::November, 27)), 0),
         "01:00 is still Friday"
     );
-    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    let monday = Reminder::on(date(Month::November, 30), time!(9:00), &Madrid);
     assert_eq!(monday.instant(), utc(Month::November, 30, 8, 0), "9:00");
     assert_eq!(
         put_off(&rolled, monday, now).day,
@@ -737,7 +738,7 @@ fn a_put_off_todo_takes_the_day_of_its_reminder() {
     );
     assert_eq!(put_off(&due(1, 16, 0), monday, now).day, None);
 
-    let past = Reminder::on(date(Month::November, 27), None, &Madrid);
+    let past = Reminder::on(date(Month::November, 27), time!(9:00), &Madrid);
     assert!(
         rolled
             .put_off(past, now, &Madrid, &DayRules::default())
@@ -760,7 +761,7 @@ fn ms(at: UtcDateTime) -> i64 {
 #[test]
 fn a_length_and_an_hour_across_zones() {
     let now = at(12, 0);
-    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    let monday = Reminder::on(date(Month::November, 30), time!(9:00), &Madrid);
     let mut tasks = [
         put_off(
             &due(1, 9, 0),
@@ -770,7 +771,7 @@ fn a_length_and_an_hour_across_zones() {
         put_off(&due(2, 9, 0), monday, now),
         put_off(
             &due(3, 9, 0),
-            Reminder::on(date(Month::November, 27), None, &Madrid),
+            Reminder::on(date(Month::November, 27), time!(9:00), &Madrid),
             at(8, 0),
         ),
     ];
@@ -1321,7 +1322,7 @@ fn plan_by(
 /// Friday 27 November at an hour, as a reminder.
 fn back_at(h: u8, m: u8) -> Reminder {
     let day = date(Month::November, 27);
-    Reminder::on(day, Time::from_hms(h, m, 0).ok(), &Madrid)
+    Reminder::on(day, Time::from_hms(h, m, 0).unwrap(), &Madrid)
 }
 
 fn todos(minutes: Option<i64>) -> Rules {

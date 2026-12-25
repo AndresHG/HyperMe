@@ -39,7 +39,7 @@
       </select>
     </div>
     <div class="row" data-words="alerts day no hour means tomorrow monday remind later morning">
-      <div class="what">A day with no hour means<small>When a to-do you put off to “Tomorrow” or “Monday” comes back.</small></div>
+      <div class="what">A day with no hour means<small>When a to-do comes back on a day you pick, type or say without an hour.</small></div>
       <select aria-label="A day with no hour means" value={config?.alert_no_hour} onchange={(e) => keep(e, 'no_hour', () => config?.alert_no_hour)}>
         {#each hours as hour (hour)}<option value={hour}>{hour}</option>{/each}
       </select>

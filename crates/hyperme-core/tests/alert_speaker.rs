@@ -60,7 +60,7 @@ fn todo(id: TaskId, title: &str, due: Option<(u8, u8)>) -> Task {
 fn put_off(id: TaskId, title: &str, h: u8, m: u8) -> Task {
     let mut task = todo(id, title, None);
     let hour = Time::from_hms(h, m, 0).unwrap();
-    let reminder = Reminder::on(day(), Some(hour), &Utc);
+    let reminder = Reminder::on(day(), hour, &Utc);
     let change = task.put_off(reminder, at(8, 0), &Utc, &DayRules::default());
     task.remind = change.expect("still ahead").remind.unwrap();
     task

@@ -190,7 +190,7 @@ pub fn reminder_key(task: TaskId, reminder: &Reminder) -> String {
 pub fn follow_zone(tasks: &mut [Task], now: UtcDateTime, zone: &dyn Zone) {
     for reminder in tasks.iter_mut().filter_map(|t| t.remind.as_mut()) {
         if let Some(local) = reminder.local.filter(|_| reminder.instant() > now) {
-            *reminder = Reminder::on(local.date(), Some(local.time()), zone);
+            *reminder = Reminder::on(local.date(), local.time(), zone);
         }
     }
 }

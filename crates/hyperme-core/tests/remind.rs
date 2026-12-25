@@ -4,7 +4,7 @@
 use hyperme_core::commands::remind::{self, NoReminder};
 use hyperme_core::schedule::Zone;
 use hyperme_core::tasks::DayRules;
-use time::macros::{offset, utc_datetime};
+use time::macros::{offset, time, utc_datetime};
 use time::{SignedDuration, UtcDateTime, UtcOffset};
 
 /// One hour ahead of UTC all year.
@@ -21,7 +21,11 @@ const TWO: UtcDateTime = utc_datetime!(2026-11-26 13:00);
 
 /// What `words` give at `now`: "26 17:00", the day and the hour on the clock.
 fn read_at(now: UtcDateTime, words: &str) -> Result<String, NoReminder> {
-    remind::read(words, now, &Plus1, &DayRules::default()).map(|reminder| {
+    read_by(&DayRules::default(), now, words)
+}
+
+fn read_by(rules: &DayRules, now: UtcDateTime, words: &str) -> Result<String, NoReminder> {
+    remind::read(words, now, &Plus1, rules).map(|reminder| {
         let at = reminder.local_in(&Plus1);
         format!("{:02} {:02}:{:02}", at.day(), at.hour(), at.minute())
     })
@@ -209,6 +213,36 @@ fn no_time_opens_the_choices() {
     for words in ["this afternoon", "esta tarde"] {
         assert_eq!(read_at(five, words), Err(NoReminder::Open), "{words}");
     }
+}
+
+/// AC-30 (R-62): a day with no hour is at the hour of Settings, also one that said alone would be
+/// the afternoon's; an hour said, or a part of the day, keeps its own.
+#[test]
+fn a_day_with_no_hour_is_at_the_hour_of_settings() {
+    let by = |no_hour| DayRules {
+        no_hour,
+        ..DayRules::default()
+    };
+    for (words, wanted) in [
+        ("tomorrow", "27 08:30"),
+        ("on Thursday", "03 08:30"),
+        ("el viernes", "27 08:30"),
+        ("in 2 days", "28 08:30"),
+        ("next week", "30 08:30"),
+        ("la semana que viene", "30 08:30"),
+        ("Friday at 5", "27 17:00"),
+        ("tomorrow morning", "27 09:00"),
+    ] {
+        let read = read_by(&by(time!(8:30)), TWO, words);
+        assert_eq!(read.as_deref(), Ok(wanted), "{words}");
+    }
+    for (no_hour, wanted) in [(time!(6:00), "27 06:00"), (time!(12:00), "27 12:00")] {
+        let read = read_by(&by(no_hour), TWO, "tomorrow");
+        assert_eq!(read.as_deref(), Ok(wanted));
+    }
+    let choices = remind::choices(TWO, &Plus1, &by(time!(8:30)));
+    let shown = |at: usize| remind::shown(&choices[at].reminder, TWO, &Plus1);
+    assert_eq!([shown(3), shown(4)], ["Fri 27, 08:30", "Mon 30, 08:30"]);
 }
 
 /// AC-13 (R-21): a time already past is not taken, and words that are not a time are not

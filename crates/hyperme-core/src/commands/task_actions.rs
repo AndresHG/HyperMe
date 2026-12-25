@@ -479,14 +479,12 @@ fn read_reminder(words: &str, iso: Option<&str>, heard: &Heard<'_>) -> Remind {
     if !remind::all_in(words, heard.said) {
         return Remind::Ask { past: false };
     }
+    let no_hour = heard.rules.no_hour;
     match remind::read(words, heard.now, heard.zone, heard.rules) {
         Ok(reminder) => Remind::At(reminder),
         Err(NoReminder::NotRead) => iso
             .and_then(parse_iso)
-            .map(|(date, time)| {
-                let time = time.unwrap_or_else(remind::day_hour);
-                Reminder::on(date, Some(time), heard.zone)
-            })
+            .map(|(date, time)| Reminder::on(date, time.unwrap_or(no_hour), heard.zone))
             .filter(|reminder| reminder.instant() > heard.now)
             .map_or(Remind::Ask { past: false }, Remind::At),
         Err(no) => Remind::Ask {

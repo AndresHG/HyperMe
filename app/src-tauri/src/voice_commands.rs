@@ -3706,7 +3706,7 @@ mod tests {
     /// due time, and one with no time lists the five choices, each with its hour.
     #[test]
     fn a_reminder_says_when_on_its_cards() {
-        let reminder = Reminder::on(date!(2999 - 01 - 04), None, &AppClock);
+        let reminder = Reminder::on(date!(2999 - 01 - 04), time!(9:00), &AppClock);
         let mut plan = add_today("Call Ana");
         if let Change::Add(tasks) = &mut plan.change {
             tasks[0].day = None;

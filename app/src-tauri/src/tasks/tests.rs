@@ -2576,7 +2576,7 @@ fn a_put_off_todo_leaves_today_until_its_time() {
     block_on(store.add(task("Pay the bill", day(FRI), day(FRI)))).unwrap();
     let morning = FixedClock(local(FRI, 9, 30));
     let half_past =
-        hyperme_core::tasks::Reminder::on(day(FRI), Time::from_hms(15, 30, 0).ok(), &morning);
+        hyperme_core::tasks::Reminder::on(day(FRI), Time::from_hms(15, 30, 0).unwrap(), &morning);
     let row = block_on(store.task(id)).unwrap().unwrap();
     let change = row.put_off(half_past, morning.0, &morning, &rules).unwrap();
     block_on(store.update(id, change)).unwrap();
@@ -2663,8 +2663,8 @@ fn each_choice_puts_off_and_undoes() {
     assert_eq!(read(), before);
 }
 
-/// Specs/1291-alerts AC-30 (R-62): Tomorrow, Monday and a day of the calendar come back at the hour
-/// of Settings, as the choice shows; a length does not change.
+/// Specs/1291-alerts AC-30 (R-62): Tomorrow, Monday, a day of the calendar and one typed come back
+/// at the hour of Settings, as the choice shows; a length does not change.
 #[test]
 fn a_day_comes_back_at_the_hour_of_settings() {
     let store = store("no_hour");
@@ -2683,7 +2683,8 @@ fn a_day_comes_back_at_the_hour_of_settings() {
         ["15:30", "16:00", "18:00", "Fri 27, 08:30", "Mon 30, 08:30"]
     );
     let id = block_on(store.add(task("Send the numbers", day(THU), day(THU)))).unwrap();
-    for when in [When::Choice(4), When::Day(day(FRI))] {
+    let typed = When::Words("Friday".to_owned());
+    for when in [When::Choice(4), When::Day(day(FRI)), typed] {
         block_on(put_off(&store, &[id], when, now, &clock, &rules)).unwrap();
         let task = block_on(store.task(id)).unwrap().unwrap();
         assert_eq!(task.remind.unwrap().at, ms(local(FRI, 8, 30)));

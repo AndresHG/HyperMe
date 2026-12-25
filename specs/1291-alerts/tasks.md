@@ -285,7 +285,7 @@ The rest of 3b, below, uses them.
   Hours are written "09:00", as everywhere in the app, not "9:00" as in the spec's examples.
 - From its review: twelve or a small hour said with "night" ("tonight at 12", "a la 1 de la noche"), and
   "12 de la mañana", are not guessed: `NotRead`. An hour written "05:30" is that hour, not 17:30.
-- "0 At 16:00" is the alert's own (built in slice 4), and the hour of a day with none stays 9:00 until slice 7.
+- "0 At 16:00" is the alert's own (built in slice 4), and the hour of a day with none is 9:00 until slice 7, whose row sets it.
 
 From the review of 3a, for 3b (what is still open of them is in the next section):
 
@@ -449,8 +449,7 @@ Readings taken where the spec left a choice open:
 - Nothing here has been compiled or run: the unit tests, the E2E tests `remind_me_by_voice`,
   `remind_me_of_it` and `later_with_no_time_asks` (start `cards`) and AC-26's paid run wait for a Mac.
 - With "remind me", a word of time that is not one ("the 3rd draft", "may") asks when, if the model gave no time.
-- The hour of a day given with none is `remind::day_hour` for voice and typed words. A day picked in the
-  calendar takes `Reminder::on`'s own. Slice 7's setting must reach both.
+- The hour of a day given with none is `DayRules::no_hour`, for a day picked, typed or said (slice 7).
 
 ## Slice 6: meetings with Google's reminders
 
@@ -565,9 +564,10 @@ Written, and neither compiled nor run: no build was allowed on the Mac it was wr
   has them, so `fake_shapes_match_live` holds until AC-29's real answer is committed.
 - To do: `settings-alerts` needs its approved images, and the other images of General may change; both from a
   hosted Mac.
-- To do, with slice 5: a day typed or said with no hour ("Thursday") still comes back at 9:00.
-  `commands/remind.rs` passes "at 9" to the reader of dates; it must pass `DayRules::no_hour`. The choices
-  Tomorrow and Monday and a day of the calendar already follow the row.
+- **"A day with no hour means" reaches every day given without one**: the choices Tomorrow and Monday, a day of
+  the calendar, and one typed or said ("Thursday", "next week", "in 2 days"), also when only the model could read
+  it. Its one source is `DayRules::no_hour`; `Reminder::on` takes an hour, so none is assumed there.
+  "Tomorrow morning" stays 9:00: it names a part of the day (R-43), as 16:00 and 20:00 are the others'.
 - Left, as rare: with the lead tried at 30 and set back to 10, what was answered or let go at 30 stays so, and
   the alert at 10 does not come; and a morning card when the pause ends with the Mac asleep and it wakes
   unlocked.

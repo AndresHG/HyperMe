@@ -6,7 +6,7 @@
 //! reminder adds is here: "tonight", "next week", an hour for a day that has none, and what
 //! happens with a time already past.
 
-use time::{SignedDuration, Time, UtcDateTime};
+use time::{SignedDuration, UtcDateTime};
 
 use super::dates::{self, Reading};
 use super::event;
@@ -73,7 +73,7 @@ const NUMBERS: [(&str, &str); 14] = [
 ];
 
 /// The reminder `words` name at `now`: a length, or a day and an hour by `rules`' day start. A day
-/// with no hour means 9:00 (R-22). Words not read whole are not guessed.
+/// with no hour means [`DayRules::no_hour`] (R-22, R-62). Words not read whole are not guessed.
 pub fn read(
     words: &str,
     now: UtcDateTime,
@@ -111,21 +111,17 @@ pub fn read(
         }
         let hour = match part {
             Some((_, hour)) => (*hour).to_owned(),
-            None => format!("at {}", event::clock_text(day_hour())),
+            None => format!("at {}", event::clock_text(rules.no_hour)),
         };
         said = resolve(&format!("{words} {hour}")).ok_or(NoReminder::NotRead)?;
     }
-    let reminder = Reminder::on(said.date, said.time, zone);
+    let time = said.time.ok_or(NoReminder::NotRead)?;
+    let reminder = Reminder::on(said.date, time, zone);
     if reminder.instant() > now {
         Ok(reminder)
     } else {
         Err(past)
     }
-}
-
-/// The hour of a day given with none, read here or by the model: 9:00 (R-22).
-pub(super) fn day_hour() -> Time {
-    Time::from_hms(9, 0, 0).expect("valid time")
 }
 
 /// "in 30 minutes", "en media hora", "dentro de 2 horas".

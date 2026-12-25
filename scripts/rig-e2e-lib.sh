@@ -7453,9 +7453,10 @@ set_alerts() {
 }
 # AC-30 (R-62), one clock through the three rows. To-dos: 30 minutes before reaches a to-do already
 # waiting, at once; "At the time" says nothing before; off is silent, and a reminder asked for still
-# comes. Meetings: only 2 minutes before; off. A day with no hour: Tomorrow comes back at that hour.
+# comes. Meetings: only 2 minutes before; off. A day with no hour: Tomorrow and a day typed come back at
+# that hour.
 alert_settings() {
-  local t=alert_settings why due before at_once ahead on_time off asked start popup join silent now_s back saw
+  local t=alert_settings why due before at_once ahead on_time off asked start popup join silent now_s back typed saw
   remind_begin
   due=$(alert_due 20)
   why=$(alert_task "Send forms" "$due")
@@ -7497,6 +7498,9 @@ alert_settings() {
     why=$(set_alerts no_hour '"08:00"'; remind_add "Read notes"; remind_act "Read notes" remind 4)
     until_n 10 remind_is_not "Read notes" none
     back=$(remind_at "Read notes")
+    why="$why$(remind_add "Mow lawn"; remind_act "Mow lawn" remind_words Thursday)"
+    until_n 10 remind_is_not "Mow lawn" none
+    typed=$(remind_at "Mow lawn")
   fi
   # As the tests after this one need them, whatever happened.
   why="$why$(set_alerts todos 10; set_alerts meetings '"calendar"'; set_alerts no_hour '"09:00"')"
@@ -7510,7 +7514,8 @@ alert_settings() {
       "only 2 minutes before: Google's 30" nothing "$popup" \
       "only 2 minutes before" "Board in 2 min" "$join" \
       "meetings off, 2 minutes before" nothing "$silent"
-    remind_verdict "a day with no hour" "tomorrow 08:00" "$now_s" "$back")
+    remind_verdict "a day with no hour" "tomorrow 08:00" "$now_s" "$back" \
+      "a day typed with no hour" "thursday 08:00" "$now_s" "$typed")
   clear_pill
   report "$t" "$why"
 }

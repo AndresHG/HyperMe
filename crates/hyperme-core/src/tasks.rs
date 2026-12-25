@@ -74,10 +74,9 @@ impl Reminder {
         }
     }
 
-    /// A day and an hour in `zone`; a day with no hour means 9:00 (R-22), unless the caller has the
-    /// one of the setting ([`DayRules::no_hour`]).
-    pub fn on(day: Date, time: Option<Time>, zone: &dyn Zone) -> Reminder {
-        let time = time.unwrap_or(DayRules::default().no_hour);
+    /// A day and an hour in `zone`. A day with no hour means [`DayRules::no_hour`] (R-22, R-62),
+    /// which the caller has.
+    pub fn on(day: Date, time: Time, zone: &dyn Zone) -> Reminder {
         Reminder {
             at: unix_ms(local_instant(day, time, zone)),
             local: Some(day.with_time(time)),
@@ -241,7 +240,8 @@ pub struct DayRules {
     pub workdays: WeekdaySet,
     /// Roll-overs after which Today marks a task and asks keep, pick a day or drop (R-14).
     pub stale_after: u32,
-    /// When a to-do put off to a day with no hour comes back (specs/1291-alerts, R-22, R-62).
+    /// The hour a to-do comes back at on a day given with none: picked, typed or said
+    /// (specs/1291-alerts, R-22, R-62). The only place it is; Settings changes it.
     pub no_hour: Time,
 }
 

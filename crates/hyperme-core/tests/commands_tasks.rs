@@ -91,7 +91,19 @@ async fn plan_at(
     now: UtcDateTime,
     it: &[TaskId],
 ) -> Result<Plan, PlanError> {
-    let rules = DayRules::default();
+    plan_by(&DayRules::default(), store, said, name, arguments, now, it).await
+}
+
+/// As [`plan_at`], by the `rules` of Settings.
+async fn plan_by(
+    rules: &DayRules,
+    store: &MemoryTaskStore,
+    said: &str,
+    name: &str,
+    arguments: Value,
+    now: UtcDateTime,
+    it: &[TaskId],
+) -> Result<Plan, PlanError> {
     let registry = ToolRegistry::built_in();
     let calls = [ToolCall {
         name: name.to_owned(),
@@ -99,13 +111,13 @@ async fn plan_at(
     }];
     let call = validate_call(&registry, &[name], &calls).unwrap();
     let local = PrimitiveDateTime::new(now.date(), now.time());
-    let dates = check_dates(&call.arguments, said, local, &rules);
+    let dates = check_dates(&call.arguments, said, local, rules);
     let open = store.open().await.unwrap();
     let heard = Heard {
         said,
         now,
         zone: &Utc,
-        rules: &rules,
+        rules,
         it,
     };
     task_actions::plan(&call, &dates, &open, &heard)
@@ -953,7 +965,7 @@ async fn every_title_a_command_writes_starts_with_a_capital_letter() {
 async fn a_due_time_given_before_the_reminder_brings_it_back() {
     let store = MemoryTaskStore::default();
     let id = add(&store, "Send the budget").await;
-    let monday = Reminder::on(date!(2026 - 11 - 30), None, &Utc);
+    let monday = Reminder::on(date!(2026 - 11 - 30), time!(9:00), &Utc);
     let put_off = TaskUpdate {
         remind: Some(Some(monday)),
         ..TaskUpdate::default()
@@ -1089,6 +1101,51 @@ async fn remind_me_to_adds_a_task_put_off() {
         task_actions::undo(applied.undo, &store).await.unwrap();
         assert!(titles(&store).await.is_empty(), "{said}");
     }
+}
+
+/// Spec 1291, AC-30 (R-62): a day said with no hour comes back at the hour of Settings, whether the
+/// reader took it, only the model could, or the model left it out; so do the choices of a card.
+#[tokio::test]
+async fn a_day_said_with_no_hour_is_at_the_hour_of_settings() {
+    let rules = DayRules {
+        no_hour: time!(8:30),
+        ..DayRules::default()
+    };
+    for (said, item, wanted) in [
+        (
+            "remind me to call Ana on Thursday",
+            json!({"title": "Call Ana", "remind": "on Thursday", "remind_iso": "2026-12-03"}),
+            datetime!(2026-12-03 08:30),
+        ),
+        (
+            "remind me to call Ana the Thursday after next",
+            json!({"title": "Call Ana", "remind": "the Thursday after next",
+                   "remind_iso": "2026-12-10"}),
+            datetime!(2026-12-10 08:30),
+        ),
+        (
+            "recuérdame llamar a Ana el jueves",
+            json!({"title": "Llamar a Ana"}),
+            datetime!(2026-12-03 08:30),
+        ),
+    ] {
+        let store = MemoryTaskStore::default();
+        let tasks = json!({"tasks": [item]});
+        let plan = plan_by(&rules, &store, said, "add_tasks", tasks, TWO, &[]).await;
+        let id = apply_at_two(&store, plan.unwrap()).await.ids[0];
+        assert_eq!(reminder(&store, id).await, Some(wanted), "{said}");
+    }
+    let store = MemoryTaskStore::default();
+    let tasks = json!({"tasks": [{"title": "Call Ana", "remind": "later"}]});
+    let said = "remind me to call Ana later";
+    let mut asks = plan_by(&rules, &store, said, "add_tasks", tasks, TWO, &[])
+        .await
+        .unwrap();
+    // "Tomorrow", the fourth.
+    asks.answer(3).unwrap();
+    let id = apply_at_two(&store, asks).await.ids[0];
+    let tomorrow = datetime!(2026-11-27 08:30);
+    assert_eq!(reminder(&store, id).await, Some(tomorrow));
 }
 
 /// Spec 1291, AC-23 (R-40): a date said as a deadline stays the due date, with a reminder of its
