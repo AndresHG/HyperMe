@@ -25,6 +25,7 @@
 #   2c. Automatic with a Commands model on a host of its own: a real press of the dictation key
 #      does not warm that host, a real press of the command key warms it before its command
 #      (spec 1037, R-9);
+#   2i. a card that left the selected text out: a real ⇧↵ includes it (#1567);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -364,6 +365,18 @@ output=$(SwitchAudioSource -c -t output 2> /dev/null)
 playing=0
 kill -0 "$tone_pid" 2> /dev/null && playing=1
 report_check virtual_input input_verdict "$input" "$output" "$playing"
+
+# --- The key filter (#1559) ----------------------------------------------------------------------
+
+# HyperMe's own filter without the app, before the fixture is there: nothing here needs the front.
+key_filter="$work/key-filter.tsv"
+if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
+  "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
+    || say "#   the key filter helper ended early"
+else
+  say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+fi
+report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
@@ -1781,6 +1794,61 @@ elif [ -n "${RIG_READER:-}" ]; then
   stop
   say "#   run 2e: the rig build's driver did not answer in 60 s (draft)"
 fi
+# #1498, a start of its own: the app is asked to quit while a dictation is still being written, and
+# its end takes 6 s (`exit_ms`), so the words are ready before it is over. Then a second start on
+# the same data, for what History has.
+ending="$work/ending"
+mkdir -p "$ending"
+data_dir="$ending/data"
+ending_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$ending/logs\"
+exit_ms = 6000
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 2500
+[cleanup]
+text = \"$cleaned\""
+if HYPERME_NO_WALKTHROUGH=1 start_app ending "$ending_scenario"; then
+  sleep "$SETTLED_S" # #1221
+  front
+  fx "clear"
+  printf 'rig-live ending %s' "$RANDOM$RANDOM" | pbcopy
+  pbpaste > "$ending/clip-before.txt" 2> /dev/null
+  rig_post /rig/press > "$ending/press.json"
+  # The key is held for 1.6 s and the words take 2.5 s more.
+  sleep 2.2
+  pbpaste > "$ending/at-quit.txt" 2> /dev/null
+  fx "quit-app $pid"
+  for _ in $(seq 300); do
+    if gone; then break; fi
+    if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then : > "$ending/seen"; fi
+    sleep 0.05
+  done
+  pbpaste > "$ending/clip-after.txt" 2> /dev/null
+  fx "value $ending/value.txt"
+  if gone; then
+    wait "$pid"
+    echo "$?" > "$ending/code.txt"
+    pid=""
+    session=""
+  fi
+  sql "SELECT outcome || ' ' || coalesce((SELECT json_extract(fields, '\$.error_kind') FROM span WHERE trace_id = trace.id AND parent IS NULL LIMIT 1), '') FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$ending/outcome.txt"
+  stop
+  if HYPERME_NO_WALKTHROUGH=1 start_app ending-again "$ending_scenario"; then
+    # Its sound counts when it holds more than the WAV's header: with that, History offers Retry.
+    # shellcheck disable=SC2329 # called through until_n
+    ended_row() {
+      sql "SELECT state || CASE WHEN audio_bytes > 44 THEN ' with sound' ELSE ' without sound' END FROM dictations ORDER BY id DESC LIMIT 1" > "$ending/state.txt"
+      grep -q '^failed' "$ending/state.txt"
+    }
+    until_n 10 ended_row || true
+  else
+    say "#   run 2e: the second start on the ended app's data did not answer in 60 s"
+  fi
+else
+  say "#   run 2e: the rig build's driver did not answer in 60 s (ending)"
+fi
+stop
 data_dir=""
 fx "clear"
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
@@ -1797,6 +1865,7 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 report_check busy_app_gets_the_dictation busy_app_paste_verdict "$ask_box/late" "$cleaned"
 report_check a_copy_after_a_dictation_is_kept copy_kept_verdict "$ask_box/copied"
 report_check quitting_puts_the_clipboard_back quit_restores_clipboard_verdict "$ask_box/quit"
+report_check ending_pastes_nothing ending_pastes_nothing_verdict "$ending" "$cleaned"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
@@ -2154,6 +2223,50 @@ else
 fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
 report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
+data_dir=""
+
+# --- Run 2i: a real ⇧↵ includes the selected text (#1567) ---------------------------------------
+
+# A command that may mean the selected text ("that") is not understood, so its card offers "Include
+# the selected text" and holds ⇧↵ with the fixture in front. A real ⇧↵ sends the text; before it no
+# request had it, and the fixture never gets the key.
+data_dir="$work/run2i/data"
+mkdir -p "$work/run2i"
+include_sent=""
+returns_seen() { grep -c '^keydown code=36$' "$flog" || true; }
+if HYPERME_NO_WALKTHROUGH=1 start_app run2i "data_dir = \"$data_dir\"
+logs_dir = \"$work/run2i/logs\"
+selection = \"$SELECTED_TEXT\"
+[speech]
+transcript = \"hyper add a task to $SELECTED_LOST\"
+delay_ms = 120
+[cleanup]
+text = \"Add a task to $SELECTED_LOST.\"
+[[commands]]
+when = \"$SELECTED_LOST\"
+tool = \"just_dictation\"
+arguments = '{}'"; then
+  sleep "$SETTLED_S" # #1221
+  clear_pill
+  front
+  rig_post /rig/press > "$work/run2i/press.json" 2>&1
+  # shellcheck disable=SC2329 # called through until_n
+  include_offered() { page_has pill "$INCLUDE_SELECTED"; }
+  if until_n 60 include_offered; then
+    pill_text > "$work/run2i/card.txt" 2>&1
+    include_sent=$(asked_with "$SELECTED_LOST" selection)
+    before=$(returns_seen)
+    "$gesture" key shift_return hid > "$work/run2i/key.txt" 2>&1 || true
+    until_n 20 was_asked_with_it "$SELECTED_LOST" || say "#   run 2i: no request with the selected text 20 s after ⇧↵: $(pill_text)"
+    include_sent="$include_sent $(asked_with "$SELECTED_LOST" selection) $(($(returns_seen) - before))"
+  else
+    say "#   run 2i: no card offering the selected text in 60 s: $(pill_text)"
+  fi
+else
+  say "#   run 2i: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check shift_return_includes_the_selected_text include_key_verdict "$include_sent"
 data_dir=""
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------

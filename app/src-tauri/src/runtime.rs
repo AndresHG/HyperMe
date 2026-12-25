@@ -28,7 +28,7 @@ use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::log_file::{self, RotatingFile};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
-use hyperme_platform::paste::macos::{MacFocus, MacPasteboard, inserter};
+use hyperme_platform::paste::macos::{MacFocus, inserter};
 use hyperme_platform::sounds::{START_SOUND, SystemSounds};
 use hyperme_platform::timing::{FileTimingLog, Names};
 use hyperme_platform::trace_store::{Labels, TraceSettings, TraceStore};
@@ -685,6 +685,7 @@ fn sheet_shortcut(app: &AppHandle) {
                     label: ASK.to_owned(),
                     hide_after_ms: None,
                     retry: false,
+                    undo: None,
                 };
                 // The native panel's box already took the cursor (`ask_take_cursor`).
                 if sheet_still_shown(app, generation) && !crate::quick_panel::mac::enabled() {
@@ -745,6 +746,14 @@ pub fn rig_press(app: &AppHandle, hold: Duration) -> bool {
     };
     tauri::async_runtime::spawn(press_keys(events, vec![(Duration::ZERO, hold)], false));
     true
+}
+
+/// #1486: an Esc an end-to-end test asks for (`POST /rig/esc`), sent where the key listener sends
+/// it. False before the app listens.
+#[cfg(feature = "rig")]
+pub fn rig_esc(app: &AppHandle) -> bool {
+    let events = lock(app).events.clone();
+    events.is_some_and(|events| events.try_send(Event::Esc).is_ok())
 }
 
 /// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
@@ -1999,6 +2008,7 @@ fn show_card_as(
                 label: String::new(),
                 hide_after_ms: None,
                 retry: false,
+                undo: None,
             }),
         );
         // A card in the sheet's place (a command from the ask box): what was held while the
@@ -2336,6 +2346,11 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 Some(pill::CardAnswer::CommandSecond) => {
                     if let Some(serial) = command {
                         card_command_second(app.clone(), serial);
+                    }
+                }
+                Some(pill::CardAnswer::CommandThird) => {
+                    if let Some(serial) = command {
+                        card_command_third(app.clone(), serial);
                     }
                 }
                 Some(pill::CardAnswer::Pick(n)) => {
@@ -2682,10 +2697,12 @@ fn act_on_card(app: &AppHandle, serial: Option<u64>) {
     settle_for(app, serial);
     // Spec 151, R-18, R-19: the edited text the card holds goes to the clipboard.
     if let Some(text) = copy {
-        use hyperme_platform::paste::{Pasteboard, Reach};
-        if let Err(error) = MacPasteboard.write_text(&text, Reach::Nearby) {
-            set_status(app, &format!("Copy: {error}"));
-        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = inserter().copy(&text).await {
+                set_status(&app, &format!("Copy: {error}"));
+            }
+        });
         return;
     }
     match link.as_deref() {
@@ -3013,7 +3030,8 @@ fn arm_command_card(
     }
 }
 
-/// What a command card's answer leads to: the next card, or the card goes.
+/// What a command card's answer leads to: the next card, or the card goes. What took its place
+/// meanwhile (the sheet, a dictation, a newer card) stays (#1567, review).
 fn next_command_card(
     app: &AppHandle,
     next: Option<(crate::voice_commands::Step, pill::CommandView)>,
@@ -3022,7 +3040,11 @@ fn next_command_card(
         Some((step, view)) => arm_command_card(app, step, view),
         // A summary ends on the answer card, which lives on as any answer's (spec 381 R-22).
         None if lock(app).question_card => {}
-        None => settle(app),
+        None => settle_when(app, |shared| {
+            // "Writing a draft…" holds no step either, and always ends in a card of its own.
+            pill::command_card_left(shared.card.card(), shared.command.current())
+                && !writing_shown(shared)
+        }),
     }
 }
 
@@ -3044,7 +3066,16 @@ pub fn command_serial(app: &AppHandle) -> Option<u64> {
 /// Returns the view's generation, for [`card_still_shown`].
 pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) -> u64 {
     show_card(app, pill::Card::Command(view), false);
-    lock(app).generation
+    let mut shared = lock(app);
+    // #1567: the selected text goes with its own card. A step still held whose card is no longer on
+    // screen is under this one; a dictation may have refused this one, and then its card stays.
+    if let Some(serial) = shared.command.current()
+        && !pill::shows_command(shared.card.card(), serial)
+        && let Some(step) = shared.command.step_for_mut(serial)
+    {
+        crate::voice_commands::forget_text(step);
+    }
+    shared.generation
 }
 
 /// Whether the view shown at `generation` is still the one on the panel: nothing has replaced it
@@ -3077,6 +3108,19 @@ pub fn card_command_second(app: AppHandle, serial: u64) {
     settle(&app);
     tauri::async_runtime::spawn(async move {
         let next = crate::voice_commands::second(&app, step).await;
+        next_command_card(&app, next);
+    });
+}
+
+/// A command card's third button, or ⇧↵: Include the selected text (#1567).
+#[tauri::command]
+#[specta::specta]
+pub fn card_command_third(app: AppHandle, serial: u64) {
+    let Some(step) = lock(&app).command.take_for(serial) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let next = crate::voice_commands::third(&app, step).await;
         next_command_card(&app, next);
     });
 }
@@ -3330,6 +3374,7 @@ pub fn demo(app: &AppHandle, which: &str) {
             label: label.to_owned(),
             hide_after_ms: None,
             retry: false,
+            undo: None,
         },
     );
 }
@@ -4479,17 +4524,18 @@ pub fn pill_hands_free(app: AppHandle, stop: bool) {
     }
 }
 
-/// A click on the pill: Retry when it offers Retry (R-31); on the bead, Settings for now;
+/// A click on the pill: Retry when it offers Retry (R-31), or Undo (#1486); on the bead, Settings for now;
 /// nothing while hands-free, whose buttons have their own command; otherwise the state goes
 /// away.
 #[tauri::command]
 #[specta::specta]
 pub fn pill_clicked(app: AppHandle) {
-    let (retry, idle, locked, events) = {
+    let (retry, undo, idle, locked, events) = {
         let shared = lock(&app);
         let kind = shared.view.as_ref().map(|v| v.kind);
         (
             shared.view.as_ref().is_some_and(|v| v.retry),
+            shared.view.as_ref().and_then(|v| v.undo),
             // The bead, or its hover label (spec 391, R-3).
             crate::bubble::click_is_bead(kind),
             kind == Some("locked"),
@@ -4504,8 +4550,12 @@ pub fn pill_clicked(app: AppHandle) {
         return;
     }
     settle(&app);
-    if retry && let Some(events) = events {
-        let _ = events.try_send(Event::Retry(None));
+    let asked = match undo {
+        Some(id) => Some(Event::Undo(id)),
+        None => retry.then_some(Event::Retry(None)),
+    };
+    if let (Some(event), Some(events)) = (asked, events) {
+        let _ = events.try_send(event);
     }
 }
 
@@ -4543,6 +4593,7 @@ fn open_sheet(app: &AppHandle, in_box: bool) -> Option<u64> {
         label: String::new(),
         hide_after_ms: None,
         retry: false,
+        undo: None,
     };
     let generation = show_when(app, view, |shared| {
         !shared.busy && shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND)
@@ -4782,6 +4833,8 @@ fn follow_for_home(app: &AppHandle, status: &Status) {
             Status::Done { .. }
                 | Status::Copied { .. }
                 | Status::Failed { retry: true, .. }
+                // #1486: kept as cancelled.
+                | Status::CancelledKept { .. }
                 // Spec 151, R-28: an edit kept in the history.
                 | Status::Replaced { .. }
                 | Status::Edited { .. }
@@ -4987,6 +5040,14 @@ impl History for SharedHistory {
         self.inner().store()?.failed(id, message)
     }
 
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        self.inner().store()?.cancelled(id)
+    }
+
+    fn undo_over(&mut self, id: DictationId) -> Result<(), Error> {
+        self.inner().store()?.undo_over(id)
+    }
+
     fn discard(&mut self, id: DictationId) -> Result<(), Error> {
         self.inner().store()?.discard(id)
     }
@@ -5043,6 +5104,34 @@ mod tests {
         assert!(!menu_moves_keys(Some(crate::sheet_panel::KIND), true));
         assert!(!menu_moves_keys(None, false));
         assert!(!menu_moves_keys(Some("card"), false));
+    }
+
+    /// #1565: the app's code never writes the clipboard past `inserter()`, whose copy first drops
+    /// what HyperMe still has to put back; written past it, the text of an edited-text card can
+    /// be taken for a voice edit's late copy, and the clipboard put back over it.
+    #[test]
+    fn every_copy_goes_through_the_inserter() {
+        // Built here, so this test's own text never matches.
+        let write = [".write_", "text("].concat();
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut read = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    assert!(
+                        !text.contains(&write),
+                        "{} writes the clipboard itself",
+                        path.display()
+                    );
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 20, "only {read} files read");
     }
 
     /// Issue 561 (spec 1049 AC-10): words for the app are only copied while either of HyperMe's
@@ -5510,6 +5599,7 @@ mod tests {
             label: "Mac mic silent · used headset".into(),
             hide_after_ms: Some(4000),
             retry: false,
+            undo: None,
         };
         let sheet = Some(crate::sheet_panel::KIND);
         let (on_sheet, _) = kept_words(sheet, &Change::Keep, Some(line()), &done, false, true);

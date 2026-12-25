@@ -12,14 +12,15 @@
   const privacy = $derived(s.connectors?.privacy);
   const retention = $derived(config?.retention_days ?? null);
 
-  // Voice edits send the selected text to the cleanup provider when you ask Hyper to edit it
-  // (spec 151, AC-16).
+  // Voice edits send the selected text to the cleanup provider (spec 151, AC-16); words said over
+  // a selection that no command knows are taken as one.
   const SENT = $derived({
     speech: 'Your audio',
-    cleanup: 'The transcript, the app name, your dictionary and the selected text when you ask Hyper to edit it',
-    // Spec 27, R-30: what a command sends to the Commands model.
+    cleanup: 'The transcript, the app name, your dictionary and, when Hyper takes your words as an edit, the selected text',
+    // What a command sends to the Commands model: the selected text only when its words seem to
+    // refer to it, or by the card's key (#1567).
     commands:
-      'Your command, the date and time zone, the app name, your dictionary, the selected text when you say “this”, and your open task titles when a task command needs them',
+      'Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts, and the text you have selected if your words seem to refer to it or you choose “Include the selected text”,',
   });
   const what = (d: Destination) => (d.on_this_mac ? 'Stays on this Mac' : `${SENT[d.role]} go${d.role === 'speech' ? 'es' : ''} to ${d.name}`);
   const when = (d: Destination) =>
@@ -138,6 +139,46 @@
   <div class="row" data-words="timing log measure">
     <div class="what">Timing log<small>One line of stage timings per dictation, numbers only.</small></div>
     <Setting section="timing" key="log" field="timing_log" />
+  </div>
+  <!-- Where else a command goes: the classifier is the cleanup model, and a failed Commands model
+       hands over to the cleanup fallback or cleanup (spec 27, R-21; spec 1037, R-5; #1567). -->
+  <div class="row" data-words="voice commands cleanup fallback provider">
+    <div class="what">
+      Your cleanup provider and commands<small
+        >The words of a command or a question may also go to your cleanup provider, to tell what you are asking for. If the Voice commands provider
+        fails or has no key, everything meant for it may go to your cleanup fallback or, if you have none, to your cleanup provider.</small
+      >
+    </div>
+  </div>
+  <!-- What a question sends (spec 271, R-14 and R-15). The command router may read it first, and Chat
+       and Email have a provider each in config.toml, which Settings does not show (#1567, #1571). -->
+  <div class="row" data-words="chat question answers provider">
+    <div class="what">
+      Questions to Hyper<small
+        >HyperMe may first send a question to the Voice commands provider, as it does a command, to tell what you are asking for.</small
+      ><small
+        >To answer it, HyperMe sends your question, the earlier messages of that chat, the date, time and time zone, and your dictionary to the
+        provider config.toml sets for Chat under [models]: Groq, unless you changed it.</small
+      ><small
+        >In a chat about your day or week, it also sends the titles and times of your meetings and to-dos, and which to-dos are done or dropped.</small
+      ><small
+        >A chat about a mail goes to the provider set there for Email instead: also Groq, unless you changed it.</small
+      >
+    </div>
+  </div>
+  <!-- What a search sends before any Enter (spec 27, R-27 to R-33; the clashes of
+       spec 232; spec 381, R-21; #1567). -->
+  <div class="row" data-words="searches connected accounts tickets mail">
+    <div class="what">
+      Searches in your accounts<small
+        >When a ticket's card opens, HyperMe searches that GitHub or Linear account for similar issues with the ticket's title, before you press
+        Enter.</small
+      ><small
+        >When an event's card opens, HyperMe may ask your Google Calendar for that day's events, to find clashes.</small
+      ><small
+        >If you ask for a mail summary and no mail on this Mac matches, HyperMe searches your Gmail with your words.</small
+      >
+    </div>
   </div>
   {#if privacy}
     <!-- Spec 381, R-34: what a draft, a summary or a follow-up sends. -->

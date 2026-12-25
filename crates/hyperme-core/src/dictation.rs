@@ -21,8 +21,9 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::audio::{CAPTURE_RATE, Notch, WARNING_HEARD, WARNING_HZ, WARNING_LISTEN};
-use crate::commands::handler::{Command, Commands, Ran};
+use crate::commands::handler::{Command, Commands, LeftOut, Ran};
 use crate::commands::questions::{self, Asked, Question, Questions};
+use crate::commands::refers::{Refers, refers};
 use crate::commands::route::{Route, route};
 use crate::config::{self, CleanupLevel, Config};
 use crate::dictionary::Dictionary;
@@ -83,6 +84,10 @@ const COUNTDOWN_S: u64 = 10;
 /// A shorter limit has no countdown: it would run through most of the dictation.
 const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
 
+/// How long the audio that waits may take to go out after the release, on top of the length
+/// recorded (#1481). It covers opening the session too: up to 35 s, and as much for the fallback.
+const SENDING: Duration = Duration::from_secs(75);
+
 /// R-12, #1233 AC-8 (owner, 22 December 2026): what a long dictation's cleanup may take past the
 /// configured deadline: this much for each whole 100 words, and never more than the most, whatever
 /// the maximum length. With the default 1500 ms the longest wait is 3250 ms.
@@ -137,6 +142,9 @@ pub enum Event {
     /// that dictation, whatever its state, from Home (#98 R-16); always copied, since Home has
     /// focus, and its text replaced.
     Retry(Option<DictationId>),
+    /// A click on the pill's Undo (#1486): the dictation just cancelled, from its saved audio;
+    /// pasted if its app is still in front, else copied. Ignored for any other dictation.
+    Undo(DictationId),
 }
 
 /// What the pill shows.
@@ -165,6 +173,11 @@ pub enum Status {
     },
     /// Short hold or Esc: nothing pasted.
     Cancelled,
+    /// Esc once recording had ended (#1486): nothing pasted, the audio is kept, and the pill
+    /// offers Undo for [`UNDO_FOR`].
+    CancelledKept {
+        id: DictationId,
+    },
     /// R-14.
     NothingHeard,
     /// A key-down while a dictation is still being processed; it is ignored.
@@ -239,6 +252,18 @@ impl Edits {
             config: config.edit.clone(),
         }
     }
+}
+
+/// How long Undo is offered after a cancel (#1486): the pill's notice goes after this.
+pub const UNDO_FOR: Duration = Duration::from_secs(3);
+/// What a click on the last moment of the notice may take to arrive here.
+const UNDO_GRACE: Duration = Duration::from_millis(500);
+
+/// A cancelled dictation that Undo gives back until `until` (#1486).
+#[derive(Debug, Clone)]
+struct Undoable {
+    dictation: FailedDictation,
+    until: Instant,
 }
 
 /// An edit that failed with its instruction and selection kept, for Retry (spec 151, R-27).
@@ -325,6 +350,9 @@ pub struct Engine<M, S, C, I, F, H, N> {
     status: mpsc::UnboundedSender<Status>,
     /// The last dictation that failed with its audio saved, for Retry (R-31).
     failed: Option<FailedDictation>,
+    /// The dictation just cancelled with its audio saved, while Undo is offered (#1486). A slot
+    /// of its own, so Retry never pastes words the user cancelled.
+    cancelled: Option<Undoable>,
     /// A dictionary saved in Settings, waiting for the next dictation (spec 93, R-10a).
     dictionary: DictionaryUpdates,
     /// The dictionary line of the last saved dictionary, given to the cleanup provider of each
@@ -473,6 +501,7 @@ where
             settings,
             status,
             failed: None,
+            cancelled: None,
             dictionary: DictionaryUpdates::default(),
             dictionary_line: None,
             speech_terms: None,
@@ -522,10 +551,26 @@ where
 
     /// Runs until the event channel closes.
     pub async fn run(mut self, mut events: mpsc::Receiver<Event>) {
-        while let Some(event) = events.recv().await {
+        loop {
+            // #1486 AC-3: once the notice is gone the dictation can no longer be undone.
+            let undo_ends = self.cancelled.as_ref().map(|c| c.until);
+            let event = tokio::select! {
+                event = events.recv() => event,
+                () = sleep_until(undo_ends.unwrap_or_else(Instant::now)), if undo_ends.is_some() => {
+                    self.undo_over(None);
+                    continue;
+                }
+            };
+            let Some(event) = event else { break };
+            // #1486 AC-7: nor once anything newer runs.
+            match event {
+                Event::KeyDown | Event::CommandKeyDown | Event::Retry(None) => self.undo_over(None),
+                Event::Retry(Some(id)) => self.undo_over(Some(id)),
+                _ => {}
+            }
             if matches!(
                 event,
-                Event::KeyDown | Event::CommandKeyDown | Event::Retry(_)
+                Event::KeyDown | Event::CommandKeyDown | Event::Retry(_) | Event::Undo(_)
             ) {
                 self.apply_dictionary_update();
             }
@@ -542,6 +587,7 @@ where
                     self.retry_edit(&mut events).await
                 }
                 Event::Retry(None) => self.retry(&mut events).await,
+                Event::Undo(id) => self.undo(id, &mut events).await,
                 Event::Retry(Some(id)) => self.retry_by_id(id, &mut events).await,
                 Event::KeyUp | Event::PressedAt(_) | Event::Esc | Event::Stop | Event::Audio(_) => {
                     continue;
@@ -554,6 +600,25 @@ where
         }
     }
 
+    /// Undo is no longer offered (#1486). `retried`: that row's Retry in History was pressed, so
+    /// the user wants its words: from now on it is kept as a failed dictation is.
+    fn undo_over(&mut self, retried: Option<DictationId>) {
+        let Some(kept) = self.cancelled.take() else {
+            return;
+        };
+        let id = kept.dictation.id;
+        let history = &mut self.parts.history;
+        let ended = if retried == Some(id) {
+            history.failed(id, "Cancelled")
+        } else {
+            history.undo_over(id)
+        };
+        // With history off this deletes it; what fails here goes at the next launch.
+        if let Err(error) = ended {
+            tracing::warn!("a cancelled dictation, its Undo over: {error}");
+        }
+    }
+
     /// One dictation; `command_key`: started with the command key, so it is a command whatever
     /// was said (spec 27, R-1).
     async fn dictate(&mut self, events: &mut mpsc::Receiver<Event>, command_key: bool) -> Flow {
@@ -562,6 +627,7 @@ where
             settings,
             status,
             failed,
+            cancelled,
             dictionary_line,
             speech_terms,
             pasted,
@@ -635,6 +701,9 @@ where
         if let Some(id) = id {
             trace.history_id(id);
         }
+        // #1486 AC-3: the store gives a deleted dictation's number to the next one, so a failed one
+        // that was deleted in History must not leave its Retry to this one.
+        failed.take_if(|f| Some(f.id) == id);
         let stop_mic = |mic: &mut M| {
             mic.stop();
             if settings.sounds {
@@ -669,16 +738,49 @@ where
                 let _ = history.discard(id);
             }
         };
-        let mut open = pin!(speech.open());
-        let mut opening = true;
+        // #1486: Esc once recording has ended keeps the dictation for Undo. It is offered only
+        // once the audio is kept (AC-6), and never for the command key, whose words are a command
+        // and not text to paste (AC-4).
+        let cancel = |history: &mut H, cancelled: &mut Option<Undoable>| {
+            let kept = id.filter(|&id| !command_key && history.cancelled(id).is_ok());
+            if let Some(id) = kept {
+                *cancelled = Some(Undoable {
+                    dictation: FailedDictation {
+                        id,
+                        app: app.clone(),
+                    },
+                    until: Instant::now() + UNDO_FOR + UNDO_GRACE,
+                });
+                emit(Status::CancelledKept { id });
+            } else {
+                discard(history);
+                emit(Status::Cancelled);
+            }
+        };
+        // #1481: the session opens and takes the audio beside the loop below, which only hands
+        // each block over. So a network that stalls, or is slower than the audio, never holds back
+        // the key release, Esc or the longest length. What came before it opened goes out as one.
+        // What waits is bounded by the longest length: 14 MB at five minutes, 29 MB at ten.
+        let (blocks, mut waiting) = mpsc::unbounded_channel::<Vec<i16>>();
+        let mut speaking = pin!(async {
+            let mut live = speech.open().await?;
+            let mut early = Vec::new();
+            while let Ok(pcm) = waiting.try_recv() {
+                early.extend(pcm);
+            }
+            if !early.is_empty() {
+                live.send_audio(&early).await?;
+            }
+            while let Some(pcm) = waiting.recv().await {
+                live.send_audio(&pcm).await?;
+            }
+            Ok::<_, Error>(live)
+        });
         let mut warm = pin!(async {
             // A failed warm-up shows up again, with its message, in the cleanup call.
             let _ = cleanup.warm().await;
         });
         let mut warming = true;
-        let mut session: Option<S::Session> = None;
-        // Audio captured before the session opens, sent when it does.
-        let mut buffer: Vec<i16> = Vec::new();
         let mut max_length = pin!(sleep_until(start + settings.max_length));
         // The next second the countdown shows; 0 once it is over, or when there is none.
         let mut left_s = if settings.max_length < SHORTEST_COUNTED {
@@ -719,16 +821,8 @@ where
                         if let Some(id) = id {
                             let _ = history.append(id, &pcm);
                         }
-                        match session.as_mut() {
-                            Some(live) => {
-                                if let Err(error) = live.send_audio(&pcm).await {
-                                    stop_mic(mic);
-                                    fail_speech(history, failed, &mut trace, &error);
-                                    return Flow::Ended;
-                                }
-                            }
-                            None => buffer.extend_from_slice(&pcm),
-                        }
+                        // Taken by `speaking`, which ends the loop below when it fails.
+                        let _ = blocks.send(pcm);
                     }
                     // R-5: a tap waits for a second key-down that locks recording (#167
                     // AC-1); without one it is cancelled when the window ends (AC-2).
@@ -764,7 +858,7 @@ where
                         emit(Status::Cancelled);
                         return Flow::Ended;
                     }
-                    Some(Event::Stop | Event::Retry(_)) => {}
+                    Some(Event::Stop | Event::Retry(_) | Event::Undo(_)) => {}
                 },
                 // R-5, AC-2: no second key-down; dropping the session closes it (AC-4).
                 () = sleep_until(tapped.unwrap_or(start)), if tapped.is_some() => {
@@ -773,27 +867,12 @@ where
                     emit(Status::Cancelled);
                     return Flow::Ended;
                 }
-                result = &mut open, if opening => {
-                    opening = false;
-                    match result {
-                        Ok(mut live) => {
-                            if !buffer.is_empty() {
-                                if let Err(error) = live.send_audio(&buffer).await {
-                                    stop_mic(mic);
-                                    fail_speech(history, failed, &mut trace, &error);
-                                    return Flow::Ended;
-                                }
-                                buffer.clear();
-                            }
-                            session = Some(live);
-                        }
-                        // R-19, R-31: the audio so far is kept for a retry.
-                        Err(error) => {
-                            stop_mic(mic);
-                            fail_speech(history, failed, &mut trace, &error);
-                            return Flow::Ended;
-                        }
-                    }
+                // R-19, R-31: the audio so far is kept for a retry. It ends well only once `blocks`
+                // is dropped, after this loop.
+                Err(error) = &mut speaking => {
+                    stop_mic(mic);
+                    fail_speech(history, failed, &mut trace, &error);
+                    return Flow::Ended;
                 }
                 () = &mut warm, if warming => warming = false,
                 () = sleep_until(start + settings.max_length - Duration::from_secs(left_s)),
@@ -826,25 +905,33 @@ where
         trace.released();
         stop_mic(mic);
         emit(Status::Transcribing);
-        let live = match session {
-            Some(live) => live,
-            None => match wait(open.as_mut(), events, warm.as_mut(), &mut warming, &emit).await {
-                Waited::Done(Ok(live)) => live,
-                Waited::Done(Err(error)) => {
-                    fail_speech(history, failed, &mut trace, &error);
-                    return Flow::Ended;
-                }
-                Waited::Cancelled => {
-                    discard(history);
-                    emit(Status::Cancelled);
-                    return Flow::Ended;
-                }
-                Waited::Closed => return Flow::Closed,
-            },
+        // The blocks still waiting go out; with none, the session is there at once. A network at
+        // half the speed the audio needs takes as long again as was recorded; slower fails here.
+        drop(blocks);
+        let sending = pin!(timeout(SENDING + start.elapsed(), speaking));
+        let sending = pin!(async {
+            sending.await.unwrap_or_else(|_| {
+                Err(Error {
+                    kind: ErrorKind::Network,
+                    message: "the connection dropped: too slow for the audio".to_owned(),
+                })
+            })
+        });
+        let live = match wait(sending, events, warm.as_mut(), &mut warming, &emit).await {
+            Waited::Done(Ok(live)) => live,
+            Waited::Done(Err(error)) => {
+                fail_speech(history, failed, &mut trace, &error);
+                return Flow::Ended;
+            }
+            Waited::Cancelled => {
+                cancel(history, cancelled);
+                return Flow::Ended;
+            }
+            Waited::Closed => return Flow::Closed,
         };
         let heard = transcribe(
             live,
-            &buffer,
+            &[],
             settings,
             events,
             warm.as_mut(),
@@ -859,7 +946,11 @@ where
                 fail_speech(history, failed, &mut trace, &error);
                 return Flow::Ended;
             }
-            Err(NoText::Cancelled | NoText::NothingHeard) => {
+            Err(NoText::Cancelled) => {
+                cancel(history, cancelled);
+                return Flow::Ended;
+            }
+            Err(NoText::NothingHeard) => {
                 discard(history);
                 return Flow::Ended;
             }
@@ -872,8 +963,7 @@ where
                     // A probe that panicked counts as not knowing.
                     Waited::Done(probe) => probe.unwrap_or((Probe::Unknown { pid: None }, 0)),
                     Waited::Cancelled => {
-                        discard(history);
-                        emit(Status::Cancelled);
+                        cancel(history, cancelled);
                         return Flow::Ended;
                     }
                     Waited::Closed => return Flow::Closed,
@@ -884,11 +974,23 @@ where
             // edit goes to the command handler, which works out what was meant within its
             // deadline; the engine then ends, and the handler's card follows once the dictation
             // is idle. Over a selection (R-5, R-17), words a keyword row names as a command
-            // ("create a ticket for this") go too, with the selection as "this" when the app
-            // said what it is, never with ⌘C; so do words with a keyword when the app cannot
-            // say what is selected, so no ⌘C is spent on them.
+            // ("create a ticket for this") go too, with the selection as "this" when they
+            // refer to it and the app said what it is, never with ⌘C; so do words with a keyword
+            // when the app cannot say what is selected, so no ⌘C is spent on them.
             let is_question = |text: &str| questions.as_ref().is_some_and(|q| q.is_question(text));
             let reads_as_edit = |text: &str| edit::reads_as_edit(text, &edits.config.verbs);
+            // Spec 27 R-30, #1567: the selection goes with a command or a question only when its
+            // words refer to it; when they may, it stays here, held apart.
+            let referred = |text: &str| match &probe {
+                Probe::Text { text: selected, .. } if !selected.trim().is_empty() => {
+                    match refers(text) {
+                        Refers::Yes => (Some(selected.clone()), None),
+                        Refers::Unsure => (None, Some(LeftOut::new(selected.clone()))),
+                        Refers::No => (None, None),
+                    }
+                }
+                _ => (None, None),
+            };
             let early = match (&routed, commands.as_ref()) {
                 // Spec 381 R-21, R-23: with nothing selected, words a 0.3 row names reach the
                 // router even when they open with an edit's verb ("summarize …").
@@ -897,30 +999,27 @@ where
                         && (!reads_as_edit(text)
                             || c.wins_over_edit(text, matches!(probe, Probe::Empty))) =>
                 {
-                    Some((c, text.clone(), None))
+                    Some((c, text.clone(), (None, None)))
                 }
                 (Route::Edit { instruction }, Some(c))
                     if c.is_command(instruction)
                         && !is_question(instruction)
                         && !reads_as_edit(instruction) =>
                 {
-                    let selection = match &probe {
-                        Probe::Text { text, .. } if !text.trim().is_empty() => Some(text.clone()),
-                        _ => None,
-                    };
-                    Some((c, instruction.clone(), selection))
+                    Some((c, instruction.clone(), referred(instruction)))
                 }
                 _ => None,
             };
             let handed = early.is_some();
             let mut handed_question = None;
-            if let Some((c, text, selection)) = early {
+            if let Some((c, text, (selection, left_out))) = early {
                 let command = Command {
                     text: text.clone(),
                     words: heard.substituted.text.clone(),
                     dictation: id,
                     app: app.clone(),
                     selection,
+                    left_out,
                     trace_key: Some(trace.key()),
                 };
                 match hand_over(
@@ -943,7 +1042,8 @@ where
             }
             // Spec 27, R-13 "Read": a question goes to the question handler, which answers it
             // in its own card (spec 271); the engine does not answer it. The selection goes
-            // along only when the app said what it is: a question never copies with ⌘C.
+            // along only when the app said what it is and the words refer to it: a question never
+            // copies with ⌘C.
             let asked = match (&routed, questions.as_ref()) {
                 (Route::Edit { instruction: text } | Route::Command { text }, Some(q))
                     if q.is_question(text) || handed_question.as_ref() == Some(text) =>
@@ -953,10 +1053,7 @@ where
                 _ => None,
             };
             if let Some((q, text)) = asked {
-                let selection = match &probe {
-                    Probe::Text { text, .. } if !text.trim().is_empty() => Some(text.clone()),
-                    _ => None,
-                };
+                let (selection, _) = referred(&text);
                 return ask_question(
                     q,
                     text,
@@ -985,7 +1082,20 @@ where
                         Probe::Unknown { .. } => {
                             let wait = Duration::from_millis(edits.config.copy_wait_ms);
                             let started = Instant::now();
-                            let copied = inserter.copy_selection(wait).await;
+                            let copied = match inserter.copy_selection(wait).await {
+                                Ok(copied) => copied,
+                                // #1498 AC-3: refused, as HyperMe is ending. It is not known
+                                // whether anything was selected, so the row stays as it is, as
+                                // after a refused paste, and the next start offers Retry.
+                                Err(error) => {
+                                    trace.fail("copy");
+                                    emit(Status::Failed {
+                                        message: format!("Copy: {error}"),
+                                        retry: false,
+                                    });
+                                    return Flow::Ended;
+                                }
+                            };
                             let ms = started.elapsed().as_millis() as u64;
                             let wrote = copied.is_some();
                             (copied.map(|text| (text, "copy", ms)), wrote)
@@ -1047,6 +1157,7 @@ where
                             dictation: id,
                             app: app.clone(),
                             selection: None,
+                            left_out: None,
                             trace_key: Some(trace.key()),
                         };
                         match hand_over(
@@ -1106,7 +1217,11 @@ where
                 fail_speech(history, failed, &mut trace, &error);
                 return Flow::Ended;
             }
-            Err(NoText::Cancelled | NoText::NothingHeard) => {
+            Err(NoText::Cancelled) => {
+                cancel(history, cancelled);
+                return Flow::Ended;
+            }
+            Err(NoText::NothingHeard) => {
                 discard(history);
                 return Flow::Ended;
             }
@@ -1188,12 +1303,32 @@ where
         .await
     }
 
-    /// R-31: sends the last failed dictation's saved audio again; pastes the result, or copies
-    /// it when the app it was dictated into is no longer in front.
+    /// R-31: the last failed dictation, again.
     async fn retry(&mut self, events: &mut mpsc::Receiver<Event>) -> Flow {
-        let Some(failed) = self.failed.take() else {
-            return Flow::Ended;
-        };
+        match self.failed.take() {
+            Some(failed) => self.again(failed, false, events).await,
+            None => Flow::Ended,
+        }
+    }
+
+    /// #1486 AC-2: the dictation just cancelled, again, while it is the one offered: a second or
+    /// late click finds nothing.
+    async fn undo(&mut self, id: DictationId, events: &mut mpsc::Receiver<Event>) -> Flow {
+        match self.cancelled.take_if(|c| c.dictation.id == id) {
+            Some(kept) => self.again(kept.dictation, true, events).await,
+            None => Flow::Ended,
+        }
+    }
+
+    /// R-31: sends a dictation's saved audio again; pastes the result, or copies it when the app
+    /// it was dictated into is no longer in front. `undo`: it was cancelled, and Esc now leaves
+    /// it so; if it fails it is a failed dictation, with Retry (#1486 AC-10).
+    async fn again(
+        &mut self,
+        failed: FailedDictation,
+        undo: bool,
+        events: &mut mpsc::Receiver<Event>,
+    ) -> Flow {
         let Engine {
             parts,
             settings,
@@ -1222,12 +1357,24 @@ where
             dictionary_line.as_deref(),
             speech_terms.as_deref(),
         );
-        let mut keep_for_retry = |error: &Error| {
-            *slot = Some(failed.clone());
-            emit(Status::Failed {
-                message: format!("Speech: {error}"),
-                retry: true,
-            });
+        let keep_for_retry =
+            |history: &mut H, slot: &mut Option<FailedDictation>, stage: &str, error: &Error| {
+                if undo {
+                    let _ = history.failed(failed.id, &error.message);
+                }
+                *slot = Some(failed.clone());
+                emit(Status::Failed {
+                    message: format!("{stage}: {error}"),
+                    retry: true,
+                });
+            };
+        let cancel = |history: &mut H, slot: &mut Option<FailedDictation>| {
+            if undo {
+                let _ = history.undo_over(failed.id);
+            } else {
+                *slot = Some(failed.clone());
+            }
+            emit(Status::Cancelled);
         };
         let mut trace = DictationTrace::retry(Some(failed.id));
         trace.history_id(failed.id);
@@ -1251,12 +1398,11 @@ where
             Waited::Done(Ok(live)) => live,
             Waited::Done(Err(error)) => {
                 trace.fail("speech");
-                keep_for_retry(&error);
+                keep_for_retry(history, slot, "Speech", &error);
                 return Flow::Ended;
             }
             Waited::Cancelled => {
-                *slot = Some(failed.clone());
-                emit(Status::Cancelled);
+                cancel(history, slot);
                 return Flow::Ended;
             }
             Waited::Closed => return Flow::Closed,
@@ -1278,11 +1424,11 @@ where
             Ok(text) => text,
             Err(NoText::Speech(error)) => {
                 trace.fail("speech");
-                keep_for_retry(&error);
+                keep_for_retry(history, slot, "Speech", &error);
                 return Flow::Ended;
             }
             Err(NoText::Cancelled) => {
-                *slot = Some(failed.clone());
+                cancel(history, slot);
                 return Flow::Ended;
             }
             Err(NoText::NothingHeard) => {
@@ -1291,7 +1437,9 @@ where
             }
             Err(NoText::Closed) => return Flow::Closed,
         };
-        let same_app = failed.app.is_some() && focus.frontmost_app() == failed.app;
+        // R-17: never into a password field, which may have the focus by now (#1486, review).
+        let same_app =
+            failed.app.is_some() && focus.frontmost_app() == failed.app && !focus.secure_input();
         emit(Status::Pasting);
         let inserted = if same_app {
             inserter.paste(&text.text).await
@@ -1300,11 +1448,7 @@ where
         };
         if let Err(error) = inserted {
             trace.fail("paste");
-            *slot = Some(failed.clone());
-            emit(Status::Failed {
-                message: format!("Paste: {error}"),
-                retry: true,
-            });
+            keep_for_retry(history, slot, "Paste", &error);
             return Flow::Ended;
         }
         trace.inserted();
@@ -1427,8 +1571,12 @@ where
                 fail(format!("Speech: {error}"));
                 return Flow::Ended;
             }
+            Err(NoText::Cancelled) => {
+                emit(Status::Cancelled);
+                return Flow::Ended;
+            }
             // Nothing heard on a retry keeps the item as it was: it is not discarded.
-            Err(NoText::Cancelled | NoText::NothingHeard) => return Flow::Ended,
+            Err(NoText::NothingHeard) => return Flow::Ended,
             Err(NoText::Closed) => return Flow::Closed,
         };
         emit(Status::Pasting);
@@ -1505,17 +1653,17 @@ async fn transcribe<L: LiveSession>(
     emit: &impl Fn(Status),
     trace: &mut DictationTrace,
 ) -> Result<Heard, NoText> {
-    if !unsent.is_empty() {
-        live.send_audio(unsent).await.map_err(NoText::Speech)?;
-    }
-    let finish = pin!(live.finish());
+    // Both inside the wait, so Esc ends a send that is stuck too (#1481).
+    let finish = pin!(async {
+        if !unsent.is_empty() {
+            live.send_audio(unsent).await?;
+        }
+        live.finish().await
+    });
     let transcript = match wait(finish, events, warm.as_mut(), warming, emit).await {
         Waited::Done(Ok(transcript)) => transcript,
         Waited::Done(Err(error)) => return Err(NoText::Speech(error)),
-        Waited::Cancelled => {
-            emit(Status::Cancelled);
-            return Err(NoText::Cancelled);
-        }
+        Waited::Cancelled => return Err(NoText::Cancelled),
         Waited::Closed => return Err(NoText::Closed),
     };
     trace.transcript(transcript.language.as_deref());
@@ -1657,10 +1805,7 @@ async fn clean<C: CleanupProvider>(
                 via: speech_via,
             })
         }
-        Waited::Cancelled => {
-            emit(Status::Cancelled);
-            Err(NoText::Cancelled)
-        }
+        Waited::Cancelled => Err(NoText::Cancelled),
         Waited::Closed => Err(NoText::Closed),
     }
 }
@@ -1696,7 +1841,8 @@ async fn wait<T>(
                     | Event::PressedAt(_)
                     | Event::Stop
                     | Event::Audio(_)
-                    | Event::Retry(_),
+                    | Event::Retry(_)
+                    | Event::Undo(_),
                 ) => {}
             },
         }

@@ -775,11 +775,39 @@ expect 1 "R-9: a warm-up of cleanup's host alone is red" \
 expect 1 "R-9: a command key press that never landed is red" \
   warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4399,"hit":"models"}]'
 expect 1 "R-9: the rig's requests unread is red" warm_verdict 4399 rig-scored "" ""
+# #1559: the rounds of rig/fixture/KeyFilter.swift: <taken> <lost> <left out> <clean of each Escape round> [<one more Escape round> <its result>]
+key_filter_rounds() {
+  local i
+  {
+    printf 'kind\tgap us\tresult\tsaid\twait ms\n'
+    for ((i = 0; i < $1; i++)); do printf 'press\t0\ttaken\t\t3\n'; done
+    for ((i = 0; i < $2; i++)); do printf 'release\t150\tlost\tlet go by 1 more\t-\n'; done
+    for ((i = 0; i < $3; i++)); do printf 'typed\t0\tleft out: refused\t\t-\n'; done
+    for ((i = 0; i < $4; i++)); do printf 'after\t-\tclean\t2 down, 2 up\t-\nagain\t-\tclean\tevent Key(Escape)\t-\n'; done
+    [ -z "${5:-}" ] || printf '%s\t-\t%s\t1 up, 2 down, 2 up\t-\n' "$5" "$6"
+  } > "$scratch/key-filter.tsv"
+  key_filter_verdict "$scratch/key-filter.tsv"
+}
+expect 0 "#1559: no click or key lost behind the closing key is green" key_filter_rounds 48 0 0 8
+expect 0 "#1559: a few rounds left out are still green" key_filter_rounds 40 0 8 6
+expect 1 "#1559: one release lost is red" key_filter_rounds 47 1 0 8
+expect 1 "#1559: an Escape that leaks to another app is red" key_filter_rounds 48 0 0 7 after leaked
+expect 1 "#1559: an Escape swallowed after the close is red" key_filter_rounds 48 0 0 7 after swallowed
+expect 1 "#1559: an Escape the next filter did not take is red" key_filter_rounds 48 0 0 7 again 'not taken'
+expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
+expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
+expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
 expect 1 "#1224: one press traced of two is red" press_wait_verdict "1700"
 expect 1 "#1224: waits not read are red" press_wait_verdict ""
+expect 0 "#1567: the selected text sent by a real shift-return is green" include_key_verdict "0 1 0"
+expect 1 "#1567: the selected text sent before the key is red" include_key_verdict "1 2 0"
+expect 1 "#1567: a key that sends nothing is red" include_key_verdict "0 0 0"
+expect 1 "#1567: a key the app in front gets too is red" include_key_verdict "0 1 1"
+expect 1 "#1567: requests not read are red" include_key_verdict " 0"
+expect 1 "#1567: no card is red" include_key_verdict ""
 
 expect 0 "#1061: Home fitted onto the display is green" home_on_screen_verdict "304 40 720 480 0 0 1024 768" "40 720 480"
 expect 1 "#1061: Home centred instead of moved the least is red" home_on_screen_verdict "152 144 720 480 0 0 1024 768" "40 720 480"
@@ -1442,6 +1470,36 @@ quitting 3 "#1390: no dictation on the clipboard is not measured" 'rm took.txt'
 quitting 3 "#1390: a quit as slow as the paste's own timer is not measured" 'echo 2100 > took.txt'
 quitting 1 "#1390: a slow quit that left the dictation is red" 'echo 2100 > took.txt; echo x > clip-after.txt'
 
+# #1498 AC-4: a dictation still being written when the app ends.
+ending() { # <want> <name> [setup]
+  local d="$scratch/s5-ending" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  for f in clip-before at-quit clip-after; do echo old > "$d/$f.txt"; done
+  echo 0 > "$d/code.txt"
+  echo "failed paste" > "$d/outcome.txt"
+  : > "$d/value.txt"
+  echo "failed with sound" > "$d/state.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  ending_pastes_nothing_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+ending 0 "#1498: nothing pasted at the end, the dictation kept as failed, is green"
+ending 1 "#1498: a paste while the app ends is red" 'echo "pasted " > outcome.txt; printf "Remind me." > value.txt'
+ending 1 "#1498: a copy while the app ends is red" 'echo "copied " > outcome.txt'
+ending 1 "#1498: words seen on the clipboard are red" ': > seen'
+ending 1 "#1498: words left on the clipboard are red" 'echo "Remind me." > clip-after.txt'
+ending 1 "#1498: words in the field are red" 'printf "Remind me." > value.txt'
+ending 1 "#1498: an unread field is red" 'rm value.txt'
+ending 1 "#1498: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
+ending 1 "#1498: a dictation not in History is red" ': > state.txt'
+ending 1 "#1498: a dictation kept without its sound is red" 'echo "failed without sound" > state.txt'
+ending 1 "#1498: an app that did not quit is red" 'rm code.txt'
+ending 3 "#1498: words that came before the quit are not measured" 'echo "Remind me." > at-quit.txt'
+ending 3 "#1498: no quit is not measured" 'rm at-quit.txt'
+ending 3 "#1498: a dictation that never reached the paste is not measured" ': > outcome.txt'
+ending 3 "#1498: a dictation that failed before the paste is not measured" 'echo "failed speech" > outcome.txt'
+
 
 # --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
 # flick_file <file> <dir 1|-1> <points a frame> <frames> [fault] [first key]: a list of rows 70 pt
@@ -1660,6 +1718,8 @@ verdict_for() {
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     a_real_key_press_is_timed) echo press_wait_verdict ;;
+    shift_return_includes_the_selected_text) echo include_key_verdict ;;
+    closing_keys_lose_no_click) echo key_filter_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
@@ -1673,6 +1733,7 @@ verdict_for() {
     busy_app_gets_the_dictation) echo busy_app_paste_verdict ;;
     a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
+    ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;
