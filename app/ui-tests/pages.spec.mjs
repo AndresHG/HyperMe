@@ -1353,6 +1353,42 @@ for (const has of [false, true]) test(`history-new-one-while-the-first-page-load
   await expect(page.locator('#more')).toHaveText('Nothing matches.');
 });
 
+// #1455: a search typed while a page is still being read is read once that read ends or fails, from
+// its start. One read at a time: they share the history's lock with the dictations being stored, so
+// of several searches typed meanwhile only the last is read.
+for (const [next, fails] of [[false, false], [true, false], [false, true]]) test(`history-search-during-a-slow-read, the ${next ? 'next' : 'first'} page, which ${fails ? 'fails' : 'ends'}`, async ({ page }) => {
+  await failedHistory(page, 120, true);
+  await page.addInitScript(({ next, fails }) => {
+    const load = window.__mockOverrides.home_page;
+    window.__held = {};
+    const hold = (name, read, fails) => new Promise((done, fail) => { window.__held[name] = () => (fails ? fail('The history could not be read.') : done(read)); });
+    window.__mockOverrides.home_page = (args) => (!!args.before === next ? hold('page', load(args), fails) : load(args));
+    window.__mockOverrides.home_search = (args) => hold('search', load(args).slice(0, 3));
+  }, { next, fails });
+  const held = (name) => expect.poll(() => page.evaluate((name) => typeof window.__held[name], name)).toBe('function');
+  // The list's end is near: this asks for the next page, unless one is being read.
+  const nearEnd = () => page.locator('main').evaluate(async (m) => { m.scrollTop = m.scrollHeight; m.dispatchEvent(new Event('scroll')); await new Promise((r) => setTimeout(r, 100)); });
+  await open(page, 'home.html#history');
+  if (next) {
+    await expect(page.locator('.row[data-id="120"]')).toBeVisible();
+    await nearEnd();
+  }
+  await held('page');
+  for (const words of ['drop', 'dropped']) {
+    await page.locator('#search').fill(words);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
+  }
+  await nearEnd();
+  expect(await invokes(page, 'home_search'), 'one read at a time').toEqual([]);
+  await page.evaluate(() => window.__held.page());
+  await held('search');
+  await nearEnd();
+  await page.evaluate(() => window.__held.search());
+  await expect(page.locator('#list .row')).toHaveCount(3);
+  await expect(page.locator('#more')).toHaveText('');
+  expect(await invokes(page, 'home_search')).toEqual([{ query: 'dropped', before: null, limit: 50 }]);
+});
+
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
 // dictation's details with the whole text selected in an editor, never in the list row; Esc
 // cancels; ⌘↵ saves, the first save asks once, in a modal, before anything is kept; the details
