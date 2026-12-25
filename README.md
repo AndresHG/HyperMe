@@ -92,7 +92,8 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
   earlier messages of that chat and, for your day or week, the titles and times of your to-dos and
   meetings. An edit sends the text you selected. Mail and calendar content
   goes to your model provider only when a summary, answer or draft you asked for needs it. If you set
-  a fallback provider, it gets the same when the first one fails. The full
+  a fallback provider, it gets the audio, or the text of a dictation, edit or command, when the first
+  one fails. Mail and Chat answers never go to a fallback. The full
   list is in Settings > Privacy. Never password fields.
   **No telemetry**: **Report a problem** builds a bundle you read before you attach it to an issue
   yourself.
