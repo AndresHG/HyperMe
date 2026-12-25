@@ -1868,3 +1868,143 @@ async fn the_warning_tone_is_taken_out_of_the_audio() {
         assert_eq!(kept(), 8000);
     }
 }
+
+/// The samples the speech session took, from the log.
+fn samples_sent(log: &Log) -> usize {
+    log.entries()
+        .iter()
+        .filter_map(|e| {
+            e.strip_prefix("audio ")?
+                .split(' ')
+                .next()?
+                .parse::<usize>()
+                .ok()
+        })
+        .sum()
+}
+
+/// `count` frames as a microphone gives them, one every 20 ms.
+async fn live_frames(h: &Harness, from: i16, count: i16) {
+    for i in from..from + count {
+        h.frames(i, 1).await;
+        tokio::time::sleep(ms(20)).await;
+    }
+}
+
+/// #1481 AC-1: while a send to the speech provider does not return, a key release, Esc and the
+/// longest length each stop the microphone at once, and Esc still cancels after a release.
+#[tokio::test(start_paused = true)]
+async fn a_send_that_never_returns_holds_nothing_back() {
+    for end in ["release", "esc", "longest length"] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "words that never arrive");
+        speech
+            .sends
+            .lock()
+            .unwrap()
+            .push_back(std::time::Duration::MAX);
+        let cleanup = FakeCleanup::new(&log, "Never.");
+        let mut settings = settings();
+        settings.max_length = ms(3000);
+        let mut h = Harness::start(&log, speech, cleanup, settings);
+
+        h.send(Event::KeyDown).await;
+        h.until(&Status::Recording).await;
+        live_frames(&h, 0, 50).await;
+        let stops_at = match end {
+            "release" => {
+                h.send(Event::KeyUp).await;
+                1000
+            }
+            "esc" => {
+                h.send(Event::Esc).await;
+                1000
+            }
+            _ => 3000,
+        };
+        if end != "esc" {
+            h.until(&Status::Transcribing).await;
+            h.send(Event::Esc).await;
+        }
+        let seen = h.until(&Status::Idle).await;
+        assert!(seen.contains(&Status::Cancelled), "{end}: {seen:?}");
+        assert_eq!(log.at("mic stop"), Some(stops_at), "{end}");
+        h.settle().await;
+        assert!(log.has("session closed"), "{end}: {:?}", log.entries());
+        assert!(log.pasted().is_empty(), "{end}");
+    }
+}
+
+/// #1481 AC-3: a stall of two seconds that ends loses nothing and shows no error, whether the key
+/// is released during it or after it; a release during it stops the microphone at once.
+#[tokio::test(start_paused = true)]
+async fn a_stall_that_ends_loses_no_audio() {
+    for (frames, released_at) in [(50, 1000), (150, 3000)] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "every word of it came through");
+        speech.sends.lock().unwrap().push_back(ms(2000));
+        let cleanup = FakeCleanup::new(&log, "Every word of it came through.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+
+        h.send(Event::KeyDown).await;
+        h.until(&Status::Recording).await;
+        live_frames(&h, 0, frames).await;
+        h.send(Event::KeyUp).await;
+        h.until(&Status::Done {
+            raw: false,
+            via: None,
+        })
+        .await;
+        assert_eq!(log.at("mic stop"), Some(released_at));
+        assert_eq!(log.pasted(), ["Every word of it came through."]);
+        assert_eq!(samples_sent(&log), frames as usize * 480);
+        assert_eq!(log.at("finalize"), Some(released_at.max(2000)));
+    }
+}
+
+/// #1481 AC-4: a network at half the speed the audio needs, whose sends all return, does not keep
+/// the microphone open after the release either, and every word still arrives.
+#[tokio::test(start_paused = true)]
+async fn a_slow_network_does_not_delay_the_release() {
+    let log = Log::new();
+    let mut speech = FakeSpeech::new(&log, "every word of it came through");
+    speech.slower = 2;
+    let cleanup = FakeCleanup::new(&log, "Every word of it came through.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    live_frames(&h, 0, 100).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert_eq!(log.at("mic stop"), Some(2000));
+    assert_eq!(samples_sent(&log), 100 * 480);
+    assert_eq!(log.pasted(), ["Every word of it came through."]);
+}
+
+/// #1481 AC-1: Esc also ends a Retry whose saved audio is stuck on its way out.
+#[tokio::test(start_paused = true)]
+async fn esc_ends_a_retry_whose_send_never_returns() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "words that never arrive");
+    *speech.finish_error.lock().unwrap() = Some(err(ErrorKind::Network, "connection reset"));
+    let sends = speech.sends.clone();
+    let cleanup = FakeCleanup::new(&log, "Never.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    h.send(Event::KeyDown).await;
+    live_frames(&h, 0, 50).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Idle).await;
+
+    sends.lock().unwrap().push_back(std::time::Duration::MAX);
+    h.send(Event::Retry(None)).await;
+    h.until(&Status::Transcribing).await;
+    h.settle().await;
+    h.send(Event::Esc).await;
+    let seen = h.until(&Status::Idle).await;
+    assert!(seen.contains(&Status::Cancelled), "{seen:?}");
+}

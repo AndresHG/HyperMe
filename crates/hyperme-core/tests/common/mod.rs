@@ -134,6 +134,11 @@ pub struct FakeSpeech {
     pub language: Option<String>,
     /// The fallback named on the transcript, as a fallback session would.
     pub via: Option<hyperme_core::traits::Via>,
+    /// How long the next sends take, in turn (#1481); `Duration::MAX` never returns.
+    pub sends: Arc<Mutex<std::collections::VecDeque<Duration>>>,
+    /// Every other send takes this many times as long as its audio lasts (#1481): 2 is a network
+    /// at half the speed the audio needs.
+    pub slower: u32,
 }
 
 impl FakeSpeech {
@@ -147,6 +152,8 @@ impl FakeSpeech {
             transcript: transcript.to_owned(),
             language: Some("en".to_owned()),
             via: None,
+            sends: Arc::default(),
+            slower: 0,
         }
     }
 }
@@ -180,6 +187,12 @@ impl SpeechProvider for FakeSpeech {
 
 impl LiveSession for FakeSession {
     async fn send_audio(&mut self, pcm: &[i16]) -> Result<(), Error> {
+        let next = self.speech.sends.lock().unwrap().pop_front();
+        match next.unwrap_or(ms(pcm.len() as u64 / 24) * self.speech.slower) {
+            Duration::MAX => std::future::pending().await,
+            Duration::ZERO => {}
+            takes => sleep(takes).await,
+        }
         let first = pcm.first().copied().unwrap_or_default();
         self.speech
             .log
