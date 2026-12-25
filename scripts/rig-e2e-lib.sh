@@ -610,9 +610,11 @@ speech_stall() {
 }
 # hold <ms>: a press of the dictation key held that long.
 hold() { [ "$(rig_post "/rig/press/$1" | jq -r '.sent // empty' 2> /dev/null)" = press ]; }
-# The pill says recording and working only with Hyper hidden: otherwise Hyper draws them (pill.rs,
+# The pill says recording only with Hyper hidden: otherwise Hyper draws it (pill.rs,
 # change_with).
 pill_kind_is() { [ "$(pill_view_now | jq -r '.ok.kind // empty' 2> /dev/null)" = "$1" ]; }
+# pill_left_recording: the app answered, and the pill no longer says recording.
+pill_left_recording() { pill_view_now | jq -e 'has("ok") and .ok.kind != "recording"' > /dev/null 2>&1; }
 # pill_over: the app answered, and the pill no longer records or works. A pill at rest has no view
 # (`{"ok":null}`), as right after Esc, which pill_settled never takes as an answer.
 pill_over() {
@@ -639,8 +641,9 @@ stalled_ends() {
   was=$(newest_failed)
   if ! speech_stall on; then echo "the rig took no speech stall"; return 1; fi
   began=$(date +%s)
-  if ! hold "$1" || ! until_n 5 pill_kind_is recording; then echo "the press started no dictation"; return 1; fi
-  if ! until_n 30 pill_kind_is working; then echo "the pill still says recording"; return 1; fi
+  if ! hold "$1"; then echo "the rig sent no press"; return 1; fi
+  if ! until_n 5 pill_kind_is recording; then echo "the pill never said recording: $(pill_view_now)"; return 1; fi
+  if ! until_n 30 pill_left_recording; then echo "the pill still says recording"; return 1; fi
   took=$(($(date +%s) - began))
   if ! until_n 30 newer_failed "${was:-0}"; then echo "no failed dictation was kept"; return 1; fi
   stalled=$(newest_failed)
@@ -680,8 +683,10 @@ esc_ends_a_stalled_dictation() {
   was=$(sql "SELECT count(*) FROM dictations")
   if ! speech_stall on; then
     why="the rig took no speech stall"
-  elif ! hold 19500 || ! until_n 5 pill_kind_is recording; then
-    why="the press started no dictation"
+  elif ! hold 19500; then
+    why="the rig sent no press"
+  elif ! until_n 5 pill_kind_is recording; then
+    why="the pill never said recording: $(pill_view_now)"
   else
     sleep 14
     invoke stall_esc pill_hands_free '{"stop":false}'
