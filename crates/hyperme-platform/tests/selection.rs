@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hyperme_core::traits::{Error, Inserter};
-use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard};
+use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, Reach};
 
 /// A clipboard in memory, with macOS's change count.
 #[derive(Default)]
@@ -54,7 +54,7 @@ impl Pasteboard for Board {
     fn save(&self) -> Vec<Item> {
         self.items()
     }
-    fn write_text(&self, text: &str) -> Result<i64, Error> {
+    fn write_text(&self, text: &str, _: Reach) -> Result<i64, Error> {
         self.put(vec![text_item(text)]);
         Ok(self.change_count())
     }

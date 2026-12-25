@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hyperme_core::traits::{Error, Inserter};
-use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, Pasteboard, Restores};
+use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, Pasteboard, Reach, Restores};
 
 /// A clipboard in memory: its items and macOS's change count.
 #[derive(Default)]
 struct FakeBoard {
     state: Mutex<(i64, Vec<Item>)>,
     log: Mutex<Vec<String>>,
+    reaches: Mutex<Vec<Reach>>,
 }
 
 impl FakeBoard {
@@ -53,8 +54,9 @@ impl Pasteboard for FakeBoard {
         self.items()
     }
 
-    fn write_text(&self, text: &str) -> Result<i64, Error> {
+    fn write_text(&self, text: &str, reach: Reach) -> Result<i64, Error> {
         self.set(text);
+        self.reaches.lock().unwrap().push(reach);
         self.log.lock().unwrap().push(format!("write: {text}"));
         Ok(self.change_count())
     }
@@ -185,6 +187,30 @@ async fn copy_leaves_the_text_and_cancels_a_pending_restore() {
         1,
         "copy sends no paste shortcut"
     );
+}
+
+/// #1467 AC-1: words HyperMe puts on the clipboard by itself, to paste them or because it could
+/// not, are for this Mac only.
+#[tokio::test]
+async fn words_hyperme_writes_by_itself_stay_on_this_mac() {
+    let board = FakeBoard::holding("original");
+    let (mut inserter, _) = inserter(&board);
+    inserter.paste("Pasted.").await.unwrap();
+    inserter.copy("Copied, not pasted.").await.unwrap();
+    let reaches = board.reaches.lock().unwrap().clone();
+    assert_eq!(reaches, [Reach::ThisMac, Reach::ThisMac]);
+}
+
+/// #1467 AC-2: a Copy the user presses is theirs, on every device, and stays there.
+#[tokio::test]
+async fn a_copy_the_user_asks_for_is_for_all_their_devices() {
+    let board = FakeBoard::holding("original");
+    let (mut inserter, _) = inserter(&board);
+    inserter.paste("Pasted first.").await.unwrap();
+    inserter.copy_asked("Copied in Home.").unwrap();
+    inserter.wait_for_restore();
+    assert_eq!(board.reaches.lock().unwrap().last(), Some(&Reach::Nearby));
+    assert_eq!(board.text().as_deref(), Some("Copied in Home."));
 }
 
 /// #1390 AC-1: an app too busy to answer the paste shortcut at once, which reads the clipboard
