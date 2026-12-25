@@ -5884,6 +5884,7 @@ MEET_AFTER_ME="Now I can say it was a dull call"
 MEET_DELETED="The blue kettle is broken again"
 MEET_DECISION="Sail out at the start of the week"
 MEET_OPEN="Carry the maps on board"
+# shellcheck disable=SC2034 # rig-e2e.sh puts it in the scenario
 MEET_NOTES='{"title":"Boat trip","summary":[],"decisions":[{"what":"'$MEET_DECISION'","quote":"'$MEET_THEM'","at":"00:01"}],"open":[{"what":"'$MEET_OPEN'","owner":"Me","due":null,"due_said":null,"quote":"'$MEET_ME'","at":"00:03"}]}'
 MEET_MODEL=rig-meeting_notes
 
@@ -6069,7 +6070,7 @@ meeting_is_read_after_fault() {
     echo "the page shows as said: '$(meet_text)'"
     return
   fi
-  if [ "$(meet_step "$id" read)" != done ]; then echo "the step is '$(meet_step "$id" read)', not done"; return; fi
+  if [ "$(meet_step "$id" read)" != "done" ]; then echo "the step is '$(meet_step "$id" read)', not done"; return; fi
   if [ "$(meet_bytes "$id")" != "$sound" ] || [ "$sound" -le 88 ]; then echo "the sound changed: $sound, then $(meet_bytes "$id") bytes"; return; fi
   meet_quiet "$traffic" || echo "reading sent something: $traffic, then $(meet_traffic)"
 }
@@ -6114,7 +6115,7 @@ meeting_sound_never_leaves_fault() {
   fi
 }
 # meet_in_rows <table> <words>: whether a row of that table of the app's store holds them.
-meet_in_rows() { [ -n "$(task_db "SELECT * FROM \"$1\"" | grep -aiF -e "$2")" ]; }
+meet_in_rows() { [ "$(task_db "SELECT * FROM \"$1\"" | grep -aciF -e "$2")" != 0 ]; }
 # AC-20: what was said in that meeting, and its notes, are only in the meetings' own tables: in no
 # other table of that store, trace, dictation, log, crash file, output or problem report. After meeting_sound_never_leaves,
 # whose words it looks for. No crash is made here: it looks at the crash files there are.
@@ -6197,7 +6198,7 @@ words_after_hang_up_are_gone_fault() {
   if [ "$(meet_held "$id")" != 0 ]; then echo "what was recorded apart is still there"; return; fi
   meet_open "$id" || { echo "its page does not open"; return; }
   until_n 15 meet_text_is "Others: $MEET_THEM" || { echo "the page shows as said: '$(meet_text)'"; return; }
-  if [ "$(meet_step "$id" read)" != done ]; then echo "it was not read"; return; fi
+  if [ "$(meet_step "$id" read)" != "done" ]; then echo "it was not read"; return; fi
   # 16 000 samples of 2 bytes a second on each side, up to the end the store has; 0.2 s more at most.
   lasted=$(task_db "SELECT ended_ms - started_ms FROM meeting WHERE id = '$id'")
   sound=$(meet_bytes "$id")
@@ -6265,7 +6266,7 @@ a_deleted_meeting_is_neither_read_nor_sent_fault() {
   id=$(meet_begin)
   if [ -z "$id" ]; then echo "no second meeting began: $(rig_get /rig/meeting)"; return; fi
   meet_says them "$MEET_DELETED"
-  meet_open "$id" && until_n 10 meet_press '#recording' "Stop and delete" || { echo "no Stop and delete"; return; }
+  if ! { meet_open "$id" && until_n 10 meet_press '#recording' "Stop and delete"; }; then echo "no Stop and delete"; return; fi
   until_n 10 page_has home "Delete this meeting?" || { echo "the page does not ask"; return; }
   meet_closed || { echo "it asks with a stream open: $(rig_get /rig/meeting)"; return; }
   sleep 3
