@@ -128,7 +128,7 @@ todos = 10
 # Meetings: "calendar" for each reminder the event has in Google Calendar and 2 minutes before it,
 # "join" for only 2 minutes before, or "off".
 meetings = "calendar"
-# What a day with no hour means, as "HH:MM": a to-do put off to "Thursday" comes back then.
+# What a day with no hour means, as "HH:MM": a to-do put off to "Tomorrow" comes back then.
 no_hour = "09:00"
 
 # Voice commands ("Hyper, …"). Stage 1 matches the words after the name against these rows; when

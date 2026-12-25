@@ -1371,6 +1371,12 @@ export type ConfigView_Deserialize = {
 	chats_retention_days?: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
+	/**  The rows of the Alerts group (specs/1291-alerts, R-62), as in use: "10", "0" or "off". */
+	alert_todos: string,
+	/**  "calendar", "join" or "off". */
+	alert_meetings: string,
+	/**  "09:00". */
+	alert_no_hour: string,
 };
 
 export type ConfigView_Serialize = {
@@ -1413,6 +1419,12 @@ export type ConfigView_Serialize = {
 	chats_retention_days: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
+	/**  The rows of the Alerts group (specs/1291-alerts, R-62), as in use: "10", "0" or "off". */
+	alert_todos: string,
+	/**  "calendar", "join" or "off". */
+	alert_meetings: string,
+	/**  "09:00". */
+	alert_no_hour: string,
 };
 
 /**  A connector server asks something (specs/166). */
