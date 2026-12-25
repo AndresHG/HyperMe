@@ -125,8 +125,8 @@ Wispr Flow on the same key presses.
 ## Why HyperMe
 
 - **Open.** A small native app you can read, under MIT OR Apache-2.0.
-- **Yours.** Your keys and your choice of providers, with no subscription in between. Your audio
-  and history stay on your Mac.
+- **Yours.** Your keys and your choice of providers, with no subscription in between. History, with
+  its audio, is kept on your Mac; what you dictate goes only to the providers you chose.
 - **Light.** A Rust core in Tauri 2 with the system's web view, not a browser bundle.
 - **It asks first.** Anything created outside the app shows a preview and waits for Enter.
 
@@ -138,7 +138,7 @@ You need:
 - **Your own speech key and your own cleanup key.** HyperMe comes with none: you create an account
   with each provider and pay it per use. The walkthrough suggests
   [Speechmatics](https://www.speechmatics.com/) for speech and [Groq](https://groq.com/) for
-  cleanup; others are in Settings.
+  cleanup, and both let you start without paying, up to their free limits; others are in Settings.
 - For Google mail and calendar only: **your own Google Cloud client**. See
   [below](#google-mail-and-calendar).
 
