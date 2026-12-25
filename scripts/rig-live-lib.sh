@@ -1019,11 +1019,56 @@ near() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; exit !(d <= 2 && d >= -2) }
 # holds the panel for open, and what Rust last told Hyper. The three agree in each of the
 # PANEL_AGAIN_ROUNDS rounds. Not measured when fewer than two rounds ended open: then hardly an opening came right after a close. After the
 # last, ⌥Space opens the panel with the cursor in the box (box.jsonl), a click on Hyper closes it,
-# and a real letter lands in the fixture's field. Says each fault.
+# and a real letter lands in the fixture's field. Says each fault. #1508: rounds.txt holds only rounds
+# whose click macOS took; the others are in not-taken.txt and are said, never counted.
 PANEL_AGAIN_ROUNDS=8
+# How many rounds, in all, are done again because macOS never took their click (#1508).
+PANEL_AGAIN_REPEATS=2
+# again_rounds <folder>: the rounds of panel_again_verdict, with the panel open. The gesture's click is
+# let go about 420 ms after it starts, so it starts first and Esc comes from well before to just after.
+# A round whose click macOS did not take (the gesture ends with a status other than 0) proves nothing
+# about a click and an Esc together: it goes to not-taken.txt and is done again, PANEL_AGAIN_REPEATS
+# times in all, and then the rounds end. One whose click was taken is never done again, however it ended.
+again_rounds() {
+  local d=$1 n click took window line repeats=0
+  for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
+    while :; do
+      # The round before may have left it closed: open again, by a click of its own.
+      if ! panel_read && ! open_panel "$d"; then
+        # What the app did with the click, for the round the verdict calls not read (.txt: the
+        # evidence leaves out .json, #1340).
+        { date +%s; rig_get /rig/panel-log | jq -c '.[-20:]'; rig_get /rig/panel-selection; } > "$d/round-$n-missed.txt" 2>&1 || true
+        say "#   run 2e: round $n: no panel 10 s after a click on Hyper (ask-box/again/round-$n-missed.txt)"
+        break
+      fi
+      # shellcheck disable=SC2086,SC2154 # Hyper's "x y"; the caller's
+      "$gesture" click $hyper_at &
+      click=$!
+      sleep "$(echo 0.25 0.30 0.34 0.37 0.39 0.41 0.43 0.46 | cut -d ' ' -f "$n")"
+      "$gesture" key escape hid
+      took=0
+      wait "$click" || took=$?
+      sleep 1
+      window=no
+      native_panel_shown && window=yes
+      line="$n window=$window rust=$(rig_get /rig/panel-selection | jq -r '.open' 2> /dev/null) hyper=$(rig_get /rig/panel-log | jq -r '[.[] | select(.what == "hyper_side")] | last.open' 2> /dev/null)"
+      if [ "$took" = 0 ]; then
+        echo "$line" >> "$d/rounds.txt"
+        break
+      fi
+      echo "$line gesture=$took" >> "$d/not-taken.txt"
+      if [ "$repeats" -ge "$PANEL_AGAIN_REPEATS" ]; then return 0; fi
+      repeats=$((repeats + 1))
+    done
+  done
+}
 panel_again_verdict() {
   local d=$1 bad=0 n line before after
   [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  if [ -s "$d/not-taken.txt" ]; then
+    echo "macOS did not take the click of these rounds, which are not counted: $(paste -s -d ';' "$d/not-taken.txt")"
+  fi
+  echo "$(grep -c . "$d/rounds.txt" 2> /dev/null) of $PANEL_AGAIN_ROUNDS rounds had a click macOS took"
   for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
     line=$(grep "^$n " "$d/rounds.txt" 2> /dev/null)
     case "$line" in
