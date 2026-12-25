@@ -165,7 +165,7 @@ its minute under a locked screen, was let go for good.
 - Checks: `crates/hyperme-core/tests/alert_speaker.rs`, `app/src-tauri/src/tasks/tests.rs`, and in the start
   `cards`: `missed_alerts_come_back_as_one`, `a_missed_reminder_comes_back`, `alert_waits_for_someone`,
   `everything_held_rises_as_one`, `alert_time_adds_up`. They have not run on a Mac yet.
-- The button that closes an alert still says Later, and answers it as Esc does, until slice 4.
+- The button that closes an alert answers it as Esc does. It said Later until slice 4, and says Close since.
 
 **2c-ii, built on `feat/1291-alerts-give-way` (25 December 2026): what gives way, and what comes back.**
 Nothing of it has been compiled or run on a Mac yet, but for the rules in `hyperme-core`.
@@ -285,7 +285,7 @@ The rest of 3b, below, uses them.
   Hours are written "09:00", as everywhere in the app, not "9:00" as in the spec's examples.
 - From its review: twelve or a small hour said with "night" ("tonight at 12", "a la 1 de la noche"), and
   "12 de la mañana", are not guessed: `NotRead`. An hour written "05:30" is that hour, not 17:30.
-- "0 At 16:00" is the alert's own (slice 4), and the hour of a day with none stays 9:00 until slice 7.
+- "0 At 16:00" is the alert's own (built in slice 4), and the hour of a day with none stays 9:00 until slice 7.
 
 From the review of 3a, for 3b (what is still open of them is in the next section):
 
@@ -324,8 +324,7 @@ From the review of 3a, for 3b (what is still open of them is in the next section
 - **Open until a night run is green:** `live::panel_remind_keys`, the menu and the field with real keys. The
   E2E tests press the menu through accessibility. A real click on a day of the small calendar has no check:
   the calendar sits inside a menu, and where its days are on screen is not known until a Mac has shown it.
-- Left: the approved images (`today-put-off`, `panel-todo-put-off`), made on a hosted Mac; the choices on
-  the alert itself (slice 4); by voice (slice 5).
+- Left: the approved images (`today-put-off`, `panel-todo-put-off`), made on a hosted Mac; by voice (slice 5).
 - Known and left, rare: after a change of zone ⌘Z may say "Edited since"; a reminder answered at 15:55 also
   silences a due time then changed to 16:03; the undo does not outlive a restart of the app.
 - To do later, from its reviews:
@@ -334,6 +333,54 @@ From the review of 3a, for 3b (what is still open of them is in the next section
   - Home's ⌘Z, after a later put-off of the same to-do in the panel, undoes the panel's first.
 - A sync, the roll-over or a voice command redraws an open Home from scratch, so what is being typed there is lost,
   and Hyper's mark for what waited clears, as before this slice. The alert that is up stays (`today-redrawn`).
+
+## Slice 4: Later on the alert itself
+
+Built on `feat/1291-later-on-the-alert` (25 December 2026), AC-20 to AC-22. Nothing of it has been compiled,
+formatted by `cargo fmt` or run yet.
+
+- `alerts/view.rs`: `only_ahead`, when "0 At 16:00" is offered, and `Conditions::choosing`: while the choices
+  are open the alert's time stops and nothing joins it.
+- `tasks/put_off.rs`: `put_off` and `put_back` take several to-dos, all or none, in the one transaction an
+  undo already had (`TaskStore::revert`). `alert_choices` adds 0 and 6 to slice 3's five.
+- `card_keys`: the digit 0, and a click that is told to the card and still goes where it was going.
+- `pill.rs`, `runtime.rs`: the card names its to-dos and a click sends them back, so a Later pressed on one
+  alert puts off only what that card showed and the alert still has. The Done card is the voice commands'.
+- `quick_panel.rs`, `panel_todo.rs`: the field of slice 3 for one or several to-dos; the panel opens with it.
+- Checks: `alerts.rs` and `alert_speaker.rs` in `crates/hyperme-core/tests`, `card_keys`, `pill.rs`,
+  `panel_todo.rs`, `quick_panel.rs`, `tasks/tests.rs`, the page `pill-alert-later`; in the start `cards`:
+  `later_on_an_alert`, `pick_a_day_from_an_alert`, `later_at_its_time`, `later_on_several`, `later_done_card`,
+  by clicks, since that run holds no keys. **Open until a night run is green:** `live::digits_reach_the_app`,
+  the real ⌘K, digits, letter and Esc.
+- AC-6's "Later then puts off the to-dos and the running meeting stays" is in `later_on_several` and
+  `later_done_card`, not in `a_mixed_alert`: its to-dos would alert again inside the tests after it.
+
+Readings taken where the spec left a choice open:
+
+- ⌘Z brings the to-dos back as they were and does not raise their alert again: their moments have passed
+  (AC-17). Only a meeting that was up comes back.
+- 0 changes nothing in the to-do, so there is no Done card and no ⌘Z.
+- After any other key, or a click elsewhere, the alert takes clicks only until it leaves (R-13). After Esc or
+  the 15 seconds it holds its keys anew.
+- ⌘K with the choices open does nothing. A choice that arrives just after they closed still counts; a second
+  one before the card has changed does nothing.
+- A to-do finished while its alert was up is left out of a Later on several. If one of them changes during
+  the Done card, ⌘Z changes none and says so.
+- 6 with no native panel closes the choices, leaves the alert up and opens Home's Today, which lets nothing go.
+  With a dictation just begun, or every to-do finished, it does nothing.
+- In the panel opened by 6, going to another tab and back to To do is a look at it, and lets the alert go (R-9).
+- With several to-dos the Done card names them in one line, as the alert does.
+- Every alert's Esc button says Close, also on those with no to-do. The morning card's still says Later.
+- With the choices open, a dictation leaves them on screen, by clicks only.
+
+Known and left, each rare:
+
+- A double click on Later can land on the choice that is drawn there.
+- An alert that holds no keys does not hear a click elsewhere: its choices close after the 15 seconds.
+- ⌘K or a digit held down past the change of card can reach the app in front.
+- The times shown beside the choices are those of when they opened; the to-do is put off from the press.
+- To do: the four approved images `pill-permission-card-*` change with the word Close, and
+  need approving again, made on a hosted Mac.
 
 ## Slice 6: meetings with Google's reminders
 

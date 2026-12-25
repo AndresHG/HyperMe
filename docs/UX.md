@@ -502,12 +502,35 @@ focus and stays in one place. Each kind maps to a roadmap job:
 | Alert | Example | Keys |
 | --- | --- | --- |
 | Meeting now | "Weekly planning in 2 min"; late (the Mac was asleep), "Weekly planning started at 10:30" | ↵ Join and take notes · Esc |
-| To-do due | "Send the numbers", 10 minutes before ("Due at 16:00 · in 10 min") and, if that one got no answer, at its time ("Due at 16:00 · now"); one missed says when it was due ("Due at 16:00", "Due Fri 27, 16:00") | ↵ Open Today · Esc |
+| To-do due | "Send the numbers", 10 minutes before ("Due at 16:00 · in 10 min") and, if that one got no answer, at its time ("Due at 16:00 · now"); one missed says when it was due ("Due at 16:00", "Due Fri 27, 16:00") | ↵ Open Today · ⌘K Later · Esc Close |
 | Waiting for you | "Reply draft ready" | ↵ Review · ⌘K More |
 | Agent done | "Claude Code finished: pull request ready" | ↵ Review |
 | Job failed | "Morning plan could not reach your calendar" | ↵ Fix (opens the setting) |
 | Needs your OK | "Google mail wants your OK before HyperMe reads it for personal" | ↵ Review (opens the account's page, where Review shows the approval card) |
 | Morning card | "Good morning · Friday 27": meetings, top tasks, what waits | ↵ Open Today · Esc |
+
+**Later** ([spec 1291](../specs/1291-alerts/spec.md), R-20 to R-25). On an alert with to-dos, ⌘K or a
+click shows the choices in the alert itself: 1 to 5 are times, 6 is **Pick a day and time**, and 0 is the
+to-do's own time when the alert came before it. Esc goes back. The digits are the alert's only while the
+choices are open: another key or a click elsewhere closes them and reaches the app it was for, and 15
+seconds close them too. A choice puts off all the to-dos the alert shows, never a meeting, which stays up;
+a card says "Put off to 16:50" with ⌘Z for 5 seconds. Pick a day and time opens the quick panel with the
+cursor in its box, and the alert is back if the panel closes without a day.
+
+```
++--------------------------------------------------+
+| Send the numbers                                 |
+| Due at 16:00 · in 10 min                         |
+| 0  At 16:00                                      |
+| 1  In 30 minutes                          16:20  |
+| 2  In 1 hour                              16:50  |
+| 3  In 3 hours                             18:50  |
+| 4  Tomorrow                       Sat 28, 09:00  |
+| 5  Monday                         Mon 30, 09:00  |
+| 6  Pick a day and time                           |
+| Back esc                                         |
++--------------------------------------------------+
+```
 
 **The approval card** ([spec 166](../specs/166-gmail-approvals/spec.md)). When a connector
 server asks before HyperMe reads (Google's form elicitation), the card shows who asks
