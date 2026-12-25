@@ -567,6 +567,15 @@ export const commands = {
 	 *  and nothing is done with it until then.
 	 */
 	meetingsDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_delete", { id }, options),
+	/**  Transcribe on the card with this serial (spec 1293, R-1). */
+	meetingsTranscribe: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_transcribe", { serial }, options),
+	/**  The button that changes the language of the card (R-18). */
+	meetingsCardLanguage: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_card_language", { serial }, options),
+	/**
+	 *  Copy message: what tells the others, in the language of the card (R-20). `false` when that card
+	 *  has gone.
+	 */
+	meetingsCopyMessage: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_copy_message", { serial }, options),
 	/**  The Today block for Home. */
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */
@@ -2500,6 +2509,22 @@ export type MailRow_Serialize = {
 	link: string | null,
 };
 
+/**
+ *  "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
+ *  `hyperme_core::meeting_card`, and so is what is started.
+ */
+export type MeetingCard = {
+	/**  Which card this is: a click and a key answer only this one. */
+	serial: number,
+	title: string,
+	language: string,
+	/**  The button that changes it. */
+	other_language: string,
+	who_reads: string,
+	/**  Whether it may hold its keys: not beside a dictation nor right after one (R-3). */
+	keys: boolean,
+};
+
 /**  A stretch with no sound of one side, from the start of the meeting. */
 export type MeetingGap = {
 	/**  `me`, `them` or `room`. */
@@ -2838,7 +2863,9 @@ export type PillCard_Deserialize = {
 	kind: "answer",
 } & AnswerCard_Deserialize | {
 	kind: "command",
-} & CommandCard_Deserialize;
+} & CommandCard_Deserialize | {
+	kind: "meeting",
+} & MeetingCard;
 
 /**  A card the pill grows into: the morning card, an alert or an answer. */
 export type PillCard_Serialize = {
@@ -2849,7 +2876,9 @@ export type PillCard_Serialize = {
 	kind: "answer",
 } & AnswerCard_Serialize | {
 	kind: "command",
-} & CommandCard_Serialize;
+} & CommandCard_Serialize | {
+	kind: "meeting",
+} & MeetingCard;
 
 /**  The pill has shrunk away. */
 export type PillHidden = null;

@@ -531,6 +531,13 @@ pub mod mac {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Where the bubble is, or goes when it shows again; `None` before there is a native bubble.
+    pub fn kept_spot() -> Option<Spot> {
+        *SPOT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn set_spot(spot: Spot) {
         *SPOT
             .lock()

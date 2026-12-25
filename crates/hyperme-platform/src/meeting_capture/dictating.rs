@@ -76,6 +76,13 @@ impl Dictating {
         }
     }
 
+    /// How long ago the last one ended; zero while one goes on, `None` before the first.
+    pub fn ended_ago(&self, now: At) -> Option<Duration> {
+        let last = self.0.count.load(Ordering::Acquire).checked_sub(1)?;
+        let end = At::from_nanos(self.0.spans[last % KEPT].to.load(Ordering::Relaxed));
+        Some(now.saturating_sub(end))
+    }
+
     /// Takes from what the recorder shows whether it has a meeting now; `None` when it is gone.
     pub fn seen(&self, shown: Option<&Shown>) {
         let recorded = shown.is_some_and(|shown| shown.meeting.is_some());
@@ -324,6 +331,17 @@ mod tests {
         let ranges = dictating.dictated(ms(0), samples, TAIL);
         let at = |place: usize| length_of(place as u64).as_millis();
         ranges.iter().map(|r| (at(r.start), at(r.end))).collect()
+    }
+
+    /// AC-4, R-3: "Transcribe?" holds no key beside a dictation nor right after it.
+    #[test]
+    fn it_says_how_long_ago_the_last_one_ended() {
+        let dictating = Dictating::default();
+        assert_eq!(dictating.ended_ago(ms(5_000)), None);
+        dictating.start(ms(10_000), LONGEST);
+        assert_eq!(dictating.ended_ago(ms(12_000)), Some(ms(0)));
+        dictating.end(ms(15_000));
+        assert_eq!(dictating.ended_ago(ms(18_000)), Some(ms(3_000)));
     }
 
     /// AC-14, R-23: an end that never comes does not leave the side silent for good. The limit of

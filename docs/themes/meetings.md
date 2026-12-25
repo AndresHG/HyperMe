@@ -71,7 +71,23 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
   A Delete is written down (`to_delete_ms`) when it is pressed. While the recorder hangs it waits until the recorder closes the meeting or dies,
   and the meeting stays in sight; after a crash or a quit the next launch does it first. The page says when one failed, and
-  Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not. The card, the red sign and the icon are not there yet.
+  Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not.
+- `crates/hyperme-core/src/meeting_sign.rs`: what the red sign shows, its buttons and its words. `app/src-tauri/src/meetings/sign.rs` draws it each
+  second, with the menu-bar icon in red, and tells the recorder whether macOS says that they can be seen. The window is
+  `MeetingSign.swift`, a panel that never takes the keyboard. The recorder refuses a yes until the sign can be seen. The recording goes on while the sign or the red icon shows,
+  and stops after 5 seconds of answers that neither does, or 15 with no answer. Screens that sleep do not stop it; a lock does.
+  While red it is just under the level of the menus, so above full-screen windows and slide shows; while macOS asks about the microphone it goes back beside Hyper.
+  macOS does not say whether its question about the Mac's sound is open, so the sign may be over that one.
+- A question of Stop and delete belongs to the place where it was asked, the sign or the page (`Place` in `meetings.rs`): closing Home does not answer one
+  asked on the sign, and each meeting keeps its own. On the sign no press on it counts in its first 500 ms, since it comes up where Stop and delete was.
+- The Mac and its screen are kept awake while anything is recorded (R-17): `Awake` in `meeting_loop.rs` holds `KeepAwake` (`power.rs`).
+- `app/src-tauri/src/meetings/ask.rs`: "Start meeting" in the menu and "Transcribe?" on the pill's panel. It alone gives a yes, once, for the card that was
+  shown and as it was painted (`Asking` in `meeting_sign.rs`), and none in the card's first 500 ms; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
+- Permissions: the microphone's state is asked of macOS before the card and after a start that was refused, and the alert of
+  `permission_notice.rs` says so, with a button to its page. For the Mac's sound macOS says nothing, so the sign offers its page until the others are heard.
+- **Not proven yet.** The sign, the card and the icon were written with nothing built or run. The `rig` build has no streams, so no
+  E2E test reaches a recording: it needs `fake_capture.rs` behind `capture` in `wiring.rs`, on a real clock, with a way for the rig to press "Start meeting".
+  The sign over full-screen apps and Spaces, the focus and a stray ↵ need a live check on a Mac.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
 - `crates/hyperme-platform/src/meeting_capture.rs` (macOS in `meeting_capture/macos.rs`): the real streams. One thread owns each stream and

@@ -1434,6 +1434,11 @@ pub fn settings_open(app: AppHandle, what: String) -> Result<(), String> {
     let Some(target) = open_target(&what, || config_path(&app), run_asking_call)? else {
         return Ok(());
     };
+    run_open(&target)
+}
+
+/// Opens a file or a page of System Settings with macOS's `open`.
+pub(crate) fn run_open(target: &str) -> Result<(), String> {
     hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(target)
         .status()

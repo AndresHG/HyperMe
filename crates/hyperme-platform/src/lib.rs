@@ -23,6 +23,8 @@ pub mod meeting_capture;
 pub mod meeting_files;
 pub mod meeting_loop;
 pub mod meeting_reader;
+#[cfg(target_os = "macos")]
+pub mod meeting_sign;
 pub mod meeting_store;
 pub mod microphone;
 pub mod native_bubble;

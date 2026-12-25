@@ -579,6 +579,12 @@ mod window {
         open_at(app, resolved);
     }
 
+    /// Opens Home at the page of a meeting (spec 1293, R-8).
+    pub fn open_meeting(app: &AppHandle, id: &str) {
+        let list = hash(resolve("meetings", &sections_now(app), &[]));
+        open_at(app, format!("{list}/{id}"));
+    }
+
     /// Home's window title: this copy's name as macOS shows it, so a person and a tool tell the
     /// dev app's Home ("HyperMe Dev") from the installed app's ("HyperMe", as before) (#849 AC-3).
     fn window_title() -> &'static str {

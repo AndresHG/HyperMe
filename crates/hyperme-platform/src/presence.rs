@@ -35,8 +35,8 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
-    NSDate, NSDistributedNotificationCenter, NSFullUserName, NSNotification, NSNotificationCenter,
-    NSNotificationName, NSOperationQueue, NSProcessInfo,
+    NSDate, NSDistributedNotificationCenter, NSFullUserName, NSLocale, NSNotification,
+    NSNotificationCenter, NSNotificationName, NSOperationQueue, NSProcessInfo,
     NSProcessInfoPowerStateDidChangeNotification, NSString, NSSystemClockDidChangeNotification,
     NSSystemTimeZoneDidChangeNotification, NSTimeZone,
 };
@@ -409,6 +409,12 @@ pub fn zone_name() -> String {
 /// The user's name as macOS has it, for the notes of a meeting (spec 1293, R-34).
 pub fn user_name() -> String {
     NSFullUserName().to_string()
+}
+
+/// The first of the user's languages, as a tag such as `es-ES` (spec 1293, R-18).
+pub fn mac_language() -> Option<String> {
+    let first = NSLocale::preferredLanguages().firstObject();
+    first.map(|tag| tag.to_string())
 }
 
 /// Wall time, the Mac's current zone and a Tokio timer. After a sleep the timer is late, which

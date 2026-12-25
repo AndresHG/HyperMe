@@ -3860,6 +3860,34 @@ test('pill-card-keys', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// Spec 1293, AC-2 (R-1, R-20): "Copied" is only for the language that was copied, and Close does not
+// count in the card's first 500 ms, so the second click of a double-click is not a no.
+test('pill-meeting-card', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 300 });
+  // The clock held, so the 500 ms pass only when the test says.
+  await page.clock.pauseAt(new Date('2026-11-27T09:30:30+01:00'));
+  await page.evaluate(() => { window.__mockOverrides = { meetings_copy_message: true }; });
+  const show = (language, other_language) => page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'meeting', serial: 5, title: 'Transcribe?', language, other_language, who_reads: 'Nobody else gets the text.', keys: false,
+  });
+  const closed = () => page.evaluate(() => window.__mockCalls.filter((cmd) => cmd === 'card_dismiss').length);
+  const close = page.locator('#card .keys button', { hasText: 'Close' });
+  const copy = page.locator('#card .more-row').last().locator('button');
+  await show('In Spanish', 'English');
+  await expect(copy).toHaveText('Copy message');
+  await page.clock.runFor(499);
+  await close.click();
+  expect(await closed()).toBe(0);
+
+  await copy.click();
+  await expect(copy).toHaveText('Copied');
+  await show('In English', 'Spanish');
+  await expect(copy).toHaveText('Copy message');
+  await page.clock.runFor(1);
+  await close.click();
+  expect(await closed()).toBe(1);
+});
+
 // Spec 271, AC-1 and AC-2 (page half), as amended by spec 391 R-29 and AC-13: the answer card
 // shows its question and up to four lines, "Open in Chat ⌘O" whatever the answer's length, and
 // the keys as buttons; Copy and Paste wait for the whole answer; a failure offers Retry and Paste

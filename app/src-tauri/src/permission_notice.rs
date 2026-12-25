@@ -141,6 +141,18 @@ pub fn card(missing: Missing) -> Option<AlertView> {
     })
 }
 
+/// The card when a meeting cannot start because the microphone is off for HyperMe (spec 1293, 6.5):
+/// the same words, with a button that opens `page`, that of the microphone in System Settings.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn meeting_card(page: &str) -> Option<AlertView> {
+    let card = card(Missing(Permission::Microphone.bit()))?;
+    Some(AlertView {
+        action: "Open System Settings".to_owned(),
+        link: Some(page.to_owned()),
+        ..card
+    })
+}
+
 /// What is missing now, for Setup check and the check after a dictation. Empty unless the watch
 /// found something at launch, so a Mac with every permission pays one atomic read.
 static MISSING: AtomicU8 = AtomicU8::new(0);
@@ -321,6 +333,16 @@ pub mod mac {
         }
     }
 
+    /// The card for a meeting when macOS says that the microphone is off for HyperMe; `None` when it
+    /// is on or was never asked for. Only reads.
+    pub fn microphone_off() -> Option<AlertView> {
+        let off = matches!(
+            checks::microphone(),
+            checks::MicrophoneAccess::Denied | checks::MicrophoneAccess::Restricted
+        );
+        super::meeting_card(checks::settings_url("microphone").filter(|_| off)?)
+    }
+
     /// Whether to watch at launch, for this process's test-copy verdict.
     pub(super) fn should_watch_now(walkthrough_opened: bool) -> bool {
         super::should_watch(walkthrough_opened, crate::install::running_test_copy())
@@ -368,6 +390,15 @@ pub mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 1293 AC-36 (6.5): a meeting without the microphone says what is off and opens its page.
+    #[test]
+    fn a_meeting_says_that_the_microphone_is_off() {
+        let card = super::meeting_card("x-apple.systempreferences:mic").unwrap();
+        assert_eq!(card.detail, "Microphone access is off for HyperMe.");
+        assert_eq!(card.action, "Open System Settings");
+        assert_eq!(card.link.as_deref(), Some("x-apple.systempreferences:mic"));
+    }
 
     /// #788 AC-6: at launch the notice follows the process's test-copy verdict: a test copy never
     /// watches, the installed app does when the walkthrough did not open.
