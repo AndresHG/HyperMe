@@ -336,6 +336,17 @@ async fn a_keyword_row_cannot_open_the_door() {
     assert_eq!(commands.offered(), [["answer", "just_dictation"]]);
 }
 
+/// R-45 (spec 560, R-22): `[models.agent]` is a section HyperMe knows, though it is not among the
+/// tasks that take the default model; a misspelt one is told as unknown.
+#[test]
+fn a_misspelt_agent_section_is_unknown() {
+    const NAMED: &str = "provider = \"example\"\nmodel = \"m\"";
+    let config = config(true, "", "", &format!("{NAMED}\n\n[models.agnet]\n{NAMED}"));
+    let keys = config.unknown_keys().iter().map(|u| u.key.as_str());
+    let of_models: Vec<&str> = keys.filter(|k| k.starts_with("models")).collect();
+    assert_eq!(of_models, ["models.agnet"]);
+}
+
 /// A config with the switch as `on` says, a catalogue model with `fit` and `prices`, and `named`
 /// as `[models.agent]`.
 fn config(on: bool, fit: &str, prices: &str, named: &str) -> Config {

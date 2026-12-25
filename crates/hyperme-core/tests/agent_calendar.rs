@@ -6,6 +6,7 @@ mod pages;
 
 use std::sync::Mutex;
 
+use hyperme_core::agent::access::READ_LIMIT;
 use hyperme_core::agent::calendar::{Account, Calendar, Seen};
 use hyperme_core::agent::label::{Label, Used};
 use hyperme_core::agent::request::{Reply, Request, UNANSWERED, work_it_out};
@@ -127,6 +128,8 @@ struct Went {
     kept: Vec<String>,
     steps: Vec<String>,
     accounts: Vec<Account<PagedCalendar>>,
+    /// The calendar as a log line would hold it, after the request.
+    logged: String,
 }
 
 async fn go(
@@ -190,12 +193,14 @@ async fn go_on(
         context: &context,
     };
     let reply = work_it_out(model, prices, connector, &calendar, &request).await;
+    let logged = format!("{calendar:?}");
     let accounts = calendar.accounts;
     Went {
         reply,
         kept: kept.into_inner().unwrap(),
         steps: steps.into_inner().unwrap(),
         accounts,
+        logged,
     }
 }
 
@@ -545,6 +550,72 @@ async fn a_title_cannot_hide_or_name_another_event() {
     assert_eq!(note(&went.reply), None);
 }
 
+/// R-18: a calendar that ends up in a log line says how many accounts it has, never whose they are
+/// nor what was read.
+#[tokio::test]
+async fn a_logged_calendar_holds_no_event() {
+    let lunch = event("a", "Lunch with Alex", "2026-03-02");
+    let days = json!({"from": "2026-01-01", "to": "now"});
+    let (went, told) = look(vec![lunch], days, "In March [e1].").await;
+    assert!(told.contains("Lunch with Alex"), "it was read");
+    assert_eq!(went.logged, "Calendar { accounts: 1, .. }");
+}
+
+/// R-21: only our marks leave the answer; other brackets the model wrote stay, before a mark or
+/// after it.
+#[tokio::test]
+async fn other_brackets_stay_in_the_answer() {
+    let lunch = event("a", "Lunch with Alex", "2026-03-02");
+    let days = json!({"from": "2026-01-01", "to": "now"});
+    let (went, _) = look(vec![lunch], days, "In March [a Monday] [e1], at one [sic].").await;
+    let (text, used) = answered(&went.reply);
+    assert_eq!(text, "In March [a Monday], at one [sic].");
+    assert_eq!(used.len(), 1);
+}
+
+/// R-14: Google ends an all-day event at the midnight after its last day; the model hears the days
+/// it lasts, one or several. With every account read, it hears of none that failed.
+#[tokio::test]
+async fn an_all_day_event_ends_on_its_last_day() {
+    for (end, when) in [
+        ("2026-11-20", "Thu 2026-11-19, all day: Trip"),
+        (
+            "2026-11-21",
+            "Thu 2026-11-19 to Fri 2026-11-20, all day: Trip",
+        ),
+    ] {
+        let mut trip = event("a", "Trip", "2026-11-19");
+        trip["start"] = json!({"date": "2026-11-19"});
+        trip["end"] = json!({ "date": end });
+        let days = json!({"from": "2026-01-01", "to": "now"});
+        let (_, told) = look(vec![trip], days, "In November [e1].").await;
+        assert!(told.contains(&format!("[e1] {when}")), "{told}");
+        assert!(!told.contains("could not be read"), "{told}");
+    }
+}
+
+/// R-14, R-20: a list of exactly the characters a read may send, less the 600 kept for the words
+/// around it, goes whole; one character more loses an event, and the model is told.
+#[tokio::test]
+async fn a_list_is_cut_one_character_past_its_limit() {
+    for (over, cut) in [(0, false), (1, true)] {
+        let mut left = READ_LIMIT - 600 + over;
+        let mut events = Vec::new();
+        while left > 0 {
+            let n = events.len() + 1;
+            let around = format!("[e{n}] Thu 2026-11-19 13:00 to 14:00: \n").len();
+            let title = (left - around).min(190);
+            left -= around + title;
+            events.push(event(&format!("e{n}"), &"x".repeat(title), "2026-11-19"));
+        }
+        let all = events.len();
+        let days = json!({"from": "2026-01-01", "to": "now"});
+        let (_, told) = look(events, days, "In November [e1].").await;
+        assert_eq!(told.contains("There are more events than these."), cut);
+        assert_eq!(told.contains(&format!("[e{all}] ")), !cut, "the last one");
+    }
+}
+
 /// R-14 (review of PR 1413): finding nothing says which calendars were looked at, to the user and
 /// to the model. An item that could not be read is said, not taken for "there were more"; one that
 /// was cancelled, which comes with little more than its id, is not worth a word.
@@ -637,6 +708,23 @@ async fn a_stopped_request_says_what_was_read() {
         answered(&went.reply).0,
         "He parado antes de terminar: necesitaba demasiadas consultas. \
          Consultas a tu calendario hechas: 1. Consultas que fallaron: 4."
+    );
+
+    // With none failed, nothing is said of failures.
+    let look = |n: u8| {
+        call(
+            "read_calendar",
+            json!({"words": format!("word{n}"), "from": "2026-01-01", "to": "now"}),
+        )
+    };
+    let mut rounds: Vec<_> = (0..5).map(look).collect();
+    rounds.push(vec![]);
+    let model = Scripted::new(rounds);
+    let personal = account("personal", Some(PagedCalendar::default()));
+    let went = go(&model, vec![personal], ASKED, &[], true).await;
+    assert_eq!(
+        answered(&went.reply).0,
+        "I stopped before the end: it needed too many look-ups. Looks at your calendar done: 5."
     );
 }
 

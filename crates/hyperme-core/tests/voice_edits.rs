@@ -7,7 +7,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::*;
-use hyperme_core::commands::handler::Ran;
+use hyperme_core::commands::handler::{CommandHandler, Ran};
 use hyperme_core::commands::questions::Asked;
 use hyperme_core::dictation::{Event, Status};
 use hyperme_core::traits::{ErrorKind, Focus, Probe};
@@ -1636,6 +1636,12 @@ async fn a_question_skips_the_router_while_the_door_is_closed() {
     h.until(&Status::Answered).await;
     assert!(position(&log, "command: ").is_none(), "{:?}", log.entries());
     assert!(!log.entries().iter().any(|e| e.ends_with("| agent")));
+    // A handler that says nothing of questions is not asked them.
+    let handler = FakeCommands {
+        log: Log::new(),
+        ran: None,
+    };
+    assert!(!CommandHandler::routes_question(&handler, LAST_LUNCH));
 }
 
 /// R-2a: over a selection the question goes to the router with it, and to Chat with it, as
@@ -1657,6 +1663,24 @@ async fn a_question_over_a_selection_keeps_it() {
         entry.is_some_and(|e| e.contains("Quarterly report"))
     };
     assert!(has("command: ") && has("question: "), "{:?}", log.entries());
+}
+
+/// R-2a (spec 151, R-4): with only white space selected, the question goes to the router with no
+/// selection, as it goes to Chat.
+#[tokio::test(start_paused = true)]
+async fn a_question_over_white_space_has_no_selection() {
+    let log = Log::new();
+    let edits = FakeEdits {
+        door: true,
+        selection: FakeSelection::text(&log, " \n\t"),
+        ..with_commands(&log, Some(Ran::Question), Some(Asked::Answered))
+    };
+    let mut h = engine(&log, LAST_LUNCH, edits);
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    let command = position(&log, "command: ").expect("the router has it");
+    let command = &log.entries()[command];
+    assert!(!command.contains("| selection"), "{command}");
 }
 
 /// Spec 922, R-2: an answer that takes 20 s, the question kept at once, as the app does.
