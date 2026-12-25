@@ -313,7 +313,10 @@ export const commands = {
 	cardCommandSecond: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_second", { serial }, options),
 	/**  A command card's third button, or ⇧↵: Include the selected text (#1567). */
 	cardCommandThird: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_third", { serial }, options),
-	/**  A pick on a command's choice card, 1 to 3, by click or key (R-24). */
+	/**
+	 *  A click on a choice of a command's card (R-24). The second of a double click may land on the
+	 *  next question's card, where it answers nothing (specs/1291-alerts, R-41).
+	 */
 	cardCommandPick: (serial: number, n: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_pick", { serial, n }, options),
 	settingsView: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("settings_view", undefined, options),
 	/**

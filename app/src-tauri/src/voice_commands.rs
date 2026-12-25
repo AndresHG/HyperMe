@@ -3274,7 +3274,7 @@ mod tests {
         let apply = Step::Apply {
             plan: which_report(),
             said: heard.clone(),
-            title: "Done",
+            title: "Done".to_owned(),
             lines: vec![],
         };
         let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
@@ -3350,7 +3350,7 @@ mod tests {
         let apply = Step::Apply {
             plan: which_report(),
             said: heard.clone(),
-            title: "Done",
+            title: "Done".to_owned(),
             lines: vec![],
         };
         let Tried::Card(guess) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
@@ -4061,7 +4061,7 @@ mod tests {
                 &app,
                 add_today(&title),
                 Said::of_said(&command, None),
-                "Added",
+                "Added".to_owned(),
                 vec![title],
                 confirmed,
             ));

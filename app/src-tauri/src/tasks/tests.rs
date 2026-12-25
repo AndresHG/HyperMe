@@ -1458,7 +1458,7 @@ fn meetings_stay_closed_with_the_switch_off() {
         commands,
         store: store.clone(),
         alerts: Arc::new(Alerts::new(store)),
-        rules: DayRules::default(),
+        rules: Mutex::default(),
         on: true,
     });
     crate::meetings::init(app.handle(), false);
