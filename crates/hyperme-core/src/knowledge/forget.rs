@@ -123,7 +123,7 @@ pub fn taken(fact: String, placed: Placed) -> LineEdit {
 }
 
 /// The words that are looked for: each a run of whole words, folded.
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Words {
     all: Vec<Vec<String>>,
     /// Some were too few to look for, and the card says so.

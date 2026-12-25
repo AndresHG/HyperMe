@@ -130,6 +130,11 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   included), else moved the least onto the display it overlaps most (the main one if none), clear of
   the Dock, and shrunk only past that area's size (`hyperme_core::geometry::fit_window`,
   [#1061](https://github.com/AndresHG/hyperme/issues/1061)).
+- What is deleted from the to-dos' file (to-dos, events, mail summaries) and from the dictionary's is
+  overwritten ([#1429](https://github.com/AndresHG/HyperMe/issues/1429), `deleted_words.rs`). A new
+  function of `task_store.rs` that takes words away calls `empty_log_after`, or they stay in the
+  write-ahead log. Costs: [25 December 2026](../results/2026-12-25-deleted-words.md); limit:
+  [#1438](https://github.com/AndresHG/HyperMe/issues/1438).
 
 ## Open questions
 

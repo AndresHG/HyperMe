@@ -7,11 +7,13 @@ mod ax;
 pub mod bubble;
 pub mod card_keys;
 pub mod crash;
+pub mod deleted_words;
 pub mod dictionary_store;
 #[cfg(target_os = "macos")]
 pub mod field_watcher;
 pub mod forgetting;
 pub mod history;
+mod holding;
 pub mod hotkey;
 pub mod intake_store;
 #[cfg(target_os = "macos")]
