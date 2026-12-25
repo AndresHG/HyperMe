@@ -165,6 +165,8 @@ scenario() {
   fi
   # Spec 1037 AC-10: a command stage 1 cannot decide, said with the name.
   if [ "$1" = auto ]; then said="Hyper, pasa lo del seguro del coche al lunes"; fi
+  # Spec 1291 AC-11: an edit of the words selected, whose answer is the start's reply.
+  if [ "$1" = giveway ]; then said="Hyper, make this shorter"; fi
   if [ "$1" = languages ]; then
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
@@ -196,6 +198,7 @@ scenario() {
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
+    if [ "$1" = giveway ]; then echo 'selection = "Thank you for the kind invitation, Thursday at one works well for me."'; fi
     echo "[speech]"
     echo "transcript = \"$said\""
     if [ "$1" = dictations ]; then
@@ -305,7 +308,11 @@ scenario() {
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
-    printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
+    # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own.
+    case "$1" in
+      giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
+      *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
+    esac
     if [ "$1" != main ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi

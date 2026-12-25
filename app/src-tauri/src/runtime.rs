@@ -761,6 +761,38 @@ pub fn rig_press(app: &AppHandle, hold: Duration) -> bool {
     true
 }
 
+/// Spec 1291 AC-11: the card or the Draft on screen was last touched `by` longer ago, so no test
+/// waits two real minutes for it to be left alone (`POST /rig/untouched/<s>`).
+#[cfg(feature = "rig")]
+pub fn rig_untouched(app: &AppHandle, by: Duration) {
+    {
+        let mut shared = lock(app);
+        if let Some(at) = shared.card_touched.checked_sub(by) {
+            shared.card_touched = at;
+        }
+    }
+    crate::tasks::alerts_changed();
+}
+
+/// Spec 1291 AC-8: the serial that ↵ on the card on screen carries now
+/// (`POST /rig/card-return/keep`); `None` with no card.
+#[cfg(feature = "rig")]
+pub fn rig_card_serial(app: &AppHandle) -> Option<u64> {
+    let mut shared = lock(app);
+    shared.card.card()?;
+    Some(shared.card.keys().next_serial() - 1)
+}
+
+/// ↵ from the card with `serial`, as its key tap hands one over (`POST /rig/card-return/send`).
+#[cfg(feature = "rig")]
+pub fn rig_card_return(app: &AppHandle, serial: u64) {
+    use hyperme_platform::card_keys::{CardEvent, CardKey};
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        card_key_event(&app, serial, CardEvent::Key(CardKey::Return));
+    });
+}
+
 /// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
 /// a key-down `at` after the call and its key-up `hold` later, in order. With `mark`, each
 /// key-down is stamped `press` in the `HYPERME_PERF_LOG` file. `perf_taps` and a rig scenario's

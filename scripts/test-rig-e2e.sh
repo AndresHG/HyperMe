@@ -1384,6 +1384,22 @@ verdict_is 1 "1291: a card without the words is red" alerts_were ahead "in 10 mi
 verdict_is 1 "1291: a card again after an answer is red" alerts_were ahead "in 10 min" "Pay · in 10 min" later nothing "Pay · now"
 verdict_is 1 "1291: a clock that did not move does not pass for nothing" alerts_were later nothing "the clock did not move"
 
+# Spec 1291 slice 2c-ii: what the checks read in an alert's words, and the order on the morning card.
+reads_as() { # <want> <helper> <args…>: what that helper of the lib says
+  local want=$1
+  shift
+  [ "$(setup s5 > /dev/null && "$@")" = "$want" ]
+}
+verdict_is 0 "1291: an alert with no keys says so" reads_as yes says "Pay rent Back now Click to confirm" "Click to confirm"
+verdict_is 0 "1291: an alert with its keys does not" reads_as no says "Pay rent Back now" "Click to confirm"
+verdict_is 0 "1291: no alert is neither" reads_as "no card" says nothing "Click to confirm"
+verdict_is 0 "1291: a clock that did not move is neither" reads_as "no card" says "the clock did not move" "Click to confirm"
+verdict_is 0 "1291: a to-do named twice is counted twice" reads_as 2 times_in "Ring Ana, Ring Ana, Pay rent" "Ring Ana"
+verdict_is 0 "1291: a to-do not named is counted none" reads_as 0 times_in nothing "Ring Ana"
+verdict_is 0 "1291: the missed one first on the card" reads_as yes listed_before "Good morning Water palm Tidy shelf" "Water palm" "Tidy shelf"
+verdict_is 0 "1291: the missed one second on the card" reads_as no listed_before "Good morning Tidy shelf Water palm" "Water palm" "Tidy shelf"
+verdict_is 0 "1291: the missed one not on the card" reads_as no listed_before "Good morning Tidy shelf" "Water palm" "Tidy shelf"
+
 # Spec 1291 slice 3b: what each list holds, and when each to-do comes back.
 lists_were() { setup s5 > /dev/null && state_verdict "$@"; }
 verdict_is 0 "1291: lists as wanted" lists_were today "a|b" "a|b" later "" ""
