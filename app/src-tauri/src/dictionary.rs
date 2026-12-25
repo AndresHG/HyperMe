@@ -47,6 +47,10 @@ pub fn init(app: &AppHandle) {
         tracing::warn!("dictionary: {why}");
     }
     app.manage::<Shared>(Mutex::new(State { path, store }));
+    let app = app.clone();
+    hyperme_platform::deleted_words::after_start(move || {
+        with_store(&app, |store, _| store.rebuild_once())
+    });
 }
 
 /// The one-time import (R-14, AC-11). A missing file counts as imported-empty.

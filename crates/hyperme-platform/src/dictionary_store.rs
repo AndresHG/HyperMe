@@ -13,6 +13,8 @@ use hyperme_core::dictionary::{Corrected, Dictionary, Term, key};
 use hyperme_core::learning::{self, Known, Step};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::deleted_words;
+
 /// One entry per schema version: entry n takes `user_version` from n to n + 1.
 const MIGRATIONS: &[&str] = &[
     // 1: entries, heard forms, and the learning tables for slice D6.
@@ -115,6 +117,7 @@ impl DictionaryStore {
         }
         let mut db = sql(Connection::open(path))?;
         sql(db.execute_batch("PRAGMA foreign_keys = ON"))?;
+        sql(deleted_words::overwrite(&db))?;
         let version: i64 = sql(db.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
         let version = usize::try_from(version).unwrap_or(usize::MAX);
         if version > MIGRATIONS.len() {
@@ -130,7 +133,16 @@ impl DictionaryStore {
             sql(tx.execute_batch(&format!("PRAGMA user_version = {}", n + 1)))?;
             sql(tx.commit())?;
         }
+        if version == 0 {
+            sql(deleted_words::is_new(&db))?;
+        }
         Ok(Self { db })
+    }
+
+    /// Takes out of the file what was deleted before deletes were overwritten (#1429): once in the
+    /// file's life. Gives whether it did it now.
+    pub fn rebuild_once(&mut self) -> Result<bool, String> {
+        sql(deleted_words::rebuild_once(&self.db))
     }
 
     /// The whole list, in its order, with each entry's use count (R-5).

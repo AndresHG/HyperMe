@@ -10,6 +10,8 @@ use hyperme_core::sync::{Event, EventStore, MailMeta, MailStore};
 use hyperme_core::tasks::{NewTask, Source, TaskStore, TaskUpdate};
 use hyperme_platform::dictionary_store::{self, DictionaryStore};
 use hyperme_platform::task_store::SqliteTaskStore;
+use rusqlite::Connection;
+use rusqlite::types::Value;
 use time::{Date, Duration, Month, Time, UtcDateTime};
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -178,4 +180,368 @@ fn a_deleted_dictionary_word_leaves_nothing() {
     let gone = ["Zubrowka", "sue brofka", "Quillfern", "quill fan"];
     assert_eq!(found(&dir, &gone), NOTHING);
     assert_eq!(found(&dir, &["Kestrel"]).len(), 1);
+}
+
+/// Every row of every table, to compare.
+fn rows(path: &Path) -> Vec<String> {
+    let db = Connection::open(path).unwrap();
+    let mut names = db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+        .unwrap();
+    let names: Vec<String> = names
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let mut all = Vec::new();
+    for name in names {
+        let mut query = db.prepare(&format!("SELECT * FROM {name}")).unwrap();
+        let columns = query.column_count();
+        let mut rows = query.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            let row: Vec<Value> = (0..columns).map(|n| row.get(n).unwrap()).collect();
+            all.push(format!("{name}: {row:?}"));
+        }
+    }
+    all
+}
+
+fn pragma(path: &Path, name: &str) -> String {
+    let db = Connection::open(path).unwrap();
+    let value: Value = db
+        .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
+        .unwrap();
+    format!("{value:?}")
+}
+
+/// The to-dos of a HyperMe from before #1429: 400 are there, and 400 were deleted and are still in
+/// the file.
+fn old_to_dos(dir: &Path) -> PathBuf {
+    let path = dir.join("hyperme.sqlite3");
+    drop(SqliteTaskStore::open(&path).unwrap());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "PRAGMA application_id = 0;
+         PRAGMA secure_delete = OFF;
+         BEGIN;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 800)
+         INSERT INTO task (title, notes, created_at, arrived_day)
+         SELECT iif(i % 2, 'kept', 'deleted') || ' errand ' || i, printf('%.*c', 300, 'x'),
+                i, '2026-11-25' FROM n;
+         INSERT INTO task_block (blocked, blocker) VALUES (3, 1), (5, 3);
+         COMMIT;
+         DELETE FROM task WHERE title LIKE 'deleted%';",
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(
+        found(dir, &["deleted errand"]).len(),
+        1,
+        "an old file has them"
+    );
+    path
+}
+
+/// The one rebuild takes out what was deleted before, changes no row, and is not done again.
+#[test]
+fn an_old_file_is_rebuilt_once() {
+    let dir = temp_dir("rebuilt");
+    let path = old_to_dos(&dir);
+    let (before, schema) = (rows(&path), pragma(&path, "user_version"));
+    let store = SqliteTaskStore::open(&path).unwrap();
+    assert!(store.rebuild_once().unwrap());
+    assert_eq!(found(&dir, &["deleted errand"]), NOTHING);
+    assert!(
+        !store.rebuild_once().unwrap(),
+        "once in the life of the file"
+    );
+    drop(store);
+    assert_eq!(rows(&path), before);
+    assert_eq!(pragma(&path, "user_version"), schema);
+    assert_eq!(pragma(&path, "journal_mode"), "Text(\"wal\")");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    assert!(!store.rebuild_once().unwrap(), "nor at the next start");
+
+    // A file made now has nothing from before.
+    let dir = temp_dir("rebuilt_new");
+    let store = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+    assert!(!store.rebuild_once().unwrap());
+}
+
+/// The same for the dictionary.
+#[test]
+fn an_old_dictionary_is_rebuilt_once() {
+    let dir = temp_dir("rebuilt_dictionary");
+    let path = dir.join("dictionary.sqlite");
+    drop(DictionaryStore::open(&path).unwrap());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "PRAGMA application_id = 0;
+         PRAGMA secure_delete = OFF;
+         INSERT INTO entry (written, position, source, created_ms)
+         VALUES ('Zubrowka', 0, 'manual', 1), ('Kestrel', 1, 'manual', 2);
+         INSERT INTO heard (entry_id, heard, position, source, created_ms)
+         VALUES (2, 'kes trill', 0, 'learned', 2);
+         DELETE FROM entry WHERE id = 1;",
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(found(&dir, &["Zubrowka"]).len(), 1);
+    let before = rows(&path);
+    let mut store = DictionaryStore::open(&path).unwrap();
+    assert!(store.rebuild_once().unwrap());
+    assert!(!store.rebuild_once().unwrap());
+    drop(store);
+    assert_eq!(found(&dir, &["Zubrowka"]), NOTHING);
+    assert_eq!(rows(&path), before);
+}
+
+const TO_REBUILD: &str = "HYPERME_TEST_TO_REBUILD";
+
+/// Run by [`a_rebuild_that_stops_changes_nothing`] in a program of its own.
+#[test]
+#[ignore = "only as the child of the test below"]
+fn rebuilds_for_its_parent() {
+    let Some(path) = std::env::var_os(TO_REBUILD) else {
+        return;
+    };
+    let store = SqliteTaskStore::open(Path::new(&path)).unwrap();
+    assert!(store.rebuild_once().unwrap());
+}
+
+/// Stopped by the system in the middle of a write, or with no room for it, at many places of the
+/// rebuild: each to-do is there, the file is whole, and the next start rebuilds it.
+///
+/// The limit on a file's size stands for both: a write past it ends the program, or fails when the
+/// signal is ignored.
+#[cfg(unix)]
+#[test]
+fn a_rebuild_that_stops_changes_nothing() {
+    for (how, trap) in [("killed", ""), ("no_room", "trap '' XFSZ; ")] {
+        let (mut stopped, mut done) = (0, 0);
+        for tenth in 0..=12 {
+            let dir = temp_dir(&format!("{how}_{tenth}"));
+            let path = old_to_dos(&dir);
+            let before = rows(&path);
+            let blocks = std::fs::metadata(&path).unwrap().len() / 512 * tenth / 10;
+            let child = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!(
+                    "{trap}ulimit -c 0; ulimit -f {blocks}; exec \"$0\" \"$@\""
+                ))
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", "rebuilds_for_its_parent", "--ignored"])
+                .env(TO_REBUILD, &path)
+                .output()
+                .unwrap();
+            if child.status.success() {
+                done += 1;
+            } else {
+                stopped += 1;
+            }
+            assert_eq!(rows(&path), before, "{how} at {tenth}");
+            assert_eq!(pragma(&path, "integrity_check"), "Text(\"ok\")");
+            let store = SqliteTaskStore::open(&path).unwrap();
+            let again = store.rebuild_once().unwrap();
+            assert_eq!(again, !child.status.success(), "{how} at {tenth}");
+            assert_eq!(
+                found(&dir, &["deleted errand"]),
+                NOTHING,
+                "{how} at {tenth}"
+            );
+            drop(store);
+            assert_eq!(rows(&path), before, "{how} at {tenth}");
+        }
+        assert!(
+            stopped > 2 && done > 0,
+            "{how}: {stopped} stopped, {done} done"
+        );
+    }
+}
+
+/// Stopped after the new pages are in the log and before they are in the file: the deleted words are
+/// still there, so the next start does it again.
+#[test]
+fn a_stop_before_the_log_is_emptied() {
+    let dir = temp_dir("before_the_log");
+    let path = old_to_dos(&dir);
+    let before = rows(&path);
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA wal_autocheckpoint = 0; VACUUM;")
+        .unwrap();
+    let stopped = temp_dir("before_the_log_copy");
+    for name in ["hyperme.sqlite3", "hyperme.sqlite3-wal"] {
+        std::fs::copy(dir.join(name), stopped.join(name)).unwrap();
+    }
+    assert_eq!(found(&stopped, &["deleted errand"]).len(), 1);
+    let path = stopped.join("hyperme.sqlite3");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    assert!(store.rebuild_once().unwrap());
+    assert_eq!(found(&stopped, &["deleted errand"]), NOTHING);
+    drop(store);
+    assert_eq!(rows(&path), before);
+}
+
+/// Another program that is reading the file neither makes a delete fail nor makes it wait. The log is
+/// emptied, and an old file rebuilt, once it is gone.
+#[tokio::test]
+async fn a_reader_only_puts_it_off() {
+    let dir = temp_dir("reader");
+    let path = old_to_dos(&dir);
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let id = store.add(todo("Order the lanterns", "")).await.unwrap();
+    let reader = Connection::open(&path).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM task;")
+        .unwrap();
+    let began = std::time::Instant::now();
+    store.remove(id).await.unwrap();
+    assert!(!store.rebuild_once().unwrap());
+    assert!(began.elapsed() < std::time::Duration::from_secs(2));
+    reader.execute_batch("COMMIT").unwrap();
+    assert!(store.rebuild_once().unwrap());
+    assert_eq!(
+        found(&dir, &["Order the lanterns", "deleted errand"]),
+        NOTHING
+    );
+}
+
+/// Many to-dos of many lengths, added, edited and deleted in turn, move about in the file: no deleted
+/// one is left where another was.
+#[tokio::test]
+async fn nothing_is_left_as_rows_move_about() {
+    let dir = temp_dir("moving");
+    let store = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+    let mut ids = Vec::new();
+    for n in 0..300 {
+        let title = format!("errand-{n:03}-first");
+        let notes = "y".repeat(n * 7 % 900);
+        ids.push(store.add(todo(&title, &notes)).await.unwrap());
+        // The even ones are deleted, and some of the odd ones edited.
+        if n % 3 == 0 && n > 3 {
+            let odd = (n / 2) | 1;
+            let change = TaskUpdate {
+                title: Some(format!("errand-{odd:03}-second {}", "z".repeat(n))),
+                ..TaskUpdate::default()
+            };
+            store.update(ids[odd], change).await.unwrap();
+        }
+        if n % 2 == 1 {
+            store.remove(ids[n - 1]).await.unwrap();
+        }
+    }
+    let there = rows(&dir.join("hyperme.sqlite3")).join("\n");
+    let all: Vec<_> = (0..300).map(|n| format!("errand-{n:03}-first")).collect();
+    let gone: Vec<_> = all
+        .iter()
+        .map(String::as_str)
+        .filter(|title| !there.contains(title))
+        .collect();
+    assert!(gone.len() > 180, "{}", gone.len());
+    assert_eq!(found(&dir, &gone), NOTHING);
+}
+
+/// What it costs, on a large file (docs/results). By hand, in release:
+/// `cargo test --release -p hyperme-platform --test deleted_words -- --ignored --nocapture costs`
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn what_it_costs() {
+    let dir = temp_dir("costs");
+    let path = dir.join("hyperme.sqlite3");
+    drop(SqliteTaskStore::open(&path).unwrap());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "PRAGMA application_id = 0;
+         BEGIN;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+         INSERT INTO task (title, notes, created_at, arrived_day)
+         SELECT 'errand number ' || i, printf('%.*c', 300, 'x'), i, '2026-11-25' FROM n;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+         INSERT INTO mail_meta (account, id, subject, sender_name, snippet, received_at, labels,
+                                to_answer)
+         SELECT 'google:other', 'm' || i, 'subject ' || i, 'Synthetic Sender',
+                printf('%.*c', 200, 'x'), i, 'INBOX', 0 FROM n;
+         COMMIT;",
+    )
+    .unwrap();
+    let median = |mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        (all[all.len() / 2], all[all.len() - 1])
+    };
+    let ms = |began: std::time::Instant| began.elapsed().as_secs_f64() * 1000.0;
+    let mut report = String::new();
+    let mut say = |what: &str, all: Vec<f64>| {
+        let (middle, worst) = median(all);
+        report += &format!("TIMING {what}: median {middle:.2} ms, worst {worst:.2} ms\n");
+    };
+
+    // As it was: no overwriting, and the log left as it is.
+    db.execute_batch("PRAGMA secure_delete = OFF; PRAGMA foreign_keys = ON;")
+        .unwrap();
+    let mut before = Vec::new();
+    for id in 1..=100 {
+        let began = std::time::Instant::now();
+        db.execute_batch("BEGIN").unwrap();
+        db.execute(
+            "DELETE FROM task_block WHERE blocked = ?1 OR blocker = ?1",
+            [id],
+        )
+        .unwrap();
+        db.execute("DELETE FROM task WHERE id = ?1", [id]).unwrap();
+        db.execute_batch("COMMIT").unwrap();
+        before.push(ms(began));
+    }
+    say("delete one to-do, before", before);
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let mut after = Vec::new();
+    for id in 101..=200 {
+        let began = std::time::Instant::now();
+        store.remove(id).await.unwrap();
+        after.push(ms(began));
+    }
+    say("delete one to-do, now", after);
+    let (from, to) = (nine() - Duration::DAY, nine() + Duration::DAY);
+    let week: Vec<_> = (0..50)
+        .map(|n| Event {
+            attendees: vec![mail("", "", "").sender; 8],
+            ..event(&format!("e{n}"), "A meeting", "Guest Example")
+        })
+        .collect();
+    let mut sync = Vec::new();
+    for _ in 0..50 {
+        let began = std::time::Instant::now();
+        store.replace("google:work", from, to, &week).unwrap();
+        sync.push(ms(began));
+    }
+    say("replace 50 events of 8 guests, now", sync);
+    let megabytes = std::fs::metadata(&path).unwrap().len() as f64 / 1e6;
+    let began = std::time::Instant::now();
+    assert!(store.rebuild_once().unwrap());
+    say(
+        &format!("rebuild of {megabytes:.1} MB of to-dos"),
+        vec![ms(began)],
+    );
+
+    let path = dir.join("dictionary.sqlite");
+    drop(DictionaryStore::open(&path).unwrap());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "PRAGMA application_id = 0;
+         BEGIN;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+         INSERT INTO entry (id, written, position, source, created_ms)
+         SELECT i, 'Word' || i, i, 'manual', 1 FROM n;
+         INSERT INTO heard (entry_id, heard, position, source, created_ms)
+         SELECT id, 'heard as ' || id, 0, 'manual', 1 FROM entry;
+         COMMIT;",
+    )
+    .unwrap();
+    drop(db);
+    let mut store = DictionaryStore::open(&path).unwrap();
+    let began = std::time::Instant::now();
+    assert!(store.rebuild_once().unwrap());
+    say("rebuild of a dictionary of 1,000 words", vec![ms(began)]);
+    print!("{report}");
 }

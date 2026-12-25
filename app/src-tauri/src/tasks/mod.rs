@@ -187,6 +187,10 @@ pub fn start(app: &tauri::AppHandle) {
             return;
         }
     };
+    let file = store.clone();
+    hyperme_platform::deleted_words::after_start(move || {
+        file.rebuild_once().map_err(|e| e.to_string())
+    });
     let loaded = config(app).ok();
     let rules = loaded
         .as_deref()
