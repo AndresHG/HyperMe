@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Got, Reply, serve, serve_greeting, started_then};
+use common::{Got, Reply, serve_small, started_then};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::dictation::{Engine, Event, Parts, Settings, Status, fixed};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
@@ -23,7 +23,7 @@ use tokio::time::{Instant, timeout};
 
 /// One second of audio.
 const SECOND: usize = 24_000;
-/// More seconds of audio than the buffers of both ends hold (14 MB; Linux grows them to 10 MB).
+/// More seconds of audio (14 MB) than the client's buffer and the server's small one hold.
 const SECONDS: usize = 300;
 
 /// The speech client the app builds for `provider`, at `endpoint`.
@@ -49,14 +49,13 @@ fn speech(provider: &str, model: &str, endpoint: &str) -> AnySpeech {
 
 /// A Speechmatics server that reads up to the first audio and then nothing.
 async fn stalled_speechmatics() -> AnySpeech {
-    let (base, _server) = serve(
-        None,
+    let (base, _server) = serve_small(
+        Vec::new(),
         started_then(|got| match got {
             Got::Binary(_) => vec![Reply::Stall],
             _ => vec![],
         }),
-    )
-    .await;
+    );
     speech("speechmatics", "melia-1", &base)
 }
 
@@ -311,12 +310,11 @@ async fn every_provider_gives_up_on_a_stalled_send() {
             _ => vec![],
         }
     };
-    let (openai, _a) = serve(None, stall_on("input_audio_buffer.append")).await;
+    let (openai, _a) = serve_small(Vec::new(), stall_on("input_audio_buffer.append"));
     let model = "assemblyai-stt-3-7-realtime";
     let begin = json!({"type": "Begin", "id": "test", "expires_at": 0,
         "configuration": {"model": model}});
-    let (assemblyai, _b) =
-        serve_greeting(None, vec![Reply::Json(begin)], stall_on("no message")).await;
+    let (assemblyai, _b) = serve_small(vec![Reply::Json(begin)], stall_on("no message"));
     let gives_up = async |speech: AnySpeech| {
         let mut session = speech.open().await.unwrap();
         let sending = async {

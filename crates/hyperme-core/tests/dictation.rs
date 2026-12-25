@@ -1893,46 +1893,58 @@ async fn live_frames(h: &Harness, from: i16, count: i16) {
 
 /// #1481 AC-1: while a send to the speech provider does not return, a key release, Esc and the
 /// longest length each stop the microphone at once, and Esc still cancels after a release.
-#[tokio::test(start_paused = true)]
-async fn a_send_that_never_returns_holds_nothing_back() {
-    for end in ["release", "esc", "longest length"] {
-        let log = Log::new();
-        let speech = FakeSpeech::new(&log, "words that never arrive");
-        speech
-            .sends
-            .lock()
-            .unwrap()
-            .push_back(std::time::Duration::MAX);
-        let cleanup = FakeCleanup::new(&log, "Never.");
-        let mut settings = settings();
-        settings.max_length = ms(3000);
-        let mut h = Harness::start(&log, speech, cleanup, settings);
+async fn ends_while_a_send_hangs(end: &str) {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "words that never arrive");
+    speech
+        .sends
+        .lock()
+        .unwrap()
+        .push_back(std::time::Duration::MAX);
+    let cleanup = FakeCleanup::new(&log, "Never.");
+    let mut settings = settings();
+    settings.max_length = ms(3000);
+    let mut h = Harness::start(&log, speech, cleanup, settings);
 
-        h.send(Event::KeyDown).await;
-        h.until(&Status::Recording).await;
-        live_frames(&h, 0, 50).await;
-        let stops_at = match end {
-            "release" => {
-                h.send(Event::KeyUp).await;
-                1000
-            }
-            "esc" => {
-                h.send(Event::Esc).await;
-                1000
-            }
-            _ => 3000,
-        };
-        if end != "esc" {
-            h.until(&Status::Transcribing).await;
-            h.send(Event::Esc).await;
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    live_frames(&h, 0, 50).await;
+    let stops_at = match end {
+        "release" => {
+            h.send(Event::KeyUp).await;
+            1000
         }
-        let seen = h.until(&Status::Idle).await;
-        assert!(seen.contains(&Status::Cancelled), "{end}: {seen:?}");
-        assert_eq!(log.at("mic stop"), Some(stops_at), "{end}");
-        h.settle().await;
-        assert!(log.has("session closed"), "{end}: {:?}", log.entries());
-        assert!(log.pasted().is_empty(), "{end}");
+        "esc" => {
+            h.send(Event::Esc).await;
+            1000
+        }
+        _ => 3000,
+    };
+    if end != "esc" {
+        h.until(&Status::Transcribing).await;
+        h.send(Event::Esc).await;
     }
+    let seen = h.until(&Status::Idle).await;
+    assert!(seen.contains(&Status::Cancelled), "{end}: {seen:?}");
+    assert_eq!(log.at("mic stop"), Some(stops_at), "{end}");
+    h.settle().await;
+    assert!(log.has("session closed"), "{end}: {:?}", log.entries());
+    assert!(log.pasted().is_empty(), "{end}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_release_stops_the_microphone_while_a_send_hangs() {
+    ends_while_a_send_hangs("release").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn esc_stops_the_microphone_while_a_send_hangs() {
+    ends_while_a_send_hangs("esc").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_longest_length_stops_the_microphone_while_a_send_hangs() {
+    ends_while_a_send_hangs("longest length").await;
 }
 
 /// #1481 AC-3: a stall of two seconds that ends loses nothing and shows no error, whether the key
