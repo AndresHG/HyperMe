@@ -23,7 +23,7 @@ mod mac {
     /// The app's minimum macOS (`LSMinimumSystemVersion` in scripts/bundle-macos.sh); the same
     /// value as `MACOSX_DEPLOYMENT_TARGET` in .cargo/config.toml, so the Swift runtime and its
     /// concurrency library link from /usr/lib/swift instead of an `@rpath` back-deploy copy.
-    const MACOS_MIN: &str = "13.0";
+    const MACOS_MIN: &str = "14.2";
     /// Every function of the C interface (CInterface.swift); each must be a global symbol.
     const SYMBOLS: &[&str] = &[
         "hm_bubble_create",

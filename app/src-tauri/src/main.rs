@@ -442,6 +442,7 @@ fn main() {
                 open_links(_app, links.ready());
             }
             tauri::RunEvent::Exit => {
+                hyperme_platform::paste::macos::put_back_now();
                 meetings::quit(_app);
                 runtime::flush_exports();
                 // #1465: last, so its line says that all of the above ran.
