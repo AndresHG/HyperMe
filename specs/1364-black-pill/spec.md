@@ -1,6 +1,7 @@
 # Hyper as the old black pill while dictating (issue 1364)
 
-**Status:** draft. Not approved. The gates' answers are in section 14. Slice 0 comes first and only measures.
+**Status:** its three details were answered by the owner on 24 December 2026 (section 14, D-2 to D-4). The merge no longer waits
+for him, only for the gates and the Mac turn after 0.3.5. It goes in 0.4. Slice 0 comes first and only measures.
 
 Size L: a new native window on the live dictation path. The look is drawn in
 [the prototype](../../docs/ux/hyper-black-pill.html) and its [pictures](../../docs/ux/hyper-black-pill/); the
@@ -96,6 +97,11 @@ and `Bubble.swift`. Hyper is shown, except in the last row.
 | | Editing, Replaced, Edited, SelectTextFirst, NotAnEdit, SelectionTooLong, Question, Answered, Action, Acted, Copied | The same |
 | No recording starts | StillWorking, SecureInput | No black pill |
 | Hyper hidden, Linux, Windows | | The web pill draws the whole dictation, as today |
+
+**What the pill covers.** Of Hyper's animations it covers one look: lying down as the glass pill, with its red dot, voice
+bars, digits, ✕ and ✓, and the 0.35 s of lying down and getting up. That look is not removed or changed (R-19); with
+`.black` it does not show. Every other one plays as today: breathing, blinking and the small moves at rest, the wave, working,
+done, error, turning to the panel and the waiting mark. Those that would play under the pill are off while it covers Hyper (section 6).
 
 ## 5. Prior art and reuse
 
@@ -271,7 +277,9 @@ Slices 1 and 2 touch the live dictation path: two independent reviews each. **Sl
 
 ## 12. Not in this spec
 
-- **Later, if he keeps it:** the pill that opens from Hyper's body (the prototype draws it); widths between 96 and 140.
+- **Its own piece, after this one (#1435):** animations made for the pill: Hyper becoming it, opening, closing, listening and going
+  back. The owner chooses from recordings before one is built.
+- Widths between 96 and 140.
 - The centre of the screen, which he ruled out; the web pill, Linux, Windows; Hyper's working, done and error looks.
 
 ## 13. Pre-mortem
@@ -289,11 +297,15 @@ Slices 1 and 2 touch the live dictation path: two independent reviews each. **Sl
 | # | Decision | Who |
 | --- | --- | --- |
 | D-1 | The black pill as a try, in Hyper's own place, 120 and 140 pt, never at the centre of the screen | Owner, 24 December 2026, relayed by the coordinator |
-| D-2 | The change is a quick fade. The pill that opens from Hyper comes later, if he keeps it | Default and veto |
-| D-3 | With a window open beside Hyper, the pill is as wide as Hyper and has fewer bars | Default and veto |
-| D-4 | On letting go, Hyper comes back at once. The other choice: the black pill stays until the text lands | Default and veto |
+| D-2 | The change is a quick fade. Animations made for the pill are a piece of their own, after this one (#1435) | Owner, 24 December 2026 (below) |
+| D-3 | With a window open beside Hyper, the pill is as wide as Hyper and has fewer bars | Owner, the same answer |
+| D-4 | On letting go, Hyper comes back at once. It does not wait for the text | Owner, the same answer |
 | D-5 | "Something open" is not asked which side it is on, so a card above Hyper narrows the pill too | Coordinator's one place rule |
 | D-6 | Way 4, with way 2 as the fallback | Section 7's rule decides |
+| D-7 | Hyper's animations of today stay as they are (section 4, "What the pill covers") | Owner, the same answer |
+
+His words, relayed by the coordinator: "si a todo, entiendo que con eso podemos mantener las animaciones actuales. si a todo, pero
+quizá avisa al hilo de las animaciones para que prepare una nuevas con el nuevo diseño y que quede bien".
 
 **The gates**, all on 24 December 2026:
 
