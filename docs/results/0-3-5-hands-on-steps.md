@@ -1,7 +1,7 @@
 # 0.3.5: every hands-on step, in one place
 
-No candidate yet. 0.3.5 ships what was merged since v0.3.4 (`CHANGELOG.md`, 0.3.5). Of its 38 steps,
-a machine runs 35 (N-35 also needs a reading by the coordinator on the owner's Mac), the owner two,
+No candidate yet. 0.3.5 ships what was merged since v0.3.4 (`CHANGELOG.md`, 0.3.5). Of its 39 steps,
+a machine runs 36 (N-35 also needs a reading by the coordinator on the owner's Mac), the owner two,
 and one (N-4) is a stop that stays red on purpose until the owner has done N-6.
 
 How to read it: the format, columns and tags are those of
@@ -10,7 +10,7 @@ test on the rig's stand-ins (`scripts/rig-e2e-lib.sh`, run by `e2e.yml` on a hos
 check with real key and mouse events on a hosted Mac (`scripts/rig-live.sh`, run by `live.yml`), or a
 test by its name. A step tagged `[person: …]` is the owner's, with the code of spec 671, section 6.
 
-What is real and what is a stand-in: every E2E and live step runs the real app (the release build
+What is real and what is a stand-in: every E2E and live step except N-39 runs the real app (the release build
 with the rig feature) on a hosted Mac. Speech, cleanup, Gmail, GitHub and Linear are local stand-ins
 that answer as the real ones do. The owner's two steps use the owner's own copy.
 
@@ -29,9 +29,14 @@ Shipped with no step here, and why:
   what CI runs when (PRs 1242, 1253 and 1423): nothing a person sees.
 - #1360, only listed open-weight models through OpenRouter in the project's own runs: the app never
   calls that code.
-- #1481's network that comes back within ten seconds: tests with stand-ins only
-  (`a_stall_that_ends_loses_no_audio`, `a_stalled_send_is_a_drop_and_a_slow_one_is_not`). No check of
-  the running app.
+- #1477, macOS 14.2 as the stated minimum: `scripts/macos-minimum.sh` reads the built program in the App
+  start job, and before the DMG in a release. Nobody tried HyperMe on a Mac older than 14.2, so what
+  macOS says there (AC-2) is not checked.
+- #1481's other cases have no check of the running app, and nothing was tried on a real network.
+  Tests with stand-ins cover a network back within ten seconds (`a_stall_that_ends_loses_no_audio`,
+  `a_stalled_send_is_a_drop_and_a_slow_one_is_not`; the second also covers the fallback provider
+  answering) and a slow network, AC-4 (`a_slow_network_does_not_delay_the_release`). A network that
+  comes back later than that, while the key is still held, has no test in this version.
 - #1390's AC-4 and AC-5, a second paste or a voice edit within the 2 seconds: unit tests
   (`pastes_of_two_inserters_restore_the_users_clipboard`,
   `a_restore_due_during_the_copy_is_no_selection`,
@@ -110,16 +115,17 @@ it. When the row goes, one line here names the three results.
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
 | N-16 | [#1266](https://github.com/AndresHG/hyperme/issues/1266) (PR 1313) | Hyper hidden, just after a start, the app's main thread held for 2 s | "Dictate a sentence." | It is pasted, not only copied | MACHINE: E2E [run: e2e::the_first_dictation_pastes_while_the_app_is_busy] | — |
-| N-17 | [#1390](https://github.com/AndresHG/hyperme/issues/1390) AC-1, AC-2 (PR 1391) | Something copied before; the app in front busy for 1.2 s when the paste comes | "Dictate a sentence." | The sentence is in the app, and what was copied before is back afterwards | MACHINE: live check, real mouse and key events [run: live::busy_app_gets_the_dictation] | — |
-| N-18 | #1390 AC-3 (PR 1391) | Something copied before | "Copy something else right after the dictation." | What you copied stays on the clipboard | MACHINE: live check, real mouse and key events [run: live::a_copy_after_a_dictation_is_kept] | — |
-| N-19 | #1390 AC-6 (PR 1391) | Something copied before | "Quit HyperMe right after a dictation." | What was copied before is back | MACHINE: live check, real mouse and key events [run: live::quitting_puts_the_clipboard_back] | — |
+| N-17 | [#1390](https://github.com/AndresHG/hyperme/issues/1390) AC-1, AC-2 (PR 1391) | Something copied before; the app in front busy for 1.2 s when the paste comes | "Dictate a sentence." | The sentence is in the app, and what was copied before is back afterwards | MACHINE: live check; the rig starts the dictation, and HyperMe pastes with its real ⌘V [run: live::busy_app_gets_the_dictation] | — |
+| N-18 | #1390 AC-3 (PR 1391) | Something copied before | "Copy something else right after the dictation." | What you copied stays on the clipboard | MACHINE: live check; the rig starts the dictation, and a program makes the copy [run: live::a_copy_after_a_dictation_is_kept] | — |
+| N-19 | #1390 AC-6 (PR 1391) | Something copied before | "Quit HyperMe right after a dictation." | What was copied before is back | MACHINE: live check; the rig starts the dictation, and another program asks HyperMe to quit [run: live::quitting_puts_the_clipboard_back] | — |
 | N-20 | [#1273](https://github.com/AndresHG/hyperme/issues/1273) (PR 1304) | 1,000 dictations in History | "Flick down, then up, fast." | No row jumps, overlaps or goes blank | MACHINE: live check, real mouse and key events (trackpad) [run: live::history_flick_keeps_place] | — |
 | N-21 | As N-20 | As N-20 | "Flick up to the start of the list." | It ends on the newest dictation, with nothing moving after it | MACHINE: live check, real mouse and key events (trackpad) [run: live::history_flick_reaches_top] | — |
 | N-22 | [#1333](https://github.com/AndresHG/hyperme/issues/1333) (PR 1353) | History turned off, 120 failed dictations | "Open History, delete the newest, and scroll to the end." | The first page says "Scroll for more"; the deleted row goes and the next page loads without a scroll; the oldest is listed at the end | MACHINE: E2E [run: e2e::history_off_loads_in_pages] | `app/web/src/home/History.svelte` |
 | N-23 | [#1345](https://github.com/AndresHG/hyperme/issues/1345) (PR 1346) | A to-do with no due time | "Type a command that gives it one, then press Undo on the Commands page." | The due time is gone | MACHINE: E2E; the command is typed and Undo is pressed on the real page [run: e2e::the_commands_page_undoes_a_first_due_time] | — |
-| N-36 | [#1481](https://github.com/AndresHG/hyperme/issues/1481) AC-1, AC-2 (PR 1484) | Hyper hidden; the network stuck from the start of the dictation | "Hold the key for 16 seconds and let go. When the network is back, press Retry." | The recording ends when you let go, the dictation fails as a lost connection with all its sound, and Retry ends as done | MACHINE: E2E; speech is a stand-in that stops reading. Retry is asked through the app's own command, not a click, and its words are not compared [run: e2e::a_stalled_dictation_ends_at_the_release] | — |
+| N-36 | [#1481](https://github.com/AndresHG/hyperme/issues/1481) AC-1, AC-2 (PR 1484) | Hyper hidden; the network stuck from the start of the dictation | "Hold the key for 16 seconds and let go. When the network is back, press Retry." | The recording ends when you let go, the dictation fails as a lost connection with all its sound, and Retry ends as done | MACHINE: E2E; speech is a stand-in that stops reading. Retry is asked through the app's own command, not a click, and its words are not compared. The test allows 3 seconds and the longest length is 18 seconds, so the exact moment of the release is proved by a unit test (`a_release_stops_the_microphone_while_a_send_hangs`) [run: e2e::a_stalled_dictation_ends_at_the_release] | — |
 | N-37 | #1481 AC-1 (PR 1484) | As N-36, with a longest length of 18 seconds | "Hold the key past the longest length." | The recording ends at the longest length, with all its sound kept | MACHINE: E2E, as N-36 [run: e2e::a_stalled_dictation_ends_at_its_limit] | — |
 | N-38 | #1481 AC-1, AC-2 (PR 1484) | As N-36 | "Press Esc while you still hold the key." | The dictation is gone within 3 seconds and nothing is kept | MACHINE: E2E, through the pill's own cancel command, not a real key [run: e2e::esc_ends_a_stalled_dictation] | — |
+| N-39 | [#1559](https://github.com/AndresHG/hyperme/issues/1559) (PR 1564) | HyperMe's own key filter on, as when a card is open, run without the app | "Press Esc, and click or type at once." | macOS passes on the click and the key whole, and no mouse button stays pressed | MACHINE: live check, with clicks and keys sent by a program, not a real mouse [run: live::closing_keys_lose_no_click] | — |
 
 ## Links, folders and restarts (#1301, checked for #1318, PR 1320)
 

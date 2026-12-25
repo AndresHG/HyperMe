@@ -41,7 +41,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   the page that nothing is left, so a filter belongs in the store's `scan`, never on a page after it.
 - History's correction box fits its text, 4 to 10 lines, then scrolls, and keeps a height set by
   hand (owner, 17 December 2026, [#1050](https://github.com/AndresHG/hyperme/issues/1050)). The
-  sizing is `fitText` in `app/web/src/lib/ui`, since macOS 13's web view has no `field-sizing`;
+  sizing is `fitText` in `app/web/src/lib/ui`, since macOS 14's web view has no `field-sizing`;
   Chat's field grows with code of its own and can move to it.
 
 - Task rows (feedback theme C, owner's notepad of 6 December 2026 and his words of 17 December
