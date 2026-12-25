@@ -25,6 +25,7 @@ awk -v min="$min" '
   /AudioHardwareCreateProcessTap/ {
     split(min, m, "."); if (m[1] * 100 + m[2] < 1402) print "names:" n ":30: warning: only available on macOS 14.2 or newer [-Wunguarded-availability]"; next }
   /AudioObjectGetPropertyData|NSString/ { next }
+  /_dyld_/ && dyld++ { next }  # of a module not imported, only the first is named
   { print "names:" n ":30: error: use of undeclared identifier"; bad = 1 }
   END { exit bad }' "$file"
 C
@@ -53,12 +54,17 @@ class='                 (undefined) external _OBJC_CLASS_$_NSString (from Founda
 tap='                 (undefined) external _AudioHardwareCreateProcessTap (from CoreAudio)'
 weak='                 (undefined) weak external _AudioHardwareCreateProcessTap (from CoreAudio)'
 private='                 (undefined) external ___chkstk_darwin (from libSystem)'
+dyld='                 (undefined) external __dyld_get_image_header (from libSystem)'
+dyld2='                 (undefined) external __dyld_image_count (from libSystem)'
+dyld3='                 (undefined) external __dyld_get_image_name (from libSystem)'
+dyld4='                 (undefined) external __dyld_get_image_vmaddr_slide (from libSystem)'
 swift='                 (undefined) external _$sSS5countSivg (from libswiftCore)'
 
 expect 1 "a function newer than the minimum is red, and named" "  AudioHardwareCreateProcessTap" 13.0 "$old" "$private" "$tap"
 expect 0 "the same function is fine at 14.2" "newer than macOS 14.2: 2 names asked, 0 not" 14.2 "$old" "$tap"
 expect 0 "linked weakly it is not needed at launch" "1 names asked, 0 not" 13.0 "$old" "$weak"
 expect 0 "names it cannot ask about are counted" "2 names asked, 2 not" 13.0 "$old" "$class" "$private" "$swift"
+expect 0 "a second name of the same missing module is found on asking again" "2 names asked, 4 not" 13.0 "$old" "$class" "$dyld" "$dyld2" "$dyld3" "$dyld4"
 expect 3 "no minimum in the binary is not measured" "no minimum macOS" "" "$old"
 expect 3 "no names is not measured" "no name needed at launch" 13.0 "$weak"
 expect 3 "only unknown names is not measured" "clang knows none" 13.0 "$private"

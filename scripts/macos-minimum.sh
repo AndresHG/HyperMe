@@ -24,12 +24,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 not_measured() { echo "Not measured: $1" >&2; exit 3; }
 
-# ask <macOS> <names file>: writes the names no header declares to $work/unknown and the ones
-# newer than <macOS> to $work/newer. One name a line, so a message's line number says which.
+# ask <macOS> <names file>: writes the names a header declares to $work/names and, of those, the ones
+# newer than <macOS> to $work/newer. One name a line, so a message's line number says which. clang
+# names only the first of some modules' names it was not given, so it is asked until none is unknown.
 ask() {
-  : > "$work/unknown"; : > "$work/newer"
+  : > "$work/newer"
   cp "$2" "$work/names"
-  for pass in unknown newer; do
+  pass=unknown
+  while [ -n "$pass" ]; do
     {
       while IFS= read -r lib; do echo "@import $lib;"; done < "$work/imports"
       echo '#line 1 "names"'
@@ -47,12 +49,14 @@ ask() {
     if [ "$pass" = unknown ]; then
       ! grep -v '^names:' "$work/said" | grep -E 'error:' >&2 || not_measured "clang could not read the SDK"
       sed -n 's/^names:\([0-9]*\):.*error:.*/\1/p' "$work/said" | sort -un > "$work/lines"
-      awk 'NR == FNR { gone[$1]; next } (FNR in gone)' "$work/lines" "$2" > "$work/unknown"
-      awk 'NR == FNR { gone[$1]; next } !(FNR in gone)' "$work/lines" "$2" > "$work/names"
+      awk 'FILENAME == ARGV[1] { gone[$1]; next } !(FNR in gone)' "$work/lines" "$work/names" > "$work/known"
+      mv "$work/known" "$work/names"
+      [ -s "$work/lines" ] || pass=newer
     else
       ! grep -q 'error:' "$work/said" || not_measured "clang failed on names it knew before"
       sed -n 's/^names:\([0-9]*\):.*warning:.*\[-Wunguarded-availability.*/\1/p' "$work/said" | sort -un > "$work/lines"
-      awk 'NR == FNR { new[$1]; next } (FNR in new)' "$work/lines" "$work/names" > "$work/newer"
+      awk 'FILENAME == ARGV[1] { new[$1]; next } (FNR in new)' "$work/lines" "$work/names" > "$work/newer"
+      pass=""
     fi
   done
 }
