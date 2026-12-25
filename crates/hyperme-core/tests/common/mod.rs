@@ -325,6 +325,8 @@ pub struct FakeInserter {
     pub log: Log,
     /// Spec 151, R-7: what the frontmost app copies on Cmd+C; `None` copies nothing.
     pub copies: Option<String>,
+    /// Every Cmd+C is refused, as once HyperMe is ending (#1498).
+    pub copy_refused: bool,
     /// Every paste fails, as when the paste shortcut cannot be sent.
     pub paste_fails: bool,
     /// Every paste only copies, as when the field it was meant for is gone (issue 561).
@@ -336,12 +338,15 @@ impl Inserter for FakeInserter {
         self.only_copies
     }
 
-    async fn copy_selection(&mut self, wait: Duration) -> Option<String> {
+    async fn copy_selection(&mut self, wait: Duration) -> Result<Option<String>, Error> {
         self.log.push("copy selection");
+        if self.copy_refused {
+            return Err(err(ErrorKind::Device, "HyperMe is ending"));
+        }
         if self.copies.is_none() {
             sleep(wait).await;
         }
-        self.copies.clone()
+        Ok(self.copies.clone())
     }
 
     fn restore_clipboard(&mut self) {
@@ -375,6 +380,11 @@ pub struct FakeHistory {
     next: Arc<Mutex<DictationId>>,
     /// Every write fails, as with a full disk (spec 235, AC-2).
     broken: bool,
+    /// The sound of a cancelled dictation cannot be kept (#1486 AC-6).
+    pub cancel_fails: bool,
+    /// How long the first append of a dictation holds its thread, and each one after it (#1485):
+    /// a disk that does not answer, and one slower than the sound.
+    pub append_blocks: (Duration, Duration),
 }
 
 impl FakeHistory {
@@ -386,6 +396,8 @@ impl FakeHistory {
             transcripts: Arc::default(),
             next: Arc::default(),
             broken: false,
+            cancel_fails: false,
+            append_blocks: Default::default(),
         }
     }
 
@@ -395,6 +407,12 @@ impl FakeHistory {
             broken: true,
             ..Self::new(log)
         }
+    }
+
+    /// Dictation `id` deleted in History; as in the store, the next one gets its number.
+    pub fn delete_newest(&self, id: DictationId) {
+        self.audio.lock().unwrap().remove(&id);
+        *self.next.lock().unwrap() = id - 1;
     }
 
     pub fn samples(&self, id: DictationId) -> usize {
@@ -421,6 +439,8 @@ impl History for FakeHistory {
     }
 
     fn append(&mut self, id: DictationId, pcm: &[i16]) -> Result<(), Error> {
+        let (first, rest) = self.append_blocks;
+        std::thread::sleep(if self.samples(id) == 0 { first } else { rest });
         self.audio
             .lock()
             .unwrap()
@@ -475,6 +495,19 @@ impl History for FakeHistory {
 
     fn failed(&mut self, id: DictationId, _message: &str) -> Result<(), Error> {
         self.log.push(format!("history failed {id}"));
+        Ok(())
+    }
+
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        if self.cancel_fails {
+            return Err(err(ErrorKind::Device, "history: disk full"));
+        }
+        self.log.push(format!("history cancelled {id}"));
+        Ok(())
+    }
+
+    fn undo_over(&mut self, id: DictationId) -> Result<(), Error> {
+        self.log.push(format!("history undo over {id}"));
         Ok(())
     }
 
@@ -669,6 +702,8 @@ pub struct FakeEdits {
     pub selection: FakeSelection,
     /// What Cmd+C copies, for the copy fallback.
     pub copies: Option<String>,
+    /// Every Cmd+C is refused (#1498).
+    pub copy_refused: bool,
     /// Every paste fails.
     pub paste_fails: bool,
     /// Every paste only copies (issue 561).
@@ -686,6 +721,7 @@ impl FakeEdits {
         FakeEdits {
             selection,
             copies: None,
+            copy_refused: false,
             paste_fails: false,
             only_copies: false,
             questions: None,
@@ -730,7 +766,7 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
         Box<dyn std::future::Future<Output = hyperme_core::commands::handler::Ran> + Send + '_>,
     > {
         self.log.push(format!(
-            "command: {} | words {} | id {:?} | app {:?}{}",
+            "command: {} | words {} | id {:?} | app {:?}{}{}",
             command.text,
             command.words,
             command.dictation,
@@ -738,7 +774,12 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
             command
                 .selection
                 .map(|s| format!(" | selection {s:?}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            if command.left_out.is_some() {
+                " | selection left out"
+            } else {
+                ""
+            }
         ));
         let ran = self.ran.clone();
         Box::pin(async move {
@@ -793,6 +834,8 @@ pub struct Harness {
     pub dictionary: hyperme_core::dictation::DictionaryUpdates,
     /// Each pasted dictation, as the app's learning hears of it (spec 93, D6).
     pub pasted: mpsc::UnboundedReceiver<hyperme_core::dictation::Pasted>,
+    /// The sound as the level meter hears of it, with room for four blocks as in the app (#1485).
+    pub sound: mpsc::Receiver<Vec<i16>>,
     pub status: mpsc::UnboundedReceiver<Status>,
     pub log: Log,
     /// Replaces the providers, as Settings does (specs/96-provider-settings, R-8).
@@ -1010,6 +1053,7 @@ impl Harness {
             inserter: FakeInserter {
                 log: log.clone(),
                 copies: edits.as_ref().and_then(|e| e.copies.clone()),
+                copy_refused: edits.as_ref().is_some_and(|e| e.copy_refused),
                 paste_fails: edits.as_ref().is_some_and(|e| e.paste_fails),
                 only_copies: edits.as_ref().is_some_and(|e| e.only_copies),
             },
@@ -1050,6 +1094,8 @@ impl Harness {
         let dictionary = engine.dictionary_updates();
         let (pasted_tx, pasted) = mpsc::unbounded_channel();
         engine.tell_pasted(pasted_tx);
+        let (sound_tx, sound) = mpsc::channel(4);
+        engine.tell_sound(sound_tx);
         // Spec 182: the engine's spans go to a timing sink and a trace collector, as in the app.
         let traces = FakeTraces::default();
         let sinks: Vec<Arc<dyn TraceSink>> = vec![
@@ -1074,6 +1120,7 @@ impl Harness {
             events,
             dictionary,
             pasted,
+            sound,
             status,
             log: log.clone(),
             switch,

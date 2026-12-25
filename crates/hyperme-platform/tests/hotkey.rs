@@ -3,7 +3,10 @@
 
 use hyperme_core::config::{Hotkey, Modifier};
 use hyperme_core::dictation::Event;
-use hyperme_platform::hotkey::{Kind, Matcher, RawKey, flag, keycode, keycode_named};
+use hyperme_platform::hotkey::{
+    Kind, Matcher, Presses, RawKey, Reporter, flag, keycode, keycode_named, pressed_ago,
+    system_chord,
+};
 
 fn flags_changed(code: u16, flags: u64) -> RawKey {
     RawKey {
@@ -232,4 +235,74 @@ fn only_the_installed_app_or_the_switch_gets_a_listen_permit() {
         assert!(ListenPermit::check(false, off).is_none(), "{off:?}");
     }
     assert!(ListenPermit::check(false, Some(OsStr::new("1"))).is_some());
+}
+
+/// #1493 AC-3, AC-4, AC-6: what macOS is asked to hold back is the shortcut's own key and
+/// modifiers, in Carbon's bits; what it cannot hold is not asked for, so the listener alone serves
+/// it.
+#[test]
+fn only_a_plain_chord_is_held_by_the_system() {
+    let chord = |modifiers: &[Modifier], key: &str| {
+        system_chord(&Hotkey::Chord {
+            modifiers: modifiers.to_vec(),
+            key: key.to_owned(),
+        })
+    };
+    // Events.h: cmdKey 0x100, shiftKey 0x200, optionKey 0x800, controlKey 0x1000.
+    assert_eq!(chord(&[Modifier::Option], "space"), Some((0x31, 0x800)));
+    assert_eq!(
+        chord(&[Modifier::Cmd, Modifier::Shift, Modifier::Ctrl], "a"),
+        Some((0x00, 0x1300))
+    );
+    assert_eq!(chord(&[Modifier::Option, Modifier::Fn], "space"), None);
+    assert_eq!(chord(&[Modifier::Option], "no such key"), None);
+    assert_eq!(system_chord(&Hotkey::Fn), None);
+    assert_eq!(system_chord(&Hotkey::RightOption), None);
+}
+
+/// #1493 AC-1, AC-6, AC-9: a press counts once whoever reports it: both, in either order and
+/// however late one is; the listener alone (the registration refused or overridden); or the
+/// registration alone (a password field, or a listener macOS sends no keys).
+#[test]
+fn a_held_chords_press_counts_once() {
+    use Reporter::{Listener, System};
+    let start = std::time::Instant::now();
+    let at = |ms| start + std::time::Duration::from_millis(ms);
+    let count = |reports: &[(Reporter, u64)]| {
+        let mut presses = Presses::default();
+        reports
+            .iter()
+            .map(|&(by, ms)| presses.first(by, at(ms)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(count(&[(Listener, 0), (System, 1)]), [true, false]);
+    assert_eq!(count(&[(System, 1), (Listener, 0)]), [true, false]);
+    // One reporter silent: every press counts, however many.
+    for by in [Listener, System] {
+        let alone: Vec<_> = (0..40).map(|n| (by, n * 150)).collect();
+        assert_eq!(count(&alone), [true; 40], "{by:?}");
+    }
+    // Two quick presses, the main thread late for both: two, matched by when they were pressed.
+    assert_eq!(
+        count(&[(Listener, 0), (Listener, 150), (System, 0), (System, 150)]),
+        [true, true, false, false]
+    );
+    // Opened in the app, closed over a password field: the registration alone tells of the second.
+    assert_eq!(
+        count(&[(Listener, 0), (System, 0), (System, 900)]),
+        [true, false, true]
+    );
+}
+
+/// #1493: a press the main thread was 400 ms late for was made 400 ms ago; an age that cannot be is
+/// now.
+#[test]
+fn a_late_press_is_placed_by_its_age() {
+    let now = std::time::Instant::now();
+    let ago = |ms| now - std::time::Duration::from_millis(ms);
+    assert_eq!(pressed_ago(0.4, now), ago(400));
+    assert_eq!(pressed_ago(0.0, now), now);
+    for wrong in [-0.001, 60.0, 1e6, f64::NAN, f64::INFINITY] {
+        assert_eq!(pressed_ago(wrong, now), now, "{wrong}");
+    }
 }

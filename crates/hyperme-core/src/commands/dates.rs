@@ -410,6 +410,11 @@ fn day(tokens: &[String], used: &mut [bool], today: Date) -> Option<Option<Date>
     }
 }
 
+/// Whether a word, accents or not, names a day of the week.
+pub(super) fn is_weekday(word: &str) -> bool {
+    weekday(&dictionary::key(word)).is_some()
+}
+
 fn weekday(token: &str) -> Option<Weekday> {
     Some(match token {
         "monday" | "lunes" => Weekday::Monday,

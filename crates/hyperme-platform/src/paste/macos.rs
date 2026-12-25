@@ -14,11 +14,15 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSEvent, NSEventModifierFlags, NSEventType,
-    NSPasteboard, NSPasteboardItem, NSPasteboardWriting, NSRunningApplication, NSWorkspace,
+    NSPasteboard, NSPasteboardContentsOptions, NSPasteboardItem, NSPasteboardWriting,
+    NSRunningApplication, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSData, NSPoint, NSString};
 
-use super::{ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, RESTORE_AFTER, Restores};
+use super::{
+    CONCEALED, ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, RESTORE_AFTER, Reach,
+    Restores,
+};
 
 /// Types that ask clipboard managers not to record our temporary write (nspasteboard.org).
 const MARKERS: &[&str] = &[
@@ -53,65 +57,88 @@ fn write_items(board: &NSPasteboard, items: &[Retained<NSPasteboardItem>]) -> bo
     board.writeObjects(&NSArray::from_retained_slice(&objects))
 }
 
+fn items_of(board: &NSPasteboard) -> Vec<Item> {
+    let Some(items) = board.pasteboardItems() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .map(|item| {
+            item.types()
+                .iter()
+                .filter_map(|kind| {
+                    let data = item.dataForType(&kind).map(|data| data.to_vec());
+                    let kind = kind.to_string();
+                    // MacPass adds the mark without data; losing it would show a password to
+                    // clipboard managers and other devices (#1473).
+                    let empty = (kind == CONCEALED).then(Vec::new);
+                    Some((kind, data.or(empty)?))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Empties the pasteboard for contents that `reach` says who may paste. It lasts until the next
+/// `clearContents` or `prepareForNewContents`, by anyone, so never for what the user copies
+/// later (`NSPasteboard.h`).
+fn empty_for(board: &NSPasteboard, reach: Reach) {
+    board.prepareForNewContentsWithOptions(match reach {
+        Reach::ThisMac => NSPasteboardContentsOptions::CurrentHostOnly,
+        Reach::Nearby => NSPasteboardContentsOptions::empty(),
+    });
+}
+
+fn write_text_to(board: &NSPasteboard, text: &str, reach: Reach) -> Result<i64, Error> {
+    empty_for(board, reach);
+    let item = NSPasteboardItem::new();
+    let mut ok = item.setString_forType(&NSString::from_str(text), &NSString::from_str(PLAIN_TEXT));
+    for marker in MARKERS {
+        ok &= item.setData_forType(&NSData::new(), &NSString::from_str(marker));
+    }
+    if !ok || !write_items(board, &[item]) {
+        return Err(device_error("could not put the text on the clipboard"));
+    }
+    Ok(board.changeCount() as i64)
+}
+
+fn put_items_on(board: &NSPasteboard, items: &[Item], reach: Reach) -> Result<(), Error> {
+    empty_for(board, reach);
+    if items.is_empty() {
+        return Ok(());
+    }
+    let items: Vec<Retained<NSPasteboardItem>> = items
+        .iter()
+        .map(|types| {
+            let item = NSPasteboardItem::new();
+            for (kind, data) in types {
+                item.setData_forType(&NSData::with_bytes(data), &NSString::from_str(kind));
+            }
+            item
+        })
+        .collect();
+    if write_items(board, &items) {
+        Ok(())
+    } else {
+        Err(device_error("could not restore the clipboard"))
+    }
+}
+
 impl Pasteboard for MacPasteboard {
     fn change_count(&self) -> i64 {
         general().changeCount() as i64
     }
 
     fn save(&self) -> Vec<Item> {
-        let Some(items) = general().pasteboardItems() else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            .map(|item| {
-                item.types()
-                    .iter()
-                    .filter_map(|kind| {
-                        let data = item.dataForType(&kind)?;
-                        Some((kind.to_string(), data.to_vec()))
-                    })
-                    .collect()
-            })
-            .collect()
+        items_of(&general())
     }
 
-    fn write_text(&self, text: &str) -> Result<i64, Error> {
-        let board = general();
-        board.clearContents();
-        let item = NSPasteboardItem::new();
-        let mut ok =
-            item.setString_forType(&NSString::from_str(text), &NSString::from_str(PLAIN_TEXT));
-        for marker in MARKERS {
-            ok &= item.setData_forType(&NSData::new(), &NSString::from_str(marker));
-        }
-        if !ok || !write_items(&board, &[item]) {
-            return Err(device_error("could not put the text on the clipboard"));
-        }
-        Ok(board.changeCount() as i64)
+    fn write_text(&self, text: &str, reach: Reach) -> Result<i64, Error> {
+        write_text_to(&general(), text, reach)
     }
 
-    fn restore(&self, items: &[Item]) -> Result<(), Error> {
-        let board = general();
-        board.clearContents();
-        if items.is_empty() {
-            return Ok(());
-        }
-        let items: Vec<Retained<NSPasteboardItem>> = items
-            .iter()
-            .map(|types| {
-                let item = NSPasteboardItem::new();
-                for (kind, data) in types {
-                    item.setData_forType(&NSData::with_bytes(data), &NSString::from_str(kind));
-                }
-                item
-            })
-            .collect();
-        if write_items(&board, &items) {
-            Ok(())
-        } else {
-            Err(device_error("could not restore the clipboard"))
-        }
+    fn restore(&self, items: &[Item], reach: Reach) -> Result<(), Error> {
+        put_items_on(&general(), items, reach)
     }
 }
 
@@ -159,8 +186,8 @@ pub fn inserter() -> ClipboardInserter<MacPasteboard, CmdV> {
     ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER).sharing(&RESTORES)
 }
 
-/// Puts the user's clipboard back now if a paste is still waiting to: HyperMe is about to end
-/// (#1390 AC-6).
+/// Puts the user's clipboard back now if a paste is still waiting to, and pastes and copies
+/// nothing more: HyperMe is about to end (#1390 AC-6, #1498).
 pub fn put_back_now() {
     RESTORES.put_back_now(&MacPasteboard);
 }
@@ -229,5 +256,66 @@ pub fn wake_main_loop() {
     );
     if let Some(event) = event {
         NSApplication::sharedApplication(main).postEvent_atStart(&event, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1467 AC-3: on a real pasteboard, never the general one, words for this Mac only can be
+    /// read as before, and the user's items then come back whole.
+    #[test]
+    fn words_for_this_mac_are_read_and_the_users_items_come_back() {
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let users: Vec<Item> = vec![
+            vec![
+                (PLAIN_TEXT.to_owned(), b"the user's".to_vec()),
+                ("public.html".to_owned(), b"<b>the user's</b>".to_vec()),
+            ],
+            vec![(PLAIN_TEXT.to_owned(), b"a second item".to_vec())],
+        ];
+        put_items_on(&board, &users, Reach::Nearby).unwrap();
+        let saved = items_of(&board);
+
+        let ours = write_text_to(&board, "invented words", Reach::ThisMac).unwrap();
+        assert_eq!(board.changeCount() as i64, ours);
+        let text = board.stringForType(&NSString::from_str(PLAIN_TEXT));
+        assert_eq!(text.unwrap().to_string(), "invented words");
+
+        put_items_on(&board, &saved, Reach::Nearby).unwrap();
+        assert_eq!(items_of(&board), saved);
+        for (item, kinds) in users.iter().zip(&saved) {
+            assert!(item.iter().all(|kind| kinds.contains(kind)));
+        }
+        board.clearContents();
+    }
+
+    /// #1473 AC-2: the mark a password manager sets, with no data (MacPass, Chromium) or an empty
+    /// text (Strongbox, Bitwarden), is still there after a paste, with the password.
+    #[test]
+    fn a_password_keeps_its_mark_when_it_is_put_back() {
+        let mark = NSString::from_str(CONCEALED);
+        for with_data in [false, true] {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            write_text_to(&board, "not a real password", Reach::ThisMac).unwrap();
+            if with_data {
+                board.setString_forType(&NSString::from_str(""), &mark);
+            } else {
+                board.setData_forType(None, &mark);
+            }
+            let marked = board.types().unwrap().containsObject(&mark);
+            assert!(marked, "macOS did not add the mark; with data: {with_data}");
+            let saved = items_of(&board);
+
+            write_text_to(&board, "invented words", Reach::ThisMac).unwrap();
+            put_items_on(&board, &saved, Reach::ThisMac).unwrap();
+
+            let types = board.types().unwrap();
+            assert!(types.containsObject(&mark), "with data: {with_data}");
+            let text = board.stringForType(&NSString::from_str(PLAIN_TEXT));
+            assert_eq!(text.unwrap().to_string(), "not a real password");
+            board.clearContents();
+        }
     }
 }

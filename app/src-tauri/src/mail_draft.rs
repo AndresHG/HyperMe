@@ -575,6 +575,7 @@ pub fn said(target: &Target) -> Said {
         trace_key: None,
         retry_of: None,
         account: Some(target.account.clone()),
+        again: None,
     }
 }
 
@@ -620,6 +621,7 @@ pub(crate) fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> Com
         options: vec![],
         main: main.map(str::to_owned),
         second: None,
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: None,

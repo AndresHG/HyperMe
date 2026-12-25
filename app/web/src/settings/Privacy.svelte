@@ -12,14 +12,15 @@
   const privacy = $derived(s.connectors?.privacy);
   const retention = $derived(config?.retention_days ?? null);
 
-  // Voice edits send the selected text to the cleanup provider when you ask Hyper to edit it
-  // (spec 151, AC-16).
+  // Voice edits send the selected text to the cleanup provider (spec 151, AC-16); words said over
+  // a selection that no command knows are taken as one.
   const SENT = $derived({
     speech: 'Your audio',
-    cleanup: 'The transcript, the app name, your dictionary and the selected text when you ask Hyper to edit it',
-    // What a command sends to the Commands model today (#1567; spec 27, R-30 asks for less).
+    cleanup: 'The transcript, the app name, your dictionary and, when Hyper takes your words as an edit, the selected text',
+    // What a command sends to the Commands model: the selected text only when its words seem to
+    // refer to it, or by the card's key (#1567).
     commands:
-      'Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts and any text you have selected',
+      'Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts, and the text you have selected if your words seem to refer to it or you choose “Include the selected text”,',
   });
   const what = (d: Destination) => (d.on_this_mac ? 'Stays on this Mac' : `${SENT[d.role]} go${d.role === 'speech' ? 'es' : ''} to ${d.name}`);
   const when = (d: Destination) =>
