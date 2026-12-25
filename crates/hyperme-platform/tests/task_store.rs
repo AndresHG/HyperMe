@@ -1736,6 +1736,7 @@ async fn a_write_takes_its_alerts_with_it() {
 #[test]
 fn a_disconnected_account_leaves_no_alert() {
     use hyperme_core::alerts::State;
+    use hyperme_core::connectors::AccountData;
     let path = temp_db("alert_account");
     let store = SqliteTaskStore::open(&path).unwrap();
     store.plan_alerts_by(std::sync::Arc::new(TestClock::at(9, 0)));
