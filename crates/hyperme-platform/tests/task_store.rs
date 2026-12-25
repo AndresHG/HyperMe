@@ -1743,12 +1743,14 @@ fn a_disconnected_account_leaves_no_alert() {
     for account in ["google:work", "google:work2"] {
         let mut event = meeting_at(10, Some(vec![30]));
         event.account = account.into();
+        // Its own meeting: the same one in two accounts is one, with one account's key.
+        event.id = format!("e-{account}");
         store
             .replace(account, fri(0, 0), fri(23, 0), &[event])
             .unwrap();
     }
     let start = fri(10, 0).unix_timestamp() * 1000;
-    let key = |kind: &str, account: &str| format!("meeting:{start}:{kind}:{account}:e1");
+    let key = |kind: &str, account: &str| format!("meeting:{start}:{kind}:{account}:e-{account}");
     for account in ["google:work", "google:work2"] {
         store.close_alert(&key("calendar:30", account), State::Answered, fri(9, 31));
         store.close_alert(&key("join", account), State::LetGo, fri(9, 59));
