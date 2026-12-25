@@ -80,7 +80,7 @@ def sets():
     yield same("make: the voices of a start are of one meeting", {v.distant("en", True, 1, "M1")[1] for _ in range(4)}, {"a", "c"})
     clip = lambda who, bed="M1", homes=("M1",): dict(kind="far", lang="en", file="x", who=who, bed=bed, homes=list(homes))
     start = lambda homes: {**clip("a,c", homes=homes), "kind": "talk", "away": True}
-    yield same("make: good sets pass", sound.wrong([clip("a")], [clip("b"), start(["M1", "M1"])]), [])
+    yield same("make: good sets pass", sound.wrong([clip("d")], [clip("b"), start(["M1", "M1"])]), [])
     yield same("make: the room of another meeting stops it", len(sound.wrong([clip("a", "M2")], [])), 1)
     yield same("make: a start of two meetings stops it", len(sound.wrong([], [start(["M1", "M2"])])), 1)
     yield same("make: a person in both sets stops it", sound.wrong([clip("c")], [start(["M1"])]), ["in both sets: c"])
