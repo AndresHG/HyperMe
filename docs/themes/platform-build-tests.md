@@ -567,17 +567,25 @@ there, and without it `scripts/test-rig-e2e.sh` and `scripts/test-e2e-workflow.s
 `scripts/ci-wiring.sh` is red when the workflow's matrix and the script's halves differ. By hand,
 `scripts/rig-e2e.sh` with no half runs everything.
 
-Balanced by time, from the log of one green run of PR 1484 (25 December 2026, macos-26):
+What each half runs, counted in the script's list, its closing checks included:
 
-| Half | Starts | Tests | Their time | The job, estimated |
+| Half | Starts | Tests | The most in one start |
+| --- | --- | --- | --- |
+| 1 | 19 | 141 | `deep` 51, `main` 30, `panel` 21, `meetings` 14 |
+| 2 | 20 | 97 | `cards` 35, `chat` 11, `deepred` 9 |
+
+Balanced by time when it was cut, from the log of one green run of PR 1484 (25 December 2026,
+macos-26), with fewer tests than now:
+
+| Half | Starts then | Tests then | Their time | The job, estimated |
 | --- | --- | --- | --- | --- |
 | 1 | `main` to `dayturn` | 66 | 14.0 min, and 1.1 for "HyperMe opens itself again" | 19 min |
 | 2 | `tabturn` to `stall` | 45 | 15.3 min | 19 min |
 
 The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); setting up and building
 take about 4 minutes in each job. A new start goes in the half with less time.
-Not in the table, since no green run has measured them yet: `giveway` (spec 1291), the 14 tests of
-`meetings` (spec 1293) and `deep` (spec 507) in half 1, `rebuild` (#1429) and `deepred` (spec 507) in half 2.
+Not in those times: `giveway` (spec 1291), `meetings` (spec 1293) and `deep` (spec 507) in half 1; `rebuild`
+(#1429), `deepred` (spec 507), `pause` and `calendar` (spec 1291) and most of `cards` in half 2.
 
 What read the whole run is read in each half: its Google record, its Keychain count, its packets and
 the tools the app started. The first half's check is `the_first_half_saw_nothing_forbidden`, the

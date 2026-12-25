@@ -7056,7 +7056,7 @@ deep_draft_gives_way_to_a_join() {
 }
 # The same: the reply lands while that alert is up. It takes nothing's place, and is there after it.
 deep_draft_lands_under_a_join() {
-  local t=deep_draft_lands_under_a_join why start passed before done=no under landed=no saw
+  local t=deep_draft_lands_under_a_join why start passed before lives=no done=no under landed=no saw
   before=$(deep_runs)
   real_gesture move 5 5
   alert_begin
@@ -7068,6 +7068,8 @@ deep_draft_lands_under_a_join() {
   if [ -z "$why" ]; then
     untouched 130 || why="the rig did not age the touch"
     alert_at $((start - 118)) "Kickoff two"; passed=$saw
+    # Ended by now, the reply would have been there before the alert, and nothing landed under it.
+    deep_quiet || lives=yes
     until_n 40 deep_quiet && done=yes
     sleep 2
     under=$(alert_reads "Kickoff two")
@@ -7076,7 +7078,8 @@ deep_draft_lands_under_a_join() {
     [ -n "$why" ] || why=$(alert_verdict \
         "left alone for two minutes" "Join" "$passed" \
         "after the reply" "Join" "$under"
-      state_verdict "the agent ended under the alert" yes "$done" \
+      state_verdict "the agent still at work as the alert rose" yes "$lives" \
+        "the agent ended under the alert" yes "$done" \
         "the meeting joined: the reply on its card" yes "$landed")
   fi
   deep_clear
