@@ -3894,12 +3894,12 @@ cancel_after_release() {
   return 1
 }
 # undo_shown, undo_clicked: the pill's page says Undo; the second clicks it in the same call, as the
-# offer is up for 3 s only.
-undo_shown() { [ "$(js pill "return document.querySelector('#pill .label').textContent === '$UNDO_LABEL'")" = true ]; }
+# offer is up for 3 s only. The state is asked for too: a hidden pill keeps its last words.
+undo_shown() { [ "$(js pill "return document.querySelector('#pill.undo .label')?.textContent === '$UNDO_LABEL'")" = true ]; }
 undo_clicked() {
-  [ "$(js pill "const pill = document.getElementById('pill');
-    if (pill.querySelector('.label').textContent !== '$UNDO_LABEL') return false;
-    pill.click(); return true")" = true ]
+  [ "$(js pill "const label = document.querySelector('#pill.undo .label');
+    if (label?.textContent !== '$UNDO_LABEL') return false;
+    label.click(); return true")" = true ]
 }
 # cancelled_verdict <row>: AC-3: `state|message|has sound|has words` of a dictation cancelled and
 # not undone. Says the fault.
@@ -3908,11 +3908,13 @@ cancelled_verdict() {
 }
 cancelled_row() { sql "SELECT state || '|' || coalesce(message, '') || '|' || (audio_bytes > 44) || '|' || (text IS NOT NULL) FROM dictations WHERE id = $1"; }
 # AC-1, AC-2: Esc while the words are on their way: the pill offers Undo, and a click on it brings
-# that dictation back, done. AC-3: with no click the offer goes, and the dictation stays in the
+# that dictation back, pasted with its words (the start says the same words each time). AC-3: with no click the offer goes, and the dictation stays in the
 # history as cancelled, with its sound, also once the words would have come.
 esc_after_the_release_can_be_undone() {
-  local t=esc_after_the_release_can_be_undone why="" was id
+  local t=esc_after_the_release_can_be_undone why="" was id words nth
   clear_pill
+  words=$(newest_done_text)
+  nth=$(($(insert_times | grep -c .) + 1))
   was=$(sql "SELECT coalesce(max(id), 0) FROM dictations")
   if why=$(cancel_after_release); then
     if ! until_n 3 undo_clicked; then
@@ -3925,6 +3927,10 @@ esc_after_the_release_can_be_undone() {
         why="the cancelled dictation left no row"
       elif ! until_n 60 dictation_done "$id"; then
         why="after Undo dictation $id is '$(dictation_state "$id")', not done"
+      elif [ -z "$words" ] || [ "$(newest_done_text)" != "$words" ]; then
+        why="after Undo the words are '$(newest_done_text)', not '$words'"
+      elif ! until_n 10 inserts_kept "$nth" || ! why=$(insert_verdict "$nth"); then
+        why=${why:-"after Undo dictation $id left no trace of its insert"}
       else
         until_n 20 pill_settled
         clear_pill

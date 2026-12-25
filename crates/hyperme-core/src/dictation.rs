@@ -596,13 +596,18 @@ where
     }
 
     /// Undo is no longer offered (#1486). `retried`: that row's Retry in History was pressed, so
-    /// its sound is still needed.
+    /// the user wants its words: from now on it is kept as a failed dictation is.
     fn undo_over(&mut self, retried: Option<DictationId>) {
-        if let Some(kept) = self.cancelled.take()
-            && retried != Some(kept.dictation.id)
-        {
-            let _ = self.parts.history.undo_over(kept.dictation.id);
-        }
+        let Some(kept) = self.cancelled.take() else {
+            return;
+        };
+        let id = kept.dictation.id;
+        let history = &mut self.parts.history;
+        let _ = if retried == Some(id) {
+            history.failed(id, "Cancelled")
+        } else {
+            history.undo_over(id)
+        };
     }
 
     /// One dictation; `command_key`: started with the command key, so it is a command whatever
@@ -687,6 +692,9 @@ where
         if let Some(id) = id {
             trace.history_id(id);
         }
+        // #1486 AC-3: the store gives a deleted dictation's number to the next one, so a failed one
+        // that was deleted in History must not leave its Retry to this one.
+        failed.take_if(|f| Some(f.id) == id);
         let stop_mic = |mic: &mut M| {
             mic.stop();
             if settings.sounds {
@@ -1399,7 +1407,9 @@ where
             }
             Err(NoText::Closed) => return Flow::Closed,
         };
-        let same_app = failed.app.is_some() && focus.frontmost_app() == failed.app;
+        // R-17: never into a password field, which may have the focus by now (#1486, review).
+        let same_app =
+            failed.app.is_some() && focus.frontmost_app() == failed.app && !focus.secure_input();
         emit(Status::Pasting);
         let inserted = if same_app {
             inserter.paste(&text.text).await

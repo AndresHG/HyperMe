@@ -37,6 +37,8 @@ const HEADER_BYTES: u64 = 44;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// With history off, a failed dictation's audio waits this long for a retry (R-31).
 const FAILED_KEPT_MS: i64 = DAY_MS;
+/// A clean-up leaves a dictation cancelled this short a time ago: Undo is offered or runs (#1486).
+const CANCELLED_KEPT_MS: i64 = 60 * 1000;
 
 /// What the history keeps, from the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,10 +397,15 @@ impl SqliteHistory {
         if !self.settings.enabled {
             let expired = self.ids(
                 "SELECT id FROM dictations WHERE state = 'done'
-                 OR (state = 'failed' AND (finished_ms < ?1 OR kind = 'cancelled'))",
+                 OR (state = 'failed' AND kind IS NOT 'cancelled' AND finished_ms < ?1)",
                 now - FAILED_KEPT_MS,
             )?;
-            for id in expired {
+            let cancelled = self.ids(
+                "SELECT id FROM dictations
+                 WHERE state = 'failed' AND kind = 'cancelled' AND finished_ms < ?1",
+                now - CANCELLED_KEPT_MS,
+            )?;
+            for id in expired.into_iter().chain(cancelled) {
                 self.delete(id)?;
             }
             return Ok(());
@@ -430,9 +437,25 @@ impl SqliteHistory {
                 .map(|(ms, id)| (1, ms, Oldest::Thread(id))),
         );
         order.sort_by_key(|(rank, ms, item)| (*rank, *ms, *item));
+        // One that can still be undone is left, and nothing else is deleted to make room for it.
+        let (undoable, undoable_bytes): (Vec<DictationId>, i64) = {
+            let mut query = Self::sql(self.db.prepare(
+                "SELECT id, audio_bytes FROM dictations
+                 WHERE state = 'failed' AND kind = 'cancelled' AND finished_ms >= ?1",
+            ))?;
+            let rows = Self::sql(query.query_map(params![now - CANCELLED_KEPT_MS], |r| {
+                Ok((r.get::<_, DictationId>(0)?, r.get::<_, i64>(1)?))
+            }))?;
+            let rows: Vec<(DictationId, i64)> = Self::sql(rows.collect())?;
+            let bytes = rows.iter().map(|(_, bytes)| bytes).sum();
+            (rows.into_iter().map(|(id, _)| id).collect(), bytes)
+        };
         for (_, _, item) in order {
-            if self.total_bytes()? <= self.settings.size_limit_bytes {
+            if self.total_bytes()? <= self.settings.size_limit_bytes + undoable_bytes as u64 {
                 break;
+            }
+            if matches!(item, Oldest::Dictation(id) if undoable.contains(&id)) {
+                continue;
             }
             match item {
                 Oldest::Dictation(id) => self.delete(id)?,

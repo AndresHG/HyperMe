@@ -2671,7 +2671,7 @@ export type PillView = PillView_Serialize | PillView_Deserialize;
 /**  The look of one state, sent to the pill's page (`app/web/src/pill`) as an event. */
 export type PillView_Deserialize = {
 	/**
-	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `undo`, `notice`, `error` or `retry`,
 	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
 	 *  and colour from it.
 	 */
@@ -2687,7 +2687,7 @@ export type PillView_Deserialize = {
 /**  The look of one state, sent to the pill's page (`app/web/src/pill`) as an event. */
 export type PillView_Serialize = {
 	/**
-	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `undo`, `notice`, `error` or `retry`,
 	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
 	 *  and colour from it.
 	 */

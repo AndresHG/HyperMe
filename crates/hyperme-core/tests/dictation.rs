@@ -1948,6 +1948,45 @@ async fn undo_in_another_app_only_copies() {
     assert!(log.has(&format!("copy: {GIVEN_BACK}")));
 }
 
+/// #1486 AC-2 (review, R-17): with a password field focused by now, in the same app, the words are
+/// only copied, by Undo and by the menu's Retry alike.
+#[tokio::test(start_paused = true)]
+async fn undo_and_retry_never_paste_into_a_password_field() {
+    for undo in [true, false] {
+        let log = Log::new();
+        let mut speech = FakeSpeech::new(&log, "give these words back to me please");
+        speech.finish_delay = ms(300);
+        let fail = speech.finish_error.clone();
+        let focus = FakeFocus::textedit();
+        let secure = focus.secure_now.clone();
+        let mut h = Harness::start_full(
+            &log,
+            speech,
+            FakeCleanup::new(&log, GIVEN_BACK),
+            settings(),
+            focus,
+            FakeHistory::new(&log),
+        );
+        let event = if undo {
+            cancel_one(&mut h).await;
+            Event::Undo(1)
+        } else {
+            *fail.lock().unwrap() = Some(err(ErrorKind::Network, "connection reset"));
+            h.send(Event::KeyDown).await;
+            tokio::time::sleep(ms(600)).await;
+            h.send(Event::KeyUp).await;
+            Event::Retry(None)
+        };
+        h.until(&Status::Idle).await;
+        *fail.lock().unwrap() = None;
+        secure.store(true, std::sync::atomic::Ordering::SeqCst);
+        h.send(event).await;
+        h.until(&Status::Copied { raw: false }).await;
+        assert!(log.pasted().is_empty(), "undo {undo}");
+        assert!(log.has(&format!("copy: {GIVEN_BACK}")), "undo {undo}");
+    }
+}
+
 /// #1486 AC-3: with no click on Undo nothing is pasted, also not by the menu's Retry, and a click
 /// that comes after the notice has gone does nothing.
 #[tokio::test(start_paused = true)]
@@ -2006,8 +2045,62 @@ async fn retry_gives_the_failed_dictation_not_the_cancelled_one() {
     assert_eq!(log.pasted().len(), 1, "dictation 2 was pasted");
 }
 
+/// #1486 AC-3 (review): a failed dictation deleted in History leaves its number to the next one.
+/// When that one is cancelled, the menu's Retry doesn't take it for the failed one.
+#[tokio::test(start_paused = true)]
+async fn retry_never_takes_a_cancelled_dictation_for_a_deleted_one() {
+    let log = Log::new();
+    let history = FakeHistory::new(&log);
+    let mut speech = FakeSpeech::new(&log, "never pasted by the menu's retry");
+    speech.finish_delay = ms(300);
+    *speech.finish_error.lock().unwrap() = Some(err(ErrorKind::Network, "connection reset"));
+    let fail = speech.finish_error.clone();
+    let mut h = Harness::start_full(
+        &log,
+        speech,
+        FakeCleanup::new(&log, "x"),
+        settings(),
+        FakeFocus::textedit(),
+        history.clone(),
+    );
+    h.send(Event::KeyDown).await;
+    tokio::time::sleep(ms(600)).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Idle).await;
+    assert!(log.has("history failed 1"));
+    *fail.lock().unwrap() = None;
+    history.delete_newest(1);
+
+    cancel_one(&mut h).await;
+    h.until(&Status::CancelledKept { id: 1 }).await;
+    h.until(&Status::Idle).await;
+    h.send(Event::Retry(None)).await;
+    h.until(&Status::Idle).await;
+    assert_eq!(opens(&log), 2);
+    assert!(log.pasted().is_empty(), "{:?}", log.pasted());
+    assert!(!log.entries().iter().any(|e| e.starts_with("copy: ")));
+}
+
+/// #1486 AC-1: Esc after the release while the speech session is still opening is kept too.
+#[tokio::test(start_paused = true)]
+async fn esc_while_speech_still_opens_can_be_undone() {
+    let log = Log::new();
+    let mut speech = FakeSpeech::new(&log, "give these words back to me please");
+    speech.open_delay = ms(2000);
+    let mut h = Harness::start(&log, speech, FakeCleanup::new(&log, GIVEN_BACK), settings());
+    cancel_one(&mut h).await;
+    h.until(&Status::CancelledKept { id: 1 }).await;
+    h.send(Event::Undo(1)).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert_eq!(log.pasted(), [GIVEN_BACK]);
+}
+
 /// #1486 AC-3: Retry in History, pressed while Undo is offered, copies that dictation's words as
-/// it always does; its sound is not given up first, and Undo is over.
+/// it always does; from then on it is kept as a failed one, and Undo is over.
 #[tokio::test(start_paused = true)]
 async fn retry_in_history_takes_a_cancelled_dictation_from_undo() {
     let log = Log::new();
@@ -2018,6 +2111,7 @@ async fn retry_in_history_takes_a_cancelled_dictation_from_undo() {
     h.send(Event::Undo(1)).await;
     h.settle().await;
     assert!(!log.has("history undo over 1"), "{:?}", log.entries());
+    assert!(log.has("history failed 1"), "{:?}", log.entries());
     assert!(log.pasted().is_empty());
     assert_eq!(opens(&log), 2);
 }

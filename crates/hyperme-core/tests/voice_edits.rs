@@ -1397,6 +1397,23 @@ async fn the_command_key_routes_without_the_name() {
     assert!(position(&log, "command: ").is_none());
 }
 
+/// #1486 AC-1: Esc while a slow app still says what is selected: the words are heard and not yet
+/// known to be an edit, so they can be undone.
+#[tokio::test(flavor = "multi_thread")]
+async fn esc_during_a_slow_selection_read_can_be_undone() {
+    let log = Log::new();
+    let mut selection = FakeSelection::text(&log, SELECTED);
+    selection.probe_delay = ms(1500);
+    let mut h = engine(&log, "hello there", FakeEdits::on(selection));
+    dictate(&h).await;
+    while !log.has("final transcript") {
+        tokio::time::sleep(ms(5)).await;
+    }
+    h.send(Event::Esc).await;
+    h.until(&Status::CancelledKept { id: 1 }).await;
+    assert!(log.pasted().is_empty());
+}
+
 /// #1486 AC-4: Esc after the command key deletes the dictation, as before: its words were a
 /// command, and Undo would paste them.
 #[tokio::test(start_paused = true)]

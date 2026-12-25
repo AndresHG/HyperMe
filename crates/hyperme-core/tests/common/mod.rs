@@ -387,6 +387,12 @@ impl FakeHistory {
         }
     }
 
+    /// Dictation `id` deleted in History; as in the store, the next one gets its number.
+    pub fn delete_newest(&self, id: DictationId) {
+        self.audio.lock().unwrap().remove(&id);
+        *self.next.lock().unwrap() = id - 1;
+    }
+
     pub fn samples(&self, id: DictationId) -> usize {
         self.audio.lock().unwrap().get(&id).map_or(0, Vec::len)
     }

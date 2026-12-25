@@ -160,8 +160,8 @@ fn size_limit_deletes_oldest_and_failed_last() {
     assert_eq!(audio_files(&dir), 2);
 }
 
-/// #1486 AC-11: cancelled dictations make room before pasted ones; cancelling one deletes
-/// nothing, itself least of all, though the store is over its limit.
+/// #1486 AC-11: cancelled dictations make room before pasted ones, but not while one can still be
+/// undone: then a clean-up deletes neither it nor another in its place.
 #[test]
 fn size_limit_deletes_cancelled_first() {
     let dir = temp_dir("size-cancelled");
@@ -181,6 +181,9 @@ fn size_limit_deletes_cancelled_first() {
         ("failed", Some("Cancelled"), true)
     );
 
+    store.cleanup().unwrap();
+    assert_eq!(store.items().unwrap().len(), 3, "it can still be undone");
+    clock.fetch_add(61_000, Ordering::SeqCst);
     store.cleanup().unwrap();
     let kept: Vec<_> = store.items().unwrap().into_iter().map(|i| i.text).collect();
     assert_eq!(kept, [Some("Two.".to_owned()), Some("One.".to_owned())]);
@@ -204,11 +207,11 @@ fn a_failed_undo_is_kept_as_a_failed_dictation() {
 }
 
 /// #1486 AC-3 (R-28): with history off, a cancelled dictation keeps its sound only while Undo is
-/// offered; one left by a quit in that time goes at the next clean-up.
+/// offered; one left by a quit in that time goes at a clean-up a minute later.
 #[test]
 fn history_off_keeps_a_cancelled_dictation_only_for_undo() {
     let dir = temp_dir("off-cancelled");
-    let (mut store, _) = open_store(&dir, off());
+    let (mut store, clock) = open_store(&dir, off());
     let mut cancel = || {
         let id = store.begin(None).unwrap();
         store.append(id, &tone(300)).unwrap();
@@ -219,7 +222,9 @@ fn history_off_keeps_a_cancelled_dictation_only_for_undo() {
     let (over, left) = (cancel(), cancel());
     store.undo_over(over).unwrap();
     assert!(store.audio(over).is_err());
-    assert!(store.audio(left).is_ok());
+    store.cleanup().unwrap();
+    assert!(store.audio(left).is_ok(), "it can still be undone");
+    clock.fetch_add(61_000, Ordering::SeqCst);
     store.cleanup().unwrap();
     assert!(store.items().unwrap().is_empty());
     assert_eq!(audio_files(&dir), 0);

@@ -138,7 +138,7 @@ EARS form. "The app" is HyperMe running on macOS.
 - R-31. If the speech session cannot open or drops, or the cleanup fails, the app shall keep that
   dictation's audio on disk, even with history off, and offer **Retry** in the pill and the
   menu-bar menu. Retry sends the saved audio again and pastes the result, or copies it when the
-  original app is no longer frontmost. With history off, that audio is deleted after a successful
+  original app is no longer frontmost or a password field has the focus. With history off, that audio is deleted after a successful
   retry, when the user discards it, or after 24 hours; a cancelled dictation's (R-6), as soon as
   Undo is no longer offered. Retry in the pill and the menu never gives a cancelled dictation back.
 - R-32. The app shall play a soft sound when recording starts and when it stops, on by default,
