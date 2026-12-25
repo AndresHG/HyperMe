@@ -6265,6 +6265,16 @@ test('calendar-week-bar-keys', async ({ page }) => {
     expect(await reached()).toEqual([order[i]]);
   }
 });
+// AC-7: of a day's hidden items, its bars come before its tasks.
+test('calendar-week-bar-keys-hidden-bar-first', async ({ page }) => {
+  await openStrip(page, { events: WEEK, tasks: { 0: ['Pay'] } });
+  await page.locator('[data-key="google:work/C"]').click();
+  await page.keyboard.press('Escape');
+  for (const sel of [barAt('D', 0)[0], `${NOV[0]}/task/100`]) {
+    await page.keyboard.press('ArrowDown');
+    expect((await stripDrawn(page)).filter((item) => item[3] >= 4).map((item) => item[0])).toEqual([sel]);
+  }
+});
 
 // #478 (AC-12): Calendar adds no layer of its own. WebKit drew one for a sticky head inside the
 // grid, one for the grid's border and, while it scrolled, kept all 24 hours drawn; so nothing in
