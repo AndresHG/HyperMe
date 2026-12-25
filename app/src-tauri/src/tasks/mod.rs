@@ -21,6 +21,7 @@ use serde::Serialize;
 use time::{Date, Duration, PlainDateTime, UtcDateTime};
 
 mod commands;
+mod it;
 mod nudges;
 mod put_off;
 mod runner;
@@ -435,6 +436,18 @@ pub(crate) fn command_rules(
     config: &hyperme_core::config::Config,
 ) -> DayRules {
     state(app).map_or_else(|_| config.tasks.day_rules(), |(_, rules)| rules)
+}
+
+/// What "it" may mean in a reminder said now (specs/1291-alerts, R-42).
+pub(crate) fn it(app: &tauri::AppHandle) -> Vec<TaskId> {
+    tasks_on(app).map_or_else(|_| Vec::new(), |tasks| tasks.alerts.it(AppClock.now()))
+}
+
+/// A voice command added or changed `ids`: for the next minutes "it" may mean them (R-42).
+pub(crate) fn wrote_by_voice(app: &tauri::AppHandle, ids: &[TaskId]) {
+    if let Ok(tasks) = tasks_on(app) {
+        tasks.alerts.wrote_by_voice(ids, AppClock.now());
+    }
 }
 
 /// Today was shown, in Home's Home page or the quick sheet's Today tab (R-21; spec 391, R-13):

@@ -9,6 +9,7 @@ use hyperme_core::alerts::{self, Conditions, Enter, Input, PlanTime, Speaker, St
 use hyperme_core::scheduler::Nudge;
 use hyperme_platform::task_store::AlertPlan;
 
+use super::it::It;
 use super::*;
 use crate::pill::{AlertUp, AlertView, LaterView};
 
@@ -38,6 +39,7 @@ struct Kept {
     asks_when: Option<Instant>,
     /// When [`Alerts::came_back`] was last asked, Unix ms.
     asked_ms: Option<i64>,
+    it: It,
 }
 
 /// What the app does now about the alert ([`Alerts::say`]).
@@ -128,8 +130,12 @@ impl Alerts {
         rules: &DayRules,
     ) -> Said {
         let mut kept = self.kept();
-        let Kept { plan, speaker, .. } = &mut *kept;
+        let Kept {
+            plan, speaker, it, ..
+        } = &mut *kept;
         let at = time.plan_now();
+        let todos = up.iter().filter_map(|key| alerts::task_of(key)).collect();
+        it.alert(todos, ms(at));
         let now = alerts::Now {
             conditions,
             at,
@@ -181,6 +187,16 @@ impl Alerts {
             unmark: said.unmark,
             again: said.again,
         }
+    }
+
+    /// What "it" may mean in a reminder said at `now` (R-42).
+    pub fn it(&self, now: UtcDateTime) -> Vec<TaskId> {
+        self.kept().it.means(ms(now))
+    }
+
+    /// A voice command added or changed `ids` (R-42).
+    pub fn wrote_by_voice(&self, ids: &[TaskId], now: UtcDateTime) {
+        self.kept().it.wrote(ids, ms(now));
     }
 
     /// The to-dos' moments that wait now, for the morning card (R-12).

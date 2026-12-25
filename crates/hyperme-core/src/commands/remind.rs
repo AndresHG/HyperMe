@@ -158,6 +158,93 @@ fn replaced(words: &str, from: &str, to: &str) -> String {
         .to_owned()
 }
 
+/// What asks for a reminder (R-40): a command with none of these sets none, whatever the model
+/// says.
+const ASKS: [&str; 19] = [
+    "remind me",
+    "set a reminder",
+    "create a reminder",
+    "add a reminder",
+    "don t let me forget",
+    "recuerdame",
+    "recuerdamelo",
+    "recuerdamela",
+    "recuerdamelos",
+    "recuerdamelas",
+    "me recuerdes",
+    "me lo recuerdes",
+    "pon un recordatorio",
+    "ponme un recordatorio",
+    "pon un reminder",
+    "ponme un reminder",
+    "crea un recordatorio",
+    "añade un recordatorio",
+    "que no se me olvide",
+];
+
+/// Said before a date that is a deadline, and not when to remind: "due Friday", "para el viernes".
+const DEADLINE: [&str; 6] = ["due", "by", "before", "para", "antes", "vence"];
+
+/// A to-do named by no name (R-42), as a model may write it.
+const IT: [&str; 13] = [
+    "it",
+    "this",
+    "that",
+    "this one",
+    "that one",
+    "lo",
+    "la",
+    "eso",
+    "esto",
+    "ese",
+    "esa",
+    "recuerdamelo",
+    "recuerdamela",
+];
+
+/// Whether the command `said` asks for a reminder.
+pub(super) fn asked(said: &str) -> bool {
+    let said = dates::tokens(said).join(" ");
+    ASKS.iter().any(|phrase| has(&said, phrase))
+}
+
+/// Whether the command ends in "later" (R-44), which a model may leave out of what it fills.
+pub(super) fn ends_open(said: &str) -> bool {
+    let said = dates::tokens(said).join(" ");
+    OPEN.iter()
+        .any(|later| said.ends_with(&format!(" {later}")))
+}
+
+/// Whether `words`, a date in the command `said`, is a deadline there: the word that says so is
+/// their first or up to two before them. "Un recordatorio para el viernes" is none.
+pub(super) fn is_deadline(words: &str, said: &str) -> bool {
+    let (words, said) = (dates::tokens(words), dates::tokens(said));
+    let Some(at) = said
+        .windows(words.len().max(1))
+        .position(|window| window == &words[..])
+    else {
+        return false;
+    };
+    (at.saturating_sub(2)..=at).any(|i| {
+        let before = i.checked_sub(1).map_or("", |i| said[i].as_str());
+        DEADLINE.contains(&said[i].as_str())
+            && !matches!(before, "recordatorio" | "reminder")
+            && !before.starts_with("recuerdame")
+    })
+}
+
+/// Whether every word of `words` is in `said`, in any place: "tomorrow at 5" is, in "remind me
+/// tomorrow to call Ana at 5".
+pub(super) fn all_in(words: &str, said: &str) -> bool {
+    let said = dates::tokens(said);
+    dates::tokens(words).iter().all(|word| said.contains(word))
+}
+
+/// Whether `name` is "it", and names no to-do.
+pub(super) fn is_it(name: &str) -> bool {
+    IT.contains(&dates::tokens(name).join(" ").as_str())
+}
+
 /// One line of "Remind me later" (R-20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Choice {
