@@ -9,7 +9,8 @@
 #   - M-9's store check reads the question and title without the name;
 #   - a run that did not report each listed test exactly once is red, and a run with none too;
 #   - spec 1049: the native panel's tabs read from the reader's lines, and a test on
-#     rig/awaiting-checks.txt is green only while it reports not ok exactly once.
+#     rig/awaiting-checks.txt is green only while it reports not ok exactly once;
+#   - issue 1496: the run's two halves hold every test once, and each is judged by its own.
 #
 #   bash scripts/test-rig-e2e.sh
 set -u
@@ -1332,6 +1333,73 @@ else
   fail "rig/awaiting-checks.txt reads, and its e2e names are listed tests ($(tr '\n' ' ' < "$scratch/names.out"))"
 fi
 
+# Issue 1496: the run in two halves, one hosted Mac each. halves_of <list> <case body>: that list's
+# two halves with those cases in front of the starts' own table, or `refused`.
+halves_of() {
+  (
+    setup halves > /dev/null
+    eval "made_up() { case \"\$1\" in $2 *) return 1 ;; esac; }"
+    eval "real_$(declare -f start_of)"
+    start_of() { made_up "$1" || real_start_of "$1"; }
+    for h in $halves; do tests=${1:-$tests} tests_of "$h" 2> /dev/null || echo refused; done
+  )
+}
+listed=$(setup list > /dev/null && echo "$tests")
+both=$(halves_of "" "")
+if [ "$(echo "$both" | grep -c .)" = 2 ] \
+  && [ "$(echo "$both" | tr ' ' '\n' | sort)" = "$(echo "$listed" | tr ' ' '\n' | sort -u)" ]; then
+  pass "1496 AC-1: every listed test is in exactly one half"
+else
+  fail "1496 AC-1: every listed test is in exactly one half (in none, or in both: $(printf '%s\n%s\n' "$both" "$listed" | tr ' ' '\n' | sort | uniq -c | awk '$1 != 2 { print $2 }' | tr '\n' ' '))"
+fi
+if [ "$(halves_of "a_new_test home_opens_once" 'a_new_test) echo brand-new ;;' | sort -u)" = refused ]; then
+  pass "1496 AC-1: a new start that is in no half is red"
+else
+  fail "1496 AC-1: a new start that is in no half is red"
+fi
+if (setup halves > /dev/null; tests_of 3 || tests_of "") > /dev/null 2>&1; then
+  fail "1496 AC-1: a half that does not exist lists no test"
+else
+  pass "1496 AC-1: a half that does not exist lists no test"
+fi
+# A test with no start of its own runs in the start before it, so it goes where that start goes.
+got=$(halves_of "home_opens_once first_loose esc_ends_a_stalled_dictation second_loose" 'first_loose | second_loose) echo "" ;;' | command paste -sd '|' -)
+if [ "$got" = "home_opens_once first_loose|esc_ends_a_stalled_dictation second_loose" ]; then
+  pass "1496 AC-2: a test with no start of its own stays with the start before it"
+else
+  fail "1496 AC-2: a test with no start of its own stays with the start before it (got: $got)"
+fi
+# What the end of a whole run checks of every start, each half checks of its own.
+ends=$(echo "$both" | grep -oE '[a-z_]*saw_nothing_forbidden' | command paste -sd ' ' -)
+if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden" ] \
+  && [[ $(echo "$both" | head -1) == *" the_first_half_saw_nothing_forbidden" ]]; then
+  pass "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets"
+else
+  fail "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets (got: $ends)"
+fi
+# A half's report is judged by its own tests: the other half's missing is not its fault, nor is an
+# awaiting test of the other half; a test that is not its own is.
+half_verdict() { # <awaiting list> <lines after half 2's own>
+  (
+    setup half > /dev/null
+    AWAITING="$work/awaiting.txt"
+    printf '%b' "$1" > "$AWAITING"
+    own=$(tests_of 2)
+    { for t in $own; do echo "ok $t"; done; printf '%b' "$2"; } > "$tap"
+    tests=$own e2e_verdict
+  )
+}
+if half_verdict 'e2e::home_opens_once 1/1\n' '' > /dev/null; then
+  pass "1496 AC-1: a half is green on its own tests, though a test of the other half awaits a slice"
+else
+  fail "1496 AC-1: a half is green on its own tests, though a test of the other half awaits a slice"
+fi
+if ! said=$(half_verdict '' 'ok home_opens_once\n') && [ "$said" = "home_opens_once reported, but it is not a test of this run" ]; then
+  pass "1496 AC-1: a half that ran a test of the other half is red"
+else
+  fail "1496 AC-1: a half that ran a test of the other half is red"
+fi
+
 # Spec 975, AC-32: the end-of-run check on the stand-in's record, the Keychain count and the
 # capture. Each case is a record and a capture; only the last is green.
 calls='{"rpc":"tools/call","tool":"list_events","forbidden":false}'
@@ -1375,6 +1443,30 @@ if [ "$got" = "no no no no no no no ok ok" ]; then
   pass "the Google run is red on an empty record, a forbidden call, a Keychain call, a capture that saw nothing beyond loopback, or a packet of the app or its helper beyond it"
 else
   fail "the Google run's end check (empty record, forbidden, keychain, empty capture, loopback only, app out, helper out, clean, clean and large under pipefail: $got, not no no no no no no no ok ok)"
+fi
+# Issue 1496, AC-2: the first half's end check reads the same, and the tools the app started, which
+# the whole run reads in the_apps_tools_are_the_systems, a test of the second half.
+first_half_end() { # packets, tools that ran -> the test's line
+  (
+    setup first-half > /dev/null
+    pid=4242
+    echo "$calls" > "$work/data/google-calls.jsonl"
+    printf '%s\n' "$1" > "$work/packets.txt"
+    printf '%s' "$2" > "$work/other-tools.txt"
+    capture_pid=1
+    capture_stop() { capture_pid=""; }
+    curl() { echo 0; }
+    the_first_half_saw_nothing_forbidden > /dev/null 2>&1
+    grep -E '^(not )?ok the_first_half_saw_nothing_forbidden$' "$tap" | cut -c1-2
+  )
+}
+got="$(first_half_end "$curl_out" "") $(first_half_end "$curl_out
+$app_out" "") $(first_half_end "$curl_out" "sysctl
+")"
+if [ "$got" = "ok no no" ]; then
+  pass "1496 AC-2: the first half's end check is red on a packet beyond loopback, or a tool that is not the system's"
+else
+  fail "1496 AC-2: the first half's end check is red on a packet beyond loopback, or a tool that is not the system's ($got, not ok no no)"
 fi
 
 # Spec 975, AC-18 to AC-22: a switch test is ok only when its line shows with the tool switched
