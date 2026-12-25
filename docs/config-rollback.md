@@ -15,6 +15,7 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 | `[commands]` | the whole section, with every `[[commands.keywords]]` and `[commands.day]` block under it, including `off = …` | turned a voice-commands tool off (Settings → AI models → Voice commands), or added command settings by hand |
 | `[providers.<name>]` | `"commands"` or `"tasks"` from a provider's `roles`, and the lines `tools = …`, `reasoning = …` and `reasoning_off = …` from its models | gave a provider of your own the commands role by hand |
 | `[models]` | the whole section: every `[models.default]`, `[models.commands]`, `[models.chat]` and `[models.email]` block. A build from spec 560 on moved your Voice commands and Chat models there and left the old lines in `[commands]` and `[answers]` commented out under a line naming where they went: remove the `# ` before them, or put back `config.toml.before-models`, the copy it kept | updated to a build with spec 560 (it moves them once), or set a task's model |
+| `[alerts]` | the whole section: `todos = …`, `meetings = …` and `no_hour = …` | changed a row of Settings → General → Alerts |
 | `[edit]` | the whole section | added voice-edit settings by hand (no Settings row yet) |
 | `[answers]` | the whole section | added Chat answer settings by hand (no Settings row yet) |
 | `[[connectors.accounts]]` | the lines `default_repo = …` and `repos = …` | set a GitHub account's repositories (Settings → Connectors → GitHub) |

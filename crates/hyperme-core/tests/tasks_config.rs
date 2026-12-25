@@ -3,10 +3,11 @@
 
 use std::path::Path;
 
-use hyperme_core::config::{Config, ConfigError, DEFAULT_CONFIG};
+use hyperme_core::alerts::{MeetingAlerts, Rules};
+use hyperme_core::config::{Alerts, Config, ConfigError, DEFAULT_CONFIG};
 use hyperme_core::schedule::Schedule;
 use hyperme_core::tasks::WeekdaySet;
-use time::{Time, Weekday};
+use time::{SignedDuration, Time, Weekday};
 
 fn parse(text: &str) -> Result<Config, ConfigError> {
     Config::parse(text, Path::new("/tmp/hyperme/config.toml"))
@@ -108,4 +109,75 @@ fn bad_task_settings_are_named() {
         let err = parse(&default_with(from, to)).unwrap_err().to_string();
         assert!(err.contains(key), "{to}: {err}");
     }
+}
+
+// --- `[alerts]` (specs/1291-alerts, slice 7) -----------------------------------------------------
+
+/// The default file with `[alerts]` replaced by `lines`.
+fn with_alerts(lines: &str) -> String {
+    let start = DEFAULT_CONFIG.find("[alerts]").unwrap();
+    let body = &DEFAULT_CONFIG[start + 1..];
+    let end = start + 1 + body.find("\n[").unwrap();
+    format!("{}{lines}{}", &DEFAULT_CONFIG[..start], &DEFAULT_CONFIG[end..])
+}
+
+/// Spec 1291, AC-30 (R-62): 10 minutes before, as in the calendar, and 9:00; an older file, with no
+/// `[alerts]`, has the same.
+#[test]
+fn the_alert_defaults_are_the_spec_decisions() {
+    let decided = Alerts {
+        rules: Rules {
+            todos: Some(SignedDuration::minutes(10)),
+            meetings: MeetingAlerts::Calendar,
+        },
+        no_hour: hm(9, 0),
+    };
+    assert_eq!(Config::default().alerts, decided);
+    assert_eq!(parse(&with_alerts("")).unwrap().alerts, decided);
+}
+
+/// Spec 1291, AC-30 (R-62): each value Settings writes is the one used and the one it shows again.
+#[test]
+fn each_alert_setting_is_read_as_settings_writes_it() {
+    let set = |key: &str, value: &str| {
+        let text = hyperme_core::config::set_value(&with_alerts(""), "alerts", key, value);
+        parse(&text.unwrap()).unwrap()
+    };
+    for minutes in ["0", "5", "10", "15", "30"] {
+        let alerts = set("todos", minutes).alerts;
+        let lead = SignedDuration::minutes(minutes.parse().unwrap());
+        assert_eq!(alerts.rules.todos, Some(lead));
+        assert_eq!(alerts.todos_text(), minutes);
+    }
+    let off = set("todos", "\"off\"").alerts;
+    assert_eq!((off.rules.todos, off.todos_text().as_str()), (None, "off"));
+    for (word, meetings) in [
+        ("calendar", MeetingAlerts::Calendar),
+        ("join", MeetingAlerts::JoinOnly),
+        ("off", MeetingAlerts::Off),
+    ] {
+        let alerts = set("meetings", &format!("{word:?}")).alerts;
+        assert_eq!(alerts.rules.meetings, meetings);
+        assert_eq!(alerts.meetings_text(), word);
+    }
+    let config = set("no_hour", "\"08:00\"");
+    assert_eq!(config.alerts.no_hour_text(), "08:00");
+    assert_eq!(config.day_rules().no_hour, hm(8, 0));
+}
+
+/// Spec 1291, AC-30: a value a hand wrote wrong counts as its default, and the others are followed;
+/// refusing the file would silence every alert.
+#[test]
+fn a_bad_alert_value_never_refuses_the_file() {
+    for bad in ["7", "-10", "\"never\"", "true", "[10]", "1.5"] {
+        let text = with_alerts(&format!("[alerts]\ntodos = {bad}\nmeetings = \"join\"\n"));
+        let alerts = parse(&text).unwrap().alerts;
+        assert_eq!(alerts.todos_text(), "10", "{bad}");
+        assert_eq!(alerts.meetings_text(), "join", "{bad}");
+    }
+    let text = with_alerts("[alerts]\nmeetings = 2\nno_hour = \"9\"\ntodos = \"off\"\n");
+    let alerts = parse(&text).unwrap().alerts;
+    assert_eq!(alerts.meetings_text(), "calendar");
+    assert_eq!(alerts.no_hour_text(), "09:00");
+    assert_eq!(alerts.todos_text(), "off");
 }

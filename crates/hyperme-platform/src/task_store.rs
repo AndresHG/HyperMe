@@ -243,6 +243,12 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE events ADD COLUMN popups TEXT;
     ALTER TABLE events ADD COLUMN response TEXT;
     ALTER TABLE events ADD COLUMN kind TEXT;",
+    // 19: when "Pause alerts for 1 hour" ends (specs/1291-alerts, R-61), Unix ms, UTC: one row
+    // once a pause was asked for, none after Resume. `IF NOT EXISTS`, as in 15.
+    "CREATE TABLE IF NOT EXISTS alert_pause (
+        id    INTEGER PRIMARY KEY CHECK (id = 1),
+        until INTEGER NOT NULL
+    );",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -323,6 +329,8 @@ pub struct SqliteTaskStore {
     /// Alerts that left the screen and could not be written: each plan counts them until one has
     /// written them.
     closings: Mutex<Vec<Closing>>,
+    /// What Settings says of alerts ([`SqliteTaskStore::plan_by_rules`]).
+    alert_rules: Mutex<alerts::Rules>,
     /// While on, every read and write fails ([`SqliteTaskStore::rig_fail_calls`]).
     #[cfg(feature = "rig")]
     fails: std::sync::atomic::AtomicBool,
@@ -746,10 +754,11 @@ fn close_in(
     key: &str,
     state: alerts::State,
     at: UtcDateTime,
+    lead: SignedDuration,
 ) -> Result<(), TaskError> {
     let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
     for row in alert_rows(&tx)? {
-        if alerts::closes(&row, key, state, at) {
+        if alerts::closes(&row, key, state, at, lead) {
             sql(tx.execute(
                 "UPDATE alert SET state = ?2, closed_at = ?3 WHERE key = ?1",
                 params![row.key, alert_state_text(state), unix_ms(at)],
@@ -765,12 +774,13 @@ fn plan_in(
     tx: &Connection,
     closings: &[Closing],
     time: &dyn PlanTime,
+    rules: &alerts::Rules,
 ) -> Result<AlertPlan, TaskError> {
     let now = time.plan_now();
     let before = alert_rows(tx)?;
     let mut rows = before.clone();
     for (key, state, at) in closings {
-        rows = alerts::close(&rows, key, *state, *at);
+        rows = alerts::close(&rows, key, *state, *at, rules.lead());
     }
     let mut tasks = open_tasks(tx)?;
     let as_kept: Vec<Option<Reminder>> = tasks.iter().map(|t| t.remind).collect();
@@ -780,7 +790,7 @@ fn plan_in(
     }
     let events = sql(events_between(tx, now, UtcDateTime::MAX))?;
     let meetings = alerts::meetings_ahead(events, now);
-    let wanted = alerts::wanted(&tasks, &meetings, &rows, time);
+    let wanted = alerts::wanted(&tasks, &meetings, &rows, time, rules);
     let rows = alerts::reconcile(&rows, &wanted, now);
     let old: HashMap<&str, &alerts::Row> = before.iter().map(|r| (r.key.as_str(), r)).collect();
     for row in rows.iter().filter(|r| old.get(r.key.as_str()) != Some(r)) {
@@ -814,6 +824,39 @@ impl SqliteTaskStore {
         let _ = self.plan_time.set(time);
     }
 
+    /// From now on every plan and every answer follows `rules` (specs/1291-alerts, R-62).
+    pub fn plan_by_rules(&self, rules: alerts::Rules) {
+        *self.alert_rules.lock().unwrap_or_else(|e| e.into_inner()) = rules;
+    }
+
+    /// The rules alerts are planned by now.
+    pub fn alert_rules(&self) -> alerts::Rules {
+        *self.alert_rules.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// When the last pause of the alerts ends, past or to come; `None` after Resume.
+    pub fn pause_until(&self) -> Result<Option<UtcDateTime>, TaskError> {
+        let until: Option<i64> = sql(self
+            .db()
+            .query_row("SELECT until FROM alert_pause", [], |r| r.get(0))
+            .optional())?;
+        until.map(from_unix_ms).transpose()
+    }
+
+    /// Keeps when a pause of the alerts ends, so a restart does not end it (specs/1291-alerts,
+    /// R-61); `None` for no pause.
+    pub fn set_pause(&self, until: Option<UtcDateTime>) -> Result<(), TaskError> {
+        let db = self.db();
+        sql(match until {
+            Some(until) => db.execute(
+                "INSERT OR REPLACE INTO alert_pause (id, until) VALUES (1, ?1)",
+                [unix_ms(until)],
+            ),
+            None => db.execute("DELETE FROM alert_pause", []),
+        })?;
+        Ok(())
+    }
+
     fn closings(&self) -> MutexGuard<'_, Vec<Closing>> {
         self.closings.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -823,7 +866,7 @@ impl SqliteTaskStore {
     pub fn close_alert(&self, key: &str, state: alerts::State, at: UtcDateTime) {
         // Kept first, so a write in between already counts it.
         self.closings().push((key.to_owned(), state, at));
-        let written = close_in(&mut self.db(), key, state, at);
+        let written = close_in(&mut self.db(), key, state, at, self.alert_rules().lead());
         if written.is_ok() {
             self.closings().retain(|(kept, ..)| kept != key);
         }
@@ -840,7 +883,7 @@ impl SqliteTaskStore {
         let closings = self.closings().clone();
         let mut db = self.db();
         let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
-        let plan = plan_in(&tx, &closings, time)?;
+        let plan = plan_in(&tx, &closings, time, &self.alert_rules())?;
         sql(tx.commit())?;
         self.closings().retain(|kept| !closings.contains(kept));
         Ok(plan)
@@ -865,7 +908,7 @@ impl SqliteTaskStore {
             })
             .and_then(|concerned: bool| {
                 if concerned {
-                    plan_in(tx, &self.closings().clone(), &**time)?;
+                    plan_in(tx, &self.closings().clone(), &**time, &self.alert_rules())?;
                 }
                 Ok(())
             });
@@ -923,6 +966,7 @@ impl SqliteTaskStore {
             db: Mutex::new(db),
             plan_time: OnceLock::new(),
             closings: Mutex::default(),
+            alert_rules: Mutex::default(),
             #[cfg(feature = "rig")]
             fails: std::sync::atomic::AtomicBool::new(false),
         })

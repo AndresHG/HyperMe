@@ -88,7 +88,8 @@ impl Alerts {
                 }
                 alerts::follow_zone(&mut kept.plan.tasks, now, time);
                 let plan = &kept.plan;
-                let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &plan.rows, time);
+                let rules = self.store.alert_rules();
+                let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &plan.rows, time, &rules);
                 kept.plan.rows = alerts::reconcile(&plan.rows, &wanted, now);
             }
         }
@@ -191,10 +192,11 @@ impl Alerts {
     /// The moments `keys` were answered or let go: written down now.
     pub fn left(&self, keys: &[String], state: State, now: UtcDateTime) {
         let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let lead = self.store.alert_rules().lead();
         {
             let mut kept = self.kept();
             for key in keys {
-                kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now);
+                kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now, lead);
             }
         }
         for key in keys {

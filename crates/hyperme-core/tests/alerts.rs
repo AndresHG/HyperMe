@@ -5,8 +5,9 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
-    Airtime, Conditions, Enter, May, Moment, Place, Row, State, View, close, follow_zone, join_key,
-    may_say, meetings_ahead, next, next_change, only_ahead, reconcile, view, wanted,
+    self, Airtime, Conditions, Enter, May, MeetingAlerts, Moment, PAUSE, Place, Row, Rules, State,
+    View, follow_zone, join_key, may_say, meetings_ahead, next, next_change, only_ahead, paused,
+    reconcile, view,
 };
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, Meeting};
@@ -85,6 +86,15 @@ fn meeting(id: &str, start: UtcDateTime) -> Meeting {
         url: None,
         popups: Vec::new(),
     }
+}
+
+/// [`alerts::wanted`] and [`alerts::close`] with Settings as they come (R-62).
+fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zone) -> Vec<Moment> {
+    alerts::wanted(tasks, meetings, rows, zone, &Rules::default())
+}
+
+fn close(rows: &[Row], key: &str, state: State, now: UtcDateTime) -> Vec<Row> {
+    alerts::close(rows, key, state, now, Rules::default().lead())
 }
 
 /// One plan: what is wanted now against the rows, as the store does it.
@@ -1292,4 +1302,117 @@ fn a_flight_does_not_change_what_an_answered_reminder_silences() {
         let rows = plan(&rows, &tasks, &[], at(15, 56), &there);
         assert_eq!(to_come(&rows), left, "due at {due_hour}:00");
     }
+}
+
+// --- Settings and the pause (slice 7) ------------------------------------------------------------
+
+/// [`plan`] by `rules`.
+fn plan_by(
+    rules: Rules,
+    rows: &[Row],
+    tasks: &[Task],
+    meetings: &[Meeting],
+    now: UtcDateTime,
+) -> Vec<Row> {
+    let wanted = alerts::wanted(tasks, meetings, rows, &Madrid, &rules);
+    reconcile(rows, &wanted, now)
+}
+
+/// Friday 27 November at an hour, as a reminder.
+fn back_at(h: u8, m: u8) -> Reminder {
+    let day = date(Month::November, 27);
+    Reminder::on(day, Time::from_hms(h, m, 0).ok(), &Madrid)
+}
+
+fn todos(minutes: Option<i64>) -> Rules {
+    Rules {
+        todos: minutes.map(SignedDuration::minutes),
+        ..Rules::default()
+    }
+}
+
+/// AC-30 (R-62, R-1): the lead of the setting moves the moment still open; at the time there is none
+/// ahead; what was let go stays so (R-16).
+#[test]
+fn the_lead_moves_the_next_moment() {
+    let tasks = [due(1, 16, 0)];
+    let rows = plan(&[], &tasks, &[], at(15, 20), &Madrid);
+    for (minutes, first) in [(5, at(15, 55)), (15, at(15, 45)), (30, at(15, 30))] {
+        let after = plan_by(todos(Some(minutes)), &rows, &tasks, &[], at(15, 20));
+        assert_eq!(
+            states(&after),
+            [(first, State::Open), (at(16, 0), State::Open)],
+            "{minutes}"
+        );
+    }
+    let after = plan_by(todos(Some(0)), &rows, &tasks, &[], at(15, 20));
+    assert_eq!(states(&after), [(at(16, 0), State::Open)]);
+    // Its new time has just passed: open all the same, so it speaks at once.
+    let after = plan_by(todos(Some(30)), &rows, &tasks, &[], at(15, 40));
+    assert_eq!(states(&after)[0], (at(15, 30), State::Open));
+    // Let go ten minutes before, it does not speak again five minutes before.
+    let gone = close(&rows, &next(&rows)[0].key, State::LetGo, at(15, 51));
+    let after = plan_by(todos(Some(5)), &gone, &tasks, &[], at(15, 52));
+    assert_eq!(
+        states(&after),
+        [(at(15, 50), State::LetGo), (at(16, 0), State::Open)]
+    );
+}
+
+/// AC-30 (R-62): with to-dos off a due time says nothing and a reminder the user asked for still
+/// comes; on again, the moments still to come are back.
+#[test]
+fn a_reminder_comes_with_todos_off() {
+    let put_off = put_off(&due(2, 18, 0), back_at(17, 0), at(12, 0));
+    let tasks = [due(1, 16, 0), put_off];
+    let rows = plan(&[], &tasks, &[], at(12, 0), &Madrid);
+    assert_eq!(next(&rows).len(), 5);
+    let off = plan_by(todos(None), &rows, &tasks, &[], at(12, 0));
+    assert_eq!(states(&off), [(at(17, 0), State::Open)]);
+    assert_eq!(plan(&off, &tasks, &[], at(12, 0), &Madrid), rows);
+}
+
+/// AC-30 (R-62, R-5): a reminder answered inside the lead of the setting silences the due time;
+/// with no lead it silences nothing.
+#[test]
+fn an_answered_reminder_silences_by_the_lead() {
+    let tasks = [put_off(&due(1, 16, 0), back_at(15, 40), at(12, 0))];
+    for (minutes, silent) in [(Some(30), true), (Some(10), false), (Some(0), false)] {
+        let rules = todos(minutes);
+        let rows = plan_by(rules, &[], &tasks, &[], at(12, 0));
+        let reminder = next(&rows)[0].key.clone();
+        let rows = alerts::close(&rows, &reminder, State::Answered, at(15, 41), rules.lead());
+        let on_time = rows.iter().find(|r| r.at == at(16, 0)).unwrap();
+        assert_eq!(on_time.state == State::Answered, silent, "{minutes:?}");
+    }
+}
+
+/// AC-30 (R-62): a meeting speaks as in its calendar, only at its join, or not at all; each change
+/// takes or brings the moments still to come.
+#[test]
+fn meetings_follow_their_setting() {
+    let meetings = [popping("weekly", at(10, 0), &[30])];
+    let by = |meetings| Rules {
+        meetings,
+        ..Rules::default()
+    };
+    let rows = plan(&[], &[], &meetings, at(9, 0), &Madrid);
+    let all = [(at(9, 30), State::Open), (at(9, 58), State::Open)];
+    assert_eq!(states(&rows), all);
+    let join = plan_by(by(MeetingAlerts::JoinOnly), &rows, &[], &meetings, at(9, 0));
+    assert_eq!(states(&join), all[1..]);
+    let off = plan_by(by(MeetingAlerts::Off), &join, &[], &meetings, at(9, 0));
+    assert!(off.is_empty(), "{off:?}");
+    assert_eq!(plan(&off, &[], &meetings, at(9, 0), &Madrid), rows);
+}
+
+/// AC-31 (R-61): a pause ends at its hour, and never lasts longer because the clock was set back.
+#[test]
+fn a_pause_always_ends() {
+    let until = at(10, 0) + PAUSE;
+    assert!(paused(until, at(10, 0)));
+    assert!(paused(until, at(10, 59)));
+    assert!(!paused(until, at(11, 0)));
+    assert!(paused(until, at(9, 58)), "a small correction of the clock");
+    assert!(!paused(until, at(8, 0)), "set back two hours");
 }

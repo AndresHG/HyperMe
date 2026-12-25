@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use time::UtcDateTime;
+use time::{SignedDuration, UtcDateTime};
 
 use super::{
     Airtime, Conditions, LEFT_ALONE, May, Place, Row, State, View, close, may_say, task_of, view,
@@ -144,7 +144,8 @@ impl Speaker {
         let let_go = self.air.used_up(now.instant);
         let mut rows = rows.to_vec();
         for key in &let_go {
-            rows = close(&rows, key, State::LetGo, now.at);
+            // Let go silences nothing else, whatever the lead.
+            rows = close(&rows, key, State::LetGo, now.at, SignedDuration::ZERO);
         }
         self.air.keep_open(&rows);
 

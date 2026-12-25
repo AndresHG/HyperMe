@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
-    Conditions, Input, Now, Place, Row, Speaker, State, about, close, joins, reconcile,
-    waiting_todos, wanted, words,
+    self, Conditions, Input, Now, Place, Row, Rules, Speaker, State, about, joins, reconcile,
+    waiting_todos, words,
 };
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::Meeting;
@@ -14,6 +14,11 @@ use hyperme_core::tasks::{DayRules, Due, Reminder, Source, Status, Task, TaskId}
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset};
 
 struct Utc;
+
+/// [`alerts::close`] with Settings as they come (R-62).
+fn close(rows: &[Row], key: &str, state: State, now: UtcDateTime) -> Vec<Row> {
+    alerts::close(rows, key, state, now, Rules::default().lead())
+}
 
 impl Zone for Utc {
     fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
@@ -130,7 +135,8 @@ impl Mac {
     }
 
     fn ask(&mut self) {
-        let wanted = wanted(&self.tasks, &self.meetings, &self.rows, &Utc);
+        let rules = Rules::default();
+        let wanted = alerts::wanted(&self.tasks, &self.meetings, &self.rows, &Utc, &rules);
         self.rows = reconcile(&self.rows, &wanted, self.now);
         let open =
             |key: &String| (self.rows.iter()).any(|r| r.key == *key && r.state == State::Open);

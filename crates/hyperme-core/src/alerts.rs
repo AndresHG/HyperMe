@@ -21,8 +21,6 @@ pub use speaker::*;
 pub use view::*;
 pub use words::*;
 
-/// A to-do with a time speaks this long before it (R-1).
-pub const DUE_LEAD: SignedDuration = SignedDuration::minutes(10);
 /// A meeting speaks this long before it starts (R-51).
 pub const JOIN_LEAD: SignedDuration = SignedDuration::minutes(2);
 /// A calendar reminder this close to the start, or closer, leaves it to the join alert (R-51).
@@ -31,6 +29,51 @@ const JOIN_ONLY: SignedDuration = SignedDuration::minutes(5);
 const SILENT_KINDS: [&str; 4] = ["focustime", "outofoffice", "workinglocation", "birthday"];
 /// A closed row is kept this long (section 5).
 const KEEP_CLOSED: SignedDuration = SignedDuration::days(30);
+/// "Pause alerts for 1 hour" (R-61).
+pub const PAUSE: SignedDuration = SignedDuration::HOUR;
+/// How far back the Mac's clock may be set with a pause still running.
+const CLOCK_BACK: SignedDuration = SignedDuration::minutes(5);
+
+/// What Settings says of the to-dos and the meetings (R-62).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rules {
+    /// How long before its time a to-do speaks (R-1): zero, only at its time; `None`, never. A
+    /// reminder the user asked for comes all the same.
+    pub todos: Option<SignedDuration>,
+    pub meetings: MeetingAlerts,
+}
+
+/// Which moments of a meeting speak (R-62).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeetingAlerts {
+    /// Its calendar's reminders and its join (R-50, R-51).
+    Calendar,
+    /// Only its join.
+    JoinOnly,
+    Off,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules {
+            todos: Some(SignedDuration::minutes(10)),
+            meetings: MeetingAlerts::Calendar,
+        }
+    }
+}
+
+impl Rules {
+    /// How long before a to-do's time its first alert is; zero with none ahead.
+    pub fn lead(&self) -> SignedDuration {
+        self.todos.unwrap_or_default()
+    }
+}
+
+/// Whether a pause that ends at `until` runs at `now` (R-61). Never for longer than it was asked
+/// for: with the clock set back, its end would be further away than that.
+pub fn paused(until: UtcDateTime, now: UtcDateTime) -> bool {
+    until > now && until - now <= PAUSE + CLOCK_BACK
+}
 
 /// The time and zone a plan is made by: any scheduler clock. The store holds one, so a write plans
 /// in its own transaction.
@@ -178,13 +221,19 @@ fn plain_kind(kind: &str) -> String {
     kind.replace('_', "").to_ascii_lowercase()
 }
 
-/// The moments that apply to these to-dos and meetings: 10 minutes before a to-do's time (R-1), at
-/// its time unless the one ahead was answered (R-2; [`closes`] has a reminder's part), when a
-/// put-off one comes back (R-4), which leaves out what falls before that (R-5), at each reminder of
+/// The moments that apply to these to-dos and meetings by `rules` (R-62): the lead before a to-do's
+/// time (R-1), at its time unless the one ahead was answered (R-2; [`closes`] has a reminder's
+/// part), when a put-off one comes back (R-4), which leaves out what falls before that (R-5), at each reminder of
 /// a meeting's calendar (R-50) and 2 minutes before it (R-51). Once the one at its time has spoken
 /// there is no more to say ahead of it, in whatever zone (R-15). One meeting kept by two accounts is
 /// one, with the reminders of both.
-pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zone) -> Vec<Moment> {
+pub fn wanted(
+    tasks: &[Task],
+    meetings: &[Meeting],
+    rows: &[Row],
+    zone: &dyn Zone,
+    rules: &Rules,
+) -> Vec<Moment> {
     let answered: HashSet<&str> = rows
         .iter()
         .filter(|r| r.state == State::Answered)
@@ -206,17 +255,20 @@ pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zon
                 late_until: None,
             });
         }
-        let (Some(due), Some(ahead), Some(on_time)) =
-            (due_at(task, zone), ahead_key(task), on_time_key(task))
-        else {
+        let (Some(lead), Some(due), Some(ahead), Some(on_time)) = (
+            rules.todos,
+            due_at(task, zone),
+            ahead_key(task),
+            on_time_key(task),
+        ) else {
             continue;
         };
         let put_off_past = |at: UtcDateTime| reminder.is_some_and(|reminder| at < reminder);
         let silent = answered.contains(ahead.as_str());
-        if !closed.contains(on_time.as_str()) && !put_off_past(due - DUE_LEAD) {
+        if lead.is_positive() && !closed.contains(on_time.as_str()) && !put_off_past(due - lead) {
             moments.push(Moment {
                 key: ahead,
-                at: due - DUE_LEAD,
+                at: due - lead,
                 until: Some(due),
                 late_until: None,
             });
@@ -229,6 +281,9 @@ pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zon
                 late_until: None,
             });
         }
+    }
+    if rules.meetings == MeetingAlerts::Off {
+        return moments;
     }
     // Always the same account's copy, so its key does not depend on the order they were read in.
     let mut copies: BTreeMap<_, (&Meeting, BTreeSet<u32>)> = BTreeMap::new();
@@ -245,7 +300,7 @@ pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zon
         let join = meeting.start - JOIN_LEAD;
         for minutes in popups {
             let lead = SignedDuration::minutes(minutes.into());
-            if lead > JOIN_ONLY {
+            if lead > JOIN_ONLY && rules.meetings == MeetingAlerts::Calendar {
                 moments.push(Moment {
                     key: calendar_key(meeting, minutes),
                     at: meeting.start - lead,
@@ -307,12 +362,13 @@ pub fn reconcile(rows: &[Row], wanted: &[Moment], now: UtcDateTime) -> Vec<Row> 
 }
 
 /// Whether `row` closes when the moment `key` is answered or let go at `now`: its own row, and with
-/// a reminder answered inside the lead before the due time, the alert at that time (R-2). That is
-/// settled here, once: worked out later, a zone change would move the due time under the answer.
+/// a reminder answered inside `lead` ([`Rules::lead`]) before the due time, the alert at that time
+/// (R-2). That is settled here, once: worked out later, a zone change would move the due time under
+/// the answer.
 ///
 /// One already closed keeps its state, but an answer counts over let go: a to-do ticked and undone
 /// with its card up has a row let go, and the card can still be answered.
-pub fn closes(row: &Row, key: &str, state: State, now: UtcDateTime) -> bool {
+pub fn closes(row: &Row, key: &str, state: State, now: UtcDateTime, lead: SignedDuration) -> bool {
     if row.key == key {
         return row.state == State::Open || (state == State::Answered && row.state == State::LetGo);
     }
@@ -322,16 +378,22 @@ pub fn closes(row: &Row, key: &str, state: State, now: UtcDateTime) -> bool {
     };
     state == State::Answered
         && row.state == State::Open
-        && (row.at - DUE_LEAD..row.at).contains(&now)
+        && (row.at - lead..row.at).contains(&now)
         && silenced().is_some()
 }
 
 /// `rows` with those that [`closes`] closed at `now`.
-pub fn close(rows: &[Row], key: &str, state: State, now: UtcDateTime) -> Vec<Row> {
+pub fn close(
+    rows: &[Row],
+    key: &str,
+    state: State,
+    now: UtcDateTime,
+    lead: SignedDuration,
+) -> Vec<Row> {
     rows.iter()
         .cloned()
         .map(|mut row| {
-            if closes(&row, key, state, now) {
+            if closes(&row, key, state, now, lead) {
                 row.state = state;
                 row.closed_at = Some(now);
             }

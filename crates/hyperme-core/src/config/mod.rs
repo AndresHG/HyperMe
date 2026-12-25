@@ -63,6 +63,9 @@ pub struct Config {
     /// The task list and the morning card. Optional: an older file takes the defaults.
     #[serde(default = "default_tasks")]
     pub tasks: Tasks,
+    /// When Hyper speaks up (specs/1291-alerts, R-62). Optional: an older file takes the defaults.
+    #[serde(default)]
+    pub alerts: Alerts,
     /// The retired preview switches (#497, #675): read and ignored.
     #[serde(default)]
     pub preview: Preview,
@@ -337,6 +340,14 @@ impl Config {
                 Ok(Config::default())
             }
             Err(err) => Err(io(err)),
+        }
+    }
+
+    /// The rules days are counted by, with the hour of a day that has none (specs/1291-alerts, R-62).
+    pub fn day_rules(&self) -> DayRules {
+        DayRules {
+            no_hour: self.alerts.no_hour,
+            ..self.tasks.day_rules()
         }
     }
 

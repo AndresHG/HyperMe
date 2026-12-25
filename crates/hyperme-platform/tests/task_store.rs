@@ -115,8 +115,9 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
     // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 the alerts and 17 when
-    // a put-off task comes back (spec 1291).
-    assert_eq!(version, 18);
+    // a put-off task comes back (spec 1291), 18 what an event says of its alerts, 19 the end of a
+    // pause of them (spec 1291).
+    assert_eq!(version, 19);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0, 0).await.unwrap();
@@ -1779,6 +1780,58 @@ async fn an_answer_is_written_over_let_go() {
     store.close_alert(&ahead, State::LetGo, fri(15, 54));
     store.plan_alerts(&clock).unwrap();
     assert_eq!(alerts_in(&path), [row(ahead, "answered")]);
+}
+
+/// AC-30 (R-62): a write plans by the rules of Settings, and an answer in the store follows them too.
+#[tokio::test]
+async fn a_write_plans_by_the_settings() {
+    use hyperme_core::alerts::{Rules, State};
+    let path = temp_db("alert_rules");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(12, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let by = |minutes: Option<i64>| {
+        store.plan_by_rules(Rules {
+            todos: minutes.map(time::SignedDuration::minutes),
+            ..Rules::default()
+        });
+    };
+    by(None);
+    let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
+    assert!(alerts_in(&path).is_empty());
+    by(Some(30));
+    let rows = store.plan_alerts(&clock).unwrap().rows;
+    let at: Vec<_> = rows.iter().map(|r| r.at).collect();
+    assert_eq!(at, [fri(15, 30), fri(16, 0)]);
+
+    // Answered twenty minutes before, inside the thirty: silent at the due time.
+    let reminder = Reminder::on(day(FRI), Time::from_hms(15, 35, 0).ok(), &clock);
+    put_off(&store, id, reminder, &clock).await;
+    clock.set(15, 40);
+    let key = hyperme_core::alerts::reminder_key(id, &reminder);
+    store.close_alert(&key, State::Answered, fri(15, 40));
+    assert_eq!(
+        alerts_in(&path),
+        [
+            row(format!("task:{id}:on-time:2026-11-27T16:00"), "answered"),
+            row(key, "answered"),
+        ]
+    );
+}
+
+/// AC-31 (R-61): the end of a pause outlives the store that wrote it, and Resume takes it away.
+#[test]
+fn a_pause_outlives_a_restart() {
+    let path = temp_db("alert_pause");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    assert_eq!(store.pause_until(), Ok(None));
+    store.set_pause(Some(fri(10, 0))).unwrap();
+    store.set_pause(Some(fri(11, 0))).unwrap();
+    drop(store);
+    let store = SqliteTaskStore::open(&path).unwrap();
+    assert_eq!(store.pause_until(), Ok(Some(fri(11, 0))));
+    store.set_pause(None).unwrap();
+    assert_eq!(store.pause_until(), Ok(None));
 }
 
 // --- Remind me later (specs/1291-alerts, slice 3) -------------------------------------------
