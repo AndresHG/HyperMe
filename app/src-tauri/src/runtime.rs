@@ -1873,7 +1873,9 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
     );
     // Open choices close by themselves (R-24): asked again then.
     let open = up.as_ref().filter(|_| conditions.choosing);
-    if let Some(left) = open.and_then(|up| up.choosing_left(Instant::now())) {
+    if let Some(up) = open {
+        // Zero when their time ended since the read above: nothing else would ask.
+        let left = up.choosing_left(Instant::now()).unwrap_or_default();
         said.again = Some(said.again.map_or(left, |again| again.min(left)));
     }
     if !said.let_go.is_empty() {
