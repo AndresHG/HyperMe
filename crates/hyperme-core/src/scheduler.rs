@@ -193,8 +193,9 @@ pub enum Command {
 }
 
 /// A one-off card at a moment (R-22; specs/1291-alerts): a meeting a few minutes ahead, or a
-/// task's due time. It is asked for once at `at`, or as soon after as the Mac is awake; whether it still has something to say is the runner's to decide. The runner
-/// gets it as a job of kind [`JobKind::Nudge`] named `id`.
+/// task's due time. It is asked for once at `at`, or as soon after as the Mac is awake; whether it
+/// still has something to say is the runner's to decide. The runner gets it as a job of kind
+/// [`JobKind::Nudge`] named `id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nudge {
     pub id: String,
