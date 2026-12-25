@@ -75,7 +75,7 @@ What the owner needs to drop Wispr Flow for a week. No cards and no Home yet.
 hold hotkey ──► pill appears, recording, live level ──► release ──► pill "working"
      │                                                                  │
      ├─ released in under 250 ms: nothing happens (R-5)                 ▼
-     └─ Esc at any point: "Cancelled", nothing pasted (R-6)   text pasted at the cursor,
+     └─ Esc at any point: nothing pasted (R-6)                text pasted at the cursor,
                                                               pill flashes "done" and hides
 ```
 
@@ -83,7 +83,9 @@ hold hotkey ──► pill appears, recording, live level ──► release ─�
 - A short **start sound** confirms the mic is live, as Wispr Flow does ("speak after the start
   sound", [Wispr docs](https://docs.wisprflow.ai/articles/6391241694-use-flow-hands-free)).
   Soft start and stop sounds, on by default, with a switch (owner, U-5; spec R-32).
-- **Esc** cancels at any time before paste. A key-down while working shows "Still working".
+- **Esc** cancels at any time before paste. Once the key is released it can be undone: the pill
+  says "Cancelled · Undo" for 3 s ([#1486](https://github.com/AndresHG/hyperme/issues/1486)).
+  A key-down while working shows "Still working".
 
 ### The pill
 
@@ -102,6 +104,7 @@ It is hidden while idle.
 | Raw text | Amber dot | "Raw text" | 2 s; click shows why (cleanup slow or failed, R-20) |
 | Nothing heard | Grey | "Nothing heard" | 1.5 s (R-14) |
 | Microphone moved | As Raw text | "Mac mic silent · used AirPods Pro" in place of "Pasted"; "Nothing heard · Mac mic silent" in place of "Nothing heard". "Display mic" for a display's | 4 s, once on the dictation that moved and once on the first that skips it (#723; the owner's answer on #832) |
+| Cancelled, with Undo | Grey arrow back | "Cancelled · Undo" | 3 s, after an Esc once recording has ended; a click gives the dictation back (R-6, #1486). Not over a card or the quick panel, nor for words meant for the ask box |
 | Notice | Grey lock | "Not available in password fields" | 2 s (R-17) |
 | Error | Red outline | "Speechmatics key rejected · Settings" | 4 s or until clicked; click opens Settings (R-19 to R-21) |
 | Saved, retry | Red outline, retry arrow | "Connection lost · Retry" | Until clicked or dismissed. The audio is kept, so Retry transcribes it again (R-31) |

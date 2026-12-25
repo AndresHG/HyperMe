@@ -4,16 +4,22 @@
 //! other key-down lets go and ends the tap. An active tap needs the Accessibility permission,
 //! which paste already asks for; without it the tap cannot be made and cards take clicks.
 //!
-//! Review of PR 334: the tap ends at once when its handle is dropped (its run loop is stopped),
+//! Review of PR 334: the tap stops taking keys at once when its handle is dropped (its loop is stopped),
 //! except that it stays up to [`UP_GRACE`] to swallow the releases of keys it took; it lets go
 //! when secure input comes on or another app comes to the front; and a panic in the callback
 //! passes the event through instead of aborting the app.
+//!
+//! #1559: ended, the tap is turned off at once, so no key goes through it any more, and removed
+//! `OFF_GRACE` later. Removed straight after it handled a key, it took with it the click or key
+//! that macOS had waiting behind that key.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use core_foundation::base::TCFType;
+use core_foundation::mach_port::CFMachPortRef;
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
 use core_graphics::event::{
     CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
@@ -28,6 +34,25 @@ const POLL: Duration = Duration::from_millis(100);
 
 /// The longest the tap stays after it lets go, to swallow the releases of keys it took.
 pub const UP_GRACE: Duration = Duration::from_secs(1);
+
+/// How long a tap that was turned off stays before it is removed (#1559): what waited behind its
+/// last key has gone on by then. Nothing was lost at 300 ms in 80 rounds, and about half at 0 (run
+/// 51794621274).
+const OFF_GRACE: Duration = Duration::from_millis(300);
+
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+}
+
+/// Turns the tap off: every event passes it by. `core-graphics` can only turn one on.
+fn turn_off(tap: &CGEventTap<'_>) {
+    // SAFETY: the port is the tap's own and alive for the call.
+    #[allow(unsafe_code)]
+    unsafe {
+        CGEventTapEnable(tap.mach_port().as_concrete_TypeRef(), false);
+    }
+}
 
 /// Secure input is on (a password field has focus): cards never take keys then.
 pub fn secure_input_on() -> bool {
@@ -273,6 +298,13 @@ fn run(
             }
             shared.gate().release();
         }
+    }
+    turn_off(&tap);
+    // The run loop still answers an event macOS had already handed to the tap (the gate, let go,
+    // passes it).
+    let off = Instant::now();
+    while let Some(left) = OFF_GRACE.checked_sub(off.elapsed()) {
+        CFRunLoop::run_in_mode(default, left, false);
     }
     // Dropping the tap invalidates its port, which removes it: no tap remains.
     drop(tap);

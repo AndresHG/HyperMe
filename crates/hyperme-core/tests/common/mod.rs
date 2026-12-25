@@ -375,6 +375,8 @@ pub struct FakeHistory {
     next: Arc<Mutex<DictationId>>,
     /// Every write fails, as with a full disk (spec 235, AC-2).
     broken: bool,
+    /// The sound of a cancelled dictation cannot be kept (#1486 AC-6).
+    pub cancel_fails: bool,
 }
 
 impl FakeHistory {
@@ -386,6 +388,7 @@ impl FakeHistory {
             transcripts: Arc::default(),
             next: Arc::default(),
             broken: false,
+            cancel_fails: false,
         }
     }
 
@@ -395,6 +398,12 @@ impl FakeHistory {
             broken: true,
             ..Self::new(log)
         }
+    }
+
+    /// Dictation `id` deleted in History; as in the store, the next one gets its number.
+    pub fn delete_newest(&self, id: DictationId) {
+        self.audio.lock().unwrap().remove(&id);
+        *self.next.lock().unwrap() = id - 1;
     }
 
     pub fn samples(&self, id: DictationId) -> usize {
@@ -475,6 +484,19 @@ impl History for FakeHistory {
 
     fn failed(&mut self, id: DictationId, _message: &str) -> Result<(), Error> {
         self.log.push(format!("history failed {id}"));
+        Ok(())
+    }
+
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        if self.cancel_fails {
+            return Err(err(ErrorKind::Device, "history: disk full"));
+        }
+        self.log.push(format!("history cancelled {id}"));
+        Ok(())
+    }
+
+    fn undo_over(&mut self, id: DictationId) -> Result<(), Error> {
+        self.log.push(format!("history undo over {id}"));
         Ok(())
     }
 

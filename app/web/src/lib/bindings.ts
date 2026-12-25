@@ -11,7 +11,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/**
-	 *  A click on the pill: Retry when it offers Retry (R-31); on the bead, Settings for now;
+	 *  A click on the pill: Retry when it offers Retry (R-31), or Undo (#1486); on the bead, Settings for now;
 	 *  nothing while hands-free, whose buttons have their own command; otherwise the state goes
 	 *  away.
 	 */
@@ -2677,7 +2677,7 @@ export type PillView = PillView_Serialize | PillView_Deserialize;
 /**  The look of one state, sent to the pill's page (`app/web/src/pill`) as an event. */
 export type PillView_Deserialize = {
 	/**
-	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `undo`, `notice`, `error` or `retry`,
 	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
 	 *  and colour from it.
 	 */
@@ -2693,7 +2693,7 @@ export type PillView_Deserialize = {
 /**  The look of one state, sent to the pill's page (`app/web/src/pill`) as an event. */
 export type PillView_Serialize = {
 	/**
-	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `undo`, `notice`, `error` or `retry`,
 	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
 	 *  and colour from it.
 	 */

@@ -23,6 +23,15 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   (`core::audio::Notch`); with the output muted it plays only when nothing else does. A USB
   headset that is one device for microphone and output always reads as in use, so its countdown is
   silent while muting is on.
+- Esc after the key is released can be undone for 3 s, the way Wispr Flow does it (the owner,
+  25 December 2026; [#1486](https://github.com/AndresHG/hyperme/issues/1486)): spec 25, R-6. The
+  cancelled dictation stays in History, as in Wispr Flow (the owner, 25 December 2026, by button,
+  asked whether one cancelled with Esc and not undone is kept there: "Sí, guárdalo";
+  [#1539](https://github.com/AndresHG/hyperme/issues/1539)); with History off it is deleted when
+  Undo is over. It has a slot of its own in the engine, so the menu's Retry never pastes it, and
+  Undo pastes only into the app it was dictated into, else it copies. In History it is a `failed`
+  row of `kind` 'cancelled', the first to go under the size limit, though not in its first minute. The engine ends the offer
+  3.5 s after the cancel, half a second after the pill, for a click on its last moment.
 - When the network is stuck for more than 10 s during a dictation, the recording goes on until the
   key is released, and then the pill says "Connection lost" with Retry, all the sound kept, even if
   the network came back meanwhile: he is never cut off in the middle of a sentence. Default and
