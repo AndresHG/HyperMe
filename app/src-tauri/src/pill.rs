@@ -1459,12 +1459,13 @@ pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bo
 /// What holds the alert's place (spec 1291 R-6), last touched `untouched` ago. `parked`: a Draft is
 /// parked already. `own`: how the card rose on its own, if it did; a morning card that did not is
 /// the answer to a question. A card that goes back into the dot by itself has not to give way: the
-/// alert rises when it goes.
+/// alert rises when it goes. `text_waits`: an edit's text gave way already.
 #[cfg(target_os = "macos")]
 pub fn alert_place(
     card: Option<&Card>,
     own: Option<&OwnCard>,
     parked: bool,
+    text_waits: bool,
     untouched: std::time::Duration,
 ) -> hyperme_core::alerts::Place {
     use hyperme_core::alerts::Place;
@@ -1478,7 +1479,8 @@ pub fn alert_place(
             editing: parked || view.draft.as_ref().is_none_or(|draft| draft.editing),
         },
         Some(card) => Place::Card {
-            untouched: if card.lingers() {
+            // Nor a second text: only one is kept.
+            untouched: if card.lingers() || (text_waits && card.is_text()) {
                 std::time::Duration::ZERO
             } else {
                 untouched
@@ -4726,9 +4728,9 @@ mod draft_card_tests {
     fn what_gives_way_to_an_alert() {
         use hyperme_core::alerts::Place;
         let untouched = std::time::Duration::from_secs(150);
-        let place = |card: &Card, parked| alert_place(Some(card), None, parked, untouched);
+        let place = |card: &Card, parked| alert_place(Some(card), None, parked, false, untouched);
         let draft = |editing| Place::Draft { untouched, editing };
-        assert_eq!(alert_place(None, None, true, untouched), Place::Free);
+        assert_eq!(alert_place(None, None, true, true, untouched), Place::Free);
         let text = edited_card("Dear all");
         assert_eq!(place(&text, false), Place::Card { untouched });
         let own = OwnCard::moments(AlertUp {
@@ -4737,7 +4739,7 @@ mod draft_card_tests {
             clicks: false,
         });
         assert_eq!(
-            alert_place(Some(&text), Some(&own), false, untouched),
+            alert_place(Some(&text), Some(&own), false, true, untouched),
             Place::Free
         );
         assert_eq!(place(&card(true, "Hi"), false), draft(false));
@@ -4752,6 +4754,11 @@ mod draft_card_tests {
             untouched: std::time::Duration::ZERO,
         };
         assert_eq!(place(&ticket(), false), lingers);
+        // A second text while the first waits under the alert: it would take its place there.
+        assert_eq!(
+            alert_place(Some(&text), None, false, true, untouched),
+            lingers
+        );
         let answer = answer_card(1, "When?", AnswerState::Streaming("On".into()));
         assert_eq!(place(&answer, false), lingers);
     }

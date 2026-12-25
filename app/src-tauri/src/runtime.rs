@@ -1776,7 +1776,8 @@ fn alert_conditions(shared: &Shared, morning_due: bool) -> hyperme_core::alerts:
     let own = shared.own.as_ref();
     let up = own.is_some_and(pill::OwnCard::is_alert);
     let untouched = shared.card_touched.elapsed();
-    let place = pill::alert_place(shared.card.card(), own, parked, untouched);
+    let text_waits = shared.gave_way.is_some();
+    let place = pill::alert_place(shared.card.card(), own, parked, text_waits, untouched);
     let mut held = shared.held.iter();
     // What the user asked for and has not seen yet comes before an alert that is not up: the step
     // of a command, a dictation's message or notice, a pill that says how it went. A notice that
