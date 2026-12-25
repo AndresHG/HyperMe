@@ -2280,6 +2280,7 @@ impl OwnCard {
 
     /// The notice that a recording stopped, or did not start (spec 1293). It takes clicks only, so it
     /// takes no key from what the user is typing.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn stopped() -> Self {
         OwnCard {
             key: STOPPED.to_owned(),
@@ -2289,6 +2290,7 @@ impl OwnCard {
         }
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn is_stopped(&self) -> bool {
         self.key == STOPPED
     }
