@@ -256,8 +256,8 @@ pub struct Speech {
     #[serde(default)]
     pub protocol: SpeechProtocol,
     /// #1511: the receive buffer of the stand-in's connections, for a test that reads slowly.
-    /// Without it macOS chooses, and took 1 MB of a Retry's sound at once (measured on
-    /// 25 December 2026).
+    /// Without it macOS chooses, and the two ends held 1 MB of a Retry's sound not read yet
+    /// (measured on 25 December 2026).
     #[serde(default)]
     pub receive_bytes: Option<u32>,
 }

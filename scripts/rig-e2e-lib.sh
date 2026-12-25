@@ -771,11 +771,11 @@ a_held_loop_keeps_the_release() {
 }
 
 # --- Issue 1511: a Retry on a network that only trickles ----------------------------------------
-# Speech reads a tenth of what was said a second: 100 ms of sound, then a rest of 1 s. A Mac's
-# loopback buffers take 11.6 s of sound at once (above), and a paced session's receive buffer never
-# grows (rig.rs `paced`), so the other 18 of a dictation of 30 s need about 180 s, while the Retry
-# has 75 s and twice its length: 135. A waiting piece goes out every 7 s or so, by arithmetic (the
-# system frees its buffer 32 KB at a time), under the 10 s that make a connection stalled.
+# Speech reads 100 ms of sound, then rests 750 ms. This start's connections take in 64 KB
+# (`receive_bytes`, scripts/rig-e2e.sh) and the sender's buffer about 150 KB, by arithmetic: some
+# 4 s of sound. The other 26 of a dictation of 30 s need over 190 s, while the Retry has 75 s and
+# twice its length: 135. A waiting piece goes out every 5 s or so, under the 10 s that make a
+# connection stalled.
 
 # speech_pace <ms>: speech rests that long after each 100 ms of sound (rig.rs `SPEECH_PACE`).
 speech_pace() {
@@ -830,7 +830,7 @@ a_trickling_retry_ends_at_its_limit() {
     id=$(newest_failed)
     kept=$(sql "SELECT audio_bytes FROM dictations WHERE id = $id")
     hear_retries
-    if ! speech_pace 1000; then
+    if ! speech_pace 750; then
       why="the rig took no pace"
     elif ! until_n 20 retry_taken "$id"; then
       why="Home's Retry was refused"
