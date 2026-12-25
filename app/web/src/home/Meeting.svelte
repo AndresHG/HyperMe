@@ -130,11 +130,12 @@
     try {
       // The recording is closed before the question shows (R-21).
       await commands.meetingsStop(id, thenAsk);
-      if (thenAsk && left) return void goOn();
-      if (thenAsk) asking = 'stopped';
     } catch (e) {
       notice = String(e);
     }
+    // Also after an error: a recorder that was late may still close it, and its steps wait for this.
+    if (thenAsk && left) return void goOn();
+    if (thenAsk) asking = 'stopped';
     stopping = false;
     await load();
   }
@@ -477,7 +478,7 @@
 <Sheet bind:open={() => asking !== '', (open) => !open && keep()} label="Delete meeting" size="alert">
   <h3>Delete this meeting?</h3>
   <p class="question">
-    {asking === 'stopped' ? 'The recording has stopped. ' : ''}Its sound, text and notes are deleted, and this cannot be undone. To-dos you accepted stay.
+    {asking === 'stopped' && !notice ? 'The recording has stopped. ' : ''}Its sound, text and notes are deleted, and this cannot be undone. To-dos you accepted stay.
   </p>
   <div class="answers">
     <Button bind:ref={keepButton} onclick={keep}>Keep</Button>

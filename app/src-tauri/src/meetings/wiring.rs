@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use hyperme_core::config::{Config, ResolvedTask};
 use hyperme_core::meeting::{Hearing, Left};
@@ -18,6 +19,7 @@ use hyperme_platform::meeting_loop::{self, Inbox, Waiting};
 use hyperme_platform::meeting_reader::{self, macos::AppleReader};
 use hyperme_platform::meeting_store::SqliteMeetingStore;
 use hyperme_platform::presence::{user_name, watch_leaving};
+use hyperme_platform::task_store::SqliteTaskStore;
 use hyperme_providers::llm::AnyModel;
 use tauri::{AppHandle, Manager, Runtime};
 use time::UtcDateTime;
@@ -65,6 +67,11 @@ impl<R: Runtime> StepsHost for AppHost<R> {
     fn changed(&self, _: &MeetingId) {
         changed(&self.app);
     }
+
+    fn waits(&self, id: &MeetingId) -> bool {
+        let meetings = self.app.try_state::<Meetings>();
+        meetings.is_some_and(|meetings| meetings.asked.waits(id))
+    }
 }
 
 /// Opens the meetings when the switch is `on`. Everything else here and in the commands needs what
@@ -78,12 +85,21 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, on: bool) {
         tracing::warn!("meetings: the to-dos did not open");
         return;
     };
-    let sound = crate::runtime::data_dir(app).join("meetings");
+    open(app, tasks, crate::runtime::data_dir(app).join("meetings"));
+}
+
+/// [`init`] with the switch on, for these to-dos and this folder of sound. Answers with the thread
+/// that does what is left at launch.
+fn open<R: Runtime>(
+    app: &AppHandle<R>,
+    tasks: Arc<SqliteTaskStore>,
+    sound: PathBuf,
+) -> Option<JoinHandle<()>> {
     let store = match SqliteMeetingStore::open(tasks, sound.clone()) {
         Ok(store) => Arc::new(store),
         Err(e) => {
             tracing::warn!("meetings: the store did not open: {e}");
-            return;
+            return None;
         }
     };
     let host = AppHost {
@@ -122,9 +138,9 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, on: bool) {
             ));
             changed(&app);
         });
-    if let Err(e) = launch {
-        tracing::warn!("meetings: nothing left by the last run was done: {e}");
-    }
+    launch
+        .inspect_err(|e| tracing::warn!("meetings: nothing left by the last run was done: {e}"))
+        .ok()
 }
 
 /// Starts the recorder. It gets its files here, so the meetings of the last run are closed by now.
@@ -194,6 +210,10 @@ fn delete_due<R: Runtime>(app: &AppHandle<R>, store: &SqliteMeetingStore) {
 mod tests {
     use std::sync::Mutex;
 
+    use hyperme_core::config_file::ConfigFile;
+    use hyperme_core::meeting_store::{
+        Had, MeetingCleanup, MeetingStore, NewMeeting, ReadSide, Sound, StartedBy, Step,
+    };
     use tauri::Listener;
 
     use super::*;
@@ -214,5 +234,63 @@ mod tests {
         };
         host.changed(&MeetingId("m1".into()));
         assert_eq!(*heard.lock().unwrap(), ["\"meetings\""]);
+    }
+
+    /// AC-16, AC-17: with the switch on, a launch opens the store, deletes the sound of an old
+    /// meeting that was read, and closes one that has no end without touching its sound. With
+    /// nothing that records, Stop says so. No step is left, so no recognizer is asked.
+    #[test]
+    fn the_switch_opens_the_meetings() {
+        let dir = std::env::temp_dir().join(format!("hyperme-app-meetings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sound = dir.join("meetings");
+        std::fs::create_dir_all(&sound).unwrap();
+        let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+        let before = SqliteMeetingStore::open(tasks.clone(), sound.clone()).unwrap();
+        let now = UtcDateTime::now() - UtcDateTime::UNIX_EPOCH;
+        let now_ms = now.whole_milliseconds() as i64;
+        let [old, cut] = [1_000, now_ms].map(|started_ms| {
+            let start = NewMeeting {
+                started_ms,
+                utc_offset_min: 60,
+                started_by: StartedBy::Card,
+                language: "en-US".into(),
+                cleanup: MeetingCleanup::Off,
+                named: None,
+            };
+            let id = before.create(&start, &[]).unwrap();
+            let file = sound_path(&sound, &id, TurnSide::Me);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            // A header and one second of silence.
+            std::fs::write(file, vec![0u8; 44 + 2 * 16_000]).unwrap();
+            id
+        });
+        before.end(&old, 2_000, &[]).unwrap();
+        let run = before.begin(&old, Step::Read, "fake", "fake", false, 3_000);
+        let me = ReadSide {
+            side: TurnSide::Me,
+            had: Had::Words,
+        };
+        let run = run.unwrap().expect("a closed meeting with its sound");
+        let _ = before.save_reading(&run, "en-US", &[me], &[]).unwrap();
+        drop(before);
+
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        app.manage(ConfigFile::new(dir.join("config.toml")));
+        let launch = open(app.handle(), tasks, sound.clone());
+        launch.expect("the store opened").join().unwrap();
+
+        let store = store(app.handle()).expect("the store is managed");
+        let meeting = |id: &MeetingId| store.meeting(id).unwrap().unwrap();
+        assert_eq!(meeting(&old).sound, Sound::Gone);
+        assert!(!sound_path(&sound, &old, TurnSide::Me).exists());
+        assert_eq!(meeting(&cut).ended_ms, Some(now_ms + 1_000));
+        assert_eq!(meeting(&cut).sound, Sound::Kept);
+        assert!(sound_path(&sound, &cut, TurnSide::Me).exists());
+        let meetings = app.state::<Meetings>();
+        let stopped = meetings.inbox.give_and_wait(Input::Stop(cut));
+        assert_eq!(stopped.unwrap_err().message, "Recording is not ready yet.");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

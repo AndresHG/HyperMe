@@ -148,6 +148,10 @@ struct App {
     page: Mutex<Option<Arc<SqliteMeetingStore>>>,
     /// The state of the reading and of the notes each time it was told.
     shown: Mutex<Vec<[Option<StepState>; 2]>>,
+    /// Runs the next time it is told that something changed.
+    told: Mutex<Option<Meanwhile>>,
+    /// The user is asked whether to delete the meeting.
+    waits: AtomicBool,
 }
 
 struct Host(Arc<App>);
@@ -189,6 +193,14 @@ impl StepsHost for Host {
             let shown = [Step::Read, Step::Notes].map(state);
             self.0.shown.lock().unwrap().push(shown);
         }
+        let told = self.0.told.lock().unwrap().take();
+        if let Some(told) = told {
+            told();
+        }
+    }
+
+    fn waits(&self, _: &MeetingId) -> bool {
+        self.0.waits.load(Ordering::SeqCst)
     }
 }
 
@@ -286,6 +298,8 @@ impl Place {
             gate: Mutex::default(),
             page: Mutex::default(),
             shown: Mutex::default(),
+            told: Mutex::default(),
+            waits: AtomicBool::default(),
         });
         let steps = Steps::new(store.clone(), reader.clone(), Host(app.clone()));
         Place {
@@ -500,6 +514,66 @@ async fn a_meeting_that_was_to_be_deleted_runs_no_step() {
     assert_eq!(pressed, Ok(Pressed::NothingToRead));
     assert!(place.reader.languages.lock().unwrap().is_empty());
     assert!(place.asked().is_empty());
+}
+
+/// AC-38 (R-21): the question of Stop and delete opens while the sound is being read. The reading
+/// ends and nothing is sent; when the user keeps the meeting its notes are made.
+#[tokio::test]
+async fn the_question_holds_the_steps_that_run() {
+    let place = Place::new("asked-reading");
+    let id = place.whole();
+    let app = place.app.clone();
+    // The first change is that the reading began.
+    *place.app.told.lock().unwrap() = Some(Box::new(move || {
+        app.waits.store(true, Ordering::SeqCst);
+    }));
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.state(&id, Step::Read), Some(Done));
+    assert_eq!(place.state(&id, Step::Notes), Some(Waiting));
+    assert!(place.asked().is_empty());
+
+    place.app.waits.store(false, Ordering::SeqCst);
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.asked().len(), 1);
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+}
+
+/// AC-38 (R-21): the question opens during the first request of the notes. The second is not made,
+/// and the notes are neither failed nor half made: they are made if the user keeps the meeting.
+#[tokio::test]
+async fn the_question_holds_the_second_request() {
+    let place = Place::new("asked-notes");
+    *place.app.answer.lock().unwrap() = Ok(LOST);
+    let app = place.app.clone();
+    place.meanwhile(move || app.waits.store(true, Ordering::SeqCst));
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.asked().len(), 1);
+    assert_eq!(place.state(&id, Step::Notes), Some(Waiting));
+    assert!(place.store.items(&id).unwrap().is_empty());
+
+    *place.app.answer.lock().unwrap() = Ok(GOOD);
+    place.app.waits.store(false, Ordering::SeqCst);
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.asked().len(), 2);
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+}
+
+/// AC-16: a store that fails as the reading has just begun leaves it as failed, with its button,
+/// and not as running until the next launch.
+#[tokio::test]
+async fn a_store_that_fails_as_the_reading_begins() {
+    let place = Place::new("begin-fails");
+    let id = place.whole();
+    let db = rusqlite::Connection::open(place.dir.join("hyperme.sqlite3")).unwrap();
+    *place.app.told.lock().unwrap() = Some(Box::new(move || {
+        // From here on the meeting cannot be read, and its steps can.
+        let broke = db.execute("UPDATE meeting SET started_ms = 'no number'", []);
+        assert_eq!(broke.unwrap(), 1);
+    }));
+    assert!(place.steps.after(&id).await.is_err());
+    assert_eq!(place.state(&id, Step::Read), Some(Failed));
+    assert!(place.reader.languages.lock().unwrap().is_empty());
 }
 
 /// AC-16: with no language model the sound waits, and is read when the model arrives. The same when

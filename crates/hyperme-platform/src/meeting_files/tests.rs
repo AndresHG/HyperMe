@@ -1045,6 +1045,22 @@ fn stop_waits_for_the_end() {
     assert!(!inbox.shown().unwrap().recording);
 }
 
+/// R-1: when the recorder's thread dies while it records, nothing goes on saying that it does.
+#[test]
+fn a_recorder_that_dies_shows_nothing() {
+    let (mut rig, _) = Rig::recording("loop-dies");
+    let (inbox, waiting) = inbox();
+    inbox.give(Input::Tick).unwrap();
+    let now = ms(rig.now);
+    let recorder = taken(&mut rig);
+    let thread = std::thread::spawn(move || {
+        let dies = |shown: &Shown, _| assert!(!shown.recording, "the test says so");
+        waiting.run(recorder, || now, dies);
+    });
+    assert!(thread.join().is_err(), "it was recording, and died");
+    assert_eq!(inbox.shown(), None);
+}
+
 /// R-7: where nothing can record, a yes is refused, no row is written, and there is nothing for a
 /// sign to show.
 #[test]

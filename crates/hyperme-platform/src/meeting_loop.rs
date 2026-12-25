@@ -93,6 +93,16 @@ impl Inbox {
     }
 }
 
+/// Leaves nothing to be seen when the thread ends, by a panic too: nothing is recorded any more,
+/// and the sign and the page must not say that it is.
+struct Cleared(Seen);
+
+impl Drop for Cleared {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 impl Waiting {
     /// Records from now on, on a thread of its own that ends with the last [`Inbox`]. `now` is the
     /// clock of [`At`]. `on` is called there after each change, so it must not wait for the inbox.
@@ -119,6 +129,7 @@ impl Waiting {
         now: impl Fn() -> At,
         mut on: impl FnMut(&Shown, Vec<Told>),
     ) {
+        let _cleared = Cleared(self.seen.clone());
         let mut waiting = VecDeque::new();
         let mut last = None;
         loop {

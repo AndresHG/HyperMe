@@ -7786,6 +7786,23 @@ test('meeting-stop-and-delete', async ({ page }) => {
   expect(await sent(page, 'meetings_delete')).toEqual([]);
 });
 
+// AC-38 (R-21): a recorder that does not answer in time may still close the meeting, so the question
+// shows all the same, without saying that it stopped, and Keep lets the steps go on.
+test('meeting-stop-and-delete-late', async ({ page }) => {
+  await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [] }));
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_stop = () => Promise.reject('The recording did not answer in time.');
+  });
+  await page.getByRole('button', { name: 'Stop and delete' }).click();
+  const question = page.getByRole('dialog', { name: 'Delete meeting' });
+  await expect(question).toBeVisible();
+  await expect(question).not.toContainText('The recording has stopped.');
+  await expect(page.getByText('The recording did not answer in time.')).toBeVisible();
+  expect(await sent(page, 'meetings_go_on')).toEqual([]);
+  await question.getByRole('button', { name: 'Keep' }).click();
+  await expect.poll(() => sent(page, 'meetings_go_on')).toEqual([{ id: 'm1' }]);
+});
+
 // AC-38 (R-21): leaving the page with that question open, or before it shows, deletes nothing, and
 // the steps go on as after Keep.
 for (const when of ['asked', 'stopping']) {

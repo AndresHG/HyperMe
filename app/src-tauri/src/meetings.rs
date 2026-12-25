@@ -472,7 +472,9 @@ pub fn to_do(item: &Item, title: &str, today: Date, now_ms: i64) -> Result<NewTa
     })
 }
 
-/// The meetings closed by Stop and delete whose question has no answer yet. Their steps wait.
+/// The meetings of Stop and delete whose question has no answer yet. Their steps wait, those that
+/// were running too. One that is left here only waits, until a press, Home closing or the next
+/// launch.
 #[derive(Debug, Default)]
 pub struct Asked(Mutex<HashSet<MeetingId>>);
 
@@ -491,6 +493,21 @@ impl Asked {
 
     pub fn waits(&self, id: &MeetingId) -> bool {
         self.all().contains(id)
+    }
+
+    /// Runs `stop`, with the question of Stop and delete open from before it when it `asks`. It stays
+    /// open when `stop` fails: a recorder that did not answer in time may still close the meeting,
+    /// and nothing is done with it before the user answers.
+    pub fn stop(
+        &self,
+        id: &MeetingId,
+        asks: bool,
+        stop: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if asks {
+            self.ask(id);
+        }
+        stop()
     }
 
     /// The meetings whose steps run now that the recorder said this: those that closed, but for one
@@ -514,14 +531,15 @@ impl Asked {
     }
 
     /// Delete was pressed. That is the answer, also when `delete` fails: closing Home then must
-    /// not send the text of a meeting the user wanted gone.
+    /// not send the text of a meeting the user wanted gone. Steps that run wait until it is done.
     pub fn delete(
         &self,
         id: &MeetingId,
         delete: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
+        let deleted = delete();
         self.answered(id);
-        delete()
+        deleted
     }
 }
 
@@ -739,6 +757,10 @@ mod mac {
     /// Runs what was pressed, in a task of its own: closing the page does not cut it.
     async fn press(app: &AppHandle, id: MeetingId, what: Press) -> Result<&'static str, String> {
         let runner = runner(app).ok_or(OFF)?;
+        if let Some(meetings) = app.try_state::<Meetings>() {
+            // Whoever presses this keeps the meeting: a question left with no answer has one.
+            meetings.asked.answered(&id);
+        }
         let run = tauri::async_runtime::spawn(async move {
             match what {
                 Press::Read => runner.read_again(&id).await,
@@ -796,14 +818,10 @@ mod mac {
     pub fn meetings_stop(app: AppHandle, id: String, asks: bool) -> Result<(), String> {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
         let id = MeetingId(id);
-        if asks {
-            meetings.asked.ask(&id);
-        }
         // The steps of one that closes with no question open begin as the recorder tells of it.
-        let stopped = meetings.inbox.give_and_wait(Input::Stop(id.clone()));
-        if stopped.is_err() {
-            meetings.asked.answered(&id);
-        }
+        let stopped = meetings.asked.stop(&id, asks, || {
+            meetings.inbox.give_and_wait(Input::Stop(id.clone()))
+        });
         changed(&app);
         stopped.map_err(words)
     }
@@ -1011,7 +1029,10 @@ mod tests {
             kind: ErrorKind::Device,
             message: "no".into(),
         };
-        let failed = asked.delete(&pressed, || Err(error.clone()));
+        let failed = asked.delete(&pressed, || {
+            assert!(asked.waits(&pressed), "its steps wait while it is deleted");
+            Err(error.clone())
+        });
         assert_eq!(failed, Err(error));
         assert_eq!(asked.left(), HashSet::from([left]));
     }
@@ -1034,6 +1055,25 @@ mod tests {
         let told = [closed(&sign), Told::AskDelete(sign.clone())];
         assert!(asked.to_run(&told).is_empty());
         assert_eq!(asked.left(), HashSet::from([page, sign]));
+    }
+
+    /// AC-38 (R-21): Stop and delete that the recorder did not answer in time keeps its question
+    /// open, so when the recorder closes the meeting after all nothing is read or sent.
+    #[test]
+    fn a_stop_that_comes_late_still_asks() {
+        let id = MeetingId("m1".into());
+        let asked = Asked::default();
+        let late = Error {
+            kind: ErrorKind::Device,
+            message: "late".into(),
+        };
+        let stopped = asked.stop(&id, true, || Err(late.clone()));
+        assert_eq!(stopped, Err(late));
+        let closed = Told::Closed(Ended {
+            meeting: Some(id.clone()),
+            why: Why::Stopped,
+        });
+        assert!(asked.to_run(&[closed]).is_empty());
     }
 
     /// AC-19: between Stop and the start of the reading the page shows it as being read, so it is

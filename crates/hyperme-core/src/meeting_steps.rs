@@ -19,6 +19,7 @@
 
 use std::collections::HashSet;
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -103,8 +104,9 @@ pub trait StepsHost: Send + Sync {
 
     /// The settings of this moment.
     fn config(&self) -> Result<Arc<Config>, Error>;
-    /// The model of exactly this service, with its key and no fallback. No real one before issue
+    /// The model of exactly this service, with its key and no fallback. No real one without issue
     /// 1407: the HTTP client must not take a proxy from the environment for a server on this Mac.
+    /// It is written, and waits for its turn on a Mac (pull request 1443).
     fn model(&self, task: &ResolvedTask) -> Result<Self::Model, Error>;
     /// The user's name.
     fn me(&self) -> String;
@@ -115,6 +117,11 @@ pub trait StepsHost: Send + Sync {
     fn changed(&self, id: &MeetingId);
     /// The tokens of one answer, in and out.
     fn used(&self, _task: &ResolvedTask, _input: u64, _output: u64) {}
+    /// Whether the user is being asked if this meeting is to be deleted. Until the answer no step
+    /// begins and no request goes out; after a yes to keep it, [`Steps::after`] goes on.
+    fn waits(&self, _: &MeetingId) -> bool {
+        false
+    }
 }
 
 /// What came of a press. How the step ended is in the store.
@@ -234,6 +241,9 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
     /// Runs the next step that is due. `true` when there may be another: also the same one, when
     /// the meeting changed while it ran.
     async fn next(&self, id: &MeetingId) -> Result<bool, Error> {
+        if self.host.waits(id) {
+            return Ok(false);
+        }
         for step in [Step::Read, Step::Notes] {
             if !self.due(id, step)? {
                 continue;
@@ -355,14 +365,18 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         };
         self.host.changed(id);
         // The language may have changed while the recognizer answered; from here on it cannot.
-        let Some(meeting) = self.store.meeting(id)? else {
-            return Ok(Pressed::NothingToRead);
+        let heard = match self.store.meeting(id) {
+            Ok(Some(meeting)) => {
+                let heard = self.hear(&meeting).await;
+                heard.map(|(sides, turns)| (meeting.start.language, sides, turns))
+            }
+            Ok(None) => return Ok(Pressed::NothingToRead),
+            Err(e) => Err(e),
         };
-        let language = &meeting.start.language;
-        let heard = self.hear(&meeting).await;
         let why = heard.as_ref().err().map(|e| e.message.clone());
-        let saved = heard
-            .and_then(|(sides, turns)| self.store.save_reading(&run, language, &sides, &turns));
+        let saved = heard.and_then(|(language, sides, turns)| {
+            self.store.save_reading(&run, &language, &sides, &turns)
+        });
         let settled = self.settle(&run, saved);
         if let (Err(_), Some(why)) = (&settled, &why) {
             self.store.say_not_read(id, why)?;
@@ -461,19 +475,28 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         };
         self.host.changed(id);
         let made = self.write(id, press, &task).await;
-        let saved = made.and_then(|notes| self.store.save_notes(&run, &notes));
+        if matches!(made, Ok(None)) && self.by_itself(id, Step::Notes)? {
+            // Not failed: they are made whole if the user keeps the meeting.
+            self.store.wait(id, Step::Notes)?;
+            self.host.changed(id);
+            return Ok(Pressed::Ran);
+        }
+        let saved = made
+            .and_then(|notes| notes.ok_or_else(|| failed("the user is asked whether to delete it")))
+            .and_then(|notes| self.store.save_notes(&run, &notes));
         let settled = self.settle(&run, saved);
         self.host.changed(id);
         settled?;
         Ok(Pressed::Ran)
     }
 
+    /// `None` when a request was held back because [`StepsHost::waits`].
     async fn write(
         &self,
         id: &MeetingId,
         press: Option<&Button>,
         task: &ResolvedTask,
-    ) -> Result<Notes, Error> {
+    ) -> Result<Option<Notes>, Error> {
         let meeting = self
             .store
             .meeting(id)?
@@ -491,6 +514,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
                 .listed_model(&task.provider, &task.model)
                 .is_some_and(|m| m.json_schema),
         };
+        let held_back = AtomicBool::new(false);
         let model = Guarded {
             model: self.host.model(task)?,
             steps: self,
@@ -498,9 +522,15 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             press,
             task,
             turns: &turns,
+            held_back: &held_back,
         };
         let mut used = |input, output| self.host.used(task, input, output);
-        meeting_notes::make(&model, &ask, &mut used).await
+        let made = meeting_notes::make(&model, &ask, &mut used).await;
+        // Whatever `make` says: it keeps the notes of the first request when the second fails.
+        if held_back.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        made.map(Some)
     }
 
     /// The service that may read the text at this moment: by the press, or by itself. One that may
@@ -552,6 +582,7 @@ struct Guarded<'a, S, R, H: StepsHost> {
     press: Option<&'a Button>,
     task: &'a ResolvedTask,
     turns: &'a [Turn],
+    held_back: &'a AtomicBool,
 }
 
 impl<S: MeetingStore, R: MeetingReader, H: StepsHost> LanguageModel for Guarded<'_, S, R, H> {
@@ -568,6 +599,10 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> LanguageModel for Guarded<
         request: &Request<'_>,
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
+        if self.steps.host.waits(self.id) {
+            self.held_back.store(true, Ordering::Relaxed);
+            return Err(failed("the user is asked whether to delete it"));
+        }
         if self.steps.service(self.id, self.press)?.as_ref() != Some(self.task) {
             return Err(failed("the service that may read has changed"));
         }
