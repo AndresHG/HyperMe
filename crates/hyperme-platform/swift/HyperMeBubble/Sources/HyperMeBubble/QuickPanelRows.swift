@@ -21,6 +21,10 @@ enum QuickPanelMotion {
     static let fold: TimeInterval = Tokens.Motion.base
     /// The selection highlight fades out in this long when the panel keys let go of it.
     static let highlightFade: TimeInterval = Tokens.Motion.fast
+    /// A tab's selected segment moves to the new tab in this long, a spring (5.7).
+    static let segment: TimeInterval = Tokens.Motion.base
+    /// The content cross-fades in this long on a switch of tab.
+    static let tabContent: TimeInterval = Tokens.Motion.fast
     /// With Reduce motion heights change at once and the buttons fade in this long.
     static let reducedFade: TimeInterval = 0.1
     /// `--easing`, an ease-out curve.
@@ -115,7 +119,7 @@ final class QuickPanelDoneCircle: QuickPanelButton {
         let box = CGRect(x: 0.75, y: 0.75, width: Self.size - 1.5, height: Self.size - 1.5)
         ring.path = CGPath(ellipseIn: box, transform: nil)
         ring.fillColor = nil
-        ring.strokeColor = Tokens.Color.pillLabelSecondary.cgColor
+        ring.strokeColor = Tokens.Color.labelSecondary.cgColor
         ring.lineWidth = 1.5
         fill.path = CGPath(ellipseIn: box, transform: nil)
         fill.fillColor = Tokens.Color.done.cgColor
@@ -342,13 +346,13 @@ final class QuickPanelRowView: NSView {
         noteLabel.stringValue = row.note ?? ""
         noteLabel.isHidden = row.note == nil || offer != nil
         noteLabel.textColor =
-            isEvent ? Tokens.Color.pillLabel
+            isEvent ? Tokens.Color.label
             : row.warn && !isDictation ? Tokens.Color.orangeText
-            : Tokens.Color.pillLabelSecondary
+            : Tokens.Color.labelSecondary
     }
 
     /// A failed dictation's words are the warning; its time stays quiet.
-    private var titleColor: NSColor { isDictation && row.warn ? Tokens.Color.orangeText : Tokens.Color.pillLabel }
+    private var titleColor: NSColor { isDictation && row.warn ? Tokens.Color.orangeText : Tokens.Color.label }
 
     private func build() {
         setAccessibilityIdentifier("row:" + row.id)
@@ -397,7 +401,7 @@ final class QuickPanelRowView: NSView {
         }
         iconName = row.icon
         let icon = NSImageView(image: quickPanelIcon(row.icon))
-        icon.contentTintColor = Tokens.Color.pillLabelSecondary
+        icon.contentTintColor = Tokens.Color.labelSecondary
         icon.imageScaling = .scaleProportionallyDown
         icon.setAccessibilityElement(false)
         icon.widthAnchor.constraint(equalToConstant: Self.iconSize).isActive = true
@@ -464,7 +468,7 @@ final class QuickPanelRowView: NSView {
         noteLabel.font = .systemFont(ofSize: Tokens.Text.title3, weight: .semibold)
         titleLabel.font = .systemFont(ofSize: Tokens.Text.body, weight: .semibold)
         soonLabel.font = .systemFont(ofSize: Tokens.Text.callout, weight: .medium)
-        soonLabel.textColor = Tokens.Color.pillAccentText
+        soonLabel.textColor = Tokens.Color.accentText
         soonLabel.stringValue = row.soon ?? ""
         soonLabel.isHidden = row.soon == nil
         soonLabel.lineBreakMode = .byTruncatingTail
@@ -553,7 +557,7 @@ func quickPanelButton(_ title: String, style: QuickPanelButtonStyle = .raised) -
     b.isBordered = false
     b.wantsLayer = true
     let fill: NSColor = switch style {
-    case .raised: Tokens.Color.pillRaised
+    case .raised: Tokens.Color.controlBg
     case .primary: Tokens.Color.accentStrong
     case .quiet: .clear
     }
@@ -561,9 +565,9 @@ func quickPanelButton(_ title: String, style: QuickPanelButtonStyle = .raised) -
     b.layer?.cornerRadius = Tokens.Radius.control
     b.font = .systemFont(ofSize: Tokens.Text.callout, weight: style == .quiet ? .regular : .medium)
     b.contentTintColor = switch style {
-    case .raised: Tokens.Color.pillLabel
+    case .raised: Tokens.Color.label
     case .primary: Tokens.Color.onAccent
-    case .quiet: Tokens.Color.pillLabelSecondary
+    case .quiet: Tokens.Color.labelSecondary
     }
     b.setAccessibilityLabel(title)
     b.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightSmall).isActive = true
@@ -597,14 +601,14 @@ final class QuickPanelOfferView: NSStackView {
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("offer:" + offer.rowId)
         question.font = .systemFont(ofSize: Tokens.Text.callout)
-        question.textColor = Tokens.Color.pillLabelSecondary
+        question.textColor = Tokens.Color.labelSecondary
         question.lineBreakMode = .byTruncatingTail
         question.maximumNumberOfLines = 1
         // The row's title (`defaultLow`) truncates before the question does: the user must read
         // what Yes does.
         question.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         keysHint.font = .systemFont(ofSize: Tokens.Text.callout)
-        keysHint.textColor = Tokens.Color.pillLabelSecondary
+        keysHint.textColor = Tokens.Color.labelSecondary
         keysHint.setAccessibilityIdentifier("offer-keys:" + offer.rowId)
         yes.setAccessibilityIdentifier("offer_yes:" + offer.rowId)
         notNow.setAccessibilityIdentifier("offer_no:" + offer.rowId)
@@ -731,7 +735,7 @@ final class QuickPanelRowList: NSView {
         doneLabel.setAccessibilityIdentifier("done-line")
         for label in [plusLabel, dotLabel, doneLabel, clickToChoose] {
             label.font = .systemFont(ofSize: Tokens.Text.callout)
-            label.textColor = Tokens.Color.pillLabelSecondary
+            label.textColor = Tokens.Color.labelSecondary
         }
         plusLabel.setAccessibilityElement(false)
         dotLabel.setAccessibilityElement(false)
