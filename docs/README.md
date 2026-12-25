@@ -135,6 +135,7 @@ Numbers from measurements are in `docs/results/`.
 - `docs/research/2026-12-23-hyper-animations.md`: Hyper's animations: what there is, what other companions do, and what keeps movement from tiring
 - `docs/research/2026-12-24-hyper-agent.md`: Hyper as an agent (0.5): the loop, safety, the model and its run, and handing over to Claude Code or Codex, 24 December 2026
 - `docs/research/2026-12-24-black-dictation-pill.md`: Hyper as the old black pill while dictating: the look, how it would be drawn, what to measure (the look decided as a try, not built), 24 December 2026
+- `docs/research/2026-12-25-black-pill-motion.md`: three animations made for the black pill, beside today's fade (issue 1435, the owner has not chosen), 25 December 2026
 - `docs/research/2026-12-23-mobile.md`: HyperMe on a phone: the moments, what the phone allows, the shapes compared and how it would be built (research only, nothing decided, shelved), 23 December 2026
 - `specs/1037-commands-model/spec.md`: Commands on their own model: a measured split per model, and an automatic default
 - `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper

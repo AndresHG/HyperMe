@@ -161,7 +161,7 @@
       if (kind !== this.face) { this.face = kind; this.hy.innerHTML = `<g transform="scale(${K})">${hyper(kind)}</g>`; }
       const dir = fade ? 0 : this.dir, set = (e, o) => { for (const k in o) e.setAttribute(k, o[k]); };
       const F = this.rect(f), body = { x: this.cx + 25.6, y: F.y, w: 44.8, h: 32 }, visor = { x: this.cx + 30.4, y: this.cy + (44 - POSE[kind].pitch * 3) * K, w: 35.2, h: 24 };
-      const n = this.place.narrow ? (f > .5 ? 5 : 7) : 11, mid = (n - 1) / 2, bx = (i) => F.x + F.w / 2 + (i - mid) * 6;
+      const n = this.place.narrow ? (f > .5 ? 5 : 7) : 11, mid = (n - 1) / 2, mx = dir === 1 || dir === 2 ? lerp(this.cx + 48, F.x + F.w / 2, u) : F.x + F.w / 2, bx = (i) => mx + (i - mid) * 6;   // at an edge the bars travel with the opening
       const home = { x: this.cx + at.x * K, y: this.cy + at.y * K }, seat = { x: F.x + 18, y: F.y + 16 };
       let R = F, op = 1, dot = home, dotR = 4.8, shown = u;
       if (dir === 0) op = u;
@@ -184,7 +184,7 @@
       // The red dot of the pill, and Hyper's own: one dot where the way joins them, two that cross-fade where it does not.
       const go = part(f, 0, .5), k = 1 + .3 * beat * (dir === 3 ? 1 : 0);
       let dx = dot.x, dy = dot.y, dr = dotR, dop = 1 - go;
-      if (dir !== 3) { const swap = u >= .5; dx = swap ? seat.x : home.x; dy = swap ? seat.y : home.y; dr = swap ? 4 : 4.8; dop = dir === 0 ? (swap ? u : 1 - u) : swap ? part(u, .6, .95) * (1 - go) : 1 - part(u, 0, .45); if (dir === 0 && swap) dop *= 1 - go; }
+      if (dir !== 3) { const swap = u >= .5; dx = swap ? seat.x : home.x; dy = swap ? seat.y : home.y; dr = swap ? 4 : 4.8; dop = dir === 0 ? (swap ? u : 1 - u) : swap ? part(seat.x - R.x, 11, 17) * (1 - go) : 1 - part(u, 0, .45); if (dir === 0 && swap) dop *= 1 - go; }
       this.d.setAttribute('transform', `translate(${dx} ${dy})`); this.d.style.opacity = dop; this.dc.setAttribute('r', dr * k);
       const seated = dir === 3 ? u > .9 : u >= .5; this.dc.setAttribute('fill', seated ? '#ff4d4f' : red && dir ? 'url(#dotR)' : 'url(#dot)'); this.dg.setAttribute('fill', red && dir ? 'url(#dotGlowR)' : 'url(#dotGlow)'); this.dg.style.opacity = seated ? 0 : 1;
       // Hands-free: the buttons take their final place at once and only come up in place.
