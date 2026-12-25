@@ -1510,7 +1510,7 @@ fn the_task_waits_for_the_servers() {
     let asked = feed(&mut agent, &lines(RUN)[0]);
     let question = json!({"type": "control_request", "request_id": "servers",
         "request": {"subtype": "mcp_status"}});
-    assert_eq!(sent(&asked), [question.clone()]);
+    assert_eq!(sent(&asked), std::slice::from_ref(&question));
     assert_eq!(asked[1..], [Effect::Wake(BETWEEN)]);
     // No second question while the first has no answer.
     assert_eq!(agent.woken(), [Effect::Wake(BETWEEN)]);

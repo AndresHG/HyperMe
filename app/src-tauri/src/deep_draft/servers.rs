@@ -106,7 +106,7 @@ impl Found {
         let answers: BTreeMap<String, bool> = taken
             .iter()
             .map(|server| {
-                let asked = new.iter().any(|new| *new == server);
+                let asked = new.contains(&server);
                 let answer = if asked {
                     yes
                 } else {
