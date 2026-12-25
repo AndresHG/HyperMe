@@ -1225,6 +1225,18 @@ good_folder() {
       s5_state 1 1 5,0 5 > "$d/after.state"
       printf 'keydown code=0\n' > "$d/keys.txt"
       ;;
+    held)
+      for n in held-caret held-selection; do
+        mkdir -p "$d/$n"
+        cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
+        echo yes > "$d/$n/gone"
+        printf aaa | tee "$d/$n/value-before.txt" > "$d/$n/value-after.txt"
+        : > "$d/$n/keys.txt"
+        printf 'keydown code=49\n' > "$d/$n/plain.txt"
+      done
+      s5_state 1 1 3,0 3 | tee "$d/held-caret/before.state" > "$d/held-caret/after.state"
+      s5_state 1 1 0,2 3 | tee "$d/held-selection/before.state" > "$d/held-selection/after.state"
+      ;;
     outside)
       echo yes > "$d/gone"
       s5_state 1 1 0,0 5 > "$d/after.state"
@@ -1297,6 +1309,18 @@ s5_case 1 "#1107: the letter after Esc not in the fixture's field is red" escape
 s5_case 1 "#1107: the fixture not key after Esc is red" escape panel_esc_back_verdict "s5_state 0 0 5,0 5 > after.state"
 s5_case 1 "#1107: an unread text length is red" escape panel_esc_back_verdict ': > before.state'
 s5_case 1 "#1107: the letter not received by the fixture is red" escape panel_esc_back_verdict ': > keys.txt'
+
+s5_case 0 "#1493: ⌥Space changes nothing in the fixture, with a caret and with a selection" held panel_shortcut_held_verdict
+s5_case 3 "#1493: no panel after ⌥Space is not measured" held panel_shortcut_held_verdict 'rm held-caret/opened.jsonl'
+s5_case 3 "#1493: nothing selected before is not measured" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-selection/before.state'
+s5_case 1 "#1493: a space bar that reached the fixture is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-caret/keys.txt"
+s5_case 1 "#1493: a space typed at the caret is red" held panel_shortcut_held_verdict "printf 'aaa ' > held-caret/value-after.txt"
+s5_case 1 "#1493: a selection replaced by the space is red" held panel_shortcut_held_verdict "printf ' a' > held-selection/value-after.txt"
+s5_case 1 "#1493: a selection lost is red" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-selection/after.state'
+s5_case 1 "#1493: a second ⌥Space that leaves the panel open is red" held panel_shortcut_held_verdict 'rm held-caret/gone'
+s5_case 1 "#1493: the fixture not key after it is red" held panel_shortcut_held_verdict 's5_state 1 0 3,0 3 > held-caret/after.state'
+s5_case 1 "#1493: no log of the fixture's keys is red" held panel_shortcut_held_verdict 'rm held-caret/keys.txt'
+s5_case 1 "#1493: a plain space held back is red" held panel_shortcut_held_verdict ': > held-selection/plain.txt'
 
 s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict
 s5_case 3 "5.5: no panel opened is not measured" outside panel_click_outside_verdict 'rm opened.jsonl'
@@ -1608,6 +1632,7 @@ verdict_for() {
     panel_keys_release) echo panel_keys_release_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
+    panel_shortcut_is_held) echo panel_shortcut_held_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
     panel_click_outside_every_way) echo panel_outside_ways_verdict ;;
     panel_closes_and_opens_again) echo panel_again_verdict ;;

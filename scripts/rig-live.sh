@@ -1269,6 +1269,9 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             second Esc closes the panel; three closes and opens, the box still takes the cursor
 #   escape/   ⌥Space opens the panel with the cursor in the box; Esc gives the keyboard back: a
 #             real letter then lands in the fixture's field (#1107)
+#   held-*/   ⌥Space opens the panel and closes it again; the field's text and its caret
+#             (held-caret) or selection (held-selection) are as before and the fixture received no
+#             space bar; a plain space then reaches it (#1493)
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
 #   again/    eight times, a real click on Hyper and a real Esc at about the same moment, in
 #             either order; a second after, whether the window shows, whether Rust holds the
@@ -1310,7 +1313,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,held-caret,held-selection,outside,again,paste,busy,key} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1432,6 +1435,33 @@ title = \"Water the plants\""; then
       since "$from" > "$d/keys.txt"
     fi
     close_panel
+
+    # #1493: ⌥Space is HyperMe's alone, with a caret in the fixture's field and with text selected.
+    for way in caret selection; do
+      d="$ask_box/held-$way"
+      fx "clear"
+      front
+      "$gesture" type aaa hid
+      sleep 0.5
+      if [ "$way" = selection ]; then fx "select 0 2"; fi
+      fx "value $d/value-before.txt"
+      fixture_state "$d" before
+      from=$(wc -l < "$flog")
+      "$gesture" key option_space hid
+      if until_n 10 panel_read; then
+        cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+        "$gesture" key option_space hid
+        until_n 5 panel_gone && echo yes > "$d/gone"
+        fx "value $d/value-after.txt"
+        fixture_state "$d" after
+        since "$from" > "$d/keys.txt"
+        from=$(wc -l < "$flog")
+        "$gesture" key space hid
+        sleep 1
+        since "$from" > "$d/plain.txt"
+      fi
+      close_panel
+    done
 
     # 5.5: a click outside closes the panel.
     d="$ask_box/outside"
@@ -1706,6 +1736,7 @@ report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
+report_check panel_shortcut_is_held panel_shortcut_held_verdict "$ask_box"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
 report_check panel_click_outside_every_way panel_outside_ways_verdict "$outside_ways"
 report_check panel_draft_follows_hyper draft_follows_verdict "$draft_follows"
