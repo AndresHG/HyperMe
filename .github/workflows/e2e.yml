@@ -10,8 +10,12 @@ name: End to end
 #     without it; a scripted dictation reaches History. Speech and cleanup are loopback stand-ins,
 #     the Keychain is in memory, and the folders are the scenario's own (spec 671, R-27).
 #
-# A workflow of its own: ci.yml has one writer in this version (T-2). Its report goes to the
-# artifact `rig-reports-e2e` in the ledger's format (tests named `e2e::<test>`);
+# Two jobs, each with a Mac of its own, build the same and run one half of the tests each (issue
+# 1496); scripts/rig-e2e-lib.sh says which half a test is in (tests_of).
+#
+# A workflow of its own: ci.yml has one writer in this version (T-2). Its reports go to the
+# artifacts `rig-reports-e2e-1of2` and `rig-reports-e2e-2of2` in the ledger's format (tests named
+# `e2e::<test>`), which reads one without the other as a failed run;
 # `scripts/rig-ledger.sh --from-ci` reads ci.yml's runs only, so until ci.yml calls this file
 # (`workflow_call`) the ledger reads it by hand.
 #
@@ -71,13 +75,21 @@ env:
 
 jobs:
   e2e:
-    name: End to end (macos-26)
+    name: End to end, half ${{ matrix.half }} of 2 (macos-26)
     if: github.event.pull_request.draft != true
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): the embedded driver
     # answers, and a binary started from the job's shell has the runner's grants.
     runs-on: macos-26
-    # 60 with the deep task checks (spec 507): a normal run is to stay under 45, or the job is split.
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      # A red or lost half says nothing about the other, which runs to its end.
+      fail-fast: false
+      matrix:
+        # The halves of scripts/rig-e2e-lib.sh, held to it by scripts/ci-wiring.sh.
+        half: [1, 2]
+    env:
+      HALF: ${{ matrix.half }}
+      REPORTS: e2e-${{ matrix.half }}of2
     defaults:
       run:
         shell: bash
@@ -100,7 +112,7 @@ jobs:
           shared-key: e2e
 
       - name: Report folder for the ledger
-        run: sh scripts/rig-ledger.sh --ci-folder e2e
+        run: sh scripts/rig-ledger.sh --ci-folder "$REPORTS"
 
       - name: Build the rig build with the driver
         id: build
@@ -136,18 +148,18 @@ jobs:
           RIG_READER: ${{ runner.temp }}/reader
         run: |
           status=0
-          bash scripts/rig-e2e.sh target/debug/hyperme "$RUNNER_TEMP/e2e" || status=$?
-          cp "$RUNNER_TEMP/e2e/e2e.tap" target/rig-reports/e2e/e2e.tap
+          bash scripts/rig-e2e.sh target/debug/hyperme "$RUNNER_TEMP/e2e" "$HALF" || status=$?
+          cp "$RUNNER_TEMP/e2e/e2e.tap" "target/rig-reports/$REPORTS/e2e.tap"
           cat "$RUNNER_TEMP/e2e/e2e.tap" >> "$GITHUB_STEP_SUMMARY"
           # Each test passed exactly once, read from the report rather than the script's status.
-          # The list is the script's own ($tests), so a test it adds is checked here with no
-          # change to this file; a list that cannot be read is red (issue 999,
+          # The list is the script's own for this half (tests_of), so a test it adds is checked here
+          # with no change to this file; a list that cannot be read is red (issue 999,
           # scripts/test-e2e-workflow.sh). A test on rig/awaiting-checks.txt must report not ok
           # exactly once instead, and its ok is red (spec 1049, slice 1; e2e_verdict).
-          tests=$(bash -c '. scripts/rig-e2e-lib.sh && printf "%s" "$tests"') || tests=""
+          tests=$(bash -c '. scripts/rig-e2e-lib.sh && tests_of "$HALF"') || tests=""
           [ -n "$tests" ] || { echo "::error::no test list read from scripts/rig-e2e-lib.sh"; status=1; }
           if [ -n "$tests" ]; then
-            verdict=$(bash -c '. scripts/rig-e2e-lib.sh && tap="$1" && e2e_verdict' verdict "$RUNNER_TEMP/e2e/e2e.tap") \
+            verdict=$(bash -c '. scripts/rig-e2e-lib.sh && tests=$(tests_of "$HALF") && tap="$1" && e2e_verdict' verdict "$RUNNER_TEMP/e2e/e2e.tap") \
               || status=1
             while IFS= read -r line; do
               case "$line" in
@@ -159,9 +171,10 @@ jobs:
           exit "$status"
 
       # #1318 AC-4, AC-5: the same build as the installed kind, which alone opens itself again; a
-      # test copy only quits (#750). Also after a red run above: it reads nothing of it.
+      # test copy only quits (#750). Also after a red run above: it reads nothing of it. In the
+      # first half only, whose own tests are the shorter by about its minute.
       - name: HyperMe opens itself again (issue 1318)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.half == 1 }}
         env:
           RIG_READER: ${{ runner.temp }}/reader
           RIG_GESTURE: ${{ runner.temp }}/e2e/gesture
@@ -170,7 +183,7 @@ jobs:
           status=0
           bash scripts/update-test.sh reopen --binary target/debug/hyperme --key "$RUNNER_TEMP/rig-update.key" \
             --signer app/web/node_modules/.bin/tauri --work "$RUNNER_TEMP/reopen" || status=$?
-          cp "$RUNNER_TEMP/reopen/reopen.tap" target/rig-reports/e2e/reopen.tap
+          cp "$RUNNER_TEMP/reopen/reopen.tap" "target/rig-reports/$REPORTS/reopen.tap"
           cat "$RUNNER_TEMP/reopen/reopen.tap" >> "$GITHUB_STEP_SUMMARY"
           echo "HyperMe opens itself again: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -179,13 +192,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-evidence
+          name: e2e-evidence-${{ matrix.half }}of2
           path: |
             ${{ runner.temp }}/e2e/*.tap
             ${{ runner.temp }}/e2e/*.json
             ${{ runner.temp }}/e2e/app.out
             ${{ runner.temp }}/e2e/logs
             ${{ runner.temp }}/e2e/data/google-calls.jsonl
+            ${{ runner.temp }}/e2e/*/data/google-calls.jsonl
             ${{ runner.temp }}/e2e/packets.txt
             ${{ runner.temp }}/e2e/tcpdump.err
             ${{ runner.temp }}/e2e/shots
@@ -204,8 +218,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rig-reports-e2e
-          path: target/rig-reports/e2e
+          name: rig-reports-e2e-${{ matrix.half }}of2
+          path: target/rig-reports/e2e-${{ matrix.half }}of2
           retention-days: 14
           if-no-files-found: error
           overwrite: true

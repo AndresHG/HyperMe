@@ -22,6 +22,7 @@ pub const FINGERPRINT: u64 = {
         include_bytes!("run.rs"),
         include_bytes!("servers.rs"),
         include_bytes!("web.rs"),
+        include_bytes!("../outgoing.rs"),
         include_bytes!("../registry.rs"),
     ]);
     // What each connector may read is written in its preset.
@@ -73,5 +74,7 @@ mod tests {
                 "{name}"
             );
         }
+        // What decides if a call may leave the Mac is shared with the agent, outside the folder.
+        assert!(include_str!("mod.rs").contains("include_bytes!(\"../outgoing.rs\"),"));
     }
 }

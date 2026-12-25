@@ -334,6 +334,24 @@ for wf in release-rehearsal.yml update-test.yml upgrade-fixtures.yml; do
   expect 0 "944 --failed --repo owner/name" "a Mac job of $wf cancelled with no runner"
 done
 
+# Issue 1496, AC-3 and AC-4: End to end is two Mac jobs. One of them lost is re-run by itself
+# (`--failed` leaves the job that passed); lost again it stays red, by its name; and a half whose
+# tests failed is never re-run because the other lost its Mac.
+one="End to end, half 1 of 2 (macos-26)"
+two="End to end, half 2 of 2 (macos-26)"
+fresh; run 948 1 completed .github/workflows/e2e.yml; newest 948 feature%2Fone e2e.yml
+job "$one" success "GitHub Actions 3" 14 macos-26; job "$two" cancelled "" 0 macos-26; jobs 948 1
+answer 948
+expect 0 "948 --failed --repo owner/name" "1496 AC-4 one half of two lost its Mac: re-run" "re-ran $two of run"
+fresh; run 949 2 completed .github/workflows/e2e.yml; newest 949 feature%2Fone e2e.yml
+job "$one" success "GitHub Actions 3" 14 macos-26; job "$two" cancelled "" 0 macos-26; jobs 949 2
+answer 949
+expect 1 "" "1496 AC-3 the same half lost twice stays red, by its name" "$two"
+fresh; run 951 1 completed .github/workflows/e2e.yml; newest 951 feature%2Fone e2e.yml
+job "$one" failure "GitHub Actions 3" 14 macos-26; job "$two" cancelled "" 0 macos-26; jobs 951 1
+answer 951
+expect 0 "" "1496 AC-3 a red half beside a lost one is not re-run" "$one"
+
 # A run cancelled as a whole, by a person or by a newer push, ends `cancelled`; one GitHub gave no
 # runner ends `failure`. The jobs look the same. Two runs cancelled by hand on PR 1220 were
 # re-run on 22 December 2026 (51072978179, 51072977973).
