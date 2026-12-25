@@ -72,7 +72,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   Linear") and the marks as proposed, "Sí, así vale" (20 December 2026, through the coordinator).
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
   [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
-  first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run, the rest is not;
+  first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run; the
+  rules and storage of Remind me later (3a) are built too, with nothing on screen that uses them yet;
+  the rest is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
   - a to-do with a time alerts 10 minutes before, and again at its time if the first got no answer;
   - Later opens the times to put it off, and Esc closes that alert;

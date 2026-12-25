@@ -255,7 +255,7 @@ async fn the_pull_keeps_organiser_and_attendees_apart_and_away_from_models() {
             link: m.url,
         })
         .collect();
-    let sent = day_context("today", date(27), &[], &[(date(27), meetings)]).to_string();
+    let sent = day_context("today", date(27), 0, &[], &[(date(27), meetings)]).to_string();
     assert!(sent.contains("Planning"), "{sent}");
     for private in ["example.test", "Host Person", "Synthetic Me"] {
         assert!(
@@ -499,7 +499,7 @@ async fn mirrored_tasks_follow_their_source() {
                 .unwrap();
         assert_eq!(report.mirrored, 2);
     }
-    let all = tasks.snapshot(date(28), 0).await.unwrap();
+    let all = tasks.snapshot(date(28), 0, 0).await.unwrap();
     assert_eq!(all.len(), 2, "no duplicates: {all:?}");
     let review = all.iter().find(|t| t.title == "Prep the review").unwrap();
     assert_eq!(review.day, Some(date(27)));
@@ -533,7 +533,7 @@ async fn mirrored_tasks_follow_their_source() {
     )
     .await
     .unwrap();
-    let all = tasks.snapshot(date(28), 0).await.unwrap();
+    let all = tasks.snapshot(date(28), 0, 0).await.unwrap();
     assert!(all.iter().all(|t| t.status == Status::Done), "{all:?}");
 }
 
@@ -748,7 +748,7 @@ async fn every_page_of_the_window_reaches_the_cache() {
     ids.sort();
     assert_eq!(ids, ["a0", "a1", "a2", "b0", "b1"]);
     assert_eq!(report.mirrored, 5);
-    let open = tasks.snapshot(date(28), 0).await.unwrap();
+    let open = tasks.snapshot(date(28), 0, 0).await.unwrap();
     assert!(open.iter().all(|t| t.status != Status::Done), "{open:?}");
 }
 
@@ -792,7 +792,7 @@ async fn changed_nothing(
     let error = result.unwrap_err().to_string();
     assert!(error.contains("incomplete"), "{error}");
     assert_eq!(cached_ids(store), ["k0", "k1"]);
-    let all = tasks.snapshot(date(28), 0).await.unwrap();
+    let all = tasks.snapshot(date(28), 0, 0).await.unwrap();
     assert_eq!(all.len(), 2, "{all:?}");
     assert!(all.iter().all(|t| t.status != Status::Done), "{all:?}");
 }
@@ -861,7 +861,7 @@ async fn a_failed_later_page_changes_nothing() {
     let error = mirrored_sync(&failing, &store, &tasks).await.unwrap_err();
     assert!(matches!(error, SyncError::Failed(_)), "{error}");
     assert_eq!(cached_ids(&store), ["k0", "k1"]);
-    let all = tasks.snapshot(date(28), 0).await.unwrap();
+    let all = tasks.snapshot(date(28), 0, 0).await.unwrap();
     assert!(all.iter().all(|t| t.status != Status::Done), "{all:?}");
 }
 

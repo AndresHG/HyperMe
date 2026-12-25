@@ -195,7 +195,7 @@ mod tests {
             let kept = store.add(task("Call the bank")).await.unwrap();
             store.rig_fail_calls(true);
             assert!(store.open().await.is_err());
-            assert!(store.snapshot(today, 0).await.is_err());
+            assert!(store.snapshot(today, 0, 0).await.is_err());
             assert!(store.jobs().await.is_err());
             assert!(store.finish(kept, Finish::Done, 1).await.is_err());
             assert!(store.add(task("Water the plants")).await.is_err());

@@ -72,6 +72,7 @@ impl Alerts {
                 if !std::mem::replace(&mut kept.failing, true) {
                     tracing::warn!("alerts: planned from memory, the task store failed: {e}");
                 }
+                alerts::follow_zone(&mut kept.plan.tasks, now, time);
                 let plan = &kept.plan;
                 let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &plan.rows, time);
                 kept.plan.rows = alerts::reconcile(&plan.rows, &wanted, now);

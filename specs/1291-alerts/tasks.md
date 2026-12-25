@@ -1,7 +1,7 @@
 # Slices: alerts and "Remind me later"
 
 Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
-for. Slice 1 and the first part of slice 2 are planned here; each later one is planned when it is next.
+for. Slices 1, 2a, 3a and 6a are planned here; each later one is planned when it is next.
 
 **Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
 (`feat/1276-hyper-rules`), and merges after it. **1b is built on `feat/1291-alert-at-the-hour`**, on
@@ -146,3 +146,45 @@ HyperMe was opened again.
   blocks its thread. One stopped while it blocks goes on to its end, and the next waits for it.
 - The check: `e2e::a_slow_sync_does_not_hold_alerts`, in the start `slow`, whose calendar answers after
   25 seconds. It has not run on a Mac yet.
+
+## Slice 3: Remind me later
+
+Two pull requests, so the rules can be reviewed while the panel's files are busy. Neither ships before
+2c: a reminder that came with the lid shut would never speak.
+
+| # | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 3a | Storage and rules: when a to-do comes back, which list it is in, which of its moments are planned, what clears a reminder, and the undo | AC-18, AC-19, the `alerts::` checks of AC-17 | 2b |
+| 3b | What the user sees: the choices in Home and the quick panel, the thin line and the list below it, Bring back now, the marks, the lists read again when a reminder comes | AC-12 to AC-16, the E2E test of AC-17 | 2c and 3a |
+
+### 3a, built on `feat/1291-put-off-storage` (24 December 2026)
+
+Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_off`.
+
+- `crates/hyperme-core/src/tasks.rs`: `Reminder`; `Task::put_off` and `Task::bring_back` give the change
+  to write, and `Task::before` what undoes it; `TaskUpdate::given_for` is what a day or a due time given
+  by the user does to the reminder (R-23). `belongs_to`, `order_today` and `order_later` take the time.
+- `crates/hyperme-core/src/alerts.rs`: the *reminder* moment, and what it silences (R-2, R-5).
+  `follow_zone` keeps the local hour of one still ahead (R-15).
+- `crates/hyperme-platform/src/task_store.rs`: `remind_at` and `remind_local` (migration 17, a number that
+  may change: whoever merges second takes the next), `WANTED` with the same rule as `belongs_to`, and the
+  reminder written again when a plan finds another zone.
+- Two cases the spec did not name: **Keep** on a to-do that rolled over many days gives it a day, so it
+  ends the reminder; and a mail or an issue that comes back after it was finished arrives as new, so it is
+  not put off any more.
+
+- A reminder answered near the due time answers the *on time* moment with it, there and then
+  (`alerts::closes`, #1405), so a flight neither repeats that alert nor silences another.
+
+For 3b, from the review of 3a:
+
+- `later_days` in `tasks/today.rs` still groups by day under the Later heading, and has no words for a
+  to-do that comes back today.
+- First #1345: an undo kept as JSON loses "there was no due time", so it could leave a put-off to-do with a
+  due time it never had, and silent.
+- Chat's day (`day_context` in `chat.rs`) still lists a put-off to-do under its day (R-34).
+- On the morning card, a to-do that is back loses its "due 16:00" or "overdue" (`pill.rs`); Home keeps it.
+- After a change of zone, the undo of an older command on a put-off to-do answers "Edited since", since the
+  guard compares the instant.
+- A reminder answered at 15:55 also silences a due time then changed to 16:03, as R-2 is written. Decide
+  whether a due time just given should alert.

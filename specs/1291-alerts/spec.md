@@ -81,7 +81,7 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
 ### What it has to say
 
 - R-1. When an open to-do has a due time, HyperMe shall plan two moments: *ahead*, 10 minutes before, and *on time*.
-- R-2. While a moment of that to-do was answered inside the lead before its due time (its *ahead*, or a reminder), *on time* shall not be planned.
+- R-2. Once *ahead* is answered, *on time* shall not be planned. A reminder answered inside the lead before the due time shall answer *on time* with it, there and then, so a zone change alters neither (#1405).
 - R-3. When a due time is set with less than the lead to go, only *on time* shall alert (R-14).
 - R-4. A put-off to-do shall have one more moment, its *reminder*. A to-do with neither a due time nor a reminder shall have none.
 - R-5. While a to-do is put off, its due moments before the reminder shall not be planned; those after it are. The lead in R-1 to R-3 is the one of the setting (R-62); with "at the
