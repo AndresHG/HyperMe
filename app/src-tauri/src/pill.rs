@@ -5075,6 +5075,7 @@ mod own_card_tests {
     /// Spec 1291 AC-20 (R-7, R-24): ⌘K opens Later, only on an alert with to-dos; the digits are the
     /// card's only while the choices are open, those it offers and no other, and then ↵ does nothing
     /// and Esc goes back; each choice is a row.
+    #[cfg(target_os = "macos")]
     #[test]
     fn later_takes_its_digits_only_while_open() {
         use super::{CARD_ROW, Card, CardAnswer};
