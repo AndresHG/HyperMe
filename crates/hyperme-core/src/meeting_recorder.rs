@@ -288,6 +288,8 @@ struct Open {
     started_ms: i64,
     tracks: Vec<Track>,
     gaps: Vec<Gap>,
+    /// Any side has given a sound that was not zero.
+    any_sound: bool,
     /// The recorder was not called for a while and came back now: until then a missing piece says
     /// nothing of its side.
     awake: At,
@@ -535,6 +537,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                 })
                 .collect(),
             gaps: Vec::new(),
+            any_sound: false,
             awake: self.now,
             _often: self.sense.check_often(),
         });
@@ -556,8 +559,8 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         let closed = self.files.close(cut_from.map(since_start));
         let end = millis(since_start(cut_from.unwrap_or(self.now)));
         let ended_ms = open.started_ms + end;
-        let no_sound = open.tracks.iter().all(|t| t.until == open.start);
-        if why == Why::Fault(Fault::StreamsRefused) && no_sound {
+        // Zeros may have come while macOS's question was on the screen.
+        if why == Why::Fault(Fault::StreamsRefused) && !open.any_sound {
             self.delete(&open.id, ended_ms);
             self.last = None;
             return ended;
@@ -667,6 +670,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         track.until = track.until.max(from + length_of(pcm.len() as u64));
         if let Some(last) = pcm.iter().rposition(|sample| *sample != 0) {
             track.heard = true;
+            open.any_sound = true;
             track.sounded = from + length_of(last as u64 + 1);
         }
         let back = was_lost && !open.lost();

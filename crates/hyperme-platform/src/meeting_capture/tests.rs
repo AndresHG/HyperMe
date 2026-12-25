@@ -19,7 +19,8 @@ struct Script {
     now: At,
     /// Starts of these sides wait for an answer.
     waits: BTreeSet<Side>,
-    refuses: bool,
+    /// What the system says of a side; of one that is not here, that it is allowed.
+    access: BTreeMap<Side, Access>,
     /// A stream does not stop, not even when it is let go.
     clings: bool,
     /// A start fails after its stream has begun.
@@ -58,12 +59,34 @@ impl Fake {
         self.script().now = now;
     }
 
-    /// A block of `length` that comes at `came`.
+    fn says(&self, side: Side, access: Access) {
+        self.script().access.insert(side, access);
+    }
+
+    /// A block of `length` that comes at `came`, as soon as it was captured.
     fn say(&self, stream: usize, came: At, length: Duration, value: f32) {
+        self.say_late(
+            stream,
+            came,
+            Some(came.saturating_sub(length)),
+            length,
+            value,
+        );
+    }
+
+    /// A block of `length` that comes at `came`, and when the system says that it was captured.
+    fn say_late(
+        &self,
+        stream: usize,
+        came: At,
+        captured: Option<At>,
+        length: Duration,
+        value: f32,
+    ) {
         let script = self.script();
         let (feed, _, rate) = &script.feeds[&stream];
         let frames = length.as_millis() as usize * *rate as usize / 1000;
-        feed.put(came, &vec![value; frames], 1);
+        feed.put(came, captured, &vec![value; frames], 1);
     }
 
     fn end(&self, stream: usize) {
@@ -106,6 +129,11 @@ impl Devices for Fake {
         self.script().now
     }
 
+    fn access(&self, side: Side) -> Access {
+        let script = self.script();
+        script.access.get(&side).copied().unwrap_or(Access::Allowed)
+    }
+
     fn start(&self, side: Side, flow: &Flow) -> Result<(FakeStream, Ear), NoStream> {
         let mut script = self.script();
         let number = script.asked;
@@ -123,9 +151,6 @@ impl Devices for Fake {
                 .1
                 .wait(script)
                 .unwrap_or_else(PoisonError::into_inner);
-        }
-        if script.refuses {
-            return Err(NoStream::Refused);
         }
         if script.breaks {
             return Err(NoStream::StillRuns("made to fail".into(), self.is_over()));
@@ -238,6 +263,14 @@ impl Rig {
                 What::Lost | What::Refused => None,
             })
             .collect()
+    }
+
+    /// Where the first silent sample of a side is, and how many of its samples are not silent.
+    fn loud(&self, side: Side) -> (Option<usize>, usize) {
+        let sound = self.sound(side);
+        let all: Vec<i16> = sound.into_iter().flat_map(|(_, pcm)| pcm).collect();
+        let first = all.iter().position(|&s| s == 0);
+        (first, all.iter().filter(|&&s| s != 0).count())
     }
 
     fn samples(&self, side: Side) -> usize {
@@ -467,7 +500,7 @@ fn streams_close_5_seconds_after_the_recorder_was_last_heard_of() {
     rig.mac.answer();
 }
 
-/// AC-4, R-7: the microphone counts as open from before the system is asked until its stream has
+/// AC-5, R-7: the microphone counts as open from before the system is asked until its stream has
 /// really gone, whatever was asked for meanwhile.
 #[test]
 fn it_is_open_for_as_long_as_the_microphone_may_run() {
@@ -552,16 +585,97 @@ fn a_late_stream_is_told_after_a_panic_of_the_keeper() {
     mac.answer();
 }
 
-/// AC-5: a microphone that macOS refuses is told as refused, and not as lost, which would ask
-/// for it again.
+/// AC-36, 6.5: a microphone that macOS already refuses is told as refused, and not as lost, which
+/// would ask for it again. No stream is begun.
 #[test]
 fn a_refused_microphone_is_not_a_lost_one() {
     let mut rig = Rig::new();
-    rig.mac.script().refuses = true;
+    rig.mac.says(Side::Me, Access::Refused);
     rig.capture.open(&rig.session, Side::Me);
     wait("it is told", || rig.count(Side::Me, &What::Refused) == 1);
     wait("nothing is open", || !rig.capture.is_open());
     assert_eq!(rig.count(Side::Me, &What::Lost), 0);
+    assert_eq!(rig.mac.script().asked, 0);
+}
+
+/// AC-36, 6.5: a No to the question about the microphone, which its first stream brings up, is
+/// told as refused too. The zeros of before are not handed on, and fill no queue.
+#[test]
+fn a_no_to_the_question_is_a_refused_microphone() {
+    let mut rig = Rig::new();
+    rig.mac.says(Side::Me, Access::Asked);
+    rig.capture.open(&rig.session, Side::Me);
+    wait("it is asked", || rig.mac.script().feeds.contains_key(&0));
+    rig.mac.say_all(&rig.capture, 0, 1..=30, 100);
+    assert!(rig.capture.is_open());
+    assert!(rig.heard.lock().unwrap().is_empty());
+
+    rig.mac.says(Side::Me, Access::Refused);
+    wait("it is told", || rig.count(Side::Me, &What::Refused) == 1);
+    wait("it closes", || {
+        rig.mac.is_closed(0) && !rig.capture.is_open()
+    });
+    assert_eq!(rig.count(Side::Me, &What::Lost), 0);
+    assert_eq!(rig.samples(Side::Me), 0);
+}
+
+/// 6.5: after a yes to that question the side is asked for again, and its new stream is heard.
+#[test]
+fn a_yes_to_the_question_opens_the_microphone_again() {
+    let mut rig = Rig::new();
+    rig.mac.says(Side::Me, Access::Asked);
+    rig.capture.open(&rig.session, Side::Me);
+    wait("it is asked", || rig.mac.script().feeds.contains_key(&0));
+    rig.mac.says(Side::Me, Access::Allowed);
+    wait("it is lost", || rig.count(Side::Me, &What::Lost) == 1);
+    assert!(rig.mac.is_closed(0));
+    rig.open(Side::Me, 1);
+    rig.mac.say(1, ms(9_700), ms(100), 0.5);
+    wait("it is heard", || rig.samples(Side::Me) == 1600);
+}
+
+/// AC-9, R-16: the meeting closes with that question still on the screen, and the stream with it.
+#[test]
+fn a_question_left_open_holds_no_stream() {
+    let mut rig = Rig::new();
+    rig.mac.says(Side::Me, Access::Asked);
+    rig.capture.open(&rig.session, Side::Me);
+    wait("it is asked", || rig.mac.script().feeds.contains_key(&0));
+    rig.capture.close(rig.session);
+    wait("it closes", || {
+        rig.mac.is_closed(0) && !rig.capture.is_open()
+    });
+}
+
+/// AC-36, 6.5: of system sound macOS says neither that it was refused before nor that the answer to
+/// its question was No. The side opens and gives zeros, which are handed on as sound: nothing says
+/// that it is refused, nor that it is lost.
+#[test]
+fn refused_system_sound_is_only_zeros() {
+    for asks in [false, true] {
+        let mut rig = Rig::new();
+        rig.mac.says(Side::Them, Access::NotKnown);
+        if asks {
+            rig.mac.waits_for(Side::Them);
+            rig.capture.open(&rig.session, Side::Them);
+            rig.asked(1);
+            assert!(rig.heard.lock().unwrap().is_empty());
+            rig.mac.answer();
+            wait("it opens", || {
+                let state = rig.capture.0.state();
+                let mut calls = state.calls.values();
+                calls.any(|call| call.sides[&Side::Them].listening.is_some())
+            });
+        } else {
+            rig.open(Side::Them, 0);
+        }
+        rig.mac.say(0, ms(10_100), ms(100), 0.0);
+        wait("it is handed on", || rig.samples(Side::Them) == 1600);
+        assert_eq!(rig.loud(Side::Them), (Some(0), 0));
+        assert_eq!(rig.count(Side::Them, &What::Refused), 0);
+        assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+        assert!(rig.capture.is_open());
+    }
 }
 
 /// AC-36, 6.5: a queue nobody empties takes no more, and says so; what it took before is whole.
@@ -570,14 +684,14 @@ fn a_full_queue_ends_the_stream_and_keeps_what_it_had() {
     let flow = Flow::default();
     let (feed, mut ear) = queue(1000, &flow);
     for block in 1..=20 {
-        feed.put(ms(block * 100), &[0.5; 100], 1);
+        feed.put(ms(block * 100), None, &[0.5; 100], 1);
     }
     assert!(!flow.has_ended());
-    feed.put(ms(2100), &[0.5; 100], 1);
+    feed.put(ms(2100), None, &[0.5; 100], 1);
     assert!(flow.has_ended());
     assert_eq!(ear.next(None), Some(ms(0)));
     // There is room again, but a hole after it: nothing more is taken.
-    feed.put(ms(2200), &[0.5; 100], 1);
+    feed.put(ms(2200), None, &[0.5; 100], 1);
     let mut left = 0;
     while ear.next(None).is_some() {
         left += ear.block.len();
@@ -616,12 +730,12 @@ fn a_hole_makes_a_new_piece() {
     let (feed, ear) = queue(DEVICE, &flow);
     let mut listening = Listening::new(ear, flow);
     for came in [100, 205, 400] {
-        feed.put(ms(came), &[0.5; 4800], 1);
+        feed.put(ms(came), None, &[0.5; 4800], 1);
     }
     let pieces: Vec<_> = listening
         .pieces(None)
         .into_iter()
-        .map(|(from, pcm)| (from, pcm.len()))
+        .map(|piece| (piece.from, piece.pcm.len()))
         .collect();
     assert_eq!(pieces, [(ms(0), 3200), (ms(300), 1600)]);
 }
@@ -644,13 +758,47 @@ fn dictated_words_are_silent_on_his_side_only() {
     wait("all of it is handed on", || {
         rig.samples(Side::Me) == 16_000 && rig.samples(Side::Them) == 16_000
     });
-    let loud = |side| {
-        let sound = rig.sound(side);
-        let all: Vec<i16> = sound.into_iter().flat_map(|(_, pcm)| pcm).collect();
-        let first = all.iter().position(|&s| s == 0);
-        (first, all.iter().filter(|&&s| s != 0).count())
-    };
     // Silent from 10.2 s to 10.8 s.
-    assert_eq!(loud(Side::Me), (Some(3200), 6400));
-    assert_eq!(loud(Side::Them), (None, 16_000));
+    assert_eq!(rig.loud(Side::Me), (Some(3200), 6400));
+    assert_eq!(rig.loud(Side::Them), (None, 16_000));
+}
+
+/// AC-14, R-23: a microphone that gives its sound a second late. The dictated words are found by
+/// when they were captured, and what was said to the call after them stays.
+#[test]
+fn dictated_words_that_come_late_are_silent() {
+    let mut rig = Rig::new();
+    rig.open(Side::Me, 0);
+    for block in 0..10 {
+        let captured = ms(10_000 + block * 100);
+        rig.mac
+            .say_late(0, captured + ms(1_100), Some(captured), ms(100), 0.5);
+    }
+    rig.dictating.start(ms(10_400));
+    rig.dictating.end(ms(10_500));
+    rig.mac.at(ms(13_000));
+    wait("all of it is handed on", || rig.samples(Side::Me) == 16_000);
+    // Silent from 10.2 s to 10.8 s.
+    assert_eq!(rig.loud(Side::Me), (Some(3200), 6400));
+}
+
+/// AC-14, R-23: with no moment of capture, or one that cannot be, more is left out: a second after
+/// the end of the dictation.
+#[test]
+fn with_no_moment_of_capture_more_is_silent() {
+    for captured in [None, Some(At::ZERO)] {
+        let mut rig = Rig::new();
+        rig.mac.at(ms(20_000));
+        rig.open(Side::Me, 0);
+        for block in 1..=18 {
+            rig.mac
+                .say_late(0, ms(20_000 + block * 100), captured, ms(100), 0.5);
+        }
+        rig.dictating.start(ms(20_400));
+        rig.dictating.end(ms(20_500));
+        rig.mac.at(ms(22_500));
+        wait("all of it is handed on", || rig.samples(Side::Me) == 28_800);
+        // Silent from 20.2 s to 21.5 s.
+        assert_eq!(rig.loud(Side::Me), (Some(3200), 8000));
+    }
 }
