@@ -490,6 +490,21 @@ fn a_hold_can_begin_earlier() {
     assert_eq!(rig.files(&id), ["room.wav"]);
 }
 
+/// AC-7: a piece that repeats sound the file already has adds only what is new.
+#[test]
+fn sound_that_comes_twice_is_kept_once() {
+    let rig = Rig::new("twice");
+    let id = MeetingId("0123456789".into());
+    let mut files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
+    files.begin(&id, &[Side::Me]).unwrap();
+    for (from, to) in [(0, 3_000), (2_000, 4_000)] {
+        let pcm = said(Side::Me, from, to);
+        files.write(Side::Me, ms(from), &pcm).unwrap();
+    }
+    files.close(None).unwrap();
+    assert!(rig.sound(&id, Side::Me) == said(Side::Me, 0, 4_000));
+}
+
 /// AC-8, R-4: the Mac is left: it closes at once, and nothing starts again by itself. What is told
 /// late, from before the next meeting, does not end that one.
 #[test]
@@ -698,6 +713,16 @@ fn a_full_disk() {
     rig.assert_kept(&id, 10_000, 13_900);
 }
 
+/// AC-36, R-9: the real disk says what is free. With no answer, nothing would stop a meeting on a
+/// full one.
+#[cfg(unix)]
+#[test]
+fn the_real_disk_says_what_is_free() {
+    let rig = Rig::new("free");
+    let files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
+    assert!(files.free().is_some_and(|free| free > 1_000_000));
+}
+
 /// 6.5: with the microphone refused it does not start, and leaves nothing.
 #[test]
 fn a_refused_microphone_leaves_nothing() {
@@ -801,6 +826,24 @@ fn a_cut_that_fails_is_made_at_the_next_launch() {
     assert_eq!(rig.store.left_to_do().unwrap(), [id]);
 }
 
+/// AC-6, R-13: closing failed for real, as a held file was not where it should be. Where to cut stays
+/// written down, and the next launch ends the meeting there.
+#[test]
+fn a_close_that_fails_keeps_where_to_cut() {
+    let (mut rig, id) = Rig::recording("close-fails");
+    rig.run(5_000);
+    rig.calls(&[]);
+    rig.run(1_000);
+    std::fs::remove_file(rig.dir.join("meetings").join(&id.0).join("held-me.wav")).unwrap();
+    rig.run(30_000);
+    rig.assert_closed(Why::Unanswered);
+    assert_eq!(rig.ended(&id), None);
+
+    rig.crash();
+    rig.assert_kept(&id, 10_000, 15_000 - CUT);
+    assert_eq!(rig.ended(&id), Some(5_000));
+}
+
 /// 6.5: sound that cannot be written, or a hold that cannot be joined, stops the meeting, which
 /// keeps what it has.
 #[test]
@@ -861,6 +904,52 @@ fn a_row_with_no_folder_is_closed() {
     rig.crash();
     assert_eq!(rig.ended(&id), Some(0));
     assert!(rig.store.left_open().unwrap().is_empty());
+}
+
+/// AC-9: the first launch of all, with no folder yet, has nothing to close and no error.
+#[test]
+fn a_launch_with_no_folder_is_no_error() {
+    let rig = Rig::new("first-launch");
+    let root = rig.dir.join("none");
+    assert_eq!(close_left_open(&root, &*rig.store), Ok(()));
+}
+
+/// AC-6, AC-9: a file that is there and cannot be read is not a file that is missing. The meeting
+/// gets no end, and is closed whole at a launch that can read it. A folder in its place fails so.
+#[test]
+fn a_file_that_cannot_be_read_waits_for_the_next_launch() {
+    for name in [CUT_FROM, "them.wav"] {
+        let (mut rig, id) = Rig::recording("unreadable");
+        rig.run(3_000);
+        let root = rig.dir.join("meetings");
+        let (file, aside) = (root.join(&id.0).join(name), rig.dir.join("aside"));
+        let there = file.exists();
+        if there {
+            std::fs::rename(&file, &aside).unwrap();
+        }
+        std::fs::create_dir(&file).unwrap();
+        assert!(close_left_open(&root, &*rig.store).is_err(), "{name}");
+        assert_eq!(rig.ended(&id), None, "{name}");
+
+        std::fs::remove_dir(&file).unwrap();
+        if there {
+            std::fs::rename(&aside, &file).unwrap();
+        }
+        rig.crash();
+        rig.assert_kept(&id, 10_000, 13_000);
+        assert_eq!(rig.ended(&id), Some(3_000), "{name}");
+    }
+}
+
+/// AC-6, AC-9: held sound that cannot be deleted is told, and the meeting is closed all the same.
+#[test]
+fn a_held_file_that_stays_is_told() {
+    let (mut rig, id) = Rig::recording("held-stays");
+    rig.run(2_000);
+    let root = rig.dir.join("meetings");
+    std::fs::create_dir(root.join(&id.0).join("held-me.wav")).unwrap();
+    assert!(close_left_open(&root, &*rig.store).is_err());
+    assert_eq!(rig.ended(&id), Some(2_000));
 }
 
 /// AC-9, AC-36: killed while a side was lost, the meeting says from when.
