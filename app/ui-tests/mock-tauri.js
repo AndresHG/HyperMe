@@ -283,6 +283,27 @@
   window.__fixtureInsights = fixtures.insights;
   // Calendar's day, for checks that change a field of it (spec 232).
   window.__fixtureCalendar = fixtures.calendar_range;
+  // Week's bars (#1378), as Rust makes them from the days' own lists (`calendar::bars`). `cut` says
+  // which events go on outside the range: { key: { before: true, after: true } }.
+  window.__fixtureBars = (days, cut = {}) => {
+    const bars = [];
+    days.forEach((day, i) =>
+      day.all_day.forEach((e) => {
+        const seen = bars.find((b) => b.key === e.key);
+        if (seen) seen.days = i - seen.first + 1;
+        else bars.push({ key: e.key, title: e.title, first: i, days: 1, before: false, after: false, ...cut[e.key] });
+      }),
+    );
+    const text = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    bars.sort((a, b) => a.first - b.first || b.days - a.days || text(a.title, b.title) || text(a.key, b.key));
+    const free = [];
+    return bars.map(({ title, ...bar }) => {
+      let row = free.findIndex((day) => day <= bar.first);
+      if (row < 0) row = free.length;
+      free[row] = bar.first + bar.days;
+      return { ...bar, row };
+    });
+  };
   // History's first page, for a check that changes it (#370).
   window.__fixtureHomePage = fixtures.home_page;
   // Home's Today, for a check that adds Later's days (#531).
@@ -299,7 +320,12 @@
         window.__mockInvokes.push({ cmd, args });
         const overrides = window.__mockOverrides || {};
         const f = cmd in overrides ? overrides[cmd] : fixtures[cmd];
-        const answer = typeof f === 'function' ? f(args) : structuredClone(f === undefined ? null : f);
+        let answer = typeof f === 'function' ? f(args) : structuredClone(f === undefined ? null : f);
+        // From the lists as a check left them, so changing an event changes its bar.
+        if (cmd === 'calendar_range') {
+          answer = await answer;
+          if (answer?.days && !answer.bars) answer.bars = window.__fixtureBars(answer.days);
+        }
         // A check that needs a few fields of the Settings view changed sets
         // `window.__mockSettingsPatch` (Privacy's provider rows, spec 151 AC-16; the config's
         // unknown keys, #327); every other page keeps the fixture.

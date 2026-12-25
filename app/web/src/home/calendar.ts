@@ -1,7 +1,7 @@
 // Small helpers for the Calendar section (specs/232-calendar): days as `YYYY-MM-DD`, the
 // range a view shows, and the key of an item on the grid. Nothing is stored by the page
 // (spec 98, R-24).
-import type { DayView, GridItem } from '../lib/ipc';
+import type { DayView, EventBar, EventRow, GridItem } from '../lib/ipc';
 
 /** A local day as `YYYY-MM-DD`. */
 export function iso(d: Date): string {
@@ -25,8 +25,9 @@ export function keyOf(item: GridItem): string {
   return item.event ? item.event.key : `task/${item.task?.id ?? ''}`;
 }
 
-/** The key an item is selected by: its day and its key. An event over several days has the same
- * key in each of them, and each copy is a stop of its own for ↑ and ↓ (R-22a). */
+/** The key an item is selected by: its day and its key. A timed event over several days
+ * has the same key in each of them, and each copy is a stop of its own for ↑ and ↓ (R-22a); in Week
+ * an all-day one is one bar, by its first day there (#1378). */
 export function selOf(day: string, item: GridItem): string {
   return `${day}/${keyOf(item)}`;
 }
@@ -97,4 +98,57 @@ export function startShowing(item: { start: number; end: number }, start: number
   if (first < start) return clampStart(first, hours);
   if (last > start + hours) return clampStart(Math.min(first, last - hours), hours);
   return start;
+}
+
+// Week's strip (#1378): an all-day event is one bar over its days, in one row; the tasks take the
+// free rows of their day.
+
+/** The strip's rows. A day that hides something has "+N more" on the last one. */
+export const STRIP_ROWS = 4;
+
+/** An event or task of the strip: its days in the range, and its row, or null when hidden. */
+export interface StripItem {
+  sel: string;
+  item: GridItem;
+  first: number;
+  days: number;
+  row: number | null;
+  /** The event goes on outside the range: the bar is cut at that edge. */
+  before: boolean;
+  after: boolean;
+}
+
+const untimed = (event: EventRow | null, task: GridItem['task']): GridItem => ({ event, task, start: 0, end: 0, column: 0, columns: 1, past: false });
+
+/** Week's strip in the order ↑ and ↓ take it: day by day, what starts there from the top row down,
+ *  then what the day hides, bars first. A bar hidden on one of its days is hidden on all of them.
+ *  Nothing here depends on what is selected. */
+export function stripOf(days: DayView[], bars: EventBar[]): StripItem[] {
+  const last = STRIP_ROWS - 1;
+  const covers = (bar: EventBar, at: number) => bar.first <= at && at < bar.first + bar.days;
+  // Short of room: a bar past the last row, or more tasks than rows the bars leave free.
+  const short = days.map((day, at) => {
+    const here = bars.filter((b) => covers(b, at));
+    const shown = here.filter((b) => b.row <= last).length;
+    return shown < here.length || day.tasks.length > STRIP_ROWS - shown;
+  });
+  const hidden = (bar: EventBar) => bar.row > last || (bar.row === last && short.some((is, at) => is && covers(bar, at)));
+  return days.flatMap((day, at) => {
+    const taken = new Set(bars.filter((b) => covers(b, at) && !hidden(b)).map((b) => b.row));
+    // "+N more" has the last row where the day hides something.
+    if (short[at] || bars.some((b) => covers(b, at) && hidden(b))) taken.add(last);
+    const free = Array.from({ length: STRIP_ROWS }, (_, row) => row).filter((row) => !taken.has(row));
+    const starting = bars.flatMap((bar): StripItem[] => {
+      const event = bar.first === at ? day.all_day.find((e) => e.key === bar.key) : undefined;
+      if (!event) return [];
+      const item = untimed(event, null);
+      return [{ sel: selOf(day.day, item), item, first: at, days: bar.days, row: hidden(bar) ? null : bar.row, before: bar.before, after: bar.after }];
+    });
+    const tasks = day.tasks.map((task, n): StripItem => {
+      const item = untimed(null, task);
+      return { sel: selOf(day.day, item), item, first: at, days: 1, row: free[n] ?? null, before: false, after: false };
+    });
+    const all = [...starting, ...tasks];
+    return [...all.filter((i) => i.row !== null).sort((a, b) => (a.row ?? 0) - (b.row ?? 0)), ...all.filter((i) => i.row === null)];
+  });
 }

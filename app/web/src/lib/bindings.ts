@@ -1946,6 +1946,22 @@ export type EditText = string;
 export type End = "quit" | "restart";
 
 /**
+ *  Where Week draws one all-day event of the range (issue #1378). The event itself is in the
+ *  `all_day` of its first day, by its key.
+ */
+export type EventBar = {
+	key: string,
+	/**  Its first day in `days`, from 0, and how many days it covers there. */
+	first: number,
+	days: number,
+	/**  Its row, from 0, the same on every day. */
+	row: number,
+	/**  It goes on before the range, or after it: the bar is cut at that edge. */
+	before: boolean,
+	after: boolean,
+};
+
+/**
  *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
  *  link, which shows as text and never opens (R-9, AC-5, AC-10).
  */
@@ -1968,7 +1984,10 @@ export type EventRow_Deserialize = {
 	colour: number,
 	/**  "09:00–09:30", or "All day". */
 	time: string,
-	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
+	/**
+	 *  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30", or "Wed 2 Dec – Fri 4
+	 *  Dec, All day".
+	 */
 	when: string,
 	/**  A web link that is a meeting: **Join**. */
 	join: boolean,
@@ -1995,7 +2014,10 @@ export type EventRow_Serialize = {
 	colour: number,
 	/**  "09:00–09:30", or "All day". */
 	time: string,
-	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
+	/**
+	 *  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30", or "Wed 2 Dec – Fri 4
+	 *  Dec, All day".
+	 */
 	when: string,
 	/**  A web link that is a meeting: **Join**. */
 	join: boolean,
@@ -2798,6 +2820,8 @@ export type RangeView_Deserialize = {
 	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
 	title: string,
 	days: DayView_Deserialize[],
+	/**  The all-day events of `days` as bars, by first day, then the longer (issue #1378). */
+	bars: EventBar[],
 	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
 	outside: boolean,
 	/**  Its fetch has answered and is held (or nothing needs fetching). */
@@ -2830,6 +2854,8 @@ export type RangeView_Serialize = {
 	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
 	title: string,
 	days: DayView_Serialize[],
+	/**  The all-day events of `days` as bars, by first day, then the longer (issue #1378). */
+	bars: EventBar[],
 	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
 	outside: boolean,
 	/**  Its fetch has answered and is held (or nothing needs fetching). */
