@@ -289,3 +289,22 @@ async fn quitting_during_the_wait_puts_the_clipboard_back() {
         assert_eq!(board.text().as_deref(), Some(left));
     }
 }
+
+/// #1498 AC-1, AC-2: a dictation that finishes once HyperMe is ending is neither pasted nor
+/// copied: nothing would be left to put the user's clipboard back.
+#[tokio::test]
+async fn nothing_is_pasted_or_copied_once_hyperme_is_ending() {
+    let board = FakeBoard::holding("old");
+    let restores = Restores::default();
+    let (inserter, pasted) = inserter(&board);
+    let mut inserter = inserter.sharing(&restores);
+    restores.put_back_now(&*board);
+    let before = board.change_count();
+
+    assert!(inserter.paste("Dictated text.").await.is_err());
+    assert!(inserter.copy("Dictated text.").await.is_err());
+    inserter.wait_for_restore();
+    assert_eq!(board.text().as_deref(), Some("old"));
+    assert_eq!(board.change_count(), before, "the clipboard was written to");
+    assert!(pasted.lock().unwrap().is_empty(), "a paste was sent");
+}

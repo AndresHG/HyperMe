@@ -173,12 +173,13 @@ pub trait Inserter {
     /// returns its text, or `None` when the clipboard does not change within `wait`. The
     /// clipboard as it was before is kept: the next [`paste`](Self::paste) puts it back after
     /// pasting, or [`restore_clipboard`](Self::restore_clipboard) does (R-20). An inserter that
-    /// cannot copy answers `None`.
+    /// cannot copy answers `None`; an error means the copy was refused, which says nothing about
+    /// what is selected (#1498).
     fn copy_selection(
         &mut self,
         _wait: std::time::Duration,
-    ) -> impl Future<Output = Option<String>> + Send {
-        async { None }
+    ) -> impl Future<Output = Result<Option<String>, Error>> + Send {
+        async { Ok(None) }
     }
 
     /// Puts back the clipboard kept by [`copy_selection`](Self::copy_selection) when the edit
@@ -293,6 +294,16 @@ pub trait History {
     }
     /// The dictation failed; its audio stays for a retry.
     fn failed(&mut self, id: DictationId, message: &str) -> Result<(), Error>;
+    /// Cancelled once recording had ended (#1486): it is offered for Undo, so its audio stays,
+    /// and it is listed as cancelled.
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        self.failed(id, "Cancelled")
+    }
+    /// The Undo of a [`cancelled`](Self::cancelled) dictation is no longer offered. With history
+    /// off nothing is left behind.
+    fn undo_over(&mut self, _id: DictationId) -> Result<(), Error> {
+        Ok(())
+    }
     /// Cancelled, or nothing was heard: the dictation and its audio are deleted.
     fn discard(&mut self, id: DictationId) -> Result<(), Error>;
     /// The saved audio of a dictation, for a retry.

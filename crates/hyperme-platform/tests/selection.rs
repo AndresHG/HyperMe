@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hyperme_core::traits::{Error, Inserter};
-use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, Reach};
+use hyperme_platform::paste::{
+    ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, Reach, Restores,
+};
 
 /// A clipboard in memory, with macOS's change count.
 #[derive(Default)]
@@ -113,7 +115,7 @@ const WAIT: Duration = Duration::from_millis(150);
 #[tokio::test]
 async fn ac5_copy_reads_the_selection_and_the_paste_restores_the_users_clipboard() {
     let (mut inserter, board, log) = inserter(Some("A long selected sentence."));
-    let text = inserter.copy_selection(WAIT).await;
+    let text = inserter.copy_selection(WAIT).await.unwrap();
     assert_eq!(text.as_deref(), Some("A long selected sentence."));
     inserter.paste("Short.").await.unwrap();
     inserter.wait_for_restore();
@@ -128,7 +130,7 @@ async fn ac5_no_change_within_the_wait_is_no_selection_and_touches_nothing() {
     let (mut inserter, board, log) = inserter(None);
     let before = board.change_count();
     let start = Instant::now();
-    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    assert_eq!(inserter.copy_selection(WAIT).await.unwrap(), None);
     let waited = start.elapsed();
     assert!(waited >= WAIT, "{waited:?}");
     assert!(waited < WAIT * 3, "{waited:?}");
@@ -143,7 +145,7 @@ async fn ac5_no_change_within_the_wait_is_no_selection_and_touches_nothing() {
 #[tokio::test]
 async fn an_edit_without_a_paste_puts_the_clipboard_back() {
     let (mut inserter, board, _) = inserter(Some("Selected."));
-    inserter.copy_selection(WAIT).await.unwrap();
+    inserter.copy_selection(WAIT).await.unwrap().unwrap();
     assert_ne!(board.items(), users_items());
     inserter.restore_clipboard();
     assert_eq!(board.items(), users_items());
@@ -153,7 +155,7 @@ async fn an_edit_without_a_paste_puts_the_clipboard_back() {
 #[tokio::test]
 async fn a_clipboard_written_by_another_app_meanwhile_is_left_alone() {
     let (mut inserter, board, _) = inserter(Some("Selected."));
-    inserter.copy_selection(WAIT).await.unwrap();
+    inserter.copy_selection(WAIT).await.unwrap().unwrap();
     board.put(vec![text_item("copied elsewhere")]);
     inserter.restore_clipboard();
     assert_eq!(board.items(), vec![text_item("copied elsewhere")]);
@@ -169,7 +171,7 @@ async fn a_copy_without_text_is_no_selection() {
         log: Log::default(),
     };
     let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_millis(20));
-    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    assert_eq!(inserter.copy_selection(WAIT).await.unwrap(), None);
     assert_eq!(board.items(), users_items());
 }
 
@@ -180,7 +182,7 @@ async fn a_copy_without_text_is_no_selection() {
 #[tokio::test]
 async fn a_late_copy_after_the_wait_is_put_back() {
     let (mut inserter, board, _) = inserter(None);
-    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    assert_eq!(inserter.copy_selection(WAIT).await.unwrap(), None);
     // The app's copy lands now, inside the grace period.
     board.put(vec![text_item("late selection")]);
     let until = Instant::now() + Duration::from_secs(2);
@@ -202,10 +204,48 @@ async fn a_paste_after_the_timeout_is_not_undone() {
     };
     // The paste's own restore waits a second, past the check below.
     let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_secs(1));
-    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    assert_eq!(inserter.copy_selection(WAIT).await.unwrap(), None);
     inserter.paste("Next dictation.").await.unwrap();
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert_eq!(board.items(), vec![text_item("Next dictation.")]);
+}
+
+/// #1565: text copied by hand (Copy on an edited-text card) right after the timeout is not taken
+/// for the app's late copy: it stays.
+#[tokio::test]
+async fn a_copy_after_the_timeout_is_not_undone() {
+    let (mut inserter, board, _) = inserter(None);
+    assert_eq!(inserter.copy_selection(WAIT).await.unwrap(), None);
+    inserter.copy("Card.").await.unwrap();
+    // Past the watch for a late copy.
+    tokio::time::sleep(WAIT * 3).await;
+    assert_eq!(board.items(), vec![text_item("Card.")]);
+}
+
+/// #1565: the same copy while an edit still waits for the app's: it is not read as the selection,
+/// and it stays.
+#[tokio::test]
+async fn a_copy_during_the_wait_is_no_selection() {
+    let board = Board::holding(users_items());
+    let restores = Restores::default();
+    let another = || {
+        let app = App {
+            board: board.clone(),
+            selection: None,
+            log: Log::default(),
+        };
+        ClipboardInserter::new(board.clone(), app, Duration::from_millis(20)).sharing(&restores)
+    };
+    let (mut edit, mut card) = (another(), another());
+    let (selection, copied) = tokio::join!(edit.copy_selection(WAIT), async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        card.copy("Card.").await
+    });
+    copied.unwrap();
+    assert_eq!(selection.unwrap(), None);
+    edit.restore_clipboard();
+    tokio::time::sleep(WAIT * 3).await;
+    assert_eq!(board.items(), vec![text_item("Card.")]);
 }
 
 /// #1390 AC-5: an earlier paste's restore that falls due while an edit waits for the app's copy
@@ -215,7 +255,7 @@ async fn a_restore_due_during_the_copy_is_no_selection() {
     let (mut inserter, board, _) = inserter(None);
     // Its restore is due after 20 ms, well inside the copy's wait.
     inserter.paste("Dictated text.").await.unwrap();
-    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    assert_eq!(inserter.copy_selection(WAIT).await.unwrap(), None);
     assert_eq!(board.items(), users_items());
 }
 
@@ -225,7 +265,7 @@ async fn a_restore_due_during_the_copy_is_no_selection() {
 async fn an_edit_right_after_a_paste_keeps_the_users_clipboard() {
     let (mut inserter, board, _) = inserter(Some("Selected."));
     inserter.paste("Dictated text.").await.unwrap();
-    let text = inserter.copy_selection(WAIT).await;
+    let text = inserter.copy_selection(WAIT).await.unwrap();
     assert_eq!(text.as_deref(), Some("Selected."));
     inserter.paste("Edited.").await.unwrap();
     inserter.wait_for_restore();
@@ -261,7 +301,10 @@ async fn an_unanswered_copy_does_not_cut_an_earlier_pastes_wait_short() {
     let mut inserter = ClipboardInserter::new(board.clone(), app, wait);
     let pasted = Instant::now();
     inserter.paste("Dictated text.").await.unwrap();
-    let copied = inserter.copy_selection(Duration::from_millis(20)).await;
+    let copied = inserter
+        .copy_selection(Duration::from_millis(20))
+        .await
+        .unwrap();
     assert_eq!(copied, None);
     // On a very slow runner the paste's wait may be over: then this moment says nothing.
     if pasted.elapsed() < wait {
@@ -283,8 +326,36 @@ async fn an_edit_puts_back_what_the_user_copied_after_a_paste() {
     let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_secs(60));
     inserter.paste("Dictated text.").await.unwrap();
     board.put(vec![text_item("Copied since.")]);
-    let text = inserter.copy_selection(WAIT).await;
+    let text = inserter.copy_selection(WAIT).await.unwrap();
     assert_eq!(text.as_deref(), Some("Selected."));
     inserter.restore_clipboard();
     assert_eq!(board.items(), vec![text_item("Copied since.")]);
+}
+
+/// #1498 AC-2: a voice edit that starts once HyperMe is ending does not copy the selection.
+#[tokio::test]
+async fn no_selection_is_copied_once_hyperme_is_ending() {
+    let (inserter, board, log) = inserter(Some("Selected."));
+    let restores = Restores::default();
+    let mut inserter = inserter.sharing(&restores);
+    restores.put_back_now(&*board);
+    assert!(inserter.copy_selection(WAIT).await.is_err());
+    assert_eq!(board.items(), users_items());
+    assert!(log.lock().unwrap().is_empty(), "a copy was sent");
+}
+
+/// #1498 AC-3: the end that begins while an edit waits for the copy is a refusal too, not
+/// "nothing selected", and the user's clipboard is put back.
+#[tokio::test]
+async fn an_end_during_the_copy_is_a_refusal() {
+    let (inserter, board, _) = inserter(None);
+    let restores = Restores::default();
+    let mut inserter = inserter.sharing(&restores);
+    let ends = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        restores.put_back_now(&*board);
+    };
+    let (copied, ()) = tokio::join!(inserter.copy_selection(Duration::from_secs(5)), ends);
+    assert!(copied.is_err(), "{copied:?}");
+    assert_eq!(board.items(), users_items());
 }

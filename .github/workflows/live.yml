@@ -118,6 +118,9 @@ jobs:
             cargo build -p hyperme-app --features rig,custom-protocol --locked
           swiftc -O rig/fixture/Fixture.swift -o "$RUNNER_TEMP/fixture"
           swiftc -O rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
+          # HyperMe's key filter alone, for live::closing_keys_lose_no_click (#1559).
+          cargo build -p hyperme-platform --example card_keys_hold --locked \
+            || echo "card_keys_hold did not build: only its own check is red"
           # The budget report (design 4.1), found by scripts/sample-lib.sh in target/debug.
           cargo build -p hyperme-quality --locked
           echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"

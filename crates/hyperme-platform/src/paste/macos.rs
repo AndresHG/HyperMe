@@ -176,8 +176,8 @@ pub fn inserter() -> ClipboardInserter<MacPasteboard, CmdV> {
     ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER).sharing(&RESTORES)
 }
 
-/// Puts the user's clipboard back now if a paste is still waiting to: HyperMe is about to end
-/// (#1390 AC-6).
+/// Puts the user's clipboard back now if a paste is still waiting to, and pastes and copies
+/// nothing more: HyperMe is about to end (#1390 AC-6, #1498).
 pub fn put_back_now() {
     RESTORES.put_back_now(&MacPasteboard);
 }
