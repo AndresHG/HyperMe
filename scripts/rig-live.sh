@@ -274,7 +274,8 @@ finish() {
   fi
   exit 0
 }
-trap 'stop; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null' EXIT
+reduced_motion=""
+trap 'stop; [ -n "$reduced_motion" ] && defaults write com.apple.universalaccess reduceMotion -bool false 2> /dev/null; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null' EXIT
 
 # start_app <name> <scenario text>: starts the rig build with its scenario and the driver's
 # session; fails when the driver did not answer in 60 s.
@@ -2251,7 +2252,9 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
     until_n 30 done_over "$was" || say "#   run 2i: the full-screen dictation not done in 30 s"
   else
     say "#   run 2i: the fixture did not fill the screen in 10 s"
+    # One asked for while it still changes can be lost.
     fx "fullscreen off"
+    until_n 6 fixture_is windowed || { fx "fullscreen off"; until_n 6 fixture_is windowed || true; }
   fi
   pill_ended "$work/windows.tsv"
 
@@ -2305,7 +2308,10 @@ else
   say "#   run 2i: the rig build's driver did not answer in 60 s, or no Hyper on screen 30 s later"
 fi
 stop
-# AC-5 again with Reduce motion on, which the app reads as it starts. Put back whatever happens.
+# AC-5 again with Reduce motion on, which the app reads as it starts; the exit trap puts it back too.
+# Hyper from his own place again: AC-8 left him at the right edge, where the pill slides over him.
+rm -f "$data_dir/bubble-place.json"
+reduced_motion=yes
 defaults write com.apple.universalaccess reduceMotion -bool true 2> "$pills/reduce.txt" \
   || say "#   run 2i: Reduce motion could not be turned on: $(head -1 "$pills/reduce.txt")"
 if HYPERME_NO_WALKTHROUGH=1 start_app black-pill-reduced "$pill_scenario" && until_n 30 bubble_up; then
@@ -2318,6 +2324,7 @@ else
 fi
 stop
 defaults write com.apple.universalaccess reduceMotion -bool false 2> /dev/null || true
+reduced_motion=""
 data_dir=""
 report_check black_pill_held black_pill_verdict held "$look" "$pill_pid" "$pills/held"
 report_check black_pill_buttons black_pill_verdict buttons "$look" "$pill_pid" "$pills/buttons" "$cleaned"

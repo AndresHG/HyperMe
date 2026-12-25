@@ -111,6 +111,13 @@ jobs:
           killall WindowManager || true
           echo "Click wallpaper to reveal desktop: $(defaults read com.apple.WindowManager EnableStandardClickToShowDesktop) (0 = only in Stage Manager)" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The black pill's checks tap Fn twice quickly, and HyperMe only listens to that key: macOS
+      # still does its own Globe action, which could take the fixture's keyboard.
+      - name: Nothing of macOS's own on the Globe key
+        run: |
+          defaults write com.apple.HIToolbox AppleFnUsageType -int 0
+          echo "Globe key: $(defaults read com.apple.HIToolbox AppleFnUsageType) (0 = do nothing)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Build the rig build with the driver, the fixture and the gesture helper
         run: |
           start=$(date +%s)
