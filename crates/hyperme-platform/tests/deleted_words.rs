@@ -81,6 +81,9 @@ fn event(id: &str, title: &str, guest: &str) -> Event {
             address: None,
             name: Some(guest.into()),
         }],
+        popups: None,
+        response: None,
+        kind: None,
     }
 }
 
