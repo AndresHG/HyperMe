@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hyperme_core::traits::{Error, Inserter};
-use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, Pasteboard, Reach, Restores};
+use hyperme_platform::paste::{
+    CONCEALED, ClipboardInserter, Item, Keystrokes, Pasteboard, Reach, Restores,
+};
 
 /// A clipboard in memory: its items and macOS's change count.
 #[derive(Default)]
@@ -61,7 +63,8 @@ impl Pasteboard for FakeBoard {
         Ok(self.change_count())
     }
 
-    fn restore(&self, items: &[Item]) -> Result<(), Error> {
+    fn restore(&self, items: &[Item], reach: Reach) -> Result<(), Error> {
+        self.reaches.lock().unwrap().push(reach);
         let mut state = self.state.lock().unwrap();
         state.0 += 1;
         state.1 = items.to_vec();
@@ -199,6 +202,27 @@ async fn only_what_is_pasted_stays_on_this_mac() {
     inserter.copy("Copied, not pasted.").await.unwrap();
     let reaches = board.reaches.lock().unwrap().clone();
     assert_eq!(reaches, [Reach::ThisMac, Reach::Nearby]);
+}
+
+/// #1473 AC-1, AC-3: a password goes back for this Mac only, with its mark; anything else the
+/// user had copied goes back as they copied it.
+#[tokio::test]
+async fn only_a_password_is_put_back_for_this_mac_only() {
+    for (mark, reach) in [
+        (CONCEALED, Reach::ThisMac),
+        ("org.nspasteboard.source", Reach::Nearby),
+    ] {
+        let board = FakeBoard::holding("copied before");
+        // The mark may be on any item, and hold nothing.
+        let marked = vec![(mark.to_owned(), Vec::new())];
+        board.state.lock().unwrap().1.push(marked);
+        let before = board.items();
+        let (mut inserter, _) = inserter(&board);
+        inserter.paste("Dictated.").await.unwrap();
+        inserter.wait_for_restore();
+        assert_eq!(board.items(), before);
+        assert_eq!(board.reaches.lock().unwrap().last(), Some(&reach), "{mark}");
+    }
 }
 
 /// #1390 AC-1: an app too busy to answer the paste shortcut at once, which reads the clipboard

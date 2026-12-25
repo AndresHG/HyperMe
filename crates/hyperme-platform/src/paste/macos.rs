@@ -20,7 +20,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSData, NSPoint, NSString};
 
 use super::{
-    ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, RESTORE_AFTER, Reach, Restores,
+    CONCEALED, ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, RESTORE_AFTER, Reach,
+    Restores,
 };
 
 /// Types that ask clipboard managers not to record our temporary write (nspasteboard.org).
@@ -66,21 +67,30 @@ fn items_of(board: &NSPasteboard) -> Vec<Item> {
             item.types()
                 .iter()
                 .filter_map(|kind| {
-                    let data = item.dataForType(&kind)?;
-                    Some((kind.to_string(), data.to_vec()))
+                    let data = item.dataForType(&kind).map(|data| data.to_vec());
+                    let kind = kind.to_string();
+                    // MacPass adds the mark without data; losing it would show a password to
+                    // clipboard managers and other devices (#1473).
+                    let empty = (kind == CONCEALED).then(Vec::new);
+                    Some((kind, data.or(empty)?))
                 })
                 .collect()
         })
         .collect()
 }
 
-fn write_text_to(board: &NSPasteboard, text: &str, reach: Reach) -> Result<i64, Error> {
-    // Lasts until the next `clearContents` or `prepareForNewContents`, by anyone, so it never
-    // holds for what the user copies later or for what is put back (`NSPasteboard.h`).
+/// Empties the pasteboard for contents that `reach` says who may paste. It lasts until the next
+/// `clearContents` or `prepareForNewContents`, by anyone, so never for what the user copies
+/// later (`NSPasteboard.h`).
+fn empty_for(board: &NSPasteboard, reach: Reach) {
     board.prepareForNewContentsWithOptions(match reach {
         Reach::ThisMac => NSPasteboardContentsOptions::CurrentHostOnly,
         Reach::Nearby => NSPasteboardContentsOptions::empty(),
     });
+}
+
+fn write_text_to(board: &NSPasteboard, text: &str, reach: Reach) -> Result<i64, Error> {
+    empty_for(board, reach);
     let item = NSPasteboardItem::new();
     let mut ok = item.setString_forType(&NSString::from_str(text), &NSString::from_str(PLAIN_TEXT));
     for marker in MARKERS {
@@ -92,8 +102,8 @@ fn write_text_to(board: &NSPasteboard, text: &str, reach: Reach) -> Result<i64, 
     Ok(board.changeCount() as i64)
 }
 
-fn put_items_on(board: &NSPasteboard, items: &[Item]) -> Result<(), Error> {
-    board.clearContents();
+fn put_items_on(board: &NSPasteboard, items: &[Item], reach: Reach) -> Result<(), Error> {
+    empty_for(board, reach);
     if items.is_empty() {
         return Ok(());
     }
@@ -127,8 +137,8 @@ impl Pasteboard for MacPasteboard {
         write_text_to(&general(), text, reach)
     }
 
-    fn restore(&self, items: &[Item]) -> Result<(), Error> {
-        put_items_on(&general(), items)
+    fn restore(&self, items: &[Item], reach: Reach) -> Result<(), Error> {
+        put_items_on(&general(), items, reach)
     }
 }
 
@@ -265,7 +275,7 @@ mod tests {
             ],
             vec![(PLAIN_TEXT.to_owned(), b"a second item".to_vec())],
         ];
-        put_items_on(&board, &users).unwrap();
+        put_items_on(&board, &users, Reach::Nearby).unwrap();
         let saved = items_of(&board);
 
         let ours = write_text_to(&board, "invented words", Reach::ThisMac).unwrap();
@@ -273,11 +283,37 @@ mod tests {
         let text = board.stringForType(&NSString::from_str(PLAIN_TEXT));
         assert_eq!(text.unwrap().to_string(), "invented words");
 
-        put_items_on(&board, &saved).unwrap();
+        put_items_on(&board, &saved, Reach::Nearby).unwrap();
         assert_eq!(items_of(&board), saved);
         for (item, kinds) in users.iter().zip(&saved) {
             assert!(item.iter().all(|kind| kinds.contains(kind)));
         }
         board.clearContents();
+    }
+
+    /// #1473 AC-2: the mark a password manager sets, with no data (MacPass) or an empty text
+    /// (Strongbox, Bitwarden), is still there after a paste, with the password.
+    #[test]
+    fn a_password_keeps_its_mark_when_it_is_put_back() {
+        let mark = NSString::from_str(CONCEALED);
+        for with_data in [false, true] {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            write_text_to(&board, "not a real password", Reach::ThisMac).unwrap();
+            if with_data {
+                board.setString_forType(&NSString::from_str(""), &mark);
+            } else {
+                board.setData_forType(None, &mark);
+            }
+            let saved = items_of(&board);
+
+            write_text_to(&board, "invented words", Reach::ThisMac).unwrap();
+            put_items_on(&board, &saved, Reach::ThisMac).unwrap();
+
+            let types = board.types().unwrap();
+            assert!(types.containsObject(&mark), "with data: {with_data}");
+            let text = board.stringForType(&NSString::from_str(PLAIN_TEXT));
+            assert_eq!(text.unwrap().to_string(), "not a real password");
+            board.clearContents();
+        }
     }
 }

@@ -58,7 +58,7 @@ impl Pasteboard for Board {
         self.put(vec![text_item(text)]);
         Ok(self.change_count())
     }
-    fn restore(&self, items: &[Item]) -> Result<(), Error> {
+    fn restore(&self, items: &[Item], _: Reach) -> Result<(), Error> {
         self.put(items.to_vec());
         Ok(())
     }

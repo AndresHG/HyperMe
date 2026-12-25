@@ -21,7 +21,7 @@ pub type Item = Vec<(String, Vec<u8>)>;
 /// contents to the other ones nearby (Universal Clipboard).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
-    /// Words that are there only for the moment of a paste.
+    /// Words that are there only for the moment of a paste, and a password put back.
     ThisMac,
     /// Words left there for the user, as anything they copy is.
     Nearby,
@@ -36,9 +36,9 @@ pub trait Pasteboard: Send + Sync + 'static {
     /// Replaces the contents with `text`, for the devices `reach` says; returns the change count
     /// after the write.
     fn write_text(&self, text: &str, reach: Reach) -> Result<i64, Error>;
-    /// Replaces the contents with `items` (none leaves the clipboard empty). As with
-    /// [`Reach::Nearby`], the other devices may paste them.
-    fn restore(&self, items: &[Item]) -> Result<(), Error>;
+    /// Replaces the contents with `items` (none leaves the clipboard empty), for the devices
+    /// `reach` says.
+    fn restore(&self, items: &[Item], reach: Reach) -> Result<(), Error>;
 }
 
 /// Sends the paste shortcut, and the copy shortcut, to the frontmost app.
@@ -66,6 +66,9 @@ fn plain_text(items: &[Item]) -> Option<String> {
 
 /// The plain-text type, `NSPasteboardTypeString`.
 pub const PLAIN_TEXT: &str = "public.utf8-plain-text";
+
+/// The type password managers add to what they copy (nspasteboard.org). It may hold no data.
+pub const CONCEALED: &str = "org.nspasteboard.ConcealedType";
 
 /// How often the copy fallback looks at the clipboard while it waits (spec 151, design.md).
 const COPY_POLL: Duration = Duration::from_millis(10);
@@ -118,12 +121,17 @@ impl Restores {
     }
 }
 
+/// Gives the user back what they had copied.
+fn give_back(items: &[Item], board: &impl Pasteboard) {
+    let _ = board.restore(items, Reach::Nearby);
+}
+
 /// AC-13: if anything else wrote to the clipboard, it is left alone.
 fn put_back(pending: Option<Pending>, board: &impl Pasteboard) {
     if let Some(p) = pending
         && board.change_count() == p.ours
     {
-        let _ = board.restore(&p.saved);
+        give_back(&p.saved, board);
     }
 }
 
@@ -266,7 +274,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 }
                 let mut state = restores.lock();
                 if state.late.take_if(|late| *late == token).is_some() && changed {
-                    let _ = board.restore(&saved);
+                    give_back(&saved, &*board);
                 }
             });
     }
