@@ -802,7 +802,19 @@ async function historyScroller(page, words = WIDE) {
     };
     const scroll = (y) => { const from = d.get.call(main); d.set.call(main, y); if (d.get.call(main) !== from) window.__asked = performance.now(); };
     window.__scrollBy = (by) => scroll(d.get.call(main) + by);
-    window.__scrollTo = async (y) => { const heard = window.__heard.length; scroll(y); await ready(heard); };
+    // A jump: the page must hear it first. On a busy machine's first start the browser told it up to
+    // 2.2 s late (#1468), and the list draws the new place's rows only then.
+    window.__scrollTo = async (y) => {
+      const heard = window.__heard.length;
+      const from = d.get.call(main);
+      scroll(y);
+      const start = performance.now();
+      while (d.get.call(main) !== from && window.__heard.length === heard) {
+        if (performance.now() - start > 5000) throw new Error('the page never heard the jump');
+        await frame();
+      }
+      await ready(heard);
+    };
     window.__scrollUp = async (by, until) => {
       const seen = [];
       // The step before, if it was late with rows far above the view only, and nothing moved.
