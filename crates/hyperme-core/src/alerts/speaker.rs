@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use time::UtcDateTime;
 
-use super::{Airtime, Conditions, May, Row, State, View, close, may_say, task_of, view};
+use super::{
+    Airtime, Conditions, LEFT_ALONE, May, Place, Row, State, View, close, may_say, task_of, view,
+};
 use crate::sync::Meeting;
 use crate::tasks::Task;
 
@@ -157,7 +159,12 @@ impl Speaker {
         let again = if shows.is_empty() {
             // What Hyper is about to show may come to nothing, and then nothing else asks.
             let held = conditions.working && !conditions.away && !waiting.is_empty();
-            held.then_some(LOOK_AGAIN)
+            held.then_some(LOOK_AGAIN).or_else(|| {
+                // Behind a card or a Draft: when it will have been left alone long enough (R-6).
+                let (left, alone) = left_alone(conditions)?;
+                view(&rows, tasks, meetings, up, may_say(&alone), now.at)?;
+                Some(left)
+            })
         } else if up.is_empty() || self.alone_since.is_some() {
             Some(LOOK_AGAIN)
         } else {
@@ -188,6 +195,18 @@ impl Speaker {
     pub fn looked(&mut self) -> Vec<String> {
         std::mem::take(&mut self.shown)
     }
+}
+
+/// How long until the card or the Draft on screen gives way, and what is true then. `None` when
+/// time alone does not make it.
+fn left_alone(now: &Conditions) -> Option<(Duration, Conditions)> {
+    let mut alone = *now;
+    let (Place::Card { untouched } | Place::Draft { untouched, .. }) = &mut alone.place else {
+        return None;
+    };
+    let left = LEFT_ALONE.checked_sub(*untouched)?;
+    *untouched = LEFT_ALONE;
+    Some((left, alone))
 }
 
 /// What a mark is about: the to-do, or the meeting, whichever of its moments it is (#1532).

@@ -83,6 +83,8 @@ struct Mac {
     now: UtcDateTime,
     instant: Instant,
     input: Input,
+    /// When the card or the Draft in the alert's place was last touched.
+    touched: Option<Instant>,
     /// What the alert on screen names, and whether it takes clicks only.
     up: Vec<String>,
     clicks: bool,
@@ -108,6 +110,7 @@ impl Mac {
             now: from,
             instant: Instant::now(),
             input: Input::default(),
+            touched: None,
             up: Vec::new(),
             clicks: false,
             while_away: false,
@@ -129,8 +132,22 @@ impl Mac {
         self.asked.retain(open);
         // Again until nothing changes, as the app does after each show.
         for _ in 0..4 {
+            let mut conditions = self.conditions;
+            if let Some(touched) = self.touched {
+                let left = self.instant - touched;
+                // The alert took its place.
+                conditions.place = match conditions.place {
+                    _ if !self.up.is_empty() => Place::Free,
+                    Place::Card { .. } => Place::Card { untouched: left },
+                    Place::Draft { editing, .. } => Place::Draft {
+                        untouched: left,
+                        editing,
+                    },
+                    place => place,
+                };
+            }
             let now = Now {
-                conditions: self.conditions,
+                conditions,
                 at: self.now,
                 instant: self.instant,
                 input: self.input,
@@ -193,6 +210,12 @@ impl Mac {
             self.marks.retain(|mark| *mark != about(&key));
         }
         self.ask();
+    }
+
+    /// `place` is on screen, touched just now.
+    fn touch(&mut self, place: Place) {
+        self.touched = Some(self.instant);
+        self.set(|c| c.place = place);
     }
 
     fn set(&mut self, change: impl FnOnce(&mut Conditions)) {
@@ -537,4 +560,78 @@ fn held_by_work_it_looks_again() {
     mac.conditions.working = false;
     mac.wait(10);
     assert_eq!(mac.names(), ["Call Ana"]);
+}
+
+const CARD: Place = Place::Card {
+    untouched: Duration::ZERO,
+};
+
+const DRAFT: Place = Place::Draft {
+    untouched: Duration::ZERO,
+    editing: false,
+};
+
+/// AC-11 (R-6), costly failure: a card nobody touched for 2 minutes gives way by itself, to
+/// everything that waits, and one touched meanwhile 2 minutes after that.
+#[test]
+fn a_card_left_alone_gives_way() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+    mac.touch(CARD);
+    assert_eq!(mac.again, None, "nothing waits behind it");
+    mac.wait(60);
+    assert!(mac.up.is_empty());
+    assert_eq!(
+        mac.again,
+        Some(Duration::from_secs(60)),
+        "one wait, no poll"
+    );
+    mac.wait(50);
+    // Touched: the app does not ask for that.
+    mac.touched = Some(mac.instant);
+    mac.wait(119);
+    assert!(mac.up.is_empty());
+    mac.wait(1);
+    assert_eq!(mac.names(), ["Call Ana"]);
+}
+
+/// AC-11 (R-6), costly failure: a Draft gives way to a meeting to join and to nothing else, and
+/// never with its Edit form open.
+#[test]
+fn a_draft_left_alone_gives_way_to_a_join_only() {
+    let mut budget = meeting("e1", "Budget review", at(10, 0));
+    budget.popups = vec![30];
+    let tasks = vec![put_off(1, "Call Ana", 9, 0)];
+    let mut mac = Mac::new(tasks, vec![budget], at(8, 59));
+    mac.touch(DRAFT);
+    mac.wait(3500);
+    assert!(
+        mac.up.is_empty(),
+        "a to-do and the calendar's reminder wait"
+    );
+    assert_eq!(mac.again, None);
+    // Touched a minute before the time to join.
+    mac.touch(DRAFT);
+    mac.wait(119);
+    assert!(mac.up.is_empty());
+    mac.set(|c| c.draft_parked = true);
+    mac.wait(1);
+    assert_eq!(mac.names(), ["Budget review"], "the to-do is not named");
+    assert_eq!(mac.joins.len(), 1);
+
+    let mut mac = Mac::new(
+        Vec::new(),
+        vec![meeting("e1", "Budget review", at(10, 0))],
+        at(9, 50),
+    );
+    mac.touch(Place::Draft {
+        untouched: Duration::ZERO,
+        editing: true,
+    });
+    mac.wait(900);
+    assert!(mac.up.is_empty());
+    assert_eq!(mac.again, None);
+    // Its form was closed.
+    mac.touch(DRAFT);
+    mac.wait(120);
+    assert_eq!(mac.names(), ["Budget review"]);
 }

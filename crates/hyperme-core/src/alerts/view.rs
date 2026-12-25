@@ -209,7 +209,8 @@ fn waits(row: &Row, now: UtcDateTime) -> bool {
 }
 
 /// When what waits changes by itself: the next moment that comes, or that has nothing left to say.
-/// With an alert up its [`Airtime::next_end`] counts too, and with one held, [`LEFT_ALONE`].
+/// With an alert up its [`Airtime::next_end`] counts too, and with one held, [`LEFT_ALONE`]:
+/// [`super::Speaker::say`] asks for both.
 pub fn next_change(rows: &[Row], now: UtcDateTime) -> Option<UtcDateTime> {
     rows.iter()
         .filter(|r| r.state == State::Open)
