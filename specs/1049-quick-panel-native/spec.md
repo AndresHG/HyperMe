@@ -603,8 +603,12 @@ would load it at launch even when the panel is never opened. SwiftUI in an `NSHo
 only if slice 0 measures the never-opened cost with SwiftUI linked within R-20's 1 MB. If it is,
 lists are `LazyVStack`s, not `List`, which builds every row on macOS
 ([kean.github.io](https://kean.github.io/post/not-list)). Answers are rendered from Markdown with
-`AttributedString(markdown:)`. The material is a dark `NSVisualEffectView`; Liquid Glass is not
-used, since the app supports macOS 13. The panel's `canBecomeKey` follows Rust's `focus_box`
+`AttributedString(markdown:)`. The panel is flat, on the web Draft panel's own background
+(`--color-content-bg`, #1e1e1e in the dark scheme), and its lines, fills and text take that sheet's
+tokens too (`.sheet-frame`, `QuickSheet.svelte`), as the approved mockups have them: a Draft that
+takes the panel's place has the same colours, and there is no `NSVisualEffectView` *(default, 25
+December 2026, owner may veto)*. Liquid Glass is not used, since the app supports macOS 13. The
+panel's `canBecomeKey` follows Rust's `focus_box`
 ([Apple](https://developer.apple.com/documentation/appkit/nspanel/becomeskeyonlyifneeded)).
 
 No floating-panel library is used: the ones found are small projects with few users (prior art
@@ -850,9 +854,9 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
 
 - AC-11 (R-14): Swift render tests at the default and smallest sizes: each tab with content and
   empty, a grown mail row, the ask box listening, an error line, the grip in each corner, a hop's
-  start, middle and end frames; and with Reduce motion. The material is drawn as a flat colour in
-  these tests, since `NSVisualEffectView` does not render offscreen faithfully; the live captures
-  of AC-12 hold the real material. Each change's animation durations match section 5's: open 180 ms spring from scale 0.94,
+  start, middle and end frames; and with Reduce motion. The panel is flat, in the web
+  sheet's colours (7.3, a default the owner may veto), so these images have the colours of the
+  screen; the shadow is only in the motion recording. Each change's animation durations match section 5's: open 180 ms spring from scale 0.94,
   close 140 ms, hop 120 ms, tab segment 180 ms spring and content cross-fade 120 ms, mail row grow
   160 ms after 250 ms of hover and collapse 120 ms after 120 ms, tick fill 120 ms then 600 ms then
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
@@ -861,7 +865,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   QuickPanelTests::testHopTimings, QuickPanelTests::testAReducedHopIsOneStep,
   QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
   QuickPanelTests::testNoAnimationAtRest,
-  live::panel_fades_out]
+  QuickPanelTests::testThePanelHasTheWebSheetsColours, live::panel_fades_out]
   What the screen shows of a hop is held by the motion recording: at most 70 ms from its first change
   to the first frame with the panel in its new place (#1441).
 - AC-11a (R-11, 5.3; #1251, #1235): a Draft picked while Hyper glides home, before the panel has

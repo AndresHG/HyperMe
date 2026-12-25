@@ -68,7 +68,9 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   page checks `motion-*` in `app/ui-tests/pages.spec.mjs` hold the walkthrough, the shared
   controls and Chat's field to it; the pill's motion is rewritten by its own thread.
 - **The big panel beside Hyper is drawn as the quick sheet** (`.sheet-frame`, dark scheme),
-  never as a wider pill card.
+  never as a wider pill card. The native panel too: flat, with the sheet's tokens for the
+  background, lines, fills and text, never the pill's (spec 1049, 7.3; default, 25 December 2026,
+  owner may veto). On the sheet's grey the pill's raised colour is darker than the panel.
 - **Opening the panel**: the frame is cut, then the sheet rises. No size morph between a card
   and the panel.
 - **Every state keeps the same frame, header and bottom bar**; only the middle changes. A

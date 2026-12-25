@@ -138,7 +138,7 @@ final class QuickPanelGrip: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.size, height: Self.size))
         wantsLayer = true
         // Not the tertiary label: that is a disabled control's (docs/DESIGN.md, "Behaviour").
-        lines.strokeColor = Tokens.Color.pillLabelSecondary.cgColor
+        lines.strokeColor = Tokens.Color.labelSecondary.cgColor
         lines.fillColor = nil
         lines.lineWidth = Tokens.Size.borderWidth
         lines.lineCap = .round

@@ -71,7 +71,7 @@ final class QuickPanelTab: NSButton {
     var shown = false {
         didSet {
             state = shown ? .on : .off
-            contentTintColor = shown ? Tokens.Color.pillLabel : Tokens.Color.pillLabelSecondary
+            contentTintColor = shown ? Tokens.Color.label : Tokens.Color.labelSecondary
         }
     }
 
@@ -148,7 +148,7 @@ final class QuickPanelMicrophone: QuickPanelButton {
         setButtonType(.toggle)
         (cell as? NSButtonCell)?.highlightsBy = .pushInCellMask
         imagePosition = .imageOnly
-        image = Self.glyph(Tokens.Color.pillLabelSecondary)
+        image = Self.glyph(Tokens.Color.labelSecondary)
         alternateImage = Self.glyph(Tokens.Color.recording)
         refusesFirstResponder = true
         wantsLayer = true
@@ -169,7 +169,7 @@ final class QuickPanelMicrophone: QuickPanelButton {
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     private func paint() {
-        let fill = isHighlighted ? Tokens.Color.pillPressed : hovered ? Tokens.Color.pillHover : .clear
+        let fill = isHighlighted ? Tokens.Color.pressed : hovered ? Tokens.Color.hover : .clear
         layer?.backgroundColor = fill.cgColor
     }
 
@@ -514,18 +514,20 @@ final class QuickPanelView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = Tokens.Color.pillBg.cgColor
+        // Flat, and every colour here the web sheet's own token (`.sheet-frame`, `QuickSheet.svelte`),
+        // so a Draft takes the panel's place in the same colours (7.3).
+        layer?.backgroundColor = Tokens.Color.contentBg.cgColor
         layer?.cornerRadius = Tokens.Radius.sheet
         layer?.borderWidth = Tokens.Size.borderWidth
-        layer?.borderColor = Tokens.Color.pillBorder.cgColor
+        layer?.borderColor = Tokens.Color.separator.cgColor
         layer?.masksToBounds = true
 
         dateLabel.font = .systemFont(ofSize: Tokens.Text.title3, weight: .bold)
-        dateLabel.textColor = Tokens.Color.pillLabel
+        dateLabel.textColor = Tokens.Color.label
         dateLabel.lineBreakMode = .byTruncatingTail
         dateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         dateLabel.setAccessibilityIdentifier("date")
-        openButton.contentTintColor = Tokens.Color.pillAccentText
+        openButton.contentTintColor = Tokens.Color.accentText
         openButton.target = self
         openButton.action = #selector(openPressed)
         openButton.setAccessibilityIdentifier("open-home")
@@ -540,12 +542,12 @@ final class QuickPanelView: NSView {
         tabBar.spacing = 0
         tabBar.alignment = .centerY
         tabBar.wantsLayer = true
-        tabBar.layer?.backgroundColor = Tokens.Color.pillRaised.cgColor
+        tabBar.layer?.backgroundColor = Tokens.Color.fill.cgColor
         tabBar.layer?.cornerRadius = Tokens.Radius.control
         let inset = Tokens.Size.segmentInset
         tabBar.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
         tabFill.wantsLayer = true
-        tabFill.layer?.backgroundColor = Tokens.Color.pillHover.cgColor
+        tabFill.layer?.backgroundColor = Tokens.Color.controlBg.cgColor
         tabFill.layer?.cornerRadius = Tokens.Radius.small
         tabFill.translatesAutoresizingMaskIntoConstraints = false
         // Before any segment, so it is behind them.
@@ -554,19 +556,19 @@ final class QuickPanelView: NSView {
         tabRow.orientation = .horizontal
 
         emptyLabel.font = .systemFont(ofSize: Tokens.Text.body)
-        emptyLabel.textColor = Tokens.Color.pillLabelSecondary
+        emptyLabel.textColor = Tokens.Color.labelSecondary
         // At the top of the middle, on the rows' leading edge, never centred (theme rule).
         emptyLabel.alignment = .left
 
         askField.font = .systemFont(ofSize: Tokens.Text.body)
-        askField.textColor = Tokens.Color.pillLabel
+        askField.textColor = Tokens.Color.label
         // The fill is the layer's: the cell's own would fill only its centred text rect.
         askField.drawsBackground = false
         askField.isBordered = false
         askField.isBezeled = false
         askField.focusRingType = .none
         askField.wantsLayer = true
-        askField.layer?.backgroundColor = Tokens.Color.pillRaised.cgColor
+        askField.layer?.backgroundColor = Tokens.Color.fill.cgColor
         askField.layer?.cornerRadius = Tokens.Radius.control
         askField.layer?.borderColor = Tokens.Color.accent.cgColor
         askField.onCursor = { [weak self] on in
@@ -589,7 +591,7 @@ final class QuickPanelView: NSView {
         chatView.isHidden = true
         askField.onTextChange = { [weak self] in self?.fitAsk() }
         askLine.font = .systemFont(ofSize: Tokens.Text.subheadline)
-        askLine.textColor = Tokens.Color.pillLabelSecondary
+        askLine.textColor = Tokens.Color.labelSecondary
         askLine.maximumNumberOfLines = 2
         askLine.cell?.truncatesLastVisibleLine = true
         askLine.lineBreakMode = .byWordWrapping
@@ -617,7 +619,7 @@ final class QuickPanelView: NSView {
         noteLine.addArrangedSubview(retryButton)
         noteLine.isHidden = true
         infoLabel.font = .systemFont(ofSize: Tokens.Text.callout)
-        infoLabel.textColor = Tokens.Color.pillLabelSecondary
+        infoLabel.textColor = Tokens.Color.labelSecondary
         infoLabel.maximumNumberOfLines = 2
         infoLabel.cell?.truncatesLastVisibleLine = true
         infoLabel.lineBreakMode = .byWordWrapping
@@ -710,11 +712,11 @@ final class QuickPanelView: NSView {
     override func mouseEntered(with event: NSEvent) { onPointer?(true) }
     override func mouseExited(with event: NSEvent) { onPointer?(false) }
 
-    /// A line across the panel, in the pill's border colour.
+    /// A line across the panel, in the separator colour.
     private func separator() -> NSView {
         let line = NSView()
         line.wantsLayer = true
-        line.layer?.backgroundColor = Tokens.Color.pillBorder.cgColor
+        line.layer?.backgroundColor = Tokens.Color.separator.cgColor
         line.heightAnchor.constraint(equalToConstant: Tokens.Size.borderWidth).isActive = true
         return line
     }
@@ -741,8 +743,12 @@ final class QuickPanelView: NSView {
         }
         if model.tab != shownTab || fillEdges.isEmpty { fillSegment(model.tab, from: switches ? fill : nil) }
         var labels = countLabels.makeIterator()
-        for tab in model.tabs {
-            if let count = tab.count { labels.next()?.stringValue = String(count) }
+        for (n, tab) in model.tabs.enumerated() {
+            guard let count = tab.count, let label = labels.next() else { continue }
+            label.stringValue = String(count)
+            // In its tab's colour, as on the web sheet: the secondary label on the shown tab's
+            // segment is 4.4 to 1, short of WCAG AA's 4.5.
+            label.textColor = n == model.tab ? Tokens.Color.label : Tokens.Color.labelSecondary
         }
         dateLabel.stringValue = model.date
         // A read that failed says so on the red line, never "nothing to do" (7.6); the empty
@@ -774,7 +780,7 @@ final class QuickPanelView: NSView {
         askField.placeholderAttributedString = NSAttributedString(
             string: model.ask.placeholder,
             attributes: [
-                .foregroundColor: Tokens.Color.pillLabelSecondary,
+                .foregroundColor: Tokens.Color.labelSecondary,
                 .font: NSFont.systemFont(ofSize: Tokens.Text.body),
             ])
         askMicrophone.listening = model.ask.phase == "listening"
@@ -915,7 +921,7 @@ final class QuickPanelView: NSView {
             if tab.count != nil {
                 let label = NSTextField(labelWithString: "")
                 label.font = .systemFont(ofSize: Tokens.Text.subheadline)
-                label.textColor = Tokens.Color.pillLabelSecondary
+                label.textColor = Tokens.Color.labelSecondary
                 label.setAccessibilityIdentifier(
                     "count:" + (tab.id.hasPrefix("tab:") ? String(tab.id.dropFirst(4)) : tab.id))
                 countLabels.append(label)

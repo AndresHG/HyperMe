@@ -994,7 +994,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(row.noteLabel.isHidden, "the offer takes the note's place")
         XCTAssertFalse(list.stack.arrangedSubviews.contains { $0 === offer })
         XCTAssertEqual(offer.yes.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
-        XCTAssertEqual(offer.notNow.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        XCTAssertEqual(offer.notNow.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
 
         c.apply(.update(todo { ($0["offer"] as? NSMutableDictionary)?["keys"] = false }))
         XCTAssertTrue(list.offerView === offer)
@@ -1239,7 +1239,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(view.noteLabel.isHidden)
         XCTAssertEqual(view.infoLabel.stringValue, "The GitHub issue is still closed.")
         XCTAssertEqual(view.infoLabel.accessibilityIdentifier(), "info")
-        XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.labelSecondary)
         let info = view.infoLabel.convert(view.infoLabel.bounds, to: view)
         XCTAssertLessThan(info.maxY, view.rowList.convert(view.rowList.bounds, to: view).minY + 1)
         XCTAssertGreaterThan(info.minY, view.askField.frame.maxY - 1)
@@ -1485,15 +1485,33 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.dateLabel.frame.midY, header.bounds.midY, accuracy: 0.5)
         XCTAssertEqual(view.dateLabel.stringValue, "Thursday 17 December")
         XCTAssertEqual(view.openButton.title, "Open in HyperMe ⌘↑")
-        XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.pillAccentText)
+        XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.accentText)
         view.openButton.performClick(nil)
         XCTAssertEqual(intents, [intent("home", "open")])
         let count = try XCTUnwrap(view.countLabels.first)
         XCTAssertTrue(count.isDescendant(of: view.segments[0]))
         XCTAssertTrue(view.tabButtons[0].isDescendant(of: view.segments[0]))
         layout(c)
-        XCTAssertEqual(view.tabFill.layer?.backgroundColor, Tokens.Color.pillHover.cgColor)
+        XCTAssertEqual(view.tabFill.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
         XCTAssertEqual(view.segments.map { $0.frame == view.tabFill.frame }, [true, false, false])
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (7.3): the panel is the web sheet's flat frame, with that sheet's colours for the lines,
+    /// the tabs' track and the ask box, so none of them is lost on it; the shown tab's count has
+    /// its tab's colour, another tab's the secondary one.
+    func testThePanelHasTheWebSheetsColours() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        layout(c)
+        XCTAssertEqual(view.layer?.backgroundColor, Tokens.Color.contentBg.cgColor)
+        XCTAssertEqual(view.layer?.borderColor, Tokens.Color.separator.cgColor)
+        XCTAssertEqual(view.tabFill.superview?.layer?.backgroundColor, Tokens.Color.fill.cgColor)
+        XCTAssertEqual(view.askField.layer?.backgroundColor, Tokens.Color.fill.cgColor)
+        let count = try XCTUnwrap(view.countLabels.first)
+        XCTAssertEqual(count.textColor, Tokens.Color.label)
+        c.apply(.update(todo { $0["tab"] = 1 }))
+        XCTAssertEqual(try XCTUnwrap(view.countLabels.first).textColor, Tokens.Color.labelSecondary)
         c.apply(.close(cause: 0))
     }
 
@@ -1507,26 +1525,26 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(event.layer?.backgroundColor, Tokens.Color.accentSoft.cgColor)
         XCTAssertEqual(event.noteLabel.stringValue, "09:30")
         XCTAssertEqual(event.soonLabel.stringValue, "in 1 h 30 min")
-        XCTAssertEqual(event.soonLabel.textColor, Tokens.Color.pillAccentText)
+        XCTAssertEqual(event.soonLabel.textColor, Tokens.Color.accentText)
         XCTAssertEqual(event.buttons["join"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
         XCTAssertEqual(event.buttons["join"]?.contentTintColor, Tokens.Color.onAccent)
         XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.orangeText)
         XCTAssertEqual(list.row("task:13")?.noteLabel.textColor, Tokens.Color.orangeText)
-        XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.labelSecondary)
         // Swift decides nothing: the colour follows `warn`, not the note's words.
         c.apply(.update(todo {
             $0["selected"] = NSNull()
             (($0["rows"] as? NSArray)?[2] as? NSMutableDictionary)?["warn"] = false
         }))
         XCTAssertEqual(list.row("task:12")?.noteLabel.stringValue, "overdue")
-        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.labelSecondary)
         let review = try XCTUnwrap(list.row("waiting:connector:gmail")?.buttons["review"])
         XCTAssertEqual(review.layer?.backgroundColor, NSColor.clear.cgColor)
-        XCTAssertEqual(review.contentTintColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(review.contentTintColor, Tokens.Color.labelSecondary)
         let mail = try XCTUnwrap(list.row("mail:14"))
         XCTAssertEqual(mail.buttons["draft"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
-        XCTAssertEqual(mail.buttons["reply"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
-        XCTAssertEqual(mail.buttons["more"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        XCTAssertEqual(mail.buttons["reply"]?.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
+        XCTAssertEqual(mail.buttons["more"]?.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
         // "n more · n done" on one line, the dot only when both show.
         XCTAssertFalse(list.footer.arrangedSubviews[2].isHidden)
         c.apply(.update(todo { $0["done_line"] = NSNull() }))
@@ -1649,9 +1667,9 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertLessThanOrEqual(long.titleLabel.frame.height, Tokens.Size.rowHeight)
         XCTAssertEqual(list.row("dictation:40")?.titleLabel.stringValue, "Buy milk and bread")
         XCTAssertEqual(list.rows.map(\.noteLabel.stringValue), ["09:42", "09:15", "08:58"])
-        XCTAssertEqual(list.rows.map(\.noteLabel.textColor), Array(repeating: Tokens.Color.pillLabelSecondary, count: 3))
+        XCTAssertEqual(list.rows.map(\.noteLabel.textColor), Array(repeating: Tokens.Color.labelSecondary, count: 3))
         XCTAssertEqual(list.rows.map(\.titleLabel.textColor),
-                       [Tokens.Color.pillLabel, Tokens.Color.pillLabel, Tokens.Color.orangeText])
+                       [Tokens.Color.label, Tokens.Color.label, Tokens.Color.orangeText])
         XCTAssertEqual(list.rows.map { $0.buttons.keys.sorted() }, [[], [], ["retry"]])
         let retry = try XCTUnwrap(list.row("dictation:39")?.buttons["retry"])
         XCTAssertEqual(retry.title, "Retry")
@@ -1860,7 +1878,7 @@ extension QuickPanelTests {
         XCTAssertEqual(first.question.text, "What's on tomorrow?")
         XCTAssertEqual(first.answer.text, "Standup at 09:30 and the design review at 14:00. The agenda is at https://example.com/agenda.")
         XCTAssertEqual(first.answer.accessibilityLabel(), first.answer.text)
-        XCTAssertEqual(first.answer.textColor, Tokens.Color.pillLabel)
+        XCTAssertEqual(first.answer.textColor, Tokens.Color.label)
         XCTAssertEqual(first.answer.links.map(\.n), [0])
         XCTAssertEqual(first.answer.links.map(\.range), [NSRange(location: 66, length: 26)])
         // A long answer wraps at the panel's width: more than one line, inside the list.
@@ -1905,14 +1923,14 @@ extension QuickPanelTests {
         let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
         let pending = try XCTUnwrap(chatView.turn("turn:pending"))
         XCTAssertEqual(pending.answer.text, "Thinking…")
-        XCTAssertEqual(pending.answer.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(pending.answer.textColor, Tokens.Color.labelSecondary)
         XCTAssertTrue(chatView.newButton.isHidden, "no New while a question runs")
         XCTAssertFalse(chatView.olderButton.isHidden)
         c.apply(.update(golden("v1-chat-streaming.json")))
         layout(c)
         XCTAssertTrue(chatView.turn("turn:pending") === pending, "the same turn, drawn again")
         XCTAssertEqual(pending.answer.text, "On Friday you have")
-        XCTAssertEqual(pending.answer.textColor, Tokens.Color.pillLabel)
+        XCTAssertEqual(pending.answer.textColor, Tokens.Color.label)
         XCTAssertTrue(chatView.newButton.isHidden)
         c.apply(.update(chat { self.turns($0).add(self.turn("turn:9", "failed", question: "And now?", answer: "The model did not answer.")) }))
         layout(c)
@@ -2724,7 +2742,7 @@ extension QuickPanelTests {
         layout(c)
         XCTAssertFalse(view.askLine.isHidden)
         XCTAssertEqual(view.askLine.stringValue, "Listening…")
-        XCTAssertEqual(view.askLine.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(view.askLine.textColor, Tokens.Color.labelSecondary)
         XCTAssertEqual(view.askLine.accessibilityIdentifier(), "ask-line")
         // The rig finds the box by this id (spec 1049 AC-9, AC-10; e2e::panel_dictation_into_box).
         XCTAssertEqual(view.askField.accessibilityIdentifier(), "ask")
@@ -2868,7 +2886,7 @@ extension QuickPanelTests {
         let hint = try XCTUnwrap(view.askField.placeholderAttributedString)
         XCTAssertEqual(
             hint.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
-            Tokens.Color.pillLabelSecondary)
+            Tokens.Color.labelSecondary)
         func rings(_ on: Bool, _ when: String) {
             XCTAssertEqual(view.askRing.isHidden, !on, when)
             XCTAssertEqual(view.askField.layer?.borderWidth, on ? Tokens.Size.borderWidth : 0, when)
@@ -2905,7 +2923,7 @@ extension QuickPanelTests {
         let view = try XCTUnwrap(c.panel?.panelView)
         let line = view.askLine
         XCTAssertEqual(line.font?.pointSize, Tokens.Text.subheadline)
-        XCTAssertEqual(line.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(line.textColor, Tokens.Color.labelSecondary)
         for message in ["Nothing heard", "Copied"] {
             c.apply(.update(ask(message)))
             layout(c)

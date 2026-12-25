@@ -5,9 +5,9 @@
 // failed answer with the ask's Retry; slice 6: the grip in each corner and a hop's start, middle and
 // end; at the default size (420 by 520) and the smallest (360 by 400),
 // against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
-// `cacheDisplay`, the panel being a tree of views). The panel's material is drawn as a flat colour
-// (the pill's background), since an `NSVisualEffectView` does not render offscreen faithfully; the
-// live captures of AC-12 hold the real material. As for the bubble, the references are made on the
+// `cacheDisplay`, the panel being a tree of views). The panel is flat, in the web sheet's colours
+// (7.3), so an offscreen render has the colours the screen has; its shadow is only on screen. As for
+// the bubble, the references are made on the
 // CI runner by the "Approve images" workflow (`HYPER_RECORD=1 swift test --filter RenderTests`),
 // never on a developer's Mac (spec 671, R-25), and each render is listed in
 // Tests/HyperReferences/renders.txt.
