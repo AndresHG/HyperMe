@@ -26,6 +26,7 @@ use crate::global_keys::{self, CardTap};
 use crate::install::LogFolder;
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::log_file::{self, RotatingFile};
+use hyperme_platform::meeting_capture::{Beside, Heard};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
 use hyperme_platform::paste::macos::{CmdV, MacFocus, MacPasteboard};
@@ -223,12 +224,12 @@ pub fn trace_store(app: &AppHandle) -> Option<Arc<TraceStore>> {
 
 /// HyperMe's data folder: `~/Library/Application Support/HyperMe` (design.md).
 /// The shared `config.toml`, read once and again only when it changes (managed at launch).
-pub fn config_file(app: &AppHandle) -> tauri::State<'_, ConfigFile> {
+pub fn config_file<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::State<'_, ConfigFile> {
     app.state::<ConfigFile>()
 }
 
 /// The current config.
-pub fn config(app: &AppHandle) -> Result<Arc<Config>, ConfigError> {
+pub fn config<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<Arc<Config>, ConfigError> {
     config_file(app).load()
 }
 
@@ -484,8 +485,16 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     // The first dictation would otherwise build the stream on key-down (#441); only with the
     // permission granted, so a launch never prompts.
     mic.prepare(hyperme_platform::permissions::microphone().granted());
+    // Spec 1293, R-22, R-23: `None` with Meetings off, and then both layers only hand on.
+    let meeting = crate::meetings::dictating();
+    let output = Heard::new(SystemOutputMute::default(), meeting.clone());
     let parts = Parts {
-        mic: Muting::new(mic, SystemOutputMute::default(), mute, mute_delay),
+        mic: Beside::new(
+            Muting::new(mic, output, mute, mute_delay),
+            meeting,
+            Duration::from_secs(config.dictation.max_length_s),
+            hyperme_platform::call_sense::macos::now,
+        ),
         providers,
         // Spec 391, R-23, issue 561: while the ask box or a draft's Edit form holds the keyboard,
         // the words go there.
@@ -1196,6 +1205,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             target
         });
         follow_for_home(&app, &status);
+        // Spec 1293: "Start meeting" waits for the dictation. With Meetings off there is no item.
+        crate::meetings::ask::follow_item(&app);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
             // Key-down to recording for `scripts/measure-pill.sh` and spec 391's gate: the
@@ -1791,6 +1802,26 @@ pub fn replace_own_card(app: &AppHandle, key: &str, card: pill::Card) {
         |shared| shared.own.as_ref().is_some_and(|own| own.key == key),
         |_| {},
     );
+}
+
+/// "Transcribe?" (spec 1293, R-5), or an `update` of the one on the panel. Whether it shows.
+pub(crate) fn show_meeting_card(app: &AppHandle, view: pill::MeetingView, update: bool) -> bool {
+    let serial = view.serial;
+    let may = |shared: &Shared| !update || pill::shows_meeting(shared.card.card(), serial);
+    let card = pill::Card::Meeting(view);
+    show_card_as(app, card, update, false, None, may, |_| {}) == CardFate::Shown
+}
+
+/// Whether "Transcribe?" with this serial is on the panel.
+pub(crate) fn meeting_card_shows(app: &AppHandle, serial: u64) -> bool {
+    pill::shows_meeting(lock(app).card.card(), serial)
+}
+
+/// Takes it away, if it is still that one.
+pub(crate) fn close_meeting_card(app: &AppHandle, serial: u64) {
+    settle_when(app, |shared| {
+        pill::shows_meeting(shared.card.card(), serial)
+    });
 }
 
 /// What became of a card.
@@ -2445,6 +2476,17 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                         card_command_more(app.clone(), serial);
                     }
                 }
+                // Spec 1293, R-3: the answer names the card it was read from.
+                Some(pill::CardAnswer::Transcribe(meeting)) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(crate::meetings::ask::transcribe(app, meeting));
+                }
+                Some(pill::CardAnswer::MeetingLanguage(meeting)) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        crate::meetings::ask::change_language(&app, meeting);
+                    });
+                }
                 None if stray => {
                     let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
                 }
@@ -2508,6 +2550,20 @@ pub(crate) fn screen(
             },
         )
     })
+}
+
+/// What the pill's panel covers now, for the red sign of a meeting to stay clear of (spec 1293,
+/// R-7). Main thread.
+pub(crate) fn covered(app: &AppHandle) -> Option<hyperme_core::geometry::Rect> {
+    let (place, area) = screen(app)?;
+    let card = lock(app).card.card().cloned();
+    match card {
+        Some(card) => Some(pill::card_frame(&card, place, area)),
+        None if sheet_showing() => Some(crate::sheet_panel::frame_for(place, area)),
+        // With no Hyper on the screen the pill draws the dictation in its place.
+        None if place.is_none() => Some(pill::frame_beside(None, area, geometry::PILL_SIZE)),
+        None => None,
+    }
 }
 
 /// Sizes and places the panel for `card` (spec 577 R-1, R-4, R-17): a draft panel state at the
@@ -2789,6 +2845,10 @@ fn act_on_card(app: &AppHandle, serial: Option<u64>) {
         Some(crate::tasks::TODAY_LINK) => crate::home::open(app, "today"),
         Some(url) if url.starts_with("https://") => {
             let _ = crate::tasks::tasks_open_meeting(url.to_owned());
+        }
+        // Spec 1293, 6.5: the page of a permission.
+        Some(page) if page.starts_with("x-apple.systempreferences:") => {
+            let _ = crate::settings::run_open(page);
         }
         Some(link) => {
             let _ = crate::connectors::open_link(app, link);
@@ -5018,6 +5078,7 @@ pub fn menu_action(app: &AppHandle, id: &str) {
         "settings" => crate::settings::open(app, "setup"),
         "reset-position" => crate::native_bubble::mac::reset_position(app),
         "open-home" => crate::home::open(app, "home"),
+        "start-meeting" => crate::meetings::ask::start(app),
         "dictionary" => crate::home::open(app, "dictionary"),
         "retry" => {
             if let Some(events) = lock(app).events.clone() {

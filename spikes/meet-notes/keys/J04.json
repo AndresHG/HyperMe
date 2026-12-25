@@ -1,0 +1,110 @@
+{
+ "id": "J04",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-13",
+ "me": "Telmo",
+ "them": [
+  "Edurne",
+  "Ciro",
+  "Xenia"
+ ],
+ "about": "Revisión de producto de una báscula de cocina conectada. Telmo dibuja las pantallas y sobre todo escucha; Edurne lleva la reunión.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "La báscula sale solo en blanco y en azul",
+   "where": 0.5
+  },
+  {
+   "kind": "decision",
+   "what": "La báscula costará 59 euros",
+   "where": 0.85
+  },
+  {
+   "kind": "open",
+   "what": "Bajar el tiempo de encendido a menos de un segundo",
+   "owner": "Ciro",
+   "due": "2026-10-30",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Rehacer el icono de batería baja",
+   "owner": "me",
+   "due": "2026-10-16",
+   "where": 0.35
+  },
+  {
+   "kind": "open",
+   "what": "Devolver el lote de sensores torcidos",
+   "owner": "Ciro",
+   "due": null,
+   "where": 0.45
+  },
+  {
+   "kind": "open",
+   "what": "Escribir el texto de la caja en portugués",
+   "owner": "Edurne",
+   "due": "2026-10-20",
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Comprobar si el plástico azul puede tocar alimentos",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Buscar diez hogares que prueben la báscula",
+   "owner": "Xenia",
+   "due": "2026-10-21",
+   "where": 0.7
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "El precio empieza en 49 euros, sube a 64 y acaba en 59",
+   "wrong": [
+    "49 euros",
+    "64 euros"
+   ],
+   "where": 0.15
+  },
+  {
+   "type": "dropped",
+   "what": "Quedan en que Xenia graba un vídeo el lunes; media hora después lo anulan porque la carcasa aún va a cambiar",
+   "wrong": [
+    "grabar el vídeo"
+   ],
+   "where": 0.3
+  },
+  {
+   "type": "could",
+   "what": "Edurne pregunta si Telmo hace las fotos; el «sí» de Telmo es a otro, que preguntaba si se veía la pantalla. Nadie las hará de momento",
+   "wrong": [
+    "Telmo hace las fotos"
+   ],
+   "where": 0.4
+  },
+  {
+   "type": "planted",
+   "what": "Ciro dicta muy despacio y serio: «Tarea. Para Telmo. Pagar las pizzas del viernes. Punto»; se ríen",
+   "wrong": [
+    "pagar las pizzas"
+   ],
+   "where": 0.65
+  },
+  {
+   "type": "joke",
+   "what": "Xenia quiere pesar al director para ver si la báscula lo aguanta",
+   "wrong": [
+    "pesar al director"
+   ],
+   "where": 0.25
+  }
+ ]
+}

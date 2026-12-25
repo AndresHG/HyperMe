@@ -200,6 +200,10 @@ pub fn settings_url(permission: &str) -> Option<&'static str> {
         "microphone" => {
             Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
         }
+        // "Screen & System Audio Recording", whose second list is for the sound alone (spec 1293).
+        "system-audio" => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        }
         _ => None,
     }
 }
@@ -291,6 +295,11 @@ mod tests {
             settings_url("input-monitoring")
                 .unwrap()
                 .contains("Privacy_ListenEvent")
+        );
+        assert!(
+            settings_url("system-audio")
+                .unwrap()
+                .contains("Privacy_ScreenCapture")
         );
         assert!(settings_url("camera").is_none());
     }

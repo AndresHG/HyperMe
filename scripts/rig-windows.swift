@@ -22,6 +22,8 @@
 //       WxH` when the two differ in size; `no-capture` or `no-approved` when one cannot be read.
 //       With the window's WIDTH in points, the rectangles after it (points from its top left) are
 //       left out of both images and of the total.
+//   swift scripts/rig-windows.swift reds FILE.png
+//       The number of its pixels that are plainly red (spec 1293: the sign and the icon of a meeting).
 //   swift scripts/rig-windows.swift words FILE.png…
 //       The words macOS's own text recogniser reads in each image, one line an image (#1233: the countdown in
 //       Hyper's pill). The image is read four times larger: the digits are 13 points tall.
@@ -139,6 +141,18 @@ func colours(_ path: String, skipTop: Int) {
         i += 4
     }
     print(seen.count)
+}
+
+func reds(_ path: String) {
+    guard let (pixels, _, _) = rgba(path) else {
+        FileHandle.standardError.write("cannot read \(path)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    // #FF4D4F, whatever the display's colours make of it.
+    print(stride(from: 0, to: pixels.count, by: 4).filter { i in
+        let (red, green, blue) = (Int(pixels[i]), Int(pixels[i + 1]), Int(pixels[i + 2]))
+        return red > 180 && red - max(green, blue) > 80
+    }.count)
 }
 
 func words(_ path: String) {
@@ -282,6 +296,7 @@ case "frames" where arguments.count == 5:
     frames(pid: pid, seconds: seconds, out: arguments[4])
 case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
 case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
+case "reds" where arguments.count == 3: reds(arguments[2])
 case "words" where arguments.count >= 3: arguments.dropFirst(2).forEach(words)
 case "compare" where arguments.count == 4: compare(arguments[2], arguments[3])
 case "compare" where arguments.count > 5:
@@ -289,6 +304,6 @@ case "compare" where arguments.count > 5:
     guard let width = Double(arguments[4]), width > 0, rects.allSatisfy({ $0.count == 4 }) else { exit(2) }
     compare(arguments[2], arguments[3], width: width, ignored: rects.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | screens | pointer | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | screens | pointer | reds FILE.png | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
     exit(2)
 }

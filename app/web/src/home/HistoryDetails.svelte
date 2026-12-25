@@ -13,7 +13,7 @@
   import { dayLabel, timeFormat } from '../lib/format';
   import Icon from './Icon.svelte';
   import { untrack } from 'svelte';
-  import { player, seek, toggle } from './player.svelte';
+  import { HELD, player, seek, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
   import { commands } from '../lib/ipc';
   import { fitText, onTopSheet } from '../lib/ui';
@@ -148,7 +148,8 @@
       <button
         class="play"
         aria-label={mine && player.playing ? 'Pause' : 'Play'}
-        title={mine && player.playing ? 'Pause (⌥Space)' : 'Play (⌥Space)'}
+        title={player.held ? HELD : mine && player.playing ? 'Pause (⌥Space)' : 'Play (⌥Space)'}
+        disabled={player.held}
         onmousedown={(e) => editing && e.preventDefault()}
         onclick={play}
         ><Icon name={mine && player.playing ? 'pause' : 'play'} size={12} /></button
@@ -160,6 +161,7 @@
         step="0.1"
         value={at}
         aria-label="Position"
+        disabled={player.held}
         oninput={(e) => {
           if (!mine) play();
           seek(Number((e.target as HTMLInputElement).value));
@@ -169,6 +171,7 @@
       />
       <span class="clock">{clock(at)} / {clock(length)}</span>
     </div>
+    {#if player.held}<p class="hint" role="status">{HELD}</p>{/if}
   {/if}
   {#if editing}
     <div class="edit">
@@ -251,6 +254,7 @@
   .meta { color: var(--color-label-secondary); font-size: var(--text-callout); text-align: right; }
   .player { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-card); background: var(--color-fill); }
   .play { flex: none; width: var(--control-height-large); height: var(--control-height-large); border: 0; padding: 0; border-radius: var(--radius-capsule); background: var(--color-accent); color: var(--color-on-accent); display: flex; align-items: center; justify-content: center; }
+  .play:disabled { background: transparent; color: var(--color-label-tertiary); }
   input[type='range'] { flex: 1; min-width: 0; margin: 0; accent-color: var(--color-accent); }
   .clock { flex: none; font-size: var(--text-callout); color: var(--color-label-secondary); font-variant-numeric: tabular-nums; }
   .label { font-size: var(--text-subheadline); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--color-label-secondary); margin: 0 0 var(--space-1); }

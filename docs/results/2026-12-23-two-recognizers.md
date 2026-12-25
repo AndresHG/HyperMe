@@ -91,6 +91,8 @@ CPU moved by up to two times between equal runs, and was usually *higher* when t
 quieter runs were also the later ones. Read it as a range, and as a lower bound: it was sampled every 0.5 s, only this service, our tool and
 `aned` were watched, and work on the Neural Engine is not in it.
 
+*Added on 24 December:* memory here is what the process has in RAM, Apple's model files included, not the footprint the budgets count. By that measure two recognizers take 32 to 48 MB ([slice 0](2026-12-24-meetings-slice-0.md), "Memory").
+
 ## After the call
 
 The same two 24-minute tracks, read as fast as the Mac allows, default option.

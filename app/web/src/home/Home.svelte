@@ -6,6 +6,7 @@
   import { Sheet } from '../lib/ui';
   import Dictionary from './Dictionary.svelte';
   import History from './History.svelte';
+  import { hold } from './player.svelte';
   import { stateOf, say } from './rows.svelte';
   import { closeSettings, openSettings, sheet } from './settings.svelte';
   import Sidebar from './Sidebar.svelte';
@@ -72,9 +73,25 @@
   // Only the section it names redraws: a command ending refreshes Commands, not the page you
   // are reading (#284).
   // Commands reloads its own rows in place, keeping its filter, search and open sheet; Calendar
-  // likewise keeps the day shown (spec 232, R-19).
+  // likewise keeps the day shown (spec 232, R-19), and Meetings what is open or being edited.
   on('home://refresh', (target) => {
-    if (target === route.id && target !== 'commands' && target !== 'calendar') generation++;
+    if (target === route.id && target !== 'commands' && target !== 'calendar' && target !== 'meetings') generation++;
+  });
+  // Spec 1293, R-22: while a meeting is recorded nothing plays here. With Meetings off it is not
+  // listed, and nothing is asked.
+  let asked = 0;
+  async function readRecorded() {
+    if (!sections.some((s) => s.id === 'meetings')) return;
+    const mine = ++asked;
+    try {
+      const list = await commands.meetingsList();
+      if (mine === asked) hold(list.some((m) => m.state === 'recording'));
+    } catch {
+      // It stays as it was; the next change asks again.
+    }
+  }
+  on('home://refresh', (target) => {
+    if (target === 'meetings') void readRecorded();
   });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {
@@ -103,6 +120,7 @@
 
   onMount(async () => {
     [info, sections] = await Promise.all([commands.homeInfo(), commands.homeSections()]);
+    void readRecorded();
     attention = await commands.homeAttention();
     ready = true;
     const pending = await commands.settingsPending();
@@ -146,6 +164,11 @@
         <!-- Spec 232: its own chunk, fetched the first time Calendar opens. -->
         {#await import('./Calendar.svelte') then { default: Calendar }}
           <Calendar />
+        {/await}
+      {:else if route.id === 'meetings'}
+        <!-- Spec 1293: its own chunk; listed only with HYPERME_MEETINGS=1 (home.rs `sections`). -->
+        {#await import('./Meetings.svelte') then { default: Meetings }}
+          <Meetings id={route.block} />
         {/await}
       {:else if route.id === 'dictionary'}
         <!-- Spec 93, D4: the Dictionary page lives only here, as in Wispr Flow (V0.1 redesign). -->

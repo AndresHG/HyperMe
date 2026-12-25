@@ -2,12 +2,23 @@
 // app's `hyperme-audio` scheme in ranges (home.rs, `serve_audio`), so the page never holds a
 // dictation's file; when playing stops the element lets it go, and idle memory is unchanged.
 
-export const player = $state<{ id: number | null; playing: boolean; at: number; length: number }>({
+export const player = $state<{ id: number | null; playing: boolean; at: number; length: number; held: boolean }>({
   id: null,
   playing: false,
   at: 0,
   length: 0,
+  // A meeting is recorded: nothing plays, since what this page plays would be recorded with it.
+  held: false,
 });
+
+/** Why nothing plays while it is held. */
+export const HELD = 'Nothing plays while a meeting is recorded, or it would be in the recording.';
+
+/** Holds the player while a meeting is recorded, and stops what is playing (spec 1293, R-22). */
+export function hold(held: boolean) {
+  player.held = held;
+  if (held) stop();
+}
 
 let audio: HTMLAudioElement | null = null;
 // A seek asked for before the audio's length is known: WebKit may drop it, so it waits.
@@ -36,6 +47,7 @@ function element(): HTMLAudioElement {
 
 /** Plays a dictation, or pauses it when it is the one playing. */
 export function toggle(id: number, seconds = 0) {
+  if (player.held) return;
   const a = element();
   if (player.id === id) {
     if (a.paused) void a.play();

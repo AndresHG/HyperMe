@@ -35,6 +35,8 @@ pub trait Ui: Send + Sync {
     /// The nudge `id` no longer applies: its card leaves the screen, with no mark (spec 1291,
     /// R-16).
     fn gone(&self, id: &str);
+    /// A new day began (spec 1293, R-40): what is done once a day besides the to-dos.
+    fn day_began(&self) {}
     /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
     fn sync_ended(&self, _job: &str) {}
 }
@@ -329,6 +331,8 @@ impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U
         let now = self.clock.now();
         match &job.kind {
             JobKind::RollOver => {
+                // First: a roll-over that fails must not hold it back.
+                self.ui.day_began();
                 let (today, _) = self.today(now);
                 self.store
                     .roll_over(today)

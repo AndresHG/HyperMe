@@ -229,6 +229,30 @@ pub struct Preview {
     _retired_v0_3: Option<bool>,
 }
 
+/// `[meetings]` (specs/1293-meetings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Meetings {
+    /// Who cleans a meeting's text and writes its notes (R-27).
+    pub cleanup: MeetingCleanup,
+    /// When a meeting's sound is deleted (R-40): `until-notes`, `7-days` or `30-days`.
+    pub keep_sound: KeepSound,
+    /// "Make the notes when a meeting ends" (R-55): where the switch of a new meeting starts.
+    pub make_notes: bool,
+}
+
+impl Default for Meetings {
+    /// Cleanup is off until the card names the service that reads (R-20, slice 2-6), whatever
+    /// comes after.
+    fn default() -> Self {
+        Meetings {
+            cleanup: MeetingCleanup::Off,
+            keep_sound: KeepSound::default(),
+            make_notes: true,
+        }
+    }
+}
+
 /// Voice edits of the selection (specs/151-voice-edits, design.md, "Config"). The name that
 /// starts an edit is the router's (spec 27, R-4), so there is no prefix list here.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -302,10 +326,13 @@ pub enum Task {
     Chat,
     /// Mail drafts and summaries of mail (Q-4).
     Email,
+    /// The notes of a meeting. With no model of its own it takes cleanup's, not the default of
+    /// the others (spec 1293, R-27).
+    MeetingNotes,
 }
 
 impl Task {
-    pub const ALL: [Task; 3] = [Task::Commands, Task::Chat, Task::Email];
+    pub const ALL: [Task; 4] = [Task::Commands, Task::Chat, Task::Email, Task::MeetingNotes];
 
     /// Its override's name under `[models]`.
     pub fn key(self) -> &'static str {
@@ -313,6 +340,7 @@ impl Task {
             Task::Commands => "commands",
             Task::Chat => "chat",
             Task::Email => "email",
+            Task::MeetingNotes => "meeting_notes",
         }
     }
 
@@ -322,6 +350,7 @@ impl Task {
             Task::Commands => "Voice commands",
             Task::Chat => "Chat and questions",
             Task::Email => "Email",
+            Task::MeetingNotes => "Meeting notes",
         }
     }
 

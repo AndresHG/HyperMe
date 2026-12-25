@@ -11,7 +11,10 @@ rust-version.workspace = true
 hyperme-core.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
-serde_json.workspace = true
+# serde for its Serialize trait and serde_json's raw_value: the schema of an answer's form goes out
+# in the order it is written (spec 1293, 2-1b). Both are already in the tree.
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 # io-util: the OAuth loopback listener reads the browser's redirect (oauth.rs).
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 tokio-tungstenite.workspace = true
