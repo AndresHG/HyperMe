@@ -4228,6 +4228,8 @@ test('pill-command-cards', async ({ page }) => {
     lines: ['Selected text not used. To use it, say \u201cthis text\u201d'], note: 'Hyper, add a task to look into that',
     third: 'Include the selected text',
   }));
+  // A new card shows no keys until Rust says who holds them.
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   const include = page.locator('#card .more-row button');
   await expect(include).toHaveText('Include the selected text\u21e7\u21b5');
   expect(await layoutProblems(page)).toEqual([]);
