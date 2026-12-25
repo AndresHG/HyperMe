@@ -5,7 +5,8 @@
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
-    Conditions, Input, Now, Place, Row, Speaker, State, close, joins, reconcile, wanted, words,
+    Conditions, Input, Now, Place, Row, Speaker, State, about, close, joins, reconcile, wanted,
+    words,
 };
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::Meeting;
@@ -132,8 +133,14 @@ impl Mac {
             for key in &said.let_go {
                 self.rows = close(&self.rows, key, State::LetGo, self.now);
             }
-            self.marks.retain(|m| !said.unmark.contains(m));
-            self.marks.extend(said.mark.iter().cloned());
+            // One mark for each to-do or meeting, as the app keeps them.
+            self.marks
+                .retain(|m| !said.unmark.iter().any(|key| about(key) == *m));
+            for mark in said.mark.iter().map(|key| about(key)) {
+                if !self.marks.contains(&mark) {
+                    self.marks.push(mark);
+                }
+            }
             let shown = said.alert.as_ref();
             self.says = shown.map(|v| words(v, said.while_away, self.now, &Utc));
             self.joins = shown.map(joins).unwrap_or_default();
