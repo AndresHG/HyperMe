@@ -984,15 +984,33 @@ impl MeetingStore for SqliteMeetingStore {
         })
     }
 
-    fn remove_sound(&self, id: &MeetingId) -> Result<(), Error> {
-        self.write(|tx| {
-            tx.execute(
-                "UPDATE meeting SET sound = ?2 WHERE id = ?1",
-                params![id.0, sound_text(Sound::Gone)],
+    fn with_sound(&self) -> Result<Vec<MeetingId>, Error> {
+        self.tasks
+            .db()
+            .prepare("SELECT id FROM meeting WHERE sound = ?1 ORDER BY started_ms, id")
+            .and_then(|mut found| {
+                found
+                    .query_map([sound_text(Sound::Kept)], |r| r.get(0).map(MeetingId))?
+                    .collect()
+            })
+            .map_err(failed)
+    }
+
+    fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error> {
+        // Asked in the same statement, so that a reading cannot begin in between.
+        let may_go = self.write(|tx| {
+            let changed = tx.execute(
+                "UPDATE meeting SET sound = ?2 WHERE id = ?1 AND ended_ms IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM meeting_step
+                                   WHERE meeting = ?1 AND step = ?3 AND state = 'running')",
+                params![id.0, sound_text(Sound::Gone), step_text(Step::Read)],
             )?;
-            Ok(())
+            Ok(changed == 1)
         })?;
-        self.delete_sound(&id.0)
+        if may_go {
+            self.delete_sound(&id.0)?;
+        }
+        Ok(may_go)
     }
 
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {

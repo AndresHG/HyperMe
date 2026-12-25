@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::tasks::Source;
 
 use super::*;
@@ -506,7 +507,7 @@ fn the_sound_goes_alone() {
     place.relaunch();
     assert!(place.sound(&id).exists());
 
-    place.store.remove_sound(&id).unwrap();
+    assert!(place.store.remove_sound(&id).unwrap());
     assert!(!place.sound(&id).exists());
     std::fs::create_dir_all(place.sound(&id)).unwrap();
     place.relaunch();
@@ -519,6 +520,67 @@ fn the_sound_goes_alone() {
         }
     );
     assert_eq!(place.store.turns(&id).unwrap()[0].words(), "words");
+}
+
+/// 1356 AC-1, AC-3, and spec 1293's AC-17: after 30 days the sound of a meeting that was read is
+/// gone and nothing else is. One that is recorded, and one whose reading failed, keep theirs.
+#[test]
+fn old_sound_is_deleted_and_nothing_else() {
+    const DAYS_30: i64 = 30 * 24 * 60 * 60 * 1000;
+    let mut place = Place::new("old-sound");
+    let old = place.meeting();
+    let turns = place.read(&old, &[turn(TurnSide::Me, 0, 1_000, "words")]);
+    let task = todo(&place.store, "a to-do");
+    place.item(&old, "accepted", Some(task), &[turns[0].id], "words");
+    let recorded = place.recorded(&[Step::Read]);
+    let unread = place.meeting();
+    let run = place.begin(&unread, Step::Read);
+    assert_eq!(
+        place.store.end_step(&run, StepState::Failed).unwrap(),
+        Saved::Yes
+    );
+    let kept = |place: &Place| {
+        let meeting = place.store.meeting(&old).unwrap().unwrap();
+        let (turns, items) = (place.store.turns(&old), place.store.items(&old));
+        (meeting, turns.unwrap(), items.unwrap(), place.count("task"))
+    };
+    let before = kept(&place);
+
+    let sweep = |place: &Place, now_ms| {
+        delete_old_sound(&place.store, KeepSound::ThirtyDays, now_ms).unwrap()
+    };
+    assert!(sweep(&place, 8_000 + DAYS_30 - 1).is_empty());
+    assert_eq!(sweep(&place, 8_000 + DAYS_30), [old.clone()]);
+    assert!(!place.sound(&old).exists());
+    let mut after = kept(&place);
+    assert_eq!(after.0.sound, Sound::Gone, "what the page reads");
+    after.0.sound = Sound::Kept;
+    assert_eq!(after, before);
+
+    // A second time there is nothing to do, and the others stay, however long it takes.
+    assert!(sweep(&place, i64::MAX).is_empty());
+    place.relaunch();
+    for id in [&recorded, &unread] {
+        assert!(place.sound(id).join("me.wav").exists());
+    }
+}
+
+/// 1356 AC-3: a reading that began after somebody looked still keeps its sound.
+#[test]
+fn the_sound_stays_while_it_is_recorded_or_read() {
+    let place = Place::new("in-use");
+    let id = place.recorded(&[Step::Read]);
+    assert!(!place.store.remove_sound(&id).unwrap());
+    place.store.end(&id, 8_000).unwrap();
+    let run = place.begin(&id, Step::Read);
+    assert!(!place.store.remove_sound(&id).unwrap());
+    assert!(place.sound(&id).join("me.wav").exists());
+    assert_eq!(
+        place.store.end_step(&run, StepState::Failed).unwrap(),
+        Saved::Yes
+    );
+    assert!(place.store.remove_sound(&id).unwrap());
+    assert!(!place.sound(&id).exists());
 }
 
 /// The to-dos' own work goes on beside it: one that goes away takes nothing of the notes with it.

@@ -724,7 +724,7 @@ async fn the_first_reading_is_enough_when_no_other_can_come() {
             place.steps.left().await.unwrap();
             assert_eq!(place.asked().len(), 1, "a reading can still be done");
         }
-        place.store.remove_sound(&by_itself).unwrap();
+        assert!(place.store.remove_sound(&by_itself).unwrap());
         place.steps.left().await.unwrap();
         let state = place.state(&by_itself, Step::Notes);
         assert_eq!(state, Some(Done), "cut: {cut}");

@@ -340,8 +340,11 @@ pub trait MeetingStore: Send + Sync {
     /// Makes an open item that waits the user's own (R-38). `false` when it does not wait.
     fn make_mine(&self, item: ItemId) -> Result<bool, Error>;
 
-    /// Deletes the sound; everything else stays (R-43).
-    fn remove_sound(&self, id: &MeetingId) -> Result<(), Error>;
+    /// Every meeting whose sound is kept, the oldest first.
+    fn with_sound(&self) -> Result<Vec<MeetingId>, Error>;
+    /// Deletes the sound; everything else stays (R-43). `false`, and nothing is deleted, while the
+    /// meeting is recorded or read, or when it is gone.
+    fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error>;
     /// Deletes everything of a meeting but its id and the date (R-42). Accepted to-dos stay.
     /// Running it twice does no harm.
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error>;
