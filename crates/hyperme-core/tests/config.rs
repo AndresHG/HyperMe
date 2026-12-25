@@ -613,6 +613,46 @@ fn set_value_rewrites_one_line_and_keeps_comments() {
     );
 }
 
+/// 1356 AC-2, and spec 1293's R-55: without a line the sound is kept 30 days and the notes are
+/// made; Settings can write each one.
+#[test]
+fn meetings_have_their_settings() {
+    use hyperme_core::config::set_value;
+    use hyperme_core::meeting_keep::KeepSound;
+    use hyperme_core::meeting_steps::AFTER;
+    let meetings = Config::default().meetings;
+    assert_eq!(meetings.keep_sound, KeepSound::ThirtyDays);
+    assert!(meetings.make_notes);
+    for (word, keep) in [
+        ("until-notes", KeepSound::UntilNotes),
+        ("7-days", KeepSound::SevenDays),
+        ("30-days", KeepSound::ThirtyDays),
+    ] {
+        let value = format!("\"{word}\"");
+        let text = set_value(DEFAULT_CONFIG, "meetings", "keep_sound", &value).unwrap();
+        let meetings = parse(&text).unwrap().meetings;
+        assert_eq!((meetings.keep_sound, meetings.make_notes), (keep, true));
+    }
+    // The name the steps use is the name in the file.
+    let text = set_value(DEFAULT_CONFIG, "meetings", AFTER[0].setting, "false").unwrap();
+    assert!(!parse(&text).unwrap().meetings.make_notes);
+}
+
+/// 1356: a limit that cannot be read, or a misspelt setting, is said and never guessed.
+#[test]
+fn a_wrong_meetings_setting_refuses_the_file() {
+    for (line, says) in [
+        ("keep_sound = \"3-days\"", "30-days"),
+        ("keep_sound = 0", "keep_sound"),
+        ("keep_sund = \"until-notes\"", "did you mean `keep_sound`"),
+        ("make_note = false", "did you mean `make_notes`"),
+    ] {
+        let text = format!("{DEFAULT_CONFIG}\n[meetings]\n{line}\n");
+        let message = parse(&text).unwrap_err().to_string();
+        assert!(message.contains(says), "{line}: {message}");
+    }
+}
+
 #[test]
 fn set_value_adds_a_commented_out_key() {
     use hyperme_core::config::set_value;

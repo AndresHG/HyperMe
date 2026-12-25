@@ -1,4 +1,4 @@
-//! Spec 1293, AC-16, AC-21 and AC-38: the steps after a meeting, on the real store, with a reader
+//! Spec 1293, AC-16, AC-20, AC-21 and AC-38: the steps after a meeting, on the real store, with a reader
 //! and a model that answer from a script. All words are invented.
 
 use std::collections::HashMap;
@@ -14,13 +14,17 @@ use hyperme_core::meeting_steps::{
     Heard, MeetingReader, Pieces, Pressed, Steps, StepsHost, by_themselves,
 };
 use hyperme_core::meeting_store::{
-    MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Saved, Service, StartedBy, Step,
-    StepState, TurnSide,
+    Had, MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Saved, Service, StartedBy,
+    Step, StepState, TurnSide,
 };
+use hyperme_core::trace::{self, FinishedTrace, TraceSink};
 use hyperme_core::traits::{Error, ErrorKind};
+use hyperme_core::warnings::{LineSink, WarningsLayer};
+use hyperme_platform::meeting_reader::{self, Recognizer};
 use hyperme_platform::meeting_store::SqliteMeetingStore;
 use hyperme_platform::task_store::SqliteTaskStore;
 use tokio::sync::{Notify, mpsc};
+use tracing::Instrument;
 
 const REPORT: &str = "I will send the report on Friday";
 const GROQ: &str = "https://api.groq.com/openai/v1";
@@ -44,15 +48,51 @@ fn broken() -> Error {
 /// A piece of sound that is an error of its source.
 const CUT: &str = "!";
 
+/// Fifteen seconds of a sound that is not silence and has no words.
+const NOISE: &str = "~";
+const NOISE_LEVEL: i16 = 2_000;
+
+/// A second of silence.
+const HUSH: &str = "_";
+
 /// What one piece of fake sound says: its samples are the bytes of the words.
 fn piece(words: &str) -> Vec<i16> {
+    if words == NOISE {
+        return vec![NOISE_LEVEL; 15 * 16_000];
+    }
+    if words == HUSH {
+        return vec![0; 16_000];
+    }
     words.bytes().map(i16::from).collect()
 }
 
 #[derive(Default)]
 struct Reader {
     no_model: AtomicBool,
+    /// It cannot say whether it is ready.
+    broken: AtomicBool,
     fails: AtomicBool,
+    hangs: AtomicBool,
+    /// What Apple's recognizer says of the next side, through the code that listens to it.
+    apple: Mutex<Vec<meeting_reader::Event>>,
+}
+
+/// Says its script at the end of the sound.
+struct Apple {
+    to: mpsc::UnboundedSender<meeting_reader::Event>,
+    says: Mutex<Vec<meeting_reader::Event>>,
+}
+
+impl Recognizer for Apple {
+    fn feed(&self, _: &[i16]) {
+        self.to.send(meeting_reader::Event::Taken).unwrap();
+    }
+
+    fn end(&self) {
+        for event in self.says.lock().unwrap().drain(..) {
+            self.to.send(event).unwrap();
+        }
+    }
 }
 
 impl MeetingReader for Reader {
@@ -65,6 +105,9 @@ impl MeetingReader for Reader {
     }
 
     async fn ready(&self, _: &str) -> Result<bool, Error> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(broken());
+        }
         Ok(!self.no_model.load(Ordering::SeqCst))
     }
 
@@ -74,12 +117,27 @@ impl MeetingReader for Reader {
         mut sound: Pieces,
         on_heard: &mut (dyn FnMut(Heard) + Send),
     ) -> Result<(), Error> {
+        let says = std::mem::take(&mut *self.apple.lock().unwrap());
+        if !says.is_empty() {
+            let (to, mut events) = mpsc::unbounded_channel();
+            let says = Mutex::new(says);
+            let apple = Apple { to, says };
+            let ended = meeting_reader::listen(&apple, &mut events, sound, on_heard).await?;
+            return ended.whole();
+        }
         let mut at = 0;
         while let Some(piece) = sound.recv().await {
             if self.fails.load(Ordering::SeqCst) {
                 return Err(broken());
             }
-            let words: String = piece?.iter().map(|s| *s as u8 as char).collect();
+            if self.hangs.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            let piece = piece?;
+            if matches!(piece.first(), Some(&(NOISE_LEVEL | 0))) {
+                continue;
+            }
+            let words: String = piece.iter().map(|s| *s as u8 as char).collect();
             for (settled, words) in [(false, "so far".to_owned()), (true, words)] {
                 on_heard(Heard {
                     start_ms: at,
@@ -260,16 +318,25 @@ impl Place {
     /// A closed meeting, whose card named Groq.
     fn meeting(&self, cleanup: MeetingCleanup, by_themselves: &[Step]) -> MeetingId {
         let id = self.recorded(cleanup, by_themselves);
-        self.store.end(&id, 8_000).unwrap();
+        self.store.end(&id, 8_000, &[]).unwrap();
         id
     }
 
     /// One that is still recorded.
     fn recorded(&self, cleanup: MeetingCleanup, by_themselves: &[Step]) -> MeetingId {
+        self.started(StartedBy::Card, cleanup, by_themselves)
+    }
+
+    fn started(
+        &self,
+        started_by: StartedBy,
+        cleanup: MeetingCleanup,
+        by_themselves: &[Step],
+    ) -> MeetingId {
         let start = NewMeeting {
             started_ms: 1_000,
             utc_offset_min: 60,
-            started_by: StartedBy::Card,
+            started_by,
             language: "en-US".into(),
             cleanup,
             named: Some(Service {
@@ -309,6 +376,25 @@ impl Place {
             MayRead::IfPressed(button) => button,
             other => panic!("no button: {other:?}"),
         }
+    }
+
+    fn sides(&self, id: &MeetingId) -> Vec<(TurnSide, Had)> {
+        let meeting = self.store.meeting(id).unwrap().unwrap();
+        meeting.sides.iter().map(|s| (s.side, s.had)).collect()
+    }
+
+    /// What the last try found when it gave no reading.
+    fn tried(&self, id: &MeetingId) -> Vec<(TurnSide, Had)> {
+        let meeting = self.store.meeting(id).unwrap().unwrap();
+        meeting.tried.iter().map(|s| (s.side, s.had)).collect()
+    }
+
+    fn sound(&self, sides: &[(TurnSide, Vec<&'static str>)]) {
+        *self.app.sound.lock().unwrap() = sides.iter().cloned().collect();
+    }
+
+    fn not_read(&self, id: &MeetingId) -> Option<String> {
+        self.store.meeting(id).unwrap().unwrap().not_read
     }
 
     fn words(&self, id: &MeetingId) -> Vec<(TurnSide, String)> {
@@ -355,7 +441,8 @@ async fn a_failed_reading_runs_again() {
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
 }
 
-/// AC-16: with no language model the sound waits, and is read when the model arrives.
+/// AC-16: with no language model the sound waits, and is read when the model arrives. The same when
+/// the recognizer cannot say if it is ready. Until then the meeting says why.
 #[tokio::test]
 async fn the_sound_waits_for_the_recognizer() {
     let place = Place::new("no-model");
@@ -363,8 +450,15 @@ async fn the_sound_waits_for_the_recognizer() {
     place.reader.no_model.store(true, Ordering::SeqCst);
     place.steps.after(&id).await.unwrap();
     assert_eq!(place.state(&id, Step::Read), Some(Waiting));
+    assert!(place.not_read(&id).unwrap().contains("model"));
+    place.reader.broken.store(true, Ordering::SeqCst);
+    assert_eq!(place.steps.after(&id).await, Err(broken()));
+    assert_eq!(place.state(&id, Step::Read), Some(Waiting));
+    assert_eq!(place.not_read(&id), Some(broken().message));
+    place.reader.broken.store(false, Ordering::SeqCst);
     place.reader.no_model.store(false, Ordering::SeqCst);
     place.steps.left().await.unwrap();
+    assert_eq!(place.not_read(&id), None);
     assert_eq!(place.state(&id, Step::Read), Some(Done));
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
 }
@@ -381,11 +475,25 @@ async fn a_side_missing_or_silent() {
     let one = place.meeting(Cloud, &[Step::Read]);
     place.steps.after(&one).await.unwrap();
     assert_eq!(place.words(&one), [(TurnSide::Them, "Hello".to_owned())]);
+    assert_eq!(
+        place.sides(&one),
+        [(TurnSide::Me, Had::NoFile), (TurnSide::Them, Had::Words)]
+    );
 
+    // A file where nothing was recorded is as no file.
     sound(&[(TurnSide::Me, vec![]), (TurnSide::Them, vec!["Hello"])]);
+    let nothing = place.meeting(Cloud, &[Step::Read]);
+    place.steps.after(&nothing).await.unwrap();
+    assert_eq!(place.sides(&nothing), place.sides(&one));
+
+    sound(&[(TurnSide::Me, vec![HUSH]), (TurnSide::Them, vec!["Hello"])]);
     let quiet = place.meeting(Cloud, &[Step::Read]);
     place.steps.after(&quiet).await.unwrap();
     assert_eq!(place.words(&quiet), [(TurnSide::Them, "Hello".to_owned())]);
+    assert_eq!(
+        place.sides(&quiet),
+        [(TurnSide::Me, Had::Silence), (TurnSide::Them, Had::Words)]
+    );
     assert_eq!(place.state(&quiet, Step::Read), Some(Done));
 
     sound(&[(TurnSide::Me, vec![REPORT, CUT])]);
@@ -393,18 +501,273 @@ async fn a_side_missing_or_silent() {
     assert_eq!(place.steps.after(&cut).await, Err(broken()));
     assert_eq!(place.state(&cut, Step::Read), Some(Failed));
     assert!(place.words(&cut).is_empty(), "half is not shown as whole");
+    assert_eq!(place.not_read(&cut), Some(broken().message));
+
+    // A room has one side, and lacks no other.
+    sound(&[(TurnSide::Room, vec!["Hello"])]);
+    let room = place.started(StartedBy::Room, Cloud, &[Step::Read]);
+    place.store.end(&room, 8_000, &[]).unwrap();
+    place.steps.after(&room).await.unwrap();
+    assert_eq!(place.sides(&room), [(TurnSide::Room, Had::Words)]);
 
     sound(&[]);
     let none = place.whole();
     assert!(place.steps.after(&none).await.is_err());
     assert_eq!(place.state(&none, Step::Read), Some(Failed));
 
-    sound(&[(TurnSide::Me, vec![]), (TurnSide::Them, vec![])]);
-    let silent = place.whole();
-    place.steps.after(&silent).await.unwrap();
-    assert_eq!(place.state(&silent, Step::Read), Some(Empty));
-    assert_eq!(place.state(&silent, Step::Notes), Some(Empty));
+    // One side silent and the other not there: nobody can say that nobody spoke.
+    for half in [
+        vec![(TurnSide::Me, vec![HUSH])],
+        vec![(TurnSide::Me, vec![HUSH]), (TurnSide::Them, vec![])],
+    ] {
+        sound(&half);
+        let half = place.whole();
+        assert!(place.steps.after(&half).await.is_err());
+        assert_eq!(place.state(&half, Step::Read), Some(Failed));
+        assert!(place.not_read(&half).is_some());
+    }
+
+    // Both silent, or both with nothing in them, as when it was stopped at once.
+    for all in [vec![HUSH], vec![]] {
+        sound(&[(TurnSide::Me, all.clone()), (TurnSide::Them, all)]);
+        let silent = place.whole();
+        place.steps.after(&silent).await.unwrap();
+        assert_eq!(place.state(&silent, Step::Read), Some(Empty));
+        assert_eq!(place.state(&silent, Step::Notes), Some(Empty));
+    }
     assert!(place.asked().is_empty());
+}
+
+/// AC-16: sound with no words on any side, as speech read in another language gives, is a failure
+/// and not "nobody spoke". Somebody who only listened, with a noisy room, keeps the text.
+#[tokio::test]
+async fn sound_with_no_words() {
+    let place = Place::new("noise");
+    for (them, state) in [(NOISE, Failed), ("Hello", Done)] {
+        *place.app.sound.lock().unwrap() =
+            HashMap::from([(TurnSide::Me, vec![NOISE]), (TurnSide::Them, vec![them])]);
+        let id = place.meeting(Cloud, &[Step::Read]);
+        assert_eq!(place.steps.after(&id).await.is_err(), state == Failed);
+        assert_eq!(place.state(&id, Step::Read), Some(state));
+        assert_eq!(place.not_read(&id).is_some(), state == Failed);
+        if state == Done {
+            assert_eq!(
+                place.sides(&id),
+                [
+                    (TurnSide::Me, Had::SoundNoWords),
+                    (TurnSide::Them, Had::Words)
+                ]
+            );
+        }
+    }
+}
+
+/// AC-19 (R-30): a reading that failed keeps what each side had, so that the page can say which one
+/// gave no words or has no sound.
+#[tokio::test]
+async fn a_failed_reading_says_what_each_side_had() {
+    use Had::{NoFile, Silence, SoundNoWords};
+    use TurnSide::{Me, Them};
+    let place = Place::new("tried");
+    for (sound, tried) in [
+        (vec![(Me, vec![NOISE])], [SoundNoWords, NoFile]),
+        (
+            vec![(Me, vec![HUSH]), (Them, vec![NOISE])],
+            [Silence, SoundNoWords],
+        ),
+        (vec![(Me, vec![HUSH]), (Them, vec![])], [Silence, NoFile]),
+        (vec![], [NoFile, NoFile]),
+    ] {
+        place.sound(&sound);
+        let id = place.meeting(Cloud, &[Step::Read]);
+        assert!(place.steps.after(&id).await.is_err());
+        assert_eq!(place.state(&id, Step::Read), Some(Failed));
+        assert!(place.not_read(&id).is_some());
+        assert_eq!(place.tried(&id), [(Me, tried[0]), (Them, tried[1])]);
+        assert!(place.sides(&id).is_empty(), "it is no reading");
+    }
+}
+
+/// AC-19 (R-30): the sides of a failed reading are of that try alone. The text of before stays with
+/// its own, and they are gone after a failure that knows nothing of the sides, when the recognizer
+/// is not ready, and after a reading.
+#[tokio::test]
+async fn the_sides_of_a_failed_reading_are_of_that_try() {
+    use TurnSide::{Me, Them};
+    let place = Place::new("tries");
+    let whole = [(Me, vec![REPORT]), (Them, vec!["Hello"])];
+    place.sound(&whole);
+    let id = place.meeting(Cloud, &[Step::Read]);
+    place.steps.after(&id).await.unwrap();
+    let (words, sides) = (place.words(&id), place.sides(&id));
+    let noise = [(Me, Had::SoundNoWords), (Them, Had::SoundNoWords)];
+    let fail = async || {
+        place.sound(&[(Me, vec![NOISE]), (Them, vec![NOISE])]);
+        assert!(place.steps.read_again(&id).await.is_err());
+        assert_eq!(place.tried(&id), noise);
+        assert_eq!(
+            (place.words(&id), place.sides(&id)),
+            (words.clone(), sides.clone())
+        );
+    };
+
+    fail().await;
+    place.reader.fails.store(true, Ordering::SeqCst);
+    assert_eq!(place.steps.read_again(&id).await, Err(broken()));
+    assert_eq!(
+        (place.tried(&id), place.sides(&id)),
+        (vec![], sides.clone())
+    );
+    place.reader.fails.store(false, Ordering::SeqCst);
+
+    fail().await;
+    place.reader.no_model.store(true, Ordering::SeqCst);
+    let pressed = place.steps.read_again(&id).await;
+    assert_eq!(pressed, Ok(Pressed::NoRecognizer));
+    assert!(place.tried(&id).is_empty());
+    place.reader.no_model.store(false, Ordering::SeqCst);
+
+    fail().await;
+    place.sound(&whole);
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!((place.tried(&id), place.not_read(&id)), (vec![], None));
+    assert_eq!(place.words(&id), words);
+}
+
+/// AC-19 (R-30, R-42): a reading with no words never hides a text there was, nor its notes: it
+/// fails, and the next one that finds words is shown. With no text before, nobody spoke.
+#[tokio::test]
+async fn a_reading_with_no_words_hides_no_text() {
+    use TurnSide::{Me, Them};
+    let place = Place::new("hides");
+    let id = place.whole();
+    place.steps.after(&id).await.unwrap();
+    let (words, items) = (place.words(&id), place.store.items(&id).unwrap());
+    assert!(!words.is_empty() && !items.is_empty());
+
+    place.sound(&[(Me, vec![HUSH]), (Them, vec![HUSH])]);
+    assert!(place.steps.read_again(&id).await.is_err());
+    assert_eq!(place.state(&id, Step::Read), Some(Failed));
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+    assert_eq!(place.words(&id), words);
+    assert_eq!(place.store.items(&id).unwrap(), items);
+    assert_eq!(place.tried(&id), [(Me, Had::Silence), (Them, Had::Silence)]);
+
+    place.sound(&[(Me, vec![REPORT]), (Them, vec![HUSH])]);
+    assert_eq!(place.steps.read_again(&id).await, Ok(Pressed::Ran));
+    assert_eq!(place.words(&id), [(Me, REPORT.to_owned())]);
+    assert!(place.tried(&id).is_empty());
+}
+
+/// AC-19 (R-30, R-42): files with nothing in them are an empty meeting only when it is known to
+/// have lasted under 20 seconds. One that ends where it starts was closed after a crash, and
+/// nobody knows how long it was.
+#[tokio::test]
+async fn a_long_call_with_no_sound_is_not_empty() {
+    use TurnSide::{Me, Room, Them};
+    let place = Place::new("no-sound");
+    place.sound(&[(Me, vec![]), (Them, vec![])]);
+    let none = [(Me, Had::NoFile), (Them, Had::NoFile)];
+    for (lasted, state) in [
+        (1, Empty),
+        (19_999, Empty),
+        (20_000, Failed),
+        (3_600_000, Failed),
+        (0, Failed),
+    ] {
+        let id = place.recorded(Cloud, &[Step::Read]);
+        place.store.end(&id, 1_000 + lasted, &[]).unwrap();
+        assert_eq!(place.steps.after(&id).await.is_err(), state == Failed);
+        assert_eq!(place.state(&id, Step::Read), Some(state), "{lasted} ms");
+        if state == Failed {
+            assert_eq!(place.tried(&id), none);
+        }
+    }
+
+    place.sound(&[(Room, vec![])]);
+    let room = place.started(StartedBy::Room, Cloud, &[Step::Read]);
+    place.store.end(&room, 3_600_000, &[]).unwrap();
+    assert!(place.steps.after(&room).await.is_err());
+    assert_eq!(place.tried(&room), [(Room, Had::NoFile)]);
+}
+
+/// All that HyperMe would write in its log or print, and its traces.
+#[derive(Default)]
+struct Written(Mutex<Vec<String>>);
+
+impl LineSink for Written {
+    fn write_line(&self, line: &str) {
+        self.0.lock().unwrap().push(line.to_owned());
+    }
+}
+
+impl TraceSink for Written {
+    fn finished(&self, trace: &FinishedTrace) {
+        self.0.lock().unwrap().push(format!("{trace:?}"));
+    }
+}
+
+/// AC-20: a reading that fails after words were heard, or with an error that holds some, leaves
+/// none of them in the reason that is kept, in the log or in a trace.
+#[tokio::test]
+async fn a_failed_reading_tells_no_words() {
+    const MARKER: &str = "zanzibar";
+    let written = Arc::new(Written::default());
+    let log = WarningsLayer::new(written.clone(), None).echo(written.clone());
+    let traces: Arc<dyn TraceSink> = written.clone();
+    let subscriber = trace::subscriber_with(vec![traces], log);
+    let _default = tracing::dispatcher::set_default(&subscriber);
+
+    let place = Place::new("marker");
+    *place.app.sound.lock().unwrap() = HashMap::from([(TurnSide::Me, vec![HUSH, HUSH])]);
+    // As SpeechReader.swift sends them: an error (5), or an end before the sound's (4).
+    for (kind, text) in [
+        (5, "cannot read zanzibar"),
+        (5, "zanzibar 7"),
+        (5, "zanzibar"),
+        (4, ""),
+    ] {
+        let event = |kind, end, text: &str| {
+            meeting_reader::Event::from_raw(kind, 0, end, text.as_bytes()).unwrap()
+        };
+        *place.reader.apple.lock().unwrap() = vec![
+            event(2, 900, MARKER),
+            event(3, 900, ""),
+            event(2, 950, MARKER),
+            event(kind, 0, text),
+        ];
+        let id = place.whole();
+        let left = place.steps.left();
+        left.instrument(trace::typed_command()).await.unwrap();
+        assert_eq!(place.state(&id, Step::Read), Some(Failed));
+        assert!(place.words(&id).is_empty());
+        let why = place.not_read(&id).unwrap();
+        assert!(
+            why.contains("the recognizer") && !why.contains(MARKER),
+            "{why}"
+        );
+    }
+    let written = written.0.lock().unwrap().join("\n");
+    assert!(written.contains("a step of a meeting failed"), "{written}");
+    assert!(written.contains("FinishedTrace"), "{written}");
+    assert!(!written.contains(MARKER), "{written}");
+}
+
+/// AC-16: a recognizer that hangs fails its meeting, and the next one is read.
+#[tokio::test(start_paused = true)]
+async fn a_recognizer_that_hangs_blocks_nobody() {
+    let place = Place::new("hangs");
+    let id = place.whole();
+    place.reader.hangs.store(true, Ordering::SeqCst);
+    let hour = Duration::from_secs(3_600);
+    let ended = tokio::time::timeout(hour, place.steps.after(&id)).await;
+    assert!(ended.expect("it ends by itself").is_err());
+    assert_eq!(place.state(&id, Step::Read), Some(Failed));
+
+    place.reader.hangs.store(false, Ordering::SeqCst);
+    let next = place.whole();
+    place.steps.left().await.unwrap();
+    assert_eq!(place.state(&next, Step::Read), Some(Done));
 }
 
 /// AC-21: who gets the text when the meeting closes and who at the press, for the settings of when
@@ -573,7 +936,7 @@ async fn with_the_switch_off_nothing_is_sent() {
     assert!(switch(&turned_on, true));
     let all = [&turned_off, &setting_off, &turned_on];
     for id in all {
-        place.store.end(id, 8_000).unwrap();
+        place.store.end(id, 8_000, &[]).unwrap();
         place.steps.after(id).await.unwrap();
     }
     place.relaunch();
@@ -704,7 +1067,7 @@ async fn the_first_reading_is_enough_when_no_other_can_come() {
                 end_ms: 1_000,
                 words: REPORT.into(),
             }];
-            let saved = place.store.save_reading(&begin(), "en-US", &first);
+            let saved = place.store.save_reading(&begin(), "en-US", &[], &first);
             assert_eq!(saved, Ok(Saved::Yes));
             if cut {
                 let _cut = begin();
@@ -724,12 +1087,34 @@ async fn the_first_reading_is_enough_when_no_other_can_come() {
             place.steps.left().await.unwrap();
             assert_eq!(place.asked().len(), 1, "a reading can still be done");
         }
-        place.store.remove_sound(&by_itself).unwrap();
+        assert!(place.store.remove_sound(&by_itself).unwrap());
+        assert_eq!(place.state(&by_itself, Step::Read), Some(Failed));
         place.steps.left().await.unwrap();
         let state = place.state(&by_itself, Step::Notes);
         assert_eq!(state, Some(Done), "cut: {cut}");
         assert_eq!(place.asked().len(), 2);
     }
+}
+
+/// 1356 AC-3: sound that goes before anybody read it leaves nothing waiting for ever.
+#[tokio::test]
+async fn nothing_waits_for_sound_that_is_gone() {
+    let place = Place::new("no-sound");
+    let id = place.whole();
+    assert!(place.store.remove_sound(&id).unwrap());
+    place.steps.left().await.unwrap();
+    for step in [Step::Read, Step::Notes] {
+        assert_eq!(place.state(&id, step), Some(Failed), "{step:?}");
+    }
+    // One that was asking for the recognizer meanwhile does not say something else.
+    place.store.say_not_read(&id, "no model").unwrap();
+    assert!(place.not_read(&id).unwrap().contains("deleted"));
+    assert_eq!(
+        place.steps.read_again(&id).await,
+        Ok(Pressed::NothingToRead)
+    );
+    assert!(place.store.left_to_do().unwrap().is_empty());
+    assert!(place.asked().is_empty());
 }
 
 /// AC-21: a meeting deleted while its notes are written is in no other request, and nothing of it

@@ -11,6 +11,9 @@
 //!
 //! Known, and left so:
 //! - An error on one side fails the whole reading: half a call is not shown as the whole one.
+//! - A side that has sound and gave no words fails it only when no side gave any. A level cannot
+//!   tell a voice from keys or music, and somebody who only listened must not lose the text. What
+//!   each side had is saved with the reading, or with its failure, for the page to say it.
 //! - Whether a service may read by itself is asked only when the notes are about to run, so until
 //!   then they wait, also when no service may.
 
@@ -26,9 +29,10 @@ use crate::config::{Config, ResolvedTask, Task};
 use crate::llm::{Event, LanguageModel, Request};
 use crate::meeting_access::{Button, MayRead, who_may_read};
 use crate::meeting_notes::{self, Ask, Notes};
+use crate::meeting_reader;
 use crate::meeting_store::{
-    Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, Run, Saved, Sound, Step, StepLine,
-    StepState, Turn, TurnSide,
+    Had, Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, ReadSide, Run, Saved, Sound, Step,
+    StepLine, StepState, Turn, TurnSide,
 };
 use crate::traits::{Error, ErrorKind};
 
@@ -84,7 +88,8 @@ pub trait MeetingReader: Send + Sync {
     fn ready(&self, language: &str) -> impl Future<Output = Result<bool, Error>> + Send;
 
     /// Reads one side to its end. `on_heard` gets each stretch once with its settled words, and
-    /// before that, from a reader for live text, as often as they change.
+    /// before that, from a reader for live text, as often as they change. An error's message is
+    /// kept and shown, so it holds no words of the meeting.
     fn read(
         &self,
         language: &str,
@@ -321,8 +326,18 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             return Ok(Pressed::NothingToRead);
         };
         let language = &meeting.start.language;
-        if !self.reader.ready(language).await? {
-            return Ok(Pressed::NoRecognizer);
+        // The step goes on waiting, and the page can say for what.
+        match meeting_reader::ready(&*self.reader, language).await {
+            Ok(true) => {}
+            Ok(false) => {
+                let why = "the language's model is not on this Mac";
+                self.store.say_not_read(id, why)?;
+                return Ok(Pressed::NoRecognizer);
+            }
+            Err(e) => {
+                self.store.say_not_read(id, &e.message)?;
+                return Err(e);
+            }
         }
         // A press does not take this from it: reading sends nothing, so one that a crash cuts
         // goes on at the next launch.
@@ -334,23 +349,51 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         let Some(run) = begun else {
             return Ok(Pressed::NothingToRead);
         };
-        let heard = self.hear(&meeting).await;
-        let saved = heard.and_then(|turns| self.store.save_reading(&run, language, &turns));
-        if self.settle(&run, saved)? {
+        let settled = match self.hear(&meeting).await {
+            Ok(Found {
+                sides,
+                problem: Some(why),
+                ..
+            }) => match self.store.save_not_read(&run, &sides, why) {
+                Ok(Saved::Yes) => Err(failed(why)),
+                saved => self.settle(&run, saved),
+            },
+            Ok(Found { sides, turns, .. }) => {
+                let saved = self.store.save_reading(&run, language, &sides, &turns);
+                self.settle(&run, saved)
+            }
+            Err(e) => {
+                let why = e.message.clone();
+                let settled = self.settle(&run, Err(e));
+                if settled.is_err() {
+                    self.store.say_not_read(id, &why)?;
+                }
+                settled
+            }
+        };
+        if settled? {
             // Notes of the reading before are made again, if they run by themselves.
             self.store.wait(id, Step::Notes)?;
         }
         Ok(Pressed::Ran)
     }
 
-    /// The turns of every side that has a file, one side at a time.
-    async fn hear(&self, meeting: &Meeting) -> Result<Vec<NewTurn>, Error> {
-        let (mut turns, mut files) = (vec![], 0);
+    /// Hears every side, one at a time. An error knows nothing of the sides.
+    async fn hear(&self, meeting: &Meeting) -> Result<Found, Error> {
+        let (mut turns, mut sides, mut missing) = (vec![], vec![], false);
+        let expected = meeting.start.started_by.sides();
+        // All three are looked for: sound that nobody expected is not left out.
         for side in [TurnSide::Me, TurnSide::Them, TurnSide::Room] {
             let Some(sound) = self.host.sound(&meeting.id, side)? else {
+                if !expected.contains(&side) {
+                    continue;
+                }
+                tracing::warn!("a side of a meeting has no sound: {side:?}");
+                missing = true;
+                let had = Had::NoFile;
+                sides.push(ReadSide { side, had });
                 continue;
             };
-            files += 1;
             let mut keep = |heard: Heard| {
                 if !heard.settled {
                     return;
@@ -362,15 +405,47 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
                     words: heard.words,
                 });
             };
-            self.reader
-                .read(&meeting.start.language, sound, &mut keep)
-                .await?;
+            let language = &meeting.start.language;
+            let read = meeting_reader::read_side(&*self.reader, language, sound, &mut keep).await?;
+            let had = match read {
+                read if read.words => Had::Words,
+                read if read.sounds => Had::SoundNoWords,
+                read if read.any => Had::Silence,
+                // Nothing was recorded, as after a permission question nobody answered.
+                _ => Had::NoFile,
+            };
+            if had == Had::SoundNoWords {
+                tracing::warn!("a side of a meeting has sound and no words: {side:?}");
+            }
+            sides.push(ReadSide { side, had });
         }
-        // Not an empty reading, which would say that nobody spoke.
-        if files == 0 {
-            return Err(failed("the meeting has no sound"));
-        }
-        Ok(turns)
+        let any = |had: Had| sides.iter().any(|side: &ReadSide| side.had == had);
+        let problem = if any(Had::Words) {
+            None
+        } else if any(Had::SoundNoWords) {
+            // Speech read in another language can give no words at all.
+            Some("there is sound and no words: the language may be another")
+        } else if any(Had::NoFile) && (missing || any(Had::Silence) || !meeting.is_short()) {
+            // Not an empty reading, which would say that nobody spoke, and offer to delete it. It
+            // is one when every side has its file and nothing in it, and the meeting was short.
+            Some("a side has no sound, and nobody was heard")
+        } else if self.has_text(&meeting.id)? {
+            // Speech that is quiet passes for silence, and in another language it gives no words.
+            Some("no words were found, and there is a text from before")
+        } else {
+            None
+        };
+        Ok(Found {
+            sides,
+            turns,
+            problem,
+        })
+    }
+
+    /// Whether the reading shown now has words, which one without any must not hide.
+    fn has_text(&self, id: &MeetingId) -> Result<bool, Error> {
+        let turns = self.store.turns(id)?;
+        Ok(turns.iter().any(|turn| !turn.words().trim().is_empty()))
     }
 
     /// Nobody spoke: the notes end as empty, those of a reading before go, and nobody is asked.
@@ -476,6 +551,15 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             Saved::WaitsAgain | Saved::No => Ok(false),
         }
     }
+}
+
+/// What was heard in the sound of a meeting.
+struct Found {
+    /// What each side it should have had.
+    sides: Vec<ReadSide>,
+    turns: Vec<NewTurn>,
+    /// Why this is no reading to show, though every sound was heard to its end.
+    problem: Option<&'static str>,
 }
 
 /// The model of the notes, which asks right before each request if it may still be sent: the same

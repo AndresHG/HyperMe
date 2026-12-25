@@ -255,7 +255,8 @@ impl LanguageModel for AnthropicMessages {
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
         let body = self.formed(request, self.body(request)?)?;
-        let response = send(&self.host, request.role, "messages", &body, &self.model).await?;
+        let (host, role, output) = (&self.host, request.role, request.output);
+        let response = send(host, role, "messages", &body, &self.model, output).await?;
         if !request.stream {
             let answer = whole(&self.host, request.role, response).await?;
             for block in answer["content"].as_array().into_iter().flatten() {

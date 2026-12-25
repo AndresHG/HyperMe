@@ -78,7 +78,7 @@ pub enum Output<'a> {
     Text,
     /// JSON held to a schema by the provider (spec 1293, 2-1b). It comes as [`Event::Text`], and is
     /// good only when the request ends with no error and [`End::Stop`]: a refusal ends with
-    /// [`End::Other`], and an answer out of the form with that or with an error (Groq's 400). Not
+    /// [`End::Other`], and so does an answer out of the form. Not
     /// every model can do it, and a server that does not know the field may ignore it, so who asks
     /// still reads the JSON with care. Ask for it whole (`stream: false`): Groq streams none.
     Json {
@@ -127,7 +127,8 @@ pub enum End {
     ToolUse,
     /// Another reason, in the provider's words: `tool_use_failed` when the host refused a
     /// required call against the tool's schema (Groq), with no call to read; `refusal` when the
-    /// model declined; `schema_enforcement_failed` when a form was not kept (Anthropic).
+    /// model declined; `schema_enforcement_failed` when a form was not kept (Anthropic
+    /// and Groq).
     Other(String),
 }
 

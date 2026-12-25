@@ -34,8 +34,9 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::{
-    Body, Calls, REFUSED, REFUSED_CALL, arguments, checked, cut_off, declined, read_events,
-    reported, stopped, test_request, unsendable, whole,
+    Body, CUT_FORM, Calls, OUT_OF_FORM, OUT_OF_FORM_SIGNS, REFUSED, REFUSED_CALL, arguments,
+    checked, cut_off, declined, form_failure, read_events, reported, stopped, test_request,
+    unsendable, whole,
 };
 use crate::chat::ChatHost;
 
@@ -223,7 +224,28 @@ impl LanguageModel for OpenAiChat {
                 .host
                 .failure(StatusCode::BAD_REQUEST, &text, &self.model));
         }
-        let response = checked(&self.host, response, &self.model).await?;
+        // Groq fails the request when the answer did not keep its form. A rejected key and a rate
+        // limit stay with `checked`.
+        let status = response.status();
+        if request.output != Output::Text
+            && !status.is_success()
+            && !matches!(
+                status,
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+            )
+        {
+            let text = response.text().await.unwrap_or_default();
+            let body: Value = serde_json::from_str(&text).unwrap_or_default();
+            if body["error"]["failed_generation"] == CUT_FORM {
+                return Err(cut_off(&self.host, &self.model));
+            }
+            if OUT_OF_FORM_SIGNS.iter().any(|sign| text.contains(sign)) {
+                on_event(Event::End(End::Other(OUT_OF_FORM.to_owned())));
+                return Ok(());
+            }
+            return Err(form_failure(&self.host, status, &text, &self.model));
+        }
+        let response = checked(&self.host, response, &self.model, request.output).await?;
         if !request.stream {
             let answer = whole(&self.host, request.role, response).await?;
             let message = &answer["choices"][0]["message"];

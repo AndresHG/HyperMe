@@ -28,6 +28,14 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - The sound never leaves the Mac, in any setting.
 - macOS does not say that system sound was refused (zeros, the same as silence), and not always that a side died: watch the frames that arrive.
 - A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
+- A reading is whole only when the recognizer took all the sound and ended by itself after it, within a time limit
+  (`crates/hyperme-core/src/meeting_reader.rs`). The level of the sound cannot tell speech from keys, so a side with sound and no
+  words fails the reading only when no side has any. What each side had is saved with the reading
+  (`Meeting::sides`). When there is no reading to show, why is in `Meeting::not_read` and what that try found in `Meeting::tried`,
+  never mixed with the sides of the text shown. A reading with no words never takes the place of one that has some: it fails, and
+  the meeting goes back to the language of its text.
+- A meeting closed after a crash with no sound on disk ends where it starts. Its length is not known, so it is never taken for a
+  short one (`Meeting::is_short`).
 
 ## Open questions
 

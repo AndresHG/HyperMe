@@ -15,16 +15,18 @@ use std::sync::Arc;
 use hyperme_core::commands::dates::said_in;
 use hyperme_core::meeting_notes::{Guest, Kind, Line, Notes, Owner, Quote, not_answered};
 use hyperme_core::meeting_store::{
-    Item, ItemId, ItemState, Meeting, MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn,
-    PersonId, Run, Saved, Service, Sound, StartedBy, Step, StepLine, StepState, Turn, TurnId,
-    TurnSide, WordsFrom,
+    Gap, Had, Item, ItemId, ItemState, Meeting, MeetingCleanup, MeetingId, MeetingStore,
+    NewMeeting, NewTurn, PersonId, ReadSide, Run, Saved, Service, Sound, StartedBy, Step, StepLine,
+    StepState, Turn, TurnId, TurnSide, WordsFrom,
 };
 use hyperme_core::tasks::{NewTask, TaskId};
 use hyperme_core::traits::{Error, ErrorKind};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
+use crate::meeting_files::sound_path;
 use crate::task_store::{SqliteTaskStore, date_text, insert, parse_date};
+use crate::wav_file::HEADER_BYTES;
 
 #[derive(Debug)]
 pub struct SqliteMeetingStore {
@@ -63,6 +65,9 @@ words!(started_text, started_in, StartedBy,
 words!(sound_text, sound_in, Sound, Sound::Kept => "kept", Sound::Gone => "gone");
 words!(side_text, side_in, TurnSide,
     TurnSide::Me => "me", TurnSide::Them => "them", TurnSide::Room => "room");
+words!(had_text, had_in, Had,
+    Had::Words => "words", Had::Silence => "silence", Had::SoundNoWords => "sound_no_words",
+    Had::NoFile => "no_file");
 words!(step_text, step_in, Step,
     Step::Read => "read", Step::Clean => "clean", Step::Notes => "notes", Step::Facts => "facts");
 words!(state_text, state_in, StepState,
@@ -262,6 +267,56 @@ fn may_save(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<Saved> {
     })
 }
 
+/// The number under which `meeting_side` keeps what the last try found when it gave no reading.
+/// Readings are numbered from 1.
+const NO_READING: u32 = 0;
+
+/// What a reading found on each side, the user's first: `me` is before `them`.
+fn sides_of(
+    db: &Connection,
+    id: &MeetingId,
+    reading: Option<u32>,
+) -> rusqlite::Result<Vec<ReadSide>> {
+    db.prepare(
+        "SELECT side, had FROM meeting_side WHERE meeting = ?1 AND reading = ?2 ORDER BY side",
+    )?
+    .query_map(params![id.0, reading], |r| {
+        Ok(ReadSide {
+            side: side_in(r, 0)?,
+            had: had_in(r, 1)?,
+        })
+    })?
+    .collect()
+}
+
+fn add_sides(
+    tx: &Transaction<'_>,
+    id: &MeetingId,
+    reading: u32,
+    sides: &[ReadSide],
+) -> rusqlite::Result<()> {
+    for ReadSide { side, had } in sides {
+        tx.execute(
+            "INSERT INTO meeting_side (meeting, reading, side, had) VALUES (?1, ?2, ?3, ?4)",
+            params![id.0, reading, side_text(*side), had_text(*had)],
+        )?;
+    }
+    Ok(())
+}
+
+/// Drops what the last try found, before one that knows better or knows nothing of the sides.
+fn forget_try(tx: &Transaction<'_>, id: &MeetingId) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM meeting_side WHERE meeting = ?1 AND reading = ?2",
+        params![id.0, NO_READING],
+    )?;
+    tx.execute(
+        "UPDATE meeting SET tried_language = NULL WHERE id = ?1",
+        [&id.0],
+    )?;
+    Ok(())
+}
+
 fn set_state(tx: &Transaction<'_>, run: &Run, state: StepState) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE meeting_step SET state = ?3 WHERE meeting = ?1 AND step = ?2",
@@ -358,6 +413,14 @@ impl SqliteMeetingStore {
             tracing::warn!("{e}");
         }
         Ok(store)
+    }
+
+    /// Whether some side of this meeting has a file with sound in it, be it only silence.
+    pub fn has_sound(&self, id: &MeetingId) -> bool {
+        [TurnSide::Me, TurnSide::Them, TurnSide::Room]
+            .map(|side| sound_path(&self.sound, id, side))
+            .iter()
+            .any(|path| std::fs::metadata(path).is_ok_and(|file| file.len() > HEADER_BYTES))
     }
 
     /// Runs `change` in one transaction.
@@ -470,22 +533,32 @@ impl MeetingStore for SqliteMeetingStore {
         })
     }
 
-    fn end(&self, id: &MeetingId, ended_ms: i64) -> Result<(), Error> {
+    fn end(&self, id: &MeetingId, ended_ms: i64, gaps: &[Gap]) -> Result<(), Error> {
         self.write(|tx| {
-            tx.execute(
+            let ended = tx.execute(
                 "UPDATE meeting SET ended_ms = ?2 WHERE id = ?1 AND ended_ms IS NULL",
                 params![id.0, ended_ms],
             )?;
+            if ended == 0 {
+                return Ok(());
+            }
+            for gap in gaps {
+                tx.execute(
+                    "INSERT INTO meeting_gap (meeting, side, from_ms, to_ms) VALUES (?1, ?2, ?3, ?4)",
+                    params![id.0, side_text(gap.side), gap.from_ms, gap.to_ms],
+                )?;
+            }
             Ok(())
         })
     }
 
     fn meeting(&self, id: &MeetingId) -> Result<Option<Meeting>, Error> {
-        self.tasks
-            .db()
+        let db = self.tasks.db();
+        let found = db
             .query_row(
                 "SELECT started_ms, utc_offset_min, started_by, language, cleanup, ended_ms,
-                        sound, reading, title, named_provider, named_endpoint
+                        sound, reading, title, named_provider, named_endpoint, not_read,
+                        tried_language
                  FROM meeting WHERE id = ?1",
                 [&id.0],
                 |r| {
@@ -503,10 +576,46 @@ impl MeetingStore for SqliteMeetingStore {
                         sound: sound_in(r, 6)?,
                         reading: r.get(7)?,
                         title: r.get(8)?,
+                        sides: vec![],
+                        gaps: vec![],
+                        not_read: r.get(11)?,
+                        tried: vec![],
+                        tried_language: r.get(12)?,
                     })
                 },
             )
             .optional()
+            .map_err(failed)?;
+        let Some(mut meeting) = found else {
+            return Ok(None);
+        };
+        meeting.sides = sides_of(&db, id, meeting.reading).map_err(failed)?;
+        meeting.tried = sides_of(&db, id, Some(NO_READING)).map_err(failed)?;
+        meeting.gaps = db
+            .prepare(
+                "SELECT side, from_ms, to_ms FROM meeting_gap WHERE meeting = ?1
+                 ORDER BY from_ms, id",
+            )
+            .and_then(|mut found| {
+                found
+                    .query_map([&id.0], |r| {
+                        Ok(Gap {
+                            side: side_in(r, 0)?,
+                            from_ms: r.get(1)?,
+                            to_ms: r.get(2)?,
+                        })
+                    })?
+                    .collect()
+            })
+            .map_err(failed)?;
+        Ok(Some(meeting))
+    }
+
+    fn left_open(&self) -> Result<Vec<MeetingId>, Error> {
+        self.tasks
+            .db()
+            .prepare("SELECT id FROM meeting WHERE ended_ms IS NULL ORDER BY started_ms, id")
+            .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect())
             .map_err(failed)
     }
 
@@ -575,15 +684,29 @@ impl MeetingStore for SqliteMeetingStore {
                  WHERE id = ?1 AND ended_ms IS NOT NULL
                    AND (NOT ?6 OR EXISTS (SELECT 1 FROM meeting_step
                                           WHERE meeting = ?1 AND step = ?2 AND by_itself))
+                   AND (?2 != ?7 OR sound = ?8)
                  ON CONFLICT DO UPDATE SET state = 'running', service = ?3, model = ?4, at_ms = ?5,
                      reading = excluded.reading, run = run + 1, by_itself = ?6",
-                params![id.0, step_text(step), service, model, now_ms, by_itself],
+                params![
+                    id.0,
+                    step_text(step),
+                    service,
+                    model,
+                    now_ms,
+                    by_itself,
+                    step_text(Step::Read),
+                    sound_text(Sound::Kept)
+                ],
             )?;
             if begun == 0 {
                 return Ok(None);
             }
             if step == Step::Notes && !by_itself {
                 turn_off(tx, id, Step::Clean)?;
+            }
+            if step == Step::Read {
+                tx.execute("UPDATE meeting SET not_read = NULL WHERE id = ?1", [&id.0])?;
+                forget_try(tx, id)?;
             }
             tx.query_row(
                 "SELECT s.run, m.revision, m.reading
@@ -631,7 +754,13 @@ impl MeetingStore for SqliteMeetingStore {
         Ok(lines)
     }
 
-    fn save_reading(&self, run: &Run, language: &str, turns: &[NewTurn]) -> Result<Saved, Error> {
+    fn save_reading(
+        &self,
+        run: &Run,
+        language: &str,
+        sides: &[ReadSide],
+        turns: &[NewTurn],
+    ) -> Result<Saved, Error> {
         self.write(|tx| {
             let saved = may_save(tx, run)?;
             if saved != Saved::Yes {
@@ -647,6 +776,7 @@ impl MeetingStore for SqliteMeetingStore {
                 params![id, language],
                 |r| r.get(0),
             )?;
+            add_sides(tx, &run.meeting, number, sides)?;
             // The stretches that `erase` blanked, not those a reading blanked after it: or each
             // new reading would forget a little more.
             let mut forgotten = tx.prepare(
@@ -685,6 +815,40 @@ impl MeetingStore for SqliteMeetingStore {
             older_words(tx, &run.meeting, &[Step::Clean, Step::Notes, Step::Facts])?;
             finished(tx, run, state)?;
             Ok(saved)
+        })
+    }
+
+    fn save_not_read(&self, run: &Run, sides: &[ReadSide], why: &str) -> Result<Saved, Error> {
+        self.write(|tx| {
+            let saved = may_save(tx, run)?;
+            if saved != Saved::Yes {
+                return Ok(saved);
+            }
+            // The beginning of this run took away the sides of the try before.
+            add_sides(tx, &run.meeting, NO_READING, sides)?;
+            tx.execute(
+                "UPDATE meeting SET not_read = ?2, tried_language = language,
+                    language = coalesce((SELECT r.language FROM meeting_reading r
+                                         WHERE r.meeting = meeting.id AND r.number = meeting.reading),
+                                        language)
+                 WHERE id = ?1",
+                params![run.meeting.0, why],
+            )?;
+            set_state(tx, run, StepState::Failed)?;
+            Ok(saved)
+        })
+    }
+
+    fn say_not_read(&self, id: &MeetingId, why: &str) -> Result<(), Error> {
+        self.write(|tx| {
+            let said = tx.execute(
+                "UPDATE meeting SET not_read = ?2 WHERE id = ?1 AND sound = ?3",
+                params![id.0, why, sound_text(Sound::Kept)],
+            )?;
+            if said == 1 {
+                forget_try(tx, id)?;
+            }
+            Ok(())
         })
     }
 
@@ -984,15 +1148,51 @@ impl MeetingStore for SqliteMeetingStore {
         })
     }
 
-    fn remove_sound(&self, id: &MeetingId) -> Result<(), Error> {
-        self.write(|tx| {
-            tx.execute(
-                "UPDATE meeting SET sound = ?2 WHERE id = ?1",
-                params![id.0, sound_text(Sound::Gone)],
+    fn with_sound(&self) -> Result<Vec<MeetingId>, Error> {
+        self.tasks
+            .db()
+            .prepare("SELECT id FROM meeting WHERE sound = ?1 ORDER BY started_ms, id")
+            .and_then(|mut found| {
+                found
+                    .query_map([sound_text(Sound::Kept)], |r| r.get(0).map(MeetingId))?
+                    .collect()
+            })
+            .map_err(failed)
+    }
+
+    fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error> {
+        // Asked in the same statement, so that a reading cannot begin in between.
+        let may_go = self.write(|tx| {
+            let changed = tx.execute(
+                "UPDATE meeting SET sound = ?2 WHERE id = ?1 AND ended_ms IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM meeting_step
+                                   WHERE meeting = ?1 AND step = ?3 AND state = 'running')",
+                params![id.0, sound_text(Sound::Gone), step_text(Step::Read)],
             )?;
-            Ok(())
+            if changed == 1 {
+                // It says what there is in the sound.
+                forget_try(tx, id)?;
+                // Nobody can read it now, so nothing may wait for that, and the page can say why.
+                tx.execute(
+                    "UPDATE meeting SET not_read = 'its sound was deleted before it was read'
+                     WHERE id = ?1 AND EXISTS (SELECT 1 FROM meeting_step
+                                               WHERE meeting = ?1 AND step = ?2
+                                                 AND state IN ('waiting', 'cut_off'))",
+                    params![id.0, step_text(Step::Read)],
+                )?;
+                tx.execute(
+                    "UPDATE meeting_step SET state = 'failed'
+                     WHERE meeting = ?1 AND state IN ('waiting', 'cut_off')
+                       AND (step = ?2 OR (SELECT reading FROM meeting WHERE id = ?1) IS NULL)",
+                    params![id.0, step_text(Step::Read)],
+                )?;
+            }
+            Ok(changed == 1)
         })?;
-        self.delete_sound(&id.0)
+        if may_go {
+            self.delete_sound(&id.0)?;
+        }
+        Ok(may_go)
     }
 
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {

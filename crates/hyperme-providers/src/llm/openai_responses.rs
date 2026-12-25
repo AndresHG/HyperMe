@@ -280,7 +280,8 @@ impl LanguageModel for OpenAiResponses {
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
         let body = self.formed(request, self.body(request)?)?;
-        let response = send(&self.host, request.role, "responses", &body, &self.model).await?;
+        let (host, role, output) = (&self.host, request.role, request.output);
+        let response = send(host, role, "responses", &body, &self.model, output).await?;
         if !request.stream {
             let answer = whole(&self.host, request.role, response).await?;
             if self.filtered_call(request, &answer) {
