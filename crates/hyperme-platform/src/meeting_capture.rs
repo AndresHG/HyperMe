@@ -51,10 +51,15 @@ const TAIL: Duration = Duration::from_millis(300);
 const TO_CLOSE: Duration = Duration::from_secs(2);
 /// How often closing a stream is tried, and how many streams of a side may have a wrong rate.
 const TO_TRY: usize = 3;
+/// After those, how often one more stream of that side is tried.
+const AGAIN: Duration = Duration::from_secs(60);
 /// The frames of this long are held against the time they took to come.
 const PACE: Duration = Duration::from_secs(2);
-/// How far the two may be apart. Clocks differ by far less, and the rates in use by far more.
-const OFF: f64 = 0.02;
+/// How far the two may be apart. The closest rates in use differ by 8%; a good stream with a block
+/// that comes late, or some that never do, by less than this.
+const OFF: f64 = 0.05;
+/// How many [`PACE`]s in a row must be off, and in the same direction: a stall makes one so.
+const IN_A_ROW: u32 = 3;
 /// After so many right [`PACE`]s, a minute, the wrong rates of before are forgotten.
 const RIGHT: u32 = 30;
 
@@ -268,17 +273,28 @@ impl Dictating {
     }
 }
 
+/// Asks the system whether a stream that was let go has ended.
+pub struct IsOver(pub Box<dyn Fn() -> bool + Send>);
+
+impl fmt::Debug for IsOver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("IsOver")
+    }
+}
+
 /// Why a stream did not open.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum NoStream {
     /// The system refuses the microphone.
     Refused,
     Failed(String),
+    /// It failed, and what it had begun could not be stopped.
+    StillRuns(String, IsOver),
 }
 
 /// The system's calls about streams.
 pub trait Devices: Send + Sync + 'static {
-    /// Dropped on the thread that started it, after [`Devices::close`].
+    /// Everything is done with it on the thread that started it.
     type Stream;
 
     /// The clock of the whole meeting. It must not wait.
@@ -288,6 +304,8 @@ pub trait Devices: Send + Sync + 'static {
     fn start(&self, side: Side, flow: &Flow) -> Result<(Self::Stream, Ear), NoStream>;
     /// Stops the stream. False when it may still run; then it is called again.
     fn close(&self, stream: &mut Self::Stream) -> bool;
+    /// Drops a stream that could not be stopped, which may end it after all.
+    fn let_go(&self, stream: Self::Stream) -> IsOver;
 }
 
 /// Holds the frames of a stream against their moments.
@@ -299,10 +317,13 @@ struct Pace {
     last: At,
     /// How many times in this stream it was right.
     right: u32,
+    /// How many times in a row it was off, and whether it was too fast.
+    wrong: (u32, bool),
 }
 
 impl Pace {
-    /// Takes a block. How many frames a second the stream really gives, when that is not `rate`.
+    /// Takes a block. How many frames a second the stream really gives, once it is known not to
+    /// be `rate`.
     fn take(&mut self, came: At, frames: usize, rate: u32) -> Option<f64> {
         let apart = came.saturating_sub(std::mem::replace(&mut self.last, came));
         // A hole says nothing of the rate.
@@ -320,11 +341,16 @@ impl Pace {
         let gives = self.frames as f64 / time.as_secs_f64();
         self.since = Some(came);
         self.frames = 0;
-        if (gives / f64::from(rate) - 1.0).abs() > OFF {
-            return Some(gives);
+        let off = gives / f64::from(rate) - 1.0;
+        if off.abs() <= OFF {
+            self.right += 1;
+            self.wrong.0 = 0;
+            return None;
         }
-        self.right += 1;
-        None
+        let fast = off > 0.0;
+        let (times, before) = self.wrong;
+        self.wrong = (if before == fast { times + 1 } else { 1 }, fast);
+        (self.wrong.0 >= IN_A_ROW).then_some(gives)
     }
 }
 
@@ -379,14 +405,24 @@ struct Start {
     number: u64,
     /// `None` until the system answers.
     listening: Option<Listening>,
+    /// The streams before it had a wrong rate: nothing of this one is handed on, and the side stays
+    /// lost, until its rate is known to be right.
+    on_trial: bool,
+}
+
+/// The streams of a side that had a wrong rate.
+#[derive(Default)]
+struct Wrong {
+    times: usize,
+    /// When there are [`TO_TRY`], no other is opened before this.
+    again: At,
 }
 
 #[derive(Default)]
 struct Call {
     lease: Lease,
     sides: BTreeMap<Side, Start>,
-    /// How many streams of a side had a wrong rate. After [`TO_TRY`] it stays lost.
-    off: BTreeMap<Side, usize>,
+    wrong: BTreeMap<Side, Wrong>,
 }
 
 impl Call {
@@ -474,7 +510,15 @@ impl<D: Devices> Shared<D> {
                 let mut ended = listening.flow.has_ended();
                 let own = side != Side::Them;
                 let until = (own && !ended).then(|| now.saturating_sub(LEAD));
-                for (from, mut pcm) in listening.pieces(until) {
+                let pieces = listening.pieces(until);
+                if start.on_trial && listening.pace.right > 0 {
+                    start.on_trial = false;
+                    call.wrong.remove(&side);
+                }
+                for (from, mut pcm) in pieces {
+                    if start.on_trial {
+                        break;
+                    }
                     if own {
                         self.dictating.silence(from, &mut pcm);
                     }
@@ -482,15 +526,16 @@ impl<D: Devices> Shared<D> {
                 }
                 if let Some(gives) = listening.off {
                     ended = true;
-                    let times = call.off.entry(side).or_default();
+                    let wrong = call.wrong.entry(side).or_default();
                     if listening.pace.right >= RIGHT {
-                        *times = 0;
+                        wrong.times = 0;
                     }
-                    *times += 1;
-                    let says = listening.ear.rate;
+                    wrong.times += 1;
+                    wrong.again = now + AGAIN;
+                    let (says, times) = (listening.ear.rate, wrong.times);
                     tracing::warn!(
                         "meeting: {side:?} gives {gives:.0} frames a second and says {says}, \
-                         {times} of {TO_TRY} times"
+                         stream {times}"
                     );
                 } else if ended {
                     tracing::warn!("meeting: the stream of {side:?} ended, or its queue was full");
@@ -542,7 +587,8 @@ impl<D: Devices> Keeper<D> {
 
 impl<D: Devices> Drop for Keeper<D> {
     /// It did not start, or it panicked. Nobody is told, since telling may be what failed: the
-    /// recorder finds a side with no frames and asks again.
+    /// recorder finds a side with no frames and asks again, and with that, or with a close, comes
+    /// another keeper for the starts that still wait.
     fn drop(&mut self) {
         if self.done {
             return;
@@ -558,19 +604,17 @@ impl<D: Devices> Drop for Keeper<D> {
 }
 
 /// The thread that owns one stream. However it ends, nobody goes on waiting for the stream, and it
-/// is no longer counted, unless it could not be closed.
+/// is no longer counted. So it goes on for as long as its stream may run.
 struct Owner<D: Devices> {
     shared: Arc<Shared<D>>,
     meeting: MeetingNo,
     side: Side,
     number: u64,
     flow: Flow,
-    /// The system did not close it: it counts as open from now on.
-    stays: bool,
 }
 
 impl<D: Devices> Owner<D> {
-    fn run(mut self) {
+    fn run(self) {
         let shared = &*self.shared;
         // Closed before this thread began.
         if !self.is_wanted(&shared.state()) {
@@ -580,8 +624,16 @@ impl<D: Devices> Owner<D> {
             Ok(started) => started,
             Err(why) => {
                 tracing::warn!("meeting: no stream of {:?}: {why:?}", self.side);
-                if why == NoStream::Refused {
-                    self.refused();
+                match why {
+                    NoStream::Refused => self.is_not_wanted_for(What::Refused),
+                    // The owner tells it as lost when it ends, which is now.
+                    NoStream::Failed(_) => {}
+                    NoStream::StillRuns(_, is_over) => {
+                        // Counted first, so that whoever is told sees it.
+                        self.flow.begin();
+                        self.is_not_wanted_for(What::Lost);
+                        self.outlast(&is_over);
+                    }
                 }
                 return;
             }
@@ -616,11 +668,23 @@ impl<D: Devices> Owner<D> {
             }
             shared.devices.close(&mut stream)
         });
-        if !closed {
-            tracing::error!("meeting: a stream of {:?} did not close", self.side);
+        if closed {
+            drop(stream);
+        } else {
+            self.outlast(&shared.devices.let_go(stream));
         }
-        drop(stream);
-        self.stays = !closed;
+    }
+
+    /// Waits until a stream that did not stop has ended: until then it counts as open (R-7).
+    fn outlast(&self, is_over: &IsOver) {
+        if is_over.0() {
+            return;
+        }
+        tracing::error!("meeting: a stream of {:?} did not stop", self.side);
+        while !is_over.0() {
+            std::thread::sleep(10 * self.shared.every);
+        }
+        tracing::warn!("meeting: the stream of {:?} has stopped", self.side);
     }
 
     fn is_wanted(&self, state: &State) -> bool {
@@ -628,34 +692,25 @@ impl<D: Devices> Owner<D> {
         call.is_some_and(|call| call.has(self.side, self.number))
     }
 
-    fn refused(&self) {
+    /// Nobody is to wait for this start any more. Whoever does is told why.
+    fn is_not_wanted_for(&self, why: What) {
         let mut state = self.shared.state();
         if self.is_wanted(&state)
             && let Some(call) = state.calls.get_mut(&self.meeting)
         {
             call.sides.remove(&self.side);
-            self.shared.tell(self.meeting, self.side, What::Refused);
+            self.shared.tell(self.meeting, self.side, why);
         }
     }
 }
 
 impl<D: Devices> Drop for Owner<D> {
     fn drop(&mut self) {
-        let mut state = self.shared.state();
-        if !self.stays {
-            state.streams.remove(&self.number);
-        }
-        let wanted = self.is_wanted(&state);
-        let closed = match state.calls.get_mut(&self.meeting) {
-            Some(call) if wanted => {
-                call.sides.remove(&self.side);
-                false
-            }
-            Some(_) => false,
-            None => true,
-        };
+        self.shared.state().streams.remove(&self.number);
+        self.is_not_wanted_for(What::Lost);
         // After a close it is only a call to look again: the sign goes once nothing is open (R-7).
-        if wanted || closed {
+        let state = self.shared.state();
+        if !state.calls.contains_key(&self.meeting) {
             self.shared.tell(self.meeting, self.side, What::Lost);
         }
         self.shared.changed.notify_all();
@@ -716,14 +771,20 @@ impl<D: Devices> MeetingCapture for Capture<D> {
         if call.sides.get(&side).is_some_and(|s| s.listening.is_none()) {
             return;
         }
-        if call.off.get(&side).is_some_and(|times| *times >= TO_TRY) {
-            return;
+        let mut on_trial = false;
+        if let Some(wrong) = call.wrong.get_mut(&side).filter(|w| w.times >= TO_TRY) {
+            if now < wrong.again {
+                return;
+            }
+            wrong.again = now + AGAIN;
+            on_trial = true;
         }
         state.last += 1;
         let number = state.last;
         let start = Start {
             number,
             listening: None,
+            on_trial,
         };
         call.sides.insert(side, start);
         let flow = Flow::default();
@@ -743,11 +804,7 @@ impl<D: Devices> MeetingCapture for Capture<D> {
         shared.changed.notify_all();
         // A thread that cannot start drops what it was given, which puts things right.
         if keeper {
-            let keeper = Keeper {
-                shared: Arc::clone(shared),
-                done: false,
-            };
-            spawn("hyperme-meeting-keeper", move || keeper.run());
+            keep(shared);
         }
         let owner = Owner {
             shared: Arc::clone(shared),
@@ -755,14 +812,21 @@ impl<D: Devices> MeetingCapture for Capture<D> {
             side,
             number,
             flow,
-            stays: false,
         };
         spawn("hyperme-meeting-stream", move || owner.run());
     }
 
     fn close(&mut self, session: Session) {
-        self.0.state().calls.remove(&session.meeting());
+        let mut state = self.0.state();
+        state.calls.remove(&session.meeting());
+        // The last one may have panicked, and a start that still waits may yet begin.
+        let waits = state.streams.values().any(|stream| !stream.seen);
+        let keeper = waits && !std::mem::replace(&mut state.keeper, true);
+        drop(state);
         self.0.changed.notify_all();
+        if keeper {
+            keep(&self.0);
+        }
     }
 
     fn keep_open(&mut self, session: &Session) {
@@ -801,6 +865,14 @@ impl<D: Devices> Drop for Capture<D> {
         let closed = self.0.changed.wait_timeout_while(state, TO_CLOSE, running);
         drop(closed);
     }
+}
+
+fn keep<D: Devices>(shared: &Arc<Shared<D>>) {
+    let keeper = Keeper {
+        shared: Arc::clone(shared),
+        done: false,
+    };
+    spawn("hyperme-meeting-keeper", move || keeper.run());
 }
 
 fn spawn(name: &str, run: impl FnOnce() + Send + 'static) {

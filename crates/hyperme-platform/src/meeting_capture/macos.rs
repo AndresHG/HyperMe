@@ -35,14 +35,15 @@ use objc2_core_audio::{
     kAudioAggregateDeviceIsStackedKey, kAudioAggregateDeviceMainSubDeviceKey,
     kAudioAggregateDeviceNameKey, kAudioAggregateDeviceSubDeviceListKey,
     kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey,
-    kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceUID,
-    kAudioDevicePropertyIOProcStreamUsage, kAudioDevicePropertyNominalSampleRate,
-    kAudioDevicePropertyStreams, kAudioHardwareBadDeviceError, kAudioHardwareBadObjectError,
-    kAudioHardwareNotRunningError, kAudioHardwarePropertyDefaultInputDevice,
-    kAudioHardwarePropertyDefaultSystemOutputDevice, kAudioHardwarePropertyServiceRestarted,
-    kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeInput, kAudioObjectUnknown, kAudioSubDeviceUIDKey,
-    kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, kAudioTapPropertyFormat,
+    kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceIsRunning,
+    kAudioDevicePropertyDeviceUID, kAudioDevicePropertyIOProcStreamUsage,
+    kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyStreams,
+    kAudioHardwareBadDeviceError, kAudioHardwareBadObjectError, kAudioHardwareNotRunningError,
+    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice,
+    kAudioHardwarePropertyServiceRestarted, kAudioHardwarePropertyTranslatePIDToProcessObject,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput, kAudioObjectUnknown,
+    kAudioSubDeviceUIDKey, kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey,
+    kAudioTapPropertyFormat,
 };
 use objc2_core_audio_types::{
     AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp,
@@ -51,7 +52,7 @@ use objc2_core_audio_types::{
 use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{NSArray, NSNumber, NSOperatingSystemVersion, NSProcessInfo};
 
-use super::{Capture, Devices, Dictating, Ear, Feed, Flow, NoStream, queue};
+use super::{Capture, Devices, Dictating, Ear, Feed, Flow, IsOver, NoStream, queue};
 use crate::call_sense::macos::{Listener, SYSTEM, address, answer, get, number, text};
 use crate::call_sense::{ObjectId, Refusal};
 use crate::microphone::{CpalBackend, InputBackend, InputStream, OnAudio, StreamError};
@@ -109,10 +110,7 @@ impl Devices for ThisMac {
 
     fn close(&self, stream: &mut Stream) -> bool {
         match stream {
-            // One whose device is gone cannot be stopped, and gives nothing.
-            Stream::Microphone { input, stream, .. } => {
-                stream.pause().is_ok() || number(*input, kAudioDevicePropertyDeviceIsAlive) != Ok(1)
-            }
+            Stream::Microphone { input, stream, .. } => stream.pause().is_ok() || !may_run(*input),
             // With no device to read it through, nothing reads the tap. A tap that is left over
             // hears nothing.
             Stream::SystemSound {
@@ -120,6 +118,29 @@ impl Devices for ThisMac {
             } => reading.stop() || device.destroy(),
         }
     }
+
+    fn let_go(&self, stream: Stream) -> IsOver {
+        let device = match &stream {
+            Stream::Microphone { input, .. } => *input,
+            Stream::SystemSound { device, .. } => device.id,
+        };
+        drop(stream);
+        is_over_on(device)
+    }
+}
+
+/// Whether this process may still be reading a device. A dictation on the same microphone counts
+/// too, and is over soon.
+fn may_run(device: ObjectId) -> bool {
+    match number(device, kAudioDevicePropertyDeviceIsRunning) {
+        Ok(runs) => runs != 0,
+        Err(Refusal::Gone) => false,
+        Err(Refusal::Failed(status)) => status != kAudioHardwareBadDeviceError,
+    }
+}
+
+fn is_over_on(device: ObjectId) -> IsOver {
+    IsOver(Box::new(move || !may_run(device)))
 }
 
 impl From<Refusal> for NoStream {
@@ -234,7 +255,14 @@ fn microphone(flow: &Flow) -> Result<(Stream, Ear), NoStream> {
         )
         .map_err(NoStream::Failed)?;
     let ear = ear.ok_or_else(|| failed("the microphone has no format"))?;
-    stream.play().map_err(NoStream::Failed)?;
+    if let Err(e) = stream.play() {
+        drop(stream);
+        return Err(if may_run(input) {
+            NoStream::StillRuns(e, is_over_on(input))
+        } else {
+            NoStream::Failed(e)
+        });
+    }
     // What changed before the listeners were there.
     if !same() {
         flow.end();
@@ -255,7 +283,7 @@ fn system_sound(flow: &Flow) -> Result<(Stream, Ear), NoStream> {
     let output_uid = unsafe { text(output, kAudioDevicePropertyDeviceUID) }?
         .ok_or_else(|| failed("there is no output"))?;
     let (tap, tap_uid) = Tap::new()?;
-    let device = TapDevice::new(&output_uid, &tap_uid)?;
+    let mut device = TapDevice::new(&output_uid, &tap_uid)?;
     // All that a device gives has one rate, the tap's sound too.
     let rate = rate_of(device.id)?;
     if !(1.0..=1_000_000.0).contains(&rate) {
@@ -275,7 +303,14 @@ fn system_sound(flow: &Flow) -> Result<(Stream, Ear), NoStream> {
         &same,
     )?;
     let (feed, ear) = queue(rate as u32, flow);
-    let reading = Reading::start(id, input_streams(output)?, feed)?;
+    let mut reading = Reading::new(id, input_streams(output)?, feed)?;
+    if let Err(e) = reading.start() {
+        if reading.stop() || device.destroy() {
+            return Err(e.into());
+        }
+        drop((changes, reading, device, tap));
+        return Err(NoStream::StillRuns(format!("{e:?}"), is_over_on(id)));
+    }
     if !same() {
         flow.end();
     }
@@ -522,11 +557,9 @@ fn input_streams(device: ObjectId) -> Result<usize, Refusal> {
 }
 
 impl Reading {
-    /// Comes back when macOS says that it reads, which is no sign that it does: with its question
-    /// on the screen that takes up to 90 seconds, and nothing comes then. Blocks may come before
-    /// it is back. `outputs_own` is how many inputs the output in the device has itself.
+    /// `outputs_own` is how many inputs the output in the device has itself.
     #[allow(unsafe_code)]
-    fn start(device: ObjectId, outputs_own: usize, feed: Feed) -> Result<Self, NoStream> {
+    fn new(device: ObjectId, outputs_own: usize, feed: Feed) -> Result<Self, NoStream> {
         let block = RcBlock::new(
             move |_: NonNull<AudioTimeStamp>,
                   input: NonNull<AudioBufferList>,
@@ -553,16 +586,23 @@ impl Reading {
             )
         })?;
         // From here on dropping it stops and destroys the reader.
-        let mut reading = Reading {
+        let reading = Reading {
             device,
             reader,
             stopped: true,
         };
         reading.only_the_tap(outputs_own)?;
-        reading.stopped = false;
-        // SAFETY: the device and its reader were made just before.
-        answer(unsafe { AudioDeviceStart(device, reader) })?;
         Ok(reading)
+    }
+
+    /// Comes back when macOS says that it reads, which is no sign that it does: with its question
+    /// on the screen that takes up to 90 seconds, and nothing comes then. Blocks may come before
+    /// it is back.
+    fn start(&mut self) -> Result<(), Refusal> {
+        self.stopped = false;
+        // SAFETY: the reader is the device's, and is destroyed only when this is dropped.
+        #[allow(unsafe_code)]
+        answer(unsafe { AudioDeviceStart(self.device, self.reader) })
     }
 
     /// An output such as a headset has a microphone too, and the device would open it with nobody

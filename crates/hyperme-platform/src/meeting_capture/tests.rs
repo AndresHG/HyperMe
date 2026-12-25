@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 use std::time::Instant;
 
 use hyperme_core::meeting::{Do, Event, Hearing, Kind, Meeting};
@@ -19,8 +20,10 @@ struct Script {
     /// Starts of these sides wait for an answer.
     waits: BTreeSet<Side>,
     refuses: bool,
-    /// Closing a stream fails.
+    /// A stream does not stop, not even when it is let go.
     clings: bool,
+    /// A start fails after its stream has begun.
+    breaks: bool,
     /// The rate of the next stream; 0 is [`DEVICE`].
     rate: u32,
     asked: usize,
@@ -67,6 +70,30 @@ impl Fake {
         self.script().feeds[&stream].1.end();
     }
 
+    /// Says blocks of 100 ms, one every `apart`, and waits until the keeper has dealt with them.
+    fn say_all(
+        &self,
+        capture: &Capture<Fake>,
+        stream: usize,
+        blocks: RangeInclusive<u64>,
+        apart: u64,
+    ) {
+        for block in blocks {
+            self.say(stream, ms(block * apart), ms(100), 0.5);
+            wait("it is taken", || {
+                let script = self.script();
+                let ring = &script.feeds[&stream].0.0;
+                ring.blocks_in.load(Ordering::SeqCst) == ring.blocks_out.load(Ordering::SeqCst)
+            });
+        }
+        drop(capture.0.state());
+    }
+
+    fn is_over(&self) -> IsOver {
+        let mac = self.clone();
+        IsOver(Box::new(move || !mac.script().clings))
+    }
+
     fn is_closed(&self, stream: usize) -> bool {
         self.script().closed.contains(&stream)
     }
@@ -100,6 +127,9 @@ impl Devices for Fake {
         if script.refuses {
             return Err(NoStream::Refused);
         }
+        if script.breaks {
+            return Err(NoStream::StillRuns("made to fail".into(), self.is_over()));
+        }
         Ok((FakeStream(number), ear))
     }
 
@@ -110,6 +140,10 @@ impl Devices for Fake {
             script.closed.insert(stream.0);
         }
         !script.clings
+    }
+
+    fn let_go(&self, _: FakeStream) -> IsOver {
+        self.is_over()
     }
 }
 
@@ -237,56 +271,132 @@ fn a_stream_that_begins_after_the_end_is_shown_and_closed() {
     assert!(heard.iter().all(|n| n.what == What::Lost), "{heard:?}");
 }
 
-/// R-7: a stream that the system does not close is tried again, and then counts as open for good.
+/// R-7: a stream that the system does not stop is tried again, and counts as open until it has
+/// ended after all.
 #[test]
 fn a_stream_that_does_not_close_stays_open() {
     let mut rig = Rig::new();
     rig.open(Side::Them, 0);
     rig.mac.script().clings = true;
     rig.capture.close(rig.session);
-    wait("it says so", || {
-        let heard = rig.heard.lock().unwrap();
-        heard.iter().any(|n| n.what == What::Lost)
-    });
-    assert_eq!(rig.mac.script().tries, TO_TRY);
+    wait("it is tried", || rig.mac.script().tries == TO_TRY);
+    std::thread::sleep(Duration::from_millis(20));
     assert!(rig.capture.is_open());
+    rig.mac.script().clings = false;
+    wait("it has ended", || !rig.capture.is_open());
 }
 
-/// 6.5: a stream with another rate than it says is lost. It is opened again, but not for ever:
-/// then the side stays lost, and the other one goes on.
+/// R-7: a start that fails and leaves its stream running is a lost side that can be asked for
+/// again, and counts as open until the stream has ended.
 #[test]
-fn a_wrong_rate_ends_the_stream_and_is_not_tried_for_ever() {
+fn a_failed_start_that_still_runs_stays_open() {
+    let mut rig = Rig::new();
+    rig.mac.script().clings = true;
+    rig.mac.script().breaks = true;
+    rig.capture.open(&rig.session, Side::Them);
+    wait("it is lost", || rig.count(Side::Them, &What::Lost) == 1);
+    assert!(rig.capture.is_open());
+    rig.mac.script().breaks = false;
+    rig.open(Side::Them, 1);
+    rig.mac.script().clings = false;
+    rig.capture.close(rig.session);
+    wait("both have ended", || !rig.capture.is_open());
+}
+
+/// 6.5: a stream with another rate than it says is lost and opened again. After three it is tried
+/// once a minute, and the side stays lost until one is right. The other side goes on.
+#[test]
+fn a_wrong_rate_ends_the_stream_and_is_tried_once_a_minute() {
     let mut rig = Rig::new();
     rig.open(Side::Me, 0);
     for stream in 1..=TO_TRY {
         rig.open(Side::Them, stream);
         // 100 ms of sound every 109 ms, as when 44,100 are taken for 48,000.
-        for block in 1..=20 {
-            rig.mac.say(stream, ms(10_000 + block * 109), ms(100), 0.5);
-        }
+        rig.mac.say_all(&rig.capture, stream, 1..=58, 109);
         wait("it is lost", || {
             rig.count(Side::Them, &What::Lost) == stream
         });
+        let state = rig.capture.0.state();
+        let call = state.calls.values().next().unwrap();
+        assert_eq!(call.wrong[&Side::Them].times, stream, "not a full queue");
     }
+    let last = |rig: &Rig| rig.capture.0.state().last;
+    let before = last(&rig);
     rig.capture.open(&rig.session, Side::Them);
-    assert_eq!(rig.capture.0.state().last, 1 + TO_TRY as u64);
+    assert_eq!(last(&rig), before);
+
+    for second in 11..=71 {
+        rig.mac.at(ms(second * 1000));
+        rig.capture.keep_open(&rig.session);
+    }
+    let heard = rig.samples(Side::Them);
+    rig.open(Side::Them, TO_TRY + 1);
+    // Asked for again while it is on trial: it is not replaced.
+    rig.capture.open(&rig.session, Side::Them);
+    assert_eq!(last(&rig), before + 1);
+    rig.mac.say_all(&rig.capture, TO_TRY + 1, 1..=10, 100);
+    assert_eq!(rig.samples(Side::Them), heard, "not known to be right yet");
+    rig.mac.say_all(&rig.capture, TO_TRY + 1, 11..=30, 100);
+    assert!(rig.samples(Side::Them) > heard);
     assert_eq!(rig.count(Side::Me, &What::Lost), 0);
 }
 
-/// 6.5: neither blocks that come late now and then nor a hole make a rate wrong.
+/// 6.5: none of what a good stream does makes its rate wrong: blocks that come late, a hole, a
+/// stall after which all that waited comes at once, and blocks that are missing.
 #[test]
 fn a_right_rate_is_left_alone() {
-    let mut pace = Pace::default();
-    let mut came = ms(0);
-    for block in 0..2000_u64 {
-        came += ms(10);
-        if block == 700 {
-            came += ms(900);
+    /// Ten seconds of blocks of 10 ms: when each comes, or that it never does.
+    fn check(what: &str, comes: impl Fn(u64) -> Option<u64>) {
+        let mut pace = Pace::default();
+        for block in 0..1000 {
+            if let Some(came) = comes(block) {
+                let off = pace.take(ms(came), 480, DEVICE);
+                assert_eq!(off, None, "{what}, block {block}");
+            }
         }
-        let late = ms(if block % 7 == 0 { 8 } else { 0 });
-        assert_eq!(pace.take(came + late, 480, DEVICE), None, "{block}");
+        assert!(pace.right >= 3, "{what}");
     }
-    assert!(pace.right >= 8);
+    check("a little late", |b| {
+        Some(b * 10 + if b % 7 == 0 { 8 } else { 0 })
+    });
+    check("a hole", |b| Some(b * 10 + if b > 500 { 900 } else { 0 }));
+    check("49 ms late in every other window", |b| {
+        Some((b * 10).max(b / 400 * 4000 + 49))
+    });
+    // The last block before the stall came at 1000 ms, the next ten at 1100.
+    check("a stall of 100 ms in every window", |b| {
+        let since = b % 210;
+        Some(if (101..=110).contains(&since) {
+            (b - since + 110) * 10
+        } else {
+            b * 10
+        })
+    });
+    check("a long stall", |b| {
+        Some(if (300..340).contains(&b) {
+            3400
+        } else {
+            b * 10
+        })
+    });
+    check("four missing in every window", |b| {
+        ![20, 60, 100, 140].contains(&(b % 200)).then_some(b * 10)
+    });
+}
+
+/// 6.5: a rate that is wrong for good is found in some seconds, whichever way it is wrong.
+#[test]
+fn a_wrong_rate_is_found() {
+    for (apart, gives) in [(10_884, 44_100.0), (9_188, 52_245.0)] {
+        let mut pace = Pace::default();
+        let found = (0..1000).find_map(|b| {
+            let came = At::from_micros(b * apart);
+            pace.take(came, 480, DEVICE).map(|rate| (came, rate))
+        });
+        let (came, rate) = found.expect("it is found");
+        assert!((rate - gives).abs() < 100.0, "{rate}");
+        assert!(came < ms(7_000), "{came:?}");
+    }
 }
 
 /// AC-9, R-16: of two starts of one side, asked for before and after a hang, only the last one's
@@ -407,6 +517,39 @@ fn a_panic_of_the_keeper_closes_the_streams() {
     wait("it opens again", || mac.script().feeds.contains_key(&1));
     mac.say(1, ms(100), ms(100), 0.5);
     wait("it is heard", || *heard.lock().unwrap() > 0);
+}
+
+/// R-7, R-16: the keeper panics while a start still waits, and the meeting ends. When that stream
+/// begins all the same, the recorder is told.
+#[test]
+fn a_late_stream_is_told_after_a_panic_of_the_keeper() {
+    let mac = Fake::default();
+    mac.at(ms(1000));
+    let (fails, heard) = (Arc::new(AtomicBool::new(true)), Arc::new(Mutex::new(0)));
+    let (failing, hears) = (Arc::clone(&fails), Arc::clone(&heard));
+    let every = Duration::from_millis(1);
+    let mut capture = Capture::looking_every(every, mac.clone(), Dictating::default(), move |_| {
+        assert!(!failing.load(Ordering::SeqCst), "made to fail");
+        *hears.lock().unwrap() += 1;
+    });
+    let session = session();
+    mac.waits_for(Side::Them);
+    capture.open(&session, Side::Them);
+    wait("the system is asked", || mac.script().asked == 1);
+    capture.open(&session, Side::Me);
+    wait("it opens", || mac.script().feeds.contains_key(&1));
+    mac.say(1, ms(100), ms(100), 0.5);
+    wait("only the start that waits is left", || {
+        let state = capture.0.state();
+        state.streams.len() == 1 && !state.keeper
+    });
+
+    fails.store(false, Ordering::SeqCst);
+    capture.close(session);
+    mac.say(0, ms(1000), ms(100), 0.5);
+    wait("it is told", || *heard.lock().unwrap() > 0);
+    assert!(capture.is_open());
+    mac.answer();
 }
 
 /// AC-5: a microphone that macOS refuses is told as refused, and not as lost, which would ask
