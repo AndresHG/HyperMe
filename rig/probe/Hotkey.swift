@@ -5,8 +5,8 @@
 //       an accessory app, as HyperMe is, that registers ⌥Space that way and writes
 //       `registered status=<OSStatus>`, then `pressed` and `released`; with `tap`, a listen-only
 //       session tap like HyperMe's (hotkey/macos.rs) also writes each space bar it sees. Each press is written
-//       with its own time (`stamp`, in microseconds on the uptime clock), which must be the same from
-//       both. `slow`: the main thread stops for 400 ms at each press the tap sees, so the hotkey's
+//       with when it was made (`stamp`, in microseconds on the uptime clock), as HyperMe takes it: the
+//       tap's as it comes, the hotkey's by its age on Carbon's clock. The two must be the same. `slow`: the main thread stops for 400 ms at each press the tap sees, so the hotkey's
 //       handler runs late, as in a busy app
 //   hotkey post VARIANT
 //       posts one press at the HID level: `flag` as rig/fixture/Gesture.swift does (the flag only),
@@ -112,7 +112,9 @@ func hold(_ how: String, tap: Bool) -> Never {
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         let installed = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             let kind = GetEventKind(event) == UInt32(kEventHotKeyPressed) ? "pressed" : "released"
-            write("\(kind) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(Int(GetEventTime(event) * 1e6))")
+            let age = GetCurrentEventTime() - GetEventTime(event)
+            let stamp = Int(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000) - Int(age * 1e6)
+            write("\(kind) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(stamp) age_ms=\(Int(age * 1000))")
             return noErr
         }, 2, &kinds, nil, nil)
         var held: EventHotKeyRef?
@@ -128,7 +130,7 @@ func hold(_ how: String, tap: Bool) -> Never {
                 // As HyperMe does: on again.
                 if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
             } else if event.getIntegerValueField(.keyboardEventKeycode) == Int64(space) {
-                write("tap-\(type == .keyDown ? "down" : "up") repeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(event.timestamp / 1000)")
+                write("tap-\(type == .keyDown ? "down" : "up") repeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000)")
                 if slow && type == .keyDown { usleep(400_000) }
             }
             return Unmanaged.passUnretained(event)
