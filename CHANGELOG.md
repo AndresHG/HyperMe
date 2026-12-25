@@ -37,6 +37,11 @@ has 2 seconds to take a dictation, and History no longer jumps when you scroll u
   (#1345).
 - HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).
 
+### Known issues
+
+- Opening the quick panel with ⌥Space also types a space into the app in front, as in 0.3.4. A click
+  on Hyper does not (#1493).
+
 ## [0.3.4] - 2026-12-23
 
 Long dictations: up to 5 minutes, with a countdown before the end, and pasted in paragraphs. To-dos
