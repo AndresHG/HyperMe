@@ -16,6 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use hyperme_core::connectors::{AccountData, RequestLog, Usage};
 use hyperme_core::health::{AccountStatusStore, ServerState, ServerStatus, ServerStatusStore};
+use hyperme_core::knowledge::forget::Words;
 use hyperme_core::people::Mailbox;
 use hyperme_core::schedule::Schedule;
 use hyperme_core::scheduler::{Job, JobKind, JobStatus, JobStore};
@@ -981,7 +982,24 @@ impl SqliteTaskStore {
         sql(holding::rows(&self.db(), words))
     }
 
-    pub(crate) fn remove_now(&self, id: TaskId) -> Result<(), TaskError> {
+    /// Deletes the task when its row is still `whole`, or gone already. `false`: it says something
+    /// else now, or its id is another one's, and it stays.
+    pub(crate) fn remove_as(&self, id: TaskId, whole: &str) -> Result<bool, TaskError> {
+        let mut db = self.db();
+        let tx = sql(db.transaction())?;
+        let now = sql(holding::read(&tx, "task", "WHERE id = ?1", [id], |_| true))?;
+        if let Some(now) = now.first() {
+            if now.whole() != whole {
+                return Ok(false);
+            }
+            remove_in(&tx, id)?;
+        }
+        sql(tx.commit())?;
+        empty_log_after(&db);
+        Ok(true)
+    }
+
+    fn remove_now(&self, id: TaskId) -> Result<(), TaskError> {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         sql(tx.execute(

@@ -10,7 +10,7 @@ use hyperme_core::tasks::{NewTask, Source, TaskStore};
 use hyperme_core::traits::History;
 use hyperme_platform::forgetting::everywhere::{Item, Places, Shown, forget, look};
 use hyperme_platform::history::{
-    ChatSettings, CommandOutcome, HistorySettings, NewCommand, SqliteHistory,
+    ChatSettings, CommandOutcome, HistorySettings, MailRef, NewCommand, SqliteHistory,
 };
 use hyperme_platform::remembering::{Answer, Moment, Why, tell};
 use hyperme_platform::sample_store::SampleStore;
@@ -384,4 +384,87 @@ async fn what_cannot_be_deleted_keeps_the_fact() {
     let shown = all.look(&fact);
     all.forget(&shown, &items(&shown)).unwrap();
     no_byte_of(&all.home, "red bicycle");
+}
+
+/// A sample whose sound could not be deleted is offered again, though the text that had the words is
+/// gone, and so is a sound that a stop left with no text at all. A file of the user's is not.
+#[tokio::test]
+async fn a_sound_left_without_its_text() {
+    let mut all = All::new();
+    let (fact, spoken, _) = all.remembers(HEARD, FACT);
+    all.sample(spoken, "they picked a red one");
+    let name = format!("en-h{spoken}");
+    let dir = all.home.0.join("samples");
+    let gold = json!({ name.as_str(): FACT }).to_string();
+    std::fs::write(dir.join("gold.json"), gold).unwrap();
+    // A folder in its place cannot be deleted as a file.
+    let sound = dir.join(format!("{name}.wav"));
+    std::fs::remove_file(&sound).unwrap();
+    std::fs::create_dir(&sound).unwrap();
+    let sample = Item::Sample(name);
+    let shown = all.look(&fact);
+    assert!(items(&shown).contains(&sample));
+    all.forget(&shown, std::slice::from_ref(&sample))
+        .unwrap_err();
+    assert!(all.home.page(PAGE).contains(FACT));
+
+    std::fs::remove_dir(&sound).unwrap();
+    let (alone, theirs) = (dir.join("es-h900.wav"), dir.join("holiday.wav"));
+    for path in [&sound, &alone, &theirs] {
+        std::fs::write(path, "RIFF sound").unwrap();
+    }
+    all.samples = SampleStore::open(&dir).unwrap();
+    let shown = all.look(&fact);
+    let left = shown.may_go.iter().filter(|found| {
+        let words = found.words.iter();
+        words.eq(["A recording whose text is gone"])
+    });
+    let left: Vec<_> = left.map(|found| found.item.clone()).collect();
+    assert_eq!(left, [sample, Item::Sample("es-h900".to_owned())]);
+    all.forget(&shown, &items(&shown)).unwrap();
+    assert!(!sound.exists() && !alone.exists() && theirs.exists());
+}
+
+/// What a stop left half written in the samples' folder is named, also when the words begin a line.
+#[tokio::test]
+async fn a_half_written_file_is_named() {
+    let mut all = All::new();
+    let (fact, ..) = all.remembers(HEARD, FACT);
+    let dir = all.home.0.join("samples");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cut = r#"{"en-h7": "Decisions:\nChose the red bicycle\nand"#;
+    std::fs::write(dir.join(".gold.json.abcdefghij.tmp"), cut).unwrap();
+    std::fs::write(dir.join(".en-h7.wav.abcdefghij.tmp"), "RIFF").unwrap();
+    let shown = all.look(&fact);
+    let mut stays: Vec<_> = shown.stays.iter().map(|s| &*s.words).collect();
+    stays.sort_unstable();
+    let recording = "A recording that was not written whole";
+    assert_eq!(stays, [recording, "Chose the red bicycle"]);
+}
+
+/// One question of a chat goes alone: the others stay, and so does the chat's title, which is named.
+#[tokio::test]
+async fn one_question_of_a_chat() {
+    let mut all = All::new();
+    let (fact, ..) = all.remembers(HEARD, FACT);
+    let history = &mut all.history;
+    let first = history.ask_answered(None, "Who paints?", None, "Lee does.");
+    let (thread, first) = first.unwrap();
+    let answer = "Ana chose the red bicycle.";
+    let second = history.ask_answered(Some(thread), "And Ana?", None, answer);
+    let (_, second) = second.unwrap();
+    let mail = MailRef {
+        account: "google:personal".to_owned(),
+        thread: "t1".to_owned(),
+    };
+    let title = "Robin: Ana chose the red bicycle";
+    history.tie_mail(thread, &mail, title).unwrap();
+    let shown = all.look(&fact);
+    assert!(shown.stays.iter().any(|s| s.words == title));
+    all.forget(&shown, &[Item::Question(second)]).unwrap();
+    let turns = all.history.turns(thread).unwrap();
+    let turns: Vec<_> = turns.iter().map(|turn| turn.id).collect();
+    assert_eq!(turns, [first]);
+    let left = all.history.thread(thread).unwrap().unwrap();
+    assert_eq!(left.title.as_deref(), Some(title));
 }

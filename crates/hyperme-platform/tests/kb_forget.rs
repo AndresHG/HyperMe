@@ -3,7 +3,6 @@
 
 mod kb_home;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use hyperme_core::knowledge::change::Struck;

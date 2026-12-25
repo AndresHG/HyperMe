@@ -40,6 +40,16 @@ fn error(what: impl std::fmt::Display) -> Error {
     }
 }
 
+/// Whether a file's name is one that [`sample_name`] gives.
+fn is_sample_name(name: &str) -> bool {
+    let id = name.split_once("-h").and_then(|(_, id)| id.parse().ok());
+    id.is_some_and(|id| {
+        ["es", "en", "xx"]
+            .iter()
+            .any(|l| sample_name(id, Some(l)) == name)
+    })
+}
+
 /// A sample that holds the words of a fact. No `Debug`: they are the user's.
 pub(crate) struct Held {
     pub name: String,
@@ -121,8 +131,9 @@ impl SampleStore {
         self.replace(file, text.as_bytes())
     }
 
-    /// The samples whose texts hold `words`, and the lines of what a stop left half written, which is
-    /// no sample (spec 12, R-19).
+    /// The samples whose texts hold `words`, and those that a stop left without their text, since what
+    /// they say is not known. Then the lines of what was left half written, which is no sample (spec
+    /// 12, R-19).
     pub(crate) fn with(&self, words: &Words) -> Result<(Vec<Held>, Vec<String>), Error> {
         // By name in every file, so that one a stop deleted in part is found.
         let mut samples: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
@@ -132,13 +143,41 @@ impl SampleStore {
                 sample.insert(file.to_owned(), value);
             }
         }
+        let mut left = Vec::new();
+        for path in self.files()? {
+            let file = path
+                .file_name()
+                .and_then(|f| f.to_str())
+                .unwrap_or_default();
+            if let Some(name) = file
+                .strip_suffix(".wav")
+                .filter(|name| is_sample_name(name))
+            {
+                samples.entry(name.to_owned()).or_default();
+            } else if safe_write::leftover_of(file).is_some_and(|of| of.ends_with(".wav")) {
+                left.push("A recording that was not written whole".to_owned());
+            } else if file.ends_with(".tmp") {
+                let text =
+                    std::fs::read(&path).map_err(|e| error(format!("{}: {e}", path.display())))?;
+                // Cut short, so it cannot be read as JSON: only the ends of its lines are.
+                let mut text = String::from_utf8_lossy(&text).into_owned();
+                for end in ["\\n", "\\r", "\\t"] {
+                    text = text.replace(end, "\n");
+                }
+                left.extend(words.lines(&text));
+            }
+        }
         let mut held = Vec::new();
         for (name, sample) in samples {
             let dictated_ms = sample
                 .get(FACTS)
                 .and_then(|facts| facts.get("dictated_ms")?.as_i64());
+            let has_text = sample.contains_key(GOLD);
             let sample = Value::Object(sample);
-            let lines = holding::once(words.lines_of(&sample));
+            let mut lines = holding::once(words.lines_of(&sample));
+            if lines.is_empty() && !has_text {
+                lines.push("A recording whose text is gone".to_owned());
+            }
             if !lines.is_empty() {
                 held.push(Held {
                     name,
@@ -148,29 +187,18 @@ impl SampleStore {
                 });
             }
         }
-        let mut left = Vec::new();
-        for path in self.own_files() {
-            let file = path
-                .file_name()
-                .and_then(|f| f.to_str())
-                .unwrap_or_default();
-            if file.ends_with(".tmp") && !file.contains(".wav.") {
-                let text =
-                    std::fs::read(&path).map_err(|e| error(format!("{}: {e}", path.display())))?;
-                left.extend(words.lines(&String::from_utf8_lossy(&text)));
-            }
-        }
         Ok((held, left))
     }
 
     /// Deletes what there is of the sample with this name.
     pub(crate) fn delete_named(&mut self, name: &str) -> Result<(), Error> {
-        // The record goes first: a crash after it leaves files no sample points to, which
-        // the next save of the same dictation overwrites.
-        for file in [FACTS, GOLD, RAW, APPS] {
+        // Its text goes first, so that no reader finds it without its sound (R-9), and its record
+        // last: after a stop it is still a sample, and can be deleted again.
+        self.update(GOLD, name, None)?;
+        self.remove_wav(name)?;
+        for file in [RAW, APPS, FACTS] {
             self.update(file, name, None)?;
         }
-        self.remove_wav(name)?;
         self.names.retain(|_, own| own != name);
         Ok(())
     }
@@ -180,6 +208,14 @@ impl SampleStore {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(error(format!("deleting {name}.wav: {e}"))),
+        }
+    }
+
+    fn files(&self) -> Result<Vec<PathBuf>, Error> {
+        match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries.map(|e| Ok(e.map_err(error)?.path())).collect(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(error(format!("{}: {e}", self.dir.display()))),
         }
     }
 

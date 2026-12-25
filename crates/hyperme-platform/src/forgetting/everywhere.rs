@@ -181,34 +181,88 @@ pub fn forget<D: Disk>(
     now: Moment<'_>,
 ) -> Result<Vec<String>, Why> {
     ready(store)?;
-    let offered = |item: &Item| shown.may_go.iter().any(|copy| copy.item == *item);
+    let offered = |item: &Item| shown.may_go.iter().find(|found| found.item == *item);
+    let chosen: Option<Vec<_>> = chosen.iter().map(offered).collect();
     let same = look(store, waits, places, &shown.plan.forgot.fact, now)? == *shown;
-    if !same || !chosen.iter().all(offered) {
+    let Some(chosen) = chosen.filter(|_| same) else {
         return Err(super::changed());
-    }
-    let told = shown.told.iter().map(|copy| &copy.item);
-    for item in chosen.iter().chain(told) {
-        places.erase(item)?;
+    };
+    for found in chosen.into_iter().chain(&shown.told) {
+        places.erase(found)?;
     }
     erase(store, waits, &shown.plan, now)
 }
 
 impl Places<'_> {
-    fn erase(&mut self, item: &Item) -> Result<(), Why> {
-        let done = match item {
+    fn erase(&mut self, found: &Found) -> Result<(), Why> {
+        let done = match &found.item {
             Item::Command(id) => self.history.forget_command(*id),
             Item::Dictation(id) => self.history.delete_item(*id),
             Item::Question(id) => self.history.delete_turn(*id),
             Item::Sample(name) => self.samples.delete_named(name),
-            // One that is gone already is as the user wants it.
-            Item::Todo(id) => match self.tasks.remove_now(*id) {
+            // Another thread may write to the to-dos at any time, so this one is compared again.
+            Item::Todo(id) => match self.tasks.remove_as(*id, &found.whole) {
+                Ok(false) => {
+                    let why = "Not finished: a to-do changed meanwhile, so the fact is still there";
+                    return Err(Why::Other(why.to_owned()));
+                }
                 Err(TaskError::Store(error)) => Err(error),
-                _ => Ok(()),
+                Ok(true) | Err(_) => Ok(()),
             },
         };
         done.map_err(|_| {
             let why = "Not finished: something could not be deleted, so the fact is still there";
             Why::Other(why.to_owned())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hyperme_core::knowledge::forget::Words;
+    use hyperme_core::tasks::{NewTask, Source, TaskStore, TaskUpdate};
+    use time::{Date, Month};
+
+    use super::*;
+
+    /// AC-8i: a to-do that was written anew between the last look and its turn stays, and so does one
+    /// that took the id of a deleted one.
+    #[tokio::test]
+    async fn a_to_do_that_is_another_now_stays() {
+        let dir = std::env::temp_dir().join(format!("hyperme-everywhere-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+        let new = |title: &str| NewTask {
+            title: title.to_owned(),
+            notes: None,
+            day: None,
+            due: None,
+            source: Source::HyperMe,
+            blocked_by: Vec::new(),
+            created_at: 5,
+            arrived_day: Date::from_calendar_date(2026, Month::March, 5).unwrap(),
+            check_date: false,
+        };
+        let bicycle = "chose the red bicycle";
+        let id = tasks.add(new(bicycle)).await.unwrap();
+        let whole = tasks.rows_with(&Words::of([bicycle])).unwrap()[0].whole();
+        let change = TaskUpdate {
+            title: Some("Buy oat milk".to_owned()),
+            ..TaskUpdate::default()
+        };
+        tasks.update(id, change).await.unwrap();
+        assert!(!tasks.remove_as(id, &whole).unwrap());
+        assert!(tasks.task(id).await.unwrap().is_some());
+
+        tasks.remove(id).await.unwrap();
+        assert!(tasks.remove_as(id, &whole).unwrap(), "it is gone already");
+        assert_eq!(tasks.add(new("Buy oat milk")).await.unwrap(), id);
+        assert!(!tasks.remove_as(id, &whole).unwrap());
+
+        tasks.remove(id).await.unwrap();
+        assert_eq!(tasks.add(new(bicycle)).await.unwrap(), id);
+        assert!(tasks.remove_as(id, &whole).unwrap());
+        assert!(tasks.task(id).await.unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

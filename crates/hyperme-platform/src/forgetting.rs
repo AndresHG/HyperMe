@@ -97,7 +97,7 @@ impl Known {
             }
             for detail in change.details.iter().filter(|d| is(&d.fact)) {
                 known.said.push(detail.said.clone());
-                if detail.source.is_none() && !detail.said.is_empty() {
+                if detail.source.is_none() && !detail.said.is_empty() && detail.said != FORGOTTEN {
                     known.heard.push(detail.said.clone());
                 }
                 known.sources.extend(detail.source.clone());
