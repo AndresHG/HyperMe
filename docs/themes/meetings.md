@@ -72,6 +72,10 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   A Delete is written down (`to_delete_ms`) when it is pressed. While the recorder hangs it waits until the recorder closes the meeting or dies,
   and the meeting stays in sight; after a crash or a quit the next launch does it first. The page says when one failed, and
   Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not.
+- `app/web/src/settings/Meetings.svelte` and `meetings_settings` in `meetings.rs` (#1502): the choices in Settings, only with Meetings on. Who gets
+  the text is asked of the card and of `who_may_read`, so the page says what a new meeting would do. A limit of the sound that would delete some
+  now is saved only after a yes that names how many meetings (`meetings_keep_sound`). "On this Mac" is not offered until a long meeting has been
+  measured on a local model; the page shows it only where the file has it. Cleaning the text and the size limit are not mentioned: they are not built.
 - `crates/hyperme-core/src/meeting_sign.rs`: what the red sign shows, its buttons and its words. `app/src-tauri/src/meetings/sign.rs` draws it each
   second, with the menu-bar icon in red, and tells the recorder whether macOS says that they can be seen. The window is
   `MeetingSign.swift`, a panel that never takes the keyboard. The recorder refuses a yes until the sign can be seen. The recording goes on while the sign or the red icon shows,
