@@ -119,7 +119,7 @@ pub struct Draft {
 pub struct Event {
     pub id: String,
     pub summary: String,
-    /// RFC 3339 times.
+    /// RFC 3339 times, or bare dates for an all-day event, the end the day after its last.
     pub start: String,
     pub end: String,
     pub status: String,
@@ -465,8 +465,17 @@ fn listed_event(e: &Event) -> Value {
     let mut out = Map::new();
     out.insert("id".to_owned(), json!(e.id));
     out.insert("summary".to_owned(), json!(e.summary));
-    out.insert("start".to_owned(), json!({"dateTime": e.start}));
-    out.insert("end".to_owned(), json!({"dateTime": e.end}));
+    // Google's own shape: `date` for an all-day event, `dateTime` for a timed one.
+    let at = |text: &str| {
+        let field = if text.contains('T') {
+            "dateTime"
+        } else {
+            "date"
+        };
+        json!({ field: text })
+    };
+    out.insert("start".to_owned(), at(&e.start));
+    out.insert("end".to_owned(), at(&e.end));
     put(&mut out, "htmlLink", &e.html_link);
     out.insert("status".to_owned(), json!(e.status));
     if let Some(email) = &e.organizer {

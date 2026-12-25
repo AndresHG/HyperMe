@@ -6079,6 +6079,203 @@ test('calendar-no-web-storage', async () => {
 // its account word (R-6). Invented events only (mock-tauri.js).
 const withWeek = (sections, extra = {}) => ({ home_sections: sections, calendar_view_get: 'week', ...extra });
 
+// #1378: Week's strip. Each item as [sel, first day, last day, row], measured on screen against the
+// day columns and the strip's rows, never read from the data the page was given.
+const stripDrawn = (page) =>
+  page.evaluate(() => {
+    const columns = [...document.querySelectorAll('.grid .column')].map((c) => c.getBoundingClientRect());
+    const cells = document.querySelector('.cells');
+    if (!cells) return [];
+    const gap = parseFloat(getComputedStyle(cells).rowGap);
+    let y = cells.getBoundingClientRect().top;
+    const rows = getComputedStyle(cells).gridTemplateRows.split(' ').map((h) => {
+      const top = y;
+      y += parseFloat(h) + gap;
+      return top;
+    });
+    return [...cells.querySelectorAll('[data-sel]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      const first = columns.findIndex((c) => r.left >= c.left - 1.5 && r.left < c.right - 1.5);
+      const last = columns.findIndex((c) => r.right > c.left + 1.5 && r.right <= c.right + 1.5);
+      return [el.dataset.sel, first, last, rows.findIndex((top) => Math.abs(top - r.top) < 2)];
+    });
+  });
+
+// Opens Week (23 to 29 November 2026) with a strip of its own and empty hours. An event is
+// { id, first, last } in days of the week, `before` or `after` when it goes on outside it; `tasks`
+// has the titles of each day's tasks.
+const openStrip = async (page, { events = [], tasks = {} }) => {
+  await page.addInitScript(
+    ([overrides, events, tasks]) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        const one = range.days.length === 1;
+        range.days.forEach((d) => {
+          const i = (new Date(`${d.day}T12:00:00`).getDay() + 6) % 7;
+          d.all_day = events
+            .filter((e) => i >= e.first && i <= e.last)
+            .map((e) => ({ key: `google:work/${e.id}`, title: e.id, account: null, colour: 0, time: 'All day', when: `${e.id}'s days, All day`, join: false, google: false, link_text: null }));
+          d.tasks = (tasks[i] ?? []).map((title, n) => ({ id: 100 * (i + 1) + n, title, marks: [], stale: false, rolled: 0 }));
+          d.timed = [];
+        });
+        range.bars = one ? [] : window.__fixtureBars(range.days, Object.fromEntries(events.map((e) => [`google:work/${e.id}`, { before: !!e.before, after: !!e.after }])));
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    },
+    [withWeek(withCalendar), events, tasks],
+  );
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.cells')).toBeVisible();
+};
+const NOV = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'];
+const barAt = (id, first, last, row) => [`${NOV[first]}/google:work/${id}`, first, last, row];
+const mores = (page) => page.locator('.cells .more').evaluateAll((els) => Object.fromEntries(els.map((el) => [el.dataset.day, el.textContent])));
+
+// AC-1, AC-3, AC-4: one bar over its days, its title once, in one row; a straight end against the
+// week's edge where the event goes on, a rounded one with a gap where it really ends.
+test('calendar-week-bar-days', async ({ page }) => {
+  await openStrip(page, {
+    events: [
+      { id: 'Trip', first: 0, last: 2, before: true },
+      { id: 'Fair', first: 2, last: 4 },
+      { id: 'Visit', first: 5, last: 6, after: true },
+      { id: 'Leave', first: 0, last: 6, before: true, after: true },
+      { id: 'Offsite', first: 3, last: 3 },
+    ],
+  });
+  expect(await stripDrawn(page)).toEqual([
+    barAt('Leave', 0, 6, 0),
+    barAt('Trip', 0, 2, 1),
+    barAt('Fair', 2, 4, 2),
+    barAt('Offsite', 3, 3, 1),
+    barAt('Visit', 5, 6, 1),
+  ]);
+  await expect(page.locator('.cells .allday .title')).toHaveText(['Leave', 'Trip', 'Fair', 'Offsite', 'Visit']);
+  await expect(page.locator('.cells .more')).toHaveCount(0);
+  const ends = await page.evaluate(() => {
+    const columns = [...document.querySelectorAll('.grid .column')].map((c) => c.getBoundingClientRect());
+    const near = (list, x) => Math.min(...list.map((v) => Math.abs(v - x)));
+    return Object.fromEntries(
+      [...document.querySelectorAll('.cells .allday')].map((el) => {
+        const [r, cs] = [el.getBoundingClientRect(), getComputedStyle(el)];
+        const left = [near(columns.map((c) => c.left), r.left) < 1.5, parseFloat(cs.borderTopLeftRadius) === 0];
+        const right = [near(columns.map((c) => c.right), r.right) < 1.5, parseFloat(cs.borderTopRightRadius) === 0];
+        return [el.querySelector('.title').textContent, { left, right }];
+      }),
+    );
+  });
+  // [against the edge, straight] at each end.
+  const [cut, own] = [[true, true], [false, false]];
+  expect(ends).toEqual({
+    Leave: { left: cut, right: cut },
+    Trip: { left: cut, right: own },
+    Fair: { left: own, right: own },
+    Offsite: { left: own, right: own },
+    Visit: { left: own, right: cut },
+  });
+  // AC-9: the tooltip has the event's own days.
+  await expect(page.locator('.cells .allday').nth(1)).toHaveAttribute('title', "Trip · Trip's days, All day");
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('calendar-week-bars.png');
+});
+
+// AC-5, AC-6: tasks take the free rows, also above a bar; a day with exactly four items hides
+// nothing.
+test('calendar-week-bar-tasks', async ({ page }) => {
+  await openStrip(page, {
+    events: [{ id: 'Fair', first: 0, last: 1 }, { id: 'Trip', first: 1, last: 4 }],
+    tasks: { 1: ['One', 'Two'], 3: ['Three', 'Four', 'Five'] },
+  });
+  expect(await stripDrawn(page)).toEqual([
+    barAt('Fair', 0, 1, 0),
+    barAt('Trip', 1, 4, 1),
+    [`${NOV[1]}/task/200`, 1, 1, 2],
+    [`${NOV[1]}/task/201`, 1, 1, 3],
+    [`${NOV[3]}/task/400`, 3, 3, 0],
+    [`${NOV[3]}/task/401`, 3, 3, 2],
+    [`${NOV[3]}/task/402`, 3, 3, 3],
+  ]);
+  await expect(page.locator('.cells .more')).toHaveCount(0);
+});
+
+// AC-6: a bar is hidden on all its days or on none, and each day counts what it does not show.
+const WEEK = ['A', 'B', 'C', 'D'].map((id) => ({ id, first: 0, last: 6 }));
+test('calendar-week-bar-hidden-by-a-task', async ({ page }) => {
+  await openStrip(page, { events: WEEK, tasks: { 2: ['Pay'] } });
+  expect(await stripDrawn(page)).toEqual([barAt('A', 0, 6, 0), barAt('B', 0, 6, 1), barAt('C', 0, 6, 2)]);
+  expect(await mores(page)).toEqual(Object.fromEntries(NOV.map((day, i) => [day, i === 2 ? '+2 more' : '+1 more'])));
+  // It opens its own day in Day view, which lists them all (AC-8).
+  await page.locator(`.cells .more[data-day="${NOV[2]}"]`).click();
+  await expect(page.locator('#calendar-range')).toHaveText('Wednesday 25 November 2026');
+  await expect(page.locator('.strip .allday .title')).toHaveText(['A', 'B', 'C', 'D']);
+  await expect(page.locator('.strip .task .title')).toHaveText(['Pay']);
+});
+test('calendar-week-bar-hidden-by-a-bar', async ({ page }) => {
+  await openStrip(page, { events: [...['A', 'B', 'C', 'D'].map((id) => ({ id, first: 0, last: 1 })), { id: 'E', first: 1, last: 4 }], tasks: { 3: ['Pay'] } });
+  // E is on row 5, so Tuesday is short of room and D, on row 4 there, goes too.
+  expect(await stripDrawn(page)).toEqual([barAt('A', 0, 1, 0), barAt('B', 0, 1, 1), barAt('C', 0, 1, 2), [`${NOV[3]}/task/400`, 3, 3, 0]]);
+  expect(await mores(page)).toEqual({ [NOV[0]]: '+1 more', [NOV[1]]: '+2 more', [NOV[2]]: '+1 more', [NOV[3]]: '+1 more', [NOV[4]]: '+1 more' });
+});
+
+// AC-7: ↑ and ↓ take each item once, in the order drawn, a day's hidden ones after its shown ones;
+// a hidden one shows on a fifth row, over all its days, only while it is selected.
+test('calendar-week-bar-keys', async ({ page }) => {
+  await openStrip(page, { events: [...WEEK, { id: 'F', first: 4, last: 5 }], tasks: { 2: ['Pay'] } });
+  const reached = () =>
+    page.evaluate(() => [...document.querySelectorAll('[data-sel]')].filter((el) => el.matches('.on') || el.querySelector('.sel')).map((el) => el.dataset.sel));
+  const shown = [barAt('A', 0, 6, 0), barAt('B', 0, 6, 1), barAt('C', 0, 6, 2)];
+  // A click on any day of a bar selects the one bar and opens its details.
+  const box = await page.locator('[data-key="google:work/A"]').boundingBox();
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+  await expect(page.locator('.details')).toContainText("A's days, All day");
+  await page.keyboard.press('Escape');
+  const order = [barAt('A', 0)[0], barAt('B', 0)[0], barAt('C', 0)[0], barAt('D', 0)[0], `${NOV[2]}/task/300`, barAt('F', 4)[0]];
+  expect(await reached()).toEqual([order[0]]);
+  const walk = [order[0]];
+  const more = {};
+  for (let i = 1; i < order.length; i++) {
+    await page.keyboard.press('ArrowDown');
+    const now = await reached();
+    expect(now).toHaveLength(1);
+    walk.push(now[0]);
+    more[now[0]] = await mores(page);
+    const fifth = { [order[3]]: [order[3], 0, 6, 4], [order[4]]: [order[4], 2, 2, 4], [order[5]]: [order[5], 4, 5, 4] }[now[0]];
+    const drawn = await stripDrawn(page);
+    expect(drawn.filter((item) => item[3] < 4)).toEqual(shown);
+    expect(drawn.filter((item) => item[3] >= 4)).toEqual(fifth ? [fifth] : []);
+    if (now[0] === order[3]) {
+      // ⌘K opens beside it.
+      await page.keyboard.press('Meta+k');
+      const [bar, menu] = [await page.locator('[data-key="google:work/D"]').boundingBox(), await page.locator('.menu').boundingBox()];
+      expect(Math.abs(menu.x - Math.max(12, bar.x))).toBeLessThan(2);
+      expect(Math.abs(menu.y - (bar.y + bar.height + 4))).toBeLessThan(2);
+      await page.keyboard.press('Escape');
+    }
+  }
+  expect(walk).toEqual(order);
+  // The count goes down by one on the days the shown one covers, and "+0 more" is never drawn.
+  expect(more[order[1]]).toEqual({ [NOV[0]]: '+1 more', [NOV[1]]: '+1 more', [NOV[2]]: '+2 more', [NOV[3]]: '+1 more', [NOV[4]]: '+2 more', [NOV[5]]: '+2 more', [NOV[6]]: '+1 more' });
+  expect(more[order[3]]).toEqual({ [NOV[2]]: '+1 more', [NOV[4]]: '+1 more', [NOV[5]]: '+1 more' });
+  expect(more[order[4]]).toEqual({ ...more[order[1]], [NOV[2]]: '+1 more' });
+  await page.keyboard.press('ArrowDown');
+  expect(await reached()).toEqual([order[5]]);
+  for (let i = order.length - 2; i >= 0; i--) {
+    await page.keyboard.press('ArrowUp');
+    expect(await reached()).toEqual([order[i]]);
+  }
+});
+// AC-7: of a day's hidden items, its bars come before its tasks.
+test('calendar-week-bar-keys-hidden-bar-first', async ({ page }) => {
+  await openStrip(page, { events: WEEK, tasks: { 0: ['Pay'] } });
+  await page.locator('[data-key="google:work/C"]').click();
+  await page.keyboard.press('Escape');
+  for (const sel of [barAt('D', 0)[0], `${NOV[0]}/task/100`]) {
+    await page.keyboard.press('ArrowDown');
+    expect((await stripDrawn(page)).filter((item) => item[3] >= 4).map((item) => item[0])).toEqual([sel]);
+  }
+});
+
 // #478 (AC-12): Calendar adds no layer of its own. WebKit drew one for a sticky head inside the
 // grid, one for the grid's border and, while it scrolled, kept all 24 hours drawn; so nothing in
 // the grid is sticky, fixed, promoted (will-change, 3D transform) or blurred, it has no border,
@@ -6091,8 +6288,9 @@ test('calendar-grid-layers', async ({ page }) => {
   await expect(page.locator('.grid .block').first()).toBeVisible();
   const promoted = await page.evaluate(() => {
     const grid = document.querySelector('.grid');
+    const top = document.querySelector('.frame .top');
     const found = [];
-    for (const el of [grid, ...grid.querySelectorAll('*')]) {
+    for (const el of [top, ...top.querySelectorAll('*'), grid, ...grid.querySelectorAll('*')]) {
       const cs = getComputedStyle(el);
       const name = `${el.tagName.toLowerCase()}.${el.className}`;
       if (['sticky', 'fixed'].includes(cs.position)) found.push(`${name}: position ${cs.position}`);
@@ -6394,15 +6592,23 @@ test('calendar-week', async ({ page }) => {
   await expect(page.locator('.week .head .date.today')).toHaveText(['27']);
   // The strip: each day's all-day events, then its tasks without a due time.
   const cell = (day) => page.locator(`.cells .cell[data-day="${day}"]`);
-  await expect(cell('2026-11-27').locator('.allday .title')).toHaveText(['Trip to Lisbon', 'Offsite planning']);
-  await expect(cell('2026-11-27').locator('.task .title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
-  await expect(cell('2026-11-25').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
-  await expect(cell('2026-11-26').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
-  await expect(cell('2026-11-23').locator('.task .title')).toHaveText(['Pay the electricity bill']);
-  await expect(cell('2026-11-29').locator('.allday, .task')).toHaveCount(0);
+  const tasks = (day) => page.locator(`.cells [data-sel^="${day}/task/"]`);
+  await expect(page.locator('.cells .allday .title')).toHaveText(['Trip to Lisbon', 'Offsite planning']);
+  await expect(tasks('2026-11-27').locator('.title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
+  await expect(tasks('2026-11-23').locator('.title')).toHaveText(['Pay the electricity bill']);
+  expect(await stripDrawn(page)).toEqual([
+    ['2026-11-23/task/21', 0, 0, 0],
+    ['2026-11-24/task/22', 1, 1, 0],
+    ['2026-11-24/task/23', 1, 1, 1],
+    ['2026-11-24/task/24', 1, 1, 2],
+    ['2026-11-25/google:personal/trip', 2, 4, 0],
+    ['2026-11-27/google:work/2026-11-27-off', 4, 4, 1],
+    ['2026-11-27/task/11', 4, 4, 2],
+    ['2026-11-27/task/12', 4, 4, 3],
+  ]);
   // Five tasks on Tuesday: three rows and "+2 more" (four rows in all).
-  await expect(cell('2026-11-24').locator('.task')).toHaveCount(3);
-  await expect(cell('2026-11-24').locator('.more')).toHaveText('+2 more');
+  await expect(tasks('2026-11-24')).toHaveCount(3);
+  await expect(page.locator('.cells .more')).toHaveText(['+2 more']);
   // Seven columns of the hour grid; each item in its own day.
   const column = (day) => page.locator(`.column[data-day="${day}"]`);
   await expect(page.locator('.column')).toHaveCount(7);
@@ -6445,7 +6651,7 @@ test('calendar-week', async ({ page }) => {
   await expect(page).toHaveScreenshot('calendar-week.png');
   expect(await layoutProblems(page)).toEqual([]);
   // "+2 more" opens that day in Day view.
-  await cell('2026-11-24').locator('.more').click();
+  await page.locator('.cells .more').click();
   await expect(page.locator('#calendar-range')).toHaveText('Tuesday 24 November 2026');
   await expect(page.locator('.column')).toHaveCount(1);
 });
@@ -6672,7 +6878,7 @@ for (const view of ['week', 'day']) {
         for (const el of parts) {
           const r = el.getBoundingClientRect();
           let c = { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 };
-          for (let a = el.parentElement; !a.matches('.column, .cell'); a = a.parentElement) {
+          for (let a = el.parentElement; !a.matches('.column, .cells'); a = a.parentElement) {
             if (getComputedStyle(a).overflow === 'visible') continue;
             const b = a.getBoundingClientRect();
             c = { left: Math.max(c.left, b.left), top: Math.max(c.top, b.top), right: Math.min(c.right, b.right), bottom: Math.min(c.bottom, b.bottom) };
@@ -7059,8 +7265,9 @@ for (const slow of [false, true]) {
   });
 }
 
-// AC-9 (R-22a): an event over several days has one key in each day it covers; ↓ walks each copy
-// in turn, day by day, and never jumps back to the first; only the copy reached is selected.
+// AC-9 (R-22a), #1378 AC-7 and AC-8: an all-day event over several days is one stop for ↓, on its
+// first day; a timed one over midnight has one key in both days and is a stop in each. ↓ never
+// jumps back to the first copy, and only the one reached is selected.
 test('calendar-week-multi-day-events', async ({ page }) => {
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
@@ -7068,7 +7275,7 @@ test('calendar-week-multi-day-events', async ({ page }) => {
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
   const reached = () =>
     page.evaluate(() => [...document.querySelectorAll('[data-sel]')].filter((el) => el.matches('.on') || el.querySelector('.sel')).map((el) => el.dataset.sel));
-  await page.locator('.cell[data-day="2026-11-25"] [data-key="google:personal/trip"]').click();
+  await page.locator('[data-key="google:personal/trip"]').click();
   await page.keyboard.press('Escape');
   expect(await reached()).toEqual(['2026-11-25/google:personal/trip']);
   const walk = [];
@@ -7081,12 +7288,12 @@ test('calendar-week-multi-day-events', async ({ page }) => {
   expect(new Set(walk).size).toBe(walk.length);
   expect(walk.slice(0, 7)).toEqual([
     '2026-11-25/google:work/2026-11-25-standup',
-    '2026-11-26/google:personal/trip',
     '2026-11-26/google:work/2026-11-26-standup',
     '2026-11-26/google:work/2026-11-26-one',
     '2026-11-26/google:personal/2026-11-26-gym',
     '2026-11-26/google:work/deploy',
-    '2026-11-27/google:personal/trip',
+    '2026-11-27/google:work/2026-11-27-off',
+    '2026-11-27/task/11',
   ]);
   expect(walk).toContain('2026-11-27/google:work/deploy');
   // ⌘K opens beside the copy reached, not the first one.
@@ -7177,7 +7384,8 @@ test('calendar-week-step-keeps-the-grid', async ({ page }) => {
   await expect(page.locator('.grid .column').first()).toHaveAttribute('data-day', '2026-11-30');
   await expect(page.locator('.grid .loading')).toHaveCount(7);
   await expect(page.locator('.week .block')).toHaveCount(0);
-  await expect(page.locator('.week .cell .task')).toHaveCount(0);
+  // Nor a bar of the week before under the new dates (#1378 AC-10).
+  await expect(page.locator('.week .task, .week .allday, .week .more')).toHaveCount(0);
   await expect(page.locator('#calendar-status')).toContainText('Loading…');
   expect(await kept()).toEqual([true, true]);
   await page.evaluate(() => window.__release());

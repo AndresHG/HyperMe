@@ -33,6 +33,8 @@ tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_wit
 tests="$tests the_commands_page_undoes_a_first_due_time"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
+# #1378: the seed's all-day event of several days, as one bar in the Calendar's Week view.
+tests="$tests an_event_of_several_days_is_one_bar"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
 # signing_in_without_drafts_closes_the_draft (AC-26), save_asks_gmail_and_saves_once (AC-28) and
 # drafts_off_before_approval_saves_nothing (AC-29) fail without the fixes of #968 and #978 (seen
@@ -1747,6 +1749,62 @@ thread_read_off_shows_its_line() {
 calendar_tool_off_shows_its_line() {
   switched calendar_tool_off_shows_its_line list_events off \
     "Calendar is not updating: list_events is Off." calendar_reviewed_without_events
+}
+
+# #1378 AC-1 to AC-3, AC-9: the all-day event of four days around today comes through the stand-in's
+# list_events; Week draws it as one bar, from its first to its last day in this week as the app's
+# store has them, cut where it goes on, and its tooltip has its own days. The bar is measured on
+# screen against the day columns.
+trip_days() { # its own first and last day, from the store
+  task_db "SELECT date(starts_at, 'unixepoch', 'localtime'), date(ends_at - 1, 'unixepoch', 'localtime') FROM events WHERE id = 'event-trip' AND all_day = 1 LIMIT 1"
+}
+trip_bars() { # [first day, last day, cut before, cut after, tooltip] of each of its bars
+  js home "const columns = [...document.querySelectorAll('.week .grid .column')].map(c => [c.dataset.day, c.getBoundingClientRect()]);
+    return [...document.querySelectorAll('.cells .allday[data-key\$=\"/event-trip\"]')].map(el => {
+      const r = el.getBoundingClientRect();
+      const on = columns.filter(([, c]) => r.left < c.right - 2 && r.right > c.left + 2).map(([day]) => day);
+      return [on[0], on[on.length - 1], el.matches('.before'), el.matches('.after'), el.title];
+    })"
+}
+trip_drawn() { [ "$(trip_bars | jq 'length' 2> /dev/null)" -ge 1 ] 2> /dev/null; }
+an_event_of_several_days_is_one_bar() {
+  local why="" own first last monday sunday want got view words
+  invoke refresh calendar_refresh '{}'
+  answer refresh > /dev/null
+  invoke view calendar_view_get '{}'
+  view=$(answer view | jq -r '.ok // "week"')
+  invoke week calendar_view_set '{"view":"week"}'
+  answer week > /dev/null
+  open_home home
+  js home "location.hash = '#calendar'; return true" > /dev/null
+  if ! until_n 15 trip_drawn; then
+    why="no bar of the event in Week (in the store: $(trip_days)): $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
+  else
+    own=$(trip_days)
+    first=${own%%|*}
+    last=${own##*|}
+    monday=$(js home "return document.querySelector('.week .column').dataset.day" | jq -r .)
+    sunday=$(js home "return [...document.querySelectorAll('.week .column')].pop().dataset.day" | jq -r .)
+    want=$(jq -cn --arg f "$first" --arg l "$last" --arg m "$monday" --arg s "$sunday" \
+      '[[([$f, $m] | max), ([$l, $s] | min), ($f < $m), ($l > $s)]]')
+    got=$(trip_bars)
+    # "Wed 9 Dec": its own ends, also one outside the week.
+    words=$(jq -rn --arg f "$first" --arg l "$last" \
+      '[$f, $l] | map(strptime("%Y-%m-%d") | mktime | gmtime | (strftime("%a ") + (.[2] | tostring) + strftime(" %b"))) | join(" – ")')
+    # The seed's four days, 9 to 12 December, moved together (rig/google/two-threads.toml).
+    if ! jq -en --arg f "$first" --arg l "$last" '[$f, $l] | map(strptime("%Y-%m-%d") | mktime) | .[1] - .[0] == 3 * 86400' > /dev/null 2>&1; then
+      why="the store has the event on \"$own\", not over four days"
+    elif [ "$(echo "$got" | jq -c 'map(.[:4])')" != "$want" ]; then
+      why="the bars [first day, last day, cut before, cut after] are $got, not $want"
+    elif ! echo "$got" | jq -e --arg w "Rig trip · $words, All day" '.[0][4] | startswith($w)' > /dev/null; then
+      why="the bar's tooltip is $(echo "$got" | jq '.[0][4]'), not \"Rig trip · $words, All day\""
+    fi
+  fi
+  shot home calendar-week-bar
+  invoke back calendar_view_set "{\"view\":\"$view\"}"
+  answer back > /dev/null
+  gone_home
+  report an_event_of_several_days_is_one_bar "$why"
 }
 
 # --- Spec 1049: the native quick panel ----------------------------------------------------------

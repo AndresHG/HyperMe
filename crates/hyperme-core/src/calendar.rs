@@ -112,6 +112,74 @@ fn days_covered(start: OffsetDateTime, end: OffsetDateTime) -> (Date, Date) {
     (first, last.max(first))
 }
 
+/// The first and last local day an event covers, whatever range is shown.
+pub fn event_days(event: &Event, zone: &dyn Zone) -> (Date, Date) {
+    days_covered(local(event.start, zone), local(event.end, zone))
+}
+
+/// One all-day event over the days shown (issue #1378): Week draws it as one bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bar {
+    pub event: Event,
+    /// Its first day among the days shown, from 0, and how many of them it covers.
+    pub first: usize,
+    pub days: usize,
+    /// Its row, from 0, the same on every day it covers.
+    pub row: usize,
+    /// It goes on before the first day shown, or after the last.
+    pub before: bool,
+    pub after: bool,
+}
+
+/// The bars of laid-out days: one for each all-day event, over the days [`layout`] listed it on.
+/// Rows go by first day shown, then more days, then title, account and id; each bar takes the
+/// first row free on all its days.
+pub fn bars(days: &[Day], zone: &dyn Zone) -> Vec<Bar> {
+    let mut bars: Vec<Bar> = Vec::new();
+    for (at, day) in days.iter().enumerate() {
+        for event in &day.all_day {
+            let same = |b: &Bar| b.event.account == event.account && b.event.id == event.id;
+            if let Some(seen) = bars.iter().position(same) {
+                let bar = &mut bars[seen];
+                bar.days = at - bar.first + 1;
+                bar.after = event_days(event, zone).1 > day.day;
+            } else {
+                let (first, last) = event_days(event, zone);
+                bars.push(Bar {
+                    event: event.clone(),
+                    first: at,
+                    days: 1,
+                    row: 0,
+                    before: first < day.day,
+                    after: last > day.day,
+                });
+            }
+        }
+    }
+    bars.sort_by(|a, b| {
+        let name = |bar: &Bar| {
+            let e = &bar.event;
+            (e.title.clone(), e.account.clone(), e.id.clone())
+        };
+        (a.first, b.days)
+            .cmp(&(b.first, a.days))
+            .then_with(|| name(a).cmp(&name(b)))
+    });
+    // For each row, the first day after its last bar.
+    let mut free_from: Vec<usize> = Vec::new();
+    for bar in &mut bars {
+        bar.row = match free_from.iter().position(|&day| day <= bar.first) {
+            Some(row) => row,
+            None => {
+                free_from.push(0);
+                free_from.len() - 1
+            }
+        };
+        free_from[bar.row] = bar.first + bar.days;
+    }
+    bars
+}
+
 /// The day a task shows on: its planned day, else its due day (R-7). Dropped tasks show
 /// nowhere.
 fn task_day(task: &Task) -> Option<Date> {
@@ -158,7 +226,7 @@ pub fn layout(
             continue;
         }
         let (start, end) = (local(event.start, zone), local(event.end, zone));
-        let (first, last) = days_covered(start, end);
+        let (first, last) = event_days(event, zone);
         let mut day = first.max(from);
         while day <= last && day < to {
             let Some(at) = index(day) else { break };
