@@ -526,6 +526,13 @@ login user `runner`), and refuses a scenario folder that is, is inside or holds 
 symbols, and `release_build.rs` on the feature. What differs from the design is in
 [design.md 6.1](../../specs/671-test-rig/design.md). Merged on 11 December 2026 (PR 932).
 
+**A clock a test moves, and a task store that fails** (spec 1291, slice 1a): `POST /rig/clock/<ms>`
+sets the clock of the daily tasks, the scheduler and the runtime ahead and posts a wake, so no test
+waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read and write of the task
+store fail. Both are in `rig/clock.rs`. In a release the app's clock (`tasks::AppClock`) is `MacClock`
+itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
+pages) still reads the real clock, and a clock set back plans again what it already showed.
+
 **End to end** (spec 671 slice 7, T-6): the workflow `e2e.yml` builds the rig build with the
 end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, behind `rig`,
 granted by `app/src-tauri/rig/tauri.rig.json` passed as `TAURI_CONFIG`) and runs
@@ -660,7 +667,9 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   `scripts/update-test.sh reopen`, the end to end job's last step, installs the same build at
   /Applications on the runner and runs the command behind "Relaunch HyperMe", clicks a setting's
   "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
-  process. The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
+  process. The setting's restart must also run the old copy's `RunEvent::Exit` before the new one
+  starts, read from `runs.txt` (`rig::note_run`), and keep a dictation in progress with its sound
+  (#1465); for that the step gives the installed copy its permissions (`rig/probe/grant.sh`). The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
   made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
   release's, and the job puts that key's public half in place of the release's.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front

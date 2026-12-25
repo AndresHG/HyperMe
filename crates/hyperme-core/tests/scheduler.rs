@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use hyperme_core::config::Config;
 use hyperme_core::schedule::{Schedule, Zone};
 use hyperme_core::scheduler::{
-    Clock, Command, Job, JobKind, JobStatus, JobStore, Parts, Presence, PresenceEvent, Runner,
-    Signal, builtin_jobs, run, seed,
+    Clock, Command, Job, JobKind, JobStatus, JobStore, Nudge, Parts, Presence, PresenceEvent,
+    Runner, SYNC_LIMIT, Signal, SyncRun, builtin_jobs, run, seed,
 };
 use hyperme_core::tasks::{TaskError, WeekdaySet};
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset, Weekday};
@@ -83,14 +83,80 @@ struct FakeRunner {
     clock: FakeClock,
     runs: Runs,
     failing: Arc<Mutex<HashSet<String>>>,
+    alerts: Alerts,
+    syncs: Syncs,
+}
+
+type Ended = Vec<(String, Result<(), String>)>;
+
+/// The server the syncs read: silent while `silent` is on, and answering when it goes off.
+#[derive(Clone)]
+struct Syncs {
+    silent: tokio::sync::watch::Sender<bool>,
+    /// The sync jobs that ended, and how.
+    ended: Arc<Mutex<Ended>>,
+}
+
+impl Default for Syncs {
+    fn default() -> Self {
+        Syncs {
+            silent: tokio::sync::watch::Sender::new(false),
+            ended: Arc::default(),
+        }
+    }
+}
+
+/// What the runner plans, and how many times it was asked to. As the app's, it plans a moment no
+/// more once it was asked for.
+#[derive(Clone, Default)]
+struct Alerts {
+    wanted: Arc<Mutex<Vec<Nudge>>>,
+    plans: Arc<AtomicUsize>,
 }
 
 impl Runner for FakeRunner {
+    async fn plan_alerts(&mut self) -> Vec<Nudge> {
+        self.alerts.plans.fetch_add(1, Ordering::SeqCst);
+        let runs = self.runs.lock().unwrap();
+        let mut wanted = self.alerts.wanted.lock().unwrap().clone();
+        wanted.retain(|n| !runs.iter().any(|(name, _)| *name == n.id));
+        wanted
+    }
+
     async fn run(&mut self, job: &Job) -> Result<(), String> {
+        assert!(!matches!(job.kind, JobKind::Sync(_)), "a sync goes beside");
         self.runs
             .lock()
             .unwrap()
             .push((job.name.clone(), self.clock.now()));
+        self.outcome(job)
+    }
+
+    fn sync(&self, job: &Job) -> SyncRun {
+        self.runs
+            .lock()
+            .unwrap()
+            .push((job.name.clone(), self.clock.now()));
+        let outcome = self.outcome(job);
+        let mut silent = self.syncs.silent.subscribe();
+        Box::pin(async move {
+            let _ = silent.wait_for(|silent| !silent).await;
+            outcome
+        })
+    }
+
+    async fn synced(&mut self, job: &Job, outcome: Result<(), String>) -> Result<(), String> {
+        self.syncs
+            .ended
+            .lock()
+            .unwrap()
+            .push((job.name.clone(), outcome.clone()));
+        outcome
+    }
+}
+
+impl FakeRunner {
+    fn outcome(&self, job: &Job) -> Result<(), String> {
         if self.failing.lock().unwrap().contains(&job.name) {
             Err("the connector's sign-in expired".into())
         } else {
@@ -123,6 +189,10 @@ struct Harness {
     runs: Runs,
     failing: Arc<Mutex<HashSet<String>>>,
     saved: MemoryJobs,
+    alerts: Alerts,
+    syncs: Syncs,
+    /// How long ago the last key or click was.
+    idle_s: Arc<AtomicU64>,
 }
 
 impl Harness {
@@ -134,16 +204,21 @@ impl Harness {
         let runs = Runs::default();
         let failing = Arc::new(Mutex::new(HashSet::new()));
         let saved = MemoryJobs::default();
+        let alerts = Alerts::default();
+        let syncs = Syncs::default();
+        let idle_s = Arc::new(AtomicU64::new(0));
         tokio::spawn(run(Parts {
             clock: clock.clone(),
             presence: FakePresence {
                 events: events_rx,
-                idle_s: Arc::new(AtomicU64::new(0)),
+                idle_s: idle_s.clone(),
             },
             runner: FakeRunner {
                 clock: clock.clone(),
                 runs: runs.clone(),
                 failing: failing.clone(),
+                alerts: alerts.clone(),
+                syncs: syncs.clone(),
             },
             store: saved.clone(),
             jobs,
@@ -158,6 +233,9 @@ impl Harness {
             runs,
             failing,
             saved,
+            alerts,
+            syncs,
+            idle_s,
         }
     }
 
@@ -170,6 +248,12 @@ impl Harness {
     async fn command(&self, command: Command) {
         self.commands.send(command).unwrap();
         settle().await;
+    }
+
+    /// The app's tasks and meetings now want these alerts, and it asks for a plan.
+    async fn plan(&self, nudges: Vec<Nudge>) {
+        *self.alerts.wanted.lock().unwrap() = nudges;
+        self.command(Command::PlanAlerts).await;
     }
 
     /// Lets monotonic time pass, as when the Mac is awake.
@@ -609,6 +693,211 @@ async fn a_sync_runs_on_request() {
     assert_eq!(names(&h.runs()), ["sync:google-calendar"]);
 }
 
+// --- Syncs beside the loop (specs/1291-alerts, slice 2) --------------------------------------
+
+fn every_15(name: &str) -> Job {
+    Job::new(
+        &format!("sync:{name}"),
+        JobKind::Sync(name.into()),
+        Schedule::EveryWhilePresent { minutes: 15 },
+    )
+}
+
+/// Spec 1291, AC-6 (section 5, "Alerts before syncs"): with a server that does not answer, an
+/// alert, the day's roll-over and a plan asked for all come at their time.
+#[tokio::test(start_paused = true)]
+async fn a_silent_server_holds_nothing_back() {
+    let rollover = at_job("rollover", JobKind::RollOver, 9, 2);
+    let h = Harness::start(local(THU, 9, 0), vec![rollover, every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    assert_eq!(names(&h.runs()), ["sync:google"]);
+    h.plan(vec![nudge("task:7", local(THU, 9, 1))]).await;
+    h.pass(SignedDuration::minutes(3)).await;
+    assert_eq!(
+        h.runs()[1..],
+        [
+            ("task:7".to_owned(), local(THU, 9, 1)),
+            ("rollover".to_owned(), local(THU, 9, 2)),
+        ]
+    );
+    assert!(h.syncs.ended.lock().unwrap().is_empty());
+
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    let saved = h.saved("sync:google");
+    assert_eq!(saved.last_status, Some(JobStatus::Ok));
+    assert_eq!(saved.last_run, Some(local(THU, 9, 0)), "when it began");
+}
+
+/// Section 5: syncs run one at a time, in the order they were asked. One asked for again while it
+/// runs runs once more after, since what it reads may have changed; asked twice, still once.
+#[tokio::test(start_paused = true)]
+async fn syncs_run_one_at_a_time() {
+    let h = Harness::start(
+        local(THU, 9, 0),
+        vec![every_15("google"), every_15("github")],
+    );
+    h.syncs.silent.send_replace(true);
+    for name in ["google", "github", "google", "google", "github"] {
+        h.command(Command::Run {
+            job: format!("sync:{name}"),
+        })
+        .await;
+    }
+    assert_eq!(names(&h.runs()), ["sync:google"], "the others wait");
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    assert_eq!(
+        names(&h.runs()),
+        ["sync:google", "sync:github", "sync:google"]
+    );
+    h.pass(SignedDuration::minutes(5)).await;
+    assert_eq!(h.runs().len(), 3);
+}
+
+/// A server that never answers fails its sync after [`SYNC_LIMIT`], and the next one runs: no call
+/// to a server has a limit of its own.
+#[tokio::test(start_paused = true)]
+async fn a_sync_that_never_ends_is_ended() {
+    let h = Harness::start(
+        local(THU, 9, 0),
+        vec![every_15("google"), every_15("github")],
+    );
+    h.syncs.silent.send_replace(true);
+    for name in ["sync:google", "sync:github"] {
+        h.command(Command::Run { job: name.into() }).await;
+    }
+    h.pass(SYNC_LIMIT - SignedDuration::SECOND).await;
+    assert_eq!(names(&h.runs()), ["sync:google"]);
+    h.pass(SignedDuration::seconds(2)).await;
+    assert_eq!(names(&h.runs()), ["sync:google", "sync:github"]);
+    let saved = h.saved("sync:google");
+    assert!(matches!(saved.last_status, Some(JobStatus::Failed(_))));
+    assert_eq!(saved.fails_today, 1);
+    assert_eq!(
+        h.syncs.ended.lock().unwrap().len(),
+        1,
+        "and the app is told"
+    );
+}
+
+/// The Mac slept in the middle of a sync, whose connection is dead: on the return it runs again,
+/// once, and not up to 15 minutes later.
+#[tokio::test(start_paused = true)]
+async fn a_sync_cut_by_a_sleep_runs_again_on_the_return() {
+    let h = Harness::start(local(THU, 22, 0), vec![every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    h.send(PresenceEvent::Locked).await;
+    h.send(PresenceEvent::Asleep).await;
+    h.sleep_mac(SignedDuration::hours(10));
+    h.send(PresenceEvent::Woke).await;
+    h.send(PresenceEvent::Unlocked).await;
+    h.pass(SignedDuration::SECOND).await;
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    assert_eq!(names(&h.runs()), ["sync:google", "sync:google"]);
+    let saved = h.saved("sync:google");
+    assert_eq!(saved.last_status, Some(JobStatus::Ok));
+    assert_eq!(saved.fails_today, 0, "a sleep is no failure");
+}
+
+/// Review of PR 1339: the Mac wakes locked and with no network yet. The sync a sleep cut waits for
+/// the user, instead of failing then and leaving the calendar old after the unlock.
+#[tokio::test(start_paused = true)]
+async fn a_sync_cut_by_a_sleep_waits_for_the_unlock() {
+    let h = Harness::start(
+        local(THU, 22, 0),
+        vec![every_15("google"), every_15("github")],
+    );
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    h.send(PresenceEvent::Locked).await;
+    h.send(PresenceEvent::Asleep).await;
+    h.sleep_mac(SignedDuration::hours(10));
+    h.syncs.silent.send_replace(false);
+    h.failing.lock().unwrap().insert("sync:google".into());
+    h.send(PresenceEvent::Woke).await;
+    h.pass(SignedDuration::seconds(5)).await;
+    assert_eq!(names(&h.runs()), ["sync:google"], "nobody is there");
+    h.failing.lock().unwrap().clear();
+    h.send(PresenceEvent::Unlocked).await;
+    settle().await;
+    assert_eq!(
+        names(&h.runs()),
+        ["sync:google", "sync:google", "sync:github"]
+    );
+    let saved = h.saved("sync:google");
+    assert_eq!(saved.last_status, Some(JobStatus::Ok));
+    assert_eq!(saved.fails_today, 0);
+}
+
+/// Review of PR 1339: a Mac that wakes unlocked, with no key pressed yet, reads again at once.
+#[tokio::test(start_paused = true)]
+async fn a_sync_cut_by_a_sleep_runs_on_an_unlocked_wake() {
+    let h = Harness::start(local(THU, 9, 0), vec![every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    h.send(PresenceEvent::Asleep).await;
+    h.sleep_mac(SignedDuration::HOUR);
+    h.idle_s.store(3600, Ordering::SeqCst);
+    h.send(PresenceEvent::Woke).await;
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    assert_eq!(names(&h.runs()), ["sync:google", "sync:google"]);
+}
+
+/// Review of PR 1339: the clock set back an hour during a sync gives it no hour more.
+#[tokio::test(start_paused = true)]
+async fn a_clock_set_back_does_not_lengthen_a_sync() {
+    let h = Harness::start(local(THU, 9, 0), vec![every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    h.sleep_mac(-SignedDuration::HOUR);
+    h.send(PresenceEvent::ClockChanged).await;
+    h.pass(SYNC_LIMIT + SignedDuration::SECOND).await;
+    assert_eq!(h.syncs.ended.lock().unwrap().len(), 1);
+}
+
+/// R-36 (review of PR 1339): a sync that took too long waits its minute from when it ended, not
+/// from when it began.
+#[tokio::test(start_paused = true)]
+async fn a_sync_that_took_too_long_waits_before_it_is_tried_again() {
+    let h = Harness::start(local(THU, 9, 0), vec![every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.command(Command::Run {
+        job: "sync:google".into(),
+    })
+    .await;
+    h.pass(SYNC_LIMIT + SignedDuration::SECOND).await;
+    h.send(PresenceEvent::Unlocked).await;
+    assert_eq!(h.runs().len(), 1, "too soon");
+    h.pass(SignedDuration::MINUTE).await;
+    h.send(PresenceEvent::Unlocked).await;
+    assert_eq!(h.runs().len(), 2);
+}
+
+/// An account disconnected while its sync runs or waits: neither puts its job back in the table,
+/// the waiting one never runs, and the app is told that the running one ended.
+#[tokio::test(start_paused = true)]
+async fn a_job_removed_during_its_sync_stays_removed() {
+    let h = Harness::start(
+        local(THU, 9, 0),
+        vec![every_15("google"), every_15("github")],
+    );
+    h.syncs.silent.send_replace(true);
+    for name in ["sync:google", "sync:github"] {
+        h.command(Command::Run { job: name.into() }).await;
+    }
+    h.command(Command::SetJobs { jobs: Vec::new() }).await;
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    assert_eq!(names(&h.runs()), ["sync:google"]);
+    assert_eq!(h.syncs.ended.lock().unwrap().len(), 1);
+    assert!(h.saved.0.lock().unwrap().is_empty());
+}
+
 // --- Built-in jobs -------------------------------------------------------------------------
 
 /// R-31, design.md: the built-in jobs come from the config (roll-over at day start every day,
@@ -749,16 +1038,10 @@ async fn a_new_job_list_adds_and_removes_jobs() {
     );
 }
 
-// --- Nudges --------------------------------------------------------------------------------
+// --- Alerts (specs/1291-alerts) -------------------------------------------------------------
 
-use hyperme_core::scheduler::Nudge;
-
-fn nudge(id: &str, at: UtcDateTime, until: UtcDateTime) -> Nudge {
-    Nudge {
-        id: id.into(),
-        at,
-        until,
-    }
+fn nudge(id: &str, at: UtcDateTime) -> Nudge {
+    Nudge { id: id.into(), at }
 }
 
 /// AC-10, R-22: a task due at 16:00 shows its nudge at 15:50, once, with no wake-up before it
@@ -766,12 +1049,10 @@ fn nudge(id: &str, at: UtcDateTime, until: UtcDateTime) -> Nudge {
 #[tokio::test(start_paused = true)]
 async fn a_nudge_shows_once_at_its_time() {
     let h = Harness::start(local(THU, 9, 0), Vec::new());
-    h.command(Command::SetNudges {
-        nudges: vec![
-            nudge("task:7", local(THU, 15, 50), local(THU, 16, 0)),
-            nudge("meeting:1", local(THU, 10, 28), local(THU, 10, 30)),
-        ],
-    })
+    h.plan(vec![
+        nudge("task:7", local(THU, 15, 50)),
+        nudge("meeting:1", local(THU, 10, 28)),
+    ])
     .await;
     h.pass(SignedDuration::minutes(87)).await;
     assert!(h.runs().is_empty(), "nothing before 10:28");
@@ -784,50 +1065,84 @@ async fn a_nudge_shows_once_at_its_time() {
         "each once, the task at 15:50"
     );
     assert_eq!(h.runs()[1].1, local(THU, 15, 50));
+    assert_eq!(h.clock.wakeups.load(Ordering::SeqCst), 2, "one timer each");
 }
 
-/// R-22, R-35: a nudge whose moment passed while the Mac slept is shown on wake only if its
-/// meeting or due time is still ahead; otherwise it is dropped.
+/// Spec 1291, AC-5: a sync that fails for one account may have written another's meetings, so a job
+/// is followed by a plan whether it worked or not.
 #[tokio::test(start_paused = true)]
-async fn a_nudge_missed_asleep_shows_only_while_still_useful() {
+async fn a_failed_job_is_followed_by_a_plan() {
+    let sync = Job::new(
+        "sync:google",
+        JobKind::Sync("google".into()),
+        Schedule::EveryWhilePresent { minutes: 15 },
+    );
+    let h = Harness::start(local(THU, 9, 0), vec![sync]);
+    h.failing.lock().unwrap().insert("sync:google".into());
+    h.send(PresenceEvent::Launched).await;
+    h.pass(SignedDuration::minutes(1)).await;
+    *h.alerts.wanted.lock().unwrap() = vec![nudge("meeting:1", local(THU, 10, 28))];
+    h.pass(SignedDuration::minutes(100)).await;
+    assert!(names(&h.runs()).contains(&"meeting:1"), "{:?}", h.runs());
+}
+
+/// Spec 1291, section 5: an alert whose time came while the Mac slept is asked for on wake, not
+/// dropped; its row says whether it still has something to say.
+#[tokio::test(start_paused = true)]
+async fn a_nudge_missed_asleep_is_asked_for_on_wake() {
     let h = Harness::start(local(THU, 9, 0), Vec::new());
-    h.command(Command::SetNudges {
-        nudges: vec![
-            nudge("meeting:1", local(THU, 10, 28), local(THU, 10, 30)),
-            nudge("task:7", local(THU, 10, 50), local(THU, 11, 0)),
-        ],
-    })
-    .await;
-    // Asleep from 09:00 to 10:55: the meeting has started, the task is due in 5 minutes.
-    h.sleep_mac(SignedDuration::minutes(115));
+    h.plan(vec![nudge("task:7", local(THU, 11, 0))]).await;
+    h.sleep_mac(SignedDuration::minutes(155));
     h.send(PresenceEvent::Woke).await;
     h.pass(SignedDuration::SECOND).await;
-    assert_eq!(names(&h.runs()), ["task:7"]);
+    assert_eq!(h.runs(), [("task:7".to_owned(), local(THU, 11, 35))]);
 }
 
-/// R-23: while HyperMe is paused, nudges are held and not shown; a new list replaces the old.
+/// Spec 1291, AC-3 (R-15): alerts are planned at start and again on a wake, a change of clock and
+/// a change of zone, and the new plan replaces the old one.
 #[tokio::test(start_paused = true)]
-async fn nudges_are_held_while_paused_and_replaced_by_a_new_list() {
+async fn a_wake_a_clock_and_a_zone_change_plan_again() {
     let h = Harness::start(local(THU, 9, 0), Vec::new());
-    h.command(Command::SetNudges {
-        nudges: vec![nudge("task:1", local(THU, 9, 30), local(THU, 9, 40))],
-    })
-    .await;
+    settle().await;
+    let plans = || h.alerts.plans.load(Ordering::SeqCst);
+    assert_eq!(plans(), 1, "at start");
+    h.plan(vec![nudge("task:1", local(THU, 16, 0))]).await;
+    for (n, event) in [
+        PresenceEvent::Woke,
+        PresenceEvent::ClockChanged,
+        PresenceEvent::ZoneChanged,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        h.send(event).await;
+        assert_eq!(plans(), n + 3, "{event:?}");
+    }
+    // The zone moved: 16:00 there is an hour sooner, and only that one is left.
+    *h.alerts.wanted.lock().unwrap() = vec![nudge("task:1", local(THU, 15, 0))];
+    h.send(PresenceEvent::ZoneChanged).await;
+    h.pass(SignedDuration::hours(8)).await;
+    assert_eq!(h.runs(), [("task:1".to_owned(), local(THU, 15, 0))]);
+}
+
+/// R-23: while HyperMe is paused, nudges are held and not shown, with no timer of their own; at
+/// its end those still wanted are asked for, and a new plan replaces the old.
+#[tokio::test(start_paused = true)]
+async fn nudges_are_held_while_paused_and_replaced_by_a_new_plan() {
+    let h = Harness::start(local(THU, 9, 0), Vec::new());
+    h.plan(vec![nudge("task:1", local(THU, 9, 30))]).await;
     h.command(Command::Pause {
         until: local(THU, 10, 0),
     })
     .await;
-    h.pass(SignedDuration::hours(1)).await;
+    h.pass(SignedDuration::minutes(59)).await;
     assert!(h.runs().is_empty(), "held during the pause");
+    assert_eq!(h.clock.wakeups.load(Ordering::SeqCst), 0);
+    h.pass(SignedDuration::minutes(2)).await;
+    assert_eq!(h.runs(), [("task:1".to_owned(), local(THU, 10, 0))]);
 
-    h.command(Command::SetNudges {
-        nudges: vec![nudge("task:2", local(THU, 11, 0), local(THU, 11, 10))],
-    })
-    .await;
-    h.command(Command::SetNudges {
-        nudges: vec![nudge("task:3", local(THU, 11, 5), local(THU, 11, 15))],
-    })
-    .await;
+    h.plan(vec![nudge("task:2", local(THU, 11, 0))]).await;
+    h.plan(vec![nudge("task:3", local(THU, 11, 5))]).await;
     h.pass(SignedDuration::hours(2)).await;
-    assert_eq!(names(&h.runs()), ["task:3"]);
+    assert_eq!(names(&h.runs()), ["task:1", "task:3"]);
 }

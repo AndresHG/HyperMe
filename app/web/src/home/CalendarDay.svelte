@@ -56,7 +56,7 @@
   {#if rows}
     <div class="strip" class:open={expanded}>
       {#each shownEvents as e (e.key)}
-        <button data-key={e.key} data-sel="{day.day}/{e.key}" class="allday" class:on={selected === `${day.day}/${e.key}`} onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false }, day.day)}>
+        <button data-key={e.key} data-sel="{day.day}/{e.key}" class="allday event" title="{e.title} · {e.time}{e.account ? ` · ${e.account}` : ''}" class:second={e.colour === 1} class:on={selected === `${day.day}/${e.key}`} onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false }, day.day)}>
           <span class="title">{e.title}</span>{#if e.account}<span class="account">{e.account}</span>{/if}
         </button>
       {/each}
@@ -73,15 +73,14 @@
 
 <style>
   .day { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .head { display: flex; align-items: center; gap: var(--space-2); padding: 0 0 var(--space-2) var(--hour-gutter); }
+  .head { display: flex; align-items: center; gap: var(--space-2); padding: 0 0 var(--space-1) var(--hour-gutter); }
   .weekday { font-size: var(--text-subheadline); color: var(--color-label-secondary); text-transform: uppercase; letter-spacing: .06em; }
-  .date { font-size: var(--text-title3); font-weight: var(--weight-semibold); min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-capsule); }
-  .date.today { background: var(--color-accent); color: var(--color-on-accent); }
+  .date { font: var(--weight-regular) var(--text-title1)/var(--leading-title1) var(--font-system); min-width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-capsule); }
+  .date.today { background: var(--color-accent-strong); color: var(--color-on-accent); }
   .strip { display: flex; flex-direction: column; gap: var(--space-1); padding: 0 0 var(--space-2) var(--hour-gutter); max-height: 30%; overflow: hidden; }
   .strip.open { max-height: 50%; overflow-y: auto; }
-  .allday { display: flex; align-items: center; gap: var(--space-2); text-align: left; padding: var(--space-1) var(--space-2); border: 0; border-left: 3px solid var(--color-accent); border-radius: var(--radius-small); background: var(--color-accent-soft); }
-  .allday.on { background: var(--color-accent-selected); }
+  .allday { display: flex; align-items: center; gap: var(--space-2); text-align: left; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-small); }
   .allday .title { flex: 1; min-width: 0; font-size: var(--text-callout); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .allday .account { font-size: var(--text-caption); color: var(--color-label-secondary); }
+  .allday .account { font-size: var(--text-caption); }
   .more { align-self: flex-start; border: 0; background: none; padding: var(--space-1) var(--space-2); color: var(--color-accent-text); font-size: var(--text-callout); }
 </style>

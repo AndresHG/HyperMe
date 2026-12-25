@@ -831,7 +831,19 @@ async function historyScroller(page, words = WIDE) {
     };
     const scroll = (y) => { const from = d.get.call(main); d.set.call(main, y); if (d.get.call(main) !== from) window.__asked = performance.now(); };
     window.__scrollBy = (by) => scroll(d.get.call(main) + by);
-    window.__scrollTo = async (y) => { const heard = window.__heard.length; scroll(y); await ready(heard); };
+    // A jump: the page must hear it first. On a busy machine's first start the browser told it up to
+    // 2.2 s late (#1468), and the list draws the new place's rows only then.
+    window.__scrollTo = async (y) => {
+      const heard = window.__heard.length;
+      const from = d.get.call(main);
+      scroll(y);
+      const start = performance.now();
+      while (d.get.call(main) !== from && window.__heard.length === heard) {
+        if (performance.now() - start > 5000) throw new Error('the page never heard the jump');
+        await frame();
+      }
+      await ready(heard);
+    };
     window.__scrollUp = async (by, until) => {
       const seen = [];
       // The step before, if it was late with rows far above the view only, and nothing moved.
@@ -889,6 +901,24 @@ for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`hist
     return { gap, mended: await window.__scrollUp(100, until - 100) };
   }, from);
   expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, near: part === 'view' ? undefined : expect.any(Number), frames: 8, ms: expect.any(Number), told: true, wrote: expect.any(String) }], mended: [] });
+});
+
+// #1468: a jump is over once the page has heard it, however late the browser tells it, and the rows'
+// own limits count from there. A page that never hears it is red.
+for (const [name, late] of [['late', 2000], ['never', Infinity]]) test(`history-scroll-up-hears-the-jump ${name}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const jump = page.evaluate(async (late) => {
+    const main = document.querySelector('main');
+    let held = true;
+    window.addEventListener('scroll', (e) => { if (held) e.stopImmediatePropagation(); }, true);
+    if (late < 1e9) setTimeout(() => { held = false; main.dispatchEvent(new Event('scroll')); }, late);
+    await window.__scrollTo(9000);
+    await new Promise((r) => setTimeout(r, 500));
+    const [top, bottom] = [main.getBoundingClientRect().top, main.getBoundingClientRect().bottom];
+    return [...document.querySelectorAll('#list .row')].some((r) => r.getBoundingClientRect().bottom > top && r.getBoundingClientRect().top < bottom);
+  }, late === Infinity ? 1e9 : late);
+  if (late === Infinity) await expect(jump).rejects.toThrow('the page never heard the jump');
+  else expect(await jump, 'rows in view after the jump').toBe(true);
 });
 
 // #1424: rows far above the view may lack in one step of a scroll, not in the next one too, and near
@@ -1321,6 +1351,156 @@ for (const history of [false, true]) test(`history-${history ? 'on' : 'off'}-del
   await expect(page.locator('.row[data-id="52"]')).toHaveCount(0);
   await expect(page.locator('#more')).toHaveText('');
   expect((await invokes(page, history ? 'home_page' : 'home_failed')).length).toBe(2);
+});
+
+// #1347 (spec 98, AC-15): with no dictation listed, from the start or once the last one was deleted,
+// a new one is listed at once and only once, and the first page is read once for it.
+for (const history of [false, true]) for (const count of [0, 1]) test(`history-${history ? 'on' : 'off'}-empty-shows-the-new-one, ${count ? 'after a delete' : 'from the start'}`, async ({ page }) => {
+  await failedHistory(page, count, history);
+  await open(page, 'home.html#history');
+  const rows = page.locator('#list .row');
+  if (count) {
+    await expect(rows).toHaveCount(1);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Meta+Backspace');
+    await page.keyboard.press('Enter');
+    await expect(rows).toHaveCount(0);
+  } else {
+    await expect(page.locator('#more')).toHaveText(history ? 'No dictations yet.' : 'No dictation is waiting for a retry.');
+  }
+  const read = history ? 'home_page' : 'home_failed';
+  const asked = (await invokes(page, read)).length;
+
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect(page.locator(`.row[data-id="${count + 1}"]`)).toBeVisible();
+  await expect(page.locator('#more')).toHaveText('');
+  await page.evaluate(() => window.__mockEmit('home://changed', null));
+  await expect.poll(async () => (await invokes(page, read)).slice(asked)).toEqual([{ before: null, limit: 50 }, { before: null, limit: 50 }]);
+  await expect(rows).toHaveCount(1);
+});
+
+// #1347: a search that finds nothing still finds nothing when a dictation ends; once it is
+// cleared, the dictation is there.
+test('history-search-with-no-match-lists-no-new-one', async ({ page }) => {
+  await failedHistory(page, 0, true);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#more')).toHaveText('No dictations yet.');
+  await page.locator('#search').fill('zzz');
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+  const asked = (await invokes(page, 'home_page')).length;
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect.poll(async () => (await invokes(page, 'home_page')).length).toBe(asked + 1);
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+  await expect(page.locator('#list .row')).toHaveCount(0);
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+  await page.locator('#search').fill('');
+  await expect(page.locator('#list .row')).toHaveCount(1);
+});
+
+// #1347: of two reads for two changes, the first with nothing yet and the second with the
+// dictation, the second one's row is listed. And a read that still has the row the user deletes
+// meanwhile does not bring it back.
+test('history-new-one-after-an-empty-read', async ({ page }) => {
+  await failedHistory(page, 0, true);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#more')).toHaveText('No dictations yet.');
+  await page.evaluate(() => {
+    const load = window.__mockOverrides.home_page;
+    window.__held = [];
+    window.__mockOverrides.home_page = (args) => { const read = load(args); return new Promise((done) => window.__held.push(() => done(read))); };
+    window.__mockEmit('home://changed', null);
+    window.__add();
+    window.__mockEmit('home://changed', null);
+  });
+  await expect.poll(() => page.evaluate(() => window.__held.length)).toBe(2);
+  await page.evaluate(async () => { for (const done of window.__held) { done(); await new Promise((r) => setTimeout(r, 50)); } });
+  await expect(page.locator('#list .row')).toHaveCount(1);
+  await expect(page.locator('#more')).toHaveText('');
+});
+test('history-deleted-one-stays-away', async ({ page }) => {
+  await failedHistory(page, 1, true);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#list .row')).toHaveCount(1);
+  await page.evaluate(() => {
+    const load = window.__mockOverrides.home_page;
+    window.__mockOverrides.home_page = (args) => {
+      const read = load(args);
+      window.__mockOverrides.home_page = load;
+      return new Promise((done) => { window.__release = () => done(read); });
+    };
+    window.__mockEmit('home://changed', null);
+  });
+  await expect.poll(() => page.evaluate(() => typeof window.__release)).toBe('function');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+Backspace');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#list .row')).toHaveCount(0);
+  // One that ends meanwhile is listed, alone.
+  await page.evaluate(async () => { window.__add(); window.__release(); await new Promise((r) => setTimeout(r, 100)); });
+  await expect(page.locator('.row[data-id="2"]')).toBeVisible();
+  await expect(page.locator('#list .row')).toHaveCount(1);
+});
+
+// #1347: a dictation that ends while the first page is still being read is listed, once, whether
+// that page was read before it or after it.
+for (const has of [false, true]) test(`history-new-one-while-the-first-page-loads, ${has ? 'which has it' : 'which misses it'}`, async ({ page }) => {
+  await failedHistory(page, 0, true);
+  await page.addInitScript((has) => {
+    const load = window.__mockOverrides.home_page;
+    let first = true;
+    window.__mockOverrides.home_page = (args) => {
+      if (!first) return load(args);
+      first = false;
+      const read = has ? null : load(args);
+      return new Promise((done) => { window.__release = () => done(read ?? load(args)); });
+    };
+  }, has);
+  await open(page, 'home.html#history');
+  await expect.poll(() => page.evaluate(() => typeof window.__release)).toBe('function');
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect(page.locator('.row[data-id="1"]')).toBeVisible();
+  await page.evaluate(async () => { window.__release(); await new Promise((r) => setTimeout(r, 100)); });
+  await expect(page.locator('#list .row')).toHaveCount(1);
+  await expect(page.locator('#more')).toHaveText('');
+  // The list still loads after it.
+  await page.locator('#search').fill('zzz');
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+});
+
+// #1455: a search typed while a page is still being read is read once that read ends or fails, from
+// its start. One read at a time: they share the history's lock with the dictations being stored, so
+// of several searches typed meanwhile only the last is read.
+for (const [next, fails] of [[false, false], [true, false], [false, true]]) test(`history-search-during-a-slow-read, the ${next ? 'next' : 'first'} page, which ${fails ? 'fails' : 'ends'}`, async ({ page }) => {
+  await failedHistory(page, 120, true);
+  await page.addInitScript(({ next, fails }) => {
+    const load = window.__mockOverrides.home_page;
+    window.__held = {};
+    const hold = (name, read, fails) => new Promise((done, fail) => { window.__held[name] = () => (fails ? fail('The history could not be read.') : done(read)); });
+    window.__mockOverrides.home_page = (args) => (!!args.before === next ? hold('page', load(args), fails) : load(args));
+    window.__mockOverrides.home_search = (args) => hold('search', load(args).slice(0, 3));
+  }, { next, fails });
+  const held = (name) => expect.poll(() => page.evaluate((name) => typeof window.__held[name], name)).toBe('function');
+  // The list's end is near: this asks for the next page, unless one is being read.
+  const nearEnd = () => page.locator('main').evaluate(async (m) => { m.scrollTop = m.scrollHeight; m.dispatchEvent(new Event('scroll')); await new Promise((r) => setTimeout(r, 100)); });
+  await open(page, 'home.html#history');
+  if (next) {
+    await expect(page.locator('.row[data-id="120"]')).toBeVisible();
+    await nearEnd();
+  }
+  await held('page');
+  for (const words of ['drop', 'dropped']) {
+    await page.locator('#search').fill(words);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
+  }
+  await nearEnd();
+  expect(await invokes(page, 'home_search'), 'one read at a time').toEqual([]);
+  await page.evaluate(() => window.__held.page());
+  await held('search');
+  await nearEnd();
+  await page.evaluate(() => window.__held.search());
+  await expect(page.locator('#list .row')).toHaveCount(3);
+  await expect(page.locator('#more')).toHaveText('');
+  expect(await invokes(page, 'home_search')).toEqual([{ query: 'dropped', before: null, limit: 50 }]);
 });
 
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
@@ -6178,6 +6358,203 @@ test('calendar-no-web-storage', async () => {
 // its account word (R-6). Invented events only (mock-tauri.js).
 const withWeek = (sections, extra = {}) => ({ home_sections: sections, calendar_view_get: 'week', ...extra });
 
+// #1378: Week's strip. Each item as [sel, first day, last day, row], measured on screen against the
+// day columns and the strip's rows, never read from the data the page was given.
+const stripDrawn = (page) =>
+  page.evaluate(() => {
+    const columns = [...document.querySelectorAll('.grid .column')].map((c) => c.getBoundingClientRect());
+    const cells = document.querySelector('.cells');
+    if (!cells) return [];
+    const gap = parseFloat(getComputedStyle(cells).rowGap);
+    let y = cells.getBoundingClientRect().top;
+    const rows = getComputedStyle(cells).gridTemplateRows.split(' ').map((h) => {
+      const top = y;
+      y += parseFloat(h) + gap;
+      return top;
+    });
+    return [...cells.querySelectorAll('[data-sel]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      const first = columns.findIndex((c) => r.left >= c.left - 1.5 && r.left < c.right - 1.5);
+      const last = columns.findIndex((c) => r.right > c.left + 1.5 && r.right <= c.right + 1.5);
+      return [el.dataset.sel, first, last, rows.findIndex((top) => Math.abs(top - r.top) < 2)];
+    });
+  });
+
+// Opens Week (23 to 29 November 2026) with a strip of its own and empty hours. An event is
+// { id, first, last } in days of the week, `before` or `after` when it goes on outside it; `tasks`
+// has the titles of each day's tasks.
+const openStrip = async (page, { events = [], tasks = {} }) => {
+  await page.addInitScript(
+    ([overrides, events, tasks]) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        const one = range.days.length === 1;
+        range.days.forEach((d) => {
+          const i = (new Date(`${d.day}T12:00:00`).getDay() + 6) % 7;
+          d.all_day = events
+            .filter((e) => i >= e.first && i <= e.last)
+            .map((e) => ({ key: `google:work/${e.id}`, title: e.id, account: null, colour: 0, time: 'All day', when: `${e.id}'s days, All day`, join: false, google: false, link_text: null }));
+          d.tasks = (tasks[i] ?? []).map((title, n) => ({ id: 100 * (i + 1) + n, title, marks: [], stale: false, rolled: 0 }));
+          d.timed = [];
+        });
+        range.bars = one ? [] : window.__fixtureBars(range.days, Object.fromEntries(events.map((e) => [`google:work/${e.id}`, { before: !!e.before, after: !!e.after }])));
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    },
+    [withWeek(withCalendar), events, tasks],
+  );
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.cells')).toBeVisible();
+};
+const NOV = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'];
+const barAt = (id, first, last, row) => [`${NOV[first]}/google:work/${id}`, first, last, row];
+const mores = (page) => page.locator('.cells .more').evaluateAll((els) => Object.fromEntries(els.map((el) => [el.dataset.day, el.textContent])));
+
+// AC-1, AC-3, AC-4: one bar over its days, its title once, in one row; a straight end against the
+// week's edge where the event goes on, a rounded one with a gap where it really ends.
+test('calendar-week-bar-days', async ({ page }) => {
+  await openStrip(page, {
+    events: [
+      { id: 'Trip', first: 0, last: 2, before: true },
+      { id: 'Fair', first: 2, last: 4 },
+      { id: 'Visit', first: 5, last: 6, after: true },
+      { id: 'Leave', first: 0, last: 6, before: true, after: true },
+      { id: 'Offsite', first: 3, last: 3 },
+    ],
+  });
+  expect(await stripDrawn(page)).toEqual([
+    barAt('Leave', 0, 6, 0),
+    barAt('Trip', 0, 2, 1),
+    barAt('Fair', 2, 4, 2),
+    barAt('Offsite', 3, 3, 1),
+    barAt('Visit', 5, 6, 1),
+  ]);
+  await expect(page.locator('.cells .allday .title')).toHaveText(['Leave', 'Trip', 'Fair', 'Offsite', 'Visit']);
+  await expect(page.locator('.cells .more')).toHaveCount(0);
+  const ends = await page.evaluate(() => {
+    const columns = [...document.querySelectorAll('.grid .column')].map((c) => c.getBoundingClientRect());
+    const near = (list, x) => Math.min(...list.map((v) => Math.abs(v - x)));
+    return Object.fromEntries(
+      [...document.querySelectorAll('.cells .allday')].map((el) => {
+        const [r, cs] = [el.getBoundingClientRect(), getComputedStyle(el)];
+        const left = [near(columns.map((c) => c.left), r.left) < 1.5, parseFloat(cs.borderTopLeftRadius) === 0];
+        const right = [near(columns.map((c) => c.right), r.right) < 1.5, parseFloat(cs.borderTopRightRadius) === 0];
+        return [el.querySelector('.title').textContent, { left, right }];
+      }),
+    );
+  });
+  // [against the edge, straight] at each end.
+  const [cut, own] = [[true, true], [false, false]];
+  expect(ends).toEqual({
+    Leave: { left: cut, right: cut },
+    Trip: { left: cut, right: own },
+    Fair: { left: own, right: own },
+    Offsite: { left: own, right: own },
+    Visit: { left: own, right: cut },
+  });
+  // AC-9: the tooltip has the event's own days.
+  await expect(page.locator('.cells .allday').nth(1)).toHaveAttribute('title', "Trip · Trip's days, All day");
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('calendar-week-bars.png');
+});
+
+// AC-5, AC-6: tasks take the free rows, also above a bar; a day with exactly four items hides
+// nothing.
+test('calendar-week-bar-tasks', async ({ page }) => {
+  await openStrip(page, {
+    events: [{ id: 'Fair', first: 0, last: 1 }, { id: 'Trip', first: 1, last: 4 }],
+    tasks: { 1: ['One', 'Two'], 3: ['Three', 'Four', 'Five'] },
+  });
+  expect(await stripDrawn(page)).toEqual([
+    barAt('Fair', 0, 1, 0),
+    barAt('Trip', 1, 4, 1),
+    [`${NOV[1]}/task/200`, 1, 1, 2],
+    [`${NOV[1]}/task/201`, 1, 1, 3],
+    [`${NOV[3]}/task/400`, 3, 3, 0],
+    [`${NOV[3]}/task/401`, 3, 3, 2],
+    [`${NOV[3]}/task/402`, 3, 3, 3],
+  ]);
+  await expect(page.locator('.cells .more')).toHaveCount(0);
+});
+
+// AC-6: a bar is hidden on all its days or on none, and each day counts what it does not show.
+const WEEK = ['A', 'B', 'C', 'D'].map((id) => ({ id, first: 0, last: 6 }));
+test('calendar-week-bar-hidden-by-a-task', async ({ page }) => {
+  await openStrip(page, { events: WEEK, tasks: { 2: ['Pay'] } });
+  expect(await stripDrawn(page)).toEqual([barAt('A', 0, 6, 0), barAt('B', 0, 6, 1), barAt('C', 0, 6, 2)]);
+  expect(await mores(page)).toEqual(Object.fromEntries(NOV.map((day, i) => [day, i === 2 ? '+2 more' : '+1 more'])));
+  // It opens its own day in Day view, which lists them all (AC-8).
+  await page.locator(`.cells .more[data-day="${NOV[2]}"]`).click();
+  await expect(page.locator('#calendar-range')).toHaveText('Wednesday 25 November 2026');
+  await expect(page.locator('.strip .allday .title')).toHaveText(['A', 'B', 'C', 'D']);
+  await expect(page.locator('.strip .task .title')).toHaveText(['Pay']);
+});
+test('calendar-week-bar-hidden-by-a-bar', async ({ page }) => {
+  await openStrip(page, { events: [...['A', 'B', 'C', 'D'].map((id) => ({ id, first: 0, last: 1 })), { id: 'E', first: 1, last: 4 }], tasks: { 3: ['Pay'] } });
+  // E is on row 5, so Tuesday is short of room and D, on row 4 there, goes too.
+  expect(await stripDrawn(page)).toEqual([barAt('A', 0, 1, 0), barAt('B', 0, 1, 1), barAt('C', 0, 1, 2), [`${NOV[3]}/task/400`, 3, 3, 0]]);
+  expect(await mores(page)).toEqual({ [NOV[0]]: '+1 more', [NOV[1]]: '+2 more', [NOV[2]]: '+1 more', [NOV[3]]: '+1 more', [NOV[4]]: '+1 more' });
+});
+
+// AC-7: ↑ and ↓ take each item once, in the order drawn, a day's hidden ones after its shown ones;
+// a hidden one shows on a fifth row, over all its days, only while it is selected.
+test('calendar-week-bar-keys', async ({ page }) => {
+  await openStrip(page, { events: [...WEEK, { id: 'F', first: 4, last: 5 }], tasks: { 2: ['Pay'] } });
+  const reached = () =>
+    page.evaluate(() => [...document.querySelectorAll('[data-sel]')].filter((el) => el.matches('.on') || el.querySelector('.sel')).map((el) => el.dataset.sel));
+  const shown = [barAt('A', 0, 6, 0), barAt('B', 0, 6, 1), barAt('C', 0, 6, 2)];
+  // A click on any day of a bar selects the one bar and opens its details.
+  const box = await page.locator('[data-key="google:work/A"]').boundingBox();
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+  await expect(page.locator('.details')).toContainText("A's days, All day");
+  await page.keyboard.press('Escape');
+  const order = [barAt('A', 0)[0], barAt('B', 0)[0], barAt('C', 0)[0], barAt('D', 0)[0], `${NOV[2]}/task/300`, barAt('F', 4)[0]];
+  expect(await reached()).toEqual([order[0]]);
+  const walk = [order[0]];
+  const more = {};
+  for (let i = 1; i < order.length; i++) {
+    await page.keyboard.press('ArrowDown');
+    const now = await reached();
+    expect(now).toHaveLength(1);
+    walk.push(now[0]);
+    more[now[0]] = await mores(page);
+    const fifth = { [order[3]]: [order[3], 0, 6, 4], [order[4]]: [order[4], 2, 2, 4], [order[5]]: [order[5], 4, 5, 4] }[now[0]];
+    const drawn = await stripDrawn(page);
+    expect(drawn.filter((item) => item[3] < 4)).toEqual(shown);
+    expect(drawn.filter((item) => item[3] >= 4)).toEqual(fifth ? [fifth] : []);
+    if (now[0] === order[3]) {
+      // ⌘K opens beside it.
+      await page.keyboard.press('Meta+k');
+      const [bar, menu] = [await page.locator('[data-key="google:work/D"]').boundingBox(), await page.locator('.menu').boundingBox()];
+      expect(Math.abs(menu.x - Math.max(12, bar.x))).toBeLessThan(2);
+      expect(Math.abs(menu.y - (bar.y + bar.height + 4))).toBeLessThan(2);
+      await page.keyboard.press('Escape');
+    }
+  }
+  expect(walk).toEqual(order);
+  // The count goes down by one on the days the shown one covers, and "+0 more" is never drawn.
+  expect(more[order[1]]).toEqual({ [NOV[0]]: '+1 more', [NOV[1]]: '+1 more', [NOV[2]]: '+2 more', [NOV[3]]: '+1 more', [NOV[4]]: '+2 more', [NOV[5]]: '+2 more', [NOV[6]]: '+1 more' });
+  expect(more[order[3]]).toEqual({ [NOV[2]]: '+1 more', [NOV[4]]: '+1 more', [NOV[5]]: '+1 more' });
+  expect(more[order[4]]).toEqual({ ...more[order[1]], [NOV[2]]: '+1 more' });
+  await page.keyboard.press('ArrowDown');
+  expect(await reached()).toEqual([order[5]]);
+  for (let i = order.length - 2; i >= 0; i--) {
+    await page.keyboard.press('ArrowUp');
+    expect(await reached()).toEqual([order[i]]);
+  }
+});
+// AC-7: of a day's hidden items, its bars come before its tasks.
+test('calendar-week-bar-keys-hidden-bar-first', async ({ page }) => {
+  await openStrip(page, { events: WEEK, tasks: { 0: ['Pay'] } });
+  await page.locator('[data-key="google:work/C"]').click();
+  await page.keyboard.press('Escape');
+  for (const sel of [barAt('D', 0)[0], `${NOV[0]}/task/100`]) {
+    await page.keyboard.press('ArrowDown');
+    expect((await stripDrawn(page)).filter((item) => item[3] >= 4).map((item) => item[0])).toEqual([sel]);
+  }
+});
+
 // #478 (AC-12): Calendar adds no layer of its own. WebKit drew one for a sticky head inside the
 // grid, one for the grid's border and, while it scrolled, kept all 24 hours drawn; so nothing in
 // the grid is sticky, fixed, promoted (will-change, 3D transform) or blurred, it has no border,
@@ -6190,8 +6567,9 @@ test('calendar-grid-layers', async ({ page }) => {
   await expect(page.locator('.grid .block').first()).toBeVisible();
   const promoted = await page.evaluate(() => {
     const grid = document.querySelector('.grid');
+    const top = document.querySelector('.frame .top');
     const found = [];
-    for (const el of [grid, ...grid.querySelectorAll('*')]) {
+    for (const el of [top, ...top.querySelectorAll('*'), grid, ...grid.querySelectorAll('*')]) {
       const cs = getComputedStyle(el);
       const name = `${el.tagName.toLowerCase()}.${el.className}`;
       if (['sticky', 'fixed'].includes(cs.position)) found.push(`${name}: position ${cs.position}`);
@@ -6493,15 +6871,23 @@ test('calendar-week', async ({ page }) => {
   await expect(page.locator('.week .head .date.today')).toHaveText(['27']);
   // The strip: each day's all-day events, then its tasks without a due time.
   const cell = (day) => page.locator(`.cells .cell[data-day="${day}"]`);
-  await expect(cell('2026-11-27').locator('.allday .title')).toHaveText(['Trip to Lisbon', 'Offsite planning']);
-  await expect(cell('2026-11-27').locator('.task .title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
-  await expect(cell('2026-11-25').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
-  await expect(cell('2026-11-26').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
-  await expect(cell('2026-11-23').locator('.task .title')).toHaveText(['Pay the electricity bill']);
-  await expect(cell('2026-11-29').locator('.allday, .task')).toHaveCount(0);
+  const tasks = (day) => page.locator(`.cells [data-sel^="${day}/task/"]`);
+  await expect(page.locator('.cells .allday .title')).toHaveText(['Trip to Lisbon', 'Offsite planning']);
+  await expect(tasks('2026-11-27').locator('.title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
+  await expect(tasks('2026-11-23').locator('.title')).toHaveText(['Pay the electricity bill']);
+  expect(await stripDrawn(page)).toEqual([
+    ['2026-11-23/task/21', 0, 0, 0],
+    ['2026-11-24/task/22', 1, 1, 0],
+    ['2026-11-24/task/23', 1, 1, 1],
+    ['2026-11-24/task/24', 1, 1, 2],
+    ['2026-11-25/google:personal/trip', 2, 4, 0],
+    ['2026-11-27/google:work/2026-11-27-off', 4, 4, 1],
+    ['2026-11-27/task/11', 4, 4, 2],
+    ['2026-11-27/task/12', 4, 4, 3],
+  ]);
   // Five tasks on Tuesday: three rows and "+2 more" (four rows in all).
-  await expect(cell('2026-11-24').locator('.task')).toHaveCount(3);
-  await expect(cell('2026-11-24').locator('.more')).toHaveText('+2 more');
+  await expect(tasks('2026-11-24')).toHaveCount(3);
+  await expect(page.locator('.cells .more')).toHaveText(['+2 more']);
   // Seven columns of the hour grid; each item in its own day.
   const column = (day) => page.locator(`.column[data-day="${day}"]`);
   await expect(page.locator('.column')).toHaveCount(7);
@@ -6526,7 +6912,7 @@ test('calendar-week', async ({ page }) => {
   expect(review.x).toBeGreaterThan(call.x + call.width - 2);
   expect(Math.abs(review.y - call.y - w.hour / 2)).toBeLessThan(2);
   // Two accounts: the account word on the block, never colour alone (R-6).
-  await expect(page.locator('[data-key="google:personal/2026-11-27-lunch"] .account')).toHaveText(' · personal');
+  await expect(page.locator('[data-key="google:personal/2026-11-27-lunch"] .account')).toHaveText(/personal$/);
   // Heads, strip cells and columns line up.
   for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
     const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
@@ -6544,7 +6930,7 @@ test('calendar-week', async ({ page }) => {
   await expect(page).toHaveScreenshot('calendar-week.png');
   expect(await layoutProblems(page)).toEqual([]);
   // "+2 more" opens that day in Day view.
-  await cell('2026-11-24').locator('.more').click();
+  await page.locator('.cells .more').click();
   await expect(page.locator('#calendar-range')).toHaveText('Tuesday 24 November 2026');
   await expect(page.locator('.column')).toHaveCount(1);
 });
@@ -6595,8 +6981,8 @@ test('calendar-week-one-account', async ({ page }) => {
       calendar_range: (args) => {
         const range = window.__fixtureCalendar(args);
         for (const d of range.days) {
-          for (const e of d.all_day) e.account = null;
-          for (const t of d.timed) if (t.event) t.event.account = null;
+          for (const e of d.all_day) Object.assign(e, { account: null, colour: 0 });
+          for (const t of d.timed) if (t.event) Object.assign(t.event, { account: null, colour: 0 });
         }
         return range;
       },
@@ -6606,7 +6992,251 @@ test('calendar-week-one-account', async ({ page }) => {
   await expect(page.locator('.column')).toHaveCount(7);
   await expect(page.locator('.block')).not.toHaveCount(0);
   await expect(page.locator('.block .account, .allday .account')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('calendar-look-one-account.png');
 });
+
+// #1363: the calendar's look. Contrast is judged from the computed colours, on what is behind them.
+const contrastOf = (locator) =>
+  locator.evaluateAll((all) => {
+    const parse = (css) => {
+      const n = css.match(/-?[\d.]+(?:e[-+]?\d+)?/gi).map(Number);
+      const c = css.startsWith('color(srgb') ? n.slice(0, 3).map((v) => v * 255) : n.slice(0, 3);
+      return { c, a: n[3] ?? 1 };
+    };
+    const over = (top, under) => ({ c: top.c.map((v, i) => v * top.a + under.c[i] * (1 - top.a)), a: 1 });
+    const behind = (el) => {
+      const layers = [];
+      for (let at = el; at; at = at.parentElement) {
+        const bg = parse(getComputedStyle(at).backgroundColor);
+        if (bg.a > 0) layers.push(bg);
+        if (bg.a === 1) break;
+      }
+      return layers.reverse().reduce((under, top) => over(top, under), { c: [255, 255, 255], a: 1 });
+    };
+    const lum = ({ c }) => {
+      const [r, g, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    return all.map((el) => {
+      const bg = behind(el);
+      const [hi, lo] = [lum(over(parse(getComputedStyle(el).color), bg)), lum(bg)].sort((a, b) => b - a);
+      return { text: el.textContent.trim(), ratio: (hi + 0.05) / (lo + 0.05) };
+    });
+  });
+const colourOf = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+// #1363 AC-1, AC-2, AC-3, AC-5: every event is a solid block of its account's colour, or a pale tint
+// when it is past today; each word on it reaches 4.5:1, also when it is selected and in Join.
+for (const view of ['week', 'day']) {
+  test(`calendar-look-contrast-${view}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      window.__mockOverrides = overrides;
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+    await expect(page.locator('.block')).not.toHaveCount(0);
+    const words = page.locator('.event :is(.title, .meta, .account, .join)');
+    await expect(words).not.toHaveCount(0);
+    for (const { text, ratio } of await contrastOf(words)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+    if (view === 'day') {
+      // Join stays readable under the pointer, on a pale block too, and its focus ring has the
+      // colour of the block's words: the page's violet ring is lost on a violet block.
+      for (const join of await page.locator('.block .join').all()) {
+        for (const past of [false, true]) {
+          await join.evaluate((el, past) => el.closest('.block').classList.toggle('past', past), past);
+          await join.hover();
+          for (const { text, ratio } of await contrastOf(join)) expect(ratio, `${text}, past ${past}`).toBeGreaterThanOrEqual(4.5);
+          await page.keyboard.press('Shift');
+          await join.focus();
+          expect(await join.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+          const [ring, ink] = await join.evaluate((el) => [getComputedStyle(el).outlineColor, getComputedStyle(el.closest('.block')).color]);
+          expect(ring, `focus ring, past ${past}`).toBe(ink);
+        }
+      }
+      return;
+    }
+    const violet = page.locator('[data-key="google:work/2026-11-27-call"]');
+    const blue = page.locator('[data-key="google:personal/2026-11-27-lunch"]');
+    expect(await colourOf(violet)).not.toBe(await colourOf(blue));
+    // The strip's bars have the blocks' colours.
+    expect(await colourOf(page.locator('.allday', { hasText: 'Offsite planning' }))).toBe(await colourOf(violet));
+    expect(await colourOf(page.locator('.allday', { hasText: 'Trip to Lisbon' }).first())).toBe(await colourOf(blue));
+    // Past today is pale; the same event yesterday is not (R-5).
+    const standup = (day) => page.locator(`[data-key="google:work/${day}-standup"]`);
+    expect(await colourOf(standup('2026-11-27'))).not.toBe(await colourOf(violet));
+    expect(await colourOf(standup('2026-11-26'))).toBe(await colourOf(violet));
+    // The second account's pale block is readable too.
+    await blue.evaluate((el) => el.classList.add('past'));
+    for (const { text, ratio } of await contrastOf(blue.locator('.title, .meta'))) expect(ratio, `${text}, past`).toBeGreaterThanOrEqual(4.5);
+    // Selected: a ring of its own inside the block, on solid and on pale.
+    for (const block of [violet, standup('2026-11-27')]) {
+      const before = await block.evaluate((el) => getComputedStyle(el).boxShadow);
+      await block.click();
+      await page.keyboard.press('Escape');
+      await expect(block).toHaveClass(/on/);
+      const after = await block.evaluate((el) => getComputedStyle(el).boxShadow);
+      expect(before).toBe('none');
+      expect(after).toContain('inset');
+      for (const { text, ratio } of await contrastOf(block.locator('.title, .meta'))) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}
+
+// #1363 AC-4: the title gets the width. In a tall block it wraps, and the time stays under it; in a
+// short one it is alone unless the start time fits beside it.
+const LONG = 'Revisión del presupuesto y planificación del próximo trimestre';
+test('calendar-look-titles', async ({ page }) => {
+  await page.addInitScript(
+    ([overrides, long]) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        for (const d of range.days) {
+          for (const e of d.all_day) if (e.title === 'Offsite planning') e.title = 'Jornada de planificación fuera de la oficina';
+          for (const { event } of d.timed) {
+            if (event?.title === 'Sprint planning') event.title = long;
+            if (event?.title === 'Stand-up' && d.weekday === 'Wednesday') event.title = 'Reunión diaria del equipo de plataforma';
+            if (event?.title === 'Stand-up' && d.weekday === 'Thursday') event.title = 'Sync';
+          }
+        }
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    },
+    [withWeek(withCalendar), LONG],
+  );
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const tall = page.locator('.block', { hasText: LONG });
+  const box = (l) => l.evaluate((el) => el.getBoundingClientRect().toJSON());
+  const lines = await tall.locator('.title').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+  expect(lines).toBeGreaterThan(1);
+  const [block, meta] = [await box(tall), await box(tall.locator('.meta').last())];
+  expect(meta.bottom).toBeLessThanOrEqual(block.bottom);
+  // A short block: a long title takes the whole line, and the time is not half drawn beside it.
+  const shown = (day) =>
+    page.locator(`[data-key="google:work/${day}-standup"]`).evaluate((el) => {
+      const text = el.querySelector('.text').getBoundingClientRect();
+      const inside = (r) => r.top < text.bottom - 1 && r.right <= text.right + 1;
+      return { titleWidth: el.querySelector('.title').getBoundingClientRect().width / text.width, time: inside(el.querySelector('.time').getBoundingClientRect()) };
+    });
+  const long = await shown('2026-11-25');
+  expect(long.time).toBe(false);
+  expect(long.titleWidth).toBeGreaterThan(0.95);
+  expect((await shown('2026-11-26')).time).toBe(true);
+  await expect(page).toHaveScreenshot('calendar-look-titles.png');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// #1363 AC-4: whatever a block's height and width, its time and its account are drawn whole or not
+// at all: a time cut through a digit reads as another time. Events of 45 minutes, two and three at
+// once, and one with room for its start in the smallest window, whose hours end at 14:00. An account
+// on a line of its own may end in "…". The bars of Week's strip follow the same rule.
+for (const view of ['week', 'day']) {
+  test(`calendar-look-whole-words-${view}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        for (const d of range.days) {
+          const like = d.timed.find((t) => t.event);
+          if (!like) continue;
+          const at = (id, start, minutes, column, columns) => {
+            const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+            const event = { ...like.event, key: `google:personal/${d.day}-${id}`, title: id, account: 'personal', colour: 1, time: `${hhmm(start)}–${hhmm(start + minutes)}` };
+            return { ...like, event, start, end: start + minutes, column, columns, past: false };
+          };
+          d.timed = [at('Review', 510, 45, 0, 1), at('Plan', 570, 60, 0, 2), at('Call', 570, 60, 1, 2), at('One', 630, 90, 0, 3), at('Two', 630, 90, 1, 3), at('Three', 630, 90, 2, 3), at('Workshop', 720, 120, 0, 1)];
+        }
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    for (const [width, height] of [[1100, 800], [900, 600], [720, 480]]) {
+      await open(page, 'home.html#calendar', { width, height });
+      await expect(page.locator('.block', { hasText: 'Review' })).not.toHaveCount(0);
+      const { cut, whole } = await page.locator('.block :is(.time, .end, .account), .week .allday .account').evaluateAll((parts) => {
+        const cut = [];
+        let whole = 0;
+        for (const el of parts) {
+          const r = el.getBoundingClientRect();
+          let c = { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 };
+          for (let a = el.parentElement; !a.matches('.column, .cells'); a = a.parentElement) {
+            if (getComputedStyle(a).overflow === 'visible') continue;
+            const b = a.getBoundingClientRect();
+            c = { left: Math.max(c.left, b.left), top: Math.max(c.top, b.top), right: Math.min(c.right, b.right), bottom: Math.min(c.bottom, b.bottom) };
+          }
+          if (r.top >= c.bottom - 1) continue;
+          if (r.left >= c.left - 1 && r.right <= c.right + 1 && r.bottom <= c.bottom + 1) whole++;
+          else cut.push(`${el.closest('.event').querySelector('.title').textContent}: ${el.textContent}`);
+        }
+        return { cut, whole };
+      });
+      expect(cut, `at ${width}`).toEqual([]);
+      expect(whole, `at ${width}`).toBeGreaterThan(0);
+    }
+  });
+}
+
+// #1363 AC-6 to AC-9: the header is one line down to Home's own width, with the range on a second
+// line in the smallest window; the hours start higher; today's circle and the now line's dot.
+test('calendar-look-header', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = { ...overrides, calendar_range: (args) => ({ ...window.__fixtureCalendar(args), freshness: 'Calendar may be out of date' }) };
+  }, withWeek(withCalendar));
+  const middle = (selector) => page.locator(selector).evaluate((el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+  await page.clock.install({ time: new Date('2026-12-02T09:30:00+01:00') });
+  await page.goto('home.html#calendar');
+  for (const [width, height, one] of [[1100, 800, true], [900, 600, true], [850, 600, false], [720, 480, false]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('#calendar-range')).toHaveText('30 November – 6 December 2026');
+    await expect(page.locator('#calendar-status')).toContainText('Calendar may be out of date');
+    const row = await middle('#page-calendar h1');
+    for (const s of ['#calendar-today', '#calendar-view']) expect(Math.abs((await middle(s)) - row), `${s} at ${width}`).toBeLessThan(4);
+    const lead = await middle('#page-calendar .lead');
+    if (one) expect(Math.abs(lead - row), `range at ${width}`).toBeLessThan(6);
+    else expect(lead).toBeGreaterThan(row + 16);
+    // Inside the page.
+    const right = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().right);
+    for (const s of ['#calendar-range', '#calendar-status', '#calendar-view']) expect(await right(s), `${s} at ${width}`).toBeLessThanOrEqual((await right('#page-calendar')) + 1);
+    expect(await layoutProblems(page)).toEqual([]);
+  }
+});
+test('calendar-look-hours-start-higher', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const [header, heads] = await page.evaluate(() => ['#page-calendar header', '.week .heads'].map((s) => document.querySelector(s).getBoundingClientRect().height));
+  expect(header).toBeLessThanOrEqual(40);
+  expect(heads).toBeLessThanOrEqual(60);
+  // One line between the strip and the hours, not two: the ↑ row's own.
+  expect(await page.locator('.frame .top').evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe('0px');
+  expect(await page.locator('.edge.earlier').evaluate((el) => el.getBoundingClientRect().height)).toBe(20);
+  const today = page.locator('.week .date.today');
+  expect(await today.evaluate((el) => { const s = getComputedStyle(el); return [el.offsetWidth, el.offsetHeight, s.fontSize, s.fontWeight]; })).toEqual([36, 36, '22px', '400']);
+  for (const { text, ratio } of await contrastOf(today)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+  // The dot is whole: inside the column that clips it.
+  const [dot, column] = await page.evaluate(() => ['.now i', '.column[data-day="2026-11-27"]'].map((s) => document.querySelector(s).getBoundingClientRect().left));
+  expect(dot).toBeGreaterThanOrEqual(column);
+});
+
+// #1363: the images for the design pass that no other test takes: a selected event, one account,
+// and the other two window sizes.
+for (const [name, size, view, act] of [
+  ['week-selected', [1100, 800], 'week', async (page) => { await page.locator('[data-key="google:personal/2026-11-27-lunch"]').click(); await page.keyboard.press('Escape'); }],
+  ['week-900', [900, 600], 'week'],
+  ['week-720', [720, 480], 'week'],
+  ['day-900', [900, 600], 'day'],
+  ['day-720', [720, 480], 'day'],
+]) {
+  test(`calendar-look-${name}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      window.__mockOverrides = overrides;
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    await open(page, 'home.html#calendar', { width: size[0], height: size[1] });
+    await expect(page.locator('.block')).not.toHaveCount(0);
+    await act?.(page);
+    await expect(page).toHaveScreenshot(`calendar-look-${name}.png`);
+    expect(await layoutProblems(page)).toEqual([]);
+  });
+}
 
 // AC-4 (R-5, R-22): at 11:20 on Tuesday, Week draws the line in Tuesday's column only, at
 // 11:20; it moves once a minute and not while the page is hidden. D shows Tuesday with the
@@ -6914,8 +7544,9 @@ for (const slow of [false, true]) {
   });
 }
 
-// AC-9 (R-22a): an event over several days has one key in each day it covers; ↓ walks each copy
-// in turn, day by day, and never jumps back to the first; only the copy reached is selected.
+// AC-9 (R-22a), #1378 AC-7 and AC-8: an all-day event over several days is one stop for ↓, on its
+// first day; a timed one over midnight has one key in both days and is a stop in each. ↓ never
+// jumps back to the first copy, and only the one reached is selected.
 test('calendar-week-multi-day-events', async ({ page }) => {
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
@@ -6923,7 +7554,7 @@ test('calendar-week-multi-day-events', async ({ page }) => {
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
   const reached = () =>
     page.evaluate(() => [...document.querySelectorAll('[data-sel]')].filter((el) => el.matches('.on') || el.querySelector('.sel')).map((el) => el.dataset.sel));
-  await page.locator('.cell[data-day="2026-11-25"] [data-key="google:personal/trip"]').click();
+  await page.locator('[data-key="google:personal/trip"]').click();
   await page.keyboard.press('Escape');
   expect(await reached()).toEqual(['2026-11-25/google:personal/trip']);
   const walk = [];
@@ -6936,12 +7567,12 @@ test('calendar-week-multi-day-events', async ({ page }) => {
   expect(new Set(walk).size).toBe(walk.length);
   expect(walk.slice(0, 7)).toEqual([
     '2026-11-25/google:work/2026-11-25-standup',
-    '2026-11-26/google:personal/trip',
     '2026-11-26/google:work/2026-11-26-standup',
     '2026-11-26/google:work/2026-11-26-one',
     '2026-11-26/google:personal/2026-11-26-gym',
     '2026-11-26/google:work/deploy',
-    '2026-11-27/google:personal/trip',
+    '2026-11-27/google:work/2026-11-27-off',
+    '2026-11-27/task/11',
   ]);
   expect(walk).toContain('2026-11-27/google:work/deploy');
   // ⌘K opens beside the copy reached, not the first one.
@@ -7032,7 +7663,8 @@ test('calendar-week-step-keeps-the-grid', async ({ page }) => {
   await expect(page.locator('.grid .column').first()).toHaveAttribute('data-day', '2026-11-30');
   await expect(page.locator('.grid .loading')).toHaveCount(7);
   await expect(page.locator('.week .block')).toHaveCount(0);
-  await expect(page.locator('.week .cell .task')).toHaveCount(0);
+  // Nor a bar of the week before under the new dates (#1378 AC-10).
+  await expect(page.locator('.week .task, .week .allday, .week .more')).toHaveCount(0);
   await expect(page.locator('#calendar-status')).toContainText('Loading…');
   expect(await kept()).toEqual([true, true]);
   await page.evaluate(() => window.__release());
@@ -7100,7 +7732,7 @@ const EVENTS_NOTE =
 function googleView() {
   const calendar = 'Calendar: read your events and add the ones you confirm';
   const page = {
-    id: 'google:work', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', account: true, enabled: true,
+    id: 'google:work', title: 'Google · work', state: 'Works · not synced yet', tone: 'ok', account: true, enabled: true,
     tools_verified: true, oauth: true, label: 'work', features: ['calendar', 'gmail'], requests: [`${calendar} · 31 requests today`],
     approvals: [], disconnect_note: null, tickets: false, default_repo: '', repos: [], destination_label: null,
     default_destination: '', destinations: [],
@@ -7114,7 +7746,7 @@ function googleView() {
     ],
   };
   return {
-    rows: [{ id: 'google:work', connector: 'google', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', link: '' }],
+    rows: [{ id: 'google:work', connector: 'google', title: 'Google · work', state: 'Works · not synced yet', tone: 'ok', link: '' }],
     setup: [], choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
     pages: [page],
     sheets: [{
@@ -7303,45 +7935,161 @@ test('pill-card-mail', async ({ page }) => {
   expect(drafts).toEqual(['t-Alex Rivera']);
 });
 
-// #745 AC-2, AC-5: a tool not set to Read shows one line per sync it stops or narrows, naming
-// the tool, with the way back; the words come from Rust (`SyncOff::line`, card #794). Invented
-// account.
-test('connector-google-sync-off', async ({ page }) => {
+// #1362 (and #745 AC-2, AC-5): a sync that a tool stops is the account's state, with a link to
+// Tools, and its warning sits in the tool's own row, beside the menu that fixes it. The words come
+// from Rust (`SyncOff::lines`). Invented account.
+const stoppedView = () => {
   const view = googleView();
-  Object.assign(view.pages[0], {
+  const state = { state: 'Mail and calendar are not updating', tone: 'warn' };
+  Object.assign(view.rows[0], state);
+  Object.assign(view.pages[0], state, {
     sign_in_lines: [],
-    sync_off: ['Mail is not updating: search_threads is Off.', 'Calendar is not updating: list_events is set to Ask before.'],
+    sync_off: [
+      { tool: 'list_events', line: 'Calendar is not updating while this is set to Ask before.', stopped: true },
+      { tool: 'search_threads', line: 'Mail is not updating while this is Off.', stopped: true },
+    ],
     tools: [
       { name: 'list_events', access: 'ask', default: 'read', read_allowed: true },
       { name: 'search_threads', access: 'off', default: 'read', read_allowed: true },
       { name: 'get_thread', access: 'read', default: 'read', read_allowed: true },
     ],
   });
+  return view;
+};
+const openConnector = async (page, view, id = view.pages[0].id) => {
   await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
   await open(page, 'home.html#home');
-  await page.evaluate(() => window.openSettings('connectors/google:work'));
+  await page.evaluate((to) => window.openSettings(`connectors/${to}`), id);
   const account = page.locator('#connectors');
-  await expect(account.getByRole('heading', { name: 'Google · work' })).toBeVisible();
-  const lines = account.locator('.row[data-words^="sync off"]');
-  await expect(lines).toHaveCount(2);
-  await expect(lines.nth(0)).toContainText('Mail is not updating: search_threads is Off.');
-  await expect(lines.nth(0)).toContainText('Set it to Read under Tools.');
-  await expect(lines.nth(1)).toContainText('list_events is set to Ask before');
+  await expect(account.getByRole('heading', { level: 1, name: view.pages[0].title })).toBeVisible();
+  return account;
+};
+const toolRow = (account, tool) => account.locator('.row', { has: account.page().getByLabel(tool, { exact: true }) });
+
+test('connector-google-sync-off', async ({ page }) => {
+  const account = await openConnector(page, stoppedView());
+  await expect(account.locator('.lead .state')).toHaveText('Mail and calendar are not updating');
+  await expect(account.locator('.lead .state')).toHaveClass(/warn/);
   await expect(page).toHaveScreenshot('connector-google-sync-off.png');
+  await account.getByRole('link', { name: 'See Tools' }).click();
+  await expect(account.getByLabel('list_events', { exact: true })).toBeFocused();
+  await expect(toolRow(account, 'search_threads').locator('.sync-off')).toBeInViewport({ ratio: 1 });
+  await expect(toolRow(account, 'list_events').locator('.sync-off.stopped')).toContainText('Calendar is not updating while this is set to Ask before.');
+  await expect(toolRow(account, 'search_threads').locator('.sync-off.stopped')).toContainText('Mail is not updating while this is Off.');
+  await expect(toolRow(account, 'get_thread').locator('.sync-off')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('connector-google-sync-off-tools.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  // The search in Settings finds the stopped tools by "sync", and only them.
+  await page.getByPlaceholder('Search settings').fill('sync off');
+  await expect(toolRow(account, 'search_threads')).toBeVisible();
+  await expect(toolRow(account, 'get_thread')).toBeHidden();
+});
+
+// #1362 AC-3: the list shows the same state in the same tone.
+test('connectors-list-sync-off', async ({ page }) => {
+  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), stoppedView());
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors'));
+  const state = page.locator('#connectors .row', { hasText: 'Google · work' }).locator('.state');
+  await expect(state).toHaveText('Mail and calendar are not updating');
+  await expect(state).toHaveClass(/warn/);
+});
+
+// #1362 AC-6 (#745 AC-5): only the thread read Off: the mail sync runs, so the state stays and the
+// tool's row has a plain note.
+test('connector-google-sync-partial', async ({ page }) => {
+  const view = googleView();
+  Object.assign(view.pages[0], {
+    sync_off: [{ tool: 'get_thread', line: 'On a busy inbox, archived mail may stay in HyperMe while this is Off.', stopped: false }],
+  });
+  view.pages[0].tools.push({ name: 'get_thread', access: 'off', default: 'read', read_allowed: true });
+  const account = await openConnector(page, view);
+  await expect(account.getByRole('link', { name: 'See Tools' })).toHaveCount(0);
+  const note = toolRow(account, 'get_thread').locator('.sync-off');
+  await expect(note).toContainText('archived mail may stay in HyperMe while this is Off.');
+  await expect(note).not.toHaveClass(/stopped/);
+  await note.scrollIntoViewIfNeeded();
+  await expect(page).toHaveScreenshot('connector-google-sync-partial.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
-// #745 AC-5: only the thread read Off: the mail sync runs, and the line says what that costs.
-test('connector-google-sync-partial', async ({ page }) => {
+// #1362 AC-7 to AC-10: the page's groups, in order, with none empty; the usage line comes last.
+const groupsOf = (account) => account.locator('.rows-group:visible h2').evaluateAll((all) => all.map((h) => h.firstChild.textContent.trim()));
+test('connector-groups', async ({ page }) => {
+  const account = await openConnector(page, googleView());
+  expect(await groupsOf(account)).toEqual(['Account', 'Permissions', 'Calendar', 'Tools']);
+  const permissions = account.locator('.rows-group', { has: page.getByRole('heading', { name: 'Permissions' }) });
+  await expect(permissions).toContainText('Sign in again to let Hyper add events');
+  await expect(account.locator('.rows-group', { hasText: 'Tools' }).last()).toContainText('For all your Google accounts');
+  const usage = account.locator('.usage').last();
+  await expect(usage).toContainText('31 requests today');
+  expect(await usage.evaluate((el) => !el.nextElementSibling)).toBe(true);
+  // The search leaves one row: its group alone stays, and the card's own edge goes round it.
+  await page.getByPlaceholder('Search settings').fill('default events');
+  await expect.poll(() => groupsOf(account)).toEqual(['Calendar']);
+});
+
+// #1362 AC-7: a card's corners and lines come from the card, so a hidden first or last row
+// leaves no line of its own.
+test('rows-card-with-hidden-ends', async ({ page }) => {
+  const account = await openConnector(page, googleView());
+  const card = account.locator('.rows-card').first();
+  const lines = () =>
+    card.evaluate((el) => {
+      const shown = [...el.children].filter((row) => getComputedStyle(row).display !== 'none');
+      return { radius: getComputedStyle(el).borderTopLeftRadius !== '0px', tops: shown.map((row) => getComputedStyle(row).borderTopWidth), bottoms: shown.map((row) => getComputedStyle(row).borderBottomWidth) };
+    });
+  expect(await lines()).toEqual({ radius: true, tops: ['0px', '1px'], bottoms: ['0px', '0px'] });
+  const hide = (row, on) => row.evaluate((el, on) => el.classList.toggle('miss', on), on);
+  const [first, last] = [await card.locator('.row:visible').first().elementHandle(), await card.locator('.row:visible').last().elementHandle()];
+  await hide(last, true);
+  expect(await lines()).toEqual({ radius: true, tops: ['0px'], bottoms: ['0px'] });
+  await hide(last, false);
+  await hide(first, true);
+  expect(await lines()).toEqual({ radius: true, tops: ['0px'], bottoms: ['0px'] });
+});
+
+// #1362: the other pages of the same component. Invented accounts and teams.
+const otherView = (over) => {
   const view = googleView();
-  Object.assign(view.pages[0], { sync_off: ['On a busy inbox, archived mail may stay in HyperMe: get_thread is Off.'] });
-  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
-  await open(page, 'home.html#home');
-  await page.evaluate(() => window.openSettings('connectors/google:work'));
-  const lines = page.locator('#connectors .row[data-words^="sync off"]');
-  await expect(lines).toHaveCount(1);
-  await expect(lines).toContainText('archived mail may stay in HyperMe: get_thread is Off.');
-  await expect(page).toHaveScreenshot('connector-google-sync-partial.png');
+  Object.assign(view.pages[0], { default_events: null, sign_in_lines: [], requests: [] }, over);
+  return view;
+};
+const read = (name) => ({ name, access: 'read', default: 'read', read_allowed: true });
+const OTHERS = {
+  github: { id: 'github:work', title: 'GitHub · work', features: ['issues'], tickets: true, default_repo: 'octo/app', repos: ['octo/mobile-app'], tools: [read('list_issues'), read('get_issue')] },
+  linear: {
+    id: 'linear:team', title: 'Linear · team', label: 'team', features: ['issues'], state: 'Works · not synced yet · tickets to Mobile', destination_label: 'Team', default_destination: 'MOB',
+    destinations: [{ id: 'MOB', name: 'Mobile', said: null }, { id: 'WEB', name: 'Web', said: 'the site' }], tools: [read('list_issues'), read('get_user')], tools_verified: false,
+  },
+  custom: { id: 'wiki', title: 'Team wiki', label: '', account: false, oauth: false, features: [], state: 'Not signed in', tone: 'warn', tools: [], tools_verified: false },
+  // A stopped sync's link waits: signing in comes first. Rust still offers "Default for events".
+  'signed-out': { state: 'Not signed in', tone: 'warn', default_events: googleView().pages[0].default_events, sync_off: [{ tool: 'search_threads', line: 'Mail is not updating while this is Off.', stopped: true }] },
+};
+for (const [name, over] of Object.entries(OTHERS)) {
+  test(`connector-page-${name}`, async ({ page }) => {
+    const account = await openConnector(page, otherView(over));
+    const tickets = name === 'github' || name === 'linear' ? ['Tickets'] : [];
+    const calendar = name === 'signed-out' ? ['Calendar'] : [];
+    expect(await groupsOf(account)).toEqual(['Account', ...calendar, ...tickets, 'Tools']);
+    if (name === 'custom') {
+      await expect(account).not.toContainText('For all your');
+      await expect(account).toContainText('ames not checked against the live server yet');
+    }
+    if (name === 'linear') await expect(account).toContainText('For all your Linear accounts · names not checked against the live server yet');
+    await expect(account.getByRole('link', { name: 'See Tools' })).toHaveCount(0);
+    await expect(page).toHaveScreenshot(`connector-page-${name}.png`);
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
+
+// #1362: the smallest window (Home's minimum).
+test('connector-google-sync-off-smallest', async ({ page }) => {
+  const account = await openConnector(page, stoppedView());
+  await page.setViewportSize({ width: 720, height: 480 });
+  await account.getByRole('link', { name: 'See Tools' }).click();
+  await expect(toolRow(account, 'search_threads').locator('.sync-off')).toBeInViewport({ ratio: 1 });
+  await expect(page).toHaveScreenshot('connector-google-sync-off-smallest.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 

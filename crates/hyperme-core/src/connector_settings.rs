@@ -12,6 +12,7 @@ use crate::config::{Config, ConfigError, Connectors};
 use crate::registry::{
     Connector, CustomAuth, CustomServer, Registry, RegistryError, ToolAccess, ToolLists,
 };
+use crate::sync::{account_syncs_off, stopped_state};
 
 /// A connected account in the config: which connector, and the label the user picked
 /// ("personal", "work"). Its refresh token is the keychain item `<connector>:<label>`.
@@ -250,6 +251,15 @@ fn account_state(entry: &AccountEntry, health: AccountHealth, now: UtcDateTime) 
     }
 }
 
+/// An account's row, and what Setup check says of it above.
+struct AccountRow {
+    row: Row,
+    enabled: bool,
+    /// It has to be signed in. A sync the user's own switch stops is not counted.
+    needs_you: bool,
+    sync_stopped: bool,
+}
+
 fn is_custom(connectors: &Connectors, id: &str) -> bool {
     connectors.custom.iter().any(|server| server.id == id)
 }
@@ -259,17 +269,25 @@ fn account_rows(
     connectors: &Connectors,
     health: &dyn Fn(&str, &str) -> AccountHealth,
     now: UtcDateTime,
-) -> Vec<Row> {
+) -> Vec<AccountRow> {
     connectors
         .accounts
         .iter()
         .filter(|entry| entry.connector == connector.id)
         .map(|entry| {
             let health = health(&entry.connector, &entry.label);
-            let (mut state, tone) = account_state(entry, health, now);
+            let (mut state, mut tone) = account_state(entry, health, now);
+            let works = entry.enabled && matches!(health, AccountHealth::Works { .. });
+            // Issue #1362: never "Works" over a sync that a tool stops.
+            let stopped = works
+                .then(|| stopped_state(&account_syncs_off(connector, entry)))
+                .flatten();
+            let sync_stopped = stopped.is_some();
+            if let Some(stopped) = stopped {
+                (state, tone) = (stopped, Tone::Warn);
+            }
             // A tracker with a team list says where tickets go (spec 382 design, Settings 3).
-            if entry.enabled
-                && matches!(health, AccountHealth::Works { .. })
+            if works
                 && let Some(team) = entry
                     .destinations
                     .iter()
@@ -277,13 +295,18 @@ fn account_rows(
             {
                 state.push_str(&format!(" · tickets to {}", team.name));
             }
-            Row {
-                id: entry.id(),
-                connector: connector.id.clone(),
-                title: format!("{} · {}", connector.name, entry.label),
-                state,
-                tone,
-                link: link_for(&entry.id()),
+            AccountRow {
+                row: Row {
+                    id: entry.id(),
+                    connector: connector.id.clone(),
+                    title: format!("{} · {}", connector.name, entry.label),
+                    state,
+                    tone,
+                    link: link_for(&entry.id()),
+                },
+                enabled: entry.enabled,
+                needs_you: entry.enabled && !works,
+                sync_stopped,
             }
         })
         .collect()
@@ -330,7 +353,8 @@ pub fn list_rows(
         if is_custom(connectors, &connector.id) {
             rows.push(custom_row(connector, health, now));
         } else {
-            rows.extend(account_rows(connector, connectors, health, now));
+            let accounts = account_rows(connector, connectors, health, now);
+            rows.extend(accounts.into_iter().map(|a| a.row));
         }
     }
     rows
@@ -354,16 +378,21 @@ pub fn setup_rows(
         if accounts.is_empty() {
             continue;
         }
-        let needs = accounts
-            .iter()
-            .filter(|row| matches!(row.tone, Tone::Bad | Tone::Warn))
-            .count();
+        let needs = accounts.iter().filter(|a| a.needs_you).count();
         let total = accounts.len();
-        let plural = if total == 1 { "account" } else { "accounts" };
+        let plural = |n| if n == 1 { "account" } else { "accounts" };
         let (state, tone) = match needs {
+            // "Works" would contradict the account's own row below.
+            0 if accounts.iter().any(|a| a.sync_stopped) => {
+                let on = accounts.iter().filter(|a| a.enabled).count();
+                (format!("{on} {} signed in", plural(on)), Tone::Ok)
+            }
             0 if total == 1 => ("1 account works".to_owned(), Tone::Ok),
             0 => (format!("All {total} accounts work"), Tone::Ok),
-            n => (format!("{n} of {total} {plural} needs you"), Tone::Bad),
+            n => (
+                format!("{n} of {total} {} needs you", plural(total)),
+                Tone::Bad,
+            ),
         };
         rows.push(Row {
             id: connector.id.clone(),
@@ -373,7 +402,7 @@ pub fn setup_rows(
             tone,
             link: link_for(&connector.id),
         });
-        rows.extend(accounts);
+        rows.extend(accounts.into_iter().map(|a| a.row));
     }
     rows
 }

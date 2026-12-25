@@ -57,6 +57,9 @@ fn event(id: &str, start: UtcDateTime, end: UtcDateTime) -> Event {
         status: Some("confirmed".to_owned()),
         organizer: None,
         attendees: Vec::new(),
+        popups: None,
+        response: None,
+        kind: None,
     }
 }
 
@@ -372,6 +375,7 @@ fn tasks_on_days_before_474(db: &rusqlite::Connection, from: Date, to: Date) -> 
                     date: date(&d),
                     time: due_time.as_deref().map(clock),
                 }),
+                remind: None,
                 source: if source == "hyperme" {
                     Source::HyperMe
                 } else {

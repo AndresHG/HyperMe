@@ -2,6 +2,7 @@
 //! network code out of it. Nothing here calls the OS or the network.
 
 pub mod actions;
+pub mod alerts;
 pub mod approval;
 pub mod audio;
 pub mod brief;
@@ -14,6 +15,7 @@ pub mod connector_settings;
 pub mod connector_setup;
 pub mod connectors;
 pub mod cost;
+pub mod deep;
 pub mod diagnostics;
 pub mod dictation;
 pub mod dictionary;
@@ -23,6 +25,7 @@ pub mod field_watch;
 pub mod geometry;
 pub mod health;
 pub mod hints;
+pub mod hyper_signals;
 pub mod lang;
 pub mod learning;
 pub mod llm;

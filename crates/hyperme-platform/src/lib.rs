@@ -7,6 +7,7 @@ mod ax;
 pub mod bubble;
 pub mod card_keys;
 pub mod crash;
+pub mod deleted_words;
 pub mod dictionary_store;
 #[cfg(target_os = "macos")]
 pub mod field_watcher;

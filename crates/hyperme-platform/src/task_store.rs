@@ -5,25 +5,31 @@
 //! WAL mode, so the cards' reads never wait for a write. The schema version lives in
 //! `user_version`; each migration runs once, in a transaction. Days and due dates are local
 //! civil dates as `YYYY-MM-DD` text, due times as `HH:MM`.
+//!
+//! What takes words away (a delete, a changed title, a sync that replaces) also empties the
+//! write-ahead log: the words would stay in it (#1429, `deleted_words`).
 
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use hyperme_core::alerts::{self, PlanTime};
 use hyperme_core::connectors::{AccountData, RequestLog, Usage};
 use hyperme_core::health::{AccountStatusStore, ServerState, ServerStatus, ServerStatusStore};
 use hyperme_core::people::Mailbox;
 use hyperme_core::schedule::Schedule;
 use hyperme_core::scheduler::{Job, JobKind, JobStatus, JobStore};
-use hyperme_core::sync::{Event, EventStore, MailMeta, MailStore};
+use hyperme_core::sync::{Event, EventStore, MailMeta, MailStore, Meeting};
 use hyperme_core::tasks::{
-    Due, Finish, NewTask, RevertStep, Source, Status, Task, TaskError, TaskId, TaskStore,
+    Due, Finish, NewTask, Reminder, RevertStep, Source, Status, Task, TaskError, TaskId, TaskStore,
     TaskUpdate, WeekdaySet,
 };
 use hyperme_core::traits::{Error, ErrorKind};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
-use time::{Date, Month, SignedDuration, Time, UtcDateTime, Weekday};
+use time::{Date, Month, PlainDateTime, SignedDuration, Time, UtcDateTime, Weekday};
+
+use crate::deleted_words::{self, empty_log_after};
 
 /// One entry per schema version: entry n takes `user_version` from n to n + 1.
 const MIGRATIONS: &[&str] = &[
@@ -216,6 +222,27 @@ const MIGRATIONS: &[&str] = &[
         mark        TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account, thread)
     ) WITHOUT ROWID;",
+    // 16: the moments HyperMe speaks up at (specs/1291-alerts, section 5): when, until when, and
+    // whether each is open, answered or let go. Times are Unix ms, UTC; no title is copied here.
+    // `IF NOT EXISTS`, as in 15.
+    "CREATE TABLE IF NOT EXISTS alert (
+        key       TEXT    PRIMARY KEY,
+        at        INTEGER NOT NULL,
+        until     INTEGER,
+        state     TEXT    NOT NULL,
+        closed_at INTEGER
+    ) WITHOUT ROWID;",
+    // 17: when a put-off to-do comes back (specs/1291-alerts, section 5): the instant (Unix ms, UTC)
+    // and, unless it was given as a length, the local day and hour it was given as
+    // (`YYYY-MM-DDTHH:MM`).
+    "ALTER TABLE task ADD COLUMN remind_at INTEGER;
+    ALTER TABLE task ADD COLUMN remind_local TEXT;",
+    // 18: what says when an event alerts, and whether (specs/1291-alerts, section 5): the minutes of
+    // its pop-up reminders, by commas (NULL when Google did not say, empty for none), the account's
+    // own answer to it and its type, as Google words them.
+    "ALTER TABLE events ADD COLUMN popups TEXT;
+    ALTER TABLE events ADD COLUMN response TEXT;
+    ALTER TABLE events ADD COLUMN kind TEXT;",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -240,15 +267,17 @@ fn split_old_senders(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 
 const TASK_COLUMNS: &str = "id, title, notes, status, day, due_date, due_time, source, \
      source_account, source_ref, source_url, created_at, arrived_day, rolled, finished_at, \
-     check_date, source_untrusted";
+     check_date, source_untrusted, remind_at, remind_local";
 
-/// The ids a snapshot needs: open tasks that belong to the day (?1), tasks finished since day
-/// start (?2), and the blockers of those.
+/// The ids a snapshot needs: open tasks that belong to the day (?1) at this time (?3), tasks
+/// finished since day start (?2), and the blockers of those. The rule for the open ones is
+/// `belongs_to` in `hyperme_core::tasks`; a test compares the two.
 const WANTED: &str = "WITH today(id) AS (
         SELECT id FROM task
         WHERE (status = 'open'
-               AND (day <= ?1 OR due_date <= ?1
-                    OR (day IS NULL AND (arrived_day = ?1 OR due_date IS NULL))))
+               AND CASE WHEN remind_at IS NOT NULL THEN remind_at <= ?3
+                        ELSE day <= ?1 OR due_date <= ?1
+                             OR (day IS NULL AND (arrived_day = ?1 OR due_date IS NULL)) END)
            OR (status != 'open' AND finished_at >= ?2)
     ),
     wanted(id) AS (
@@ -288,7 +317,23 @@ pub struct DayLog {
 /// The task list in one SQLite file.
 pub struct SqliteTaskStore {
     db: Mutex<Connection>,
+    /// The time and zone alerts are planned by, once the app gave them
+    /// ([`SqliteTaskStore::plan_alerts_by`]).
+    plan_time: OnceLock<Arc<dyn PlanTime>>,
+    /// Alerts that left the screen and could not be written: each plan counts them until one has
+    /// written them.
+    closings: Mutex<Vec<Closing>>,
+    /// While on, every read and write fails ([`SqliteTaskStore::rig_fail_calls`]).
+    #[cfg(feature = "rig")]
+    fails: std::sync::atomic::AtomicBool,
 }
+
+/// What a failing store reads and writes in place of its file: a database with no table, so each
+/// statement is refused by SQLite itself, as with a damaged file (a rig build only).
+#[cfg(feature = "rig")]
+static RIG_BROKEN: std::sync::LazyLock<Mutex<Connection>> = std::sync::LazyLock::new(|| {
+    Mutex::new(Connection::open_in_memory().expect("a database in memory"))
+});
 
 impl fmt::Debug for SqliteTaskStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -324,6 +369,17 @@ fn parse_date(text: &str) -> Result<Date, TaskError> {
     let day: u8 = next()?.parse().map_err(|_| bad())?;
     let month = Month::try_from(month).map_err(|_| bad())?;
     Date::from_calendar_date(year, month, day).map_err(|_| bad())
+}
+
+fn local_text(at: PlainDateTime) -> String {
+    format!("{}T{}", date_text(at.date()), time_text(at.time()))
+}
+
+fn parse_local(text: &str) -> Result<PlainDateTime, TaskError> {
+    let (date, time) = text
+        .split_once('T')
+        .ok_or_else(|| store_error(format!("bad day and hour {text:?}")))?;
+    Ok(parse_date(date)?.with_time(parse_time(time)?))
 }
 
 fn parse_time(text: &str) -> Result<Time, TaskError> {
@@ -386,14 +442,16 @@ fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Task, TaskError>> {
         let value = row.get_ref(i)?;
         value.as_str_or_null().map_err(failed(i, value.data_type()))
     };
-    let (status, day, due_date, due_time, source, arrived_day) = (
+    let (status, day, due_date, due_time, source, arrived_day, remind_local) = (
         text(3)?,
         optional_text(4)?,
         optional_text(5)?,
         optional_text(6)?,
         text(7)?,
         text(12)?,
+        optional_text(18)?,
     );
+    let remind_at: Option<i64> = row.get(17)?;
     let parsed = (|| {
         let status = match status {
             "open" => Status::Open,
@@ -413,9 +471,16 @@ fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Task, TaskError>> {
             day.map(parse_date).transpose()?,
             due,
             parse_date(arrived_day)?,
+            match remind_at {
+                Some(at) => Some(Reminder {
+                    at,
+                    local: remind_local.map(parse_local).transpose()?,
+                }),
+                None => None,
+            },
         ))
     })();
-    let (status, day, due, arrived_day) = match parsed {
+    let (status, day, due, arrived_day, remind) = match parsed {
         Ok(parsed) => parsed,
         Err(e) => return Ok(Err(e)),
     };
@@ -437,6 +502,7 @@ fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Task, TaskError>> {
         status,
         day,
         due,
+        remind,
         source,
         created_at: row.get(11)?,
         arrived_day,
@@ -544,11 +610,45 @@ fn update_in(tx: &Connection, id: TaskId, change: &TaskUpdate) -> Result<(), Tas
             ],
         ))?;
     }
+    if let Some(remind) = change.remind {
+        set_reminder(tx, id, remind)?;
+        if let Some(reminder) = &remind {
+            // Given again after it was closed, for a time still to come then, it alerts again. One
+            // closed when it came stays closed: an undo that puts it back says nothing twice.
+            sql(tx.execute(
+                "DELETE FROM alert WHERE key = ?1 AND closed_at < ?2",
+                params![alerts::reminder_key(id, reminder), reminder.at],
+            ))?;
+        }
+    }
+    if let Some(rolled) = change.rolled {
+        sql(tx.execute(
+            "UPDATE task SET rolled = ?2 WHERE id = ?1",
+            params![id, rolled],
+        ))?;
+    }
     Ok(())
 }
 
-/// Deletes a task and its links inside a transaction.
+fn set_reminder(tx: &Connection, id: TaskId, remind: Option<Reminder>) -> Result<(), TaskError> {
+    sql(tx.execute(
+        "UPDATE task SET remind_at = ?2, remind_local = ?3 WHERE id = ?1",
+        params![
+            id,
+            remind.map(|r| r.at),
+            remind.and_then(|r| r.local).map(local_text)
+        ],
+    ))?;
+    Ok(())
+}
+
+/// Deletes a task, its links and its alerts inside a transaction. The next task may get its id, so
+/// an alert answered for this one must not silence that one's.
 fn remove_in(tx: &Connection, id: TaskId) -> Result<(), TaskError> {
+    sql(tx.execute(
+        "DELETE FROM alert WHERE key GLOB 'task:' || ?1 || ':*'",
+        [id],
+    ))?;
     sql(tx.execute(
         "DELETE FROM task_block WHERE blocked = ?1 OR blocker = ?1",
         [id],
@@ -570,7 +670,228 @@ fn load(db: &Connection, id: TaskId) -> Result<Option<Task>, TaskError> {
     Ok(Some(task))
 }
 
+/// An alert that left the screen: its key, how, and when.
+type Closing = (String, alerts::State, UtcDateTime);
+
+/// What a plan of the alerts was made from and what it left (specs/1291-alerts, section 5).
+#[derive(Debug, Clone, Default)]
+pub struct AlertPlan {
+    /// Every open task.
+    pub tasks: Vec<Task>,
+    /// Every cached meeting still to end.
+    pub meetings: Vec<Meeting>,
+    pub rows: Vec<alerts::Row>,
+}
+
+fn alert_state_text(state: alerts::State) -> &'static str {
+    match state {
+        alerts::State::Open => "open",
+        alerts::State::Answered => "answered",
+        alerts::State::LetGo => "let go",
+    }
+}
+
+fn alert_rows(db: &Connection) -> Result<Vec<alerts::Row>, TaskError> {
+    type Raw = (String, i64, Option<i64>, String, Option<i64>);
+    let mut query = sql(db.prepare("SELECT key, at, until, state, closed_at FROM alert"))?;
+    let raw: Vec<Raw> = sql(sql(query.query_map([], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    }))?
+    .collect())?;
+    raw.into_iter()
+        .map(|(key, at, until, state, closed_at)| {
+            Ok(alerts::Row {
+                key,
+                at: from_unix_ms(at)?,
+                until: until.map(from_unix_ms).transpose()?,
+                state: match state.as_str() {
+                    "open" => alerts::State::Open,
+                    "answered" => alerts::State::Answered,
+                    "let go" => alerts::State::LetGo,
+                    other => return Err(store_error(format!("unknown alert state {other}"))),
+                },
+                closed_at: closed_at.map(from_unix_ms).transpose()?,
+            })
+        })
+        .collect()
+}
+
+/// Every open task with its blockers, oldest first.
+fn open_tasks(db: &Connection) -> Result<Vec<Task>, TaskError> {
+    let mut query = sql(db.prepare(&format!(
+        "SELECT {TASK_COLUMNS} FROM task WHERE status = 'open' ORDER BY id"
+    )))?;
+    let mut tasks = read_tasks(&mut query, [])?;
+    let mut links = sql(db.prepare(
+        "SELECT blocked, blocker FROM task_block
+             WHERE blocked IN (SELECT id FROM task WHERE status = 'open')
+             ORDER BY blocked, blocker",
+    ))?;
+    let pairs: Vec<(TaskId, TaskId)> =
+        sql(sql(links.query_map([], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;
+    let mut blocked_by: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
+    for (blocked, blocker) in pairs {
+        blocked_by.entry(blocked).or_default().push(blocker);
+    }
+    for task in &mut tasks {
+        task.blocked_by = blocked_by.remove(&task.id).unwrap_or_default();
+    }
+    Ok(tasks)
+}
+
+/// Writes down that the alert `key` was answered or let go, with every row that closes with it, or
+/// none of them.
+fn close_in(
+    db: &mut Connection,
+    key: &str,
+    state: alerts::State,
+    at: UtcDateTime,
+) -> Result<(), TaskError> {
+    let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+    for row in alert_rows(&tx)? {
+        if alerts::closes(&row, key, state, at) {
+            sql(tx.execute(
+                "UPDATE alert SET state = ?2, closed_at = ?3 WHERE key = ?1",
+                params![row.key, alert_state_text(state), unix_ms(at)],
+            ))?;
+        }
+    }
+    sql(tx.commit())
+}
+
+/// Closes what left the screen and plans the alerts again, inside the caller's transaction: the
+/// moments wanted now against the rows, writing only the rows that change.
+fn plan_in(
+    tx: &Connection,
+    closings: &[Closing],
+    time: &dyn PlanTime,
+) -> Result<AlertPlan, TaskError> {
+    let now = time.plan_now();
+    let before = alert_rows(tx)?;
+    let mut rows = before.clone();
+    for (key, state, at) in closings {
+        rows = alerts::close(&rows, key, *state, *at);
+    }
+    let mut tasks = open_tasks(tx)?;
+    let as_kept: Vec<Option<Reminder>> = tasks.iter().map(|t| t.remind).collect();
+    alerts::follow_zone(&mut tasks, now, time);
+    for (task, _) in (tasks.iter().zip(as_kept)).filter(|(t, kept)| t.remind != *kept) {
+        set_reminder(tx, task.id, task.remind)?;
+    }
+    let events = sql(events_between(tx, now, UtcDateTime::MAX))?;
+    let meetings = alerts::meetings_ahead(events, now);
+    let wanted = alerts::wanted(&tasks, &meetings, &rows, time);
+    let rows = alerts::reconcile(&rows, &wanted, now);
+    let old: HashMap<&str, &alerts::Row> = before.iter().map(|r| (r.key.as_str(), r)).collect();
+    for row in rows.iter().filter(|r| old.get(r.key.as_str()) != Some(r)) {
+        sql(tx.execute(
+            "INSERT OR REPLACE INTO alert (key, at, until, state, closed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                row.key,
+                unix_ms(row.at),
+                row.until.map(unix_ms),
+                alert_state_text(row.state),
+                row.closed_at.map(unix_ms),
+            ],
+        ))?;
+    }
+    let kept: std::collections::HashSet<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+    for row in before.iter().filter(|r| !kept.contains(r.key.as_str())) {
+        sql(tx.execute("DELETE FROM alert WHERE key = ?1", [&row.key]))?;
+    }
+    Ok(AlertPlan {
+        tasks,
+        meetings,
+        rows,
+    })
+}
+
 impl SqliteTaskStore {
+    /// From now on every write that changes what alerts are wanted plans them again by `time`, in
+    /// its own transaction (specs/1291-alerts, R-16). Before this the rows are left alone.
+    pub fn plan_alerts_by(&self, time: Arc<dyn PlanTime>) {
+        let _ = self.plan_time.set(time);
+    }
+
+    fn closings(&self) -> MutexGuard<'_, Vec<Closing>> {
+        self.closings.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The alert `key` left the screen, answered or let go: written at once, so no write or quit
+    /// before the next plan loses it. When the store fails it is kept for the plans to come.
+    pub fn close_alert(&self, key: &str, state: alerts::State, at: UtcDateTime) {
+        // Kept first, so a write in between already counts it.
+        self.closings().push((key.to_owned(), state, at));
+        let written = close_in(&mut self.db(), key, state, at);
+        if written.is_ok() {
+            self.closings().retain(|(kept, ..)| kept != key);
+        }
+    }
+
+    /// The answers of removed to-dos go, as their rows: the next to-do may get the id.
+    fn forget_closings(&self, removed: &[TaskId]) {
+        self.closings()
+            .retain(|(key, ..)| alerts::task_of(key).is_none_or(|id| !removed.contains(&id)));
+    }
+
+    /// Plans the alerts again, in one transaction.
+    pub fn plan_alerts(&self, time: &dyn PlanTime) -> Result<AlertPlan, TaskError> {
+        let closings = self.closings().clone();
+        let mut db = self.db();
+        let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+        let plan = plan_in(&tx, &closings, time)?;
+        sql(tx.commit())?;
+        self.closings().retain(|kept| !closings.contains(kept));
+        Ok(plan)
+    }
+
+    /// The alerts after a write, in its transaction. `task`: the one task it changed, so one with
+    /// no due time, no reminder and no alert costs one lookup. A plan that fails never loses the write: the
+    /// next one puts the rows right.
+    fn plan_after(&self, tx: &Connection, task: Option<TaskId>) {
+        let Some(time) = self.plan_time.get() else {
+            return;
+        };
+        let planned = task
+            .map_or(Ok(true), |id| {
+                sql(tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM task WHERE id = ?1
+                                     AND (due_time IS NOT NULL OR remind_at IS NOT NULL))
+                         OR EXISTS (SELECT 1 FROM alert WHERE key GLOB 'task:' || ?1 || ':*')",
+                    [id],
+                    |r| r.get(0),
+                ))
+            })
+            .and_then(|concerned: bool| {
+                if concerned {
+                    plan_in(tx, &self.closings().clone(), &**time)?;
+                }
+                Ok(())
+            });
+        if let Err(e) = planned {
+            tracing::warn!("alerts not planned with a write: {e}");
+        }
+    }
+
+    /// One statement on `task` and the alerts it leaves, in one transaction. Returns how many
+    /// tasks it changed; with none, nothing is planned.
+    fn change_task(
+        &self,
+        task: TaskId,
+        statement: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<usize, TaskError> {
+        let mut db = self.db();
+        let tx = sql(db.transaction())?;
+        let changed = sql(tx.execute(statement, params))?;
+        if changed > 0 {
+            self.plan_after(&tx, Some(task));
+        }
+        sql(tx.commit())?;
+        Ok(changed)
+    }
+
     /// Opens or creates the store at `path`, bringing its schema up to date. A file written by a
     /// newer HyperMe is refused rather than changed.
     pub fn open(path: &Path) -> Result<Self, TaskError> {
@@ -580,6 +901,7 @@ impl SqliteTaskStore {
             return Err(store_error(format!("journal mode is {mode}, not WAL")));
         }
         sql(db.execute_batch("PRAGMA foreign_keys = ON"))?;
+        sql(deleted_words::overwrite(&db))?;
         let version: i64 = sql(db.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
         let version = usize::try_from(version).map_err(store_error)?;
         if version > MIGRATIONS.len() {
@@ -597,10 +919,35 @@ impl SqliteTaskStore {
             sql(tx.execute_batch(&format!("PRAGMA user_version = {}", n + 1)))?;
             sql(tx.commit())?;
         }
-        Ok(SqliteTaskStore { db: Mutex::new(db) })
+        Ok(SqliteTaskStore {
+            db: Mutex::new(db),
+            plan_time: OnceLock::new(),
+            closings: Mutex::default(),
+            #[cfg(feature = "rig")]
+            fails: std::sync::atomic::AtomicBool::new(false),
+        })
     }
 
+    /// Takes out of the file what was deleted before deletes were overwritten (#1429): once in the
+    /// file's life. Gives whether it did it now. It holds the store meanwhile: the rest of the app
+    /// waits for it, and no write of this app fails because of it.
+    pub fn rebuild_once(&self) -> Result<bool, TaskError> {
+        sql(deleted_words::rebuild_once(&self.db()))
+    }
+
+    /// Makes every read and write of this store fail from now on, or work again with what it held
+    /// (`POST /rig/task-store-fault/<on|off>`, spec 1291 slice 1a; a rig build only).
+    #[cfg(feature = "rig")]
+    pub fn rig_fail_calls(&self, on: bool) {
+        self.fails.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The one way to the database: every read and write goes through here.
     fn db(&self) -> MutexGuard<'_, Connection> {
+        #[cfg(feature = "rig")]
+        if self.fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return RIG_BROKEN.lock().unwrap_or_else(|e| e.into_inner());
+        }
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -640,11 +987,12 @@ impl SqliteTaskStore {
             Finish::Done => Status::Done,
             Finish::Dropped => Status::Dropped,
         };
-        let changed = sql(self.db().execute(
+        let changed = self.change_task(
+            id,
             "UPDATE task SET status = ?2, finished_at = ?3, closed_by_source = 0
              WHERE id = ?1 AND status = 'open'",
             params![id, status_text(status), at_ms],
-        ))?;
+        )?;
         if changed == 0 {
             // Closed by its source a moment before the user's Done: the close is now the
             // user's, so the net never opens it again (issue #749, review of PR 765).
@@ -727,12 +1075,15 @@ impl SqliteTaskStore {
     }
 
     /// "Keep" on a stale task: plans it for `today` and starts its roll-over count again, so
-    /// the question is asked once (R-14).
+    /// the question is asked once (R-14). As any day the user gives, it ends its reminder
+    /// (specs/1291-alerts, R-23).
     pub fn keep(&self, id: TaskId, today: Date) -> Result<(), TaskError> {
-        let changed = sql(self.db().execute(
-            "UPDATE task SET day = ?2, rolled = 0 WHERE id = ?1",
+        let changed = self.change_task(
+            id,
+            "UPDATE task SET day = ?2, rolled = 0, remind_at = NULL, remind_local = NULL
+             WHERE id = ?1",
             params![id, date_text(today)],
-        ))?;
+        )?;
         if changed == 0 {
             return Err(TaskError::NotFound(id));
         }
@@ -793,6 +1144,7 @@ impl SqliteTaskStore {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         let id = insert(&tx, task)?;
+        self.plan_after(&tx, Some(id));
         sql(tx.commit())?;
         Ok(id)
     }
@@ -801,7 +1153,12 @@ impl SqliteTaskStore {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         update_in(&tx, id, change)?;
-        sql(tx.commit())
+        self.plan_after(&tx, Some(id));
+        sql(tx.commit())?;
+        if change.title.is_some() || change.notes.is_some() {
+            empty_log_after(&db);
+        }
+        Ok(())
     }
 
     /// [`TaskStore::revert`]: checks every step against the tasks as this transaction finds
@@ -817,9 +1174,13 @@ impl SqliteTaskStore {
             }
         }
         let ran = run.len();
+        let mut removed = Vec::new();
         for step in run {
             match step {
-                RevertStep::Remove(g) => remove_in(&tx, g.id)?,
+                RevertStep::Remove(g) => {
+                    remove_in(&tx, g.id)?;
+                    removed.push(g.id);
+                }
                 RevertStep::Restore {
                     task,
                     before,
@@ -845,7 +1206,10 @@ impl SqliteTaskStore {
                 }
             }
         }
+        self.plan_after(&tx, None);
         sql(tx.commit())?;
+        empty_log_after(&db);
+        self.forget_closings(&removed);
         Ok(ran)
     }
 
@@ -854,10 +1218,11 @@ impl SqliteTaskStore {
             Finish::Done => Status::Done,
             Finish::Dropped => Status::Dropped,
         };
-        let changed = sql(self.db().execute(
+        let changed = self.change_task(
+            id,
             "UPDATE task SET status = ?2, finished_at = ?3, closed_by_source = 0 WHERE id = ?1",
             params![id, status_text(status), at_ms],
-        ))?;
+        )?;
         if changed == 0 {
             return Err(TaskError::NotFound(id));
         }
@@ -869,33 +1234,35 @@ impl SqliteTaskStore {
             Finish::Done => Status::Done,
             Finish::Dropped => Status::Dropped,
         };
-        let db = self.db();
-        let changed = sql(db.execute(
+        let changed = self.change_task(
+            id,
             "UPDATE task SET status = ?2, finished_at = ?3, closed_by_source = 1
              WHERE id = ?1 AND status = 'open'",
             params![id, status_text(status), at_ms],
-        ))?;
-        if changed == 0 && read_task(&db, id)?.is_none() {
+        )?;
+        if changed == 0 && read_task(&self.db(), id)?.is_none() {
             return Err(TaskError::NotFound(id));
         }
         Ok(())
     }
 
     fn reopen_source_closed_now(&self, id: TaskId) -> Result<bool, TaskError> {
-        let changed = sql(self.db().execute(
+        let changed = self.change_task(
+            id,
             "UPDATE task SET status = 'open', finished_at = NULL, closed_by_source = 0
              WHERE id = ?1 AND status != 'open' AND closed_by_source = 1",
             [id],
-        ))?;
+        )?;
         Ok(changed > 0)
     }
 
     fn reopen_now(&self, id: TaskId) -> Result<(), TaskError> {
-        let changed = sql(self.db().execute(
+        let changed = self.change_task(
+            id,
             "UPDATE task SET status = 'open', finished_at = NULL, closed_by_source = 0
              WHERE id = ?1",
             [id],
-        ))?;
+        )?;
         if changed == 0 {
             return Err(TaskError::NotFound(id));
         }
@@ -909,13 +1276,15 @@ impl SqliteTaskStore {
         at_ms: i64,
         day: Date,
     ) -> Result<bool, TaskError> {
-        let changed = sql(self.db().execute(
+        let changed = self.change_task(
+            id,
             "UPDATE task SET status = 'open', finished_at = NULL, created_at = ?3,
-                             arrived_day = ?4, closed_by_source = 0
+                             arrived_day = ?4, closed_by_source = 0,
+                             remind_at = NULL, remind_local = NULL
              WHERE id = ?1 AND status != 'open'
                AND (finished_at IS NULL OR finished_at < ?2)",
             params![id, changed_at, at_ms, date_text(day)],
-        ))?;
+        )?;
         Ok(changed > 0)
     }
 
@@ -934,39 +1303,17 @@ impl SqliteTaskStore {
 
     /// Every open task with its blockers, at once: for a caller already on a blocking thread.
     pub fn open_now(&self) -> Result<Vec<Task>, TaskError> {
-        let db = self.db();
-        let mut query = sql(db.prepare(&format!(
-            "SELECT {TASK_COLUMNS} FROM task WHERE status = 'open' ORDER BY id"
-        )))?;
-        let mut tasks = read_tasks(&mut query, [])?;
-        let mut links = sql(db.prepare(
-            "SELECT blocked, blocker FROM task_block
-             WHERE blocked IN (SELECT id FROM task WHERE status = 'open')
-             ORDER BY blocked, blocker",
-        ))?;
-        let pairs: Vec<(TaskId, TaskId)> =
-            sql(sql(links.query_map([], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;
-        let mut blocked_by: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
-        for (blocked, blocker) in pairs {
-            blocked_by.entry(blocked).or_default().push(blocker);
-        }
-        for task in &mut tasks {
-            task.blocked_by = blocked_by.remove(&task.id).unwrap_or_default();
-        }
-        Ok(tasks)
+        open_tasks(&self.db())
     }
 
     fn remove_now(&self, id: TaskId) -> Result<(), TaskError> {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
-        sql(tx.execute(
-            "DELETE FROM task_block WHERE blocked = ?1 OR blocker = ?1",
-            [id],
-        ))?;
-        if sql(tx.execute("DELETE FROM task WHERE id = ?1", [id]))? == 0 {
-            return Err(TaskError::NotFound(id));
-        }
-        sql(tx.commit())
+        remove_in(&tx, id)?;
+        sql(tx.commit())?;
+        empty_log_after(&db);
+        self.forget_closings(&[id]);
+        Ok(())
     }
 
     fn upsert_mirror_now(
@@ -976,19 +1323,22 @@ impl SqliteTaskStore {
     ) -> Result<TaskId, TaskError> {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
+        let mut reworded = false;
         let id = match source_columns(&task.source) {
             (_, _, None, _, _) => insert(&tx, task)?,
             (source, account, Some(reference), url, untrusted) => {
-                let found: Option<TaskId> = sql(tx
+                let found: Option<(TaskId, bool)> = sql(tx
                     .query_row(
-                        "SELECT id FROM task
+                        "SELECT id, title IS NOT ?4 OR notes IS NOT ?5 OR source_url IS NOT ?6
+                         FROM task
                          WHERE source = ?1 AND source_account IS ?2 AND source_ref = ?3",
-                        params![source, account, reference],
-                        |r| r.get(0),
+                        params![source, account, reference, task.title, task.notes, url],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .optional())?;
                 match found {
-                    Some(id) => {
+                    Some((id, other_words)) => {
+                        reworded = other_words;
                         sql(tx.execute(
                             // The untrusted mark is set, never cleared (#389).
                             "UPDATE task SET title = ?2, notes = ?3, due_date = ?4,
@@ -1017,7 +1367,11 @@ impl SqliteTaskStore {
                 params![id, at],
             ))?;
         }
+        self.plan_after(&tx, Some(id));
         sql(tx.commit())?;
+        if reworded {
+            empty_log_after(&db);
+        }
         Ok(id)
     }
 
@@ -1078,22 +1432,28 @@ impl SqliteTaskStore {
         Ok(ids)
     }
 
-    fn snapshot_now(&self, today: Date, day_began_ms: i64) -> Result<Vec<Task>, TaskError> {
+    fn snapshot_now(
+        &self,
+        today: Date,
+        day_began_ms: i64,
+        now_ms: i64,
+    ) -> Result<Vec<Task>, TaskError> {
         let db = self.db();
         let today = date_text(today);
         let mut query = sql(db.prepare(&format!(
             "{WANTED} SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT id FROM wanted)
              ORDER BY id"
         )))?;
-        let mut tasks = read_tasks(&mut query, params![today, day_began_ms])?;
+        let mut tasks = read_tasks(&mut query, params![today, day_began_ms, now_ms])?;
 
         let mut links = sql(db.prepare(&format!(
             "{WANTED} SELECT blocked, blocker FROM task_block
              WHERE blocked IN (SELECT id FROM wanted) ORDER BY blocked, blocker"
         )))?;
-        let pairs: Vec<(TaskId, TaskId)> = sql(sql(
-            links.query_map(params![today, day_began_ms], |r| Ok((r.get(0)?, r.get(1)?)))
-        )?
+        let pairs: Vec<(TaskId, TaskId)> = sql(sql(links
+            .query_map(params![today, day_began_ms, now_ms], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            }))?
         .collect())?;
         let mut blocked_by: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
         for (blocked, blocker) in pairs {
@@ -1186,8 +1546,13 @@ impl TaskStore for SqliteTaskStore {
         self.roll_over_now(today)
     }
 
-    async fn snapshot(&self, today: Date, day_began_ms: i64) -> Result<Vec<Task>, TaskError> {
-        self.snapshot_now(today, day_began_ms)
+    async fn snapshot(
+        &self,
+        today: Date,
+        day_began_ms: i64,
+        now_ms: i64,
+    ) -> Result<Vec<Task>, TaskError> {
+        self.snapshot_now(today, day_began_ms, now_ms)
     }
 }
 
@@ -1451,21 +1816,27 @@ impl RequestLog for SqliteTaskStore {
 /// Disconnect deletes every row kept from the account (R-12, AC-6).
 impl AccountData for SqliteTaskStore {
     fn delete_account(&self, account: &str) -> Result<(), String> {
-        let db = self.db();
+        let mut db = self.db();
+        let tx = db.transaction().map_err(|e| e.to_string())?;
         for table in [
             "connector_requests",
             "event_people",
             "events",
             "mail_meta",
+            "mail_not_now",
             "connector_sign_in",
             "connector_server_status",
         ] {
-            db.execute(
+            tx.execute(
                 &format!("DELETE FROM {table} WHERE account = ?1"),
                 params![account],
             )
             .map_err(|error| format!("{table}: {error}"))?;
         }
+        // Its meetings went, and their alerts with them.
+        self.plan_after(&tx, None);
+        tx.commit().map_err(|e| e.to_string())?;
+        empty_log_after(&db);
         Ok(())
     }
 }
@@ -1482,6 +1853,36 @@ fn from_unix(seconds: i64) -> rusqlite::Result<UtcDateTime> {
 
 fn events_error(error: rusqlite::Error) -> String {
     format!("events: {error}")
+}
+
+/// The columns [`read_event`] reads, in its order.
+const EVENT_COLUMNS: &str = "account, id, calendar, title, starts_at, ends_at, all_day, url, \
+                             status, popups, response, kind";
+
+/// A cached event, without its organiser and attendees.
+fn read_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
+    let popups: Option<String> = row.get(9)?;
+    Ok(Event {
+        account: row.get(0)?,
+        id: row.get(1)?,
+        calendar: row.get(2)?,
+        title: row.get(3)?,
+        start: from_unix(row.get(4)?)?,
+        end: from_unix(row.get(5)?)?,
+        all_day: row.get(6)?,
+        url: row.get(7)?,
+        status: row.get(8)?,
+        organizer: None,
+        attendees: Vec::new(),
+        popups: popups.map(|p| p.split(',').filter_map(|m| m.parse().ok()).collect()),
+        response: row.get(10)?,
+        kind: row.get(11)?,
+    })
+}
+
+fn popups_text(popups: &[u32]) -> String {
+    let minutes: Vec<String> = popups.iter().map(u32::to_string).collect();
+    minutes.join(",")
 }
 
 /// The calendar cache (specs/97-google-connectors, R-19), in the app's one SQLite file.
@@ -1503,8 +1904,9 @@ impl EventStore for SqliteTaskStore {
         for e in events {
             tx.execute(
                 "INSERT OR REPLACE INTO events
-                 (account, id, calendar, title, starts_at, ends_at, all_day, url, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (account, id, calendar, title, starts_at, ends_at, all_day, url, status,
+                  popups, response, kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     account,
                     e.id,
@@ -1514,13 +1916,19 @@ impl EventStore for SqliteTaskStore {
                     unix(e.end),
                     e.all_day,
                     e.url,
-                    e.status
+                    e.status,
+                    e.popups.as_deref().map(popups_text),
+                    e.response,
+                    e.kind
                 ],
             )
             .map_err(events_error)?;
             put_people(&tx, account, e).map_err(events_error)?;
         }
-        tx.commit().map_err(events_error)
+        self.plan_after(&tx, None);
+        tx.commit().map_err(events_error)?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     fn between(
@@ -1531,12 +1939,11 @@ impl EventStore for SqliteTaskStore {
     ) -> Result<Vec<Event>, String> {
         let db = self.db();
         let mut statement = db
-            .prepare(
-                "SELECT account, id, calendar, title, starts_at, ends_at, all_day, url, status
-                 FROM events
+            .prepare(&format!(
+                "SELECT {EVENT_COLUMNS} FROM events
                  WHERE (?1 IS NULL OR account = ?1) AND starts_at >= ?2 AND starts_at < ?3
                  ORDER BY starts_at, id",
-            )
+            ))
             .map_err(events_error)?;
         let mut people = db
             .prepare(
@@ -1545,21 +1952,7 @@ impl EventStore for SqliteTaskStore {
             )
             .map_err(events_error)?;
         let rows = statement
-            .query_map(params![account, unix(from), unix(to)], |row| {
-                Ok(Event {
-                    account: row.get(0)?,
-                    id: row.get(1)?,
-                    calendar: row.get(2)?,
-                    title: row.get(3)?,
-                    start: from_unix(row.get(4)?)?,
-                    end: from_unix(row.get(5)?)?,
-                    all_day: row.get(6)?,
-                    url: row.get(7)?,
-                    status: row.get(8)?,
-                    organizer: None,
-                    attendees: Vec::new(),
-                })
-            })
+            .query_map(params![account, unix(from), unix(to)], read_event)
             .map_err(events_error)?;
         let mut events = rows
             .collect::<rusqlite::Result<Vec<_>>>()
@@ -1588,12 +1981,17 @@ impl EventStore for SqliteTaskStore {
     }
 
     fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String> {
-        self.db()
+        let db = self.db();
+        let gone = db
             .execute(
                 "DELETE FROM events WHERE ends_at < ?1 OR starts_at >= ?2",
                 params![unix(from), unix(to)],
             )
-            .map_err(events_error)
+            .map_err(events_error)?;
+        if gone > 0 {
+            empty_log_after(&db);
+        }
+        Ok(gone)
     }
 }
 
@@ -1607,35 +2005,23 @@ impl SqliteTaskStore {
         from: UtcDateTime,
         to: UtcDateTime,
     ) -> Result<Vec<Event>, String> {
-        let db = self.db();
-        let mut statement = db
-            .prepare(
-                "SELECT account, id, calendar, title, starts_at, ends_at, all_day, url, status
-                 FROM events
-                 WHERE starts_at < ?2 AND (ends_at > ?1 OR starts_at >= ?1)
-                 ORDER BY starts_at, account, id",
-            )
-            .map_err(events_error)?;
-        let rows = statement
-            .query_map(params![unix(from), unix(to)], |row| {
-                Ok(Event {
-                    account: row.get(0)?,
-                    id: row.get(1)?,
-                    calendar: row.get(2)?,
-                    title: row.get(3)?,
-                    start: from_unix(row.get(4)?)?,
-                    end: from_unix(row.get(5)?)?,
-                    all_day: row.get(6)?,
-                    url: row.get(7)?,
-                    status: row.get(8)?,
-                    organizer: None,
-                    attendees: Vec::new(),
-                })
-            })
-            .map_err(events_error)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(events_error)
+        events_between(&self.db(), from, to).map_err(events_error)
     }
+}
+
+/// [`SqliteTaskStore::events_overlapping`], on a connection the caller holds.
+fn events_between(
+    db: &Connection,
+    from: UtcDateTime,
+    to: UtcDateTime,
+) -> rusqlite::Result<Vec<Event>> {
+    let mut statement = db.prepare(&format!(
+        "SELECT {EVENT_COLUMNS} FROM events
+         WHERE starts_at < ?2 AND (ends_at > ?1 OR starts_at >= ?1)
+         ORDER BY starts_at, account, id",
+    ))?;
+    let rows = statement.query_map(params![unix(from), unix(to)], read_event)?;
+    rows.collect()
 }
 
 /// Stores an event's organiser and attendees in place of those it had (#353).
@@ -1695,7 +2081,9 @@ impl MailStore for SqliteTaskStore {
             )
             .map_err(mail_error)?;
         }
-        tx.commit().map_err(mail_error)
+        tx.commit().map_err(mail_error)?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     fn all(&self, account: Option<&str>) -> Result<Vec<MailMeta>, String> {
@@ -1731,12 +2119,17 @@ impl MailStore for SqliteTaskStore {
     }
 
     fn retain(&self, now: UtcDateTime) -> Result<usize, String> {
-        self.db()
+        let db = self.db();
+        let gone = db
             .execute(
                 "DELETE FROM mail_meta WHERE received_at < ?1",
                 params![unix(now - hyperme_core::sync::KEEP_MAIL)],
             )
-            .map_err(mail_error)
+            .map_err(mail_error)?;
+        if gone > 0 {
+            empty_log_after(&db);
+        }
+        Ok(gone)
     }
 }
 
@@ -1752,25 +2145,27 @@ impl SqliteTaskStore {
         received_at: i64,
         mark: &str,
     ) -> Result<(), String> {
-        self.db()
-            .execute(
-                "INSERT OR REPLACE INTO mail_not_now (account, thread, received_at, mark)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![account, thread, received_at, mark],
-            )
-            .map(drop)
-            .map_err(mail_error)
+        let db = self.db();
+        db.execute(
+            "INSERT OR REPLACE INTO mail_not_now (account, thread, received_at, mark)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![account, thread, received_at, mark],
+        )
+        .map_err(mail_error)?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     /// Shows `thread` of `account` again (⌘Z, or a newer message).
     pub fn unhide_mail(&self, account: &str, thread: &str) -> Result<(), String> {
-        self.db()
-            .execute(
-                "DELETE FROM mail_not_now WHERE account = ?1 AND thread = ?2",
-                params![account, thread],
-            )
-            .map(drop)
-            .map_err(mail_error)
+        let db = self.db();
+        db.execute(
+            "DELETE FROM mail_not_now WHERE account = ?1 AND thread = ?2",
+            params![account, thread],
+        )
+        .map_err(mail_error)?;
+        empty_log_after(&db);
+        Ok(())
     }
 
     /// Every hidden thread: account, thread, and the time and mark of its last message when

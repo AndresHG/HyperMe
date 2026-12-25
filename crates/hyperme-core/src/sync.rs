@@ -10,14 +10,16 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Mutex;
 
+use serde::Serialize;
 use serde_json::{Map, Value};
 use time::format_description::well_known::Rfc3339;
 use time::{Date, Duration, OffsetDateTime, Time, UtcDateTime};
 
 use crate::config::Connectors;
+use crate::connector_settings::AccountEntry;
 use crate::people::Mailbox;
 use crate::registry::{Connector, Pull, Registry, ToolAccess};
-use crate::schedule::{Schedule, Zone};
+use crate::schedule::{Schedule, Zone, local_instant};
 use crate::scheduler::{Job, JobKind};
 use crate::tasks::{NewTask, Source, TaskStore};
 
@@ -32,11 +34,11 @@ pub fn sync_jobs(registry: &Registry, connectors: &Connectors) -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
     for connector in registry.connectors() {
         for pull in &connector.pulls {
-            if !connectors.accounts.iter().any(|a| {
-                a.enabled
-                    && a.connector == connector.id
-                    && crate::connector_setup::features_on(connector, a).contains(&pull.server)
-            }) {
+            if !connectors
+                .accounts
+                .iter()
+                .any(|a| account_pulls(connector, a, pull))
+            {
                 continue;
             }
             // Issue #745, AC-1: a pull whose list tool is Off makes no job, and one whose
@@ -120,33 +122,90 @@ pub struct SyncOff {
     /// The whole pull is off (its list tool is Off); otherwise it runs without the check of
     /// missing items.
     pub whole: bool,
-    /// Only the read of who the account is (`me`) is held: missing issues are still checked,
-    /// but not whether they were assigned to someone else.
-    pub me_only: bool,
+    /// The tool that reads who the account is (`me`), for its own words: without it missing
+    /// issues are still checked, but not whether they were assigned to someone else.
+    pub me_tool: Option<String>,
+}
+
+/// What one tool does to a sync, for its row on the connector's page (issue #1362).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ToolSync {
+    pub tool: String,
+    /// "Mail is not updating while this is Off."
+    pub line: String,
+    /// The sync is stopped; otherwise it runs and only leaves something out.
+    pub stopped: bool,
 }
 
 impl SyncOff {
-    /// The line on the connector's page in Settings (AC-2, AC-5; wording on card #794).
-    pub fn line(&self) -> String {
-        let tools: Vec<String> = self
-            .tools
+    /// One line per tool that causes it, for that tool's row (issues #745 and #1362).
+    pub fn lines(&self) -> Vec<ToolSync> {
+        self.tools
             .iter()
-            .map(|(tool, access)| match access {
-                ToolAccess::Off => format!("{tool} is Off"),
-                _ => format!("{tool} is set to Ask before"),
+            .map(|(tool, access)| {
+                let what = match (self.into.as_str(), self.whole) {
+                    ("mail", true) => "Mail is not updating",
+                    ("events", true) => "Calendar is not updating",
+                    ("mail", false) => "On a busy inbox, archived mail may stay in HyperMe",
+                    (_, true) => "Issues are not updating",
+                    _ if self.me_tool.as_ref() == Some(tool) => {
+                        "Issues assigned to someone else may stay in HyperMe"
+                    }
+                    (_, false) => "Some finished issues may stay in HyperMe",
+                };
+                let how = match access {
+                    ToolAccess::Off => "Off",
+                    _ => "set to Ask before",
+                };
+                ToolSync {
+                    tool: tool.clone(),
+                    line: format!("{what} while this is {how}."),
+                    stopped: self.whole,
+                }
             })
-            .collect();
-        let tools = tools.join(" and ");
-        let what = match (self.into.as_str(), self.whole) {
-            ("mail", true) => "Mail is not updating",
-            ("events", true) => "Calendar is not updating",
-            ("mail", false) => "On a busy inbox, archived mail may stay in HyperMe",
-            (_, true) => "Issues are not updating",
-            _ if self.me_only => "Issues assigned to someone else may stay in HyperMe",
-            (_, false) => "Some finished issues may stay in HyperMe",
-        };
-        format!("{what}: {tools}.")
+            .collect()
     }
+}
+
+/// The account's state when a tool stops some of its syncs, "Mail and calendar are not
+/// updating"; `None` when every sync runs, even one that leaves something out (issue #1362).
+pub fn stopped_state(off: &[SyncOff]) -> Option<String> {
+    let stopped = |is: fn(&str) -> bool| off.iter().any(|s| s.whole && is(&s.into));
+    let mut names = Vec::new();
+    if stopped(|into| into == "mail") {
+        names.push("mail");
+    }
+    if stopped(|into| into == "events") {
+        names.push("calendar");
+    }
+    if stopped(|into| !matches!(into, "mail" | "events")) {
+        names.push("issues");
+    }
+    let verb = match names[..] {
+        [] => return None,
+        ["mail" | "calendar"] => "is",
+        _ => "are",
+    };
+    let line = format!("{} {verb} not updating", names.join(" and "));
+    Some(line[..1].to_uppercase() + &line[1..])
+}
+
+/// `account` is on and has `pull`'s server switched on, so the pull runs for it.
+pub fn account_pulls(connector: &Connector, account: &AccountEntry, pull: &Pull) -> bool {
+    account.enabled
+        && account.connector == connector.id
+        && crate::connector_setup::features_on(connector, account).contains(&pull.server)
+}
+
+/// What the user's switches stop or narrow of `account`'s own syncs (issues #745 and #1362).
+pub fn account_syncs_off(connector: &Connector, account: &AccountEntry) -> Vec<SyncOff> {
+    connector
+        .pulls
+        .iter()
+        .filter(|pull| account_pulls(connector, account, pull))
+        .filter_map(|pull| pull_off(connector, pull))
+        .collect()
 }
 
 /// What the user's switches do to `pull` in the background: `None` when it runs whole.
@@ -167,18 +226,13 @@ pub fn pull_off(connector: &Connector, pull: &Pull) -> Option<SyncOff> {
             false,
         ),
     };
-    let me_only = !whole
-        && pull
-            .me
-            .as_ref()
-            .is_some_and(|me| tools.len() == 1 && tools[0].0 == me.tool);
     (!tools.is_empty()).then(|| SyncOff {
         connector: connector.id.clone(),
         server: pull.server.clone(),
         into: pull.into.clone(),
         tools,
         whole,
-        me_only,
+        me_tool: pull.me.as_ref().map(|me| me.tool.clone()),
     })
 }
 
@@ -188,11 +242,11 @@ pub fn syncs_off(registry: &Registry, connectors: &Connectors) -> Vec<SyncOff> {
     let mut found = Vec::new();
     for connector in registry.connectors() {
         for pull in &connector.pulls {
-            if !connectors.accounts.iter().any(|a| {
-                a.enabled
-                    && a.connector == connector.id
-                    && crate::connector_setup::features_on(connector, a).contains(&pull.server)
-            }) {
+            if !connectors
+                .accounts
+                .iter()
+                .any(|a| account_pulls(connector, a, pull))
+            {
                 continue;
             }
             found.extend(pull_off(connector, pull));
@@ -349,10 +403,18 @@ pub struct Event {
     /// (issue #353). Kept for the people index after 1.0; never sent to a model.
     pub organizer: Option<Mailbox>,
     pub attendees: Vec<Mailbox>,
+    /// How many minutes before the start Google Calendar pops up for it: its own reminders, or the
+    /// calendar's when it uses those. `None` when the answer did not say (specs/1291-alerts, R-53).
+    pub popups: Option<Vec<u32>>,
+    /// The account's own answer to the invitation, as Google words it (`declined`); `None` when
+    /// it was not invited.
+    pub response: Option<String>,
+    /// Google's event type (`FOCUS_TIME`).
+    pub kind: Option<String>,
 }
 
 impl Event {
-    fn cancelled(&self) -> bool {
+    pub(crate) fn cancelled(&self) -> bool {
         self.status.as_deref() == Some("cancelled")
     }
 }
@@ -441,22 +503,11 @@ impl crate::connectors::AccountData for MemoryEvents {
     }
 }
 
-/// Local midnight of `day` in `zone`, with the offset in force at that instant.
+/// Local midnight of `day` in `zone`, with the offset in force at that instant; the first minute
+/// after it where the zone skips midnight itself ([`local_instant`]).
 pub(crate) fn local_midnight(day: Date, zone: &dyn Zone) -> OffsetDateTime {
-    // Guess with the offset at noon, then take the offset at the guessed instant: on the days
-    // summer time starts or ends the offset at midnight differs from the one at noon (Madrid,
-    // 25 October: +02:00 at midnight, +01:00 at noon). Keep the corrected value only if it is
-    // consistent, which holds unless the zone skips midnight itself.
-    let noon = UtcDateTime::new(day, Time::from_hms(12, 0, 0).unwrap_or(Time::MIDNIGHT));
-    let wall = day.with_time(Time::MIDNIGHT);
-    let guess = wall.assume_offset(zone.offset_at(noon));
-    let offset = zone.offset_at(guess.to_utc());
-    let corrected = wall.assume_offset(offset);
-    if zone.offset_at(corrected.to_utc()) == offset {
-        corrected
-    } else {
-        guess
-    }
+    let at = local_instant(day, Time::MIDNIGHT, zone);
+    at.to_offset(zone.offset_at(at))
 }
 
 pub(crate) fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
@@ -610,6 +661,60 @@ fn attendees_at(item: &Value, fields: &BTreeMap<String, String>) -> Vec<Mailbox>
         .filter(|attendee| !resource(attendee))
         .filter_map(|attendee| mailbox_at(attendee, fields, "attendee_address", "attendee_name"))
         .collect()
+}
+
+/// The account's own answer to an invitation: that of the attendee marked true at `attendee_self`.
+fn response_at(item: &Value, fields: &BTreeMap<String, String>) -> Option<String> {
+    lookup(item, fields.get("attendees")?)?
+        .as_array()?
+        .iter()
+        .find(|attendee| flag_at(attendee, fields, "attendee_self") == Some(true))
+        .and_then(|own| text_at(own, fields, "attendee_response"))
+}
+
+fn flag_at(item: &Value, fields: &BTreeMap<String, String>, field: &str) -> Option<bool> {
+    lookup(item, fields.get(field)?)?.as_bool()
+}
+
+/// As far ahead as a pull reads events, in minutes (specs/1291-alerts, R-50).
+const POPUP_AT_MOST: u64 = 7 * 24 * 60;
+
+/// The minutes of an event's pop-up reminders, in order, each once (specs/1291-alerts, R-50): the
+/// list at `reminders`, where [`give_defaults`] put the calendar's own for an event that uses them.
+/// `None` when the answer does not say (R-53): an event with no reminders says it does not use the
+/// defaults.
+fn popups_at(item: &Value, fields: &BTreeMap<String, String>) -> Option<Vec<u32>> {
+    let Some(list) = lookup(item, fields.get("reminders")?).and_then(Value::as_array) else {
+        return (flag_at(item, fields, "default_reminders_used") == Some(false)).then(Vec::new);
+    };
+    let mut popups: Vec<u32> = list
+        .iter()
+        .filter(|r| text_at(r, fields, "reminder_method").as_deref() == Some("popup"))
+        .filter_map(|r| lookup(r, fields.get("reminder_minutes")?)?.as_u64())
+        .filter(|minutes| *minutes <= POPUP_AT_MOST)
+        .filter_map(|minutes| u32::try_from(minutes).ok())
+        .collect();
+    popups.sort_unstable();
+    popups.dedup();
+    Some(popups)
+}
+
+/// Gives the events of a page that use the calendar's default reminders those the page has beside
+/// its events, as if they were their own: `reminders` is a key of the event, not a path.
+fn give_defaults(page: &mut [Value], answer: &Value, fields: &BTreeMap<String, String>) {
+    let (Some(own), Some(defaults)) = (
+        fields.get("reminders"),
+        (fields.get("default_reminders")).and_then(|path| lookup(answer, path)),
+    ) else {
+        return;
+    };
+    for item in page {
+        if flag_at(item, fields, "default_reminders_used") == Some(true)
+            && let Some(event) = item.as_object_mut()
+        {
+            event.insert(own.clone(), defaults.clone());
+        }
+    }
 }
 
 /// The items of a tool's answer: the list at `pull.list`, or the answer itself.
@@ -785,7 +890,11 @@ async fn event_items<C: ToolCaller>(
 ) -> Result<Vec<Value>, SyncError> {
     let read = |answer: &Value| {
         items(answer, pull)
-            .map(|page| Some(page.to_vec()))
+            .map(|page| {
+                let mut page = page.to_vec();
+                give_defaults(&mut page, answer, &pull.fields);
+                Some(page)
+            })
             .map_err(SyncError::Failed)
     };
     let listed = match &pull.cursor {
@@ -847,6 +956,9 @@ fn map_event(item: &Value, pull: &Pull, account: &str, zone: &dyn Zone) -> Optio
         status: field("status"),
         organizer: organizer_at(item, &pull.fields),
         attendees: attendees_at(item, &pull.fields),
+        popups: popups_at(item, &pull.fields),
+        response: response_at(item, &pull.fields),
+        kind: field("kind"),
     })
 }
 
@@ -1041,11 +1153,29 @@ pub async fn fetch_range_or_days<C: ToolCaller>(
 /// One of today's meetings, as the daily rhythm receives it (R-25).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meeting {
+    /// The event's id in its account.
+    pub id: String,
     pub title: String,
     pub start: UtcDateTime,
     pub end: UtcDateTime,
     pub account: String,
     pub url: Option<String>,
+    /// [`Event::popups`]; empty when Google did not say.
+    pub popups: Vec<u32>,
+}
+
+impl From<Event> for Meeting {
+    fn from(e: Event) -> Self {
+        Meeting {
+            id: e.id,
+            title: e.title,
+            start: e.start,
+            end: e.end,
+            account: e.account,
+            url: e.url,
+            popups: e.popups.unwrap_or_default(),
+        }
+    }
 }
 
 /// The meetings on local `day` from every account, by start, from the cache only (no network
@@ -1062,13 +1192,7 @@ pub fn meetings_on(
         .between(None, from, to)?
         .into_iter()
         .filter(|e| !e.cancelled() && !e.all_day)
-        .map(|e| Meeting {
-            title: e.title,
-            start: e.start,
-            end: e.end,
-            account: e.account,
-            url: e.url,
-        })
+        .map(Meeting::from)
         .collect())
 }
 

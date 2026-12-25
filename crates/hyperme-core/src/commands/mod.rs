@@ -8,6 +8,7 @@ pub mod handler;
 pub mod keywords;
 pub mod questions;
 pub mod refers;
+pub mod remind;
 pub mod route;
 pub mod similar;
 pub mod stages;

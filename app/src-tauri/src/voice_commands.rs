@@ -1490,7 +1490,8 @@ async fn apply(
     today: time::Date,
     rules: &hyperme_core::tasks::DayRules,
 ) -> Result<Applied, String> {
-    task_actions::apply(plan, store, now_ms, today, rules)
+    let zone = &hyperme_platform::presence::MacClock;
+    task_actions::apply(plan, store, now_ms, today, zone, rules)
         .await
         .map_err(|e| e.to_string())
 }
