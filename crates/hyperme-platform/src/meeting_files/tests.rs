@@ -29,6 +29,8 @@ use crate::meeting_loop::{Awake, Inbox, inbox};
 use crate::meeting_store::SqliteMeetingStore;
 use crate::task_store::SqliteTaskStore;
 
+mod voices;
+
 const CHROME: &str = "com.google.Chrome";
 const TEAMS: &str = "com.microsoft.teams2";
 const STARTED_MS: i64 = 1_000_000;

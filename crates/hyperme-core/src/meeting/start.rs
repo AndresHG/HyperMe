@@ -7,6 +7,16 @@ use super::{At, Card, Duration, Hearing, minutes};
 pub const NOBODY_NOTICE: Duration = minutes(2);
 pub const NOBODY_ENDS: Duration = minutes(5);
 
+/// Whether the notice has "Keep going". **Waits for the owner's yes** (spec 6.2, OPEN 3): this is
+/// what the spec recommends, and `false` leaves only "Stop now".
+pub const NOTICE_KEEPS_GOING: bool = true;
+/// Whether a call where the others' side has given only zeros since the start is closed too.
+/// **Waits for the owner's answer** (#1384): zeros are what macOS gives when it refuses their
+/// sound, and also what it may give while nobody makes any. `false`: nothing closes it at 5
+/// minutes, and it is asked about after 20, as when nobody can tell (6.5). `true` is R-53 as it was
+/// approved; the message at the close must then say that the permission may be missing.
+pub(super) const ONLY_ZEROS_CLOSE: bool = false;
+
 #[derive(Debug)]
 pub(super) enum Start {
     /// Nobody has been heard yet.

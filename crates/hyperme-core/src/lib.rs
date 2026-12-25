@@ -38,6 +38,7 @@ pub mod meeting_recorder;
 pub mod meeting_sign;
 pub mod meeting_steps;
 pub mod meeting_store;
+pub mod meeting_voices;
 pub mod microphones;
 pub mod people;
 pub mod registry;
