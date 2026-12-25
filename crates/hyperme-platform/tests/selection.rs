@@ -210,6 +210,44 @@ async fn a_paste_after_the_timeout_is_not_undone() {
     assert_eq!(board.items(), vec![text_item("Next dictation.")]);
 }
 
+/// #1565: text copied by hand (Copy on an edited-text card) right after the timeout is not taken
+/// for the app's late copy: it stays.
+#[tokio::test]
+async fn a_copy_after_the_timeout_is_not_undone() {
+    let (mut inserter, board, _) = inserter(None);
+    assert_eq!(inserter.copy_selection(WAIT).await.unwrap(), None);
+    inserter.copy("Card.").await.unwrap();
+    // Past the watch for a late copy.
+    tokio::time::sleep(WAIT * 3).await;
+    assert_eq!(board.items(), vec![text_item("Card.")]);
+}
+
+/// #1565: the same copy while an edit still waits for the app's: it is not read as the selection,
+/// and it stays.
+#[tokio::test]
+async fn a_copy_during_the_wait_is_no_selection() {
+    let board = Board::holding(users_items());
+    let restores = Restores::default();
+    let another = || {
+        let app = App {
+            board: board.clone(),
+            selection: None,
+            log: Log::default(),
+        };
+        ClipboardInserter::new(board.clone(), app, Duration::from_millis(20)).sharing(&restores)
+    };
+    let (mut edit, mut card) = (another(), another());
+    let (selection, copied) = tokio::join!(edit.copy_selection(WAIT), async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        card.copy("Card.").await
+    });
+    copied.unwrap();
+    assert_eq!(selection.unwrap(), None);
+    edit.restore_clipboard();
+    tokio::time::sleep(WAIT * 3).await;
+    assert_eq!(board.items(), vec![text_item("Card.")]);
+}
+
 /// #1390 AC-5: an earlier paste's restore that falls due while an edit waits for the app's copy
 /// is not taken for that copy: no selection is read, and the user's clipboard is back.
 #[tokio::test]
