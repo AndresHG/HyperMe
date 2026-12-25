@@ -18,6 +18,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
   [spec 1293](../../specs/1293-meetings/spec.md), section 13. He approved the spec the same day.
 - Four more the same day: the card waits 5 seconds of call sound; the text may go to his own services; HyperMe goes on and asks
   when it cannot see the end; an accepted to-do carries no link to its meeting until contexts exist (0.6).
+- Until the others are heard, the sign says "I can't hear the others yet" ("Aún no oigo a los demás"; owner, 24 December 2026).
 
 ## Rules
 
@@ -25,16 +26,22 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
   independent reviews, and its proof comes from outside the app, not from our own state.
 - Tests use invented speech. Real meetings follow section 11 of the spec: only on the owner's Mac, no provider but Anthropic, totals only in public.
 - The sound never leaves the Mac, in any setting.
+- macOS does not say that system sound was refused (zeros, the same as silence), and not always that a side died: watch the frames that arrive.
+- A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
 
 ## Open questions
 
-- Everything slice 0 measures
-  ([tasks](../../specs/1293-meetings/tasks.md)).
-- Who writes the notes: a full choice, planned in the spec's section 7. Not run; it needs his yes.
+- What slice 0 has left for the owner's Mac: key-down with a meeting open, the level of the echo, Meet in Chrome and Safari, and his
+  steps O-1 to O-4 ([results](../results/2026-12-24-meetings-slice-0.md), "What is left").
+- Where no recognizer can run, HyperMe asks "Still in the meeting?" every 15 minutes: recommended, and it needs the owner's answer before slice 1c (spec 6.2).
+- With cleanup on this Mac there may be no notes: the model tried cannot write them, and R-27 promises them. The owner's, after the paid part.
+- Memory in the hour: at real speed the recognizers' part grows 7 MB from minute 5 to minute 60, and 22 in three hours. The recognizer is not started again during a meeting (night of 25 December 2026, [results](../results/2026-12-24-meetings-slice-0.md)); the rule itself is judged in slice 1, with capture and the window.
+- Who writes the notes: a full choice, planned in the spec's section 7. Its free part is done. He said yes to the paid part on 24 December, up to USD 10, and starts it himself (7.1).
+- Real meetings for the second reading (7.2): everybody on them has agreed, and none is of his day job. None is known yet; where they come from is the owner's.
 
 ## Budgets
 
-Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. The hour's numbers are provisional until slice 0.
+Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. From files, the call costs 5.4 to 6.8% of a core and a footprint of 52 MB at minute 5, 59 at the hour and 74 after three (what a process has in RAM counts Apple's model files too: never use `rss` for a budget); capture and window are still to be added.
 
 ## Links
 

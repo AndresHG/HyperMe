@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8"><title>call stand-in</title>
+<!-- Spec 1293, slice 0. A call as a browser makes one, with nobody on the other side: the microphone
+goes into one end of a WebRTC connection, a tone comes back from the other and is played. It runs its
+own times and tells the local server (serve.py) what it did. No device outside this Mac hears it. -->
+<body><h1 id="s">loading</h1><script>
+const who = new URLSearchParams(location.search).get("who");
+const say = (what, more = "") => { document.getElementById("s").textContent = what + " " + more;
+  return fetch(`/did?who=${who}&what=${encodeURIComponent(what)}&more=${encodeURIComponent(more)}`); };
+const wait = s => new Promise(r => setTimeout(r, s * 1000));
+async function main() {
+  await say("loaded"); await wait(3);
+  if (location.pathname === "/music") {
+    const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = 220; o.connect(c.destination); o.start();
+    await c.resume(); return say("music", c.state);
+  }
+  await say("asking");
+  let mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+  await say("microphone", mic.getAudioTracks()[0].label);
+  const here = new RTCPeerConnection(), there = new RTCPeerConnection();
+  here.onicecandidate = e => e.candidate && there.addIceCandidate(e.candidate);
+  there.onicecandidate = e => e.candidate && here.addIceCandidate(e.candidate);
+  const sender = here.addTrack(mic.getAudioTracks()[0], mic);
+  const c = new AudioContext(), o = c.createOscillator(), d = c.createMediaStreamDestination();
+  o.frequency.value = 550; o.connect(d); o.start(); await c.resume();
+  there.addTrack(d.stream.getAudioTracks()[0], d.stream);
+  const speaker = new Audio(); here.ontrack = e => { speaker.srcObject = e.streams[0]; speaker.play().then(() => say("playing"), x => say("not playing", String(x))); };
+  await here.setLocalDescription(await here.createOffer()); await there.setRemoteDescription(here.localDescription);
+  await there.setLocalDescription(await there.createAnswer()); await here.setRemoteDescription(there.localDescription);
+  await wait(8); mic.getAudioTracks()[0].enabled = false; await say("muted, microphone kept");
+  await wait(6); mic.getAudioTracks()[0].enabled = true; await say("unmuted");
+  await wait(6); mic.getTracks().forEach(t => t.stop()); await sender.replaceTrack(null); await say("muted, microphone let go");
+  await wait(8); mic = await navigator.mediaDevices.getUserMedia({ audio: true }); await sender.replaceTrack(mic.getAudioTracks()[0]); await say("unmuted, microphone taken again");
+  await wait(14); mic.getTracks().forEach(t => t.stop()); here.close(); there.close(); speaker.pause(); await c.close(); await say("hung up");
+}
+main().catch(e => say("error", String(e)));
+</script>

@@ -1,0 +1,405 @@
+// Spec 1293, slice 0: what macOS lets a meeting recorder do, on a GitHub-hosted Mac runner.
+// Throwaway: measures, is part of no product. Every line it prints is one JSON object with `t`,
+// seconds since the machine started, so the logs of several copies can be laid side by side.
+//
+//   meet assets [--install]            Apple's recognizer: is it there, are es-ES and en-US installed
+//   meet devices                       the sound devices, and the default input and output
+//   meet default in|out NAME           makes the device whose name starts with NAME the default
+//   meet witness --secs N              which programs use the microphone or play sound: every notice
+//                                      macOS sends, and beside it a reading every 100 ms
+//   meet call --secs N [--mic] [--tone HZ] [--device NAME] [--mute-at S --mute-for S]
+//                                      a stand-in for a call app: opens the microphone, plays a tone
+//   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID]
+//                                      a stand-in for HyperMe: each side to its own WAV, with levels
+//   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
+//
+// Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh), but for `hear` and `witness`.
+
+import AudioToolbox
+import AVFoundation
+import CoreAudio
+import Foundation
+import Speech
+
+let env = ProcessInfo.processInfo.environment
+// `hear` only reads the files it is given, and `witness` opens no stream and needs no permission: they
+// may run anywhere.
+guard ["hear", "witness"].contains(CommandLine.arguments.dropFirst().first) || (env["GITHUB_ACTIONS"] == "true" && env["RUNNER_ENVIRONMENT"] == "github-hosted"
+      && NSUserName() == "runner" && env["ImageOS"]?.hasPrefix("macos") == true) else {
+    FileHandle.standardError.write(Data("REFUSED: meet runs only on a GitHub-hosted macOS runner\n".utf8))
+    exit(2)
+}
+
+var args = Array(CommandLine.arguments.dropFirst())
+func flag(_ name: String) -> Bool {
+    guard let i = args.firstIndex(of: name) else { return false }
+    args.remove(at: i); return true
+}
+func value(_ name: String) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    let v = args[i + 1]; args.removeSubrange(i...(i + 1)); return v
+}
+
+// An app started with `open` has no stdout of ours, so `--log FILE` takes the lines too.
+let logPath = value("--log")
+let logFile: FileHandle? = logPath.flatMap {
+    FileManager.default.createFile(atPath: $0, contents: nil)
+    return FileHandle(forWritingAtPath: $0)
+}
+let out = NSLock()
+func emit(_ event: String, _ fields: [String: Any] = [:]) {
+    var all = fields
+    all["ev"] = event
+    all["t"] = (Double(DispatchTime.now().uptimeNanoseconds) / 1e6).rounded() / 1e3
+    let line = (try! JSONSerialization.data(withJSONObject: all, options: [.sortedKeys])) + Data("\n".utf8)
+    out.lock(); defer { out.unlock() }
+    FileHandle.standardOutput.write(line)
+    logFile?.write(line)
+}
+func code(_ s: OSStatus) -> String {
+    let b = withUnsafeBytes(of: s.bigEndian) { Array($0) }
+    return b.allSatisfy { (32...126).contains($0) } ? "'\(String(decoding: b, as: UTF8.self))'" : "\(s)"
+}
+func fail(_ at: String, _ s: OSStatus) -> Never { emit("error", ["at": at, "status": code(s)]); exit(3) }
+
+// MARK: Core Audio's properties
+
+let system = AudioObjectID(kAudioObjectSystemObject)
+func address(_ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal)
+    -> AudioObjectPropertyAddress { .init(mSelector: s, mScope: scope, mElement: kAudioObjectPropertyElementMain) }
+func read<T>(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ zero: T) -> T? {
+    var a = address(s), v = zero, size = UInt32(MemoryLayout<T>.size)
+    return AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr ? v : nil
+}
+func ids(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> [AudioObjectID] {
+    var a = address(s), size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(id, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+    var v = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr else { return [] }
+    return Array(v.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+}
+func text(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> String {
+    var a = address(s), size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    var v: Unmanaged<CFString>?
+    guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr else { return "" }
+    return (v?.takeRetainedValue() as String?) ?? ""
+}
+func device(named name: String) -> AudioObjectID? {
+    ids(system, kAudioHardwarePropertyDevices).first { text($0, kAudioObjectPropertyName).hasPrefix(name) }
+}
+func defaultDevice(_ s: AudioObjectPropertySelector) -> AudioObjectID { read(system, s, AudioObjectID(0)) ?? 0 }
+
+// MARK: Levels and files
+
+/// One side of a recording: counts what arrives, writes it, and says how loud each second was.
+final class Side {
+    let name: String
+    var file: AVAudioFile?
+    var frames = 0, callbacks = 0, sum = 0.0, n = 0, peak: Float = 0
+    var first: Double?
+    let lock = NSLock()
+    init(_ name: String, _ format: AVAudioFormat, _ dir: String?) throws {
+        self.name = name
+        file = try dir.map {
+            try AVAudioFile(forWriting: URL(fileURLWithPath: "\($0)/\(name).wav"),
+                            settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: format.sampleRate,
+                                       AVNumberOfChannelsKey: format.channelCount, AVLinearPCMBitDepthKey: 16,
+                                       AVLinearPCMIsFloatKey: false],
+                            commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        }
+    }
+    func take(_ b: AVAudioPCMBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        if first == nil { first = Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+        callbacks += 1; frames += Int(b.frameLength)
+        for buf in UnsafeMutableAudioBufferListPointer(b.mutableAudioBufferList) {
+            guard let p = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            for i in 0..<Int(buf.mDataByteSize) / 4 { sum += Double(p[i] * p[i]); n += 1; peak = max(peak, abs(p[i])) }
+        }
+        try? file?.write(from: b)
+    }
+    func close() { lock.lock(); file = nil; lock.unlock() }  // writes the length into the header
+    func second() {
+        lock.lock(); defer { lock.unlock() }
+        let rms = n == 0 ? -160 : 10 * log10(max(sum / Double(n), 1e-16))
+        emit("level", ["side": name, "db": (rms * 10).rounded() / 10, "peak": Double(peak), "frames": frames, "callbacks": callbacks])
+        sum = 0; n = 0; peak = 0
+    }
+}
+
+func startMic(_ dir: String?) throws -> (AVAudioEngine, Side) {
+    let engine = AVAudioEngine()
+    let format = engine.inputNode.outputFormat(forBus: 0)
+    emit("mic_format", ["rate": format.sampleRate, "channels": format.channelCount])
+    let side = try Side("mic", format, dir)
+    engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { b, _ in side.take(b) }
+    // When a sound device changes, macOS stops the engine and says so: whoever records opens it again.
+    NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
+        emit("mic_stopped_by_macos")
+        engine.inputNode.removeTap(onBus: 0)
+        let now = engine.inputNode.outputFormat(forBus: 0)
+        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: now) { b, _ in side.take(b) }
+        do { try engine.start(); emit("mic_open_again", ["rate": now.sampleRate, "channels": now.channelCount]) }
+        catch { emit("error", ["at": "mic again", "msg": "\(error)"]) }
+    }
+    try engine.start()
+    emit("mic_started")
+    return (engine, side)
+}
+
+/// Everything the Mac plays, except this program and `skip`, through a tap in a private device.
+func startTap(_ dir: String?, skip: [pid_t]) throws -> (AudioObjectID, AudioObjectID, AudioDeviceIOProcID, Side) {
+    let out = ([getpid()] + skip).compactMap { pid -> AudioObjectID? in
+        var a = address(kAudioHardwarePropertyTranslatePIDToProcessObject), p = pid, o = AudioObjectID(0)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let s = AudioObjectGetPropertyData(system, &a, UInt32(MemoryLayout<pid_t>.size), &p, &size, &o)
+        return s == noErr && o != 0 ? o : nil
+    }
+    let what = CATapDescription(monoGlobalTapButExcludeProcesses: out)
+    what.isPrivate = true
+    what.muteBehavior = .unmuted
+    var tap = AudioObjectID(0)
+    emit("tap_asking", ["left_out": out.count])
+    var s = AudioHardwareCreateProcessTap(what, &tap)
+    emit("tap_created", ["status": code(s), "id": tap])
+    if s != noErr { fail("tap", s) }
+    var asbd = read(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription())!
+    let format = AVAudioFormat(streamDescription: &asbd)!
+    emit("tap_format", ["rate": format.sampleRate, "channels": format.channelCount])
+    let output = text(defaultDevice(kAudioHardwarePropertyDefaultSystemOutputDevice), kAudioDevicePropertyDeviceUID)
+    var agg = AudioObjectID(0)
+    s = AudioHardwareCreateAggregateDevice([
+        kAudioAggregateDeviceNameKey: "HyperMe meeting probe",
+        kAudioAggregateDeviceUIDKey: UUID().uuidString,
+        kAudioAggregateDeviceMainSubDeviceKey: output,
+        kAudioAggregateDeviceIsPrivateKey: true,
+        kAudioAggregateDeviceIsStackedKey: false,
+        kAudioAggregateDeviceTapAutoStartKey: true,
+        kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
+        kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: what.uuid.uuidString]],
+    ] as CFDictionary, &agg)
+    emit("aggregate_created", ["status": code(s)])
+    if s != noErr { fail("aggregate", s) }
+    let side = try Side("system", format, dir)
+    var proc: AudioDeviceIOProcID?
+    var told = false
+    s = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, DispatchQueue(label: "tap")) { _, input, _, _, _ in
+        // An output device that also has a microphone (a headset, BlackHole) puts its own streams
+        // before the tap's: the tap is the last buffer, not the only one.
+        let all = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        if !told { told = true; emit("tap_first", ["buffers": all.map { Int($0.mNumberChannels) }]) }
+        guard let last = all.last else { return }
+        var one = AudioBufferList(mNumberBuffers: 1, mBuffers: last)
+        if let b = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: &one) { side.take(b) }
+    }
+    if s != noErr { fail("ioproc", s) }
+    s = AudioDeviceStart(agg, proc)
+    emit("tap_started", ["status": code(s)])
+    if s != noErr { fail("start", s) }
+    return (tap, agg, proc!, side)
+}
+
+func permission() -> String {
+    ["not_determined", "restricted", "denied", "authorized"][AVCaptureDevice.authorizationStatus(for: .audio).rawValue]
+}
+
+// MARK: The commands
+
+let command = args.isEmpty ? "" : args.removeFirst()
+let secs = Double(value("--secs") ?? "10")!
+emit("begin", ["command": command, "pid": getpid(), "bundle": Bundle.main.bundleIdentifier ?? "", "mic_permission": permission()])
+// Every copy ends by itself, whatever hangs.
+DispatchQueue.global().asyncAfter(deadline: .now() + secs + 120) { emit("error", ["at": "timeout"]); exit(4) }
+
+switch command {
+case "assets":
+    let install = flag("--install")
+    emit("recognizer", ["available": SpeechTranscriber.isAvailable,
+                        "supported": await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }.sorted(),
+                        "installed": await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) }.sorted()])
+    for l in ["es-ES", "en-US"] {
+        let mods: [any SpeechModule] = [SpeechTranscriber(locale: Locale(identifier: l), preset: .transcription), SpeechDetector()]
+        emit("model", ["locale": l, "status": "\(await AssetInventory.status(forModules: mods))"])
+        guard install else { continue }
+        let start = Date()
+        do {
+            try await AssetInventory.assetInstallationRequest(supporting: mods)?.downloadAndInstall()
+            emit("model", ["locale": l, "status": "\(await AssetInventory.status(forModules: mods))", "seconds": Date().timeIntervalSince(start)])
+        } catch { emit("error", ["at": "install \(l)", "msg": "\(error)"]) }
+    }
+
+case "devices":
+    for d in ids(system, kAudioHardwarePropertyDevices) {
+        emit("device", ["name": text(d, kAudioObjectPropertyName), "uid": text(d, kAudioDevicePropertyDeviceUID)])
+    }
+    emit("defaults", ["in": text(defaultDevice(kAudioHardwarePropertyDefaultInputDevice), kAudioObjectPropertyName),
+                      "out": text(defaultDevice(kAudioHardwarePropertyDefaultOutputDevice), kAudioObjectPropertyName)])
+
+case "default":
+    guard args.count == 2, var d = device(named: args[1]) else { emit("error", ["at": "no such device"]); exit(3) }
+    let which = args[0] == "in" ? [kAudioHardwarePropertyDefaultInputDevice]
+        : [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice]
+    for s in which {
+        var a = address(s)
+        emit("set", ["status": code(AudioObjectSetPropertyData(system, &a, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &d))])
+    }
+
+case "witness":
+    // `notice` lines come from macOS's listeners; `poll` lines from reading every 100 ms. A change
+    // that only `poll` shows is a notice that did not arrive.
+    struct Use: Equatable { var mic: Bool, plays: Bool }
+    let queue = DispatchQueue(label: "witness")
+    var watched = Set<AudioObjectID>(), last: [AudioObjectID: Use] = [:], names: [AudioObjectID: [String: Any]] = [:]
+    func use(_ p: AudioObjectID) -> Use {
+        Use(mic: (read(p, kAudioProcessPropertyIsRunningInput, UInt32(0)) ?? 0) != 0,
+            plays: (read(p, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0) != 0)
+    }
+    func who(_ p: AudioObjectID, _ u: Use) -> [String: Any] {
+        (names[p] ?? [:]).merging(["mic": u.mic, "plays": u.plays]) { $1 }
+    }
+    func look(_ via: String) {
+        let now = ids(system, kAudioHardwarePropertyProcessObjectList)
+        for p in now where !watched.contains(p) {
+            watched.insert(p)
+            names[p] = ["pid": Int(read(p, kAudioProcessPropertyPID, pid_t(0)) ?? 0), "app": text(p, kAudioProcessPropertyBundleID)]
+            for s in [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyIsRunning, kAudioProcessPropertyDevices] {
+                var a = address(s, kAudioObjectPropertyScopeWildcard)
+                AudioObjectAddPropertyListenerBlock(p, &a, queue) { _, _ in emit("notice", who(p, use(p)).merging(["about": code(OSStatus(bitPattern: s))]) { $1 }) }
+            }
+            last[p] = use(p)
+            emit("seen", who(p, last[p]!).merging(["via": via]) { $1 })
+        }
+        for p in watched.subtracting(now) {
+            emit("gone", (names[p] ?? [:]).merging(["via": via]) { $1 })
+            watched.remove(p); last[p] = nil
+        }
+        for p in now { let u = use(p); if u != last[p] { last[p] = u; emit("poll", who(p, u)) } }
+    }
+    // The other way to know: each device says when anybody at all starts or stops using it.
+    for d in ids(system, kAudioHardwarePropertyDevices) {
+        var a = address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        AudioObjectAddPropertyListenerBlock(d, &a, queue) { _, _ in
+            emit("device_notice", ["name": text(d, kAudioObjectPropertyName), "running": (read(d, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) ?? 0) != 0])
+        }
+    }
+    var list = address(kAudioHardwarePropertyProcessObjectList)
+    AudioObjectAddPropertyListenerBlock(system, &list, queue) { _, _ in look("notice") }
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now(), repeating: 0.1)
+    timer.setEventHandler { look("poll") }
+    timer.resume()
+    try await Task.sleep(for: .seconds(secs))
+    timer.cancel()
+
+case "call":
+    let mic = flag("--mic"), hz = value("--tone").flatMap(Double.init), dev = value("--device")
+    let muteAt = Double(value("--mute-at") ?? "0")!, muteFor = Double(value("--mute-for") ?? "0")!
+    var input: AVAudioEngine?
+    if mic { input = try startMic(nil).0 }
+    let player = AVAudioEngine()
+    if let hz {
+        if let dev {
+            guard var d = device(named: dev) else { emit("error", ["at": "no such device"]); exit(3) }
+            let s = AudioUnitSetProperty(player.outputNode.audioUnit!, kAudioOutputUnitProperty_CurrentDevice,
+                                         kAudioUnitScope_Global, 0, &d, UInt32(MemoryLayout<AudioObjectID>.size))
+            if s != noErr { fail("output device", s) }
+        }
+        let f = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+        var phase = 0.0
+        let tone = AVAudioSourceNode(format: f) { _, _, count, list in
+            let p = UnsafeMutableAudioBufferListPointer(list)[0].mData!.assumingMemoryBound(to: Float.self)
+            for i in 0..<Int(count) { p[i] = Float(sin(phase) * 0.2); phase += 2 * .pi * hz / 48000 }
+            return noErr
+        }
+        player.attach(tone); player.connect(tone, to: player.mainMixerNode, format: f)
+        try player.start(); emit("tone_started", ["hz": hz])
+        // Choosing a device can stop the engine a moment later.
+        try await Task.sleep(for: .seconds(1))
+        if !player.isRunning { try player.start(); emit("tone_started_again") }
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: player, queue: .main) { _ in
+            // macOS puts the tone back on the default device: it goes where it was told to.
+            if let dev, var d = device(named: dev) {
+                AudioUnitSetProperty(player.outputNode.audioUnit!, kAudioOutputUnitProperty_CurrentDevice,
+                                     kAudioUnitScope_Global, 0, &d, UInt32(MemoryLayout<AudioObjectID>.size))
+            }
+            try? player.start(); emit("tone_started_again")
+        }
+    }
+    if muteFor > 0 {
+        try await Task.sleep(for: .seconds(muteAt))
+        input?.stop(); emit("mic_let_go")
+        try await Task.sleep(for: .seconds(muteFor))
+        try input?.start(); emit("mic_taken_again")
+        try await Task.sleep(for: .seconds(max(0, secs - muteAt - muteFor)))
+    } else { try await Task.sleep(for: .seconds(secs)) }
+    input?.stop(); player.stop(); emit("stopped")
+
+case "record":
+    let dir = value("--out"), skip = (value("--skip") ?? "").split(separator: ",").compactMap { pid_t($0) }
+    var sides: [Side] = []
+    var engine: AVAudioEngine?, tap: (AudioObjectID, AudioObjectID, AudioDeviceIOProcID, Side)?
+    if flag("--mic") { let m = try startMic(dir); engine = m.0; sides.append(m.1) }
+    // Off the main thread: asking for the tap may wait for the person's answer.
+    if flag("--tap") {
+        Thread.detachNewThread {
+            do { let made = try startTap(dir, skip: skip); DispatchQueue.main.async { tap = made; sides.append(made.3) } }
+            catch { emit("error", ["at": "tap", "msg": "\(error)"]) }
+        }
+    }
+    // A dictation that starts while macOS's question about system sound is still open.
+    let later = value("--mic-at").flatMap(Double.init)
+    if let later {
+        DispatchQueue.global().asyncAfter(deadline: .now() + later) {
+            emit("mic_asked")
+            do { let m = try startMic(nil); DispatchQueue.main.async { engine = m.0; sides.append(m.1) } }
+            catch { emit("error", ["at": "mic", "msg": "\(error)"]) }
+        }
+    }
+    for _ in 0..<Int(secs) { try await Task.sleep(for: .seconds(1)); sides.forEach { $0.second() } }
+    engine?.stop()
+    if let tap { AudioDeviceStop(tap.1, tap.2); AudioDeviceDestroyIOProcID(tap.1, tap.2)
+        AudioHardwareDestroyAggregateDevice(tap.1); AudioHardwareDestroyProcessTap(tap.0) }
+    for s in sides { s.close(); emit("side", ["side": s.name, "frames": s.frames, "first": s.first ?? -1]) }
+
+case "hear":
+    // Apple's detector does not run without the recognizer; `--alone` is the recognizer without it.
+    let alone = flag("--alone")
+    let locale = Locale(identifier: args.removeFirst())
+    for level in alone ? [SpeechDetector.SensitivityLevel.medium] : [.low, .medium, .high] {
+        for path in args {
+            let words = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.transcriptionConfidence])
+            let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: level), reportResults: true)
+            let analyzer = SpeechAnalyzer(modules: alone ? [words] : [detector, words])
+            let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+            let start = DispatchTime.now().uptimeNanoseconds
+            async let heard = { () async throws -> (Double, Int) in
+                var secs = 0.0, n = 0
+                if alone { return (0, 0) }
+                for try await r in detector.results { n += 1; if r.speechDetected { secs += r.range.duration.seconds } }
+                return (secs, n)
+            }()
+            async let said = { () async throws -> (Int, [Double]) in
+                var n = 0, sure: [Double] = []
+                for try await r in words.results where r.isFinal {
+                    n += String(r.text.characters).split(separator: " ").count
+                    sure += r.text.runs.compactMap(\.transcriptionConfidence)
+                }
+                return (n, sure)
+            }()
+            do {
+                if let last = try await analyzer.analyzeSequence(from: file) { try await analyzer.finalizeAndFinish(through: last) }
+                else { await analyzer.cancelAndFinishNow() }
+                let (h, w) = try await (heard, said)
+                emit("heard", ["file": path, "level": level.rawValue, "speech_secs": h.0, "results": h.1, "words": w.0,
+                               "confidence": w.1.isEmpty ? 0 : w.1.reduce(0, +) / Double(w.1.count),
+                               "secs": Double(file.length) / file.processingFormat.sampleRate,
+                               "took": Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9])
+            } catch { emit("error", ["at": "hear", "file": path, "msg": "\(error)"]) }
+        }
+    }
+
+default:
+    emit("error", ["at": "no such command"]); exit(1)
+}
+emit("end")
+exit(0)
