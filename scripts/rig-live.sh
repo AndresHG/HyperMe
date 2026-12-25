@@ -1734,6 +1734,7 @@ seed = \"$root/rig/google/two-threads.toml\"
 [[google.accounts]]
 label = \"rig\"
 features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
+  sleep "$SETTLED_S" # #1221
   draft_words=$cleaned
   # ask_at <moment>: the fixture's state and what the agent has been told, by then.
   ask_at() {
