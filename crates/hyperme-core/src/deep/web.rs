@@ -222,6 +222,11 @@ impl Seen {
         }
     }
 
+    /// The agent read something whose words cannot be compared: the pages of a PDF, a picture.
+    pub fn unreadable(&mut self) {
+        self.bytes = usize::MAX;
+    }
+
     /// Whether more was read than is kept to compare.
     pub fn full(&self) -> bool {
         self.bytes > KEPT

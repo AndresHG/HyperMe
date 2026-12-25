@@ -202,7 +202,7 @@ pub enum Refusal {
     Hidden,
     /// An earlier call has not answered yet, so its text cannot be compared.
     Waiting,
-    /// More text was read than HyperMe keeps to compare.
+    /// More was read than HyperMe can compare: too much text, or a page or picture.
     TooMuchRead,
 }
 
@@ -222,7 +222,7 @@ impl Refusal {
             Refusal::Address => "not a public https address",
             Refusal::Hidden => "it holds characters that don't show, or too much to show",
             Refusal::Waiting => "an earlier call has not answered yet",
-            Refusal::TooMuchRead => "the run has read too much to check what leaves",
+            Refusal::TooMuchRead => "the run has read more than can be checked against what leaves",
         }
     }
 }
@@ -332,6 +332,11 @@ impl RunPolicy {
                 })
                 .collect(),
         })
+    }
+
+    /// The project's folders, never none: the first is the one the agent starts in.
+    pub fn folders(&self) -> &[PathBuf] {
+        &self.folders
     }
 
     /// The command line's deny list (R-15): what Claude Code itself refuses, before [`decide`]
