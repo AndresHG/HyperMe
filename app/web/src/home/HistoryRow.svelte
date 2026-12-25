@@ -7,7 +7,7 @@
   import type { Item } from '../lib/ipc';
   import DictationText from '../lib/pieces/DictationText.svelte';
   import Icon from './Icon.svelte';
-  import { player, toggle } from './player.svelte';
+  import { HELD, player, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
   import { openSettings } from './settings.svelte';
 
@@ -110,7 +110,8 @@
       {#if item.has_audio}<button
           class="icon"
           class:on={playing}
-          title={playing ? 'Pause' : 'Play'}
+          disabled={player.held}
+          title={player.held ? HELD : playing ? 'Pause' : 'Play'}
           aria-label={playing ? 'Pause' : 'Play'}
           onclick={() => toggle(item.id, item.audio_ms / 1000)}><Icon name={playing ? 'pause' : 'play'} size={14} /></button
         >{/if}
@@ -184,6 +185,7 @@
   .icon { width: var(--control-height); height: var(--control-height); border-radius: var(--radius-control); border: 0; background: transparent; color: var(--color-label-secondary); display: flex; align-items: center; justify-content: center; padding: 0; }
   .icon:hover { background: var(--color-hover); color: var(--color-label); }
   .icon:active, .icon.on { background: var(--color-pressed); color: var(--color-label); }
+  .icon:disabled { background: transparent; color: var(--color-label-tertiary); }
   .retry { padding: var(--space-1) var(--space-3); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-raw); background: transparent; color: var(--color-orange-text); font-size: var(--text-callout); font-weight: 600; }
   .bar { grid-column: 2 / -1; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding-top: var(--space-2); font-size: var(--text-callout); }
   .bar button { font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-separator); background: var(--color-content-bg); }
