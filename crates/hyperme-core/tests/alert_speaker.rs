@@ -787,3 +787,15 @@ fn a_card_that_does_not_rise_holds_nothing_back() {
     mac.wait(3600);
     assert_eq!(mac.names(), ["Call Ana"]);
 }
+
+/// AC-34 (R-70): with 200 to-dos and none due, what decides the alert asks for no time of its own:
+/// only the scheduler's timer is left (`scheduler::idle_reads_nothing`).
+#[test]
+fn nothing_due_asks_for_no_time() {
+    let tasks = (0..200)
+        .map(|i| todo(i, "Call Ana", Some((14 + (i / 60) as u8, (i % 60) as u8))))
+        .collect();
+    let mut mac = Mac::new(tasks, Vec::new(), at(9, 0));
+    mac.set(|c| c.away = false);
+    assert_eq!((mac.up.len(), mac.again), (0, None));
+}
