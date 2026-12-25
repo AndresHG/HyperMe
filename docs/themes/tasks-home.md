@@ -72,7 +72,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   Linear") and the marks as proposed, "Sí, así vale" (20 December 2026, through the coordinator).
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
   [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
-  first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run; the
+  first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run;
   Remind me later is built in Home and the quick panel (3a, 3b), not yet run on a Mac, and the alert's own
   choices and the voice are not;
   so are the reading, storage and rules of Google's reminders (6a), whose card is still to do; the rest
