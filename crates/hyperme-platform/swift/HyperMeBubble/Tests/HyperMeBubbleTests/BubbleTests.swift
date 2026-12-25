@@ -1142,12 +1142,12 @@ final class BubbleTests: XCTestCase {
         XCTAssertNil(controller.state.label)
         hmBubbleSetRing(true, false)
         hmBubbleSetSheetOpen(true, 3)
-        hmBubbleSetActivity(2)
+        hmBubbleSetActivity(2, 0, 0, 0, 0)
         XCTAssertTrue(controller.state.ringOn)
         XCTAssertTrue(controller.state.sheetOpen)
         XCTAssertEqual(controller.state.sheetSide, .upRight)
         XCTAssertEqual(controller.state.activity, .working)
-        hmBubbleSetActivity(9)
+        hmBubbleSetActivity(9, 0, 0, 0, 0)
         XCTAssertEqual(controller.state.activity, .working, "an unknown activity is ignored")
     }
 }

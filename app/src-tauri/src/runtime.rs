@@ -1366,6 +1366,27 @@ static BUBBLE_LISTENING: AtomicBool = AtomicBool::new(false);
 /// only while it is hands-free (review of PR 515).
 static BUBBLE_SHOWS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
 
+/// The black pill of the recording that runs (spec 1364). Its lock is held while its command is
+/// queued, so an activity and a move reach the main thread in the order they were decided.
+static RECORDING_PILL: Mutex<crate::native_bubble::RecordingPill> =
+    Mutex::new(crate::native_bubble::RecordingPill::new());
+
+/// Hyper was put at `spot`: while a dictation records, its pill goes there too (spec 1364, R-8).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn pill_moved(app: &AppHandle, spot: crate::native_bubble::Spot) {
+    let mut pill = RECORDING_PILL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let Some((activity, rect)) = pill.moved(spot) else {
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        crate::native_bubble::mac::with_native(|b| {
+            hyperme_platform::native_bubble::Bubble::set_activity(b, activity, Some(rect));
+        });
+    });
+}
+
 /// The activity last applied to the native bubble, `None` before any.
 pub fn bubble_activity_now() -> Option<hyperme_platform::native_bubble::Activity> {
     hyperme_platform::native_bubble::Activity::from_raw(BUBBLE_SHOWS.load(Ordering::SeqCst))
@@ -1395,6 +1416,12 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
     if activity != Activity::Idle {
         crate::bubble::mac::dismiss(app);
     }
+    // Spec 1364 R-8: decided here, off the main thread, and sent with the activity.
+    let open = activity.listens() && pill::stays(lock(app).view.as_ref().map(|v| v.kind));
+    let mut recording = RECORDING_PILL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let rect = recording.activity(activity, crate::native_bubble::mac::spot(), open);
     // Checked on the main thread, where activities reach Swift in order: a held-back idle
     // that a newer activity overtook on its way is dropped there; an immediate send always
     // applies (reviews of PR 462).
@@ -1407,7 +1434,7 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
             BUBBLE_LISTENING.store(activity.listens(), Ordering::SeqCst);
             BUBBLE_SHOWS.store(activity as u8, Ordering::SeqCst);
             crate::native_bubble::mac::with_native(|b| {
-                hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
+                hyperme_platform::native_bubble::Bubble::set_activity(b, activity, rect);
             });
         });
     };
