@@ -140,12 +140,13 @@ fn setup(store: Arc<SqliteTaskStore>, at: UtcDateTime, feeds: Feeds, fail: bool)
             alerts: Arc::new(Alerts::new(store.clone())),
             clock: FixedClock(at),
             rules: DayRules::default(),
-            syncer: FakeSyncer {
+            syncer: Arc::new(FakeSyncer {
                 store,
                 feeds,
                 fail,
                 calls: Arc::clone(&calls),
-            },
+            }),
+            syncs: Arc::default(),
             ui: ui.clone(),
         },
         ui,
@@ -186,6 +187,60 @@ fn sync_job() -> Job {
 
 fn block_on<F: Future>(f: F) -> F::Output {
     tauri::async_runtime::block_on(f)
+}
+
+/// A sync as the scheduler runs it: its reading, then what the app does with its end.
+fn run_sync(s: &mut Setup, job: &Job) -> Result<(), String> {
+    let outcome = block_on(s.runner.sync(job));
+    block_on(s.runner.synced(job, outcome))
+}
+
+/// Spec 1291, AC-6 (section 5): a sync that blocks its thread, as a Keychain question does, holds
+/// up neither the scheduler that waits for it nor the end of its time. The next one waits for it
+/// all the same, so no more than one thread is ever blocked (review of PR 1339).
+#[test]
+fn a_sync_that_blocks_its_thread_holds_nothing_up() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+    #[derive(Default)]
+    struct Blocks {
+        now: AtomicUsize,
+        most: AtomicUsize,
+        ended: AtomicUsize,
+    }
+    impl Syncer for Blocks {
+        async fn sync(&self, _: &str, _: &[String], _: UtcDateTime) -> Result<(), String> {
+            let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_secs(1));
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            self.ended.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn feeds(&self) -> Feeds {
+            Feeds::default()
+        }
+    }
+    let store = store("sync_blocks");
+    let blocks = Arc::new(Blocks::default());
+    let runner = DailyRunner {
+        store: store.clone(),
+        alerts: Arc::new(Alerts::new(store)),
+        clock: FixedClock(local(FRI, 9, 0)),
+        rules: DayRules::default(),
+        syncer: blocks.clone(),
+        syncs: Arc::default(),
+        ui: Arc::new(FakeUi::default()),
+    };
+    let began = Instant::now();
+    let limit = Duration::from_millis(100);
+    let first = runner.sync(&sync_job());
+    let ended = block_on(async { tokio::time::timeout(limit, first).await });
+    assert!(ended.is_err(), "still running");
+    assert!(began.elapsed() < Duration::from_millis(800));
+    block_on(runner.sync(&sync_job())).unwrap();
+    assert_eq!(blocks.ended.load(Ordering::SeqCst), 2);
+    assert_eq!(blocks.most.load(Ordering::SeqCst), 1, "one at a time");
 }
 
 /// AC-7 (app half), R-13: the roll-over job rolls yesterday's open task into today with a
@@ -270,7 +325,7 @@ fn without_a_mail_feed_the_card_counts_no_mail() {
     };
     let mut s = setup(store, at, feeds, false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&sync_job())).unwrap();
+    run_sync(&mut s, &sync_job()).unwrap();
     let cards = s.ui.cards.lock().unwrap();
     assert_eq!(cards[0].0.meetings, Part::Pending);
     assert_eq!(cards[0].0.mail_to_answer, Part::Ready(0));
@@ -287,7 +342,7 @@ fn a_sync_after_the_card_fills_in_the_meetings() {
     let at = local(FRI, 7, 40);
     let mut s = setup(store.clone(), at, calendar_feeds(), false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&sync_job())).unwrap();
+    run_sync(&mut s, &sync_job()).unwrap();
 
     assert_eq!(
         *s.calls.lock().unwrap(),
@@ -328,7 +383,7 @@ fn a_sync_saved_as_ok_makes_its_part_ready() {
 fn a_sync_before_the_card_only_refreshes_home() {
     let store = store("sync_first");
     let mut s = setup(store, local(FRI, 5, 0), calendar_feeds(), false);
-    block_on(s.runner.run(&sync_job())).unwrap();
+    run_sync(&mut s, &sync_job()).unwrap();
     assert!(s.ui.cards.lock().unwrap().is_empty());
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
 }
@@ -339,7 +394,7 @@ fn a_sync_before_the_card_only_refreshes_home() {
 fn a_failed_sync_is_returned_and_redraws_nothing() {
     let store = store("sync_fail");
     let mut s = setup(store, local(FRI, 9, 0), calendar_feeds(), true);
-    let result = block_on(s.runner.run(&sync_job()));
+    let result = run_sync(&mut s, &sync_job());
     assert_eq!(result, Err("no network".to_owned()));
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
     // Spec 232, R-17: Calendar hears the end even of a failed sync, so ⌘R is not blocked.
@@ -1308,6 +1363,7 @@ fn ac4a_the_jobs_never_build_a_model_request() {
             clock: _,
             rules: _,
             syncer: _,
+            syncs: _,
             ui: _,
         } = runner;
     };
@@ -1854,7 +1910,7 @@ fn the_card_has_a_mail_part_newest_first() {
     let store = mail_store("morning_mail_part", at);
     let mut s = setup(store, at, mail_feeds(), false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    run_sync(&mut s, &mail_sync_job()).unwrap();
     let cards = s.ui.cards.lock().unwrap();
     assert_eq!(cards[0].0.mail, Some(Part::Pending));
     let Some(Part::Ready(items)) = &cards[1].0.mail else {
@@ -1883,7 +1939,7 @@ fn the_cards_reply_link_names_the_threads_account() {
     store.upsert(&[sent_thread("google:personal", at)]).unwrap();
     let mut s = setup(store, at, mail_feeds(), false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    run_sync(&mut s, &mail_sync_job()).unwrap();
     let cards = s.ui.cards.lock().unwrap();
     let Some(Part::Ready(items)) = &cards[1].0.mail else {
         panic!("the mail part should be ready after the pull");
