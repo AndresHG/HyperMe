@@ -1516,6 +1516,16 @@ if ! grep -rqE '^\[\[(providers\.[a-z0-9-]+\.)?models\.agent\]\]' "$root/crates"
 else
   fail "no shipped file marks a model as fit for the agent"
 fi
+# only_searches takes the searches of the question and nothing else sent to Google.
+search='{"tool":"list_events","arguments":{"fullText":"Ana","startTime":"a","endTime":"b","orderBy":"startTimeDesc","pageSize":250}}'
+searches() { (setup agentsent > /dev/null; printf '%s\n' "$@" | only_searches Ana 2); }
+if searches "$search" "${search/\"pageSize\"/\"pageToken\":\"1\",\"pageSize\"}" \
+  && ! searches "$search" && ! searches "$search" "${search/Ana/Ana Ruiz, lunch}" \
+  && ! searches "$search" "${search/list_events/search_threads}" && ! searches "$search" "${search/\"orderBy\"/\"note\":\"x\",\"orderBy\"}"; then
+  pass "only_searches refuses other words, another tool, another argument and a missing page"
+else
+  fail "only_searches refuses other words, another tool, another argument and a missing page"
+fi
 # The agent's scenario reads as TOML, with a transcript for each press its tests make, and each of
 # its calls' arguments reads as JSON.
 agent_said=$(
@@ -1530,7 +1540,7 @@ print(len(s["speech"]["transcripts"]), len(s["commands"]), len(s["cleanup"]["rep
 EOF
 )
 presses=$(sed -n '/^agent_door_closed()/,/^# These tests run in three starts/p' "$root/scripts/rig-e2e-lib.sh" | grep -cE '! say_(next|over)')
-if [ "$agent_said" = "8 9 8" ] && [ "$presses" = 7 ]; then # one press is in a loop of two
+if [ "$agent_said" = "9 9 9" ] && [ "$presses" = 8 ]; then # one press is in a loop of two
   pass "the agent's start has its calls, its words and a transcript for each press"
 else
   fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"

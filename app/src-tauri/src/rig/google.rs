@@ -83,9 +83,6 @@ pub struct GoogleScript {
     pub tool: Option<String>,
     #[serde(default)]
     pub delay_ms: Option<u64>,
-    /// Spec 922 AC-18: the delay holds only the calls whose arguments hold this text.
-    #[serde(default)]
-    pub holding: Option<String>,
     /// The next N calls fail, with `fail_with` (`http_503`, the default, or `tool_error`).
     #[serde(default)]
     pub fail: Option<usize>,
@@ -232,6 +229,27 @@ pub fn add_reply(thread: &str) -> usize {
         .map_or(0, |(standin, _)| standin.add_reply(thread, at_ms))
 }
 
+/// Spec 922 AC-18: the calendar's searches (the reads with words; a sync has none) wait for
+/// [`release_searches`]. False without a stand-in.
+pub fn hold_searches() -> bool {
+    let running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    running.as_ref().is_some_and(|(standin, _)| {
+        standin.add_script(Script::Hold {
+            tool: "list_events".to_owned(),
+            holding: "fullText".to_owned(),
+        });
+        true
+    })
+}
+
+/// Lets go of what [`hold_searches`] holds.
+pub fn release_searches() {
+    let running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((standin, _)) = running.as_ref() {
+        standin.release();
+    }
+}
+
 /// The bearer token the stand-in knows the account `label` by; the keychain holds only its
 /// refresh token ([`StandIn::refresh_token`]), which refreshes to this one.
 fn access_token(label: &str) -> String {
@@ -311,7 +329,6 @@ fn apply(standin: &StandIn, script: &GoogleScript) -> Result<(), String> {
         standin.add_script(Script::Delay {
             tool,
             delay: Duration::from_millis(ms),
-            holding: script.holding.clone(),
         });
     } else if let Some(count) = script.fail {
         let how = match script.fail_with.as_deref() {

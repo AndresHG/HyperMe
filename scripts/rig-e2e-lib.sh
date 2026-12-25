@@ -53,13 +53,12 @@ tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 # #971: Chat answers in the question's language, in a start of its own (`lang`) whose cleanup
 # stand-in answers by the language its rules name.
 tests="$tests chat_answers_in_the_language_of_the_question"
-# Spec 922 AC-15, AC-16 (R-22, R-48): what is asked in the agent's chat never goes to Chat's model,
-# in the same start, whose switch is off.
-tests="$tests agent_follow_up_refused_when_off agent_switch_model_refused"
+# Spec 922 R-22: Switch model is refused in the agent's chat, in the same start.
+tests="$tests agent_switch_model_refused"
 # Spec 922 (slice 1c-3): the agent run in the app, in a start of its own (`agent`), in this order:
-# each spoken one takes the next transcript of AGENT_SPOKEN; the switch is off until the second, and
+# each spoken one takes the next transcript of AGENT_SPOKEN; the switch is off until the third, and
 # the model goes in the last.
-tests="$tests agent_door_closed agent_answers_from_calendar agent_cancel"
+tests="$tests agent_door_closed agent_follow_up_refused_when_off agent_answers_from_calendar agent_cancel"
 tests="$tests agent_first_answer_kept_when_replaced agent_door_typed agent_data_path"
 tests="$tests agent_partial_list agent_whole_day_question_asks_no_model agent_needs_model"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
@@ -670,9 +669,9 @@ EOF
 # agent_config <config.toml>: the rig's first config with what the agent needs before it may run
 # (spec 922, R-2, R-7, R-18): the Commands model with a measured score, since only such a one is
 # offered the door, and in [models.agent] a model the catalogue marks as fit, on the same stand-in.
-# The mark is in this file alone, made by a hosted run: no release holds it, and the shipped
-# catalogue marks no model. The switch is left as it ships, off. Fails when the config has not the
-# rig's own Commands model.
+# Nothing HyperMe ships sets the mark: the catalogue marks no model. A person can write it by hand
+# in their own config.toml, as this does. The switch is left as it ships, off. Fails when the
+# config has not the rig's own Commands model.
 agent_config() {
   local file=$1
   awk '
@@ -5350,7 +5349,7 @@ chat_answers_in_the_language_of_the_question() {
 }
 
 # agents_chat <slot>: a chat asked in English and then marked in the store as the agent's (spec 922,
-# R-22), since no model may run the agent yet; its id.
+# R-22), since the switch is off; its id.
 agents_chat() {
   local thread
   thread=$(chat_asks "$1" null "What is a leap year?")
@@ -5360,21 +5359,24 @@ agents_chat() {
   echo "$thread"
 }
 turns_of() { sql "SELECT group_concat(state || ':' || ifnull(message, ''), '|') FROM (SELECT state, message FROM chat_turns WHERE thread_id = $1 ORDER BY id)"; }
-# Spec 922 R-22, R-48: with the switch off, a follow-up in the agent's chat fails and says why, and
-# Chat's model gets nothing (its last rules are still the English question's).
+# Spec 922 AC-15, AC-16 (R-22, R-48): with the switch off, a follow-up in the agent's chat fails and
+# says why, and neither Chat's model nor the agent's gets anything. In the `agent` start before its
+# switch goes on: a model is fit there, so only the switch refuses it.
 agent_follow_up_refused_when_off() {
-  local t=agent_follow_up_refused_when_off thread why=""
+  local t=agent_follow_up_refused_when_off thread asked="" why=""
+  both_asked() { echo "$(asked_of rig-chat) $(asked_of rig-agent)"; }
   if ! thread=$(agents_chat agent1); then
     why="no chat to follow up"
   else
+    asked=$(both_asked)
     invoke agent2 chat_ask "{\"thread\":$thread,\"text\":\"¿Y cada cuánto hay uno?\"}"
     answer agent2 > /dev/null
     case "$(turns_of "$thread")" in
       "answered:|failed:"*"working things out is off"*) ;;
       *) why="the chat's turns: $(turns_of "$thread")" ;;
     esac
-    if [ -z "$why" ] && ! chat_rules_name "$english_rule" "$spanish_rule"; then
-      why="Chat's model was asked: rules sent $(rig_get /rig/system | jq -c '.["rig-chat"]' 2> /dev/null)"
+    if [ -z "$why" ] && { [[ ! "$asked" =~ ^[0-9]+\ [0-9]+$ ]] || [ "$(both_asked)" != "$asked" ]; }; then
+      why="a model was asked: Chat's and the agent's had $asked requests, now $(both_asked)"
     fi
   fi
   if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
@@ -5395,13 +5397,12 @@ agent_switch_model_refused() {
 
 # --- Spec 922, slice 1c-3: the agent, run in the app ----------------------------------------------
 
-# The `agent` start (scripts/rig-e2e.sh). Its account's name; how long its calendar takes over the
-# dentist, under the 8 s an account has; and what is said, a transcript a press, in the tests' order.
+# The `agent` start (scripts/rig-e2e.sh). Its account's name, and what is said, a transcript a press,
+# in the tests' order.
 AGENT_LABEL=diary
-AGENT_HELD_MS=7000
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
-AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, sort out the thing with the boxes"]'
+AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, what is on today?", "Hyper, sort out the thing with the boxes"]'
 # Two years back, as the agent's model is told to start; days that only a search reaches.
 AGENT_FROM=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(730))')
 AGENT_STEP="Looking at your calendar: Lucía Prado"
@@ -5415,6 +5416,7 @@ CHAT_HARBOUR_A="About twelve metres."
 AGENT_USED="Lunch with Lucía"
 AGENT_PAGE="https://calendar.google.com/calendar/event?eid=rig-lunch"
 AGENT_PART="There were more events than I saw."
+AGENT_DRAFT="Thursday at one works for me."
 # What the seed's events also hold, and the account's name and address: for no model (AC-16).
 AGENT_NEVER_SENT="lucia.prado@example.com
 Marta Soler
@@ -5430,7 +5432,8 @@ $AGENT_LABEL"
 # agent_script: the scenario's calls and words for this start. The Commands model gives the agent
 # what only the agent can answer; the agent's model looks once (`after = 0`) and then answers, with
 # a mark for what it used. A question's last user message holds its words; the first line that
-# fits answers, so a follow-up's comes before its question's.
+# fits answers, so a follow-up's comes before its question's, and a draft's, whose request holds
+# the chat's earlier turns, before all.
 agent_script() {
   local when words
   for when in "meet Lucía" "dentist" "morning run"; do
@@ -5448,6 +5451,7 @@ meet Lucía|Lucía Prado
 dentist|dentist
 morning run|Morning run
 EOF
+  printf '[[cleanup.replies]]\nsaid_has = "make it shorter"\ntext = "%s"\n' "$AGENT_DRAFT"
   # Only the agent's rules hold these words, so Chat's answer to the same question differs.
   while IFS='|' read -r when words; do
     printf '[[cleanup.replies]]\nsystem_has = "looking at their calendar"\nsaid_has = "%s"\ntext = "%s"\n' "$when" "$words"
@@ -5479,6 +5483,12 @@ agent_searches() {
   record | tail -n +"$(($1 + 1))" | jq -c --arg w "$2" \
     'select(.rpc == "tools/call" and .tool == "list_events" and .arguments.fullText == $w) | .arguments' 2> /dev/null
 }
+# only_searches <words> <n>: the calls read, {tool, arguments} a line, are <n> searches of the
+# calendar for exactly those words, with no argument but the ones a search has.
+only_searches() {
+  jq -se --arg w "$1" --argjson n "$2" 'length == $n and all(.[]; .tool == "list_events" and .arguments.fullText == $w
+    and (.arguments | keys - ["endTime", "fullText", "orderBy", "pageSize", "pageToken", "startTime"]) == [])' > /dev/null 2>&1
+}
 # turn_of <words>: the newest turn whose question holds them, "<thread> <the agent's: 0 or 1>
 # <state>:<message>".
 turn_of() {
@@ -5508,6 +5518,10 @@ agent_opened() {
   invoke agent_on settings_set '{"section":"commands","key":"work_it_out","value":true}'
   [ "$(answer agent_on | jq -r 'has("ok")' 2> /dev/null)" = true ]
 }
+# hold <searches|answers>: from now on the calendar's searches, or a model's answers to what a tool
+# found, wait for let_go; 30 s at the most, and the app gives an account 8 s and a request 20.
+hold() { [ "$(rig_post "/rig/hold/$1" | jq -r '.hold // empty' 2> /dev/null)" = "$1" ]; }
+let_go() { rig_post /rig/hold/off > /dev/null; }
 # say_next: a press of the dictation key, answered with this start's next transcript. The card
 # before it is closed first, since a question goes on in the thread of the card on screen.
 say_next() { clear_pill; say_over; }
@@ -5562,6 +5576,7 @@ agent_door_closed() {
 agent_answers_from_calendar() {
   local mark asked row thread why=""
   if ! agent_opened; then why="the switch was not saved: $(answer agent_on)"; fi
+  hold searches || why=${why:-"the calendar could not be held"}
   mark=$(record_count)
   if ! say_next; then
     why=${why:-"the press was not sent"}
@@ -5569,6 +5584,7 @@ agent_answers_from_calendar() {
     why="the card shows no step \"$AGENT_STEP\": $(pill_text)"
   elif [ -z "$why" ]; then
     shot pill agent-step
+    let_go
     if ! until_n 20 page_has pill "$AGENT_A"; then
       why="no answer on the card: $(pill_text)"
     elif ! until_n 5 used_shown pill "$AGENT_USED"; then
@@ -5576,6 +5592,7 @@ agent_answers_from_calendar() {
     fi
     shot pill agent-answer
   fi
+  let_go
   if [ -z "$why" ]; then
     row=$(used_row pill "$AGENT_USED")
     asked=$(agent_searches "$mark" "Lucía Prado" | jq -sc 'map([.orderBy, .pageToken])')
@@ -5617,11 +5634,13 @@ agent_answers_from_calendar() {
 }
 
 # AC-18 (R-13): the card closed while the calendar is being read stops the request: the turn is kept
-# as cancelled, and once the calendar would have answered, the agent's model has not been asked
-# again and the calendar not searched again. The live check does it with a real Esc.
+# as cancelled, and once the calendar answers, the agent's model is not asked again nor the calendar
+# searched again. live::agent_esc_cancels does it with a real Esc.
 agent_cancel() {
-  local mark agent why=""
+  local mark agent="" why=""
+  went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(agent_searches "$mark" dentist | grep -c .)" -gt 1 ]; }
   agent_opened || why="the switch was not saved"
+  hold searches || why=${why:-"the calendar could not be held"}
   mark=$(record_count)
   if ! say_next; then
     why=${why:-"the press was not sent"}
@@ -5635,29 +5654,34 @@ agent_cancel() {
     elif page_has pill "Looking at your calendar"; then
       why=${why:-"the card is still there: $(pill_text)"}
     fi
-    # As long as the calendar is held, and what would follow.
-    sleep $((AGENT_HELD_MS / 1000 + 3))
-    if ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; then
-      why=${why:-"the agent's model was asked after the close (${agent:-not read} before, $(asked_of rig-agent) after)"}
-    elif [ "$(agent_searches "$mark" dentist | grep -c .)" -gt 1 ]; then
-      why=${why:-"the calendar was searched again after the close"}
+    let_go
+    # What a request still going would do next, given 3 s to.
+    if ! is_number "$agent" || until_n 3 went_on; then
+      why=${why:-"it went on after the close: ${agent:-not read} requests to the agent's model before, $(asked_of rig-agent) after, $(agent_searches "$mark" dentist | grep -c .) searches"}
     elif ! turn_is "dentist visit" 1 "failed:Cancelled"; then
       why=${why:-"the turn ended after the close: $(turn_of "dentist visit")"}
     fi
   fi
+  let_go
   clear_pill
   report agent_cancel "$why"
 }
 
 # R-2: a second question said while the agent looks takes the card; the first answer goes on without
-# one and is in Chat, with what it used.
+# one and is in Chat, with what it used. The first's second request to the agent's model, with what
+# the calendar found, is held until the second question's turn is there.
 agent_first_answer_kept_when_replaced() {
-  local thread first why=""
+  local thread first agent why=""
   agent_opened || why="the switch was not saved"
+  hold answers || why=${why:-"the model could not be held"}
+  agent=$(asked_of rig-agent)
+  answer_held() { is_number "$agent" && [ "$(asked_of rig-agent)" = "$((agent + 2))" ]; }
   if ! say_next; then
     why=${why:-"the press was not sent"}
   elif ! until_n 40 page_has pill "Looking at your calendar: dentist"; then
     why=${why:-"the card shows no step: $(pill_text)"}
+  elif ! until_n 10 answer_held; then
+    why=${why:-"the agent's model was not asked a second time: ${agent:-not read} requests before, $(asked_of rig-agent) after"}
   fi
   # Said whatever came before, so the next test's press gets its own transcript.
   first=$(sql "SELECT max(id) FROM chat_turns")
@@ -5666,6 +5690,8 @@ agent_first_answer_kept_when_replaced() {
     why=${why:-"the second question was not asked: $(pill_text)"}
   elif ! turn_is "see the dentist" 1 "asking:"; then
     why=${why:-"the first had ended before the second was asked, so nothing was replaced: $(turn_of "see the dentist")"}
+  elif ! let_go; then
+    why=${why:-"the model could not be let go"}
   elif ! until_n 20 turn_is "see the dentist" 1 "answered:"; then
     why=${why:-"the first answer did not go on: $(turn_of "see the dentist")"}
   elif page_has pill "$AGENT_DENTIST_A"; then
@@ -5673,6 +5699,7 @@ agent_first_answer_kept_when_replaced() {
   elif ! page_has pill "leap year"; then
     why=${why:-"the second question lost its card: $(pill_text)"}
   fi
+  let_go
   if [ -z "$why" ]; then
     thread=$(turn_of "see the dentist")
     chat_page replaced "${thread%% *}"
@@ -5688,7 +5715,7 @@ agent_first_answer_kept_when_replaced() {
 # the ask box and on the Chat page, they open Chat and ask neither the router nor the agent; in a
 # mail's thread "make it shorter" is a draft's, and asks neither.
 agent_door_typed() {
-  local thread commands agent ask why=""
+  local thread commands agent ask draft_words=$AGENT_DRAFT why=""
   agent_opened || why="the switch was not saved"
   thread=$(chat_asks door null "$AGENT_ASK")
   if [ -z "$why" ] && [ "$(turn_of "Lucía Prado")" != "$thread 1 answered:" ]; then
@@ -5728,9 +5755,12 @@ agent_door_typed() {
 # AC-16 (R-18, R-22): a request, its follow-up and Regenerate each look and then answer. The agent's
 # model gets the events' titles, and never their guests, places, descriptions or links, nor the
 # account's name or address; every other model gets nothing that was read, and the logs hold none.
+# Google gets the two pages of each search and nothing else: those words, the days, the order and
+# the page. The app's own pulls run at launch and 30 minutes later, so none falls in here.
 agent_data_path() {
-  local agent thread bodies others part logs why=""
+  local mark agent thread bodies others part logs sent why=""
   agent_opened || why="the switch was not saved"
+  mark=$(record_count)
   agent=$(asked_of rig-agent)
   thread=$(chat_asks path null "$AGENT_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
@@ -5746,12 +5776,15 @@ agent_data_path() {
     bodies=$(bodies_of rig-agent "${agent:-0}")
     others=$(rig_get /rig/said | jq -c '.[] | to_entries[] | select(.key != "rig-agent") | .value[]' 2> /dev/null)
     logs=$(cat "$work/agent/logs"/* "$work/app.out" 2> /dev/null)
+    sent=$(record | tail -n +"$((mark + 1))" | jq -c 'select(.rpc == "tools/call") | {tool, arguments}' 2> /dev/null)
     if [ "$(grep -c . <<< "$bodies")" != 6 ]; then
       why="the agent's model got $(grep -c . <<< "$bodies") requests, not two each"
     elif [ "$(grep -cF "$AGENT_USED" <<< "$bodies")" != 3 ] || [ "$(grep -cF "Budget planning" <<< "$bodies")" != 3 ]; then
       why="what was read is not in each second request"
     elif [ -z "$others" ] || [ -z "$logs" ]; then
       why="the other models' requests or the logs were not read"
+    elif ! only_searches "Lucía Prado" 6 <<< "$sent"; then
+      why="Google got other than the six pages of its searches: $sent"
     fi
     while IFS= read -r part; do
       [ -z "$why" ] || break
@@ -5789,8 +5822,8 @@ agent_partial_list() {
   report agent_partial_list "$why"
 }
 
-# R-2a, R-3: with the door open, a question about the whole day still gets the day card, from what
-# the Mac holds: no model is asked, the Commands one neither.
+# R-2a, R-3: with the door open, a question about the whole day, typed or said, still gets the day
+# card, from what the Mac holds: no model is asked, the Commands one neither.
 agent_whole_day_question_asks_no_model() {
   local before asked why=""
   agent_opened || why="the switch was not saved"
@@ -5804,6 +5837,14 @@ agent_whole_day_question_asks_no_model() {
     why=${why:-"the day card does not show today's event: $(pill_text)"}
   elif [ -z "$before" ] || [ "$(rig_get /rig/requests | jq -cS . 2> /dev/null)" != "$before" ]; then
     why=${why:-"a model was asked (${before:-not read} before, $(rig_get /rig/requests) after)"}
+  fi
+  # Said whatever came before, so the next test's press gets its own transcript.
+  if ! say_next; then
+    why=${why:-"the press was not sent"}
+  elif ! until_n 40 page_has pill "Design review"; then
+    why=${why:-"said, the day card does not show today's event: $(pill_text)"}
+  elif [ -z "$before" ] || [ "$(rig_get /rig/requests | jq -cS . 2> /dev/null)" != "$before" ]; then
+    why=${why:-"said, a model was asked (${before:-not read} before, $(rig_get /rig/requests) after)"}
   fi
   clear_pill
   report agent_whole_day_question_asks_no_model "$why"
@@ -5902,12 +5943,14 @@ open_draft() {
   got=$(answer draft)
   if ! echo "$got" | jq -e 'has("ok")' > /dev/null 2>&1; then echo "Draft on task $id answered: $got"; fi
 }
-# pill_button <label>: the pill's page has that button, enabled.
+# pill_button <label>: the pill's page has that button, enabled. While the card holds the keys a
+# button also shows its key ("Close" and "esc"), which is no part of the label.
+pill_label="const label = b => [...b.childNodes].filter(n => n.nodeName !== 'KBD').map(n => n.textContent).join('').trim();"
 pill_button() {
-  [ "$(js pill "return [...document.querySelectorAll('button')].some(b => b.textContent.trim() === $(jq -n --arg t "$1" '$t') && !b.disabled)")" = true ]
+  [ "$(js pill "$pill_label return [...document.querySelectorAll('button')].some(b => label(b) === $(jq -n --arg t "$1" '$t') && !b.disabled)")" = true ]
 }
 press_pill() { # label
-  js pill "const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === $(jq -n --arg t "$1" '$t') && !b.disabled);
+  js pill "$pill_label const b = [...document.querySelectorAll('button')].find(b => label(b) === $(jq -n --arg t "$1" '$t') && !b.disabled);
     if (b) b.click(); return !!b" > /dev/null
 }
 # A Draft's preview is on the pill: the cleanup stand-in's words and its button (DraftPanel's
@@ -6302,8 +6345,8 @@ start_of() {
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
-    agent_follow_up_refused_when_off | agent_switch_model_refused) echo lang ;;
-    agent_door_closed | agent_answers_from_calendar | agent_cancel) echo agent ;;
+    agent_switch_model_refused) echo lang ;;
+    agent_door_closed | agent_follow_up_refused_when_off | agent_answers_from_calendar | agent_cancel) echo agent ;;
     agent_first_answer_kept_when_replaced | agent_door_typed | agent_data_path) echo agent ;;
     agent_partial_list | agent_whole_day_question_asks_no_model | agent_needs_model) echo agent ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;

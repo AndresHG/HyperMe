@@ -964,6 +964,21 @@ focus_verdict() {
   [ "$faults" -eq 0 ]
 }
 
+# Spec 922 AC-18: <turn> is what turn_of says of the question a real Escape stopped, `<thread> 1
+# failed:Cancelled`; <before> and <after> are the requests the agent's model had at the Escape and
+# once the calendar had been let go.
+agent_esc_verdict() {
+  local turn=$1 before=$2 after=$3
+  case "$turn" in
+    *" 1 failed:Cancelled") ;;
+    *) echo "the turn is \"$turn\", not cancelled"; return 1 ;;
+  esac
+  if ! is_count "$before" || [ "$before" -lt 1 ] || [ "$after" != "$before" ]; then
+    echo "the agent's model had \"$before\" requests at the Escape and \"$after\" after it"
+    return 1
+  fi
+}
+
 # AC-30: the field holds the dictated text exactly <dictations> times (each landed once, none
 # twice), and the clipboard after the run is what it was before, which was readable.
 paste_verdict() {

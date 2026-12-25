@@ -1372,6 +1372,11 @@ expect 0 "#1191: both flick checks ok is green" flick_skips "ok history_flick_ke
 expect 1 "#1191: History's flick not measured is red" flick_skips "ok history_flick_keeps_place # SKIP not measured: no recording" "ok calendar_flick_settles"
 expect 1 "#1191: the calendar's flick not measured is red" flick_skips "ok history_flick_keeps_place" "ok calendar_flick_settles # SKIP not measured: no recording"
 
+expect 0 "922 AC-18: the turn cancelled and no request after the Escape is green" agent_esc_verdict "4 1 failed:Cancelled" 3 3
+expect 1 "922 AC-18: a request after the Escape is red" agent_esc_verdict "4 1 failed:Cancelled" 3 4
+expect 1 "922 AC-18: an answer after the Escape is red" agent_esc_verdict "4 1 answered:" 3 3
+expect 1 "922 AC-18: a count not read is red" agent_esc_verdict "4 1 failed:Cancelled" "" ""
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -1383,6 +1388,7 @@ verdict_for() {
     secure_field_is_silent) echo secure_verdict ;;
     native_look) echo look_verdict ;;
     agent_card_keeps_focus) echo focus_verdict ;;
+    agent_esc_cancels) echo agent_esc_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;

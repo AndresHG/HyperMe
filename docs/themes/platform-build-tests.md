@@ -571,10 +571,11 @@ them, since it fixes both.
 For Hyper as an agent (spec 922, slice 1c-3) the stand-ins answer in turn. A scenario's `[[commands]]` takes `after`, the tool
 results since the question, so one request gets a call, then another, then the words; `/rig/said` keeps what each request
 held. The Google stand-in's `list_events` honours `startTime`, `endTime`, `fullText`, `orderBy`, `pageSize` and
-`pageToken`; a seed's `events_a_page` makes pages of a small calendar, and a delay's `holding` holds one search and
-leaves the syncs alone. The start `agent` gets a model that may run the agent from `agent_config`, which edits the run's own
+`pageToken`; a seed's `events_a_page` makes pages of a small calendar. A test that acts in the middle of a
+request holds it instead of guessing a delay: `POST /rig/hold/searches` keeps the calendar's searches (not the syncs) and `/rig/hold/answers` a
+model's answers to what a tool found, until `/rig/hold/off`, 30 s at the most. The start `agent` gets a model that may run the agent from `agent_config`, which edits the run's own
 config between two launches, as `automatic_config` does: the shipped catalogue marks none, and `scripts/test-rig-e2e.sh` checks that.
-The live job's run 2g uses the same words, calendar and model (`live::agent_card_keeps_focus`).
+The live job's run 2g uses the same words, calendar and model (`live::agent_card_keeps_focus`, `live::agent_esc_cancels`).
 
 A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of the driver's reach (slice

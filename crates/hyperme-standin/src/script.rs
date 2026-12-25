@@ -10,14 +10,12 @@ use serde_json::{Value, json};
 /// One script on one tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Script {
-    /// Every call of `tool` waits this long before it is answered; with `holding`, only a call
-    /// whose arguments hold that text, so one search can be held and the syncs of the same tool
-    /// answered as usual (spec 922 AC-18).
-    Delay {
-        tool: String,
-        delay: Duration,
-        holding: Option<String>,
-    },
+    /// Every call of `tool` waits this long before it is answered.
+    Delay { tool: String, delay: Duration },
+    /// Every call of `tool` whose arguments hold `holding` waits until
+    /// [`crate::StandIn::release`], [`HOLD_LIMIT`] at the most: a search can be held as long as a
+    /// test needs, and the syncs of the same tool are answered as usual (spec 922 AC-18).
+    Hold { tool: String, holding: String },
     /// The next `count` calls of `tool` fail, as `how` says.
     Fail {
         tool: String,
@@ -41,6 +39,10 @@ pub enum Script {
         count: usize,
     },
 }
+
+/// The longest a [`Script::Hold`] keeps a call, so a test that failed before it let go never hangs
+/// a run.
+pub const HOLD_LIMIT: Duration = Duration::from_secs(30);
 
 /// How a scripted failure fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,22 +79,25 @@ impl Scripts {
         self.list.push(script);
     }
 
-    /// The delay scripted on this call of `tool`, if any.
-    pub(crate) fn delay(&self, tool: &str, args: &Value) -> Option<Duration> {
+    /// The delay scripted on `tool`, if any.
+    pub(crate) fn delay(&self, tool: &str) -> Option<Duration> {
         self.list.iter().find_map(|s| match s {
-            Script::Delay {
-                tool: t,
-                delay,
-                holding,
-            } if t == tool
-                && holding
-                    .as_ref()
-                    .is_none_or(|text| args.to_string().contains(text.as_str())) =>
-            {
-                Some(*delay)
-            }
+            Script::Delay { tool: t, delay } if t == tool => Some(*delay),
             _ => None,
         })
+    }
+
+    /// Whether this call of `tool` is held.
+    pub(crate) fn held(&self, tool: &str, args: &Value) -> bool {
+        self.list.iter().any(|s| {
+            matches!(s, Script::Hold { tool: t, holding }
+                if t == tool && args.to_string().contains(holding.as_str()))
+        })
+    }
+
+    /// Lets go of every held call, and holds none from now on.
+    pub(crate) fn release(&mut self) {
+        self.list.retain(|s| !matches!(s, Script::Hold { .. }));
     }
 
     /// Whether this call of `tool` gets HTTP 503; counts it when it does.

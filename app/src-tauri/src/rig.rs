@@ -542,10 +542,32 @@ pub fn keep_pasting() -> Duration {
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
 static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Spec 922: while on, a model's request that holds a tool's result for its question is counted and
+/// then waits for its answer (`POST /rig/hold/answers`, `/rig/hold/off`), so a test acts while a
+/// request is under way, however fast or slow the runner is.
+static HOLD_ANSWERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The longest an answer is held, so a test that failed before it let go never hangs a run.
+const HOLD_ANSWERS_MAX: Duration = Duration::from_secs(30);
+
+/// Returns once [`HOLD_ANSWERS`] is off, or after [`HOLD_ANSWERS_MAX`].
+async fn answers_let_go() {
+    let limit = tokio::time::Instant::now() + HOLD_ANSWERS_MAX;
+    while HOLD_ANSWERS.load(std::sync::atomic::Ordering::SeqCst)
+        && tokio::time::Instant::now() < limit
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
 /// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
+/// - `POST /rig/hold/<searches|answers|off>` (spec 922): the calendar's searches wait
+///   ([`google::hold_searches`]), or a model's answers to what a tool found do ([`HOLD_ANSWERS`]);
+///   `off` lets go of both. 202, `{"hold": …}`; 409, with null, for searches with no Google
+///   stand-in.
 /// - `POST /rig/panels-key/<native|pill|off>`: the rig says that panel is key in place of
 ///   AppKit, or AppKit answers again ([`PANELS_KEY`], issue 561). 202, `{"panels_key": …}`.
 /// - `POST /rig/hold-main/<ms>` (#1266): the next paste holds the app's main thread that long, once
@@ -747,6 +769,23 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             status,
             json!({"thread": thread, "accounts": accounts}).to_string(),
         ));
+    }
+    if let Some(what) = line
+        .strip_prefix("POST /rig/hold/")
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|what| ["searches", "answers", "off"].contains(what))
+    {
+        let mut held = true;
+        match what {
+            "searches" => held = google::hold_searches(),
+            "answers" => HOLD_ANSWERS.store(true, std::sync::atomic::Ordering::SeqCst),
+            _ => {
+                HOLD_ANSWERS.store(false, std::sync::atomic::Ordering::SeqCst);
+                google::release_searches();
+            }
+        }
+        let status = if held { "202 Accepted" } else { "409 Conflict" };
+        return Some((status, json!({"hold": held.then_some(what)}).to_string()));
     }
     // Issue #1138: someone at GitHub opens a closed issue again (`github::reopen`), seen at the
     // app's next pull. 202 when the stand-in's seed held it closed; 404 otherwise.
@@ -1692,6 +1731,9 @@ mod stand_ins {
                 )
             }
         };
+        if holds_a_result(&request) {
+            super::answers_let_go().await;
+        }
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
@@ -1789,18 +1831,25 @@ mod stand_ins {
             .iter()
             .filter_map(|t| t["function"]["name"].as_str())
             .collect();
-        let messages = body["messages"].as_array()?;
-        let asked = messages.iter().rposition(|m| m["role"] == "user")?;
-        let said = messages[asked]["content"].as_str()?;
-        let results = messages[asked..]
-            .iter()
-            .filter(|m| m["role"] == "tool")
-            .count();
+        let (said, results) = asked(&body)?;
         super::scenario()?.commands.iter().find(|c| {
             offered.contains(&c.tool.as_str())
                 && said.contains(&c.when)
                 && c.after.is_none_or(|after| after == results)
         })
+    }
+
+    /// The last user message of a request, and how many tool results follow it.
+    fn asked(body: &Value) -> Option<(&str, usize)> {
+        let messages = body["messages"].as_array()?;
+        let at = messages.iter().rposition(|m| m["role"] == "user")?;
+        let after = messages[at..].iter().filter(|m| m["role"] == "tool");
+        Some((messages[at]["content"].as_str()?, after.count()))
+    }
+
+    /// Whether the request holds what a tool found for its question ([`super::HOLD_ANSWERS`]).
+    fn holds_a_result(request: &str) -> bool {
+        body(request).is_some_and(|body| asked(&body).is_some_and(|(_, results)| results > 0))
     }
 
     /// Whether the request's JSON body asks for a stream.
@@ -2541,6 +2590,19 @@ reasoning = ["off"]
             assert_eq!(answer("the harbour", 2).await, text);
             assert_eq!(answer("the tide", 0).await, r#"{"n":3}"#);
             assert_eq!(answer("the tide", 1).await, r#"{"n":3}"#);
+            // Held, only what comes after a tool's result waits, until the test lets go.
+            let hold = |what: &str| {
+                let line = format!("POST /rig/hold/{what} HTTP/1.1\r\n\r\n");
+                panel_request(&line, None).map(|(status, _)| status)
+            };
+            assert_eq!(hold("answers"), Some("202 Accepted"));
+            assert_eq!(answer("the harbour", 0).await, r#"{"n":1}"#);
+            let mut held = std::pin::pin!(answer("the harbour", 2));
+            let early = tokio::time::timeout(Duration::from_millis(300), &mut held).await;
+            assert!(early.is_err());
+            assert_eq!(hold("off"), Some("202 Accepted"));
+            assert_eq!(held.await, text);
+            assert_eq!(hold("nothing"), None);
         });
     }
 

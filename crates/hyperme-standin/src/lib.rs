@@ -640,6 +640,11 @@ impl StandIn {
         self.seen.lock().unwrap().scripts.add(script);
     }
 
+    /// Answers the calls [`Script::Hold`] holds, and takes those scripts away.
+    pub fn release(&self) {
+        self.seen.lock().unwrap().scripts.release();
+    }
+
     /// Answers the next `n` requests with HTTP 503.
     pub fn fail_next(&self, n: usize) {
         self.seen.lock().unwrap().fail_next = n;
@@ -789,8 +794,16 @@ async fn answer(
     if message["method"] == "tools/call"
         && let Some(tool) = message["params"]["name"].as_str()
     {
-        let args = &message["params"]["arguments"];
-        let delay = seen.lock().unwrap().scripts.delay(tool, args);
+        let held = || {
+            let args = &message["params"]["arguments"];
+            seen.lock().unwrap().scripts.held(tool, args)
+        };
+        let limit = tokio::time::Instant::now() + script::HOLD_LIMIT;
+        while held() && tokio::time::Instant::now() < limit {
+            marks.set_scripted();
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let delay = seen.lock().unwrap().scripts.delay(tool);
         if let Some(delay) = delay {
             marks.set_scripted();
             tokio::time::sleep(delay).await;

@@ -1365,13 +1365,26 @@ async fn run_check(
         let after = tomorrow.next_day().unwrap_or(tomorrow);
         let end = after.midnight().assume_utc();
         let two_years_back = tomorrow - Duration::days(730);
-        let mut found = true;
+        // An event the pull does not list is not looked for by words.
+        let mut found = found;
         for from in [two_years_back, tomorrow] {
-            let range = (from, end);
-            let words = Some(CHECK_WORDS);
-            found &= sync::search_events(&calendar, account, events, words, range, now, &Utc)
-                .await
-                .is_ok_and(|list| list.events.iter().any(|f| f.event.id == id));
+            // Google's index of words may come after the event itself: asked again a few times.
+            for wait in [0, 2, 4, 8] {
+                if !found {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                let range = (from, end);
+                let words = Some(CHECK_WORDS);
+                let listed =
+                    sync::search_events(&calendar, account, events, words, range, now, &Utc)
+                        .await
+                        .is_ok_and(|list| list.events.iter().any(|f| f.event.id == id));
+                if listed {
+                    break;
+                }
+                found = wait < 8;
+            }
         }
         step(&mut out, "event found by its words, in both orders", found);
         let marked = seeder

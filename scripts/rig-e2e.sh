@@ -142,8 +142,8 @@ finish() {
 # quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Spec 922's `agent`, no timed press: its
 # config gets a model that may run the agent after its first launch (agent_config); its tests press
 # in the order of AGENT_SPOKEN, one transcript a press; the models' calls and words are the lib's
-# (agent_script), and its calendar is rig/google/agent.toml, whose searches are answered late
-# enough for a step to be read. Every start scripts the two add_tasks calls of #1027.
+# (agent_script), and its calendar is rig/google/agent.toml; a test that reads a step holds the
+# calendar or the model until it has (hold, let_go). Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead label
   if [ "$1" != main ]; then
@@ -308,10 +308,6 @@ scenario() {
       printf '[[google.scripts]]\ntool = "list_events"\napproval = 1\naccount = "work"\n'
       ;;
     esac
-    if [ "$1" = agent ]; then
-      printf '[[google.scripts]]\ntool = "list_events"\nholding = "Lucía"\ndelay_ms = 1500\n'
-      printf '[[google.scripts]]\ntool = "list_events"\nholding = "dentist"\ndelay_ms = %s\n' "$AGENT_HELD_MS"
-    fi
     if [ "$1" = slow ]; then
       printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
     fi

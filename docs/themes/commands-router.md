@@ -163,7 +163,7 @@ Not here: the tools a command calls on a connector
 - The engine is given back once the agent's request is stored (`questions::Kept::goes_on`): a dictation records and pastes while it works. A card in its place lets
   the answer end in Chat (`chats::replace_card_answer`); closing the card stops it (`chats::cancel_card_answer`). Chat's own answers keep the engine as before.
 - A machine runs the agent in the app: the end-to-end start `agent` (`scripts/rig-e2e.sh`; its words and calls are `agent_script`, its calendar `rig/google/agent.toml`) and
-  `live::agent_card_keeps_focus`. A new read or a new way in gets its test there. No model gets the fit mark before these are green on a Mac.
+  `live::agent_card_keeps_focus` and `live::agent_esc_cancels`. A new read or a new way in gets its test there. No model gets the fit mark before these are green on a Mac.
 - The agent runs only on a model whose prices the catalogue has, since its 25 cent stop cannot work without them (spec 922, R-47).
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order

@@ -315,30 +315,30 @@ async fn list_events_searches_orders_and_pages_as_the_app_asks() {
     }
 }
 
-/// Spec 922 AC-18, the stand-in's part: a delay that names words holds only the calls that ask
-/// for them; the calendar's other reads are answered at once.
+/// Spec 922 AC-18, the stand-in's part: a hold keeps only the calls whose arguments hold its text,
+/// until the test lets go; the calendar's other reads are answered at once.
 #[tokio::test]
-async fn a_delay_can_hold_one_search_only() {
+async fn a_search_is_held_until_it_is_let_go() {
     let standin = standin().await;
-    standin.add_script(Script::Delay {
+    standin.add_script(Script::Hold {
         tool: "list_events".to_owned(),
-        delay: Duration::from_millis(1500),
-        holding: Some("review".to_owned()),
+        holding: "fullText".to_owned(),
     });
     let calendar = server("calendar", &standin.calendar_url(), TOKEN);
     let allow = ["list_events".to_owned()];
-    for (words, held) in [("standup", false), ("review", true)] {
-        let start = tokio::time::Instant::now();
-        calendar
-            .call_tool("list_events", args(json!({"fullText": words})), &allow)
+    calendar
+        .call_tool("list_events", args(json!({"pageSize": 1})), &allow)
+        .await
+        .unwrap();
+    let search = calendar.call_tool("list_events", args(json!({"fullText": "review"})), &allow);
+    let mut search = std::pin::pin!(search);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut search)
             .await
-            .unwrap();
-        assert_eq!(
-            start.elapsed() >= Duration::from_millis(1500),
-            held,
-            "{words}"
-        );
-    }
+            .is_err()
+    );
+    standin.release();
+    search.await.unwrap();
     assert_eq!(
         lines_of(&standin, "list_events"),
         [(200, false), (200, true)]
@@ -669,7 +669,6 @@ async fn scripts_change_only_their_tool() {
     standin.add_script(Script::Delay {
         tool: "get_thread".to_owned(),
         delay: Duration::from_millis(2000),
-        holding: None,
     });
     standin.add_script(Script::Fail {
         tool: "list_events".to_owned(),
