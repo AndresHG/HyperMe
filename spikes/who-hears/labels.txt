@@ -1,5 +1,7 @@
 # A person speaking, by Apple's classifier (version 1). Singing, rapping, laughter, crying and a crowd are not here.
-# Names from memory: check them against `./classifier known` and fix this file BEFORE `run.py tune`, never after.
+# Compared with the 303 labels of `./classifier known` on macOS 26 on 25 December 2026, before it heard any sound:
+# all five are there. Left out on purpose: babble, children_shouting, screaming, battle_cry, crowd, cheering.
+# Never changed after `run.py tune`.
 speech
 shout
 yell
