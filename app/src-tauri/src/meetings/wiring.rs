@@ -14,10 +14,12 @@ use hyperme_core::meeting_steps::{Pieces, Steps, StepsHost};
 use hyperme_core::meeting_store::{MeetingId, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::call_sense::macos::{MacCallSense, now};
-use hyperme_platform::meeting_capture::{self, Dictating};
+use hyperme_platform::meeting_capture::Dictating;
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
-use hyperme_platform::meeting_loop::{self, Awake, Inbox, Waiting};
-use hyperme_platform::meeting_reader::{self, macos::AppleReader};
+use hyperme_platform::meeting_loop::{self, Awake, Waiting};
+use hyperme_platform::meeting_reader;
+#[cfg(not(feature = "rig"))]
+use hyperme_platform::meeting_reader::macos::AppleReader;
 use hyperme_platform::meeting_store::SqliteMeetingStore;
 use hyperme_platform::power::KeepAwake;
 use hyperme_platform::presence::{user_name, watch_leaving};
@@ -31,17 +33,30 @@ use super::mac::{Meetings, changed, dictating, run_after, store};
 /// What records, once it is built. With none, every yes is refused and no sign can show.
 type Capture = Box<dyn MeetingCapture + Send>;
 
-/// The real streams, which say what they hear to `news`; none before macOS 26, nor in a test or a
-/// `rig` build, which never open the microphone. This opens nothing: a yes does.
-fn capture(dictating: Dictating, news: &Inbox) -> Option<Capture> {
-    if cfg!(any(test, feature = "rig")) {
+/// The real streams, which say what they hear to `news`; none before macOS 26, nor in a test, which
+/// never opens the microphone. This opens nothing: a yes does.
+#[cfg(not(feature = "rig"))]
+fn capture(dictating: Dictating, news: &meeting_loop::Inbox) -> Option<Capture> {
+    if cfg!(test) {
         return None;
     }
     let news = news.clone();
-    meeting_capture::macos::capture(dictating, move |heard| {
+    hyperme_platform::meeting_capture::macos::capture(dictating, move |heard| {
         let _ = news.give(Input::Capture(heard));
     })
 }
+
+/// A rig build never opens the real ones, whatever its scenario says.
+#[cfg(feature = "rig")]
+use crate::rig::meeting::capture;
+
+/// What turns the sound into words.
+#[cfg(not(feature = "rig"))]
+fn reader() -> AppleReader {
+    AppleReader
+}
+#[cfg(feature = "rig")]
+use crate::rig::meeting::reader;
 
 /// What the steps need from the app.
 struct AppHost<R: Runtime> {
@@ -115,7 +130,7 @@ fn open<R: Runtime>(
         app: app.clone(),
         sound: sound.clone(),
     };
-    let steps = Arc::new(Steps::new(store.clone(), Arc::new(AppleReader), host));
+    let steps = Arc::new(Steps::new(store.clone(), Arc::new(reader()), host));
     let (inbox, waiting) = meeting_loop::inbox();
     // With nothing that records, the inbox has no other end from here on.
     let recording = dictating().and_then(|dictating| {
@@ -165,6 +180,8 @@ fn record<R: Runtime>(
     store: Arc<SqliteMeetingStore>,
 ) {
     // No recognizer listens during the call yet, so no rule about silence runs (spec, 12.1).
+    // A rig build must not listen to this Mac's calls once the real sensor is here: it needs the
+    // split that `capture` has, since the rig's routes say who uses the microphone.
     let sense = Arc::new(MacCallSense::of_this_mac());
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();

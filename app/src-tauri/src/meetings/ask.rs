@@ -22,7 +22,6 @@ use hyperme_core::meeting_store::{MeetingStore, StartedBy};
 use hyperme_core::schedule::Zone;
 use hyperme_platform::call_sense::macos::now;
 use hyperme_platform::meeting_sign::on_main;
-use hyperme_platform::paste::{Pasteboard, macos::MacPasteboard};
 use hyperme_platform::presence::{MacClock, mac_language};
 use tauri::menu::{Menu, MenuItem};
 use tauri::{AppHandle, Manager};
@@ -243,14 +242,14 @@ pub fn meetings_card_language(app: AppHandle, serial: u64) {
 
 /// Copy message: what tells the others, in the language of the card (R-20). `false` when that card
 /// has gone.
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
-pub fn meetings_copy_message(serial: u64) -> Result<bool, String> {
+pub async fn meetings_copy_message(serial: u64) -> Result<bool, String> {
     let message = state().asking.message(serial, now());
     let Some(message) = message else {
         return Ok(false);
     };
-    MacPasteboard.write_text(&message).map_err(|e| e.message)?;
+    crate::home::copy_text(&message).await?;
     Ok(true)
 }
 

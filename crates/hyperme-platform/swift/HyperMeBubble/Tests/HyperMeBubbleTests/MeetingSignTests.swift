@@ -51,6 +51,8 @@ final class MeetingSignTests: XCTestCase {
         XCTAssertFalse(sign.panel.canHide, "⌘H leaves it")
         XCTAssertFalse(sign.panel.isVisible)
         XCTAssertFalse(sign.shows)
+        // scripts/rig-e2e-lib.sh looks for it by this name.
+        XCTAssertEqual(sign.panel.title, "Meeting sign")
     }
 
     /// AC-5: while Rust says so it is above full-screen windows and slide shows, and under the menus of

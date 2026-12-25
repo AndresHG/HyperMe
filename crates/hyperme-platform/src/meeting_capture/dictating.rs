@@ -117,7 +117,7 @@ impl Dictating {
 
     /// A piece of the user's own side with what was dictated left out of it (R-23), by the moment
     /// each sample was made. `timed` says whether `from` is that moment, or only when it came.
-    pub(super) fn leave_out(&self, from: At, timed: bool, mut pcm: Vec<i16>) -> Vec<What> {
+    pub fn leave_out(&self, from: At, timed: bool, mut pcm: Vec<i16>) -> Vec<What> {
         let at = |place: usize| from + length_of(place as u64);
         let tail = if timed { TAIL } else { TAIL_UNSURE };
         let mut parts = Vec::new();

@@ -28,8 +28,14 @@ use hyperme_core::traits::{Error, ErrorKind};
 use serde::{Deserialize, Serialize};
 use time::Date;
 
-/// Shows the section when it is exactly `1`, as `HYPERME_NATIVE_PANEL` does its panel.
+/// Turns Meetings on, and only as [`switch_on`] says.
 pub const SWITCH: &str = "HYPERME_MEETINGS";
+
+/// Only an exact `1`: with anything else, nothing set too, nothing can record. Its own check and
+/// not the quick panel's, which is on by itself.
+pub fn switch_on(value: Option<&str>) -> bool {
+    value == Some("1")
+}
 
 /// One meeting in the list (R-49).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -929,7 +935,7 @@ mod mac {
     /// Whether the section shows. Read once: it does not change while HyperMe runs.
     pub fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| crate::quick_panel::switch_on(std::env::var(SWITCH).ok().as_deref()))
+        *ON.get_or_init(|| super::switch_on(std::env::var(SWITCH).ok().as_deref()))
     }
 
     /// What the dictation and the recording of a meeting tell each other (R-22, R-23); `None` while
@@ -1306,6 +1312,15 @@ mod tests {
             not_read: None,
             tried: vec![],
             tried_language: None,
+        }
+    }
+
+    /// R-1: with nothing set nothing of Meetings runs, whatever other switches do by themselves.
+    #[test]
+    fn meetings_are_off_unless_asked_for() {
+        assert!(switch_on(Some("1")));
+        for off in [None, Some(""), Some("0"), Some("true")] {
+            assert!(!switch_on(off), "{off:?}");
         }
     }
 
@@ -1799,6 +1814,16 @@ mod tests {
             call.has_sound = file;
             assert_eq!(page(&call, &config("cloud", ""), None).has_sound, there);
         }
+    }
+
+    /// AC-11 (R-20): Copy message copies as the rest of HyperMe does, which first drops what is still
+    /// to be put back on the clipboard. Written straight to it, the message could be undone a moment
+    /// later, and the user would paste what they had copied before.
+    #[test]
+    fn copy_message_copies_as_the_rest_of_the_app() {
+        let ask: String = include_str!("meetings/ask.rs").split_whitespace().collect();
+        assert!(ask.contains("crate::home::copy_text(&message).await?;"));
+        assert!(!ask.contains("Pasteboard"));
     }
 
     /// AC-19: what the store keeps of a call with one side missing and a gap in the other reaches

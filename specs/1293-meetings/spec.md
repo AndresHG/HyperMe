@@ -435,7 +435,7 @@ The hour's limits come from T-1 (3 to 7% for Apple's service, 150 to 230 MB, 1 t
 
 | Piece | What it does | Built in |
 | --- | --- | --- |
-| **Fake system sound** | An invented recording goes in where the tap comes out, with a script: a side that goes silent, a gap. *Me* uses the replay microphone that exists | Slice 1b, first |
+| **Fake streams** | Invented sound goes in where the streams come out, for both sides, *me* and the others, with a script: a phrase, a side that goes silent, a gap, a start that comes late | Slice 1b, first |
 | **Fake recognizer** | Gives scripted turns, a missing model, a refusal, a confidence for each language | Slice 1b, first |
 | **The rig's clock** | Hours pass in a moment. It is 1291's slice 1a; whichever comes first builds it | Slice 1a or 1291 |
 | **A small call app** | Takes and releases the microphone and plays sound on command. An extension of `rig/fixture` | Slice 1a, with `CallSense` |
@@ -457,11 +457,11 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 
 **Slice 1**
 
-- AC-2 (R-1, R-4): for every order of up to six events (card, yes, no, hang-up, second call in the same app and in another, keep going, restart, crash), capture is asked for only after an unused yes; and only one place in the code can make that value. [check: meeting::tests::no_capture_without_a_yes, e2e::meeting_needs_a_yes]
+- AC-2 (R-1, R-4): for every order of up to six events (card, yes, no, hang-up, second call in the same app and in another, keep going, restart, crash), capture is asked for only after an unused yes; and only one place in the code can make that value. [check: meeting::tests::no_capture_without_a_yes, e2e::meeting_needs_a_yes, e2e::close_on_the_card_is_a_no]
 - AC-3 (R-2): sound played before the yes, and with the card closed or left alone, is in no file and no row, and the outside witness sees no stream open. [check: live::nothing_recorded_before_yes]
 - AC-4 (R-3, R-52): an ↵ typed in another app as the card rises, within 30 s after a dictation, or on return to the Mac goes to that app and starts nothing; with "Call ended" up, ↵ and Esc go to that app and change nothing. [check: live::meeting_card_takes_no_stray_return]
 - AC-5 (R-7, R-8): the sign and the red icon show from the opening of the streams to their end, with Hyper hidden and in full screen too; nothing starts without the sign; when neither shows for 5 s without a break, or the app does not answer for 15 s, the recording stops, but not for a dark screen; a click opens the window and focus stays; Esc does not stop.
-  [check: live::recording_sign_is_always_there, e2e::no_sign_no_recording]
+  [check: live::recording_sign_is_always_there, e2e::a_whole_meeting, e2e::no_sign_no_recording]
 - AC-6 (R-12, R-13): the small call app hangs up: the card comes, and with no answer the outside witness sees no stream 32 s later; the words said after the hang-up are in no file, no row and no request, also when HyperMe is killed, stopped, locked or quit at second 20 of the 30. [check: live::stops_after_hang_up, e2e::words_after_hang_up_are_gone, e2e::killed_inside_the_hold]
 - AC-7 (R-12 to R-15): each row of R-12's table closes as written; "Keep going" joins the held part and the card returns after 10 minutes, and in a room each hour. By name: a noise filter that holds the microphone all day is not the app a Zoom meeting is bound to, also when nobody is speaking at the yes; a tab that had the microphone before the yes does not close the meeting by playing a video, and nothing before a real second call is deleted; a second call in the same browser while a tab plays music, during the hold and after "Keep going", is not recorded without a click; a lobby or tab that keeps the microphone brings the card by silence once somebody was heard, and closes by R-53 if nobody was; an app off the list hangs up; a listed app's call during a meeting bound to an app off the list closes that meeting, and is not recorded without a new yes; a silent browser tab with the microphone, beside a call in an app off the list, binds the meeting to none, also when the tab plays a video later; two listed calls with sound beside a third listed app in silence bind it to none;
   a meeting started before joining is bound on joining and goes on; a voice note during a call or in a room does not close it. [check: meeting::tests::closing_table, e2e::meeting_closes_by_itself, e2e::second_call_in_the_same_browser]
@@ -645,7 +645,7 @@ The architect read this order on 24 December 2026 and asked for nine changes, al
 
 | Need | What exists here | What is done |
 | --- | --- | --- |
-| Microphone | `microphone/mod.rs` picks the device and recovers; `replay.rs` | The choice of device is shared as it is. The recovery sends dictation's own events, so sharing it means changing the live dictation path: a pull request of its own, two reviews. A meeting has a stream of its own: dictation's pauses between uses. In tests, *me* comes from `replay.rs`; only the fake for system sound is new |
+| Microphone | `microphone/mod.rs` picks the device and recovers; `replay.rs` | The choice of device is shared as it is. The recovery sends dictation's own events, so sharing it means changing the live dictation path: a pull request of its own, two reviews. A meeting has a stream of its own: dictation's pauses between uses. In tests, both sides come from the fake streams (`fake_capture.rs`), not from `replay.rs` |
 | Sleep, wake, lock | `presence.rs` | Used as it is. Log out and another user's session are not heard there today: new work |
 | Knowing a call is on | Nothing. Spec 1291 plans `CallSense` | One piece for both (6.1) |
 | Sound files, repair, age and size limits | `history.rs` | They are private to the dictations' store. The writer, the repair and the limits are taken out into a piece of their own, with the rate and the numbers as parameters, and history uses it from then on: a change to dictation's code, with two reviews |

@@ -31,6 +31,8 @@ struct State {
     /// How many times the list was read, the failed ones too.
     lists: usize,
     listeners: BTreeMap<Option<ObjectId>, Tell>,
+    /// How many times each process was listened to.
+    listened: BTreeMap<ObjectId, usize>,
     /// macOS sends no notice.
     deaf: bool,
 }
@@ -96,7 +98,11 @@ impl AudioProcesses for Mac {
     }
 
     fn listen_to(&self, process: ObjectId, tell: Tell) -> Result<Listening, Refusal> {
-        self.with(|state| state.listeners.insert(Some(process), tell));
+        let old = self.with(|state| {
+            *state.listened.entry(process).or_default() += 1;
+            state.listeners.insert(Some(process), tell)
+        });
+        drop(old);
         Ok(Listening(self.clone(), Some(process)))
     }
 }
@@ -241,6 +247,13 @@ async fn the_reading_by_hand_is_the_one_by_notice() {
         let before = in_use(&noticed.borrow());
         for mac in [&hears, &deaf] {
             mac.with(|state| state.now = s(10 * (step as u64 + 1)));
+        }
+        // A reading takes its time first. The one under way may have the old time, so the change
+        // waits until it is over and another has begun.
+        for _ in 0..2 {
+            deaf.is_read_after(deaf.lists());
+        }
+        for mac in [&hears, &deaf] {
             change(mac);
         }
         let said = until(&mut noticed, |r| in_use(r) != before).await;
@@ -419,7 +432,14 @@ async fn a_restarted_service_is_read_anew() {
     until(&mut readings, nobody).await;
     mac.add(3, CHROME);
     mac.add(2, PLAYER);
+    let listened = || mac.with(|state| state.listened.get(&3).copied());
+    let before = listened();
     mac.notice(Notice::Restarted);
+    let end = Instant::now() + Duration::from_secs(5);
+    while listened() == before {
+        assert!(Instant::now() < end, "it listens again");
+        std::thread::yield_now();
+    }
     mac.set(
         3,
         Ok(Use {

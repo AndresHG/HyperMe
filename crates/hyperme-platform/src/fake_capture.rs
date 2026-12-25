@@ -2,7 +2,9 @@
 //! follows a script, on the time a test or the rig gives it. It keeps the trait's promises, its
 //! deadline among them, unless the script says otherwise.
 //!
-//! Each piece says when it was made ([`said_at`]), so a file shows which moments it holds.
+//! Each piece says when it was made ([`said_at`]), so a file shows which moments it holds. In the
+//! rig a side is quiet instead, and each phrase is one value ([`Act::Says`]), which
+//! [`crate::fake_reader`] turns back into its words.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -17,6 +19,10 @@ pub enum Act {
     /// The side gives only zeros, as system sound does when macOS refuses it.
     Zeros(Side),
     Sounds(Side),
+    /// A sound that is not a voice: there, and nearly nothing.
+    Quiet(Side),
+    /// This value for [`PHRASE`], and then as before.
+    Says(Side, i16),
     /// The user dictates: what this side gives is left out, until [`Act::Sounds`].
     Dictates(Side),
     /// Its frames stop, and nobody says so.
@@ -33,6 +39,9 @@ pub enum Act {
     /// What is asked for from now on gives its first frames after 2 seconds.
     Slow,
 }
+
+/// How long a phrase takes.
+pub const PHRASE: At = At::from_secs(1);
 
 /// The streams of one meeting.
 #[derive(Debug, Default)]
@@ -63,13 +72,17 @@ struct Streams {
     calls: BTreeMap<MeetingNo, Call>,
     /// The last meeting that asked for a stream.
     last: Option<MeetingNo>,
-    zeros: BTreeSet<Side>,
+    /// The value of every sample of a side that does not say when it was made.
+    flat: BTreeMap<Side, i16>,
+    /// The phrase a side says, and until when.
+    phrases: BTreeMap<Side, (i16, At)>,
     dictates: BTreeSet<Side>,
     waits: bool,
     clings: bool,
     slow: bool,
     asked: usize,
     answered_late: usize,
+    expired: usize,
     news: Vec<News>,
 }
 
@@ -104,11 +117,17 @@ impl FakeCapture {
         let now = s.now;
         match act {
             Act::Zeros(side) => {
-                s.zeros.insert(side);
+                s.flat.insert(side, 0);
+            }
+            Act::Quiet(side) => {
+                s.flat.insert(side, 1);
             }
             Act::Sounds(side) => {
-                s.zeros.remove(&side);
+                s.flat.remove(&side);
                 s.dictates.remove(&side);
+            }
+            Act::Says(side, value) => {
+                s.phrases.insert(side, (value, now + PHRASE));
             }
             Act::Dictates(side) => {
                 s.dictates.insert(side);
@@ -167,9 +186,10 @@ impl FakeCapture {
                 if from < *since || call.stuck.contains(&side) {
                     continue;
                 }
-                let value = match s.zeros.contains(&side) {
-                    true => 0,
-                    false => said_at(side, from),
+                let value = match (s.phrases.get(&side), s.flat.get(&side)) {
+                    (Some((phrase, until)), _) if from < *until => *phrase,
+                    (_, Some(flat)) => *flat,
+                    _ => said_at(side, from),
                 };
                 let samples = samples_in(to - from) as usize;
                 let what = if s.dictates.contains(&side) {
@@ -192,6 +212,7 @@ impl FakeCapture {
                     what: What::Lost,
                 }));
                 call.close();
+                s.expired += 1;
             }
         }
         std::mem::take(&mut s.news)
@@ -213,6 +234,11 @@ impl FakeCapture {
     /// How many starts macOS answered after their meeting had closed. Each was closed at once.
     pub fn answered_late(&self) -> usize {
         self.streams().answered_late
+    }
+
+    /// How many times the deadline closed the streams of a meeting, and not the recorder.
+    pub fn expired(&self) -> usize {
+        self.streams().expired
     }
 
     /// How many times a stream was asked for.
