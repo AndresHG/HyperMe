@@ -33,7 +33,7 @@ pub(crate) fn now() -> At {
 }
 
 /// Sends a reading with `app` using the microphone since `since`, or letting it go now.
-fn send(app: AppKey, since: Option<At>) {
+pub(super) fn send(app: AppKey, since: Option<At>) {
     READINGS.send_modify(|reading| {
         let mut apps = match &**reading {
             Reading::Apps(apps) => apps.clone(),
