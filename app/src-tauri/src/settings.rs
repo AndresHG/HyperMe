@@ -1490,7 +1490,7 @@ pub fn save_quick_panel_size_in(
         },
     };
     let text = serde_json::to_string(&file).map_err(std::io::Error::other)?;
-    crate::bubble_place::write_atomically(&dir.join(QUICK_PANEL_FILE), &text)
+    hyperme_core::safe_write::replace(&dir.join(QUICK_PANEL_FILE), text.as_bytes())
 }
 
 /// The quick panel's remembered size, read when it opens (spec 1049, 5.3).
