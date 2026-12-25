@@ -65,7 +65,8 @@ pub(crate) fn rebuild_once(db: &Connection) -> rusqlite::Result<bool> {
     if mark == REBUILT || !emptied {
         return Ok(false);
     }
-    // The same for the dictionary, which has no log: its file is written over in place.
+    // On a Mac, wait until the disk itself has each step. The dictionary has no log, so its file is
+    // written over in place.
     db.pragma_update(None, "fullfsync", "ON")?;
     let built = db.execute_batch("VACUUM");
     // Also after a failure: a half-written rebuild gives its space back.
