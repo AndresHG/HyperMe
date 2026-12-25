@@ -53,7 +53,7 @@ One look over all the places, this part's and the knowledge's, and one compariso
 Every text of every table of the two databases is read, not a list of columns: what is found in a row that can be offered is offered, and what is found anywhere else is named under "Stays". So a table added later is not passed over. An item is compared whole, not only the lines shown.
 
 - `history.sqlite3` (`secure_delete` on). Commands: known as the one that told it by the same heard words, since its Undo is cleared each midnight. Its dictation is found by `history_id` and offered like the others, also when the words are too short to look for; since the id of a deleted dictation is used again, only one that began before the command ended counts. Dictations: `transcript`, `first_text`, `instruction`, `original`, `message` and `text`, and the sound file. Chats: the question, the answer, `message` and the question's sound; a title goes only with its thread.
-- The samples' folder, each by its name in any of its files, so that one a stop deleted in part is offered too.
+- The samples' folder, each by its name in any of its files, and a recording that a stop left without its text, since nobody knows what it says. The text goes first and the record last, so one that could not be deleted whole is offered again.
 - The to-dos' database. That a deleted to-do stays in that file is a fault of today's app and is mended apart, in #1429. **Part 2 waits for it**, or the card would promise what is not so. A to-do that comes from GitHub, Linear or mail comes back with the next sync, so it is named and not offered. So are a mail's subject and first line, and an event's title.
 
 Never the words, by their design, and proven by the test of AC-8, which searches every file: the traces, the app's log, the crash notices, the dictionary.
@@ -83,5 +83,7 @@ Architect: CHANGE FIRST, 9 findings. Critic: FIX FIRST, 5. All are answered abov
 A critic of the code (FIX FIRST, 6) found that a line the user had written in went without its words being shown; that the same words of another, whose page was not there, were taken for this fact's; and that a line that came back after the one at home had gone left the words in the log for good.
 
 **Before part 2 is wired:** the command that asks to forget says the words too, so its own row and its dictation must keep none of them, or Forget leaves the copy it came to erase. What a recovery could not take away has to be said to the user; today it is dropped. When a page cannot be read then, the log is kept whole, and that has to be said too.
+
+A critic of part 2 (FIX FIRST, 5) found that a sample whose sound could not be deleted was offered no more; that words at the start of a line were missed in a file left half written; and that a to-do could change between the last look and its turn.
 
 **Left for later, as issues:** the fingerprint after a merge is undone; a log that can be added to and not replaced; forgetting a fact that is on no page and was not told again; fields of a newer version in a log line that is written anew.
