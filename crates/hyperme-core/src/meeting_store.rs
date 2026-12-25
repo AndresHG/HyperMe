@@ -431,7 +431,14 @@ pub trait MeetingStore: Send + Sync {
     /// meeting is recorded or read, or when it is gone. A reading that waited has failed, which
     /// [`Meeting::not_read`] says, and so has every step that waited for it when there is no other
     /// reading.
+    ///
+    /// The meeting is marked first, so that nobody reads half of it. After an error its files may
+    /// still be there: [`MeetingStore::finish_deletions`] tries again.
     fn remove_sound(&self, id: &MeetingId) -> Result<bool, Error>;
+    /// Tries again to delete the sound that should be gone and is still on the disk, also that of
+    /// deleted meetings; no other is touched. Answers with those whose sound went now. One that
+    /// fails does not stop the others.
+    fn finish_deletions(&self) -> Result<Vec<MeetingId>, Error>;
     /// Deletes everything of a meeting but its id and the date (R-42). Accepted to-dos stay.
     /// Running it twice does no harm. The wish is kept before anything goes: after an error the
     /// meeting is no longer read, shown or worked on, and the next launch deletes the rest. Only

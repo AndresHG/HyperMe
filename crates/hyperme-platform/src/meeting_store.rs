@@ -424,7 +424,7 @@ impl SqliteMeetingStore {
         // The rows before the sweep, which takes their words out of the file.
         let rows = store.finish_rows();
         let swept = sweep(&store.tasks.db());
-        for done in [rows, swept, store.finish_deletions()] {
+        for done in [rows, swept, store.finish_deletions().map(|_| ())] {
             if let Err(e) = done {
                 tracing::warn!("{e}");
             }
@@ -468,6 +468,13 @@ impl SqliteMeetingStore {
             .any(|path| std::fs::metadata(path).is_ok_and(|file| file.len() > HEADER_BYTES))
     }
 
+    /// Whether the folder of this meeting's sound is still there, for one whose sound should be
+    /// gone. What cannot be told counts as there: nobody may be told that it is gone when it is not.
+    pub fn sound_left(&self, id: &MeetingId) -> bool {
+        let folder = std::fs::symlink_metadata(self.sound.join(&id.0));
+        !matches!(folder, Err(e) if e.kind() == io::ErrorKind::NotFound)
+    }
+
     /// Runs `change` in one transaction.
     fn write<T>(
         &self,
@@ -493,7 +500,8 @@ impl SqliteMeetingStore {
     }
 
     /// Deletes the folder of a meeting whose sound should be gone. Any other is left alone.
-    fn delete_sound(&self, id: &str) -> Result<(), Error> {
+    /// `false` when there was nothing to delete.
+    fn delete_sound(&self, id: &str) -> Result<bool, Error> {
         let gone: bool = self
             .tasks
             .db()
@@ -505,11 +513,11 @@ impl SqliteMeetingStore {
             )
             .map_err(failed)?;
         if !gone {
-            return Ok(());
+            return Ok(false);
         }
         match std::fs::remove_dir_all(self.sound.join(id)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(e)),
-            _ => Ok(()),
+            done => Ok(done.is_ok()),
         }
     }
 
@@ -538,21 +546,6 @@ impl SqliteMeetingStore {
         let mut done = Ok(());
         for id in left {
             done = self.delete_row(&id).and(done);
-        }
-        done
-    }
-
-    /// Tries every folder, also after one that fails.
-    fn finish_deletions(&self) -> Result<(), Error> {
-        let mut done = Ok(());
-        let folders = match std::fs::read_dir(&self.sound) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            folders => folders.map_err(failed)?,
-        };
-        for folder in folders {
-            if let Some(id) = folder.map_err(failed)?.file_name().to_str() {
-                done = self.delete_sound(id).and(done);
-            }
         }
         done
     }
@@ -1317,6 +1310,26 @@ impl MeetingStore for SqliteMeetingStore {
         Ok(may_go)
     }
 
+    fn finish_deletions(&self) -> Result<Vec<MeetingId>, Error> {
+        let folders = match std::fs::read_dir(&self.sound) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            folders => folders.map_err(failed)?,
+        };
+        let mut went = vec![];
+        for folder in folders {
+            // One that cannot be listed now is there at the next look.
+            let Ok(folder) = folder else { continue };
+            let name = folder.file_name();
+            let Some(id) = name.to_str() else { continue };
+            match self.delete_sound(id) {
+                Ok(true) => went.push(MeetingId(id.to_owned())),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("the sound of a meeting is still there: {:?}", e.kind),
+            }
+        }
+        Ok(went)
+    }
+
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {
         // First the wish, alone: whatever fails after it, the meeting is not `HERE` any more, and
         // the next launch goes on with it.
@@ -1332,7 +1345,7 @@ impl MeetingStore for SqliteMeetingStore {
         // None waits for another: a folder that stays must not keep the words, nor a busy file the
         // sound.
         let sound = self.delete_sound(&id.0);
-        row.and(sweep(&self.tasks.db())).and(sound)
+        row.and(sweep(&self.tasks.db())).and(sound.map(|_| ()))
     }
 }
 

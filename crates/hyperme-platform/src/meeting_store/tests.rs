@@ -693,6 +693,85 @@ fn old_sound_is_deleted_and_nothing_else() {
     }
 }
 
+/// 1356 AC-1, AC-3: sound that could not be deleted is seen to be there still, and the next daily
+/// look deletes it, with HyperMe open all the time; so it does with what is left of a meeting that
+/// was deleted. The one being recorded, one that is kept and a folder that is nobody's stay.
+#[cfg(unix)]
+#[test]
+fn sound_that_stays_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    const DAYS_30: i64 = 30 * 24 * 60 * 60 * 1000;
+    // One that cannot be changed, and one that cannot even be looked into.
+    for (name, locked) in [("stays-500", 0o500), ("stays-000", 0o000)] {
+        let place = Place::new(name);
+        let [old, deleted] = [place.meeting(), place.meeting()];
+        place.read(&old, &[turn(TurnSide::Me, 0, 1_000, "words")]);
+        let unread = place.meeting();
+        let recorded = place.recorded(&[Step::Read]);
+        let nobodys = MeetingId("nobodys".into());
+        std::fs::create_dir_all(place.sound(&nobodys)).unwrap();
+        for id in [&old, &deleted, &unread, &recorded, &nobodys] {
+            std::fs::write(place.sound(id).join("me.wav"), [0u8; 100]).unwrap();
+        }
+        let lock = |mode| {
+            for id in [&old, &deleted] {
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(place.sound(id), mode).unwrap();
+            }
+        };
+        let sweep = |now_ms| delete_old_sound(&place.store, KeepSound::ThirtyDays, now_ms).unwrap();
+        let sound = |id| place.store.meeting(id).unwrap().unwrap().sound;
+
+        lock(locked);
+        assert!(place.store.delete(&deleted, 1).is_err());
+        let first = sweep(8_000 + DAYS_30);
+        let after_first = (sound(&old), place.store.sound_left(&old));
+        let second = sweep(8_000 + DAYS_30);
+        let after_second = place.store.sound_left(&old);
+        lock(0o700);
+        assert_eq!(
+            first,
+            std::slice::from_ref(&old),
+            "its page reads otherwise"
+        );
+        assert_eq!(after_first, (Sound::Gone, true));
+        assert!(second.is_empty() && after_second, "nothing changed");
+
+        let third = sweep(8_000 + DAYS_30);
+        assert!(third.contains(&old), "its page reads otherwise again");
+        assert!(!place.sound(&old).exists() && !place.sound(&deleted).exists());
+        assert!(!place.store.sound_left(&old));
+        assert_eq!(place.store.turns(&old).unwrap()[0].words(), "words");
+        for id in [&unread, &recorded] {
+            assert_eq!(sound(id), Sound::Kept);
+        }
+        for id in [&unread, &recorded, &nobodys] {
+            assert!(place.sound(id).join("me.wav").exists());
+        }
+        assert!(sweep(i64::MAX).is_empty(), "there is nothing left to do");
+    }
+}
+
+/// 1356 AC-1: before the first meeting there is no folder of sound, and nothing to say. One that
+/// cannot be looked into is an error, not "nothing left".
+#[cfg(unix)]
+#[test]
+fn a_folder_of_sound_that_cannot_be_read_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new("sound-root");
+    assert!(place.store.finish_deletions().unwrap().is_empty());
+
+    place.meeting();
+    let root = place.dir.join("meetings");
+    let lock = |mode| {
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    lock(0o000);
+    let looked = place.store.finish_deletions();
+    lock(0o700);
+    assert!(looked.is_err());
+}
+
 /// 1356 AC-3: a reading that began after somebody looked still keeps its sound.
 #[test]
 fn the_sound_stays_while_it_is_recorded_or_read() {
