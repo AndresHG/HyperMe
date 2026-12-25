@@ -24,16 +24,16 @@ pub use usage::DictationUsage;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use hyperme_core::config::{self, Retention};
 use hyperme_core::traits::{DictationId, EditRecord, Error, ErrorKind, History};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::wav_file::{self, HEADER_BYTES};
+
 const SAMPLE_RATE: u32 = 24_000;
-const HEADER_BYTES: u64 = 44;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// With history off, a failed dictation's audio waits this long for a retry (R-31).
 const FAILED_KEPT_MS: i64 = DAY_MS;
@@ -233,24 +233,6 @@ fn system_now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// A WAV header for `data_bytes` of 24 kHz mono PCM16.
-pub(crate) fn wav_header(data_bytes: u32) -> [u8; HEADER_BYTES as usize] {
-    let mut h = [0u8; HEADER_BYTES as usize];
-    h[0..4].copy_from_slice(b"RIFF");
-    h[4..8].copy_from_slice(&(36 + data_bytes).to_le_bytes());
-    h[8..16].copy_from_slice(b"WAVEfmt ");
-    h[16..20].copy_from_slice(&16u32.to_le_bytes());
-    h[20..22].copy_from_slice(&1u16.to_le_bytes()); // PCM
-    h[22..24].copy_from_slice(&1u16.to_le_bytes()); // mono
-    h[24..28].copy_from_slice(&SAMPLE_RATE.to_le_bytes());
-    h[28..32].copy_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
-    h[32..34].copy_from_slice(&2u16.to_le_bytes());
-    h[34..36].copy_from_slice(&16u16.to_le_bytes());
-    h[36..40].copy_from_slice(b"data");
-    h[40..44].copy_from_slice(&data_bytes.to_le_bytes());
-    h
-}
-
 impl SqliteHistory {
     /// Opens or creates the history in `dir`. Its first cleanup applies `chat`'s days before the
     /// size limit, so an expired thread goes before an older dictation would (issue 1185).
@@ -347,14 +329,10 @@ impl SqliteHistory {
     /// Closes the audio file, writes the WAV sizes and records the file's size.
     fn finalize(&mut self, id: DictationId) -> Result<(), Error> {
         self.writers.remove(&id);
-        let path = self.audio_path(id);
-        let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&path) else {
+        let Ok(mut file) = wav_file::reopen(&self.audio_path(id)) else {
             return Ok(());
         };
-        let len = file.metadata().map_err(error)?.len();
-        let data = u32::try_from(len.saturating_sub(HEADER_BYTES)).unwrap_or(u32::MAX);
-        file.seek(SeekFrom::Start(0)).map_err(error)?;
-        file.write_all(&wav_header(data)).map_err(error)?;
+        let len = wav_file::close(&mut file, SAMPLE_RATE).map_err(error)?;
         Self::sql(self.db.execute(
             "UPDATE dictations SET audio_bytes = ?2 WHERE id = ?1",
             params![id, len as i64],
@@ -648,9 +626,8 @@ impl History for SqliteHistory {
             params![now, app],
         ))?;
         let id = self.db.last_insert_rowid();
-        let mut file =
-            File::create(self.audio_path(id)).map_err(|e| error(format!("creating audio: {e}")))?;
-        file.write_all(&wav_header(0)).map_err(error)?;
+        let file = wav_file::create(&self.audio_path(id), SAMPLE_RATE)
+            .map_err(|e| error(format!("creating audio: {e}")))?;
         self.writers.insert(id, file);
         Ok(id)
     }
@@ -660,10 +637,7 @@ impl History for SqliteHistory {
             .writers
             .get_mut(&id)
             .ok_or_else(|| error("no dictation is recording"))?;
-        let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-        // Unbuffered: each frame reaches the OS at once, so a crash loses at most one frame.
-        file.write_all(&bytes)
-            .map_err(|e| error(format!("writing audio: {e}")))
+        wav_file::append(file, pcm).map_err(|e| error(format!("writing audio: {e}")))
     }
 
     fn done(
@@ -735,19 +709,7 @@ impl History for SqliteHistory {
     }
 
     fn audio(&self, id: DictationId) -> Result<Vec<i16>, Error> {
-        let mut file = File::open(self.audio_path(id))
-            .map_err(|e| error(format!("no audio for dictation {id}: {e}")))?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(error)?;
-        // The data runs to the end of the file, whatever the header says: a crash may have left
-        // the sizes unwritten.
-        let data = bytes.get(HEADER_BYTES as usize..).unwrap_or_default();
-        Ok(data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| i16::from_le_bytes(*b))
-            .collect())
+        Ok(wav_file::samples(&self.audio_wav(id)?))
     }
 
     fn app(&self, id: DictationId) -> Result<Option<String>, Error> {
