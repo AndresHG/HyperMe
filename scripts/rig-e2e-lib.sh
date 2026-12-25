@@ -77,6 +77,9 @@ tests="$tests the_could_not_start_card_opens_advanced"
 # Spec 12 AC-12 and AC-14: "Hyper, remember …", in a start of its own (`knowledge`) with
 # HYPERME_KNOWLEDGE on, in this order: the first makes the page the other two write on.
 tests="$tests remember_unknown_name remember_a_fact remember_something_private"
+# Spec 12 AC-57: a question in Chat teaches nothing with the switch off, and with it on puts a fact in
+# what waits; in the same start, in this order: the second turns it on and starts the app again.
+tests="$tests learning_is_off learn_from_a_question"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -1326,6 +1329,100 @@ a_setting_reaches_the_config() {
     not_ok "a_setting_reaches_the_config" "config.toml says: $(grep -E '^retention_days' "$work/data/config.toml" 2> /dev/null)"
   fi
   gone_home
+}
+
+# --- Learning from the user's questions (spec 12, AC-57) ---
+
+# The start's quiet time, in seconds (its scenario's learn_quiet_s), and what its questions say.
+LEARN_QUIET_S=10
+LEARN_OFF="runs the night shift"
+LEARN_FACT="leads the design team"
+# learn_sent: every request that asks a model for facts, one JSON string a line; fails when the rig
+# gave no answer.
+learn_sent() { rig_get /rig/said | jq -ec '[.[][][] | select(contains("save_facts"))] | (length, .[])' 2> /dev/null; }
+learn_count() { learn_sent | head -1; }
+learn_asked() { [ "$(learn_count)" -ge 1 ] 2> /dev/null; }
+# learn_question <fact>: asks about it in a chat of its own and waits for the answer.
+learn_question() {
+  local thread
+  invoke learn sheet_ask "{\"thread\":null,\"text\":\"Hyper, what is a good first week now that Alex Example $1?\"}"
+  thread=$(answer learn | jq -r '.ok.thread // empty' 2> /dev/null)
+  is_number "$thread" && until_n 15 learn_answered "$thread"
+}
+learn_answered() { [ "$(sql "SELECT count(*) FROM chat_turns WHERE thread_id = $1 AND state = 'answered'")" = 1 ]; }
+# learn_waiting <words>: how many facts wait for a yes, and how many of them say that.
+learn_waiting() {
+  sqlite3 "file:${data_dir:-$work/data}/knowledge.sqlite3?mode=ro" \
+    "SELECT count(*) || ' ' || coalesce(sum(instr(body, '$1') > 0), 0) FROM fact WHERE change IS NULL" 2> /dev/null
+}
+learn_waits() { [ "$(learn_waiting "$LEARN_FACT")" = "1 1" ]; }
+# learn_config <config.toml>: turns learning on, from now, with a model of its own on the stand-in.
+learn_config() {
+  cat >> "$1" << EOF
+
+# Spec 12, AC-57 (scripts/rig-e2e-lib.sh, learn_config).
+[[providers.rig-cleanup.models]]
+id = "rig-learning"
+tools = true
+price_input_per_million_usd = 0
+price_output_per_million_usd = 0
+
+[learning]
+month_usd = 1.0
+
+[learning.model]
+provider = "rig-cleanup"
+model = "rig-learning"
+
+[learning.questions]
+since = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+EOF
+}
+
+# AC-57: with the switch off no model is asked for facts, well after the chat is quiet. That the wait
+# is long enough, learn_from_a_question shows.
+learning_is_off() {
+  local why="" sent
+  if ! learn_question "$LEARN_OFF"; then
+    why="the question had no answer in Chat: $(pill_text)"
+  else
+    sleep $((LEARN_QUIET_S * 2))
+    sent=$(learn_count)
+    if [ "$sent" != 0 ]; then why="requests for facts with the switch off: ${sent:-unread}"; fi
+  fi
+  clear_pill
+  report learning_is_off "$why"
+}
+# AC-57: with it on, one request goes, with the question and neither its answer nor the chat from
+# before; the fact waits, and no page has it.
+learn_from_a_question() {
+  local why="" sent
+  keep_keychain knowledge
+  stop
+  if ! learn_config "$data_dir/config.toml" || ! launch "$work/knowledge/scenario.toml"; then
+    why="the app did not start again with learning on"
+  elif ! learn_question "$LEARN_FACT"; then
+    why="the question had no answer in Chat: $(pill_text)"
+  elif ! until_n $((LEARN_QUIET_S * 2)) learn_asked; then
+    why="no request for facts, $((LEARN_QUIET_S * 2)) s after the answer"
+  elif ! until_n 10 learn_waits; then
+    why="facts that wait, and those that say it: $(learn_waiting "$LEARN_FACT")"
+  else
+    sent=$(learn_sent)
+    if [ "$(head -1 <<< "$sent")" != 1 ]; then
+      why="$(head -1 <<< "$sent") requests for facts, not one"
+    elif ! grep -qF "$LEARN_FACT" <<< "$sent"; then
+      why="the request does not have the question"
+    elif grep -qF "$reply" <<< "$sent"; then
+      why="the request has the answer"
+    elif grep -qF "$LEARN_OFF" <<< "$sent"; then
+      why="the request has a chat from before the switch"
+    elif grep -rqF "$LEARN_FACT" "$data_dir/Knowledge" 2> /dev/null; then
+      why="a page has the fact before a yes"
+    fi
+  fi
+  clear_pill
+  report learn_from_a_question "$why"
 }
 
 # M-9 of docs/results/0-3-1-hands-on-steps.md, typed in the quick sheet's box: a question after
@@ -5885,6 +5982,7 @@ start_of() {
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
     remember_unknown_name | remember_a_fact | remember_something_private) echo knowledge ;;
+    learning_is_off | learn_from_a_question) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;

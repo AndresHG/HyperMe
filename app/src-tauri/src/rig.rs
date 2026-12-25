@@ -101,6 +101,9 @@ pub struct Scenario {
     /// #1233 AC-7: the first config has the length limit as HyperMe wrote it up to 0.3.2.
     #[serde(default)]
     pub old_max_length: bool,
+    /// Spec 12, AC-57: how long a chat is quiet before HyperMe learns from it, in place of ten minutes.
+    #[serde(default)]
+    pub learn_quiet_s: Option<u64>,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -1981,6 +1984,7 @@ mod tests {
             day_start: None,
             max_length_s: None,
             old_max_length: false,
+            learn_quiet_s: None,
         }
     }
 

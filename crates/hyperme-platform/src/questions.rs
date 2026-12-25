@@ -20,7 +20,7 @@ use crate::history::{SqliteHistory, Thread, TurnState};
 use crate::learning::{Allows, Home, Learning, Limits, Outcome, Place, Price};
 
 /// How long a chat is quiet before it is read, and how long until what could not be read is tried again.
-const QUIET: Duration = Duration::from_secs(600);
+pub const QUIET: Duration = Duration::from_secs(600);
 
 /// Older chats are not looked at, in milliseconds.
 const OLDEST: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -44,12 +44,16 @@ pub trait App: Zone + Sync {
     /// The user dictates, a command runs, or the power is low.
     fn busy(&self) -> bool;
     fn now(&self) -> UtcDateTime;
+    /// Shorter in a test of the running app only.
+    fn quiet(&self) -> Duration {
+        QUIET
+    }
 }
 
 /// Looks after the start and after each answer, for as long as the app runs. The only one that reads, so
 /// that no chat is sent twice (R-69).
 pub async fn run(app: &impl App, answered: &Notify) {
-    let mut next = Some(QUIET);
+    let mut next = Some(app.quiet());
     loop {
         match next {
             Some(wait) => {
@@ -74,12 +78,12 @@ enum Next {
     Stop(Option<Duration>),
 }
 
-fn next(outcome: Outcome) -> Next {
+fn next(outcome: Outcome, quiet: Duration) -> Next {
     match outcome {
         Outcome::Read { more: true, .. } | Outcome::Nothing(No::NobodyKnown) => Next::Now,
         // Off, or the question deleted meanwhile: the chat may have others.
         Outcome::Failed | Outcome::Off => Next::Later,
-        Outcome::Busy => Next::Stop(Some(QUIET)),
+        Outcome::Busy => Next::Stop(Some(quiet)),
         Outcome::Limit | Outcome::Refused(_) => Next::Stop(None),
         Outcome::Nothing(_) | Outcome::CutOff | Outcome::GaveUp | Outcome::Read { .. } => {
             Next::Done
@@ -104,7 +108,7 @@ pub async fn look(app: &impl App) -> Result<Option<Duration>, String> {
             continue;
         }
         let since = u64::try_from(now - thread.updated_ms).unwrap_or(0);
-        let left = QUIET.saturating_sub(Duration::from_millis(since));
+        let left = app.quiet().saturating_sub(Duration::from_millis(since));
         if left.is_zero() {
             quiet.push(thread.id);
         } else {
@@ -135,10 +139,10 @@ pub async fn look(app: &impl App) -> Result<Option<Duration>, String> {
             let outcome = learning.read(&source, &asked, &rfc3339(app)).await;
             let outcome = outcome.map_err(|error| error.to_string())?;
             tracing::debug!("a chat was looked at: {outcome:?}");
-            match next(outcome) {
+            match next(outcome, app.quiet()) {
                 Next::Now => {}
                 Next::Later => {
-                    again = sooner(again, Some(QUIET));
+                    again = sooner(again, Some(app.quiet()));
                     break;
                 }
                 Next::Done => break,

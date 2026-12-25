@@ -105,4 +105,10 @@ impl App for Here {
     fn now(&self) -> UtcDateTime {
         UtcDateTime::now()
     }
+
+    #[cfg(feature = "rig")]
+    fn quiet(&self) -> std::time::Duration {
+        let seconds = crate::rig::scenario().and_then(|rig| rig.learn_quiet_s);
+        seconds.map_or(questions::QUIET, std::time::Duration::from_secs)
+    }
 }

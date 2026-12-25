@@ -125,7 +125,7 @@ finish() {
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
 # the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
 # typed command shows "Commands have no key" (#1086). Spec 12's `knowledge`, no press and no Google
-# account: HYPERME_KNOWLEDGE on, and the calls of "remember". #1146's `keysave`, no press: the same
+# account: HYPERME_KNOWLEDGE on, the calls of "remember" and the facts of one question. #1146's `keysave`, no press: the same
 # Automatic config, whose scored stand-in's key its one test saves on the Language model page.
 # Spec 1049's `dictations` (AC-7, slice 4), no timed press and no Google account: its test presses
 # three times (/rig/press); the speech stand-in answers the first two sessions with the short and
@@ -181,6 +181,8 @@ scenario() {
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
+    # Spec 12, AC-57 (`knowledge`): ten minutes of quiet in a chat is too long for a test.
+    if [ "$1" = knowledge ]; then echo "learn_quiet_s = $LEARN_QUIET_S"; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
     # `tabturn`'s starts 2 to 3 minutes from now: its panel is closed across the turn, so it needs
@@ -253,6 +255,9 @@ scenario() {
         printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
           "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
       done
+      # AC-57: what the model finds in the question of learn_from_a_question.
+      printf "[[commands]]\nwhen = \"%s\"\ntool = \"save_facts\"\narguments = '%s'\n" "$LEARN_FACT" \
+        "{\"facts\":[{\"sentence\":\"$LEARN_FACT\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"role\",\"sensitive\":false,\"piece\":1,\"quote\":\"now that Alex Example $LEARN_FACT\",\"matters\":2}]}"
     fi
     # #1345: the first day and due time a task gets, for the undo on the Commands page.
     printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
