@@ -51,6 +51,8 @@ pub struct Now {
     pub today: Date,
     /// When today began, Unix ms ([`DayRules::starts_at`] in the local zone).
     pub day_began_ms: i64,
+    /// Unix ms: a to-do put off is not in Today before its reminder (specs/1291-alerts, R-34).
+    pub now_ms: i64,
     pub rules: DayRules,
     /// When today's morning card showed, Unix ms; items after it are "new" (R-21).
     pub morning_shown_ms: Option<i64>,
@@ -180,7 +182,13 @@ pub struct MorningCard {
 
 /// Today from a snapshot (R-10, R-17, R-21).
 pub fn today(snapshot: &[Task], now: &Now) -> TodayView {
-    let order = order_today(snapshot, now.today, now.day_began_ms, &now.rules);
+    let order = order_today(
+        snapshot,
+        now.today,
+        now.day_began_ms,
+        now.now_ms,
+        &now.rules,
+    );
     let by_id: HashMap<TaskId, &Task> = snapshot.iter().map(|t| (t.id, t)).collect();
     let new_after = new_after(now);
     let is_new = |task: &Task| arrived_at(task, &by_id) > new_after;

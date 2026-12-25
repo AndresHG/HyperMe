@@ -1059,6 +1059,9 @@ mod tests {
             status: None,
             organizer: None,
             attendees: Vec::new(),
+            popups: None,
+            response: None,
+            kind: None,
         }
     }
 
@@ -1073,6 +1076,7 @@ mod tests {
                 date: day,
                 time: Some(time),
             }),
+            remind: None,
             source: TaskSource::HyperMe,
             created_at: 0,
             arrived_day: day,

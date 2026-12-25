@@ -4,9 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+use hyperme_core::sync::{Event, EventStore};
 use hyperme_core::tasks::{
-    DayRules, Due, Finish, Group, NewTask, RevertStep, Source, Status, Task, TaskError, TaskGuard,
-    TaskId, TaskStore, TaskUpdate, order_today,
+    DayRules, Due, Finish, Group, NewTask, Reminder, RevertStep, Source, Status, Task, TaskError,
+    TaskGuard, TaskId, TaskStore, TaskUpdate, order_later, order_today,
 };
 use hyperme_platform::task_store::{DayCounter, DayLog, SqliteTaskStore};
 use time::{Date, Month, Time};
@@ -71,8 +72,14 @@ fn issue(reference: &str, title: &str) -> NewTask {
 }
 
 async fn today_titles(store: &SqliteTaskStore, d: u8) -> (Vec<String>, Vec<String>) {
-    let snapshot = store.snapshot(day(d), THU_BEGAN).await.unwrap();
-    let today = order_today(&snapshot, day(d), THU_BEGAN, &DayRules::default());
+    let snapshot = store.snapshot(day(d), THU_BEGAN, THU_BEGAN).await.unwrap();
+    let today = order_today(
+        &snapshot,
+        day(d),
+        THU_BEGAN,
+        THU_BEGAN,
+        &DayRules::default(),
+    );
     (
         today.lines.iter().map(|l| l.task.title.clone()).collect(),
         today
@@ -107,11 +114,12 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
-    // 15 mail threads hidden by the quick panel's Not now (spec 1049).
-    assert_eq!(version, 15);
+    // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 the alerts and 17 when
+    // a put-off task comes back (spec 1291).
+    assert_eq!(version, 18);
 
     let store = SqliteTaskStore::open(&path).unwrap();
-    let snapshot = store.snapshot(day(WED), 0).await.unwrap();
+    let snapshot = store.snapshot(day(WED), 0, 0).await.unwrap();
     assert_eq!(snapshot.len(), 1);
     assert_eq!(snapshot[0].id, id);
     drop(store);
@@ -136,7 +144,10 @@ async fn a_task_round_trips_with_every_field() {
     task.created_at = 1_234;
     let id = store.add(task.clone()).await.unwrap();
 
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let got = snapshot.iter().find(|t| t.id == id).unwrap();
     assert_eq!(got.title, task.title);
     assert_eq!(got.notes, task.notes);
@@ -171,7 +182,10 @@ async fn an_update_changes_only_the_fields_it_names() {
         )
         .await
         .unwrap();
-    let snapshot = store.snapshot(day(FRI), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(FRI), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let got = &snapshot[0];
     assert_eq!(got.title, "The report");
     assert_eq!(got.notes, None);
@@ -219,7 +233,7 @@ async fn a_link_that_would_make_a_loop_is_refused_with_its_path() {
         Err(TaskError::NotFound(99))
     );
 
-    let snapshot = store.snapshot(day(WED), 0).await.unwrap();
+    let snapshot = store.snapshot(day(WED), 0, 0).await.unwrap();
     let blockers = |id: TaskId| {
         snapshot
             .iter()
@@ -233,7 +247,7 @@ async fn a_link_that_would_make_a_loop_is_refused_with_its_path() {
     // Linking twice is harmless; unlinking removes it.
     store.block(c, b).await.unwrap();
     store.unblock(c, b).await.unwrap();
-    let snapshot = store.snapshot(day(WED), 0).await.unwrap();
+    let snapshot = store.snapshot(day(WED), 0, 0).await.unwrap();
     assert!(
         snapshot
             .iter()
@@ -284,8 +298,17 @@ async fn finishing_a_blocker_unblocks_its_task() {
     assert!(store.ready(send).unwrap());
     assert!(!store.ready(call).unwrap(), "a done task is not ready");
 
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
-    let today = order_today(&snapshot, day(THU), THU_BEGAN, &DayRules::default());
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
+    let today = order_today(
+        &snapshot,
+        day(THU),
+        THU_BEGAN,
+        THU_BEGAN,
+        &DayRules::default(),
+    );
     let groups: Vec<(TaskId, Group)> = today.lines.iter().map(|l| (l.task.id, l.group)).collect();
     assert_eq!(
         groups,
@@ -363,12 +386,21 @@ async fn a_mirrored_blocker_closed_at_its_source_unblocks_the_local_task() {
         .unwrap();
     assert!(store.ready(release).unwrap());
 
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let mirrored = snapshot.iter().find(|t| t.id == pr).unwrap();
     assert_eq!(mirrored.title, "Review the release PR");
     assert_eq!(mirrored.day, Some(day(THU)), "the user's day is kept");
     assert_eq!(mirrored.status, Status::Done);
-    let today = order_today(&snapshot, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(
+        &snapshot,
+        day(THU),
+        THU_BEGAN,
+        THU_BEGAN,
+        &DayRules::default(),
+    );
     assert_eq!(today.lines[0].task.id, release);
 }
 
@@ -386,17 +418,29 @@ async fn roll_over_counts_and_keeps_the_day() {
 
     assert_eq!(store.roll_over(day(24)).await.unwrap(), vec![dentist]);
     assert_eq!(store.roll_over(day(WED)).await.unwrap(), vec![dentist]);
-    let snapshot = store.snapshot(day(WED), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(WED), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let task = snapshot.iter().find(|t| t.id == dentist).unwrap();
     assert_eq!(task.rolled, 2);
     assert!(!DayRules::default().is_stale(task));
 
     store.roll_over(day(THU)).await.unwrap();
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let task = snapshot.iter().find(|t| t.id == dentist).unwrap();
     assert_eq!(task.rolled, 3);
     assert_eq!(task.day, Some(day(23)), "the original day is kept");
-    let today = order_today(&snapshot, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(
+        &snapshot,
+        day(THU),
+        THU_BEGAN,
+        THU_BEGAN,
+        &DayRules::default(),
+    );
     assert_eq!(today.lines[0].task.id, dentist);
     assert_eq!(today.lines[0].group, Group::RolledOver);
     assert!(today.lines[0].stale);
@@ -432,7 +476,10 @@ async fn the_snapshot_holds_today_and_the_blockers_it_needs() {
         .await
         .unwrap();
 
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let mut ids: Vec<TaskId> = snapshot.iter().map(|t| t.id).collect();
     ids.sort();
     assert_eq!(ids, vec![later_blocker, today_task, finished_today]);
@@ -466,7 +513,10 @@ async fn undo_removes_a_task_and_its_links() {
         .unwrap();
 
     store.remove(send).await.unwrap();
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     assert!(snapshot.iter().all(|t| t.id != send));
     let filed = snapshot.iter().find(|t| t.id == after).unwrap();
     assert!(filed.blocked_by.is_empty(), "its links went with it");
@@ -543,7 +593,10 @@ async fn keep_plans_a_stale_task_for_today_and_resets_its_count() {
         store.roll_over(day(FRI)).await.unwrap();
     }
     store.keep(id, day(FRI)).unwrap();
-    let snapshot = store.snapshot(day(FRI), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(FRI), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let task = snapshot.iter().find(|t| t.id == id).unwrap();
     assert_eq!(task.rolled, 0);
     assert_eq!(task.day, Some(day(FRI)));
@@ -748,7 +801,10 @@ async fn the_untrusted_mark_is_stored_and_never_cleared() {
     let id = store.upsert_mirror(task.clone(), None).await.unwrap();
     let got = |snapshot: Vec<Task>| snapshot.into_iter().find(|t| t.id == id).unwrap().source;
     assert!(matches!(
-        got(store.snapshot(day(THU), THU_BEGAN).await.unwrap()),
+        got(store
+            .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+            .await
+            .unwrap()),
         Source::Mirror {
             untrusted: false,
             ..
@@ -758,7 +814,10 @@ async fn the_untrusted_mark_is_stored_and_never_cleared() {
     marked(&mut task.source, true);
     assert_eq!(store.upsert_mirror(task.clone(), None).await.unwrap(), id);
     assert!(matches!(
-        got(store.snapshot(day(THU), THU_BEGAN).await.unwrap()),
+        got(store
+            .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+            .await
+            .unwrap()),
         Source::Mirror {
             untrusted: true,
             ..
@@ -768,7 +827,10 @@ async fn the_untrusted_mark_is_stored_and_never_cleared() {
     marked(&mut task.source, false);
     store.upsert_mirror(task, None).await.unwrap();
     assert!(matches!(
-        got(store.snapshot(day(THU), THU_BEGAN).await.unwrap()),
+        got(store
+            .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+            .await
+            .unwrap()),
         Source::Mirror {
             untrusted: true,
             ..
@@ -799,14 +861,17 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "UPDATE task SET source_untrusted = 0;
-         ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
+         ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
          PRAGMA user_version = 10;",
     )
     .unwrap();
     drop(db);
 
     let store = SqliteTaskStore::open(&path).unwrap();
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let mark = |id| match &snapshot.iter().find(|t| t.id == id).unwrap().source {
         Source::Mirror { untrusted, .. } => *untrusted,
         Source::HyperMe => panic!("a mirror"),
@@ -964,7 +1029,7 @@ async fn link_key_upgrade(from: u32) {
         db.execute_batch("DROP INDEX task_day_due").unwrap();
     }
     // Neither had who closed a task yet (#749).
-    db.execute_batch("ALTER TABLE task DROP COLUMN closed_by_source")
+    db.execute_batch("ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source")
         .unwrap();
     db.execute_batch(&format!("PRAGMA user_version = {from}"))
         .unwrap();
@@ -1058,7 +1123,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     };
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "DROP INDEX task_day_due; ALTER TABLE task DROP COLUMN closed_by_source;
+        "DROP INDEX task_day_due; ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source;
          PRAGMA user_version = 11;",
     )
     .unwrap();
@@ -1073,12 +1138,15 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        15
+        18
     );
-    // Migration 14 (#749) adds `closed_by_source`, last, as 0: every other value is unchanged.
+    // Migration 14 (#749) adds `closed_by_source` as 0, and 17 (spec 1291) the reminder's two
+    // columns, last, as null: every other value is unchanged.
     let after: Vec<_> = rows(&db)
         .into_iter()
         .map(|mut row| {
+            assert_eq!(row.pop(), Some(rusqlite::types::Value::Null));
+            assert_eq!(row.pop(), Some(rusqlite::types::Value::Null));
             assert_eq!(row.pop(), Some(rusqlite::types::Value::Integer(0)));
             row
         })
@@ -1281,8 +1349,17 @@ async fn issue740_ac2_a_reply_reopened_as_new_sorts_among_todays_arrivals() {
             .await
             .unwrap()
     );
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
-    let today = order_today(&snapshot, day(THU), THU_BEGAN, &DayRules::default());
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
+    let today = order_today(
+        &snapshot,
+        day(THU),
+        THU_BEGAN,
+        THU_BEGAN,
+        &DayRules::default(),
+    );
     let got: Vec<(&str, Group)> = today
         .lines
         .iter()
@@ -1380,4 +1457,641 @@ async fn only_a_close_by_the_source_opens_again_by_the_source() {
         .unwrap();
     assert!(!store.finish_open(e, Finish::Done, THU_BEGAN + 1).unwrap());
     assert!(!store.reopen_source_closed(e).await.unwrap());
+}
+
+// --- Alerts (specs/1291-alerts, slice 1) ----------------------------------------------------
+
+/// A clock a test moves, in Madrid's winter (UTC+1).
+#[derive(Clone)]
+struct TestClock(std::sync::Arc<std::sync::Mutex<time::UtcDateTime>>);
+
+impl TestClock {
+    fn at(h: u8, m: u8) -> Self {
+        TestClock(std::sync::Arc::new(std::sync::Mutex::new(fri(h, m))))
+    }
+    fn set(&self, h: u8, m: u8) {
+        *self.0.lock().unwrap() = fri(h, m);
+    }
+}
+
+impl hyperme_core::schedule::Zone for TestClock {
+    fn offset_at(&self, _at: time::UtcDateTime) -> time::UtcOffset {
+        time::UtcOffset::from_hms(1, 0, 0).unwrap()
+    }
+}
+
+impl hyperme_core::alerts::PlanTime for TestClock {
+    fn plan_now(&self) -> time::UtcDateTime {
+        *self.0.lock().unwrap()
+    }
+}
+
+fn fri(h: u8, m: u8) -> time::UtcDateTime {
+    time::UtcDateTime::new(day(FRI), Time::from_hms(h, m, 0).unwrap()) - time::SignedDuration::HOUR
+}
+
+fn due_at(title: &str, h: u8, m: u8) -> NewTask {
+    NewTask {
+        due: Some(Due {
+            date: day(FRI),
+            time: Some(Time::from_hms(h, m, 0).unwrap()),
+        }),
+        ..new(title)
+    }
+}
+
+/// The rows as the file has them, read apart from the store: key, state.
+fn alerts_in(path: &Path) -> Vec<(String, String)> {
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.prepare("SELECT key, state FROM alert ORDER BY key")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn row(key: String, state: &str) -> (String, String) {
+    (key, state.to_owned())
+}
+
+/// AC-4 (R-14): the first start on a store of the version before lets go what is already past,
+/// and what is still ahead waits.
+#[tokio::test]
+async fn alert_migration_raises_nothing_old() {
+    let path = temp_db("alert_upgrade");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let old = store.add(due_at("Old", 9, 0)).await.unwrap();
+    let soon = store.add(due_at("Soon", 16, 0)).await.unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP TABLE alert; ALTER TABLE task DROP COLUMN remind_at;
+         ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; PRAGMA user_version = 15;",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(15, 55);
+    let plan = store.plan_alerts(&clock).unwrap();
+    let open: Vec<_> = hyperme_core::alerts::next(&plan.rows)
+        .iter()
+        .map(|r| (r.key.clone(), r.at))
+        .collect();
+    assert_eq!(
+        open,
+        [(format!("task:{soon}:on-time:2026-11-27T16:00"), fri(16, 0))]
+    );
+    assert_eq!(
+        alerts_in(&path),
+        [
+            row(format!("task:{old}:on-time:2026-11-27T09:00"), "let go"),
+            row(format!("task:{soon}:ahead:2026-11-27T16:00"), "let go"),
+            row(format!("task:{soon}:on-time:2026-11-27T16:00"), "open"),
+        ]
+    );
+}
+
+/// A cached meeting on Friday at `h`:00, with these pop-ups.
+fn meeting_at(h: u8, popups: Option<Vec<u32>>) -> Event {
+    Event {
+        account: "google:work".into(),
+        id: "e1".into(),
+        calendar: None,
+        title: "Weekly planning".into(),
+        start: fri(h, 0),
+        end: fri(h, 30),
+        all_day: false,
+        url: None,
+        status: None,
+        organizer: None,
+        attendees: Vec::new(),
+        popups,
+        response: None,
+        kind: None,
+    }
+}
+
+/// Spec 1291, AC-27, AC-28 (R-14, R-16, R-53): each sync leaves the calendar's moments right in its
+/// own transaction: a new reminder is planned, one already past is let go, and an answer with no
+/// reminders, a declined event or a moved one takes the open ones away.
+#[test]
+fn a_sync_plans_the_calendars_reminders() {
+    let path = temp_db("alert_calendar");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let key = |h, kind: &str| {
+        let start = fri(h, 0).unix_timestamp() * 1000;
+        format!("meeting:{start}:{kind}:google:work:e1")
+    };
+    let sync = |event: Event| {
+        store
+            .replace("google:work", fri(0, 0), fri(23, 0), &[event])
+            .unwrap();
+        alerts_in(&path)
+    };
+    let half = || row(key(10, "calendar:30"), "open");
+    let join = || row(key(10, "join"), "open");
+    let known = || meeting_at(10, Some(vec![5, 30]));
+    for _ in 0..2 {
+        assert_eq!(sync(known()), [half(), join()]);
+    }
+    assert_eq!(sync(meeting_at(10, None)), [join()]);
+    assert_eq!(sync(known()), [half(), join()]);
+    let declined = Event {
+        response: Some("declined".into()),
+        ..known()
+    };
+    assert_eq!(sync(declined), []);
+    clock.set(9, 40);
+    assert_eq!(
+        sync(known()),
+        [row(key(10, "calendar:30"), "let go"), join()]
+    );
+    assert_eq!(
+        sync(meeting_at(11, Some(vec![30]))),
+        [
+            row(key(10, "calendar:30"), "let go"),
+            row(key(11, "calendar:30"), "open"),
+            row(key(11, "join"), "open"),
+        ]
+    );
+}
+
+/// Spec 1291, AC-27 (R-53): a calendar kept by the version before keeps its events, whose reminders
+/// are not known until the next sync, so they alert to join and no more.
+#[test]
+fn events_of_the_version_before_only_join() {
+    let path = temp_db("events_upgrade");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    store
+        .replace(
+            "google:work",
+            fri(0, 0),
+            fri(23, 0),
+            &[meeting_at(10, Some(vec![30]))],
+        )
+        .unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response;
+         ALTER TABLE events DROP COLUMN kind; PRAGMA user_version = 17;",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let kept = store.between(None, fri(0, 0), fri(23, 0)).unwrap();
+    assert_eq!(kept, [meeting_at(10, None)]);
+    let plan = store.plan_alerts(&TestClock::at(9, 0)).unwrap();
+    let ats: Vec<_> = plan.rows.iter().map(|r| r.at).collect();
+    assert_eq!(ats, [fri(9, 58)]);
+}
+
+/// AC-5 (R-16): each write that changes what is wanted leaves the rows right in the same
+/// transaction, with no plan asked for: a to-do added, renamed, moved, done, reopened, dropped and
+/// removed, a mirror changed and closed by its source, a meeting moved and its account deleted.
+#[tokio::test]
+async fn a_write_takes_its_alerts_with_it() {
+    use hyperme_core::connectors::AccountData;
+    let path = temp_db("alert_writes");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let open_now = || -> Vec<String> {
+        alerts_in(&path)
+            .into_iter()
+            .filter(|(_, state)| state == "open")
+            .map(|(key, _)| key)
+            .collect()
+    };
+    let both = |id: TaskId, time: &str| {
+        vec![
+            format!("task:{id}:ahead:2026-11-27T{time}"),
+            format!("task:{id}:on-time:2026-11-27T{time}"),
+        ]
+    };
+    let none: Vec<String> = Vec::new();
+
+    let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
+    assert_eq!(open_now(), both(id, "16:00"));
+    let due = |h| TaskUpdate {
+        due: Some(due_at("", h, 0).due),
+        ..TaskUpdate::default()
+    };
+    store.update(id, due(18)).await.unwrap();
+    assert_eq!(open_now(), both(id, "18:00"));
+    store.finish(id, Finish::Done, 1).await.unwrap();
+    assert_eq!(open_now(), none);
+    store.reopen(id).await.unwrap();
+    assert_eq!(open_now(), both(id, "18:00"));
+    assert!(store.finish_open(id, Finish::Dropped, 2).unwrap());
+    assert_eq!(open_now(), none);
+    store.reopen(id).await.unwrap();
+    let clear = TaskUpdate {
+        due: Some(None),
+        ..TaskUpdate::default()
+    };
+    store.update(id, clear).await.unwrap();
+    assert_eq!(open_now(), none, "its time was taken away");
+    store.update(id, due(17)).await.unwrap();
+    store.remove(id).await.unwrap();
+    assert!(alerts_in(&path).is_empty());
+
+    let mirror = |h| NewTask {
+        due: due_at("", h, 0).due,
+        ..issue("9", "Fix the login page")
+    };
+    let id = store.upsert_mirror(mirror(12), None).await.unwrap();
+    assert_eq!(open_now(), both(id, "12:00"));
+    store.upsert_mirror(mirror(13), None).await.unwrap();
+    assert_eq!(open_now(), both(id, "13:00"));
+    store.finish_from_source(id, Finish::Done, 3).await.unwrap();
+    assert_eq!(open_now(), none);
+    assert!(store.reopen_source_closed(id).await.unwrap());
+    assert_eq!(open_now(), both(id, "13:00"));
+    store.upsert_mirror(mirror(13), Some(4)).await.unwrap();
+    assert_eq!(open_now(), none);
+
+    let key = |h| {
+        let start = fri(h, 0).unix_timestamp() * 1000;
+        vec![format!("meeting:{start}:join:google:work:e1")]
+    };
+    for h in [10, 11] {
+        store
+            .replace("google:work", fri(0, 0), fri(23, 0), &[meeting_at(h, None)])
+            .unwrap();
+        assert_eq!(open_now(), key(h));
+    }
+    store.delete_account("google:work").unwrap();
+    assert_eq!(open_now(), none);
+}
+
+/// AC-1, AC-5 (R-2, R-16): an answer is written and planned in one go, so its *on time* goes with
+/// it; an undo of the tick does not open the answered one again. A removed to-do takes its closed
+/// rows too: the next one may get its id.
+#[tokio::test]
+async fn an_answer_is_kept_until_its_todo_is_removed() {
+    use hyperme_core::alerts::State;
+    let path = temp_db("alert_answer");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
+    let ahead = format!("task:{id}:ahead:2026-11-27T16:00");
+    clock.set(15, 51);
+    store.close_alert(&ahead, State::Answered, fri(15, 51));
+    for _ in 0..2 {
+        store.plan_alerts(&clock).unwrap();
+        assert_eq!(alerts_in(&path), [row(ahead.clone(), "answered")]);
+    }
+    store.finish(id, Finish::Done, 1).await.unwrap();
+    store.reopen(id).await.unwrap();
+    assert_eq!(alerts_in(&path), [row(ahead, "answered")]);
+
+    store.remove(id).await.unwrap();
+    clock.set(15, 52);
+    let next = store.add(due_at("Call Ben", 16, 0)).await.unwrap();
+    assert_eq!(next, id, "SQLite gives the id again");
+    assert_eq!(
+        alerts_in(&path),
+        [
+            row(format!("task:{id}:ahead:2026-11-27T16:00"), "let go"),
+            row(format!("task:{id}:on-time:2026-11-27T16:00"), "open"),
+        ]
+    );
+}
+
+/// "Costly failure" (review of PR 1326): in the store too, an answer counts over let go.
+#[tokio::test]
+async fn an_answer_is_written_over_let_go() {
+    use hyperme_core::alerts::State;
+    let path = temp_db("alert_over_let_go");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(15, 52);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
+    let ahead = format!("task:{id}:ahead:2026-11-27T16:00");
+    store.close_alert(&ahead, State::Answered, fri(15, 53));
+    store.close_alert(&ahead, State::LetGo, fri(15, 54));
+    store.plan_alerts(&clock).unwrap();
+    assert_eq!(alerts_in(&path), [row(ahead, "answered")]);
+}
+
+// --- Remind me later (specs/1291-alerts, slice 3) -------------------------------------------
+
+fn ms(at: time::UtcDateTime) -> i64 {
+    (at.unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+/// Puts `id` off to `reminder` at the clock's time, as Remind me later does.
+async fn put_off(
+    store: &SqliteTaskStore,
+    id: TaskId,
+    reminder: Reminder,
+    clock: &TestClock,
+) -> TaskUpdate {
+    use hyperme_core::alerts::PlanTime;
+    let task = store.task(id).await.unwrap().unwrap();
+    let change = task
+        .put_off(reminder, clock.plan_now(), clock, &DayRules::default())
+        .unwrap();
+    store.update(id, change.clone()).await.unwrap();
+    task.before(&change)
+}
+
+/// The rows of `id` that are still open, by kind.
+fn open_moments(path: &Path, id: TaskId) -> Vec<String> {
+    let about = format!("task:{id}:");
+    alerts_in(path)
+        .into_iter()
+        .filter(|(_, state)| state == "open")
+        .filter_map(|(key, _)| Some(key.strip_prefix(&about)?.split(':').next()?.to_owned()))
+        .collect()
+}
+
+/// AC-18 (section 5): whatever its day, due date and reminder, an open to-do is in Today or in
+/// Later and never in both, at every minute of two days; the store's rule is the one in Rust; and
+/// each one put off has its moment planned.
+#[tokio::test]
+async fn every_open_task_is_in_one_list() {
+    let path = temp_db("one_list");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(0, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let days = [None, Some(THU), Some(FRI), Some(FRI + 1)];
+    let hour = |d: u8, h: u8| Reminder::on(day(d), Some(Time::from_hms(h, 0, 0).unwrap()), &clock);
+    let reminders = [
+        None,
+        Some(hour(THU, 18)),
+        Some(hour(FRI, 9)),
+        Some(hour(FRI + 1, 2)),
+        Some(Reminder {
+            at: ms(fri(15, 30)),
+            local: None,
+        }),
+        Some(hour(FRI + 2, 9)),
+    ];
+    let mut put_off = Vec::new();
+    for planned in days {
+        for due in days {
+            for (arrived_day, remind) in reminders
+                .iter()
+                .flat_map(|r| [THU, FRI].map(|arrived| (day(arrived), *r)))
+            {
+                let id = store
+                    .add(NewTask {
+                        day: planned.map(day),
+                        due: due.map(|d| Due {
+                            date: day(d),
+                            time: None,
+                        }),
+                        arrived_day,
+                        ..new("One")
+                    })
+                    .await
+                    .unwrap();
+                let change = TaskUpdate {
+                    remind: Some(remind),
+                    ..TaskUpdate::default()
+                };
+                store.update(id, change).await.unwrap();
+                if remind.is_some_and(|r| r.is_ahead(ms(fri(0, 0)))) {
+                    put_off.push(id);
+                }
+            }
+        }
+    }
+    for id in &put_off {
+        assert_eq!(open_moments(&path, *id), ["reminder"], "{id}");
+    }
+
+    let rules = DayRules::default();
+    let open = store.open().await.unwrap();
+    let all: Vec<TaskId> = open.iter().map(|t| t.id).collect();
+    for minute in 0..2 * 24 * 60 {
+        let now = fri(0, 0) + time::SignedDuration::minutes(minute);
+        let local = now + time::SignedDuration::HOUR;
+        let today = rules.day_of(time::PlainDateTime::new(local.date(), local.time()));
+        let now = ms(now);
+        let snapshot: Vec<TaskId> = (store.snapshot(today, 0, now).await.unwrap().iter())
+            .map(|t| t.id)
+            .collect();
+        let mut listed: Vec<TaskId> = order_today(&open, today, 0, now, &rules)
+            .lines
+            .iter()
+            .map(|l| l.task.id)
+            .collect();
+        listed.sort_unstable();
+        assert_eq!(snapshot, listed, "the store and Rust, at minute {minute}");
+        listed.extend(
+            order_later(&open, today, now, &clock)
+                .iter()
+                .map(|l| l.task.id),
+        );
+        listed.sort_unstable();
+        assert_eq!(listed, all, "Today and Later, at minute {minute}");
+    }
+}
+
+/// AC-18 (R-23): a sync that moves the due time leaves the to-do put off, and closing the item
+/// takes its moment away (R-16).
+#[tokio::test]
+async fn a_sync_keeps_the_reminder() {
+    let path = temp_db("sync_reminder");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store
+        .upsert_mirror(issue("7", "Budget"), None)
+        .await
+        .unwrap();
+    let monday = Reminder::on(day(30), None, &clock);
+    put_off(&store, id, monday, &clock).await;
+
+    let moved = NewTask {
+        due: due_at("", 16, 0).due,
+        ..issue("7", "Budget, again")
+    };
+    store.upsert_mirror(moved.clone(), None).await.unwrap();
+    let task = store.task(id).await.unwrap().unwrap();
+    assert_eq!(
+        (task.title.as_str(), task.remind),
+        ("Budget, again", Some(monday))
+    );
+    assert_eq!(open_moments(&path, id), ["reminder"], "silent at 16:00");
+
+    store
+        .upsert_mirror(moved, Some(ms(fri(9, 5))))
+        .await
+        .unwrap();
+    assert!(open_moments(&path, id).is_empty());
+}
+
+/// AC-17 (R-16, R-23): put off and taken back, all in the same write as its moments, also by the
+/// undo of a voice command; what it was put off to is still there after a restart.
+#[tokio::test]
+async fn putting_off_and_its_undo_plan_at_once() {
+    let path = temp_db("put_off_undo");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(15, 51);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store
+        .add(NewTask {
+            day: Some(day(WED)),
+            ..due_at("Budget", 16, 0)
+        })
+        .await
+        .unwrap();
+    store.roll_over(day(THU)).await.unwrap();
+    let before = store.task(id).await.unwrap().unwrap();
+    let monday = Reminder::on(day(30), None, &clock);
+    let undo = put_off(&store, id, monday, &clock).await;
+    assert_eq!(open_moments(&path, id), ["reminder"]);
+
+    drop(store);
+    let store = SqliteTaskStore::open(&path).unwrap();
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let off = store.task(id).await.unwrap().unwrap();
+    assert_eq!(
+        (off.remind, off.day, off.rolled, off.due),
+        (Some(monday), Some(day(30)), 0, before.due)
+    );
+    clock.set(15, 52);
+    // An undo of something before it does not take the put-off away unasked.
+    let stale = RevertStep::Remove(TaskGuard::of(&Task {
+        remind: None,
+        ..off.clone()
+    }));
+    assert_eq!(
+        store.revert(vec![stale], false).await,
+        Err(TaskError::Changed(id))
+    );
+    store
+        .revert(
+            vec![RevertStep::Restore {
+                task: TaskGuard::of(&off),
+                before: undo,
+                unblock: None,
+            }],
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.task(id).await.unwrap().unwrap(), before);
+    assert_eq!(open_moments(&path, id), ["on-time"]);
+}
+
+/// Section 5: giving a to-do a reminder opens its moment whatever an old row with that key says.
+/// But one answered when it came stays answered when ⌘Z puts it back, and so does the due time it
+/// silenced (R-2).
+#[tokio::test]
+async fn the_same_reminder_given_again_alerts_again() {
+    use hyperme_core::alerts::{State, reminder_key};
+    let path = temp_db("reminder_again");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store.add(new("Budget")).await.unwrap();
+    let monday = Reminder::on(day(30), None, &clock);
+    put_off(&store, id, monday, &clock).await;
+    store.close_alert(&reminder_key(id, &monday), State::Answered, fri(9, 1));
+    assert!(open_moments(&path, id).is_empty());
+    put_off(&store, id, monday, &clock).await;
+    assert_eq!(open_moments(&path, id), ["reminder"]);
+
+    let due = store.add(due_at("Call", 16, 0)).await.unwrap();
+    let soon = Reminder::on(day(FRI), Some(Time::from_hms(15, 55, 0).unwrap()), &clock);
+    put_off(&store, due, soon, &clock).await;
+    clock.set(15, 56);
+    store.close_alert(&reminder_key(due, &soon), State::Answered, fri(15, 56));
+    let undo = put_off(&store, due, monday, &clock).await;
+    clock.set(15, 57);
+    store.update(due, undo).await.unwrap();
+    assert!(open_moments(&path, due).is_empty());
+}
+
+/// AC-17 (R-2, #1405): the answer of a reminder near the due time is written for both moments at
+/// once, before any plan, so no zone change or quit in between brings the due time back.
+#[tokio::test]
+async fn a_reminder_answered_closes_the_due_time_with_it() {
+    use hyperme_core::alerts::{State, reminder_key};
+    let path = temp_db("reminder_closes_due");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store.add(due_at("Call", 16, 0)).await.unwrap();
+    let other = store.add(due_at("Budget", 16, 0)).await.unwrap();
+    let soon = Reminder::on(day(FRI), Some(Time::from_hms(15, 55, 0).unwrap()), &clock);
+    put_off(&store, id, soon, &clock).await;
+    store.close_alert(&reminder_key(id, &soon), State::Answered, fri(15, 56));
+    assert!(open_moments(&path, id).is_empty());
+    assert_eq!(open_moments(&path, other), ["ahead", "on-time"]);
+}
+
+/// AC-19 (R-15): a plan in another zone moves a reminder given as an hour, and writes it, so the
+/// lists agree with the alert; it is the same moment.
+#[tokio::test]
+async fn a_plan_in_another_zone_moves_the_reminder() {
+    use hyperme_core::alerts::PlanTime;
+    struct NewYork(TestClock);
+    impl hyperme_core::schedule::Zone for NewYork {
+        fn offset_at(&self, _at: time::UtcDateTime) -> time::UtcOffset {
+            time::UtcOffset::from_hms(-5, 0, 0).unwrap()
+        }
+    }
+    impl PlanTime for NewYork {
+        fn plan_now(&self) -> time::UtcDateTime {
+            self.0.plan_now()
+        }
+    }
+    let path = temp_db("reminder_zone");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store.add(new("Budget")).await.unwrap();
+    let monday = Reminder::on(day(30), None, &clock);
+    put_off(&store, id, monday, &clock).await;
+    let rows = alerts_in(&path);
+
+    let plan = store.plan_alerts(&NewYork(clock)).unwrap();
+    let there = store.task(id).await.unwrap().unwrap().remind.unwrap();
+    assert_eq!(there.local, monday.local);
+    assert_eq!(there.at - monday.at, 6 * 3_600_000, "9:00 in New York");
+    assert_eq!(ms(plan.rows[0].at), there.at);
+    assert_eq!(plan.tasks[0].remind, Some(there));
+    assert_eq!(alerts_in(&path), rows, "the same moment");
+}
+
+/// R-23: Keep on a stale to-do gives it a day, and an item that comes back after it was finished
+/// is new: neither is put off any more.
+#[tokio::test]
+async fn keep_and_a_new_arrival_end_the_reminder() {
+    let path = temp_db("reminder_ends");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let kept = store.add(planned("Kept", WED)).await.unwrap();
+    let back = store.upsert_mirror(issue("8", "Back"), None).await.unwrap();
+    let monday = Reminder::on(day(30), None, &clock);
+    for id in [kept, back] {
+        put_off(&store, id, monday, &clock).await;
+    }
+    store.keep(kept, day(FRI)).unwrap();
+    let at = ms(fri(9, 1));
+    store.finish(back, Finish::Done, at).await.unwrap();
+    assert!(open_moments(&path, back).is_empty());
+    assert!(
+        store
+            .reopen_arrived(back, at + 1, at + 2, day(FRI))
+            .await
+            .unwrap()
+    );
+    for id in [kept, back] {
+        assert_eq!(store.task(id).await.unwrap().unwrap().remind, None);
+        assert!(open_moments(&path, id).is_empty());
+    }
 }
