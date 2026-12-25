@@ -67,9 +67,9 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` is where the real streams go; until
   then it gives none, so every yes answers that recording is not ready. While the question of Stop and delete is open no step of that meeting
   begins and no request goes out (`StepsHost::waits`), also when its steps were already running.
-  A Delete pressed while the recorder hangs is kept in memory, and done when the recorder closes the meeting or dies;
-  a quit writes it down for the next launch. The page says when one failed, and
-  Keep takes back any that is not done. The card, the red sign and the icon are not there yet.
+  A Delete is written down (`to_delete_ms`) when it is pressed. While the recorder hangs it waits until the recorder closes the meeting or dies,
+  and the meeting stays in sight; after a crash or a quit the next launch does it first. The page says when one failed, and
+  Keep, or a press to read it or make its notes, takes back what is written and what is held together, or says that it could not. The card, the red sign and the icon are not there yet.
 - `app/src-tauri/src/rig/meeting.rs`: whole meetings without a microphone, in `rig` builds with `meetings = true` in the scenario. Its routes
   (`/rig/meeting/...`) give the yes, the voices, the hang-up and the recognizer's faults, on `fake_capture.rs` and `fake_reader.rs`. The e2e
   checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. A rig build has no other streams, so slice 1's real ones must stay behind

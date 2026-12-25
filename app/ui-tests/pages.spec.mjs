@@ -7674,7 +7674,7 @@ test('pill-event-card', async ({ page }) => {
 // Spec 1293: Meetings, with invented calls only. `home_sections` lists it only with
 // HYPERME_MEETINGS=1 (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
-  id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false,
+  id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false, not_deleted: false,
   notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, has_sound: true, worthless: '',
   steps: [
     { step: 'read', state: 'done', by: 'Apple', older: false, left_out: 0 },
@@ -7843,15 +7843,15 @@ for (const when of ['at-once', 'late']) {
     await openMeetings(page, meeting(when === 'late' ? { state: 'recording', to_delete: true } : {}));
     await page.evaluate(() => {
       window.__mockOverrides.meetings_delete = () => {
-        window.__meeting = { ...window.__meeting, to_delete: true };
+        window.__meeting = { ...window.__meeting, to_delete: true, not_deleted: true };
         throw 'The disk is full.';
       };
-      window.__mockOverrides.meetings_keep = () => ((window.__meeting = { ...window.__meeting, to_delete: false }), null);
+      window.__mockOverrides.meetings_keep = () => ((window.__meeting = { ...window.__meeting, to_delete: false, not_deleted: false }), null);
     });
     const line = page.locator('#not-deleted');
     await expect(line).toHaveCount(0);
     if (when === 'late') {
-      await refreshMeeting(page, { state: meeting().state });
+      await refreshMeeting(page, { state: meeting().state, not_deleted: true });
     } else {
       await page.getByRole('button', { name: 'Delete…' }).click();
       await page.getByRole('button', { name: 'Delete meeting' }).click();
@@ -7868,6 +7868,30 @@ for (const when of ['at-once', 'late']) {
     expect(await sent(page, 'meetings_keep')).toEqual([{ id: 'm1' }]);
   });
 }
+
+// AC-38 (R-21): a Keep that could not be written down says so, and the meeting stays to be deleted.
+test('meeting-keep-fails', async ({ page }) => {
+  await openMeetings(page, meeting({ to_delete: true, not_deleted: true }));
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_keep = () => { throw 'This meeting could not be kept, so it is still to be deleted.'; };
+  });
+  const line = page.locator('#not-deleted');
+  await line.getByRole('button', { name: 'Keep' }).click();
+  await expect(page.locator('#notice')).toContainText('could not be kept');
+  await expect(line).toBeVisible();
+});
+
+// AC-38 (R-21): a Delete that could not be written down while the recorder hangs is not said to be
+// on its way.
+test('meeting-delete-not-written', async ({ page }) => {
+  await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [], to_delete: true, not_deleted: true }));
+  const line = page.locator('#not-deleted');
+  await expect(line).toContainText('This meeting could not be deleted yet.');
+  await expect(line.getByRole('button')).toHaveText(['Delete', 'Keep']);
+  await expect(page.locator('#recording')).not.toContainText('will be deleted');
+  await expect(page.locator('#recording').getByRole('button')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
+});
 
 // AC-38 (R-21): leaving the page with that question open, or before it shows, deletes nothing, and
 // the steps go on as after Keep.

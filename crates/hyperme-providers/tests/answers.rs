@@ -616,14 +616,14 @@ async fn ac17_tasks_use_the_native_api_and_mail_never_falls_back() {
 fn the_notes_model_is_the_one_named_or_none() {
     use hyperme_core::llm::LanguageModel;
     let notes = on(
-        "email",
+        "meeting_notes",
         "anthropic",
         "claude-haiku-5-5",
         "http://127.0.0.1:9",
         None,
     );
     let config = config(&notes);
-    let task = config.task(Task::Email);
+    let task = config.task(Task::MeetingNotes);
     let model = own_task_model(&config, &task, &keys()).unwrap();
     assert_eq!(
         (model.provider(), model.model()),
