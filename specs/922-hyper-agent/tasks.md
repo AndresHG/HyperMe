@@ -74,7 +74,8 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
   The question before Disconnect (`ConnectorPage.svelte`) also says that chats where Hyper read this account go too.
 - 1c-3: the two rig pieces, the E2E tests, the page's image, the live check, and the `fullText` and `orderBy` lines of `test_account.rs`. Tests by name:
   `e2e::agent_whole_day_question_asks_no_model` (door open), `agent_slow_account_is_named` (8 s for each account, paused time) and
-  `e2e::agent_first_answer_kept_when_replaced`. **No model gets the fit mark before 1c-3 is
+  `e2e::agent_first_answer_kept_when_replaced`. The rig gets its fit model from its own config, written by the script (`agent_config`), so no release holds a way to it.
+  The calendar's part of AC-19 is `e2e::agent_partial_list`; slice 6 adds the mail's to it. **No model gets the fit mark before 1c-3 is
   green**, so the switch alone opens nothing until a machine has run it.
 
 ## Not in slice 1

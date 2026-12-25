@@ -10,8 +10,14 @@ use serde_json::{Value, json};
 /// One script on one tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Script {
-    /// Every call of `tool` waits this long before it is answered.
-    Delay { tool: String, delay: Duration },
+    /// Every call of `tool` waits this long before it is answered; with `holding`, only a call
+    /// whose arguments hold that text, so one search can be held and the syncs of the same tool
+    /// answered as usual (spec 922 AC-18).
+    Delay {
+        tool: String,
+        delay: Duration,
+        holding: Option<String>,
+    },
     /// The next `count` calls of `tool` fail, as `how` says.
     Fail {
         tool: String,
@@ -71,10 +77,20 @@ impl Scripts {
         self.list.push(script);
     }
 
-    /// The delay scripted on `tool`, if any.
-    pub(crate) fn delay(&self, tool: &str) -> Option<Duration> {
+    /// The delay scripted on this call of `tool`, if any.
+    pub(crate) fn delay(&self, tool: &str, args: &Value) -> Option<Duration> {
         self.list.iter().find_map(|s| match s {
-            Script::Delay { tool: t, delay } if t == tool => Some(*delay),
+            Script::Delay {
+                tool: t,
+                delay,
+                holding,
+            } if t == tool
+                && holding
+                    .as_ref()
+                    .is_none_or(|text| args.to_string().contains(text.as_str())) =>
+            {
+                Some(*delay)
+            }
             _ => None,
         })
     }

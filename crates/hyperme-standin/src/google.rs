@@ -8,6 +8,8 @@
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 /// The tools whose answers have a committed live shape, each with its file name.
 pub const TOOLS: [&str; 4] = [
@@ -75,6 +77,9 @@ pub struct Seed {
     pub threads: Vec<Thread>,
     pub drafts: Vec<Draft>,
     pub events: Vec<Event>,
+    /// `list_events` sends no more than this many a page, whatever the call asks (spec 922
+    /// AC-14, AC-19): Google may send fewer than `pageSize`, and a small seed then has pages.
+    pub events_a_page: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -126,10 +131,22 @@ pub struct Event {
     pub html_link: Option<String>,
     /// The organiser's address; the account's own when set.
     pub organizer: Option<String>,
+    /// Sent as Google sends them, only when set (no committed live shape has the first two), so
+    /// a test sees that what the app must not pass on (spec 922 AC-16) did reach the app.
+    pub description: Option<String>,
+    pub location: Option<String>,
+    pub attendees: Vec<Attendee>,
     /// A rig run places it later on the run's own day (`app/src-tauri/src/rig/google.rs`,
     /// `later_today`), so a seed whose dates are moved to the past still has an event to come
     /// today (spec 1049 AC-7); `start` and `end` then give only its length.
     pub later_today: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Attendee {
+    pub email: String,
+    pub name: Option<String>,
 }
 
 impl Seed {
@@ -229,7 +246,7 @@ impl Seed {
                     status: "confirmed".to_owned(),
                     html_link: Some("https://calendar.example/event-standup".to_owned()),
                     organizer: Some("rig@example.org".to_owned()),
-                    later_today: false,
+                    ..Event::default()
                 },
                 Event {
                     id: "event-review".to_owned(),
@@ -237,11 +254,10 @@ impl Seed {
                     start: "2026-12-11T15:00:00Z".to_owned(),
                     end: "2026-12-11T16:00:00Z".to_owned(),
                     status: "confirmed".to_owned(),
-                    html_link: None,
-                    organizer: None,
-                    later_today: false,
+                    ..Event::default()
                 },
             ],
+            events_a_page: None,
         }
     }
 }
@@ -314,7 +330,7 @@ pub(crate) fn call(
             seed.drafts.push(draft);
             Ok(answer)
         }
-        "list_events" => Ok(events(&seed.events)),
+        "list_events" => Ok(listed_events(seed, args)),
         "get_event" => {
             let id = text("eventId");
             seed.events
@@ -332,7 +348,7 @@ pub(crate) fn call(
                 status: "confirmed".to_owned(),
                 html_link: Some("https://calendar.example/event".to_owned()),
                 organizer: Some("fixtures-test@example.org".to_owned()),
-                later_today: false,
+                ..Event::default()
             };
             let answer = created_event(&event);
             seed.events.push(event);
@@ -475,12 +491,81 @@ fn listed_event(e: &Event) -> Value {
             json!({"email": email, "self": true}),
         );
     }
+    put(&mut out, "description", &e.description);
+    put(&mut out, "location", &e.location);
+    if !e.attendees.is_empty() {
+        let attendees = e.attendees.iter().map(|a| {
+            let mut one = Map::new();
+            one.insert("email".to_owned(), json!(a.email));
+            put(&mut one, "displayName", &a.name);
+            Value::Object(one)
+        });
+        out.insert("attendees".to_owned(), attendees.collect());
+    }
     Value::Object(out)
 }
 
+/// `list_events` over the seed, by the arguments the app sends: the events that overlap
+/// `startTime` to `endTime`; of those, the ones that hold every word of `fullText`, in any case,
+/// in what Google searches (title, description, place, guests); in `orderBy`'s order, or the
+/// seed's; one page of them, with the next page's token while more follow. An argument left out
+/// narrows nothing.
+fn listed_events(seed: &Seed, args: &Value) -> Value {
+    let at = |text: &str| OffsetDateTime::parse(text, &Rfc3339).ok();
+    let bound = |key: &str| args[key].as_str().and_then(at);
+    let (from, to) = (bound("startTime"), bound("endTime"));
+    let words: Vec<String> = args["fullText"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    let mut found: Vec<&Event> = seed
+        .events
+        .iter()
+        .filter(|e| from.is_none_or(|from| at(&e.end).is_none_or(|end| end > from)))
+        .filter(|e| to.is_none_or(|to| at(&e.start).is_none_or(|start| start < to)))
+        .filter(|e| {
+            let text = searched(e);
+            words.iter().all(|w| text.contains(w))
+        })
+        .collect();
+    match args["orderBy"].as_str() {
+        Some("startTime") => found.sort_by_key(|e| at(&e.start)),
+        Some("startTimeDesc") => found.sort_by_key(|e| std::cmp::Reverse(at(&e.start))),
+        _ => {}
+    }
+    let number = |value: &Value| value.as_u64().and_then(|n| usize::try_from(n).ok());
+    let asked = number(&args["pageSize"]).unwrap_or(found.len());
+    let size = asked.min(seed.events_a_page.unwrap_or(asked)).max(1);
+    let first = args["pageToken"]
+        .as_str()
+        .and_then(|token| token.parse().ok())
+        .unwrap_or(0)
+        .min(found.len());
+    let end = (first + size).min(found.len());
+    let mut out = events(found[first..end].iter().copied());
+    if end < found.len() {
+        out["nextPageToken"] = json!(end.to_string());
+    }
+    out
+}
+
+/// The text of `e` that `fullText` is looked for in, in lower case.
+fn searched(e: &Event) -> String {
+    let mut text = vec![e.summary.as_str()];
+    text.extend(e.description.as_deref());
+    text.extend(e.location.as_deref());
+    for guest in &e.attendees {
+        text.push(&guest.email);
+        text.extend(guest.name.as_deref());
+    }
+    text.join("\n").to_lowercase()
+}
+
 /// `list_events`' answer for these events.
-fn events(events: &[Event]) -> Value {
-    json!({ "events": events.iter().map(listed_event).collect::<Vec<_>>() })
+fn events<'a>(events: impl IntoIterator<Item = &'a Event>) -> Value {
+    json!({ "events": events.into_iter().map(listed_event).collect::<Vec<_>>() })
 }
 
 /// What `create_event` answers for `e`.
@@ -542,7 +627,7 @@ pub fn list_events(more: &[(&str, &str)]) -> Value {
         status: "confirmed".to_owned(),
         html_link: Some("https://calendar.example/event-fake-0".to_owned()),
         organizer: Some("fixtures-test@example.org".to_owned()),
-        later_today: false,
+        ..Event::default()
     }];
     for (id, summary) in more {
         all.push(Event {
@@ -551,9 +636,7 @@ pub fn list_events(more: &[(&str, &str)]) -> Value {
             start: "2026-12-11T06:00:00Z".to_owned(),
             end: "2026-12-11T06:15:00Z".to_owned(),
             status: "confirmed".to_owned(),
-            html_link: None,
-            organizer: None,
-            later_today: false,
+            ..Event::default()
         });
     }
     events(&all)
@@ -577,8 +660,6 @@ pub fn create_event(id: &str, summary: &str) -> Value {
         start: "2026-12-11T06:00:00Z".to_owned(),
         end: "2026-12-11T06:15:00Z".to_owned(),
         status: "confirmed".to_owned(),
-        html_link: None,
-        organizer: None,
-        later_today: false,
+        ..Event::default()
     })
 }

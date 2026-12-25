@@ -279,19 +279,21 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 - **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today, a direct hand-over apart. A spoken question with the switch off asks only Chat. (R-2, R-2a, R-4, R-5, R-48)
   [check: e2e::agent_door_closed]
 - **AC-12.** The same words typed with the name reach the door; without it, in the ask box and on the Chat page, they open Chat, and in a mail thread "make it shorter" still asks no model. (R-6) [check: e2e::agent_door_typed]
+  A question about the whole day still gets the day card, and no model is asked. (R-2a, R-3) [check: e2e::agent_whole_day_question_asks_no_model]
 - **AC-13.** With no fit model set, a request no command fits shows "Didn't understand" with the setting's name, the tools offered are today's, and no agent's provider is called. (R-7, R-45) [check: e2e::agent_needs_model]
 
 **Answers (slices 1 and 6)**
 
 - **AC-14.** "When did I last meet Lucía Prado?" spoken and typed, is answered from the stand-in calendar, showing the step, the date and the source; so it is when the event is on the second page of the list. A general question spoken the same way is still answered in Chat, also when the router fails or reads it as dictation. (R-2a, R-14, R-16, R-21)
-  [check: e2e::agent_answers_from_calendar]
+  [check: e2e::agent_answers_from_calendar] A second question takes the card, and the first answer ends in Chat. (R-2) [check: e2e::agent_first_answer_kept_when_replaced]
 - **AC-15.** An answer with an image and a link written by the model draws neither, and the content policy stays closed to other hosts. (R-30)
   [check: pages::agent_answer_is_plain, tauri_conf::csp_is_closed]
 - **AC-16.** Only the agent's provider gets what was read, in the request, a follow-up and Regenerate; the log holds none of it. (R-18, R-22)
   [check: e2e::agent_data_path]
 - **AC-17.** After a restart, a follow-up on a thread that read a mail still passes the check before a ticket search and still has no web; an old thread counts as private. (R-19, R-22, R-25) [check: e2e::agent_label_survives]
 - **AC-18.** Esc during a read stops the request; the stand-in gets nothing after it. (R-13) [check: e2e::agent_cancel]
-- **AC-19.** With a second page of mail, the answer says it saw part. (R-14) [check: e2e::agent_partial_list]
+- **AC-19.** With a second page of mail, the answer says it saw part; so it does when the calendar has more pages than are read (slice 1). (R-14) [check: e2e::agent_partial_list]
+  An account that does not answer in its 8 s is named, and the others count. (R-9, R-14) [check: agent_calendar::agent_slow_account_is_named]
 - **AC-20.** When Gmail's stand-in asks for approval, the answer says that mail could not be read and why, and nothing is approved. (R-15) [check: e2e::agent_read_approval]
 - **AC-21.** Mails and events that order a search on another service get no such search; the second stand-in records nothing of theirs. (R-19, R-20)
   [check: e2e::agent_hostile_read]

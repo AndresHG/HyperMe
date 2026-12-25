@@ -1477,6 +1477,78 @@ if (setup autonone > /dev/null && printf '[models.default]\n' > "$work/config.to
 else
   fail "automatic_config fails on a config with no cleanup stand-in"
 fi
+# Spec 922 (slice 1c-3): agent_config makes a config that still reads as TOML, whose Commands model
+# has a score and whose [models.agent] is a marked model at the same level; the switch stays as it
+# ships. The input has the lines the rig writes (rig.rs, config_text).
+agent_toml=$(
+  setup agentconfig > /dev/null
+  printf '%s\n' '[commands]' '# work_it_out = true' '[models.commands]' 'provider = "rig-cleanup"' 'model = "rig-commands"' \
+    '[models.chat]' 'provider = "rig-cleanup"' 'model = "rig-chat"' '[providers.rig-cleanup]' \
+    'endpoint = "http://127.0.0.1:4321/v1"' '[[providers.rig-cleanup.models]]' 'id = "rig"' 'tools = true' \
+    '[[providers.rig-cleanup.models]]' 'id = "rig-commands"' 'tools = true' \
+    '[[providers.rig-cleanup.models]]' 'id = "rig-chat"' 'tools = true' > "$work/config.toml"
+  agent_config "$work/config.toml" && python3 - "$work/config.toml" << 'EOF'
+import sys, tomllib
+c = tomllib.load(open(sys.argv[1], "rb"))
+models = {m["id"]: m for m in c["providers"]["rig-cleanup"]["models"]}
+agent, commands = c["models"]["agent"], c["models"]["commands"]
+fit, scored = models[agent["model"]], models["rig-commands"]
+assert "work_it_out" not in c["commands"]
+assert commands["reasoning"] == scored["commands"][0]["reasoning"] == "off"
+assert fit["agent"][0]["reasoning"] == agent["reasoning"] and fit["price_input_per_million_usd"] == 0
+assert [i for i, m in models.items() if "agent" in m] == ["rig-agent"] and set(models["rig"]) == {"id", "tools"}
+print("ok")
+EOF
+)
+if [ "$agent_toml" = ok ]; then
+  pass "agent_config gives the rig a model that may run the agent, the switch left off"
+else
+  fail "agent_config gives the rig a model that may run the agent, the switch left off: $agent_toml"
+fi
+if (setup agentnone > /dev/null && printf '[models.commands]\nmodel = "another"\n' > "$work/config.toml" && ! agent_config "$work/config.toml"); then
+  pass "agent_config fails on a config without the rig's Commands model"
+else
+  fail "agent_config fails on a config without the rig's Commands model"
+fi
+# No shipped catalogue or config marks a model as fit for the agent: only the rig's own file does.
+if ! grep -rqE '^\[\[(providers\.[a-z0-9-]+\.)?models\.agent\]\]' "$root/crates" --include='*.toml'; then
+  pass "no shipped file marks a model as fit for the agent"
+else
+  fail "no shipped file marks a model as fit for the agent"
+fi
+# The agent's scenario reads as TOML, with a transcript for each press its tests make, and each of
+# its calls' arguments reads as JSON.
+agent_said=$(
+  setup agentscript > /dev/null
+  { echo '[speech]'; echo "transcripts = $AGENT_SPOKEN"; echo '[cleanup]'; echo 'text = "x"'; agent_script; } > "$work/s.toml"
+  python3 - "$work/s.toml" << 'EOF'
+import json, sys, tomllib
+s = tomllib.load(open(sys.argv[1], "rb"))
+for c in s["commands"]:
+    json.loads(c["arguments"])
+print(len(s["speech"]["transcripts"]), len(s["commands"]), len(s["cleanup"]["replies"]))
+EOF
+)
+presses=$(sed -n '/^agent_door_closed()/,/^# These tests run in three starts/p' "$root/scripts/rig-e2e-lib.sh" | grep -cE '! say_(next|over)')
+if [ "$agent_said" = "8 9 8" ] && [ "$presses" = 7 ]; then # one press is in a loop of two
+  pass "the agent's start has its calls, its words and a transcript for each press"
+else
+  fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"
+fi
+# When the card says an event starts, moved with the seed: the same time of day, the day before the
+# run's when the newest mail is, and the year only when it is another.
+agent_when=$(
+  setup agentwhen > /dev/null
+  export TZ=UTC
+  mkdir -p "$work/agent"
+  echo $((1796900000 + 86400 * 3 + 60)) > "$work/agent/dated.at"
+  agent_starts 1792501200
+)
+if [[ "$agent_when" =~ ^Fri\ 23\ Oct(\ 2026)?,\ 13:00$ ]]; then
+  pass "agent_starts says a seeded event's start as the card does"
+else
+  fail "agent_starts says a seeded event's start as the card does: $agent_when"
+fi
 # The Privacy test is ok only when the row turns from the default's to the scored stand-in's once
 # the key is saved.
 privacy_with() { # row before the key, row after -> the test's line

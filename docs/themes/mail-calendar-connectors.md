@@ -154,7 +154,8 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
 - **The connector check removes only with the seeder's grant** (T-3 PR 2, #884):
   `test_account -- check google:<label>` runs the app's own path (preset, `account_auth`,
   `RemoteServer`, an `McpCaller` allowed one tool, `sync::pull_mail` and `fetch_range`) with the
-  dev copy's grant on the test account, makes a draft and a guestless event, and compares each
+  dev copy's grant on the test account, makes a draft and a guestless event, finds the event also as
+  the agent does (`sync::search_events`: `fullText`, in both orders; spec 922), and compares each
   answer's shape with `crates/hyperme-providers/tests/fixtures/live-shapes/`. The app never
   deletes; the check removes its draft and event with the seeder's own grant, after both account
   checks and only when the item's title, read again, is exactly `hyperme-test: connector

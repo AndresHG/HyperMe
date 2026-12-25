@@ -1382,6 +1382,7 @@ verdict_for() {
     paste_lands) echo paste_verdict ;;
     secure_field_is_silent) echo secure_verdict ;;
     native_look) echo look_verdict ;;
+    agent_card_keeps_focus) echo focus_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;

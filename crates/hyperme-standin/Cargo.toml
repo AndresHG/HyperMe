@@ -23,6 +23,9 @@ serde_json.workspace = true
 # A seed read from a rig scenario's TOML fixture (spec 975, 7.2); already in the tree; MIT OR
 # Apache-2.0.
 serde.workspace = true
+# `list_events` compares RFC 3339 times with different offsets (spec 922); already in the tree
+# through hyperme-core; MIT OR Apache-2.0.
+time = { workspace = true, features = ["parsing"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 # The OAuth end points (src/oauth.rs, moved from hyperme-providers' tests/fake_oauth): PKCE's
 # S256 check and the query parser. All three are already in the tree (base64 and sha2 through

@@ -38,7 +38,8 @@
 //!   list the seeded mail, so run `seed` first) and the calendar pull (`sync::fetch_range`),
 //!   makes a draft with `create_draft` (the app's own arguments, to the test account itself)
 //!   and an event with `create_event` (no guests, `notificationLevel: NONE`), finds the draft
-//!   through the app's mail search and the event through the calendar pull, and compares each
+//!   through the app's mail search and the event through the calendar pull and the agent's search
+//!   by words (`sync::search_events`, in both orders), and compares each
 //!   answer's shape with `tests/fixtures/live-shapes/`. The app never deletes, so the draft and
 //!   the event are removed with **the seeder's own grant** (`gmail.modify`, `calendar.events`),
 //!   only after the seeder's account check and after it reads the item again: its subject or
@@ -1048,8 +1049,11 @@ async fn seeder_google<'a>(
 /// The exact subject of `check`'s draft and summary of its event: the seeder removes an item
 /// only when its title is exactly this.
 fn check_title() -> String {
-    format!("{MARK}: connector check")
+    format!("{MARK}: {CHECK_WORDS}")
 }
+
+/// The words of [`check_title`] the calendar is searched for.
+const CHECK_WORDS: &str = "connector check";
 
 /// The calendar in UTC, for the check's own pulls.
 struct Utc;
@@ -1356,6 +1360,20 @@ async fn run_check(
             .await
             .is_ok_and(|list| list.iter().any(|e| e.id == id));
         step(&mut out, "event found by the calendar pull", found);
+        // The agent's search (spec 922, R-16): words, and each order the app asks for, the newest
+        // first over a past that ends tomorrow and the soonest first over tomorrow alone.
+        let after = tomorrow.next_day().unwrap_or(tomorrow);
+        let end = after.midnight().assume_utc();
+        let two_years_back = tomorrow - Duration::days(730);
+        let mut found = true;
+        for from in [two_years_back, tomorrow] {
+            let range = (from, end);
+            let words = Some(CHECK_WORDS);
+            found &= sync::search_events(&calendar, account, events, words, range, now, &Utc)
+                .await
+                .is_ok_and(|list| list.events.iter().any(|f| f.event.id == id));
+        }
+        step(&mut out, "event found by its words, in both orders", found);
         let marked = seeder
             .event_summary(id)
             .await
@@ -2409,6 +2427,7 @@ exit 0
             "draft removed (seeder's grant): yes",
             "event made: yes",
             "event found by the calendar pull: yes",
+            "event found by its words, in both orders: yes",
             "event found with its exact title (seeder's grant): yes",
             "event removed (seeder's grant): yes",
             "answers compared with the committed shapes: 4",
@@ -2440,8 +2459,24 @@ exit 0
         );
         assert_eq!(
             rig.calendar.calls(),
-            ["list_events", "create_event", "list_events"]
+            [
+                "list_events",
+                "create_event",
+                "list_events",
+                "list_events",
+                "list_events"
+            ]
         );
+        // Spec 922 R-16: the agent's searches carry the words and an order; the pulls neither.
+        let asked: Vec<(Value, Value)> = rig
+            .calendar
+            .arguments()
+            .iter()
+            .map(|args| (args["fullText"].clone(), args["orderBy"].clone()))
+            .collect();
+        assert_eq!(asked[2], (Value::Null, Value::Null));
+        assert_eq!(asked[3], (json!(CHECK_WORDS), json!("startTimeDesc")));
+        assert_eq!(asked[4], (json!(CHECK_WORDS), json!("startTime")));
         let connector = google_connector(&rig.endpoints).unwrap();
         let mail = pull_into(&connector, "mail").unwrap();
         let pulled = &rig.gmail.arguments()[0];

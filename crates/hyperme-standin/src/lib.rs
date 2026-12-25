@@ -789,7 +789,8 @@ async fn answer(
     if message["method"] == "tools/call"
         && let Some(tool) = message["params"]["name"].as_str()
     {
-        let delay = seen.lock().unwrap().scripts.delay(tool);
+        let args = &message["params"]["arguments"];
+        let delay = seen.lock().unwrap().scripts.delay(tool, args);
         if let Some(delay) = delay {
             marks.set_scripted();
             tokio::time::sleep(delay).await;

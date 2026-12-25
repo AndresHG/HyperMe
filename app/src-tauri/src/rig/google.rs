@@ -83,6 +83,9 @@ pub struct GoogleScript {
     pub tool: Option<String>,
     #[serde(default)]
     pub delay_ms: Option<u64>,
+    /// Spec 922 AC-18: the delay holds only the calls whose arguments hold this text.
+    #[serde(default)]
+    pub holding: Option<String>,
     /// The next N calls fail, with `fail_with` (`http_503`, the default, or `tool_error`).
     #[serde(default)]
     pub fail: Option<usize>,
@@ -308,6 +311,7 @@ fn apply(standin: &StandIn, script: &GoogleScript) -> Result<(), String> {
         standin.add_script(Script::Delay {
             tool,
             delay: Duration::from_millis(ms),
+            holding: script.holding.clone(),
         });
     } else if let Some(count) = script.fail {
         let how = match script.fail_with.as_deref() {

@@ -217,12 +217,17 @@ pub fn selection() -> Option<std::sync::Arc<dyn hyperme_core::traits::Selection>
 /// One tool call the stand-in answers (#1027): to a request that offers `tool` and whose last
 /// user message holds `when`, a call of `tool` with `arguments` (a JSON object, as a model
 /// writes it). A request no scripted call fits gets the cleanup words, as before.
+/// Spec 922: a model that calls tools in turn asks once more after each round. `after` is how many
+/// tool results the request must hold since that message, so one question gets a call, then
+/// another, then the words; left out, the call answers whatever the request holds.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptedCall {
     pub when: String,
     pub tool: String,
     pub arguments: String,
+    #[serde(default)]
+    pub after: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -1775,7 +1780,8 @@ mod stand_ins {
     }
 
     /// The scenario's scripted call for a request (#1027): the first whose tool the request offers
-    /// and whose words its last user message holds.
+    /// and whose words its last user message holds, with as many tool results after it as the call
+    /// waits for ([`super::ScriptedCall::after`]).
     fn scripted(request: &str) -> Option<&'static super::ScriptedCall> {
         let body = body(request)?;
         let offered: Vec<&str> = body["tools"]
@@ -1783,17 +1789,18 @@ mod stand_ins {
             .iter()
             .filter_map(|t| t["function"]["name"].as_str())
             .collect();
-        let said = body["messages"]
-            .as_array()?
+        let messages = body["messages"].as_array()?;
+        let asked = messages.iter().rposition(|m| m["role"] == "user")?;
+        let said = messages[asked]["content"].as_str()?;
+        let results = messages[asked..]
             .iter()
-            .rev()
-            .find(|m| m["role"] == "user")?["content"]
-            .as_str()?
-            .to_owned();
-        super::scenario()?
-            .commands
-            .iter()
-            .find(|c| offered.contains(&c.tool.as_str()) && said.contains(&c.when))
+            .filter(|m| m["role"] == "tool")
+            .count();
+        super::scenario()?.commands.iter().find(|c| {
+            offered.contains(&c.tool.as_str())
+                && said.contains(&c.when)
+                && c.after.is_none_or(|after| after == results)
+        })
     }
 
     /// Whether the request's JSON body asks for a stream.
@@ -2320,6 +2327,7 @@ hold_ms = 1600
             when: "call the bank".to_owned(),
             tool: "add_tasks".to_owned(),
             arguments: r#"{"tasks":[{"title":"call the bank"}]}"#.to_owned(),
+            after: None,
         }];
         let words = scenario.cleanup.clone();
         let _forced = forced::scenario(scenario);
@@ -2464,6 +2472,75 @@ reasoning = ["off"]
                 .map(|h| h["hit"].as_str().unwrap())
                 .collect();
             assert_eq!(here, ["rig-said-test", "models"], "{hits}");
+        });
+    }
+
+    /// Spec 922: one question gets a call, then another once the first has its result, then the
+    /// words; a new question starts the count again, and a call with no `after` answers as before.
+    #[test]
+    fn scripted_calls_come_in_turn_then_the_words() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut scenario = scenario_in("/a".into(), "/b".into());
+        let call = |when: &str, n: u32, after: Option<usize>| ScriptedCall {
+            when: when.to_owned(),
+            tool: "look".to_owned(),
+            arguments: format!(r#"{{"n":{n}}}"#),
+            after,
+        };
+        scenario.commands = vec![
+            call("the harbour", 1, Some(0)),
+            call("the harbour", 2, Some(1)),
+            call("the tide", 3, None),
+        ];
+        let words = scenario.cleanup.clone();
+        let _forced = forced::scenario(scenario);
+        runtime.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let text = words.text.clone();
+            tokio::spawn(stand_ins::serve_cleanup(listener, words));
+            // What the stand-in answers to `asked` once it holds `results`: its call, or words.
+            let answer = async |asked: &str, results: usize| {
+                let mut messages = vec![
+                    serde_json::json!({"role": "user", "content": "earlier"}),
+                    serde_json::json!({"role": "tool", "content": "an earlier result"}),
+                    serde_json::json!({"role": "user", "content": asked}),
+                ];
+                for _ in 0..results {
+                    messages.push(serde_json::json!({"role": "assistant", "content": null}));
+                    messages.push(serde_json::json!({"role": "tool", "content": "found"}));
+                }
+                let body = serde_json::json!({"model": "rig-turns-test", "messages": messages,
+                    "tools": [{"type": "function", "function": {"name": "look"}}]})
+                .to_string();
+                let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                let request = format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(request.as_bytes()).await.unwrap();
+                let mut got = String::new();
+                tcp.read_to_string(&mut got).await.unwrap();
+                let got: serde_json::Value =
+                    serde_json::from_str(got.split_once("\r\n\r\n").unwrap().1).unwrap();
+                let message = &got["choices"][0]["message"];
+                message["tool_calls"][0]["function"]["arguments"]
+                    .as_str()
+                    .or(message["content"].as_str())
+                    .unwrap()
+                    .to_owned()
+            };
+            assert_eq!(answer("the harbour", 0).await, r#"{"n":1}"#);
+            assert_eq!(answer("the harbour", 1).await, r#"{"n":2}"#);
+            assert_eq!(answer("the harbour", 2).await, text);
+            assert_eq!(answer("the tide", 0).await, r#"{"n":3}"#);
+            assert_eq!(answer("the tide", 1).await, r#"{"n":3}"#);
         });
     }
 
