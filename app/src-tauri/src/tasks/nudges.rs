@@ -1,96 +1,184 @@
-//! Nudges: the cards shown shortly before a meeting starts or a task is due.
+//! Alerts: the cards shown shortly before a meeting starts or a task is due, and once more at its
+//! time (specs/1291-alerts, slice 1). What is planned is decided in `hyperme_core::alerts` and
+//! kept in the task store; here is what the app remembers beside it, and the card's words.
+
+use std::collections::HashSet;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use hyperme_core::alerts::{self, PlanTime, State};
+use hyperme_core::scheduler::Nudge;
+use hyperme_platform::task_store::AlertPlan;
 
 use super::*;
 
-/// A meeting is nudged this long before it starts (R-22, default 2 minutes).
-pub const MEETING_LEAD: Duration = Duration::minutes(2);
-/// A task with a due time is nudged this long before it (R-22, default 10 minutes).
-pub const DUE_LEAD: Duration = Duration::minutes(10);
 /// Where "Open Today" on a card goes.
 pub const TODAY_LINK: &str = "hyperme://home/today";
 
-/// When a task's due date and time fall, in the zone at `now`.
-fn due_at(
-    task: &hyperme_core::tasks::Task,
-    zone: &dyn Zone,
-    now: UtcDateTime,
-) -> Option<UtcDateTime> {
-    let due = task.due?;
-    let time = due.time?;
-    Some(
-        PlainDateTime::new(due.date, time)
-            .assume_offset(zone.offset_at(now))
-            .to_utc(),
-    )
+/// The alerts of this run of the app, over the store's rows.
+pub struct Alerts {
+    store: Arc<SqliteTaskStore>,
+    /// One plan or answer at a time, so an older plan never lands on a newer one or an answer.
+    planning: Mutex<()>,
+    kept: Mutex<Kept>,
 }
 
-/// The nudges still to come today: each meeting two minutes ahead and each open task with a
-/// due time ten minutes ahead. Only moments after `now`, so one already shown is not shown
-/// again when the list is computed anew.
-pub fn nudges_for(
-    meetings: &[sync::Meeting],
-    tasks: &[hyperme_core::tasks::Task],
-    now: UtcDateTime,
-    zone: &dyn Zone,
-) -> Vec<hyperme_core::scheduler::Nudge> {
-    use hyperme_core::scheduler::Nudge;
-    let mut nudges: Vec<Nudge> = meetings
-        .iter()
-        .map(|m| Nudge {
-            id: format!("meeting:{}", ms(m.start)),
-            at: m.start - MEETING_LEAD,
-            until: m.start,
-        })
-        .chain(
-            tasks
-                .iter()
-                .filter(|t| t.status == hyperme_core::tasks::Status::Open)
-                .filter_map(|t| {
-                    let due = due_at(t, zone, now)?;
-                    Some(Nudge {
-                        id: format!("task:{}", t.id),
-                        at: due - DUE_LEAD,
-                        until: due,
-                    })
-                }),
-        )
-        .filter(|n| n.at > now)
-        .collect();
-    nudges.sort_by_key(|n| n.at);
-    nudges.dedup_by(|a, b| a.id == b.id);
-    nudges
+#[derive(Default)]
+struct Kept {
+    /// The last plan, with the tasks and meetings it was made from: the rows hold no titles, so
+    /// with the store failing a card takes its words from here.
+    plan: AlertPlan,
+    /// Alerts on the screen, or held behind the panel. Their rows stay open until they leave, so
+    /// they come back after a crash; until then no plan asks for them again.
+    up: HashSet<String>,
+    /// The last plan could not reach the store: said once in Diagnostics.
+    failing: bool,
 }
 
-/// The card for nudge `id` at `now`: "Weekly planning in 2 min" with Join, or a task's title
-/// with its due time and Open Today. `None` when the meeting or task is gone.
+/// What a plan leaves the app to do.
+#[derive(Debug, Default)]
+pub struct Planned {
+    /// The alerts to come, for the scheduler's timer.
+    pub nudges: Vec<Nudge>,
+    /// Alerts on the screen or held that no longer apply: their task was done, dropped or moved,
+    /// or their meeting was. They leave without a mark (R-16).
+    pub gone: Vec<String>,
+}
+
+impl Alerts {
+    pub fn new(store: Arc<SqliteTaskStore>) -> Self {
+        Alerts {
+            store,
+            planning: Mutex::default(),
+            kept: Mutex::default(),
+        }
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Plans again from the store, or from the last plan while the store fails.
+    pub fn plan(&self, time: &dyn PlanTime) -> Planned {
+        let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let planned = self.store.plan_alerts(time);
+        let now = time.plan_now();
+        let mut kept = self.kept();
+        match planned {
+            Ok(plan) => {
+                kept.plan = plan;
+                kept.failing = false;
+            }
+            Err(e) => {
+                if !std::mem::replace(&mut kept.failing, true) {
+                    tracing::warn!("alerts: planned from memory, the task store failed: {e}");
+                }
+                alerts::follow_zone(&mut kept.plan.tasks, now, time);
+                let plan = &kept.plan;
+                let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &plan.rows, time);
+                kept.plan.rows = alerts::reconcile(&plan.rows, &wanted, now);
+            }
+        }
+        let rows = kept.plan.rows.clone();
+        let open = alerts::next(&rows);
+        let applies: HashSet<&str> = open.iter().map(|r| r.key.as_str()).collect();
+        let gone = (kept.up.iter())
+            .filter(|key| !applies.contains(key.as_str()))
+            .cloned()
+            .collect();
+        kept.up.retain(|key| applies.contains(key.as_str()));
+        let nudges = open
+            .iter()
+            .filter(|r| !kept.up.contains(&r.key))
+            .map(|r| Nudge {
+                id: r.key.clone(),
+                at: r.at,
+            })
+            .collect();
+        Planned { nudges, gone }
+    }
+
+    /// The card of the alert `key`, as the last plan has it, which is now up; `None` when it was
+    /// answered, is up already or has nothing left to say.
+    pub fn rise(&self, key: &str, time: &dyn PlanTime) -> Option<crate::pill::AlertView> {
+        if self.kept().up.contains(key) {
+            return None;
+        }
+        let card = self.card(key, time)?;
+        self.kept().up.insert(key.to_owned());
+        Some(card)
+    }
+
+    /// The card of the alert `key` in the words of this moment, or `None` when it has nothing left
+    /// to say. A held card is worded again as it rises: it may say "now" an hour late otherwise.
+    pub fn card(&self, key: &str, time: &dyn PlanTime) -> Option<crate::pill::AlertView> {
+        let kept = self.kept();
+        let plan = &kept.plan;
+        (plan.rows.iter())
+            .any(|r| r.key == key && r.state == State::Open)
+            .then(|| nudge_card(key, &plan.meetings, &plan.tasks, time.plan_now(), time))?
+    }
+
+    /// The alert `key` left the screen, answered or let go: written down now.
+    pub fn left(&self, key: &str, state: State, now: UtcDateTime) {
+        let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut kept = self.kept();
+            kept.up.remove(key);
+            kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now);
+        }
+        self.store.close_alert(key, state, now);
+    }
+}
+
+/// The card of the alert `key` at `now`: "Weekly planning in 2 min" with Join, or a task's title
+/// with its due time and Open Today. `None` when the meeting or task is gone or has moved.
 pub fn nudge_card(
-    id: &str,
+    key: &str,
     meetings: &[sync::Meeting],
     tasks: &[hyperme_core::tasks::Task],
     now: UtcDateTime,
     zone: &dyn Zone,
 ) -> Option<crate::pill::AlertView> {
     let minutes = |at: UtcDateTime| ((at - now).whole_seconds() + 59).max(60) / 60;
-    if let Some(start) = id.strip_prefix("meeting:") {
-        let start: i64 = start.parse().ok()?;
-        let m = meetings.iter().find(|m| ms(m.start) == start)?;
-        let join = m.url.as_deref().filter(|u| u.starts_with("https://"));
+    if let Some(m) = meetings.iter().find(|m| alerts::join_key(m) == key) {
+        let join = alerts::join_link(m);
         return Some(crate::pill::AlertView {
-            title: format!("{} in {} min", m.title, minutes(m.start)),
+            title: if m.start > now {
+                format!("{} in {} min", m.title, minutes(m.start))
+            } else {
+                format!("{} started at {}", m.title, hhmm(m.start, zone))
+            },
             detail: format!("{}–{}", hhmm(m.start, zone), hhmm(m.end, zone)),
             action: if join.is_some() { "Join" } else { "Open Today" }.to_owned(),
             link: Some(join.unwrap_or(TODAY_LINK).to_owned()),
             copy: None,
         });
     }
-    let task_id: TaskId = id.strip_prefix("task:")?.parse().ok()?;
-    let task = tasks
+    let (task, ahead) = tasks
         .iter()
-        .find(|t| t.id == task_id && t.status == hyperme_core::tasks::Status::Open)?;
-    let due = due_at(task, zone, now)?;
+        .filter(|t| t.status == hyperme_core::tasks::Status::Open)
+        .find_map(|t| {
+            let is = |k: Option<String>| k.as_deref() == Some(key);
+            let ahead = is(alerts::ahead_key(t));
+            (ahead || is(alerts::on_time_key(t))).then_some((t, ahead))
+        })?;
+    let due = alerts::due_at(task, zone)?;
+    let day = |at: UtcDateTime| at.to_offset(zone.offset_at(at)).date();
+    let at = hhmm(due, zone);
+    let detail = if ahead {
+        format!("Due at {at} · in {} min", minutes(due))
+    } else if now - due < time::SignedDuration::MINUTE {
+        format!("Due at {at} · now")
+    } else if day(due) == day(now) {
+        format!("Due at {at}")
+    } else {
+        let day = day(due);
+        let weekday = &day.weekday().to_string()[..3];
+        format!("Due {weekday} {}, {at}", day.day())
+    };
     Some(crate::pill::AlertView {
         title: task.title.clone(),
-        detail: format!("Due at {} · in {} min", hhmm(due, zone), minutes(due)),
+        detail,
         action: "Open Today".to_owned(),
         link: Some(TODAY_LINK.to_owned()),
         copy: None,

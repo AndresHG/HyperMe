@@ -100,11 +100,10 @@ pub(crate) async fn sheet_tasks_now(
     app: &tauri::AppHandle,
     limit: usize,
 ) -> Result<SheetTasks, String> {
-    use hyperme_platform::presence::MacClock;
     let (store, rules) = state(app)?;
-    let now = UtcDateTime::now();
-    let (snapshot, at) = load_snapshot(&store, &MacClock, &rules, now).await?;
-    let meetings = sync::meetings_on(&*store, at.today, &MacClock)?;
+    let now = AppClock.now();
+    let (snapshot, at) = load_snapshot(&store, &AppClock, &rules, now).await?;
+    let meetings = sync::meetings_on(&*store, at.today, &AppClock)?;
     // A read for the stale count alone (limit 0, the waiting mark) shows no rows: no labels.
     let labels = if limit > 0 {
         row_labels(app, &store)
@@ -112,7 +111,7 @@ pub(crate) async fn sheet_tasks_now(
         RowLabels::default()
     };
     Ok(sheet_tasks(
-        &snapshot, &at, &meetings, now, &MacClock, limit, &labels,
+        &snapshot, &at, &meetings, now, &AppClock, limit, &labels,
     ))
 }
 
@@ -138,24 +137,21 @@ pub(crate) fn needs_ok_now(app: &tauri::AppHandle) -> Vec<ConnectorWait> {
 /// When today ends as [`today_now`] counts it: the next day's start (local midnight with the
 /// default day start), as Unix milliseconds. The quick panel's header reads again then.
 pub(crate) fn next_day_starts_ms(app: &tauri::AppHandle) -> Result<i64, String> {
-    use hyperme_platform::presence::MacClock;
     let (_, rules) = state(app)?;
-    next_day_start(&MacClock, &rules, UtcDateTime::now())
+    next_day_start(&AppClock, &rules, AppClock.now())
 }
 
 /// When today began as [`today_now`] counts it, as Unix milliseconds, and the local offset now:
 /// the quick panel's mail rows write their age against it ([`crate::panel_todo::mail_age`]).
 pub(crate) fn today_starts_ms(app: &tauri::AppHandle) -> Result<(i64, time::UtcOffset), String> {
-    use hyperme_platform::presence::MacClock;
     let (_, rules) = state(app)?;
-    let now = UtcDateTime::now();
-    let (_, began) = today_of(&MacClock, &rules, now);
-    Ok((began, MacClock.offset_at(now)))
+    let now = AppClock.now();
+    let (_, began) = today_of(&AppClock, &rules, now);
+    Ok((began, AppClock.offset_at(now)))
 }
 
 /// Today's local day, with the day start of the task rules (`01:00` is still yesterday).
 pub(crate) fn today_now(app: &tauri::AppHandle) -> Result<Date, String> {
-    use hyperme_platform::presence::MacClock;
     let (_, rules) = state(app)?;
-    Ok(today_of(&MacClock, &rules, UtcDateTime::now()).0)
+    Ok(today_of(&AppClock, &rules, AppClock.now()).0)
 }

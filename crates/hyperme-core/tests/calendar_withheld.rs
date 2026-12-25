@@ -264,7 +264,7 @@ async fn the_sync_keeps_the_refused_day_and_updates_the_rest() {
         "the refused day keeps its copy, the deleted one left"
     );
 
-    let all = tasks.snapshot(day(10), 0).await.unwrap();
+    let all = tasks.snapshot(day(10), 0, 0).await.unwrap();
     let status = |reference: &str| {
         all.iter()
             .find(|t| matches!(&t.source, hyperme_core::tasks::Source::Mirror { reference: r, .. } if r == reference))

@@ -1,10 +1,20 @@
 //! Open tasks with no day that arrived before today stay in Today until done or dropped (#737,
 //! owner, 9 December 2026). Tests cite the AC-n of issue 737.
 
+use hyperme_core::schedule::Zone;
 use hyperme_core::tasks::{
     DayRules, Due, Group, Status, Task, TaskId, order_later, order_today, roll_over,
 };
-use time::{Date, Month, Time};
+use time::{Date, Month, Time, UtcDateTime, UtcOffset};
+
+/// UTC, for the days of reminders.
+struct Utc;
+
+impl Zone for Utc {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        UtcOffset::UTC
+    }
+}
 
 /// Monday 23 to Friday 27 November 2026; Thursday is today.
 fn day(d: u8) -> Date {
@@ -22,7 +32,7 @@ fn arrived(id: TaskId, title: &str, d: u8) -> Task {
 }
 
 fn titles(tasks: &[Task]) -> Vec<String> {
-    order_today(tasks, day(THU), THU_BEGAN, &DayRules::default())
+    order_today(tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default())
         .lines
         .iter()
         .map(|l| l.task.title.clone())
@@ -66,7 +76,7 @@ fn later_is_unchanged() {
     });
     let tasks = vec![from_monday, due_friday];
 
-    let later: Vec<&str> = order_later(&tasks, day(THU))
+    let later: Vec<&str> = order_later(&tasks, day(THU), 0, &Utc)
         .iter()
         .map(|l| l.task.title.as_str())
         .collect();
@@ -93,7 +103,7 @@ fn older_undated_tasks_come_last_oldest_first() {
     let new_today = arrived(6, "Arrived today", THU);
     let tasks = vec![new_today, rolled, planned, due, from_wednesday, from_monday];
 
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
     let got: Vec<(&str, Group)> = today
         .lines
         .iter()
@@ -133,14 +143,14 @@ fn issue740_ac1_a_task_that_arrived_after_today_is_in_one_list() {
     });
     let tasks = vec![from_friday, due_friday];
 
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
     let got: Vec<(&str, Group)> = today
         .lines
         .iter()
         .map(|l| (l.task.title.as_str(), l.group))
         .collect();
     assert_eq!(got, vec![("Arrived Friday", Group::Arrived)]);
-    let later: Vec<&str> = order_later(&tasks, day(THU))
+    let later: Vec<&str> = order_later(&tasks, day(THU), 0, &Utc)
         .iter()
         .map(|l| l.task.title.as_str())
         .collect();

@@ -81,7 +81,7 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
 ### What it has to say
 
 - R-1. When an open to-do has a due time, HyperMe shall plan two moments: *ahead*, 10 minutes before, and *on time*.
-- R-2. While a moment of that to-do was answered inside the lead before its due time (its *ahead*, or a reminder), *on time* shall not be planned.
+- R-2. Once *ahead* is answered, *on time* shall not be planned. A reminder answered inside the lead before the due time shall answer *on time* with it, there and then, so a zone change alters neither (#1405).
 - R-3. When a due time is set with less than the lead to go, only *on time* shall alert (R-14).
 - R-4. A put-off to-do shall have one more moment, its *reminder*. A to-do with neither a due time nor a reminder shall have none.
 - R-5. While a to-do is put off, its due moments before the reminder shall not be planned; those after it are. The lead in R-1 to R-3 is the one of the setting (R-62); with "at the
@@ -234,7 +234,7 @@ Everything is in `hyperme.sqlite3`; no new data leaves the Mac.
   `nudge_card` and, for these alerts, `held_rises`. Local time to instant is `sync::local_midnight`'s method, made general and used by both.
 - The scheduler keeps its one timer, set for the next open row. It stops dropping: a moment whose time has come, late or not, only asks for the view again. So does everything that changes a condition: `Woke`, `Unlocked`, `Launched`, `ClockChanged`,
   `ZoneChanged` (these plan again first), the end of a dictation with nothing asked of Hyper, of a drag, a call or a pause, the quick panel, a Draft or a card letting the place go, an answer, and the end of the 60 seconds. One function decides what is up, from the rows and what is true now, whatever asked. The same timer also serves the end of a held hour, of a pause and of a row's `until`.
-- **Alerts before syncs.** Today the loop awaits each job, so a slow sync on waking holds up the alerts. Slice 2 runs the syncs beside the loop, one at a time.
+- **Alerts before syncs.** Today the loop awaits each job, so a slow sync on waking holds up the alerts. Slice 2 runs the syncs beside the loop, one at a time, and ends one that has not finished in 5 minutes (D-11).
 - One writer: planning, putting off, answering and letting go each are one transaction, one after another, so an older plan never lands on a newer one. The runtime reports how an alert left (pressed, ran out, cut short) with **the keys it showed**; only those rows change.
   A moment that joined as the press landed stays open.
 - `rise_on_its_own` keeps its order of who may show, for these alerts and for the other cards that rise on their own. It no longer holds a queue of these: refused, or replaced by another kind of card, their rows are still open, and the next free place asks for the view.
@@ -443,6 +443,7 @@ D-5 to D-10 come from one question that named the six recommendations; he answer
 | D-8 | What was missed while away comes as one alert on return; in the morning, the morning card with it first (Q-4). Not taken: only the mark | Owner, 23 December 2026, by button. The clause about the morning card was not in the button's question: it was on his page and in the coordinator's message to him |
 | D-9 | During a call to-dos wait until it ends, one hour at most (R-60), and meetings do not (Q-5). Not taken: everything shows | Owner, 23 December 2026, by button. The hour was not in the button's question: it was on his page |
 | D-10 | "Thursday" with no hour alerts at 9:00; for someone who arrives after 9:00, that day's morning card is the alert (Q-6). Not taken: only that day's morning card | Owner, 23 December 2026, by button. The clause about arriving later was not in the button's question; it was on his page and in the coordinator's message to him. That 9:00 also alerts when the morning card came earlier is taken here, his to overrule |
+| D-11 | A sync that has not ended after 5 minutes counts as failed, and the next one runs | the session that built slice 2, 24 December 2026; not asked of the owner. The calls to a server have no limit of their own, so one that never answers would hold up every later sync. 5 minutes is well over an ordinary first read (about ten pages) and well under the 30 minutes between syncs. An estimate, not a measurement: several very full mailboxes in one sync could pass it |
 
 ## 12. Design review
 
