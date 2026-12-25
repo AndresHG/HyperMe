@@ -74,7 +74,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
   first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run;
   Remind me later is built in Home, the quick panel (3a, 3b), on the alert itself (slice 4) and by voice
-  (slice 5), and so are the Alerts group in Settings and the menu's pause (slice 7), none yet run on a Mac;
+  (slice 5), and so are the Alerts group in Settings and the menu's pause (slice 7), and quiet in a call (slice 8), none yet run on a Mac;
   so are the reading, storage and rules of Google's reminders (6a), whose card is still to do; the rest
   is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
@@ -82,7 +82,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   - Later (⌘K) opens the times to put it off, in the alert, and Esc closes that alert;
   - meetings alert when Google Calendar's reminders say, and 2 minutes before;
   - what came due with the Mac closed comes together on return;
-  - in a call to-dos wait and meetings do not;
+  - in a call to-dos wait, for an hour at most, and meetings do not;
   - "for Thursday", with no hour, alerts at 9:00.
 
   What one alert shows, who may speak and each moment's 60 seconds are rules in
@@ -92,6 +92,11 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   and speaks when it can.
   An edit's text left alone for 2 minutes gives its place to the alert, a Draft only to a meeting that is
   about to start, and both come back as they were. The morning card is the alert of the to-dos on it.
+
+  A call is another app with the microphone for 30 seconds, on the list of call apps or not (`call.rs`).
+  Who uses it comes from the app's one sensor (`app/src-tauri/src/call_sense.rs`, shared with meetings);
+  where macOS cannot say, nothing is held. An alert of to-dos that is up when a call starts goes too, with
+  its mark, and has the rest of its minute later.
 
   When they come is `[alerts]` in the config (`config/sections.rs`), kept by the store so that every write
   plans by it. A value it cannot read counts as that row's default: a bad one must not silence alerts. The
@@ -166,8 +171,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 ## Open questions
 
 - Alerts (spec 1291), to prove while building: Google's reminders have not been seen in a real
-  `list_events` answer (6b looks first; without them only the 2-minute alert comes), and which macOS version tells which app is using the
-  microphone (slice 8).
+  `list_events` answer (6b looks first; without them only the 2-minute alert comes), and that a real call app is seen on the owner's Mac (slice 8; the
+  hosted Mac sees a small app of ours, `live::call_is_noticed`).
 - State on 9 December 2026, after 0.3.0 was published: #400, #374, #634 and #740 are in the 0.3.1
   milestone; #490, #228 and #349 have no milestone.
 - Quit during a slow ⌘↵ save shows nothing until the save lands (PR 632's choice); whether to

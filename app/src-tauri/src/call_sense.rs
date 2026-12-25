@@ -5,6 +5,12 @@ use std::sync::Arc;
 
 use hyperme_core::call_sense::CallSense;
 
+#[cfg(feature = "rig")]
+pub(crate) use crate::rig::call::now;
+/// The moment now, on the clock of the sensor's readings.
+#[cfg(not(feature = "rig"))]
+pub(crate) use hyperme_platform::call_sense::macos::now;
+
 /// The sensor. `setup` makes it once and the app manages it as `Arc<dyn CallSense>` for as long as
 /// it runs, with meetings off too; it reads nothing before its first reader. A rig build has a
 /// scripted one, never the real one: what the machine's other programs do must not reach a test.

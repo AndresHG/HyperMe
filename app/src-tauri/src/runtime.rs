@@ -1797,11 +1797,12 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
 
 /// What is on the panel, for [`say_alert`] (specs/1291-alerts, R-6). `morning_due`: today's morning
 /// card is about to rise (R-12); one that waits under an alert is read here. `paused`: by the user
-/// (R-61).
+/// (R-61). `call`: whether they are in one (R-60).
 fn alert_conditions(
     shared: &Shared,
     morning_due: bool,
     paused: bool,
+    call: hyperme_core::alerts::Call,
 ) -> hyperme_core::alerts::Conditions {
     let kind = shared.view.as_ref().map(|v| v.kind);
     let parked = draft_parked(shared);
@@ -1830,6 +1831,7 @@ fn alert_conditions(
         choosing: choosing.is_some(),
         morning_due: morning_due || held.any(|(card, _)| matches!(card, pill::Card::Morning(_))),
         draft_parked: parked,
+        call,
         place,
     }
 }
@@ -1882,13 +1884,14 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
     pointer_on_card(app);
     let due = crate::tasks::morning_due(app);
     let paused = crate::tasks::alerts_paused(app);
+    let call = alerts.call(crate::call_sense::now());
     // `on_screen`: the alert's card; with `up` and none, that is the morning card's (R-12).
     let (conditions, up, on_screen) = {
         let shared = lock(app);
         let up = alert_up(&shared).cloned();
         let is_alert = shared.own.as_ref().is_some_and(pill::OwnCard::is_alert);
         let card = shared.card.card().filter(|_| is_alert).cloned();
-        (alert_conditions(&shared, due, paused), up, card)
+        (alert_conditions(&shared, due, paused, call), up, card)
     };
     let keys = up.as_ref().map(|up| up.keys.as_slice()).unwrap_or_default();
     let rules = crate::tasks::state(app).map(|(_, rules)| rules);
@@ -1919,7 +1922,7 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
     // What was read above still holds: nothing answered, replaced or covered it meanwhile.
     let same = |shared: &Shared| {
         alert_up(shared) == up.as_ref()
-            && may_say(&alert_conditions(shared, due, paused)) == may_say(&conditions)
+            && may_say(&alert_conditions(shared, due, paused, call)) == may_say(&conditions)
     };
     let Some((card, mut want)) = said.alert else {
         if let Some(up) = &up {

@@ -5,7 +5,8 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hyperme_core::alerts::{self, Conditions, Enter, Input, PlanTime, Speaker, State};
+use hyperme_core::alerts::{self, Call, Calls, Conditions, Enter, Input, PlanTime, Speaker, State};
+use hyperme_core::call_sense::{At, Reading};
 use hyperme_core::scheduler::Nudge;
 use hyperme_platform::task_store::AlertPlan;
 
@@ -28,6 +29,8 @@ pub struct Alerts {
     /// When the pause of the alerts ends, or ended with nobody told yet (R-61). No other lock is
     /// taken while it is held.
     paused_until: Mutex<Option<UtcDateTime>>,
+    /// Who uses the microphone, as last heard (R-60). No other lock is taken while it is held.
+    calls: Mutex<Calls>,
 }
 
 #[derive(Default)]
@@ -74,6 +77,7 @@ impl Alerts {
             planning: Mutex::default(),
             kept: Mutex::default(),
             paused_until: Mutex::new(paused_until),
+            calls: Mutex::default(),
         }
     }
 
@@ -123,6 +127,20 @@ impl Alerts {
         if let Err(e) = self.store.set_pause(until) {
             tracing::warn!("alerts: a restart will not know of the pause: {e}");
         }
+    }
+
+    fn calls(&self) -> MutexGuard<'_, Calls> {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The sensor's `reading`, at `now` on its clock. True when it says something new of a call.
+    pub fn hear(&self, reading: &Reading, now: At) -> bool {
+        self.calls().hear(reading, now)
+    }
+
+    /// Whether the user is in a call at `now`, on the sensor's clock.
+    pub fn call(&self, now: At) -> Call {
+        self.calls().at(now)
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept> {

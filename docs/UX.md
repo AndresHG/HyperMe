@@ -526,6 +526,10 @@ cursor in its box, and the alert is back if the panel closes without a day.
 off. **Meeting alerts**: as in Google Calendar and 2 minutes before, only 2 minutes before, or off. **A day
 with no hour means**: 9:00, for any day picked, typed or said without one. Each reaches the next alerts at once.
 
+**In a call** (R-60): once another app has used the microphone for 30 seconds, to-dos show only their mark, and
+one that is up goes. They come when the call ends, or all together when one has waited an hour. Meetings
+come as always.
+
 ```
 +--------------------------------------------------+
 | Send the numbers                                 |

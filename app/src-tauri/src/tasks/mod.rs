@@ -10,6 +10,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use hyperme_core::brief::{self, DayCounts, Meeting, MorningCard, Now, Part, Sources, TodayView};
+use hyperme_core::call_sense::{CallSense, Reading};
 use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner, SyncRun};
 use hyperme_core::sync;
@@ -19,6 +20,7 @@ use hyperme_core::tasks::{
 use hyperme_platform::task_store::SqliteTaskStore;
 use serde::Serialize;
 use time::{Date, Duration, PlainDateTime, UtcDateTime};
+use tokio::sync::watch;
 
 mod commands;
 mod it;
@@ -293,6 +295,8 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
     crate::runtime::show_pause(&app);
     let paused_until = alerts.paused(AppClock.now());
     tauri::async_runtime::spawn(keep_the_alert(app.clone(), alerts.clone()));
+    let sense = app.state::<Arc<dyn CallSense>>();
+    tauri::async_runtime::spawn(notice_calls(sense.subscribe(), alerts.clone()));
     tauri::async_runtime::spawn(async move {
         let jobs = match job_table(&app, &store).await {
             Ok(jobs) => jobs,
@@ -740,7 +744,8 @@ static ALERTS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The one place that decides what alert is up, for the life of the app: asked by
 /// [`alerts_changed`], and by its own wait only while an alert is up, or one waits for a work of
-/// Hyper's, for a panel that refused it, or for a card left alone or late to rise (R-70).
+/// Hyper's, for a panel that refused it, for a card left alone or late to rise, or for the end of
+/// its hour in a call (R-70).
 async fn keep_the_alert(app: tauri::AppHandle, alerts: Arc<Alerts>) {
     let mut again: Option<std::time::Duration> = None;
     loop {
@@ -759,6 +764,21 @@ async fn keep_the_alert(app: tauri::AppHandle, alerts: Arc<Alerts>) {
         // one up they rise when it goes.
         if resumed {
             crate::runtime::rise_held_when_free(&app);
+        }
+    }
+}
+
+/// Tells the alerts who uses the microphone, for the life of the app (specs/1291-alerts, R-60). The
+/// sensor also tells of sound, and every 2 seconds while a meeting is recorded: only what is new of
+/// a call asks for the alert.
+async fn notice_calls(mut readings: watch::Receiver<Arc<Reading>>, alerts: Arc<Alerts>) {
+    loop {
+        let reading = readings.borrow_and_update().clone();
+        if alerts.hear(&reading, crate::call_sense::now()) {
+            alerts_changed();
+        }
+        if readings.changed().await.is_err() {
+            return;
         }
     }
 }

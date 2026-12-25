@@ -230,7 +230,7 @@ impl Speaker {
             let end = self.air.next_end();
             end.map(|end| end.saturating_duration_since(now.instant))
         };
-        // The sensor says nothing when a use of the microphone has lasted long enough to be a call.
+        // The sensor says nothing when a use of the microphone has lasted enough to be a call.
         let soon = match now.conditions.call {
             Call::Soon(left) if alert.as_ref().is_some_and(|v| !v.todos.is_empty()) => Some(left),
             _ => None,
@@ -258,9 +258,9 @@ impl Speaker {
         }
     }
 
-    /// How much longer a call may hold the to-dos that wait; `None` when it holds none: there is no
-    /// call, or one of them has waited its hour, and then they all show (R-60). `up`: the moments
-    /// of the alert on screen.
+    /// How much longer a call may hold the to-dos that wait; `None` when it holds none: there is
+    /// no call, or one of them has waited its hour, and then they all show (R-60). `up`: the
+    /// moments of the alert on screen.
     fn held_by_call(&mut self, rows: &[Row], up: &[String], now: &Now) -> Option<Duration> {
         let was_over = std::mem::take(&mut self.hour_over);
         let Call::On(lasted) = now.conditions.call else {
