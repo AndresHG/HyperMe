@@ -1226,7 +1226,7 @@ good_folder() {
       printf 'keydown code=0\n' > "$d/keys.txt"
       ;;
     held)
-      for n in held-caret held-selection; do
+      for n in held-caret held-selection held-click; do
         mkdir -p "$d/$n"
         cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
         echo yes > "$d/$n/gone"
@@ -1236,6 +1236,7 @@ good_folder() {
       done
       s5_state 1 1 3,0 3 | tee "$d/held-caret/before.state" > "$d/held-caret/after.state"
       s5_state 1 1 0,2 3 | tee "$d/held-selection/before.state" > "$d/held-selection/after.state"
+      s5_state 1 1 3,0 3 | tee "$d/held-click/before.state" > "$d/held-click/after.state"
       ;;
     outside)
       echo yes > "$d/gone"
@@ -1320,6 +1321,8 @@ s5_case 1 "#1493: a selection lost is red" held panel_shortcut_held_verdict 's5_
 s5_case 1 "#1493: a second ⌥Space that leaves the panel open is red" held panel_shortcut_held_verdict 'rm held-caret/gone'
 s5_case 1 "#1493: the fixture not key after it is red" held panel_shortcut_held_verdict 's5_state 1 0 3,0 3 > held-caret/after.state'
 s5_case 1 "#1493: no log of the fixture's keys is red" held panel_shortcut_held_verdict 'rm held-caret/keys.txt'
+s5_case 1 "#1493: a space bar that reached the fixture as ⌥Space closed the panel is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-click/keys.txt"
+s5_case 1 "#1493: a space left in the ask box is red" held panel_shortcut_held_verdict "echo '{\"id\":\"ask\",\"value\":\" \"}' > held-click/opened.jsonl"
 s5_case 1 "#1493: a plain space held back is red" held panel_shortcut_held_verdict ': > held-selection/plain.txt'
 
 s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict

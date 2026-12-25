@@ -950,20 +950,21 @@ panel_esc_back_verdict() {
 
 # panel_shortcut_held_verdict <ask-box folder>: #1493: a real ⌥Space over the fixture opens the panel
 # and a second one closes it, with a caret in its field (held-caret) and with text selected there
-# (held-selection). Each time the field's text and selection are what they were and the fixture
+# (held-selection), and closes one a click on Hyper opened, with the fixture key (held-click). The
+# presses left nothing in the ask box either. Each time the field's text and selection are what they were and the fixture
 # received no space bar; then a plain space reaches it. Says each fault with its folder.
 panel_shortcut_held_verdict() {
   local way d s bad=0 unread=0 was
-  for way in held-caret held-selection; do
+  for way in held-caret held-selection held-click; do
     d="$1/$way"
     if ! [ -r "$d/opened.jsonl" ]; then
-      echo "$way: not measured: no panel after a real ⌥Space (no reader, or the shortcut did not open it)"
+      echo "$way: not measured: no panel opened (no reader, no Hyper to click, or the shortcut did not open it)"
       unread=1
       continue
     fi
     was=$(state_of "$d/before.state" sel)
     case "$way,$was" in
-      held-caret,3,0 | held-selection,0,2) ;;
+      held-caret,3,0 | held-selection,0,2 | held-click,3,0) ;;
       *) echo "$way: not measured: the field's selection was '$was' before"; unread=1; continue ;;
     esac
     if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "$way: a second ⌥Space left the panel on screen"; bad=1; fi
@@ -981,6 +982,11 @@ panel_shortcut_held_verdict() {
     fi
     if ! got_key "$d/plain.txt" 49; then echo "$way: a plain space did not reach the fixture"; bad=1; fi
   done
+  if [ -r "$1/held-caret/opened.jsonl" ] && [ -r "$1/held-click/opened.jsonl" ] &&
+    [ "$(box_value "$1/held-caret/opened.jsonl")" != "$(box_value "$1/held-click/opened.jsonl")" ]; then
+    echo "the ask box's text changed: '$(box_value "$1/held-caret/opened.jsonl")', then '$(box_value "$1/held-click/opened.jsonl")'"
+    bad=1
+  fi
   [ "$bad" = 0 ] || return 1
   [ "$unread" = 0 ] || return 3
 }
