@@ -6,13 +6,13 @@ mod kb_home;
 use hyperme_core::config::Retention;
 use hyperme_core::knowledge::remember::Told;
 use hyperme_core::samples::{SampleFacts, Samples};
-use hyperme_core::tasks::{NewTask, Source, TaskStore};
+use hyperme_core::tasks::{NewTask, Source, TaskStore, TaskUpdate};
 use hyperme_core::traits::History;
 use hyperme_platform::forgetting::everywhere::{Item, Places, Shown, forget, look};
 use hyperme_platform::history::{
     ChatSettings, CommandOutcome, HistorySettings, MailRef, NewCommand, SqliteHistory,
 };
-use hyperme_platform::remembering::{Answer, Moment, Why, tell};
+use hyperme_platform::remembering::{Answer, Moment, Why, tell, undo};
 use hyperme_platform::sample_store::SampleStore;
 use hyperme_platform::task_store::SqliteTaskStore;
 use kb_home::{Home, files, home, no_byte_of};
@@ -38,6 +38,8 @@ struct All {
     history: SqliteHistory,
     samples: SampleStore,
     tasks: SqliteTaskStore,
+    /// What the last fact changed, for its Undo.
+    changes: Vec<String>,
 }
 
 impl All {
@@ -61,11 +63,16 @@ impl All {
             history,
             samples,
             tasks,
+            changes: Vec::new(),
         }
     }
 
     /// "Hyper, remember …" as the app does it: the dictation, the fact and the command's row.
     fn remembers(&mut self, heard: &str, sentence: &str) -> (String, i64, i64) {
+        self.remembers_at(heard, sentence, at("2026-03-05T09:00:00.5Z"))
+    }
+
+    fn remembers_at(&mut self, heard: &str, sentence: &str, now: Moment<'_>) -> (String, i64, i64) {
         let name = if heard.contains("Ana Ruiz") {
             "Ana Ruiz"
         } else {
@@ -75,12 +82,13 @@ impl All {
             "about": {"said": name, "whole": name, "other": ""}});
         let told = Told::read(&answer, heard, datetime!(2026-03-05 0:00)).unwrap();
         let mut folder = self.home.folder();
-        let saved = tell(&mut folder, &told, heard, at("2026-03-05T09:00:00.5Z")).unwrap();
+        let saved = tell(&mut folder, &told, heard, now).unwrap();
         let Answer::Saved(saved) = saved else {
             panic!("it asked whose it is");
         };
         let spoken = self.dictated(&format!("Hyper, {heard}"));
         let command = self.command("remember", heard, sentence, Some(spoken));
+        self.changes = saved.changes;
         (saved.fact, spoken, command)
     }
 
@@ -262,6 +270,7 @@ async fn none_of_it_chosen() {
     let mut all = All::new();
     let (fact, spoken, command) = all.remembers(HEARD, FACT);
     let asked = all.asks("What did Ana pick?", "Ana chose the red bicycle.");
+    let added = all.command("add_tasks", "pay for it", "Ana chose the red bicycle", None);
     let todo = all.todo("Ana chose the red bicycle", Source::HyperMe).await;
     all.sample(spoken, "Ana chose the red bicycle");
     let kept = |all: &All| {
@@ -275,6 +284,10 @@ async fn none_of_it_chosen() {
     all.forget(&shown, &[]).unwrap();
     assert!(!all.home.page(PAGE).contains(FACT));
     assert!(all.command_row(command).said.is_none());
+    let row = all.command_row(added);
+    assert_eq!(row.said.as_deref(), Some("pay for it"));
+    assert_eq!(row.field.as_deref(), Some("Ana chose the red bicycle"));
+    assert!(row.link.is_some() && row.can_undo);
     assert_eq!(kept(&all), before);
     let text = all.history.item(spoken).unwrap().unwrap().text;
     assert_eq!(text, Some(format!("Hyper, {HEARD}")));
@@ -308,6 +321,94 @@ async fn nothing_goes_that_was_not_shown() {
     let text = all.history.item(spoken).unwrap().unwrap().text;
     assert_eq!(text, Some(more));
     assert!(all.history.item(other).unwrap().is_some());
+}
+
+/// AC-8c for these places: a line that was not on the card changes, and the item stays: the user did not
+/// say yes to what it is now.
+#[tokio::test]
+async fn a_line_that_was_not_shown_counts() {
+    let mut all = All::new();
+    let (fact, ..) = all.remembers(HEARD, FACT);
+    let note = all.dictated("As agreed, Ana chose the red bicycle.\nLee pays on Friday");
+    let todo = all.todo("Ana chose the red bicycle", Source::HyperMe).await;
+    let words = |shown: &Shown| -> Vec<_> {
+        let all = shown.may_go.iter();
+        all.map(|found| (found.item.clone(), found.words.clone()))
+            .collect()
+    };
+
+    let shown = all.look(&fact);
+    let more = "As agreed, Ana chose the red bicycle.\nLee pays on Monday";
+    all.history.replace_text(note, more, Some("en")).unwrap();
+    all.forget(&shown, &[Item::Dictation(note)]).unwrap_err();
+    let next = all.look(&fact);
+    assert_eq!(words(&next), words(&shown), "the card would look the same");
+    let text = all.history.item(note).unwrap().unwrap().text;
+    assert_eq!(text.as_deref(), Some(more));
+
+    let change = TaskUpdate {
+        notes: Some(Some("Call Lee first".to_owned())),
+        ..TaskUpdate::default()
+    };
+    all.tasks.update(todo, change).await.unwrap();
+    all.forget(&next, &[Item::Todo(todo)]).unwrap_err();
+    assert_eq!(words(&all.look(&fact)), words(&next));
+    assert!(all.tasks.task(todo).await.unwrap().is_some());
+    assert!(all.home.page(PAGE).contains(FACT));
+}
+
+/// AC-8i: told, taken back and told again: both commands lose their words, and the dictations of both
+/// are offered.
+#[tokio::test]
+async fn told_twice() {
+    let mut all = All::new();
+    let (_, first, one) = all.remembers(HEARD, FACT);
+    let taken_back = at("2026-03-05T09:10:00.5Z");
+    undo(&mut all.home.folder(), &all.changes, taken_back).unwrap();
+    let (fact, second, two) = all.remembers_at(HEARD, FACT, at("2026-03-05T09:20:00.5Z"));
+    let shown = all.look(&fact);
+    assert_eq!(shown.plan.before, 1);
+    let told: Vec<_> = shown.told.iter().map(|found| found.item.clone()).collect();
+    assert_eq!(told, [Item::Command(one), Item::Command(two)]);
+    let spoken = [Item::Dictation(first), Item::Dictation(second)];
+    assert_eq!(items(&shown), spoken);
+    all.forget(&shown, &spoken).unwrap();
+    no_byte_of(&all.home, "red bicycle");
+}
+
+/// AC-8h for these places: mail, calendar and a table that nobody listed are named, and not offered.
+#[tokio::test]
+async fn any_other_table_is_named() {
+    let mut all = All::new();
+    let (fact, spoken, _) = all.remembers(HEARD, FACT);
+    let db = rusqlite::Connection::open(all.home.0.join("hyperme.sqlite3")).unwrap();
+    db.execute_batch(
+        "INSERT INTO events (account, id, title, starts_at, ends_at)
+             VALUES ('work', 'e1', 'Ana chose the red bicycle: party', 5, 6);
+         INSERT INTO mail_meta (account, id, subject, snippet, received_at, labels, to_answer)
+             VALUES ('work', 'm1', 'News', 'Ana chose the red bicycle today', 5, '', 0);
+         CREATE TABLE later (id INTEGER PRIMARY KEY, words TEXT);
+         INSERT INTO later (words) VALUES ('she chose the red bicycle');",
+    )
+    .unwrap();
+    drop(db);
+    let shown = all.look(&fact);
+    assert_eq!(items(&shown), [Item::Dictation(spoken)]);
+    let stays: Vec<_> = shown.stays.iter().map(|s| (&*s.place, &*s.words)).collect();
+    assert_eq!(
+        stays,
+        [
+            (
+                "Your calendar, as HyperMe last read it",
+                "Ana chose the red bicycle: party"
+            ),
+            ("HyperMe's own data", "she chose the red bicycle"),
+            (
+                "Your mail, as HyperMe last read it",
+                "Ana chose the red bicycle today"
+            ),
+        ]
+    );
 }
 
 /// R-19: what comes back with the next sync is named and not offered.

@@ -4,7 +4,6 @@
 
 use hyperme_core::knowledge::forget::same;
 use hyperme_core::knowledge::remember;
-use hyperme_core::tasks::TaskError;
 
 use super::{Plan, Stay, erase, ready, stay};
 use crate::history::SqliteHistory;
@@ -197,24 +196,24 @@ pub fn forget<D: Disk>(
 impl Places<'_> {
     fn erase(&mut self, found: &Found) -> Result<(), Why> {
         let done = match &found.item {
-            Item::Command(id) => self.history.forget_command(*id),
-            Item::Dictation(id) => self.history.delete_item(*id),
-            Item::Question(id) => self.history.delete_turn(*id),
-            Item::Sample(name) => self.samples.delete_named(name),
+            Item::Command(id) => self.history.forget_command(*id).is_ok(),
+            Item::Dictation(id) => self.history.delete_item(*id).is_ok(),
+            Item::Question(id) => self.history.delete_turn(*id).is_ok(),
+            Item::Sample(name) => self.samples.delete_named(name).is_ok(),
             // Another thread may write to the to-dos at any time, so this one is compared again.
             Item::Todo(id) => match self.tasks.remove_as(*id, &found.whole) {
                 Ok(false) => {
                     let why = "Not finished: a to-do changed meanwhile, so the fact is still there";
                     return Err(Why::Other(why.to_owned()));
                 }
-                Err(TaskError::Store(error)) => Err(error),
-                Ok(true) | Err(_) => Ok(()),
+                done => done.is_ok(),
             },
         };
-        done.map_err(|_| {
-            let why = "Not finished: something could not be deleted, so the fact is still there";
-            Why::Other(why.to_owned())
-        })
+        if done {
+            return Ok(());
+        }
+        let why = "Not finished: something could not be deleted, so the fact is still there";
+        Err(Why::Other(why.to_owned()))
     }
 }
 
