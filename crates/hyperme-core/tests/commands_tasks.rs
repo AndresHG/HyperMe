@@ -1556,17 +1556,17 @@ async fn every_time_in_a_reminder_is_accounted_for() {
         // A time beside the due date: the answer keeps the due date.
         (
             "remind me on Thursday to send the slides due Friday",
-            with("due", "Friday", "2026-11-27"),
+            with("due", "Friday", "2026-11-27T00:00"),
             "asks, due 27",
         ),
         (
             "recuérdame el jueves enviar las fotos para el viernes",
-            with("due", "el viernes", "2026-11-27"),
+            with("due", "el viernes", "2026-11-27T00:00"),
             "asks, due 27",
         ),
         (
             "recuérdame enviar las fotos para el viernes",
-            with("due", "el viernes", "2026-11-27"),
+            with("due", "el viernes", "2026-11-27T00:00"),
             "none, due 27",
         ),
         // A deadline's hour with no day is the model's, or asks. "Recordatorio … para" is none.

@@ -1142,7 +1142,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        20
+        21
     );
     // Migration 14 (#749) adds `closed_by_source` as 0, and 17 (spec 1291) the reminder's two
     // columns, last, as null: every other value is unchanged.
