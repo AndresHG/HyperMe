@@ -27,8 +27,8 @@ Shipped with no step here, and why:
   the first two anyway.
 - The checks and the rig themselves (#1221, #1241, #1279, #810, #1277, #1331) and
   what CI runs when (PRs 1242, 1253 and 1423): nothing a person sees.
-- #1360, no Claude or OpenAI model through OpenRouter in the project's own tests and tools: the app
-  never calls that code.
+- #1360, only listed open-weight models through OpenRouter in the project's own runs: the app never
+  calls that code.
 - #1390's AC-4 and AC-5, a second paste or a voice edit within the 2 seconds: unit tests
   (`pastes_of_two_inserters_restore_the_users_clipboard`,
   `a_restore_due_during_the_copy_is_no_selection`,
