@@ -12,11 +12,11 @@
   const privacy = $derived(s.connectors?.privacy);
   const retention = $derived(config?.retention_days ?? null);
 
-  // Voice edits send the selected text to the cleanup provider when you ask Hyper to edit it
-  // (spec 151, AC-16).
+  // Voice edits send the selected text to the cleanup provider (spec 151, AC-16); words said over
+  // a selection that no command knows are taken as one.
   const SENT = $derived({
     speech: 'Your audio',
-    cleanup: 'The transcript, the app name, your dictionary and the selected text when you ask Hyper to edit it',
+    cleanup: 'The transcript, the app name, your dictionary and, when Hyper takes your words as an edit, the selected text',
     // What a command sends to the Commands model: the selected text only when its words seem to
     // refer to it, or by the card's key (#1567).
     commands:

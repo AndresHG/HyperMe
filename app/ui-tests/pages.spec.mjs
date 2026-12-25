@@ -363,7 +363,7 @@ test('settings-privacy-voice-edits', async ({ page }) => {
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('privacy'));
-  await expect(page.locator('#privacy')).toContainText('the selected text when you ask Hyper to edit it go to');
+  await expect(page.locator('#privacy')).toContainText('when Hyper takes your words as an edit, the selected text go to');
 });
 
 // #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
