@@ -1237,7 +1237,7 @@ pub fn parked_draft(
 
 /// Whether `card`, taking a Draft's place, parks it quietly (spec 577 R-8e): he called it (an
 /// edit's text, a question's answer, the morning card); an alert he did not call plays the
-/// moment. Cards that rise on their own wait while a Draft shows, so they never park one.
+/// moment. Of the cards that rise on their own only the alert parks one (spec 1291 R-6).
 #[cfg(target_os = "macos")]
 pub fn parks_quietly(card: &Card) -> bool {
     !matches!(card, Card::Alert(alert) if alert.copy.is_none())
@@ -1346,6 +1346,8 @@ pub enum Kept {
     Message,
     /// The parked Draft.
     Draft,
+    /// An edit's text that gave its place to an alert (spec 1291 R-6).
+    Text,
     /// A waiting fallback notice.
     Notice,
 }
@@ -1353,7 +1355,8 @@ pub enum Kept {
 /// The pick of `after_kept_panel`: nothing during a dictation; with the parked Draft's own
 /// "Writing a draft…" state on the panel (`parked_writing_shown`), only that Draft, in its place
 /// (spec 577 R-7c, A5); otherwise, with neither the sheet nor a card on the panel, a kept
-/// message, then the parked Draft, then a fallback notice ([`notice_waits`]). An empty panel
+/// message, then the parked Draft, then an edit's text an alert took the place of (`text`), then a
+/// fallback notice ([`notice_waits`]). An empty panel
 /// counts, so a Draft whose writing state a dictation's message replaced still rises (W1).
 #[cfg(target_os = "macos")]
 pub fn kept_pick(
@@ -1362,6 +1365,7 @@ pub fn kept_pick(
     parked_writing_shown: bool,
     message: bool,
     parked: bool,
+    text: bool,
     notice: bool,
 ) -> Option<Kept> {
     if busy {
@@ -1374,6 +1378,8 @@ pub fn kept_pick(
         Some(Kept::Message)
     } else if parked {
         Some(Kept::Draft)
+    } else if text {
+        Some(Kept::Text)
     } else {
         notice.then_some(Kept::Notice)
     }
@@ -1392,7 +1398,8 @@ pub enum Freed {
 
 /// See [`Freed`]: with the sheet just ended and a card held, that card first, unless a Draft is
 /// parked; then, only when the panel was closed (`closed`, not a dictation's pill in its place),
-/// what a card kept, and failing that the held card. `None`: the panel rests.
+/// what a card kept, and failing that the held card. `None`: the panel rests. `message`: a
+/// dictation's, or an edit's text (spec 1291 R-6), which rises the same way.
 #[cfg(target_os = "macos")]
 pub fn panel_freed(
     sheet_ended: bool,
@@ -1410,7 +1417,7 @@ pub fn panel_freed(
     if !closed {
         return None;
     }
-    if kept_pick(busy, None, false, message, parked, notice).is_some() {
+    if kept_pick(busy, None, false, message, parked, false, notice).is_some() {
         Some(Freed::Kept)
     } else {
         rises.then_some(Freed::Held)
@@ -1436,6 +1443,36 @@ pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bo
             Some("card") => card.is_some_and(Card::sheet_frame),
             _ => false,
         }
+}
+
+/// What holds the alert's place (spec 1291 R-6), last touched `untouched` ago. `parked`: a Draft is
+/// parked already. A card that goes back into the dot by itself has not to give way: the alert
+/// rises when it goes.
+#[cfg(target_os = "macos")]
+pub fn alert_place(
+    card: Option<&Card>,
+    alert_up: bool,
+    parked: bool,
+    untouched: std::time::Duration,
+) -> hyperme_core::alerts::Place {
+    use hyperme_core::alerts::Place;
+    match card {
+        None => Place::Free,
+        Some(_) if alert_up => Place::Free,
+        Some(Card::Morning(_)) => Place::Morning,
+        Some(Card::Command(view)) if view.sheet_frame => Place::Draft {
+            untouched,
+            // Nor does one of a Draft's other states, or a second Draft: only one is parked.
+            editing: parked || view.draft.as_ref().is_none_or(|draft| draft.editing),
+        },
+        Some(card) => Place::Card {
+            untouched: if card.lingers() {
+                std::time::Duration::ZERO
+            } else {
+                untouched
+            },
+        },
+    }
 }
 
 /// The panel's frame for `card` with the native bubble at `place` (`None`: no bubble, so the
@@ -1919,6 +1956,11 @@ impl Card {
     #[cfg(target_os = "macos")]
     pub fn sheet_frame(&self) -> bool {
         matches!(self, Card::Command(view) if view.sheet_frame)
+    }
+
+    /// Whether the card holds an edit's text ([`edited_card`]).
+    pub fn is_text(&self) -> bool {
+        matches!(self, Card::Alert(alert) if alert.copy.is_some())
     }
 
     /// Whether the card goes back into the dot after [`Card::linger_ms`] unanswered: not an
@@ -4564,31 +4606,42 @@ mod draft_card_tests {
     #[test]
     fn ac6_577_the_parked_draft_replaces_its_own_writing_state() {
         assert_eq!(
-            kept_pick(false, Some("card"), true, true, true, true),
+            kept_pick(false, Some("card"), true, true, true, true, true),
             Some(Kept::Draft)
         );
-        assert_eq!(kept_pick(true, Some("card"), true, true, true, true), None);
         assert_eq!(
-            kept_pick(false, Some("card"), false, true, true, true),
+            kept_pick(true, Some("card"), true, true, true, true, true),
             None
         );
         assert_eq!(
-            kept_pick(false, Some("sheet"), false, true, true, true),
+            kept_pick(false, Some("card"), false, true, true, true, true),
             None
         );
         assert_eq!(
-            kept_pick(false, None, false, true, true, true),
+            kept_pick(false, Some("sheet"), false, true, true, true, true),
+            None
+        );
+        assert_eq!(
+            kept_pick(false, None, false, true, true, true, true),
             Some(Kept::Message)
         );
         assert_eq!(
-            kept_pick(false, None, false, false, true, true),
+            kept_pick(false, None, false, false, true, true, true),
             Some(Kept::Draft)
         );
         assert_eq!(
-            kept_pick(false, None, false, false, false, true),
+            kept_pick(false, None, false, false, false, true, true),
+            Some(Kept::Text),
+            "spec 1291 R-6"
+        );
+        assert_eq!(
+            kept_pick(false, None, false, false, false, false, true),
             Some(Kept::Notice)
         );
-        assert_eq!(kept_pick(false, None, false, false, false, false), None);
+        assert_eq!(
+            kept_pick(false, None, false, false, false, false, false),
+            None
+        );
     }
 
     /// Spec 577 AC-10 (R-8f as amended): cards that rise on their own wait while the sheet or a
@@ -4605,6 +4658,38 @@ mod draft_card_tests {
         assert!(holds_rising(None, None, true));
         assert!(!holds_rising(Some("card"), Some(&ticket()), false));
         assert!(!holds_rising(None, None, false));
+    }
+
+    /// Spec 1291 AC-11 (R-6), costly failure: what gives way to an alert is an edit's text and a
+    /// Draft's preview, by how long they were left alone; an Edit form, a Draft's other states and
+    /// a second Draft never, and a card that goes by itself waits its time.
+    #[test]
+    fn what_gives_way_to_an_alert() {
+        use hyperme_core::alerts::Place;
+        let untouched = std::time::Duration::from_secs(150);
+        let place = |card: &Card, parked| alert_place(Some(card), false, parked, untouched);
+        let draft = |editing| Place::Draft { untouched, editing };
+        assert_eq!(alert_place(None, false, true, untouched), Place::Free);
+        let text = edited_card("Dear all");
+        assert_eq!(place(&text, false), Place::Card { untouched });
+        assert_eq!(
+            alert_place(Some(&text), true, false, untouched),
+            Place::Free
+        );
+        assert_eq!(place(&card(true, "Hi"), false), draft(false));
+        assert_eq!(place(&card(true, "Hi"), true), draft(true));
+        let mut form = view_of(card(true, "Hi"));
+        draft_edit(&mut form);
+        assert_eq!(place(&Card::Command(form), false), draft(true));
+        for state in [crate::mail_draft::writing(), crate::mail_draft::saving()] {
+            assert_eq!(place(&Card::Command(state), false), draft(true));
+        }
+        let lingers = Place::Card {
+            untouched: std::time::Duration::ZERO,
+        };
+        assert_eq!(place(&ticket(), false), lingers);
+        let answer = answer_card(1, "When?", AnswerState::Streaming("On".into()));
+        assert_eq!(place(&answer, false), lingers);
     }
 
     /// Spec 577 AC-6 (R-7c): the writing state is told from the saving state by the view, never
