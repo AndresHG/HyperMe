@@ -189,7 +189,8 @@ fn heard<R: Runtime>(app: &AppHandle<R>, told: &[Told], gone: bool) {
 }
 
 /// HyperMe quits: a meeting that is recorded closes at once (R-12). One to be deleted that a
-/// recorder that hangs did not close goes at the next launch.
+/// recorder that hangs did not close goes at the next launch, also if it could not be written down
+/// when Delete was pressed.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     let Some(meetings) = app.try_state::<Meetings>() else {
         return;
@@ -293,8 +294,9 @@ mod tests {
         id
     }
 
-    /// The meetings, open in `dir`, with one whose Delete was pressed while it is recorded.
-    fn to_delete(dir: &Path) -> (tauri::App<tauri::test::MockRuntime>, MeetingId) {
+    /// The meetings, open in `dir`, with one whose Delete was pressed while it is recorded, and
+    /// `written` down or not.
+    fn to_delete(dir: &Path, written: bool) -> (tauri::App<tauri::test::MockRuntime>, MeetingId) {
         let sound = dir.join("meetings");
         let app = tauri::test::mock_app();
         crate::bindings::events().mount_events(app.handle());
@@ -305,37 +307,50 @@ mod tests {
 
         let meetings = app.state::<Meetings>();
         let id = begun(&meetings.store, &sound, 1_000);
-        let pressed = meetings
-            .asked
-            .delete(&id, || true, || panic!("not while it is recorded"));
-        assert_eq!(pressed, Ok(false));
+        let write = || match written {
+            true => meetings.write_delete(&id),
+            false => Err(Error {
+                kind: ErrorKind::Device,
+                message: "no".into(),
+            }),
+        };
+        let pressed =
+            meetings
+                .asked
+                .delete(&id, write, || true, || panic!("not while it is recorded"));
+        assert_eq!(pressed.is_ok(), written);
         (app, id)
     }
 
-    /// AC-17, AC-38 (R-21): Delete was pressed and HyperMe quits before the recorder closed the
-    /// meeting. The next launch deletes it with its sound.
+    /// AC-17, AC-38 (R-21): Delete was pressed, and HyperMe crashes before the recorder closed the
+    /// meeting, or quits when it could not be written down before. The next launch deletes it with
+    /// its sound.
     #[test]
-    fn a_quit_keeps_the_delete() {
-        let dir = folder("quit");
-        let sound = dir.join("meetings");
-        let (app, id) = to_delete(&dir);
-        quit(app.handle());
-        drop(app);
+    fn a_delete_outlives_a_crash_and_a_quit() {
+        for crash in [true, false] {
+            let dir = folder(if crash { "crash" } else { "quit" });
+            let sound = dir.join("meetings");
+            let (app, id) = to_delete(&dir, crash);
+            if !crash {
+                quit(app.handle());
+            }
+            drop(app);
 
-        let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
-        let store = SqliteMeetingStore::open(tasks, sound.clone()).unwrap();
-        assert!(store.all().unwrap().is_empty());
-        assert!(!sound_path(&sound, &id, TurnSide::Me).exists());
-        let _ = std::fs::remove_dir_all(&dir);
+            let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());
+            let store = SqliteMeetingStore::open(tasks, sound.clone()).unwrap();
+            assert!(store.all().unwrap().is_empty());
+            assert!(!sound_path(&sound, &id, TurnSide::Me).exists());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// AC-17, AC-38 (R-21): Delete was pressed while the recorder hung. When it closes the meeting
-    /// at last, the meeting and its sound go.
+    /// at last, the meeting and its sound go, and a Keep after that says so.
     #[test]
     fn a_late_close_deletes_the_meeting() {
         let dir = folder("late");
         let sound = dir.join("meetings");
-        let (app, id) = to_delete(&dir);
+        let (app, id) = to_delete(&dir, true);
         let meetings = app.state::<Meetings>();
         meetings.store.end(&id, 2_000, &[]).unwrap();
         let closed = Told::Closed(Ended {
@@ -344,6 +359,8 @@ mod tests {
         });
         heard(app.handle(), &[closed], false);
         assert_eq!(meetings.store.meeting(&id).unwrap(), None);
+        let kept = keep(app.handle(), id.clone());
+        assert_eq!(kept.unwrap_err(), "This meeting is no longer here.");
         assert!(!sound_path(&sound, &id, TurnSide::Me).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -389,9 +406,10 @@ mod tests {
             kind: ErrorKind::Device,
             message: "no".into(),
         };
-        let pressed = meetings.asked.delete(&id, || false, || Err(error));
+        let write = || meetings.write_delete(&id);
+        let pressed = meetings.asked.delete(&id, write, || false, || Err(error));
         assert!(pressed.is_err() && meetings.asked.waits(&id));
-        keep(app.handle(), id.clone());
+        keep(app.handle(), id.clone()).unwrap();
         assert_eq!(runs.recv_timeout(Duration::from_secs(5)), Ok(id.clone()));
         assert!(!meetings.asked.waits(&id));
         quit(app.handle());

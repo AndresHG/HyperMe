@@ -368,7 +368,7 @@
             {#if !view.to_delete}
               <Button variant="primary" disabled={stopping} onclick={() => stop(false)}>Stop</Button>
               <Button disabled={stopping} onclick={() => stop(true)}>Stop and delete</Button>
-            {:else}
+            {:else if !view.not_deleted}
               <Button onclick={keep}>Keep</Button>
             {/if}
           </div>
@@ -379,7 +379,9 @@
               <Switch bind:checked={() => notesOn, (value) => switchNotes(value ?? false)} disabled={!notesOn && view.switch_blocked !== ''} />
             </label>
           {/if}
-          {#if view.to_delete}
+          {#if view.not_deleted}
+            <!-- Said below, with Delete and Keep. -->
+          {:else if view.to_delete}
             <p role="status">This meeting will be deleted when the recording has stopped.</p>
           {:else if view.switch_blocked === 'no_server'}
             <p class="facts">{NO_SERVER}</p>
@@ -391,7 +393,7 @@
     {:else if view.state === 'cut'}
       <p class="notice">HyperMe closed before this recording ended.</p>
     {/if}
-    {#if view.to_delete && !recording}
+    {#if view.not_deleted}
       <div class="now" id="not-deleted">
         <p class="gap" role="status">This meeting could not be deleted yet.</p>
         <Button onclick={remove}>Delete</Button>

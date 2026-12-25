@@ -1070,25 +1070,59 @@ async fn the_order_at_launch() {
     assert_eq!(*done.borrow(), ["record", "delete"]);
 }
 
-/// AC-17, AC-38 (R-21): Delete was pressed on a meeting whose recorder hung, and HyperMe quit. The
-/// next launch finds it with no end: it goes with its sound before anything is closed or read.
+/// AC-17, AC-38 (R-21): Delete was pressed and not done, on a meeting whose recorder hangs or on a
+/// closed one, and HyperMe crashes. Until then nothing hides it or takes its sound; the next launch
+/// deletes both before anything is closed or read.
 #[tokio::test]
-async fn a_delete_written_down_at_quit_is_done_at_launch() {
-    let (mut rig, id) = Rig::recording("quit-delete");
+async fn a_delete_written_down_is_done_at_launch() {
+    for closed in [false, true] {
+        let (mut rig, id) = Rig::recording(if closed { "gone-closed" } else { "gone-open" });
+        rig.run(3_000);
+        let root = rig.dir.join("meetings");
+        rig.store.to_delete(&id, STARTED_MS + 3_000).unwrap();
+        if closed {
+            rig.store.end(&id, STARTED_MS + 3_000, &[]).unwrap();
+        }
+        if !closed {
+            let late = STARTED_MS + 100 * 86_400_000;
+            let swept = delete_old_sound(&*rig.store, KeepSound::ThirtyDays, late).unwrap();
+            assert!(swept.is_empty(), "it is recorded");
+        }
+        assert_eq!(rig.store.all().unwrap(), std::slice::from_ref(&id));
+        assert!(root.join(&id.0).exists());
+        drop(taken(&mut rig));
+
+        let tasks = SqliteTaskStore::open(&rig.dir.join("hyperme.sqlite3")).unwrap();
+        let store = Arc::new(SqliteMeetingStore::open(Arc::new(tasks), root.clone()).unwrap());
+        let gone = || !root.join(&id.0).exists() && store.all().unwrap().is_empty();
+        assert!(gone() && store.left_open().unwrap().is_empty());
+        assert!(store.left_to_do().unwrap().is_empty());
+        let steps = Steps::new(store.clone(), Arc::new(Reader), Host(root.clone()));
+        launch(&root, &*store, &steps, |_files| assert!(gone()), || {}).await;
+        assert!(gone() && store.steps(&id).unwrap().is_empty());
+    }
+}
+
+/// AC-17, AC-38 (R-21): Delete, then Keep, then a crash. The next launch still has the meeting, and
+/// reads it. Once its deletion has begun, Keep says that it cannot.
+#[tokio::test]
+async fn a_kept_meeting_is_read_at_launch() {
+    let (mut rig, id) = Rig::recording("kept");
     rig.run(3_000);
     rig.store.to_delete(&id, STARTED_MS + 3_000).unwrap();
+    rig.store.keep(&id).unwrap();
     drop(taken(&mut rig));
 
     let root = rig.dir.join("meetings");
-    assert!(root.join(&id.0).exists());
     let tasks = SqliteTaskStore::open(&rig.dir.join("hyperme.sqlite3")).unwrap();
     let store = Arc::new(SqliteMeetingStore::open(Arc::new(tasks), root.clone()).unwrap());
-    let gone = || !root.join(&id.0).exists() && store.left_open().unwrap().is_empty();
-    assert!(gone());
-    assert!(store.left_to_do().unwrap().is_empty());
     let steps = Steps::new(store.clone(), Arc::new(Reader), Host(root.clone()));
-    launch(&root, &*store, &steps, |_files| assert!(gone()), || {}).await;
-    assert!(gone() && store.all().unwrap().is_empty());
+    launch(&root, &*store, &steps, |_files| {}, || {}).await;
+    assert!(store.meeting(&id).unwrap().is_some() && root.join(&id.0).exists());
+    assert_eq!(store.steps(&id).unwrap()[0].state, StepState::Done);
+
+    store.delete(&id, STARTED_MS + 4_000).unwrap();
+    assert!(store.keep(&id).is_err());
 }
 
 /// Takes the recorder out of the rig, for the loop to own.

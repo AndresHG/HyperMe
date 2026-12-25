@@ -242,6 +242,7 @@ const MIGRATIONS: &[&str] = &[
         reading        INTEGER,
         not_read       TEXT,
         tried_language TEXT,
+        to_delete_ms   INTEGER,
         sound          TEXT    NOT NULL DEFAULT 'kept',
         revision       INTEGER NOT NULL DEFAULT 0,
         guests_partial INTEGER NOT NULL DEFAULT 0,
