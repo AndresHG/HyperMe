@@ -71,40 +71,64 @@ second **judges**, once, with the lines fixed. **No speaker, text, song or rando
 
 | Kind | To judge | To tune | Made how |
 | --- | --- | --- | --- |
-| Speech, normal | 40 clips | 20 | Half the Mac's own voices (`say`), half real people |
-| Speech, **soft** | 60 | 30 | Real people only, at -45 to -55 dB, over the hiss of a microphone |
+| Speech, normal | 40 clips | 20 | Half the Mac's own voices (`say`), half real people: in English, AMI's close microphones |
+| Speech, **soft** | 60 | 30 | Real people only, turned down, over the hiss of a microphone. English: AMI's close microphones |
 | Speech, **far** | 60 | 30 | English: the table microphones of AMI, as recorded. Spanish: real people put through a made-up room (echo of 0.4 to 0.8 s, speaker at 3 to 5 m), at the level AMI's have |
-| Speech over noise | 40 | 20 | The normal ones with keys, a murmur or a fan, 5 dB under the voice |
+| Speech over noise | 40 | 20 | The normal ones with keys, a murmur or a fan |
 | Keys | 40 | 20 | The maker of T-12 (`rig/probe/meet/speech.py`) |
 | Music | 40 | 20 | Half made up as in T-12; half real songs, with a singer in most |
-| Silence, room, hiss, pure zeros | 40 | 20 | Made up, at several levels |
+| Room, hiss, pure zeros | 40 | 20 | Made up |
 
 - Every kind of speech is half Spanish and half English.
 - **Short turns.** Clips last 10 seconds. In half of those with speech somebody says one thing of 1 to 2
   seconds, as "sí, te oigo", and the rest is the room.
 - **Call sound.** Half the clips of each kind go through a call codec at a low rate (Opus, 16 kbps) and
-  back, as the others' side arrives. Whether the Mac's `afconvert` writes Opus is unverified; if not, the
-  tool that does is one more thing to ask for.
-- **Speakers.** To judge, at least 12 real people in each language for soft and for far; to tune, at least
-  4 others. The Spanish set does not say on its page how many people its 180 messages have: its index is
-  counted first. With fewer, more is downloaded (the men of OpenSLR 61, 526 MiB) or the claim is made smaller.
+  back, as the others' side arrives. The Mac's `afconvert` lists Opus for CAF files (`afconvert -hf`); at 16
+  kbps it is not tried. If it refuses, the tool that does it is one more thing to ask for.
+- **Its own room first.** Each clip begins with 5 more seconds of the same room with nobody speaking, joined
+  with no jump, so that the level does not learn its floor from the voice. A voice counts as heard only by a
+  "yes" after its first word; a "yes" in those 5 seconds is shown apart.
+- **Speakers**, counted in the public indexes. None is in both sets.
+
+| | To judge | To tune |
+| --- | --- | --- |
+| English: 4 AMI meetings of 4 people, **one from each of 4 different series** (a to d of one series are mostly the same people). Normal and soft from the close microphones, far from the table ones | 12 people | 4 |
+| Spanish: the 13 men of OpenSLR 61 and the 6 people of its weather messages, 3 Argentinian women and 3 people from Spain | 10 men and 2 women; the 3 from Spain besides, shown apart | 3 men and 1 woman |
+
+  **12 and 4 hold in Spanish even if the two sets share people.** The three Argentinians of the weather
+  messages are in the index of women, so they are none of the 13 men: 16 different people for certain. Whether
+  the 3 from Spain are others is not said, so no count rests on them.
+
+**The levels, fixed before any sound is made** (mean level of the piece; 0 dB is the loudest a file holds):
+
+| What | Level | Why this one |
+| --- | --- | --- |
+| Normal voice | -42 to -20 dB | As in T-12, so that the two can be compared |
+| Soft voice | -45 to -55 dB | Begins where T-12 stopped |
+| Hiss under the soft voice | -65 dB | In the low part of T-12's rooms (-68 to -55 dB). It leaves 10 to 20 dB under the voice: soft, but a person would hear it |
+| Room under the normal voice, the made-up far one and the music | -60 dB | The middle of T-12's rooms |
+| Quiet clips and quiet starts | A third each: hiss at -65, room at -60, room at -55 dB. Pure zeros are clips of their own | The low, the middle and the loudest of T-12's rooms |
+| Voice over noise | The voice at -40 dB; the murmur, the fan or the keys at -45 dB | A voice near the softest of the normal ones, and noise 5 dB under it: hard, and still understood |
+
+These are choices, not measurements of his room: the level of a real one is still to be measured (slice 0, 0.9).
 
 Then **30 starts of 5 minutes** to judge, since that is what the rule sees: 10 quiet with short turns, soft in
-5 and far in 5, some 10 seconds in all; 10 of only silence, room and hiss; 10 with keys and now and then a
-cough or a door. And 6 to tune, 2 of each. A detector that is wrong in 1 clip of 40 is wrong nearly every
-other time in 5 minutes of 30 such clips, and the clips alone would hide it.
+5 and far in 5, some 10 seconds in all, and in 3 of them the first words come in the first second, with no room
+before; 10 of only room and hiss; 10 with keys and now and then a cough or a door. And 14 to tune: 10 quiet, 2
+with speech, 2 with keys. A detector that is wrong in 1 clip of 40 is wrong nearly every other time in 5
+minutes of 30 such clips, and the clips alone would hide it.
 
 **To download, none of it done:**
 
 | What | Source | Size | Licence |
 | --- | --- | --- | --- |
 | `earshot` 1.2.2 | crates.io | 56 KB | MIT or Apache-2.0 |
-| Spanish voices, `es_weather_messages.zip` | [OpenSLR 61](https://www.openslr.org/61/) | 32.4 MiB | CC BY-SA 4.0 |
-| English voices, `midlands_english_female.zip` and `midlands_english_male.zip` | [OpenSLR 83](https://www.openslr.org/83/) | 98.3 and 159.1 MiB | CC BY-SA 4.0 |
-| Far voices in English: one table microphone of 4 [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) meetings of 4 other people each, 3 to judge and 1 to tune, and its notes of who speaks when | [AMI](https://groups.inf.ed.ac.uk/ami/download/) | Some 200 MB (estimate: 1.9 MB a minute; its server did not give the sizes on 25 December) and 22 MB | CC BY 4.0 |
+| Spanish voices, `es_ar_male.zip` and `es_weather_messages.zip` | [OpenSLR 61](https://www.openslr.org/61/) | 526 and 32.4 MiB | CC BY-SA 4.0 |
+| English voices: 4 [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) meetings, 3 to judge and 1 to tune; of each, one table microphone and the mix of the close ones; and its notes of who speaks when | [AMI](https://groups.inf.ed.ac.uk/ami/download/) | Some 400 MB (estimate: 1.9 MB a minute for each file; its server did not give the sizes on 25 December) and 22 MB | CC BY 4.0 |
 | 10 songs, most with a singer | To be named, with size and licence, before the run | Some 50 MB (estimate) | CC0 or CC BY only |
 
-The sound stays out of the repository; only the numbers come in. Left out: MUSAN (10.3 GiB, too big) and
+The sound stays out of the repository; only the numbers come in. Left out: OpenSLR 83 (its two
+Midlands files hold 5 people), MUSAN (10.3 GiB, too big) and
 [ESC-50](https://github.com/karolpiczak/ESC-50) (its licence forbids commercial use).
 
 ## 5. What is measured
@@ -113,7 +137,9 @@ For each option, on the same files in mixed order:
 
 - clips and starts with a "yes", by kind, language, codec or not, short turn or not, real or made-up;
 - how long after the first word it says so (median and the worst);
-- **how long it takes to load**, the first time after the Mac starts and after that (median and the worst of 10);
+- **how long it takes to load**, two numbers: the first load in a new process, and a second one in the same
+  process (median and the worst of 10 each). The Mac is not restarted for it: the first load after a restart is
+  noted when he next restarts, and judges nothing;
 - in a run at real speed with two sides for 5 minutes: processor time and memory (footprint, Apple's
   service included), and memory 10 seconds after it is let go;
 - **a failure counts as a voice missed**, and is also shown in a column of its own;
@@ -131,17 +157,23 @@ For each option, on the same files in mixed order:
 | Recognizer (second round) | One final text of `N` words or more, in either language, with a mean confidence of `C` or more | `N` 1, 2 or 3; `C` 0.4 or 0.6 |
 | Silero (second round) | As `earshot` | As `earshot`, with `T` in its own blocks: 1 or 2 |
 
-**How the tuning picks one**, in this order: the most speech heard, clips and starts together; then the fewest
-quiet starts with a yes; then the fewest yeses on keys and music; and if they are still equal, the line that says
-yes more easily, since a missed voice costs more. The judging set is not opened before all lines are written down.
+**How the tuning picks one**, in this order:
+
+1. Every line that says yes to pure zeros, or to more than 1 of the 10 quiet tuning starts, is dropped. **If no
+   line is left, the option is out.**
+2. The most speech heard, clips and starts together.
+3. The fewest yeses on keys and music.
+4. If they are still equal, the line that says yes more easily, since a missed voice costs more.
+
+The judging set is not opened before all lines are written down.
 
 **Limits. One broken and the option is out:**
 
 1. **Soft and far: none missed**, 60 of 60 each. Normal and over noise: at least 39 of 40 each.
 2. **All 10** starts with speech keep the meeting.
-3. Pure zeros are never a voice, and at least 9 of the 10 starts with silence, room and hiss close. If
+3. Pure zeros are never a voice, and at least 9 of the 10 starts with only room and hiss close. If
    not, the rule would never run for him.
-4. It loads in 3 seconds at the worst. Sound waits for it meanwhile, and there is room for about 5 seconds of a call.
+4. **The first load in a new process** takes 3 seconds at the worst of its 10. Sound waits for it meanwhile, and there is room for about 5 seconds of a call.
 5. It stays inside the budget of a call (15% of a core, 400 MB, spec section 8) and gives the memory back.
 
 **Among those left:** the fewest yeses in the 80 clips of keys and music. Whatever is **within 4 clips of
@@ -159,17 +191,19 @@ off and he is told. No line is moved to let one through, and no two options are 
 only writes down what it would have done: when a voice was heard and on which side, and when it would have
 shown the notice or closed. Times only, no sound and no words. The reading after each call tells who was
 right: if it has words, not dictated, before the moment it would have closed, that was a missed voice. It is
-turned on after **10 calls with no missed voice**, one of them at least a start with nobody that it would
-have closed. **One missed voice and it stays off**, and the choice is opened again. This writing down is not built yet.
+turned on after **10 calls with no missed voice that the reading found**, one of them at least a start with
+nobody that it would have closed. A voice so soft that the reading misses it too is not seen here. **One missed
+voice and it stays off**, and the choice is opened again. **These 10 calls hold back the release of 0.4**, since
+R-53 does (spec 12.1). This writing down is not built yet.
 
 ## 7. Bias, and what the numbers can say
 
 - **60 of 60 says less than it seems.** It still allows up to 5% missed (one-sided, 95%), and 39 of 40 up to 11%.
   The clips of one person are not independent: with 12 people and none missed, up to 22% of **people** could still
-  be ones it does not hear. The claim is so: "none missed in 60 clips", with how many people they were, and
+  be ones it does not hear, in each language. The claim is so: "none missed in 60 clips", with how many people they were, and
   never "it hears everybody".
-- **Speech turned down is not whispering**, a made-up room is not a real one, and AMI's people are mostly not
-  native speakers. Far Spanish is the weakest number of all. That is why the last gate is his own calls.
+- **Speech turned down is not whispering**, a made-up room is not a real one, and AMI's people, all our
+  real English, are mostly not native speakers. In Spanish only 3 of the 16 certain people are women. Far Spanish is the weakest number of all. That is why the last gate is his own calls.
 - **The first idea was `earshot`.** Against it: one author, and numbers of their own. The best case for the
   level: nothing to trust but plain code, and its mistakes are the harmless ones. The best case for the
   classifier: nothing to download, and it knows music. The best case for the recognizer: it passed already.
@@ -179,8 +213,8 @@ have closed. **One missed voice and it stays off**, and the choice is opened aga
 
 ## 8. What the run needs
 
-- **The Mac, about 30 minutes in one go, after the build** (estimate). Some 4.3 hours of sound (480 clips
-  and 36 starts), read from files: a few minutes for the level and `earshot`, not known for the classifier.
+- **The Mac, about 30 minutes in one go, after the build** (estimate). Some 5.7 hours of sound (480 clips
+  and 44 starts), read from files: a few minutes for the level and `earshot`, not known for the classifier.
   Then 15 minutes at real speed for the three costs. A second round adds some 25 minutes. Not on GitHub's
   Macs: they have no recognizer, and the cost has to be his Mac's.
 - No microphone, no permission, no window.
@@ -204,7 +238,10 @@ detector may say "no" only of what it has decided; the rest is "perhaps". What t
 | Careful level, `earshot` | At once. "Perhaps" from the first piece over its line until it adds up or its 2 seconds or 1 second pass | On time |
 | Classifier | When a window is whole: the one that is being filled is always "perhaps" | 1 or 3 seconds late |
 | Silero | In blocks of 32 or 256 ms | On time |
-| Recognizer | When its text is settled, which took up to 63 seconds (T-12). Whether silence settles at all is not known | Up to 2 minutes late, the most that a "perhaps" is waited for |
+| Recognizer | When its text is settled, which took up to 63 seconds (T-12). Whether silence settles at all is not known | Up to 2 minutes late, the most that a "perhaps" is waited for. Its notice would then say "I'll stop in 1 minute" for longer than a minute |
+
+**The winner needs a test of its own**: of sound that it has not decided it says "perhaps", and never "no". The
+made-up detector cannot prove that, and a wrong "no" just before the 5 minutes closes a real meeting.
 
 **Left to decide with the winner**, from the review of that code:
 

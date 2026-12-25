@@ -40,7 +40,8 @@ pub trait Voices {
     fn listen(&mut self, no: ListenNo, sides: &[Side]) -> Result<(), Error>;
     /// Hands on a piece of a side. Each piece gets its answer, in order, up to the first voice: the
     /// end of a start with nobody waits for the answers to what was said before it. After an error
-    /// it was not taken, and the listening has failed.
+    /// it was not taken, and the listening has failed. Live text (12.1, step 7) goes on after the
+    /// first voice: this promise changes with it.
     fn hear(&mut self, side: Side, from: At, pcm: &[i16]) -> Result<(), Error>;
     /// Stops, and lets go of the detectors and of the sound that waits for them.
     fn stop(&mut self);
