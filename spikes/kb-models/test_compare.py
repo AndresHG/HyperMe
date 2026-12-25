@@ -252,7 +252,7 @@ class Tests(unittest.TestCase):
 
     def test_run_sh_checks_first_and_never_reads_the_keychain(self):
         self.assertEqual(self.shell(), ["compare.py ready", "compare.py run"]); self.assertEqual(self.shell(ready=1), ["compare.py ready"])
-        self.assertNotIn("find-generic-password", "".join((REAL / f).read_text() for f in ("run.sh", "compare.py", "second.py")))
+        self.assertNotIn("-password", "".join((REAL / f).read_text() for f in ("run.sh", "compare.py", "second.py")))
 
     def test_the_key_is_asked_for_and_only_in_a_terminal(self):
         for tty, typed, sent in ((True, "sk-or-b\n", True), (True, "gsk-x", False), (False, "sk-or-b", False)):
