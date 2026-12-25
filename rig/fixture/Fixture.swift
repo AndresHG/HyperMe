@@ -5,6 +5,8 @@
 // (rig/probe/Fixture.swift).
 //
 //   keydown code=<virtual key>   (each key this app receives)
+//   mousedown at=<x>,<y>         (each left press this app receives; global, top-left origin)
+//   fullscreen | windowed        its window has filled the screen, on a Space of its own, or is back
 //   ready pid=<pid> window=<number> field=<x,y,w,h> secure=<x,y,w,h> ax=<0|1> listen=<0|1> post=<0|1>
 //     (global, top-left origin; the last three are what macOS grants a bare binary the script
 //     starts on this runner, as the rig build is started: evidence for a paste or key that never
@@ -27,6 +29,11 @@
 //   state <tag>                  writes one state line, as above
 //   value <file>                 writes the text field's text to <file>
 //   clear                        empties the text field (spec 1049 AC-7: before a paste again)
+//   under <x> <y>                moves the window so the middle of its text field is at that point
+//                                (global, top-left origin): what lies under Hyper is then a field
+//                                a stray click would change (spec 1364)
+//   home                         puts the window back where it started
+//   fullscreen on | off          fills the screen with the window, on a Space of its own, or leaves
 //   mark <word>                  writes `mark <word>`
 //   quit
 //
@@ -75,6 +82,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
     let secure = NSSecureTextField(frame: NSRect(x: 40, y: 50, width: 520, height: 28))
     var control: FileHandle?
     var pending = ""
+    var home = NSPoint.zero
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 600, height: 200),
@@ -89,12 +97,19 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
         content.addSubview(field)
         content.addSubview(secure)
         window.makeKeyAndOrderFront(nil)
+        home = window.frame.origin
         NSApp.activate(ignoringOtherApps: true)
         window.makeFirstResponder(field)
         // Evidence, not a verdict: each key that reaches this app (an Escape a card's tap
         // took never does).
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
             write("keydown code=\(event.keyCode)")
+            return event
+        }
+        // A press meant for something over this window that came through to it (spec 1364, R-13).
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { event in
+            let at = event.cgEvent?.location ?? .zero
+            write("mousedown at=\(Int(at.x)),\(Int(at.y))")
             return event
         }
         control = FileHandle(forReadingAtPath: controlPath)
@@ -108,6 +123,11 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
     func applicationDidResignActive(_ notification: Notification) { write("inactive") }
     func windowDidBecomeKey(_ notification: Notification) { write("key") }
     func windowDidResignKey(_ notification: Notification) { write("unkey") }
+    func windowDidEnterFullScreen(_ notification: Notification) { write("fullscreen") }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        window.styleMask.remove(.resizable)
+        write("windowed")
+    }
 
     func controlTextDidChange(_ obj: Notification) {
         if (obj.object as? NSTextField) === secure {
@@ -164,6 +184,23 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
             try? field.stringValue.write(toFile: rest, atomically: true, encoding: .utf8)
         case "clear":
             field.stringValue = ""
+        case "under":
+            let to = rest.split(separator: " ").compactMap { Double($0) }
+            if to.count == 2, let screen = NSScreen.screens.first {
+                let now = window.convertToScreen(field.convert(field.bounds, to: nil))
+                window.setFrameOrigin(NSPoint(
+                    x: window.frame.minX + to[0] - now.midX,
+                    y: window.frame.minY + screen.frame.height - to[1] - now.midY))
+            }
+        case "home":
+            window.setFrameOrigin(home)
+        case "fullscreen":
+            if window.styleMask.contains(.fullScreen) != (rest == "on") {
+                // Only a window that can be resized may fill the screen.
+                window.styleMask.insert(.resizable)
+                window.collectionBehavior.insert(.fullScreenPrimary)
+                window.toggleFullScreen(nil)
+            }
         case "mark":
             write("mark \(rest)")
         case "quit":

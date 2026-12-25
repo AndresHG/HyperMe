@@ -8,6 +8,9 @@
 //   gesture doubleclick <x> <y>
 //                              the pointer there, then two left clicks as a double-click: the
 //                              second press and release carry click state 2 (spec 1049 AC-7)
+//   gesture twice <x> <y> <ms> the pointer there, then two left clicks whose presses are that long
+//                              apart, each a click of its own (spec 1364 AC-5: a second click on a
+//                              button that is gone); prints the milliseconds between the two
 //   gesture key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return|a|tab|cmd_2|cmd_4|option_space hid|session
 //                              one press of that key, with its modifier when it has one, at that
 //                              level (spec 1049 slice 3: the panel's keys as a hand types them;
@@ -38,11 +41,13 @@
 //                              `arrow` or `other`, with its size and hot spot; its image to
 //                              <out.png> (spec 1049 5.3: whether the resize cursor shows over the
 //                              quick panel's grip while another app is in front). Evidence only
-//   gesture hold fn|right_option <ms> hid|session
+//   gesture hold fn|right_option <ms> hid|session [<times>]
 //                              that modifier key pressed and, that long after, let go, as the
 //                              two flags-changed events a keyboard sends; the right Option key
 //                              carries its device bit, as HyperMe's hotkey reads it (spec 1037,
-//                              R-9: the dictation key and the command key)
+//                              R-9: the dictation key and the command key). With <times>, that
+//                              often, 170 ms apart: twice for 80 ms is hands-free. To hold it
+//                              during a drag, run it beside `gesture drag` (spec 1364 AC-9)
 //   gesture scroll <x> <y> <dy-points> <seconds>
 //                              a trackpad flick at that point (#1191): continuous pixel scroll
 //                              events, as a trackpad sends them, with the finger's phases (began,
@@ -69,7 +74,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | cursor OUT.PNG | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | twice X Y MS | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | cursor OUT.PNG | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session [TIMES]\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -161,11 +166,29 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
     attribute(element, kAXChildrenAttribute) ?? []
 }
 
+func pressAndRelease(_ at: CGPoint) {
+    post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: at, mouseButton: .left))
+    post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left))
+}
+
 func leftClick(_ at: CGPoint) {
     post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
     usleep(300_000)
-    post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: at, mouseButton: .left))
-    post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left))
+    pressAndRelease(at)
+}
+
+// Two clicks with `gap` ms from press to press; how long it was, since the first one's release may
+// be taken late (#1221).
+func clickTwice(_ at: CGPoint, gap: Double) -> Int {
+    post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
+    usleep(300_000)
+    let first = Date()
+    pressAndRelease(at)
+    let left = gap / 1000 - Date().timeIntervalSince(first)
+    if left > 0 { usleep(UInt32(left * 1e6)) }
+    let apart = Int((Date().timeIntervalSince(first) * 1000).rounded())
+    pressAndRelease(at)
+    return apart
 }
 
 // A double-click as a hand makes one: the pointer there, then two presses and releases within the
@@ -407,6 +430,9 @@ case "click":
     leftClick(point())
 case "doubleclick":
     doubleClick(point())
+case "twice":
+    guard args.count == 4, let x = Double(args[1]), let y = Double(args[2]), let gap = Double(args[3]), gap > 0 else { usage() }
+    print(clickTwice(CGPoint(x: x, y: y), gap: gap))
 case "key":
     // `hid` posts where a keyboard's keys enter; `session` where the login session's do (after
     // the HID level's taps).
@@ -469,8 +495,8 @@ case "hold":
     // A modifier key's press and release are flags-changed events with that key's code; the flags
     // are written out (issue 960): the Fn bit, or Option with the right key's device bit
     // (.maskRightAlternate), as crates/hyperme-platform/src/hotkey reads them.
-    guard args.count == 4, let ms = UInt32(args[2]), ["fn", "right_option"].contains(args[1]),
-          ["hid", "session"].contains(args[3]) else { usage() }
+    guard (4...5).contains(args.count), let ms = UInt32(args[2]), ["fn", "right_option"].contains(args[1]),
+          ["hid", "session"].contains(args[3]), let times = args.count == 5 ? Int(args[4]) : 1, times > 0 else { usage() }
     let at: CGEventTapLocation = args[3] == "hid" ? .cghidEventTap : .cgSessionEventTap
     func modifier(_ down: Bool) -> CGEvent {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: args[1] == "fn" ? 63 : 61, keyDown: down) else {
@@ -479,22 +505,25 @@ case "hold":
         event.type = .flagsChanged
         return event
     }
-    let press = modifier(true)
-    // An event made in code carries no time (0); a keyboard's carries when it was pressed, in
-    // nanoseconds on the uptime clock, and HyperMe times the press from it (#1224 AC-10).
-    press.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-    if args[1] == "fn" {
-        press.flags = .maskSecondaryFn
-        press.post(tap: at)
-    } else {
-        press.flags = .maskRightAlternate
-        press.post(tap: at)
+    for n in 1...times {
+        if n > 1 { usleep(110_000) }
+        let press = modifier(true)
+        // An event made in code carries no time (0); a keyboard's carries when it was pressed, in
+        // nanoseconds on the uptime clock, and HyperMe times the press from it (#1224 AC-10).
+        press.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        if args[1] == "fn" {
+            press.flags = .maskSecondaryFn
+            press.post(tap: at)
+        } else {
+            press.flags = .maskRightAlternate
+            press.post(tap: at)
+        }
+        usleep(ms * 1000)
+        let release = modifier(false)
+        release.flags = []
+        release.post(tap: at)
+        usleep(60_000)
     }
-    usleep(ms * 1000)
-    let release = modifier(false)
-    release.flags = []
-    release.post(tap: at)
-    usleep(60_000)
 default:
     usage()
 }
