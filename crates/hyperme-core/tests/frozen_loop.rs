@@ -202,7 +202,8 @@ async fn a_tap_ends_on_a_disk_slower_than_the_sound() {
     let log = Log::new();
     let mut settings = settings();
     settings.min_hold = ms(400);
-    settings.double_tap = ms(300);
+    // Its window ends in the middle of a block, as with any time that is not a multiple of 20 ms.
+    settings.double_tap = ms(310);
     let mut history = FakeHistory::new(&log);
     history.append_blocks = (ms(30), ms(30));
     let (mut h, _) = start(&log, FakeSpeech::new(&log, WORDS), settings, history);
