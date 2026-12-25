@@ -62,6 +62,14 @@ pub fn words(view: &View, while_away: bool, now: UtcDateTime, zone: &dyn Zone) -
     }
 }
 
+/// These to-dos in one line, as an alert names several; one is named whole.
+pub fn names(titles: &[String]) -> String {
+    match titles {
+        [title] => title.clone(),
+        titles => list(&titles.iter().map(|title| cut(title)).collect::<Vec<_>>()),
+    }
+}
+
 /// The moments a Join answers: every one of that meeting the alert shows (R-7). Empty when ↵ opens
 /// Today.
 pub fn joins(view: &View) -> Vec<String> {
@@ -111,7 +119,8 @@ fn date(at: UtcDateTime, zone: &dyn Zone) -> time::Date {
     at.to_offset(zone.offset_at(at)).date()
 }
 
-fn hour(at: UtcDateTime, zone: &dyn Zone) -> String {
+/// "16:00".
+pub fn hour(at: UtcDateTime, zone: &dyn Zone) -> String {
     let t = at.to_offset(zone.offset_at(at)).time();
     format!("{:02}:{:02}", t.hour(), t.minute())
 }

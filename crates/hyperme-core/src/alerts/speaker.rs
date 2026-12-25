@@ -138,7 +138,7 @@ impl Speaker {
                 runs_from = now.instant - now.input.any;
             }
         }
-        let held = conditions.away || conditions.busy || conditions.dragging;
+        let held = conditions.away || conditions.busy || conditions.dragging || conditions.choosing;
         let runs = !held && self.alone_since.is_none();
         self.air.run(if runs { up } else { &[] }, runs_from);
         let let_go = self.air.used_up(now.instant);

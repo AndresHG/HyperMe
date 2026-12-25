@@ -442,6 +442,64 @@ fn a_drag_stops_the_time_and_leaves_the_keys() {
     assert!(mac.up.is_empty());
 }
 
+/// AC-20 (R-24): while the choices of Later are open the minute stops and nothing joins the alert;
+/// closed, it has the time it had left, its keys, and what came meanwhile.
+#[test]
+fn the_choices_stop_the_time() {
+    let tasks = vec![
+        put_off(1, "Call Ana", 9, 0),
+        put_off(2, "Send the budget", 9, 1),
+    ];
+    let mut mac = Mac::new(tasks, Vec::new(), at(8, 59));
+    mac.wait(80);
+    mac.set(|c| c.choosing = true);
+    mac.wait(300);
+    assert_eq!((mac.names(), mac.clicks), (vec!["Call Ana"], false));
+    mac.set(|c| c.choosing = false);
+    assert_eq!(mac.names(), ["Call Ana", "Send the budget"]);
+    assert!(!mac.clicks);
+    mac.wait(40);
+    assert_eq!(mac.names(), ["Send the budget"]);
+}
+
+/// AC-22 (R-7, R-23): Later puts off every to-do shown and answers nothing: the meeting beside them
+/// stays up, has only the time it had left once the Done card is gone, and the to-dos speak again at
+/// their new time.
+#[test]
+fn later_leaves_the_meeting_its_time() {
+    let tasks = vec![
+        put_off(1, "Call Ana", 9, 58),
+        put_off(2, "Send the budget", 9, 58),
+    ];
+    let mut mac = Mac::new(
+        tasks,
+        vec![meeting("e1", "Weekly planning", at(10, 0))],
+        at(9, 57),
+    );
+    mac.wait(80);
+    assert_eq!(mac.names().len(), 3);
+    mac.tasks = vec![
+        put_off(1, "Call Ana", 10, 58),
+        put_off(2, "Send the budget", 10, 58),
+    ];
+    // The Done card stands in the alert's place.
+    mac.up.clear();
+    mac.touch(Place::Card {
+        untouched: Duration::ZERO,
+    });
+    mac.wait(5);
+    assert!(mac.up.is_empty());
+    mac.touched = None;
+    mac.set(|c| c.place = Place::Free);
+    assert_eq!(mac.names(), ["Weekly planning"]);
+    mac.wait(39);
+    assert_eq!(mac.names(), ["Weekly planning"]);
+    mac.wait(1);
+    assert!(mac.up.is_empty());
+    mac.wait(3565);
+    assert_eq!(mac.names().len(), 2, "at 10:58, the two put off");
+}
+
 /// AC-7 (R-13): with nobody there the alert stays, whatever joins it, and its minute starts with
 /// the first input; a key as that first input leaves it click-only, the pointer gives it its keys.
 #[test]

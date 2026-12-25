@@ -47,6 +47,8 @@ pub struct Conditions {
     pub busy: bool,
     /// The user drags Hyper: held as while dictating, but its end leaves an alert its keys (R-13).
     pub dragging: bool,
+    /// The choices of Later are open in the alert that is up (R-24).
+    pub choosing: bool,
     /// The morning card is about to rise, or waits under an alert that took its place.
     pub morning_due: bool,
     /// A Draft is parked, whatever stands in its place now, the alert itself too.
@@ -87,6 +89,19 @@ pub struct View<'a> {
     pub enter: Enter<'a>,
 }
 
+/// The to-do of a view that shows no other, and only its alert ahead: Later then offers its own time
+/// first, which lets that moment go and leaves the one at its time (R-20).
+pub fn only_ahead<'a>(view: &View<'a>) -> Option<&'a Task> {
+    let [task] = view.todos[..] else {
+        return None;
+    };
+    let ahead = ahead_key(task)?;
+    (view.keys.iter())
+        .filter(|key| task_of(key) == Some(task.id))
+        .all(|key| *key == ahead)
+        .then_some(task)
+}
+
 /// The link Join opens: only a web address over https.
 pub fn join_link(meeting: &Meeting) -> Option<&str> {
     meeting.url.as_deref().filter(|u| u.starts_with("https://"))
@@ -97,7 +112,7 @@ pub fn may_say(now: &Conditions) -> May {
     if now.away || now.paused || now.panel_open || now.working {
         return May::Nothing;
     }
-    if now.busy || now.dragging {
+    if now.busy || now.dragging || now.choosing {
         return May::WhatIsUp;
     }
     let draft = now.draft_parked || matches!(now.place, Place::Draft { .. });
