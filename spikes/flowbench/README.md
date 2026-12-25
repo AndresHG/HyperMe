@@ -367,6 +367,13 @@ in each language, said on a Thursday at 14:00. The criterion is 38 of 40 right, 
 (`[models.default]`), on Groq, inside the free plan, and the owner starts it. **The key must be from
 a Groq account on the free plan:** flowbench cannot tell, and on a paid plan the calls are charged.
 
+Before the command:
+
+- The key is from a free-plan account.
+- One start a day. The run takes two.
+- No commit and no change in this worktree between the two days: on another commit it starts again
+  from the first case.
+
 The "after", from this folder, once everything is committed and built (`CARGO_INCREMENTAL=0 cargo
 build --release`):
 
@@ -380,8 +387,8 @@ It prints the calls and the minutes before the first one, which waits 25 s, so t
 press Ctrl-C. In all about 112 calls: 40 for `remind.json`, and for `commands.json` 55 and about 17
 to the classifier, for the cases no keyword decides. Each invalid answer adds one. A start makes 70
 calls at most, 25 s apart, so it takes **two starts on two days**: about 30 minutes, then about 18.
-The same command goes on from where it stopped, as long as the commit is the same: the answers are
-kept in `target/free-plan-*.jsonl` (ids, verdicts and numbers, never the words).
+The same command goes on from where it stopped: the answers are kept in
+`target/free-plan-*.jsonl` (ids, verdicts and numbers, never the words).
 
 A refusal for the limit is waited out once, 65 s. If the second try is refused too, the run ends: it
 says how many calls were answered, keeps them and writes the report. It never tries another model or
@@ -398,7 +405,8 @@ The "before" needs only the cases that were not right: a case that is right now 
 writes them to `target/free-plan-commands-missed.json`. In December 8 to 11 of the 55 were missed
 (`docs/results/2026-12-07-command-bench-slice2.md`; those counts cannot be the "before", because the
 prompts changed since and the cases are not named). If there is any, build the commit before the
-change once, then ask it those, on a day with calls left:
+change once, then ask it those, on a day with calls left. It runs from the old build's own folder, so
+that the report's header names the old commit:
 
 ```bash
 git worktree add --detach ../../../voice-before 3c95e72
@@ -406,17 +414,20 @@ git worktree add --detach ../../../voice-before 3c95e72
 ```
 
 ```bash
-( while printf 'Paste the GROQ_API_KEY key and press Enter (not shown): '
+( cases="$PWD/target/free-plan-commands-missed.json"
+cd ../../../voice-before/spikes/flowbench || exit 1
+while printf 'Paste the GROQ_API_KEY key and press Enter (not shown): '
   IFS= read -rs key || exit 1; echo; [ -z "$key" ]; do :; done; export GROQ_API_KEY="$key"
-../../../voice-before/spikes/flowbench/target/release/flowbench --commands --runs 1 \
-  --pace-ms 75000 --commands-file target/free-plan-commands-missed.json \
+target/release/flowbench --commands --runs 1 --pace-ms 75000 --commands-file "$cases" \
   --classifier groq:openai/gpt-oss-20b:low --fields groq:openai/gpt-oss-20b:low )
 ```
 
 For ten cases that is 10 to 30 calls and about 13 minutes. That older build has no `--free-plan`: at
-the limit it marks the case failed and goes on to the next, asking none twice. Then remove the
-worktree (`git worktree remove ../../../voice-before`). Write the counts to
-`docs/results/<date>-remind-me-phrases.md`.
+the limit it marks the case failed and goes on to the next, asking none twice.
+
+Its report is inside that worktree (`target/command-models.md`), so first write the counts of both
+runs to `docs/results/<date>-remind-me-phrases.md`, and only then remove it:
+`git worktree remove ../../../voice-before`.
 
 Claude Haiku 5.5 and Sonnet 5.5 take no thinking budget (`budget_tokens` is refused); the
 smallest thinking is the `low` effort. `openai:gpt-6-luna:none` is the app's Chat Completions

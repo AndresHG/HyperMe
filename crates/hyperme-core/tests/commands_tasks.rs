@@ -1571,7 +1571,7 @@ async fn every_time_in_a_reminder_is_accounted_for() {
             with("due", "el viernes", "2026-11-27"),
             "none, due 27",
         ),
-        // A deadline's hour from 1 to 6 is the model's, or asks. "Recordatorio … para" is none.
+        // A deadline's hour with no day is the model's, or asks. "Recordatorio … para" is none.
         (
             "recuérdame enviar el informe para las 5",
             with("remind", "para las 5", "2026-11-26T17:00"),
@@ -1591,6 +1591,21 @@ async fn every_time_in_a_reminder_is_accounted_for() {
             "recuérdame enviar el informe antes de las 5",
             with("remind", "antes de las 5", "2026-11-26T17:00"),
             "none, due 26 17:00",
+        ),
+        (
+            "recuérdame enviar el informe para las 8",
+            with("remind", "para las 8", "2026-11-26T20:00"),
+            "none, due 26 20:00",
+        ),
+        (
+            "recuérdame enviar el informe para las 8",
+            json!({"title": "Enviar el informe", "remind": "para las 8"}),
+            "asks",
+        ),
+        (
+            "recuérdame enviar el informe para mañana a las 8",
+            json!({"title": "Enviar el informe", "remind": "para mañana a las 8"}),
+            "none, due 27 08:00",
         ),
         (
             "ponme un recordatorio de llamar a Ana para mañana a las 5",
