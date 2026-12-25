@@ -409,6 +409,9 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
 
     /// Before the first meeting: `voices` tells whether somebody speaks, and nothing else does. So
     /// the start with nobody (R-53) runs, and no other row about silence ([`Hearing::Voices`]).
+    ///
+    /// **Not to be called by the app before the owner answers OPEN 3 and OPEN 5** (spec 6.2): on both
+    /// the rules hold a proposal, and not the text he approved (R-53).
     pub fn with_voices(mut self, voices: Box<dyn Voices + Send>) -> Self {
         self.rules = Meeting::new(Hearing::Voices);
         self.voices = Some(voices);
