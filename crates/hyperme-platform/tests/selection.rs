@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hyperme_core::traits::{Error, Inserter};
-use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard};
+use hyperme_platform::paste::{
+    ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, Restores,
+};
 
 /// A clipboard in memory, with macOS's change count.
 #[derive(Default)]
@@ -287,4 +289,16 @@ async fn an_edit_puts_back_what_the_user_copied_after_a_paste() {
     assert_eq!(text.as_deref(), Some("Selected."));
     inserter.restore_clipboard();
     assert_eq!(board.items(), vec![text_item("Copied since.")]);
+}
+
+/// #1498 AC-2: a voice edit that starts once HyperMe is ending does not copy the selection.
+#[tokio::test]
+async fn no_selection_is_copied_once_hyperme_is_ending() {
+    let (inserter, board, log) = inserter(Some("Selected."));
+    let restores = Restores::default();
+    let mut inserter = inserter.sharing(&restores);
+    restores.put_back_now(&*board);
+    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    assert_eq!(board.items(), users_items());
+    assert!(log.lock().unwrap().is_empty(), "a copy was sent");
 }
