@@ -954,6 +954,15 @@ mod tests {
         std::os::unix::fs::symlink(support.join("HyperMe"), &link).unwrap();
         let nowhere = home.path().join("nowhere");
         std::os::unix::fs::symlink(support.join("HyperMe/none yet"), &nowhere).unwrap();
+        // A folder of its own, but for one thing in it.
+        for (own, thing, real) in [
+            ("a", "logs", library.join("Logs/HyperMe")),
+            ("b", "config.toml", support.join("HyperMe/config.toml")),
+        ] {
+            let own = home.path().join(own);
+            std::fs::create_dir(&own).unwrap();
+            std::os::unix::fs::symlink(real, own.join(thing)).unwrap();
+        }
         let before = home.created();
         let name = "tests::a_test_copy_given_a_real_folder_does_not_start";
         for data in [
@@ -967,6 +976,8 @@ mod tests {
             home.path().to_path_buf(),
             link.join("mine"),
             nowhere,
+            home.path().join("a"),
+            home.path().join("b"),
             home.path().join("mine/../mine"),
             "mine".into(),
             "".into(),

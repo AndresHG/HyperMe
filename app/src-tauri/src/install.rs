@@ -1002,6 +1002,23 @@ mod tests {
         }
     }
 
+    /// #1575 AC-3: with `$HOME` changed, the folders of the account that runs it are kept away
+    /// too; without a usable home there is nothing to check against, which refuses.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_accounts_own_folders_are_kept_away_whatever_home_says() {
+        let real = kept_away(Some(Path::new("/scratch").into()), Some("/Users/me".into())).unwrap();
+        for home in ["/scratch", "/Users/me"] {
+            let data = Path::new(home).join("Library/Application Support/HyperMe");
+            assert!(real.contains(&data), "{real:?}");
+        }
+        for home in [None, Some(PathBuf::new()), Some("here".into())] {
+            assert!(kept_away(home.clone(), Some("/Users/me".into())).is_err());
+            assert!(kept_away(Some("/scratch".into()), home).is_err());
+        }
+        assert!(account_home().is_some_and(|home| home.is_dir()));
+    }
+
     /// #1575 AC-3: a real folder is found under another name of the same place, which neither a
     /// link nor its text shows.
     #[cfg(target_os = "macos")]
@@ -1012,12 +1029,13 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let other = Path::new("/System/Volumes/Data").join(real.strip_prefix("/").unwrap());
         assert!(other.is_dir(), "{other:?}");
-        for folder in [other.join("mine"), other.parent().unwrap().to_path_buf()] {
-            assert!(
-                apart_from(&folder, std::slice::from_ref(&real)).is_err(),
-                "{folder:?}"
-            );
-        }
+        let refused = |folder: &Path| apart_from(folder, std::slice::from_ref(&real)).is_err();
+        assert!(refused(&other.join("mine")));
+        assert!(refused(other.parent().unwrap()));
+        // Before that HyperMe ever ran, too.
+        std::fs::remove_dir(&real).unwrap();
+        assert!(refused(&other));
+        assert!(refused(&other.with_file_name("hyperme").join("mine")));
         let mine = real.with_file_name("HyperMe 2");
         assert_eq!(apart_from(&mine, &[real]), Ok(mine.clone()));
     }
