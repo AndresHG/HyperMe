@@ -224,6 +224,34 @@ async fn ac5_the_copy_fallback_runs_only_for_an_edit() {
     assert!(log.pasted().is_empty());
 }
 
+/// #1498 AC-3: a copy refused because HyperMe is ending is not "nothing selected": the row and
+/// its sound stay for the next start, and the words go to nobody, whether or not they read as an
+/// edit.
+#[tokio::test(start_paused = true)]
+async fn a_refused_copy_keeps_the_dictation() {
+    for said in [
+        "Hyper, make this shorter",
+        "Hyper, the dentist on Friday at ten",
+    ] {
+        let log = Log::new();
+        let mut edits = with_commands(&log, Some(Ran::Taken), None);
+        edits.selection = FakeSelection::with(&log, Probe::Unknown { pid: Some(7) });
+        edits.copy_refused = true;
+        let mut h = engine(&log, said, edits);
+        dictate(&h).await;
+        h.until(&Status::Idle).await;
+        h.settle().await;
+        let entries = log.entries();
+        assert!(log.has("copy selection"), "{said}: {entries:?}");
+        for never in ["history discard", "history done", "command: ", "paste: "] {
+            assert!(
+                position(&log, never).is_none(),
+                "{said}: {never}: {entries:?}"
+            );
+        }
+    }
+}
+
 /// AC-6 (R-9): a secure field gives no selection and no Cmd+C.
 #[tokio::test(start_paused = true)]
 async fn ac6_a_secure_field_is_never_read_or_copied() {

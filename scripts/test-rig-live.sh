@@ -1451,7 +1451,7 @@ ending() { # <want> <name> [setup]
   echo 0 > "$d/code.txt"
   echo "failed paste" > "$d/outcome.txt"
   : > "$d/value.txt"
-  echo failed > "$d/state.txt"
+  echo "failed with sound" > "$d/state.txt"
   if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
   ending_pastes_nothing_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
   if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
@@ -1465,6 +1465,7 @@ ending 1 "#1498: words in the field are red" 'printf "Remind me." > value.txt'
 ending 1 "#1498: an unread field is red" 'rm value.txt'
 ending 1 "#1498: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
 ending 1 "#1498: a dictation not in History is red" ': > state.txt'
+ending 1 "#1498: a dictation kept without its sound is red" 'echo "failed without sound" > state.txt'
 ending 1 "#1498: an app that did not quit is red" 'rm code.txt'
 ending 3 "#1498: words that came before the quit are not measured" 'echo "Remind me." > at-quit.txt'
 ending 3 "#1498: no quit is not measured" 'rm at-quit.txt'

@@ -1822,7 +1822,12 @@ if HYPERME_NO_WALKTHROUGH=1 start_app ending "$ending_scenario"; then
   sql "SELECT outcome || ' ' || coalesce((SELECT json_extract(fields, '\$.error_kind') FROM span WHERE trace_id = trace.id AND parent IS NULL LIMIT 1), '') FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$ending/outcome.txt"
   stop
   if HYPERME_NO_WALKTHROUGH=1 start_app ending-again "$ending_scenario"; then
-    sql "SELECT state FROM dictations ORDER BY id DESC LIMIT 1" > "$ending/state.txt"
+    # Its sound counts when it holds more than the WAV's header: with that, History offers Retry.
+    ended_row() {
+      sql "SELECT state || CASE WHEN audio_bytes > 44 THEN ' with sound' ELSE ' without sound' END FROM dictations ORDER BY id DESC LIMIT 1" > "$ending/state.txt"
+      grep -q '^failed' "$ending/state.txt"
+    }
+    until_n 10 ended_row || true
   else
     say "#   run 2e: the second start on the ended app's data did not answer in 60 s"
   fi

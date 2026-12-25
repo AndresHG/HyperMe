@@ -985,7 +985,20 @@ where
                         Probe::Unknown { .. } => {
                             let wait = Duration::from_millis(edits.config.copy_wait_ms);
                             let started = Instant::now();
-                            let copied = inserter.copy_selection(wait).await;
+                            let copied = match inserter.copy_selection(wait).await {
+                                Ok(copied) => copied,
+                                // #1498 AC-3: refused, as HyperMe is ending. It is not known
+                                // whether anything was selected, so the row stays as it is, as
+                                // after a refused paste, and the next start offers Retry.
+                                Err(error) => {
+                                    trace.fail("copy");
+                                    emit(Status::Failed {
+                                        message: format!("Copy: {error}"),
+                                        retry: false,
+                                    });
+                                    return Flow::Ended;
+                                }
+                            };
                             let ms = started.elapsed().as_millis() as u64;
                             let wrote = copied.is_some();
                             (copied.map(|text| (text, "copy", ms)), wrote)

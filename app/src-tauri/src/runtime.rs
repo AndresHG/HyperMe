@@ -28,7 +28,7 @@ use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::log_file::{self, RotatingFile};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
-use hyperme_platform::paste::macos::{MacFocus, MacPasteboard, inserter};
+use hyperme_platform::paste::macos::{MacFocus, inserter};
 use hyperme_platform::sounds::{START_SOUND, SystemSounds};
 use hyperme_platform::timing::{FileTimingLog, Names};
 use hyperme_platform::trace_store::{Labels, TraceSettings, TraceStore};
@@ -2682,10 +2682,12 @@ fn act_on_card(app: &AppHandle, serial: Option<u64>) {
     settle_for(app, serial);
     // Spec 151, R-18, R-19: the edited text the card holds goes to the clipboard.
     if let Some(text) = copy {
-        use hyperme_platform::paste::Pasteboard;
-        if let Err(error) = MacPasteboard.write_text(&text) {
-            set_status(app, &format!("Copy: {error}"));
-        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = inserter().copy(&text).await {
+                set_status(&app, &format!("Copy: {error}"));
+            }
+        });
         return;
     }
     match link.as_deref() {

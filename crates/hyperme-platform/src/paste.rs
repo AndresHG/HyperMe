@@ -183,12 +183,12 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
     }
 
     /// Spec 151, R-7, R-8: the copy fallback. See [`Inserter::copy_selection`].
-    async fn copy_now(&mut self, wait: Duration) -> Option<String> {
+    async fn copy_now(&mut self, wait: Duration) -> Result<Option<String>, Error> {
         // Taken over from an earlier paste still waiting: its timer firing now would pass for
         // the app's copy, and the user's clipboard for the selection (#1390 AC-5).
-        let (saved, before, generation, earlier) = {
+        let (saved, before, generation, earlier, sent) = {
             let mut state = self.restores.lock();
-            state.open().ok()?;
+            state.open()?;
             state.late = None;
             state.generation += 1;
             let before = self.board.change_count();
@@ -202,17 +202,22 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 generation: state.generation,
                 due: None,
             });
-            (saved, before, state.generation, earlier)
+            // Under the lock, so it never goes out after the end began (#1498).
+            let sent = self.keys.copy_shortcut().is_ok();
+            (saved, before, state.generation, earlier, sent)
         };
-        let sent = self.keys.copy_shortcut().is_ok();
         let until = Instant::now() + wait;
         while sent && self.board.change_count() == before && Instant::now() < until {
             tokio::time::sleep(COPY_POLL).await;
         }
 
         let mut state = self.restores.lock();
-        // Another paste of HyperMe's came meanwhile: the clipboard is its own now.
-        let pending = state.pending.take_if(|p| p.generation == generation)?;
+        let Some(pending) = state.pending.take_if(|p| p.generation == generation) else {
+            // The end began meanwhile, which is a refusal (#1498), or another paste of
+            // HyperMe's came: the clipboard is its own now.
+            state.open()?;
+            return Ok(None);
+        };
         let now = self.board.change_count();
         if now == before {
             // R-8: the app wrote nothing. A slow app may still copy late: for a grace period
@@ -236,7 +241,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
             if sent {
                 self.watch_late(&mut state, saved, seen, wait * 2);
             }
-            return None;
+            return Ok(None);
         }
         let pending = Pending {
             ours: now,
@@ -250,7 +255,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
             // Something without text was copied (an image): not a selection to edit.
             put_back(Some(pending), &*self.board);
         }
-        text
+        Ok(text)
     }
 
     /// Spec 151, R-8, R-20: after a copy fallback timed out, a Cmd+C the app answers within
@@ -281,7 +286,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
     }
 
     fn paste_now(&mut self, text: &str) -> Result<(), Error> {
-        let generation = {
+        let (generation, sent) = {
             let mut state = self.restores.lock();
             state.open()?;
             state.late = None;
@@ -299,9 +304,9 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 generation: state.generation,
                 due: Some(Instant::now() + self.restore_after),
             });
-            state.generation
+            // Under the lock, so it never goes out after the end began (#1498).
+            (state.generation, self.keys.paste_shortcut())
         };
-        let sent = self.keys.paste_shortcut();
 
         let (board, restores, wait) = (
             self.board.clone(),
@@ -320,7 +325,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
 }
 
 impl<P: Pasteboard, K: Keystrokes + Send + Sync> Inserter for ClipboardInserter<P, K> {
-    async fn copy_selection(&mut self, wait: Duration) -> Option<String> {
+    async fn copy_selection(&mut self, wait: Duration) -> Result<Option<String>, Error> {
         self.copy_now(wait).await
     }
 
