@@ -20,7 +20,6 @@ use hyperme_core::meeting_recorder::Input;
 use hyperme_core::meeting_sign::{Asking, Up, may_hold_keys};
 use hyperme_core::meeting_store::{MeetingStore, StartedBy};
 use hyperme_core::schedule::Zone;
-use hyperme_platform::call_sense::macos::now;
 use hyperme_platform::meeting_sign::on_main;
 use hyperme_platform::presence::{MacClock, mac_language};
 use tauri::menu::{Menu, MenuItem};
@@ -29,6 +28,7 @@ use time::UtcDateTime;
 
 use super::mac::{Meetings, dictating};
 use super::sign;
+use crate::call_sense::now;
 use crate::permission_notice::mac::microphone_off;
 use crate::pill::MeetingView;
 use crate::runtime;

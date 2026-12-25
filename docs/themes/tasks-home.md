@@ -96,7 +96,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   A call is another app with the microphone for 30 seconds, on the list of call apps or not (`call.rs`).
   Who uses it comes from the app's one sensor (`app/src-tauri/src/call_sense.rs`, shared with meetings);
   where macOS cannot say, nothing is held. A meeting HyperMe records is a call at once
-  (`tasks::meeting_recorded`, for the recorder of spec 1293). An alert of to-dos that is up when a call starts goes too, with
+  (`tasks::meeting_recorded`, told by the recorder of spec 1293 at each change). An alert of to-dos that is up when a call starts goes too, with
   its mark, and has the rest of its minute later.
 
   When they come is `[alerts]` in the config (`config/sections.rs`), kept by the store so that every write

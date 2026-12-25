@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use hyperme_core::call_sense::CallSense;
 use hyperme_core::config::{Config, ResolvedTask};
 use hyperme_core::meeting::{Hearing, Left};
 use hyperme_core::meeting_keep::delete_old_sound;
@@ -13,7 +14,6 @@ use hyperme_core::meeting_recorder::{Input, MeetingCapture, Recorder, Told};
 use hyperme_core::meeting_steps::{Pieces, Steps, StepsHost};
 use hyperme_core::meeting_store::{MeetingId, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
-use hyperme_platform::call_sense::macos::{MacCallSense, now};
 use hyperme_platform::meeting_capture::Dictating;
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
 use hyperme_platform::meeting_loop::{self, Awake, Waiting};
@@ -30,6 +30,7 @@ use time::UtcDateTime;
 
 use super::Asked;
 use super::mac::{Meetings, changed, dictating, run_after, store};
+use crate::call_sense::now;
 
 /// What records, once it is built. With none, every yes is refused and no sign can show.
 type Capture = Box<dyn MeetingCapture + Send>;
@@ -189,9 +190,8 @@ fn record<R: Runtime>(
     store: Arc<SqliteMeetingStore>,
 ) {
     // No recognizer listens during the call yet, so no rule about silence runs (spec, 12.1).
-    // A rig build must not listen to this Mac's calls once the real sensor is here: it needs the
-    // split that `capture` has, since the rig's routes say who uses the microphone.
-    let sense = Arc::new(MacCallSense::of_this_mac());
+    // The app's one sensor, which `setup` made before this.
+    let sense = app.state::<Arc<dyn CallSense>>().inner().clone();
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();
     let mut awake = Awake::new(KeepAwake::take);
@@ -201,6 +201,9 @@ fn record<R: Runtime>(
         super::ask::refresh();
         super::sign::told(&told);
         heard(&app, &told, shown.is_none());
+        // Every time, never by how a meeting ended: whatever that was, there is none any more.
+        let meeting = shown.and_then(|shown| shown.meeting.as_ref());
+        crate::tasks::meeting_recorded(&app, meeting.map(|meeting| meeting.since));
     });
     if let Err(e) = started {
         tracing::warn!("meetings: the recorder did not start: {e}");

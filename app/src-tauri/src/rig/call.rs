@@ -40,8 +40,9 @@ pub(crate) fn now() -> At {
     hyperme_platform::call_sense::macos::now() + super::clock::ahead()
 }
 
-/// Sends a reading with `app` using the microphone since `since`, or letting it go now.
-pub(super) fn send(app: AppKey, since: Option<At>) {
+/// Sends a reading with `app` using the microphone since `since`, or letting it go now, and playing
+/// sound since `sound`.
+fn send(app: AppKey, since: Option<At>, sound: Option<At>) {
     READINGS.send_modify(|reading| {
         let mut apps = match &**reading {
             Reading::Apps(apps) => apps.clone(),
@@ -49,16 +50,29 @@ pub(super) fn send(app: AppKey, since: Option<At>) {
         };
         // As the Mac's: one that let go is named once.
         apps.retain(|a| a.microphone.is_some() && a.app != app);
+        let seen = |at| Since { at, seen: true };
         apps.push(AppUse {
             app,
-            microphone: since.map(|at| Since { at, seen: true }),
-            sound: None,
+            microphone: since.map(seen),
+            sound: sound.map(seen),
             microphone_last_seen: Some(now()),
             released: since.is_none().then(now),
         });
         apps.sort_by(|a, b| a.app.cmp(&b.app));
         *reading = Arc::new(Reading::Apps(apps));
     });
+}
+
+/// The call app of a scripted meeting ([`super::meeting`]) takes the microphone and plays sound from
+/// now on, or lets both go; one that already does goes on. Answers with the reading there is then.
+pub(super) fn talk(app: &str, on: bool) -> Arc<Reading> {
+    let app = AppKey::Bundle(app.to_owned());
+    let uses = READINGS.borrow().app(&app).and_then(|a| a.microphone);
+    if uses.is_some() != on {
+        let since = on.then(now);
+        send(app, since, since);
+    }
+    READINGS.borrow().clone()
 }
 
 fn not_yet() -> (&'static str, String) {
@@ -101,7 +115,7 @@ pub(super) fn request(
                 return Some(("400 Bad Request", json!({"error": why}).to_string()));
             };
             let since = now().saturating_sub(Duration::from_secs(ago));
-            send(AppKey::Bundle(app.to_owned()), Some(since));
+            send(AppKey::Bundle(app.to_owned()), Some(since), None);
             let answer = json!({"call": app, "seconds": ago});
             Some(("202 Accepted", answer.to_string()))
         }
@@ -111,7 +125,7 @@ pub(super) fn request(
             if uses.flatten().is_none() {
                 return Some(("404 Not Found", json!({"call": rest}).to_string()));
             }
-            send(app, None);
+            send(app, None, None);
             let answer = json!({"call": rest, "ended": true});
             Some(("202 Accepted", answer.to_string()))
         }
@@ -145,7 +159,12 @@ mod tests {
         let post = |path: &str| request(&format!("POST {path} HTTP/1.1"), None);
         let sense = crate::call_sense::make();
         let mut readings = sense.subscribe();
-        assert_eq!(**readings.borrow_and_update(), Reading::Apps(Vec::new()));
+        // The rig's meeting may have named its app as one that let go.
+        let nobody = |reading: &Reading| match reading {
+            Reading::Apps(apps) => apps.iter().all(|a| a.microphone.is_none()),
+            Reading::Unreadable { .. } => false,
+        };
+        assert!(nobody(&readings.borrow_and_update()));
 
         for bad in ["/com.example.Talk/soon", "/com.example.Talk/86401", "//5"] {
             let answer = post(&format!("/rig/call/start{bad}")).unwrap();

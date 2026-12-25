@@ -60,7 +60,8 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - [Spec 1293](../../specs/1293-meetings/spec.md), issue [#1293](https://github.com/AndresHG/hyperme/issues/1293).
 - [Research](../research/2026-12-23-meetings-0-4.md) and [test T-1](../results/2026-12-23-two-recognizers.md).
 - `crates/hyperme-core/src/call_sense.rs`: which apps use the microphone and which play sound, and since when. One sensor for meetings and for
-  alerts (spec 1291), each with its own rule on top. The plain part only; the macOS side is slice 1a-2.
+  alerts (spec 1291), each with its own rule on top. The plain part only; the macOS side is slice 1a-2. The app has one, and one clock for
+  it, the recorder and the dictation beside a meeting (`app/src-tauri/src/call_sense.rs`): never make another.
 - `crates/hyperme-core/src/meeting.rs`: when a recording may start and every way it ends. The only place that makes a `Consent`. It is given
   events and the time and says what to do; it opens nothing. Slice 1c-2 puts streams and cards on it.
 - `crates/hyperme-core/src/meeting_store.rs` and `crates/hyperme-platform/src/meeting_store.rs`: what stays of a meeting, in the to-dos' database

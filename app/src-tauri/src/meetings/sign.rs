@@ -18,7 +18,6 @@ use hyperme_core::meeting::{Fault, Why};
 use hyperme_core::meeting_recorder::{Input, SignSeen, Told};
 use hyperme_core::meeting_sign::{Act, Held, Sign, notice, sign};
 use hyperme_core::meeting_store::MeetingId;
-use hyperme_platform::call_sense::macos::now;
 use hyperme_platform::meeting_sign::{self as window, LINE, icon_shows, on_main, screens_asleep};
 use tauri::image::Image;
 use tauri::{AppHandle, Manager};
@@ -26,6 +25,7 @@ use tokio::sync::oneshot;
 
 use super::Place as AskedIn;
 use super::mac::{Meetings, delete, go_on, keep, macos_asks, stop};
+use crate::call_sense::now;
 use crate::permission_notice::mac::microphone_off;
 use crate::pill::{AlertView, Card};
 use crate::{icon, native_bubble};

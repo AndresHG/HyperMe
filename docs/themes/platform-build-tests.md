@@ -545,7 +545,8 @@ for a card that has changed since). `/rig/google/event/<id>/<s>` (an event of th
 to that time, seen at the next sync) is in `rig.rs` and `rig/google.rs`. Who uses the microphone is
 scripted too (`rig/call.rs`): nobody, until `/rig/call/start/<app>/<s>` says that an app has used it for
 that many seconds, `/rig/call/end/<app>` that it let go, and `/rig/call/meeting/<s|off>` that HyperMe
-records a meeting. In a release the app's clock (`tasks::AppClock`) is `MacClock`
+records a meeting. A scripted meeting's own call (`/rig/meeting/call`) is on that same sensor, and its
+recorder runs on that moved clock. In a release the app's clock (`tasks::AppClock`) is `MacClock`
 itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
 pages) still reads the real clock, and a clock set back plans again what it already showed.
 

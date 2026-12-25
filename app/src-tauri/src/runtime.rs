@@ -522,7 +522,8 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
             Muting::new(mic, output, mute, mute_delay),
             meeting,
             Duration::from_secs(config.dictation.max_length_s),
-            hyperme_platform::call_sense::macos::now,
+            // The recorder's own: it is told when the dictation began and ended.
+            crate::call_sense::now,
         ),
         providers,
         // Spec 391, R-23, issue 561: while the ask box or a draft's Edit form holds the keyboard,

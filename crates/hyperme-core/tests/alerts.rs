@@ -1268,6 +1268,14 @@ fn a_meeting_that_is_recorded_is_a_call() {
     calls.hear(&reading(2090, Some(uses)), secs(2090));
     calls.record(None, secs(2100));
     assert_eq!(calls.at(secs(2100)), Call::Soon(secs(20)));
+
+    // "No meeting", said again while nothing can be read, does not lose when the call started.
+    calls.hear(&reading(2990, Some(&[])), secs(2990));
+    calls.hear(&reading(3000, Some(uses)), secs(3000));
+    calls.hear(&reading(3060, None), secs(3060));
+    assert!(!calls.record(None, secs(3065)));
+    calls.hear(&reading(3070, Some(uses)), secs(3070));
+    assert_eq!(calls.at(secs(3100)), on(100));
 }
 
 /// AC-32 (R-60): one other app with the microphone for 30 seconds is a call, whatever app it is.

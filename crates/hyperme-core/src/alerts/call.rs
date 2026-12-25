@@ -59,8 +59,12 @@ impl Calls {
     }
 
     /// HyperMe records a meeting since then, or none any more: a call at once, since the user said
-    /// yes to it. True when that is news.
+    /// yes to it. True when that is news. The recorder says it at each change of its own, so the same
+    /// again changes nothing, nor the start kept while the sensor cannot read.
     pub fn record(&mut self, since: Option<At>, now: At) -> bool {
+        if since == self.meeting {
+            return false;
+        }
         let before = *self;
         let goes_on = match since {
             Some(_) => self.meeting.is_some() || self.longest.is_some(),

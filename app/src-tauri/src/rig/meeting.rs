@@ -11,15 +11,13 @@
 //! gives a yes**: that is the card's own button. Stop, Delete and the rest are pressed too.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
-use hyperme_core::call_sense::{Cause, ProcessUse, Senses};
 use hyperme_core::meeting::Side;
 use hyperme_core::meeting_recorder::{Input, MeetingCapture, News, What};
 use hyperme_core::meeting_steps::{Heard, MeetingReader, Pieces};
 use hyperme_core::traits::{Error, ErrorKind};
-use hyperme_platform::call_sense::macos::now;
 use hyperme_platform::fake_capture::{Act, FakeCapture};
 use hyperme_platform::fake_reader::{FakeReader, Reads};
 use hyperme_platform::meeting_capture::Dictating;
@@ -28,10 +26,10 @@ use hyperme_platform::meeting_reader::macos::AppleReader;
 use serde_json::{Value, json};
 use tauri::AppHandle;
 
+use crate::call_sense::now;
+
 /// The call app of the script: one on the list of call apps, which no runner has.
 const APP: &str = "us.zoom.xos";
-/// Above the highest process number of macOS, so it is nobody's.
-const PID: u32 = 1_000_000;
 
 /// How much sound the streams give at a time.
 const STEP: Duration = Duration::from_millis(100);
@@ -44,8 +42,6 @@ static SIGN_FAILS: AtomicBool = AtomicBool::new(false);
 struct Run {
     inbox: Inbox,
     streams: FakeCapture,
-    /// Who uses the microphone.
-    call: Mutex<Senses>,
     dictating: Dictating,
 }
 
@@ -80,12 +76,9 @@ pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Box<dyn MeetingCap
     let mut at = now();
     // Nothing is open yet: this only sets their clock.
     streams.pass(at);
-    let mut senses = Senses::new(at);
-    senses.read(at, Cause::ListChanged, Some(&[]));
     let run = Run {
         inbox: inbox.clone(),
         streams: streams.clone(),
-        call: Mutex::new(senses),
         dictating: dictating.clone(),
     };
     RUN.set(run).ok()?;
@@ -188,21 +181,10 @@ fn icon(app: Option<&AppHandle>, shows: bool) -> Result<(), Error> {
 }
 
 impl Run {
-    fn call(&self) -> MutexGuard<'_, Senses> {
-        self.call.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The call app takes the microphone, or lets it go, and says so at once.
-    fn microphone(&self, senses: &mut Senses, in_use: bool) -> Result<(), Error> {
-        let process = ProcessUse {
-            pid: PID,
-            bundle_id: Some(APP.to_owned()),
-            ours: false,
-            microphone: in_use,
-            sound: in_use,
-        };
-        senses.read(now(), Cause::Notice { pid: PID }, Some(&[process]));
-        let reading = Arc::new(senses.reading().clone());
+    /// The call app takes the microphone, or lets it go: the app's one sensor says so, and the
+    /// recorder has had the same reading when this returns.
+    fn microphone(&self, in_use: bool) -> Result<(), Error> {
+        let reading = super::call::talk(APP, in_use);
         self.inbox.give_and_wait(Input::Sense(reading))
     }
 
@@ -233,8 +215,8 @@ impl Run {
                 let app = app.ok_or_else(|| failed("no app yet"))?;
                 crate::runtime::menu_action(app, "start-meeting");
             }
-            "call" => self.microphone(&mut self.call(), true)?,
-            "hang-up" => self.microphone(&mut self.call(), false)?,
+            "call" => self.microphone(true)?,
+            "hang-up" => self.microphone(false)?,
             "say/me" => self.say(Side::Me, body)?,
             "say/them" => self.say(Side::Them, body)?,
             "lose/me" => self.streams.act(Act::Lose(Side::Me)),
@@ -274,7 +256,8 @@ impl Run {
 ///   app had not; `readings`, how often a side was read; `dictating`, whether the dictation's
 ///   microphone is on. Each `POST` answers the same, 200, once it was carried out.
 /// - `POST /rig/meeting/start`: "Start meeting", as the menu's event gives it. Its card comes later.
-/// - `POST /rig/meeting/call`: a call app takes the microphone.
+/// - `POST /rig/meeting/call`: a call app takes the microphone, on the app's one sensor
+///   (`rig/call.rs`), so the alerts hear of it too.
 /// - `POST /rig/meeting/say/<me|them>`, the words in the body: that side makes for a second the
 ///   sound that stands for them, whether anybody records or not.
 /// - `POST /rig/meeting/lose/<me|them>`: that side's stream ends by itself.
@@ -315,14 +298,15 @@ pub fn request(request: &str, app: Option<&AppHandle>) -> Option<(&'static str, 
 
 #[cfg(test)]
 mod tests {
-    use hyperme_core::call_sense::At;
+    use std::sync::Arc;
+
+    use hyperme_core::call_sense::{AppKey, At};
     use hyperme_core::config::Config;
     use hyperme_core::lang::Lang;
     use hyperme_core::meeting::Hearing;
     use hyperme_core::meeting_card::TranscribeCard;
     use hyperme_core::meeting_recorder::{Recorder, SignSeen};
     use hyperme_core::meeting_store::{MeetingId, StartedBy};
-    use hyperme_platform::call_sense::macos::MacCallSense;
     use hyperme_platform::meeting_files::SoundFiles;
     use hyperme_platform::meeting_loop::inbox;
     use hyperme_platform::meeting_store::SqliteMeetingStore;
@@ -385,6 +369,8 @@ mod tests {
     /// them gives a yes.
     #[test]
     fn the_routes_run_a_meeting() {
+        let clock = &crate::rig::clock::MOVING;
+        let _still = clock.lock().unwrap_or_else(|p| p.into_inner());
         let _scenario = scenario(true);
         let dir = std::env::temp_dir().join(format!("hyperme-rig-meeting-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -397,7 +383,13 @@ mod tests {
         let (news, waiting) = inbox();
         let dictating = Dictating::default();
         let streams = capture(dictating.clone(), &news).expect("the made-up streams");
-        let sense = Arc::new(MacCallSense::of_this_mac());
+        let sense = crate::call_sense::make();
+        let readings = sense.subscribe();
+        let in_a_call = || {
+            let app = AppKey::Bundle(APP.to_owned());
+            let uses = readings.borrow().app(&app).and_then(|a| a.microphone);
+            uses.is_some()
+        };
         let recorder = Recorder::new(Hearing::Nothing, streams, files, store, sense);
         waiting.start(recorder, dictating, now, |_, _| {}).unwrap();
 
@@ -411,6 +403,7 @@ mod tests {
             assert_eq!(ask(&line, "").0, "404 Not Found");
         }
         done("call", "");
+        assert!(in_a_call(), "the app's sensor does not name it");
         // What the sign and the card do in the app.
         news.give_and_wait(Input::Ask { app: None }).unwrap();
         let id = news.shown().unwrap().card.unwrap().id;
@@ -432,6 +425,7 @@ mod tests {
         done("say/them", "We start on Monday");
         // Its card comes after 2 seconds.
         assert_eq!(done("hang-up", "")["state"], "Closing");
+        assert!(!in_a_call());
         let id = MeetingId(begun["meeting"].as_str().unwrap().to_owned());
         news.give_and_wait(Input::Stop(id)).unwrap();
         let (_, closed) = ask("GET /rig/meeting", "");

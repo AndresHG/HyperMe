@@ -620,8 +620,8 @@ How it works:
   first reading after it goes on with the call from before.
 
 - **A meeting HyperMe records is a call at once** (spec 1293, R-11), with no 30 seconds, since the user said yes to
-  it. With another app on the microphone too it is one call, from the earlier start. `tasks::meeting_recorded` is
-  what the recorder calls; until its slice joins, only the rig does.
+  it. With another app on the microphone too it is one call, from the earlier start. The recorder tells
+  `tasks::meeting_recorded` at each change what it records, or nothing, whatever ended it (`meetings/wiring.rs`).
 
 Readings taken where the spec leaves a choice open:
 

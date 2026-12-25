@@ -792,12 +792,9 @@ async fn notice_calls(mut readings: watch::Receiver<Arc<Reading>>, alerts: Arc<A
 
 /// HyperMe records a meeting since `since`, on the clock of [`crate::call_sense::now`], or none any
 /// more: that is a call for the alerts, with no 30 seconds (specs/1293-meetings, R-11). Any thread;
-/// it waits for nothing, and does nothing while there are no daily tasks.
-#[cfg_attr(
-    not(feature = "rig"),
-    expect(dead_code, reason = "the meetings' recorder calls it (#1293); until then only the rig")
-)]
-pub(crate) fn meeting_recorded(app: &tauri::AppHandle, since: Option<At>) {
+/// it waits for nothing, and does nothing while there are no daily tasks. The recorder says it at each
+/// change (`meetings::wiring`).
+pub(crate) fn meeting_recorded<R: tauri::Runtime>(app: &tauri::AppHandle<R>, since: Option<At>) {
     let Ok(tasks) = tasks_on(app) else {
         return;
     };
