@@ -131,7 +131,7 @@ jobs:
           for f in $FILES; do set -- "$@" --file "$f"; done
           if [ -n "$SHARD" ]; then set -- "$@" --shard "$SHARD"; fi
           set +e
-          cargo mutants --no-shuffle -vV --test-tool nextest --in-diff "$RUNNER_TEMP/pr.diff" "$@"
+          cargo mutants --no-shuffle -vV --test-tool nextest --test-package hyperme-core --test-package hyperme-platform --in-diff "$RUNNER_TEMP/pr.diff" "$@"
           code=$?
           set -e
           echo "cargo mutants exited $code"
