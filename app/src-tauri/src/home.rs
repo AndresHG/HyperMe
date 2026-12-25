@@ -449,6 +449,8 @@ mod window {
         correction_changed: bool,
         /// How the quit History was last asked about ends: a quit or a restart (#375).
         ending: End,
+        /// That restart is the one into an update, which waits for a meeting (spec 1293, R-17).
+        updating: bool,
     }
 
     type State = Mutex<HomeState>;
@@ -682,11 +684,25 @@ mod window {
     /// hidden or minimised. Only the app's own Quit and Restart come here: the system's quit at
     /// shutdown or logout never asks (AC-9).
     pub fn end(app: &AppHandle, how: End) {
+        end_as(app, how, false);
+    }
+
+    /// [`end`], for the restart into an installed update: when History asks first, a meeting may
+    /// begin before the answer, and the restart then waits for it (spec 1293, R-17).
+    pub fn restart_into_update(app: &AppHandle) {
+        end_as(app, End::Restart, true);
+    }
+
+    fn end_as(app: &AppHandle, how: End, updating: bool) {
         let (true, Some(window)) = (must_ask(app), app.get_webview_window(HOME)) else {
             finish(app, how);
             return;
         };
-        state(app).ending = how;
+        {
+            let mut state = state(app);
+            state.ending = how;
+            state.updating = updating;
+        }
         let _ = app.show();
         let _ = window.unminimize();
         bring_to_front(app);
@@ -758,7 +774,13 @@ mod window {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn home_quit(app: AppHandle) {
-        let how = state(&app).ending;
+        let (how, updating) = {
+            let state = state(&app);
+            (state.ending, state.updating)
+        };
+        if updating && crate::updater::restart_waits(&app) {
+            return;
+        }
         finish(&app, how);
     }
 

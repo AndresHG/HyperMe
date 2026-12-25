@@ -439,6 +439,7 @@ fn main() {
                 open_links(_app, links.ready());
             }
             tauri::RunEvent::Exit => {
+                updater::quits(_app);
                 meetings::quit(_app);
                 runtime::flush_exports();
             }

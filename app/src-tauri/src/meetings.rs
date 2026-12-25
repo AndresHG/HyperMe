@@ -632,6 +632,13 @@ impl Asked {
         open || self.not_deleted(id, recorded)
     }
 
+    /// Whether the question of Stop and delete is open for any meeting.
+    pub fn any_question(&self) -> bool {
+        let all = self.all();
+        all.values()
+            .any(|wait| matches!(wait, Wait::Question { .. }))
+    }
+
     /// Those to be deleted that are not deleted yet.
     pub fn deletes(&self) -> Vec<MeetingId> {
         self.held(|_| true)
@@ -950,9 +957,22 @@ mod mac {
         app.try_state::<Meetings>().map(|m| m.store.clone())
     }
 
-    /// An open list or page reads again: something changed.
+    /// An open list or page reads again: something changed. An update that waits looks again too.
     pub fn changed<R: Runtime>(app: &AppHandle<R>) {
         crate::home::refresh(app, "meetings");
+        if let Some(app) = super::sign::app() {
+            crate::updater::meeting_changed(app);
+        }
+    }
+
+    /// Whether an update must neither replace the app nor restart it now (R-17). Also while the
+    /// question of Stop and delete is open: the next launch knows nothing of it, and would send the
+    /// text of a meeting that somebody may have objected to.
+    pub fn holds_update(app: &AppHandle) -> bool {
+        app.try_state::<Meetings>().is_some_and(|meetings| {
+            crate::update::meeting_open(meetings.inbox.shown().as_ref())
+                || meetings.asked.any_question()
+        })
     }
 
     fn open(app: &AppHandle) -> Result<Arc<SqliteMeetingStore>, String> {
@@ -1516,6 +1536,24 @@ mod tests {
         assert_eq!(asked.delete(&id, || Ok(()), || true, || Ok(())), Ok(false));
         assert!(!asked.asks(&id, true));
         assert!(asked.asks(&id, false));
+    }
+
+    /// AC-8 (R-17), AC-38: an update waits for the question of any meeting, until it was left in
+    /// each place or Delete was pressed.
+    #[test]
+    fn any_open_question_is_seen() {
+        let [left, deleted] = ["m1", "m2"].map(|id| MeetingId(id.into()));
+        let asked = Asked::default();
+        assert!(!asked.any_question());
+        asked.ask(&left, Place::Page);
+        asked.ask(&deleted, Place::Sign);
+        asked.kept(&left, Place::Page);
+        assert!(asked.any_question());
+        assert_eq!(
+            asked.delete(&deleted, || Ok(()), || true, || Ok(())),
+            Ok(false)
+        );
+        assert!(!asked.any_question());
     }
 
     /// AC-38 (R-21): somebody objected, and Stop and delete was pressed on the sign. Home closes, or

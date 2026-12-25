@@ -3,6 +3,9 @@
 //! public key in `tauri.conf.json`, replaces HyperMe.app and restarts it. `update.rs` decides
 //! what the menu line says and what a click does.
 //!
+//! The download is held in memory until no meeting is open, then installed, and HyperMe restarts
+//! once none is (spec 1293, R-17). [`meeting_changed`] goes on with it: nothing is polled.
+//!
 //! A test copy never updates (#750): `menu_item` does not register the plugin there, the line
 //! says updates are off, and a click does nothing. Generic over the runtime only so tests drive
 //! the real menu item and plugin choice through Tauri's mock runtime.
@@ -13,12 +16,14 @@ use tauri::menu::MenuItem;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::update::{self, Action, State};
+use crate::update::{self, Action, Next, State};
 
 /// The menu line, where the update stands, and the update found by the last check.
 pub struct Updates<R: Runtime> {
     item: MenuItem<R>,
     inner: Mutex<(State, Option<Update>)>,
+    /// What [`Next::Install`] installs.
+    downloaded: Mutex<Option<(Update, Vec<u8>)>>,
 }
 
 /// Whether this process may use the updater at all: never a test copy (#750).
@@ -51,6 +56,7 @@ pub fn menu_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
     app.manage(Updates {
         item: item.clone(),
         inner: Mutex::new((state, None)),
+        downloaded: Mutex::default(),
     });
     Ok(item)
 }
@@ -145,9 +151,8 @@ fn install(app: AppHandle) {
         let mut done: u64 = 0;
         let mut shown = None;
         let progress = app.clone();
-        let finished = app.clone();
         let result = found
-            .download_and_install(
+            .download(
                 move |chunk, total| {
                     done = done.saturating_add(chunk as u64);
                     let percent = update::percent(done, total);
@@ -157,23 +162,119 @@ fn install(app: AppHandle) {
                         set(&progress, State::Downloading(percent), None);
                     }
                 },
-                move || set(&finished, State::Installing, None),
+                || {},
             )
             .await;
         match result {
-            // #375, AC-8: a changed correction in Home asks first. Cancelled, the installed
-            // update waits for the next start, and the menu says so.
-            Ok(()) => {
-                set(&app, State::Installed, None);
-                crate::home::end(&app, crate::home::End::Restart);
+            Ok(bytes) => {
+                let updates = app.state::<Updates<tauri::Wry>>();
+                *updates
+                    .downloaded
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some((found, bytes));
+                wait(&app, Next::Install);
+                spawn_go_on(&app);
             }
-            Err(e) => set(
-                &app,
-                State::Failed(update::short_reason(&e.to_string())),
-                None,
-            ),
+            Err(e) => failed(&app, &e),
         }
     });
+}
+
+fn failed(app: &AppHandle, error: &tauri_plugin_updater::Error) {
+    let why = update::short_reason(&error.to_string());
+    set(app, State::Failed(why), None);
+}
+
+/// This step is next. The line stays as it is until [`next_step`] says whether it waits.
+fn wait<R: Runtime>(app: &AppHandle<R>, next: Next) {
+    let updates = app.state::<Updates<R>>();
+    let mut inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    inner.0 = State::Waiting(next);
+}
+
+/// Takes the step that waits, unless a meeting is open; the line then says that it waits. The
+/// meeting is looked at after the state says so: one that closes later finds it waiting, and
+/// [`meeting_changed`] goes on.
+fn next_step<R: Runtime>(app: &AppHandle<R>, meeting_open: impl FnOnce() -> bool) -> Option<Next> {
+    let updates = app.state::<Updates<R>>();
+    let (next, line) = {
+        let mut inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(inner.0, State::Waiting(_)) {
+            return None;
+        }
+        let next = update::goes_on(&inner.0, meeting_open());
+        if let Some(next) = next {
+            inner.0 = update::doing(next);
+        }
+        (next, update::line(&inner.0))
+    };
+    let _ = updates.item.set_text(line.text);
+    let _ = updates.item.set_enabled(line.enabled);
+    next
+}
+
+fn spawn_go_on(app: &AppHandle) {
+    let app = app.clone();
+    // The install blocks, and so does a restart until HyperMe has ended.
+    tauri::async_runtime::spawn_blocking(move || go_on(&app));
+}
+
+/// Does what is left of the install that was pressed, up to a step that has to wait.
+fn go_on(app: &AppHandle) {
+    while let Some(next) = next_step(app, || crate::meetings::holds_update(app)) {
+        match next {
+            Next::Install => {
+                let updates = app.state::<Updates<tauri::Wry>>();
+                let downloaded = updates
+                    .downloaded
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                let Some((found, bytes)) = downloaded else {
+                    return;
+                };
+                if let Err(e) = found.install(bytes) {
+                    failed(app, &e);
+                    return;
+                }
+                wait(app, Next::Restart);
+            }
+            // #375, AC-8: a changed correction in Home asks first. Cancelled, the installed
+            // update waits for the next start, and the menu says so.
+            Next::Restart => {
+                crate::home::restart_into_update(app);
+                return;
+            }
+        }
+    }
+}
+
+/// Something changed in the meetings: an update that waited for one goes on if none is open. From
+/// any thread, the recorder's too; it waits for nothing.
+pub fn meeting_changed(app: &AppHandle) {
+    let waits = app.try_state::<Updates<tauri::Wry>>().is_some()
+        && matches!(current(app), State::Waiting(_));
+    if waits && !crate::meetings::holds_update(app) {
+        spawn_go_on(app);
+    }
+}
+
+/// Home's question before the restart into an update was answered. Whether that restart waits: a
+/// meeting may have begun while it was asked.
+pub fn restart_waits(app: &AppHandle) -> bool {
+    wait(app, Next::Restart);
+    next_step(app, || crate::meetings::holds_update(app)).is_none()
+}
+
+/// HyperMe quits. To be called before the meetings close, since that would go on with the update.
+pub fn quits<R: Runtime>(app: &AppHandle<R>) {
+    let Some(updates) = app.try_state::<Updates<R>>() else {
+        return;
+    };
+    let mut inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(state) = update::on_quit(&inner.0) {
+        inner.0 = state;
+    }
 }
 
 #[cfg(test)]
@@ -258,6 +359,30 @@ mod tests {
             action_now(&State::Available("9.9.9".into())),
             Action::Install
         );
+    }
+
+    /// Spec 1293 AC-8 (R-17): while a meeting is open the menu's line says that the update waits;
+    /// when it closes the step is taken once, whoever asks, and a quit leaves none to take.
+    #[test]
+    fn a_step_waits_for_the_meeting_and_is_taken_once() {
+        let _forced = forced::test_copy(false);
+        let app = app();
+        let item = menu_item(app.handle()).unwrap();
+        assert_eq!(next_step(app.handle(), || false), None, "nothing pressed");
+        wait(app.handle(), Next::Install);
+        assert_eq!(next_step(app.handle(), || true), None);
+        assert_eq!(
+            item.text().unwrap(),
+            "The update waits until the meeting ends"
+        );
+        assert!(!item.is_enabled().unwrap());
+        assert_eq!(next_step(app.handle(), || false), Some(Next::Install));
+        assert_eq!(item.text().unwrap(), "Installing update…");
+        assert_eq!(next_step(app.handle(), || false), None, "taken");
+
+        wait(app.handle(), Next::Restart);
+        quits(app.handle());
+        assert_eq!(next_step(app.handle(), || false), None, "HyperMe quits");
     }
 
     /// #750 AC-2, the second line: asked directly, a test copy's check and install change

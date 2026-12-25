@@ -42,6 +42,9 @@ Only Apple silicon (`aarch64`) for now; an Intel or universal build is a follow-
   a second Mac. The update is downloaded by the app, not a browser, so Gatekeeper does not block
   it a second time. Moving from the local identity to Developer ID later changes the signature
   once: users grant the permissions again after that one update.
+- While a meeting is open an update waits (spec 1293, R-17). What was downloaded stays in memory, so a quit
+  leaves the app as it was; once the meeting has closed the update that was pressed is installed and
+  HyperMe restarts. The menu line says why it waits (`State::Waiting` in `app/src-tauri/src/update.rs`).
 - The repository is private until launch, so the endpoint answers 404 until then and the menu
   shows "Update failed". That is expected.
 
