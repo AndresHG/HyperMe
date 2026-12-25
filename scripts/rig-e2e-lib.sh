@@ -621,7 +621,7 @@ stalled_verdict() {
     echo "$((${3:-0} / 48000)) s of audio kept, not $1"
     bad=1
   fi
-  case "$4" in *"nothing went through"*) ;; *) echo "it failed with '$4', not as a stalled connection"; bad=1 ;; esac
+  case "$4" in *"nothing more went through"*) ;; *) echo "it failed with '$4', not as a stalled connection"; bad=1 ;; esac
   return "$bad"
 }
 # stalled_ends <hold in ms> <the second recording must end at>: one dictation under the stall, its

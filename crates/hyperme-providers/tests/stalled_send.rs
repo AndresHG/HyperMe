@@ -11,12 +11,13 @@ use std::time::Duration;
 use common::{Got, Reply, serve_small, started_then};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::dictation::{Engine, Event, Parts, Settings, Status, fixed};
+use hyperme_core::fallback::Fallback;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::traits::{
     CleanupProvider, DictationId, Error, ErrorKind, FocusInfo, History, Inserter, LiveSession,
     Microphone, Sound, Sounds, SpeechProvider,
 };
-use hyperme_providers::any::{self, AnySpeech};
+use hyperme_providers::any::{self, Speech};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
@@ -26,8 +27,8 @@ const SECOND: usize = 24_000;
 /// More seconds of audio (14 MB) than the client's buffer and the server's small one hold.
 const SECONDS: usize = 300;
 
-/// The speech client the app builds for `provider`, at `endpoint`.
-fn speech(provider: &str, model: &str, endpoint: &str) -> AnySpeech {
+/// The speech the app builds for `provider`, at `endpoint`, with no fallback.
+fn speech(provider: &str, model: &str, endpoint: &str) -> Speech {
     let text = DEFAULT_CONFIG
         .replacen(
             "provider = \"speechmatics\"",
@@ -44,11 +45,11 @@ fn speech(provider: &str, model: &str, endpoint: &str) -> AnySpeech {
     for name in [provider, "openai", "groq"] {
         keys.set(name, "not-a-real-key-for-tests").unwrap();
     }
-    any::speech(&config, &keys).unwrap()
+    Fallback::alone(Arc::new(any::speech(&config, &keys).unwrap()))
 }
 
 /// A Speechmatics server that reads up to the first audio and then nothing.
-async fn stalled_speechmatics() -> AnySpeech {
+async fn stalled_speechmatics() -> Speech {
     let (base, _server) = serve_small(
         Vec::new(),
         started_then(|got| match got {
@@ -315,13 +316,13 @@ async fn every_provider_gives_up_on_a_stalled_send() {
     let begin = json!({"type": "Begin", "id": "test", "expires_at": 0,
         "configuration": {"model": model}});
     let (assemblyai, _b) = serve_small(vec![Reply::Json(begin)], stall_on("no message"));
-    let gives_up = async |speech: AnySpeech| {
+    let gives_up = async |speech: Speech| {
         let mut session = speech.open().await.unwrap();
         let sending = async {
             for _ in 0..SECONDS {
-                session.send_audio(&[3; SECOND]).await?;
+                session.send_audio(&[3; SECOND]).await.unwrap();
             }
-            Ok(())
+            session.finish().await
         };
         timeout(Duration::from_secs(25), sending)
             .await

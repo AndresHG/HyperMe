@@ -1998,6 +1998,30 @@ async fn a_slow_network_does_not_delay_the_release() {
     assert_eq!(log.pasted(), ["Every word of it came through."]);
 }
 
+/// #1481 AC-2: on a network far too slow for the audio, whose sends all return, the wait after the
+/// release still ends by itself: 75 s and the length recorded, with the audio kept for Retry.
+#[tokio::test(start_paused = true)]
+async fn a_network_that_only_trickles_ends_by_itself() {
+    let log = Log::new();
+    let mut speech = FakeSpeech::new(&log, "words that never arrive");
+    speech.slower = 50;
+    let cleanup = FakeCleanup::new(&log, "Never.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    live_frames(&h, 0, 100).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Transcribing).await;
+    let released = tokio::time::Instant::now();
+    let seen = h.until(&Status::Idle).await;
+    assert!(
+        seen.iter()
+            .any(|s| matches!(s, Status::Failed { retry: true, .. })),
+        "{seen:?}"
+    );
+    assert!(released.elapsed() >= ms(77_000) && released.elapsed() < ms(90_000));
+}
+
 /// #1481 AC-1: the app puts sound and keys in one queue of 1,024 and drops a key that finds it full
 /// (`try_send`). After a stall of 30 s, more blocks than it holds, a release and Esc still get in.
 #[tokio::test(start_paused = true)]

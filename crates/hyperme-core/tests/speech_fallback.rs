@@ -28,6 +28,7 @@ struct Rec {
     drop_after: Option<usize>,
     /// The second send takes this long (#1481).
     second_takes: std::time::Duration,
+    finish_takes: std::time::Duration,
     got: Arc<Mutex<Vec<i16>>>,
     opened: Arc<Mutex<usize>>,
     terms: Arc<Mutex<Vec<String>>>,
@@ -68,6 +69,7 @@ impl LiveSession for RecSession {
         Ok(())
     }
     async fn finish(self) -> Result<Transcript, Error> {
+        tokio::time::sleep(self.rec.finish_takes).await;
         if self.rec.drop_after.is_some_and(|n| self.frames >= n) {
             return Err(err(ErrorKind::Network, "the connection dropped"));
         }
@@ -136,9 +138,9 @@ async fn ac12_a_drop_mid_dictation_sends_the_saved_audio_on_release() {
     assert_eq!(*spare.got.lock().unwrap(), expected);
 }
 
-/// #1481 AC-2, AC-3: a send that moves nothing for ten seconds is a dropped connection, so the
-/// fallback answers with every frame, or, with none, the dictation fails; one that takes nine
-/// seconds is only slow, and the main provider answers.
+/// #1481 AC-2, AC-3: a send that moves nothing for ten seconds is a dropped connection: no later
+/// frame waits, and at the release the fallback answers with every frame or, with none, the
+/// dictation fails. One that takes nine seconds is only slow, and the main provider answers.
 #[tokio::test(start_paused = true)]
 async fn a_stalled_send_is_a_drop_and_a_slow_one_is_not() {
     for (takes, answers) in [(ms(9_000), "from main"), (ms(3_600_000), "from spare")] {
@@ -155,6 +157,7 @@ async fn a_stalled_send_is_a_drop_and_a_slow_one_is_not() {
             Arc::new(main.clone()),
             Some((Arc::new(spare.clone()), via())),
         );
+        let alone = Fallback::alone(Arc::new(main.clone()));
         let began = tokio::time::Instant::now();
         let mut session = both.open().await.unwrap();
         for f in frames() {
@@ -169,18 +172,45 @@ async fn a_stalled_send_is_a_drop_and_a_slow_one_is_not() {
         };
         assert_eq!(*got.lock().unwrap(), frames().concat());
 
-        let mut alone = Fallback::alone(Arc::new(main)).open().await.unwrap();
-        alone.send_audio(&[1; 480]).await.unwrap();
-        let second = alone.send_audio(&[2; 480]).await;
-        assert_eq!(second.is_ok(), answers == "from main", "{second:?}");
-        if let Err(error) = second {
-            assert_eq!(error.kind, ErrorKind::Network);
-            assert!(
-                error.message.contains("the connection dropped"),
-                "{}",
-                error.message
-            );
+        // With no fallback nothing fails while the user still talks, only at the release.
+        let mut session = alone.open().await.unwrap();
+        for f in frames() {
+            session.send_audio(&f).await.unwrap();
         }
+        match session.finish().await {
+            Ok(transcript) => assert_eq!(
+                (transcript.text.as_str(), answers),
+                ("from main", "from main")
+            ),
+            Err(error) => {
+                assert_eq!((error.kind, answers), (ErrorKind::Network, "from spare"));
+                assert!(error.message.contains("the connection dropped"));
+            }
+        }
+    }
+}
+
+/// #1481 AC-2: a closing message that is stuck ends too, 45 s and the audio's length later.
+#[tokio::test(start_paused = true)]
+async fn a_finish_that_never_returns_is_a_drop() {
+    let main = Rec {
+        name: "main",
+        finish_takes: ms(3_600_000),
+        ..Rec::default()
+    };
+    let spare = Rec {
+        name: "spare",
+        ..Rec::default()
+    };
+    for (fallback, answers) in [(Some((Arc::new(spare), via())), true), (None, false)] {
+        let mut session = Fallback::new(Arc::new(main.clone()), fallback)
+            .open()
+            .await
+            .unwrap();
+        session.send_audio(&vec![1; 10 * 24_000]).await.unwrap();
+        let began = tokio::time::Instant::now();
+        assert_eq!(session.finish().await.is_ok(), answers);
+        assert!(began.elapsed() >= ms(55_000) && began.elapsed() < ms(55_100));
     }
 }
 

@@ -83,6 +83,10 @@ const COUNTDOWN_S: u64 = 10;
 /// A shorter limit has no countdown: it would run through most of the dictation.
 const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
 
+/// How long the audio that waits may take to go out after the release, on top of the length
+/// recorded (#1481). It covers opening the session too: up to 35 s, and as much for the fallback.
+const SENDING: Duration = Duration::from_secs(75);
+
 /// R-12, #1233 AC-8 (owner, 22 December 2026): what a long dictation's cleanup may take past the
 /// configured deadline: this much for each whole 100 words, and never more than the most, whatever
 /// the maximum length. With the default 1500 ms the longest wait is 3250 ms.
@@ -813,9 +817,19 @@ where
         trace.released();
         stop_mic(mic);
         emit(Status::Transcribing);
-        // The blocks still waiting go out; with none, the session is there at once.
+        // The blocks still waiting go out; with none, the session is there at once. A network at
+        // half the speed the audio needs takes as long again as was recorded; slower fails here.
         drop(blocks);
-        let live = match wait(speaking, events, warm.as_mut(), &mut warming, &emit).await {
+        let sending = pin!(timeout(SENDING + start.elapsed(), speaking));
+        let sending = pin!(async {
+            sending.await.unwrap_or_else(|_| {
+                Err(Error {
+                    kind: ErrorKind::Network,
+                    message: "the connection dropped: too slow for the audio".to_owned(),
+                })
+            })
+        });
+        let live = match wait(sending, events, warm.as_mut(), &mut warming, &emit).await {
             Waited::Done(Ok(live)) => live,
             Waited::Done(Err(error)) => {
                 fail_speech(history, failed, &mut trace, &error);

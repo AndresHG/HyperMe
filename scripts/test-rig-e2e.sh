@@ -1722,7 +1722,7 @@ else
   fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnny)"
 fi
 # #1481: a stalled dictation is right only ended on time, with its audio, by the stall itself.
-gone="the connection dropped: nothing went through for 10 s"
+gone="the connection dropped: nothing more went through"
 stalls=""
 for got in "9 10 432000 $gone" "9 13 432000 $gone" "9 10 96000 $gone" "9 10 900000 $gone" "9 10 432000 busy" "9 10 0 $gone"; do
   # shellcheck disable=SC2086 # the first three words are arguments of their own
