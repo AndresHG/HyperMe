@@ -1485,6 +1485,18 @@ mod stand_ins {
     /// 2.7 s of sound, and a slow session would look stalled between two reads.
     const SPEECH_READ_BYTES: usize = 4096;
 
+    /// The receive buffer of a session that opens while a pace is set (#1511): fixed, since macOS
+    /// lets one that is read slowly grow to megabytes, and the sound would then all be through.
+    const PACED_RECEIVE_BYTES: u32 = 64 * 1024;
+
+    /// `tcp` with that buffer. A socket's options are its copies' too, so a copy sets it.
+    fn paced(tcp: TcpStream) -> std::io::Result<TcpStream> {
+        let tcp = tcp.into_std()?;
+        tokio::net::TcpSocket::from_std_stream(tcp.try_clone()?)
+            .set_recv_buffer_size(PACED_RECEIVE_BYTES)?;
+        TcpStream::from_std(tcp)
+    }
+
     /// Serves both stand-ins on the app's async runtime, for as long as the process lives.
     pub fn start(
         speech: std::net::TcpListener,
@@ -1534,6 +1546,14 @@ mod stand_ins {
             let speech = speech.clone();
             let spoken = std::sync::Arc::clone(&spoken);
             tokio::spawn(async move {
+                let tcp = if super::SPEECH_PACE.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                    let Ok(tcp) = paced(tcp) else {
+                        return;
+                    };
+                    tcp
+                } else {
+                    tcp
+                };
                 let mut uri = String::new();
                 let accepted = tokio_tungstenite::accept_hdr_async_with_config(
                     tcp,
