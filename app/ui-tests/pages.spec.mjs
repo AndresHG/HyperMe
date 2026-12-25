@@ -4654,7 +4654,8 @@ test('pill-card-touched', async ({ page }) => {
   await page.mouse.move(100, 40);
   await page.mouse.move(120, 50);
   await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(1);
-  await page.waitForTimeout(1000);
+  // The page's clock stands still (open), and the limit is by that clock.
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:01+01:00'));
   await page.keyboard.press('a');
   await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(2);
 });
