@@ -272,6 +272,24 @@ scenario() {
       done
       printf "[[commands]]\nwhen = \"the garden tools\"\ntool = \"update_task\"\narguments = '%s'\n" \
         '{"task":"the garden tools","due":"in two weeks at 17:00"}'
+      # Spec 1291 AC-23 to AC-25: reminders by voice. As a model may answer: one hour under `due`,
+      # with the wrong half of the day, and one "later" left out.
+      while IFS='|' read -r words tool arguments; do
+        printf "[[commands]]\nwhen = \"%s\"\ntool = \"%s\"\narguments = '%s'\n" "$words" "$tool" "$arguments"
+      done << 'CALLS'
+remind me to ring Ana on Thursday|add_tasks|{"tasks":[{"title":"ring Ana","remind":"on Thursday"}]}
+recuérdame a las 5 regar la menta|add_tasks|{"tasks":[{"title":"regar la menta","due":"a las 5","due_iso":"2026-11-27T05:00"}]}
+remind me at 5 to fold the maps|add_tasks|{"tasks":[{"title":"fold the maps","remind":"at 5"}]}
+recuérdame lo del informe el lunes|update_task|{"task":"lo del informe","remind":"el lunes"}
+remind me of the budget in half an hour|update_task|{"task":"the budget","remind":"in half an hour"}
+recuérdamelo el jueves|update_task|{"task":"it","remind":"el jueves"}
+remind me of it tomorrow|update_task|{"task":"it","remind":"tomorrow"}
+add a task to ring the baker|add_tasks|{"tasks":[{"title":"ring the baker"}]}
+remind me of it in an hour|update_task|{"task":"it","remind":"in an hour"}
+remind me of it on Friday|update_task|{"task":"it","remind":"on Friday"}
+recuérdame pintar la valla luego|add_tasks|{"tasks":[{"title":"pintar la valla"}]}
+remind me of the fence this afternoon|update_task|{"task":"the fence","remind":"this afternoon"}
+CALLS
     fi
     # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
     if [ "$1" = auto ]; then
