@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::meeting_notes::{Answered, Guest, Line, Notes, OldQuote};
 use crate::tasks::{NewTask, TaskId};
@@ -98,8 +98,9 @@ impl StartedBy {
 }
 
 /// Who cleans the text of a meeting and writes its notes (R-27), the strictest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum MeetingCleanup {
     /// Nobody, until the user asks for the notes of one meeting (R-28).
     Off,

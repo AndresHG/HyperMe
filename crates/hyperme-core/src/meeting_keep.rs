@@ -8,7 +8,7 @@
 //! Known, and left so: a clock set wrongly ahead, or one that was far behind while the meeting was
 //! recorded, makes the sound of a meeting that was read go early. Its text stays.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::meeting_store::{
     Had, Meeting, MeetingId, MeetingStore, Sound, Step, StepLine, StepState,
@@ -18,7 +18,8 @@ use crate::traits::Error;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// `[meetings] keep_sound`: when the sound of a meeting is deleted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum KeepSound {
     /// When its notes are ready. A meeting that gets no notes, or where no words were found in the
     /// sound of a side, keeps its sound for 30 days.
@@ -64,6 +65,20 @@ pub fn is_due(meeting: &Meeting, steps: &[StepLine], keep: KeepSound, now_ms: i6
     // The clock may have gone back while it was recorded, and may be behind now.
     let from = ended_ms.max(meeting.start.started_ms);
     now_ms.saturating_sub(from) >= days * DAY_MS
+}
+
+/// How many meetings [`delete_old_sound`] would take the sound of at `now_ms` with this limit, for
+/// Settings to say before a shorter one is saved. An error when it cannot tell of one of them.
+pub fn sound_due(store: &impl MeetingStore, keep: KeepSound, now_ms: i64) -> Result<u32, Error> {
+    let mut due = 0;
+    for id in store.with_sound()? {
+        if let Some(meeting) = store.meeting(&id)?
+            && is_due(&meeting, &store.steps(&id)?, keep, now_ms)
+        {
+            due += 1;
+        }
+    }
+    Ok(due)
 }
 
 /// Deletes the sound of every meeting that is due, and answers with those meetings. One that
