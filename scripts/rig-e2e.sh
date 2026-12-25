@@ -287,6 +287,7 @@ recuérdame lo del informe el lunes|update_task|{"task":"lo del informe","remind
 remind me of the budget in half an hour|update_task|{"task":"the budget","remind":"in half an hour"}
 recuérdamelo el jueves|update_task|{"task":"it","remind":"el jueves"}
 remind me of it tomorrow|update_task|{"task":"it","remind":"tomorrow"}
+add a task to wash the car|add_tasks|{"tasks":[{"title":"wash the car"}]}
 add a task to ring the baker|add_tasks|{"tasks":[{"title":"ring the baker"}]}
 remind me of it in an hour|update_task|{"task":"it","remind":"in an hour"}
 remind me of it on Friday|update_task|{"task":"it","remind":"on Friday"}

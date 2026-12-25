@@ -5,10 +5,10 @@
 //! [`undo`] needs for ⌘Z. "Remind me" (specs/1291-alerts, R-40 to R-44) puts a to-do off instead
 //! of giving it a due time, and may mean one by "it".
 
-use std::cmp::Reverse;
+use std::slice;
 
 use serde_json::Value;
-use time::{Date, SignedDuration, Time, UtcDateTime};
+use time::{Date, PrimitiveDateTime, SignedDuration, Time, UtcDateTime};
 
 use super::dates::{self, CheckedDate, DateCheck, Reading};
 use super::remind::{self, Choice, NoReminder};
@@ -120,6 +120,8 @@ pub enum PlanError {
     /// More open tasks match than a card can list (R-24): the card asks for a more specific
     /// name instead of offering only some of them.
     TooMany { said: String, count: usize },
+    /// "It" may be any of more tasks than a card can list (specs/1291-alerts, R-42).
+    WhichIt,
     /// Not a task tool.
     NotATaskTool(String),
 }
@@ -205,31 +207,25 @@ pub fn plan(
                 let change = change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
                 return Ok(Plan { change, questions });
             }
+            let alone = items.len() == 1;
+            let mut all: Vec<Times> = (items.iter().enumerate())
+                .map(|(i, item)| times(item, &format!("/tasks/{i}"), dates, heard, alone))
+                .collect();
+            account(&items, &mut all, heard);
             let mut tasks = Vec::new();
-            for (i, item) in items.iter().enumerate() {
+            for ((i, item), times) in items.iter().enumerate().zip(all) {
                 let at = Some(i);
-                let pointer = format!("/tasks/{i}");
                 let after = match text(item, "after") {
                     Some(said) => Some(blocker(Slot::After(at), &said, open, &mut questions)?),
                     None if chain && i > 0 => Some(Pick::Earlier(i - 1)),
                     None => None,
-                };
-                let times = times(item, &pointer, dates, heard);
-                let remind = match times.remind {
-                    None if times.due.is_none() => match unfilled(item, heard) {
-                        // Which of several to-dos the time is for is not said.
-                        Some(_) if items.len() > 1 => Some(Remind::Ask { past: false }),
-                        found => found,
-                    },
-                    None => beside_due(dates, heard),
-                    remind => remind,
                 };
                 tasks.push(AddTask {
                     title: task_title(&text(item, "title").unwrap_or_default()),
                     notes: text(item, "notes"),
                     day: times.day,
                     due: times.due,
-                    remind: remind.and_then(|r| r.or_ask(at, heard, &mut questions)),
+                    remind: (times.remind).and_then(|r| r.or_ask(at, heard, &mut questions)),
                     after,
                 });
             }
@@ -272,14 +268,11 @@ fn change_of(
     let after = text(item, "after")
         .map(|said| blocker(Slot::After(None), &said, open, questions))
         .transpose()?;
-    let times = times(item, pointer, dates, heard);
-    let nothing = times.is_empty() && title.is_none() && after.is_none();
-    let remind = match times.remind {
-        Some(remind) => Some(remind),
-        None if times.due.is_none() => unfilled(item, heard)
-            .or((asked && nothing).then_some(Remind::Ask { past: false })),
-        None => beside_due(dates, heard),
-    };
+    let mut times = times(item, pointer, dates, heard, true);
+    if asked && times.is_empty() && title.is_none() && after.is_none() {
+        times.remind = Some(Remind::Ask { past: false });
+    }
+    account(slice::from_ref(item), slice::from_mut(&mut times), heard);
     Ok(Change::Update {
         task,
         update: TaskUpdate {
@@ -287,7 +280,7 @@ fn change_of(
             notes: notes.map(Some),
             day: times.day.map(Some),
             due: times.due.map(Some),
-            remind: remind
+            remind: (times.remind)
                 .and_then(|r| r.or_ask(None, heard, questions))
                 .map(Some),
             ..TaskUpdate::default()
@@ -301,6 +294,8 @@ struct Times {
     day: Option<Date>,
     due: Option<Due>,
     remind: Option<Remind>,
+    /// The words of the reminder and of the due time.
+    saved: Vec<String>,
 }
 
 impl Times {
@@ -339,25 +334,46 @@ impl Remind {
 
 /// What `item` says about time. After "remind me" a day or an hour is the reminder, wherever the
 /// model put it, unless it is said as a deadline; without it nothing is a reminder (R-40).
-fn times(item: &Value, pointer: &str, dates: &[CheckedDate], heard: &Heard<'_>) -> Times {
+/// `alone`: it is the command's one task, so a time the model left out is its own.
+fn times(
+    item: &Value,
+    pointer: &str,
+    dates: &[CheckedDate],
+    heard: &Heard<'_>,
+    alone: bool,
+) -> Times {
     let mut day = date(dates, pointer, "day").map(|(date, _)| date);
     let mut due = date(dates, pointer, "due").map(|(date, time)| Due { date, time });
+    let local = heard.now.to_offset(heard.zone.offset_at(heard.now));
+    let local = local.date().with_time(local.time());
+    let check = |words: &str, iso: Option<&str>| {
+        let check = dates::check_one(
+            Some(words),
+            iso,
+            heard.said,
+            local,
+            heard.rules,
+            Reading::Task,
+        );
+        check.as_ref().and_then(value)
+    };
     let words = text(item, "remind");
     let iso = text(item, "remind_iso");
     if !remind::asked(heard.said) {
-        if day.is_none() && due.is_none() {
-            let local = heard.now.to_offset(heard.zone.offset_at(heard.now));
-            let read = dates::check_one(
-                words.as_deref(),
-                iso.as_deref(),
-                heard.said,
-                local.date().with_time(local.time()),
-                heard.rules,
-                Reading::Task,
-            );
-            match read.as_ref().and_then(value) {
+        let hour = words.filter(|words| due.is_none() && remind::all_in(words, heard.said));
+        if let Some(words) = hour {
+            // The hour of the day beside it, wherever the two were said.
+            let on = text(item, "day").filter(|_| day.is_some());
+            let read = if let Some(on) = on {
+                let both = joined(on, words);
+                let said = dates::resolve_on(&both, local, heard.rules, Reading::Task);
+                said.map(|said| (said.date, said.time))
+            } else {
+                check(&words, iso.as_deref())
+            };
+            match read {
                 Some((date, time @ Some(_))) => due = Some(Due { date, time }),
-                Some((date, None)) => day = Some(date),
+                Some((date, None)) => day = day.or(Some(date)),
                 None => {}
             }
         }
@@ -365,101 +381,111 @@ fn times(item: &Value, pointer: &str, dates: &[CheckedDate], heard: &Heard<'_>) 
             day,
             due,
             remind: None,
+            saved: Vec::new(),
         };
     }
 
-    // Words nobody said are left out, as `check_dates` leaves them out.
-    let when = |key: &str| {
-        text(item, key).filter(|words| {
-            remind::all_in(words, heard.said) && !remind::is_deadline(words, heard.said)
-        })
-    };
-    let (day_said, due_said) = (when("day"), when("due"));
     // A day the user must be done by is a deadline: the task's day is the reminder's (R-23).
-    if day_said.is_none()
-        && let Some(date) = day
-    {
-        due = due.or(Some(Due { date, time: None }));
+    let mut due_said = due.and_then(|_| text(item, "due"));
+    for key in ["due", "day", "remind"] {
+        let by = text(item, key).filter(|words| remind::is_deadline(words, heard.said));
+        if let Some(by) = by.filter(|_| key == "due" || due.is_none()) {
+            let iso = text(item, &format!("{key}_iso"));
+            due = deadline(&by, iso.as_deref(), local, heard.rules);
+            due_said = due.and(Some(by));
+        }
     }
-    let words = match (words, day_said) {
-        // "At 5" and "on Thursday", said together.
-        (Some(words), Some(day)) if together(&day, &words, heard.said) => Some(joined(day, words)),
-        (Some(words), _) => Some(words),
-        (None, day) => day,
-    };
-    let words = match (words, due_said) {
+    let mut words = words.filter(|words| !remind::is_deadline(words, heard.said));
+    let mut iso = iso.filter(|_| words.is_some());
+    for key in ["day", "due"] {
+        // Words nobody said are left out, as `check_dates` leaves them out.
+        let part = text(item, key).filter(|words| {
+            remind::all_in(words, heard.said) && !remind::is_deadline(words, heard.said)
+        });
+        let Some(part) = part else {
+            continue;
+        };
         // "Remind me on Thursday to call Ana at 5": one day and one hour, wherever they were said.
-        (Some(words), Some(hour)) => {
-            let both = joined(words.clone(), hour.clone());
-            let same = remind::all_in(&hour, &words) || remind::all_in(&words, &hour);
-            if same || remind::read(&both, heard.now, heard.zone, heard.rules).is_ok() {
-                due = None;
-                Some(both)
-            } else {
-                Some(words)
+        let both = match &words {
+            Some(words) => joined(words.clone(), part.clone()),
+            None => part.clone(),
+        };
+        let one = both == part
+            || words.as_ref() == Some(&both)
+            || remind::read(&both, heard.now, heard.zone, heard.rules) != Err(NoReminder::NotRead);
+        if one {
+            words = Some(both);
+            iso = iso.or_else(|| text(item, &format!("{key}_iso")));
+            if key == "due" {
+                (due, due_said) = (None, None);
             }
         }
-        (None, Some(hour)) => {
-            due = None;
-            Some(hour)
-        }
-        (words, None) => words,
-    };
-    let iso = iso
-        .or_else(|| text(item, "due_iso"))
-        .or_else(|| text(item, "day_iso"));
+    }
+    if words.is_none() && due.is_none() && alone {
+        let named = texts(slice::from_ref(item), &["title", "task", "notes", "after"]);
+        let named = named.join(" ");
+        words = remind::find(heard.said, &named, heard.now, heard.zone, heard.rules);
+    }
     Times {
         day: None,
         due,
+        saved: words.iter().cloned().chain(due_said).collect(),
         remind: words.map(|words| read_reminder(&words, iso.as_deref(), heard)),
     }
 }
 
-/// The reminder of a task whose fields came with no time, from the command's own words: a time said
-/// is never lost in silence. `None` when none was said, or none asked for.
-fn unfilled(item: &Value, heard: &Heard<'_>) -> Option<Remind> {
-    if !remind::asked(heard.said) {
-        return None;
+/// The due date `by` says in a command with "remind me". "Para las 5" may be 5:00, as due times are
+/// read, or 17:00, as reminders are: the model's value says which, and with none it is not known.
+fn deadline(by: &str, iso: Option<&str>, now: PrimitiveDateTime, rules: &DayRules) -> Option<Due> {
+    let words = remind::date_of(by);
+    let read = |reading| dates::resolve_on(&words, now, rules, reading);
+    if let Some(said) = read(Reading::Task).filter(|said| read(Reading::Event) == Some(*said)) {
+        return Some(Due {
+            date: said.date,
+            time: said.time,
+        });
     }
-    let named = ["title", "task", "notes", "after"]
+    let (date, time) = iso.and_then(parse_iso)?;
+    let kept = match time {
+        Some(time) => date.with_time(time) > now,
+        None => !remind::has_hour(by),
+    };
+    kept.then_some(Due { date, time })
+}
+
+/// Every time in a command with "remind me" is the reminder, the due date, or a part of what its
+/// task is called. With one left over, or cut short, all its tasks ask when: a needless question
+/// costs less than a wrong hour or a time that is lost. Of several tasks, one with no time asks
+/// when another has one: "remind me tomorrow to call Ana and buy milk".
+fn account(items: &[Value], all: &mut [Times], heard: &Heard<'_>) {
+    if !remind::asked(heard.said) {
+        return;
+    }
+    let saved: Vec<String> = all.iter().flat_map(|times| times.saved.clone()).collect();
+    let mut names = texts(items, &["task", "after"]);
+    names.retain(|name| dates::said_in(name, heard.said));
+    // With no reminder at all, a time in a title may be the one that was meant.
+    let titles = if all.iter().any(|times| times.remind.is_some()) {
+        texts(items, &["title", "notes"])
+    } else {
+        Vec::new()
+    };
+    let lost = remind::left_out(heard.said, &saved, &names, &titles);
+    let timed = all.iter().any(|times| !times.is_empty());
+    for times in all {
+        let asks = matches!(times.remind, Some(Remind::Ask { .. }));
+        if (lost && !asks) || (timed && times.is_empty()) {
+            times.remind = Some(Remind::Ask { past: false });
+        }
+    }
+}
+
+/// The texts `items` have under `keys`.
+fn texts(items: &[Value], keys: &[&str]) -> Vec<String> {
+    items
         .iter()
-        .filter_map(|key| text(item, key))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let found = remind::find(heard.said, &named, heard.now, heard.zone, heard.rules)?;
-    Some(match found {
-        Ok(reminder) => Remind::At(reminder),
-        Err(no) => Remind::Ask {
-            past: no == NoReminder::Past,
-        },
-    })
-}
-
-/// Asks when, for a task that came with a due time only, if the command asks for a reminder and
-/// still speaks of time without the words of its `dates`: "remind me on Thursday to send the
-/// slides due Friday".
-fn beside_due(dates: &[CheckedDate], heard: &Heard<'_>) -> Option<Remind> {
-    if !remind::asked(heard.said) {
-        return None;
-    }
-    let mut words: Vec<&str> = dates.iter().map(|d| d.words.as_str()).collect();
-    // The longest first: "Friday" may be a part of "Friday at 10".
-    words.sort_unstable_by_key(|w| (Reverse(w.len()), *w));
-    words.dedup();
-    let mut rest = heard.said.to_owned();
-    for date in words {
-        rest = remind::without(&rest, date);
-    }
-    remind::find(&rest, "", heard.now, heard.zone, heard.rules)
-        .map(|_| Remind::Ask { past: false })
-}
-
-/// Whether `day` and `hour` are parts of one phrase in `said`.
-fn together(day: &str, hour: &str, said: &str) -> bool {
-    remind::all_in(day, hour)
-        || remind::all_in(hour, day)
-        || dates::said_in(&format!("{day} {hour}"), said)
-        || dates::said_in(&format!("{hour} {day}"), said)
+        .flat_map(|item| keys.iter().filter_map(move |key| text(item, key)))
+        .collect()
 }
 
 /// Two parts of one time as one phrase; the longer when it holds the other.
@@ -484,6 +510,8 @@ fn read_reminder(words: &str, iso: Option<&str>, heard: &Heard<'_>) -> Remind {
         Ok(reminder) => Remind::At(reminder),
         Err(NoReminder::NotRead) => iso
             .and_then(parse_iso)
+            // "Tomorrow at half past five" with only a date: the hour would be lost.
+            .filter(|(_, time)| time.is_some() || !remind::has_hour(words))
             .map(|(date, time)| Reminder::on(date, time.unwrap_or(no_hour), heard.zone))
             .filter(|reminder| reminder.instant() > heard.now)
             .map_or(Remind::Ask { past: false }, Remind::At),
@@ -939,13 +967,11 @@ fn it(
     match (heard.it, known.as_slice()) {
         ([_], [one]) => Ok(Pick::Task(one.id)),
         _ if open.is_empty() => Err(PlanError::NoTask(said)),
-        (_, []) => which(
-            Slot::Target,
-            said,
-            &open.iter().collect::<Vec<_>>(),
-            questions,
-        ),
-        (_, several) => which(Slot::Target, said, several, questions),
+        (_, known) => {
+            let all: Vec<&Task> = open.iter().collect();
+            let among = if known.is_empty() { &all[..] } else { known };
+            which(Slot::Target, said, among, questions).map_err(|_| PlanError::WhichIt)
+        }
     }
 }
 

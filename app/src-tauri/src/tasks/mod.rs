@@ -461,9 +461,13 @@ pub(crate) fn command_rules(
     state(app).map_or_else(|_| config.day_rules(), |(_, rules)| rules)
 }
 
-/// What "it" may mean in a reminder said now (specs/1291-alerts, R-42).
-pub(crate) fn it(app: &tauri::AppHandle) -> Vec<TaskId> {
-    tasks_on(app).map_or_else(|_| Vec::new(), |tasks| tasks.alerts.it(AppClock.now()))
+/// What "it" may mean among the `open` to-dos, in a reminder said now (specs/1291-alerts, R-42).
+pub(crate) fn it(app: &tauri::AppHandle, open: &[hyperme_core::tasks::Task]) -> Vec<TaskId> {
+    let open: Vec<TaskId> = open.iter().map(|task| task.id).collect();
+    tasks_on(app).map_or_else(
+        |_| Vec::new(),
+        |tasks| tasks.alerts.it(AppClock.now(), &open),
+    )
 }
 
 /// A voice command added or changed `ids`: for the next minutes "it" may mean them (R-42).

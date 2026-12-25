@@ -200,11 +200,14 @@ impl Alerts {
         reminders.any(|r| r.is_ahead(since) && !r.is_ahead(now_ms))
     }
 
-    /// What the alert should be now, with `up` the moments of the one on screen. `rules`: what the
-    /// choices of Later, while they are open ([`Conditions::choosing`]), count days by.
+    /// What the alert should be now, with `up` the moments of the one on screen. `own_card`: that is
+    /// an alert's own card, and not the morning card, which draws more to-dos than have a moment, so
+    /// it is not what "it" means (R-42). `rules`: what the choices of Later, while they are open
+    /// ([`Conditions::choosing`]), count days by.
     pub fn say(
         &self,
         up: &[String],
+        own_card: bool,
         conditions: Conditions,
         input: Input,
         time: &dyn PlanTime,
@@ -215,7 +218,8 @@ impl Alerts {
             plan, speaker, it, ..
         } = &mut *kept;
         let at = time.plan_now();
-        let todos = up.iter().filter_map(|key| alerts::task_of(key)).collect();
+        let own = if own_card { up } else { &[] };
+        let todos = own.iter().filter_map(|key| alerts::task_of(key)).collect();
         it.alert(todos, ms(at));
         let now = alerts::Now {
             conditions,
@@ -270,9 +274,9 @@ impl Alerts {
         }
     }
 
-    /// What "it" may mean in a reminder said at `now` (R-42).
-    pub fn it(&self, now: UtcDateTime) -> Vec<TaskId> {
-        self.kept().it.means(ms(now))
+    /// What "it" may mean among the `open` to-dos, in a reminder said at `now` (R-42).
+    pub fn it(&self, now: UtcDateTime, open: &[TaskId]) -> Vec<TaskId> {
+        self.kept().it.means(ms(now), open)
     }
 
     /// A voice command added or changed `ids` (R-42).
