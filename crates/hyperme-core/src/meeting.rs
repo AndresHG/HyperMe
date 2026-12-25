@@ -157,6 +157,8 @@ pub enum Fault {
     /// Neither the sign nor the red icon can be shown (R-7).
     NoSign,
     DiskFull,
+    /// The store or the files failed, with room on the disk.
+    NotWritten,
     StreamsRefused,
 }
 

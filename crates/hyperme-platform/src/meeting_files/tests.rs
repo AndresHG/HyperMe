@@ -1,0 +1,660 @@
+//! Spec 1293: the recorder on real files and the real store, with streams that follow a script.
+//! AC-2, AC-6 to AC-9, AC-16 and AC-36, their plain part. Every sample says when it was made.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use hyperme_core::call_sense::{AppKey, At, CallSense, Cause, ProcessUse, Reading, Senses};
+use hyperme_core::meeting::{CardId, Fault, Hearing, Left, State, Why};
+use hyperme_core::meeting_recorder::{
+    Ended, Gap, Hears, Input, MeetingCapture, News, Recorder, Shown, TO_GO_ON, TO_START, Told, What,
+};
+use hyperme_core::meeting_store::{MeetingCleanup, NewMeeting, StartedBy, Step};
+use tokio::sync::watch;
+
+use super::*;
+use crate::fake_capture::{Act, FakeCapture, said_at};
+use crate::meeting_store::SqliteMeetingStore;
+use crate::task_store::SqliteTaskStore;
+
+const CHROME: &str = "com.google.Chrome";
+const TEAMS: &str = "com.microsoft.teams2";
+const STARTED_MS: i64 = 1_000_000;
+const STEP: u64 = 100;
+const CUT: u64 = 50;
+
+/// The real files, on a disk whose free space the test says.
+struct Disk {
+    files: SoundFiles,
+    free: Arc<AtomicU64>,
+}
+
+impl MeetingFiles for Disk {
+    fn free(&self) -> Option<u64> {
+        Some(self.free.load(Ordering::SeqCst))
+    }
+    fn begin(&mut self, id: &MeetingId, sides: &[Side]) -> Result<(), Error> {
+        self.files.begin(id, sides)
+    }
+    fn write(&mut self, side: Side, from: Duration, pcm: &[i16]) -> Result<(), Error> {
+        self.files.write(side, from, pcm)
+    }
+    fn hold(&mut self, from: Duration) -> Result<(), Error> {
+        self.files.hold(from)
+    }
+    fn join_hold(&mut self) -> Result<(), Error> {
+        self.files.join_hold()
+    }
+    fn close(&mut self, cut_from: Option<Duration>) -> Result<(), Error> {
+        self.files.close(cut_from)
+    }
+}
+
+/// Counts who keeps it reading every 2 seconds.
+struct Sense(Arc<()>);
+
+impl CallSense for Sense {
+    fn subscribe(&self) -> watch::Receiver<Arc<Reading>> {
+        watch::channel(Arc::new(Reading::Unreadable { since: At::ZERO })).1
+    }
+    fn check_often(&self) -> Box<dyn Send + Sync> {
+        Box::new(self.0.clone())
+    }
+}
+
+struct Rig {
+    dir: PathBuf,
+    store: Arc<SqliteMeetingStore>,
+    free: Arc<AtomicU64>,
+    often: Arc<()>,
+    capture: FakeCapture,
+    recorder: Recorder<FakeCapture, Disk>,
+    senses: Senses,
+    /// The apps in a call.
+    calls: Vec<&'static str>,
+    /// In milliseconds.
+    now: u64,
+    told: Vec<Told>,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn ms(ms: u64) -> At {
+    At::from_millis(ms)
+}
+
+fn pid(app: &str) -> u32 {
+    if app == CHROME { 7 } else { 8 }
+}
+
+fn recorder(
+    dir: &Path,
+    store: &Arc<SqliteMeetingStore>,
+    free: &Arc<AtomicU64>,
+    often: &Arc<()>,
+    capture: &FakeCapture,
+) -> Recorder<FakeCapture, Disk> {
+    let disk = Disk {
+        files: SoundFiles::new(dir.join("meetings")).unwrap(),
+        free: free.clone(),
+    };
+    Recorder::new(
+        Hearing::Nothing,
+        capture.clone(),
+        disk,
+        store.clone(),
+        Arc::new(Sense(often.clone())),
+    )
+}
+
+impl Rig {
+    /// Chrome has been in a call for 10 seconds, and nobody has said yes.
+    fn new(name: &str) -> Rig {
+        let dir =
+            std::env::temp_dir().join(format!("hyperme-recorder-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+        let store = SqliteMeetingStore::open(Arc::new(tasks), dir.join("meetings")).unwrap();
+        let store = Arc::new(store);
+        let free = Arc::new(AtomicU64::new(2 * TO_START));
+        let often = Arc::new(());
+        let capture = FakeCapture::default();
+        let mut rig = Rig {
+            recorder: recorder(&dir, &store, &free, &often, &capture),
+            dir,
+            store,
+            free,
+            often,
+            capture,
+            senses: Senses::new(At::ZERO),
+            calls: vec![],
+            now: 0,
+            told: vec![],
+        };
+        rig.read(Cause::ListChanged);
+        rig.calls(&[CHROME]);
+        rig.run(10_000);
+        rig
+    }
+
+    /// In a meeting that has just begun.
+    fn recording(name: &str) -> (Rig, MeetingId) {
+        let mut rig = Rig::new(name);
+        let id = rig.yes().unwrap();
+        (rig, id)
+    }
+
+    fn send(&mut self, input: Input) {
+        let now = ms(self.now);
+        self.told.extend(self.recorder.handle(now, input));
+        if self.shown().recording {
+            let next = self.recorder.next_at().unwrap();
+            assert!(next <= now + ms(1_000), "the deadline is renewed in time");
+        }
+    }
+
+    fn read(&mut self, cause: Cause) {
+        let processes: Vec<ProcessUse> = self
+            .calls
+            .iter()
+            .map(|app| ProcessUse {
+                pid: pid(app),
+                bundle_id: Some((*app).to_owned()),
+                ours: false,
+                microphone: true,
+                sound: true,
+            })
+            .collect();
+        self.senses.read(ms(self.now), cause, Some(&processes));
+        self.send(Input::Sense(Arc::new(self.senses.reading().clone())));
+    }
+
+    /// These apps are in a call from now on, and macOS says so at once.
+    fn calls(&mut self, apps: &[&'static str]) {
+        self.calls = apps.to_vec();
+        self.read(Cause::Notice { pid: pid(CHROME) });
+    }
+
+    /// The streams go on for this long, with nobody taking what they say.
+    fn blocked(&mut self, length: u64) -> Vec<News> {
+        let mut news = vec![];
+        for _ in 0..length / STEP {
+            self.now += STEP;
+            news.extend(self.capture.pass(ms(self.now)));
+        }
+        news
+    }
+
+    fn run(&mut self, length: u64) {
+        for _ in 0..length / STEP {
+            for news in self.blocked(STEP) {
+                self.send(Input::Capture(news));
+            }
+            self.send(Input::Tick);
+            if self.now.is_multiple_of(2_000) {
+                self.read(Cause::Check);
+            }
+        }
+    }
+
+    fn shown(&self) -> Shown {
+        self.recorder.shown()
+    }
+
+    fn ask(&mut self) -> CardId {
+        self.send(Input::Ask {
+            app: Some(AppKey::Bundle(CHROME.to_owned())),
+        });
+        self.shown().card.unwrap().id
+    }
+
+    fn yes(&mut self) -> Option<MeetingId> {
+        let card = self.ask();
+        self.send(Input::Yes {
+            card,
+            start: NewMeeting {
+                started_ms: STARTED_MS,
+                utc_offset_min: 60,
+                started_by: StartedBy::Card,
+                language: "es-ES".into(),
+                cleanup: MeetingCleanup::Off,
+                named: None,
+            },
+            steps: vec![Step::Read],
+        });
+        self.shown().meeting.map(|meeting| meeting.id)
+    }
+
+    fn keep_going(&mut self) {
+        let card = self.shown().card.unwrap().id;
+        self.send(Input::KeepGoing(card));
+    }
+
+    fn left(&mut self, left: Left) {
+        let at = ms(self.now);
+        self.send(Input::MacLeft { left, at });
+    }
+
+    /// HyperMe is killed and started again.
+    fn crash(&mut self) {
+        self.capture = FakeCapture::default();
+        self.recorder = recorder(
+            &self.dir,
+            &self.store,
+            &self.free,
+            &self.often,
+            &self.capture,
+        );
+        close_left_open(&self.dir.join("meetings"), &*self.store).unwrap();
+    }
+
+    fn sound(&self, id: &MeetingId, side: Side) -> Vec<i16> {
+        let path = sound_path(&self.dir.join("meetings"), id, side);
+        wav_file::samples(&std::fs::read(path).unwrap())
+    }
+
+    /// The names in the folder of a meeting.
+    fn files(&self, id: &MeetingId) -> Vec<String> {
+        let folder = std::fs::read_dir(self.dir.join("meetings").join(&id.0)).unwrap();
+        let mut names: Vec<String> = folder
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn folders(&self) -> usize {
+        std::fs::read_dir(self.dir.join("meetings"))
+            .unwrap()
+            .count()
+    }
+
+    /// When the store says it ended, from its start.
+    fn ended(&self, id: &MeetingId) -> Option<i64> {
+        let meeting = self.store.meeting(id).unwrap().unwrap();
+        meeting.ended_ms.map(|ended| ended - STARTED_MS)
+    }
+
+    /// Both files hold the sound of these moments, all of it and nothing else, and are closed.
+    fn assert_kept(&self, id: &MeetingId, from: u64, to: u64) {
+        assert_eq!(self.files(id), ["me.wav", "them.wav"]);
+        for side in [Side::Me, Side::Them] {
+            assert!(
+                self.sound(id, side) == said(side, from, to),
+                "{side:?} does not hold {from} to {to}"
+            );
+            let bytes = std::fs::read(sound_path(&self.dir.join("meetings"), id, side)).unwrap();
+            let size = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
+            assert_eq!(size as usize, bytes.len() - 44);
+        }
+    }
+
+    /// Nothing is open, nothing is shown as open, and why.
+    fn assert_closed(&self, why: Why) {
+        let shown = self.shown();
+        assert_eq!(shown.state, State::Closed(why));
+        assert!(!shown.recording && shown.meeting.is_none() && shown.card.is_none());
+        assert_eq!(Arc::strong_count(&self.often), 2, "the sensor rests");
+    }
+
+    fn last_ended(&self) -> &Ended {
+        let ended = self.told.iter().rev().find_map(|told| match told {
+            Told::Closed(ended) => Some(ended),
+            Told::AskDelete(_) => None,
+        });
+        ended.unwrap()
+    }
+}
+
+/// What one side said in these moments, in milliseconds.
+fn said(side: Side, from: u64, to: u64) -> Vec<i16> {
+    (from * 16..to * 16)
+        .map(|sample| said_at(side, ms(sample / 16)))
+        .collect()
+}
+
+/// AC-2, R-2: with no yes no stream is asked for, and nothing is left on the disk.
+#[test]
+fn nothing_without_a_yes() {
+    let mut rig = Rig::new("no-yes");
+    let card = rig.ask();
+    rig.send(Input::No(card));
+    let old = rig.ask();
+    rig.run(21_000);
+    assert_eq!(rig.shown().card, None);
+    // Late: the card is gone.
+    rig.send(Input::Yes {
+        card: old,
+        start: NewMeeting {
+            started_ms: STARTED_MS,
+            utc_offset_min: 0,
+            started_by: StartedBy::Card,
+            language: "es-ES".into(),
+            cleanup: MeetingCleanup::Off,
+            named: None,
+        },
+        steps: vec![],
+    });
+    rig.run(1_000);
+    assert_eq!((rig.capture.asked(), rig.folders()), (0, 0));
+    assert!(!rig.shown().recording);
+}
+
+/// R-9: the sound of both sides is on the disk while the meeting goes on, from the yes.
+#[test]
+fn sound_goes_to_disk_as_it_arrives() {
+    let (mut rig, id) = Rig::recording("arrives");
+    rig.run(3_000);
+    assert!(rig.shown().recording);
+    assert_eq!(rig.ended(&id), None);
+    for side in [Side::Me, Side::Them] {
+        assert!(rig.sound(&id, side) == said(side, 10_000, 13_000));
+    }
+    rig.send(Input::Stop(id.clone()));
+    rig.run(1_000);
+    rig.assert_closed(Why::Stopped);
+    rig.assert_kept(&id, 10_000, 13_000);
+    assert_eq!(rig.ended(&id), Some(3_000));
+}
+
+/// AC-6: nobody answers after the hang-up. What was said after it is in no file, not even while
+/// the card is up, also when the hang-up was seen late, by the check of every 2 seconds.
+#[test]
+fn words_after_the_hang_up_are_gone() {
+    for noticed in [true, false] {
+        let (mut rig, id) = Rig::recording("hang-up");
+        rig.run(20_500);
+        // The last reading that saw the call was at 30.0 s.
+        let end = if noticed {
+            rig.calls(&[]);
+            30_500
+        } else {
+            rig.calls.clear();
+            rig.run(1_500);
+            30_000
+        };
+        assert_eq!(rig.shown().state, State::Closing);
+        for side in [Side::Me, Side::Them] {
+            assert!(rig.sound(&id, side) == said(side, 10_000, end - CUT));
+        }
+        rig.run(30_100);
+        rig.assert_closed(Why::Unanswered);
+        rig.assert_kept(&id, 10_000, end - CUT);
+        assert_eq!(rig.ended(&id), Some(end as i64 - 10_000));
+    }
+}
+
+/// AC-6, AC-8, R-13: 20 seconds into the hold, every end deletes it, a crash too.
+#[test]
+fn every_end_deletes_the_hold() {
+    for end in ["stop", "now", "sleep", "lock", "quit", "crash"] {
+        let (mut rig, id) = Rig::recording("hold");
+        rig.run(5_000);
+        rig.calls(&[]);
+        rig.run(20_000);
+        assert_eq!(
+            rig.files(&id),
+            ["held-me.wav", "held-them.wav", "me.wav", "them.wav"]
+        );
+        let card = rig.shown().card.unwrap().id;
+        match end {
+            "stop" => rig.send(Input::Stop(id.clone())),
+            "now" => rig.send(Input::StopNow(card)),
+            "sleep" => rig.left(Left::Asleep),
+            "lock" => rig.left(Left::Locked),
+            "quit" => rig.left(Left::Quit),
+            _ => rig.crash(),
+        }
+        assert!(!rig.shown().recording, "{end}");
+        rig.assert_kept(&id, 10_000, 15_000 - CUT);
+        assert!(rig.ended(&id).is_some(), "{end}");
+    }
+}
+
+/// AC-7, R-13: "Keep going" joins the held part, and not a sample is missing or twice.
+#[test]
+fn keep_going_joins_the_hold() {
+    let (mut rig, id) = Rig::recording("join");
+    rig.run(5_000);
+    rig.calls(&[]);
+    rig.run(20_000);
+    rig.keep_going();
+    rig.run(5_000);
+    rig.send(Input::Stop(id.clone()));
+    rig.assert_kept(&id, 10_000, 40_000);
+}
+
+/// AC-7, R-12: another call begins. Its 5 seconds go, and nothing before them.
+#[test]
+fn another_call_is_cut_out() {
+    let (mut rig, id) = Rig::recording("another");
+    rig.run(20_000);
+    rig.calls(&[CHROME, TEAMS]);
+    rig.run(5_000);
+    rig.assert_closed(Why::AnotherCall);
+    rig.assert_kept(&id, 10_000, 30_000 - CUT);
+}
+
+/// R-13: a hold that turns out to begin earlier takes more, a piece that comes late goes to its
+/// side of the cut, and joined again all is in its place.
+#[test]
+fn a_hold_can_begin_earlier() {
+    let rig = Rig::new("earlier");
+    let id = MeetingId("0123456789".into());
+    let mut files = SoundFiles::new(rig.dir.join("meetings")).unwrap();
+    files.begin(&id, &[Side::Room]).unwrap();
+    let write = |files: &mut SoundFiles, from, to| {
+        files
+            .write(Side::Room, ms(from), &said(Side::Room, from, to))
+            .unwrap();
+    };
+    write(&mut files, 0, 5_000);
+    files.hold(ms(6_000)).unwrap();
+    write(&mut files, 5_000, 7_000);
+    assert!(rig.sound(&id, Side::Room) == said(Side::Room, 0, 6_000 - CUT));
+    files.hold(ms(3_000)).unwrap();
+    assert!(rig.sound(&id, Side::Room) == said(Side::Room, 0, 3_000 - CUT));
+    write(&mut files, 7_000, 8_000);
+    files.join_hold().unwrap();
+    files.close(None).unwrap();
+    assert!(rig.sound(&id, Side::Room) == said(Side::Room, 0, 8_000));
+    assert_eq!(rig.files(&id), ["room.wav"]);
+}
+
+/// AC-8, R-4: the Mac is left: it closes at once, and nothing starts again by itself. What is told
+/// late, from before the next meeting, does not end that one.
+#[test]
+fn leaving_the_mac_closes() {
+    let (mut rig, id) = Rig::recording("left");
+    rig.run(4_000);
+    rig.left(Left::Asleep);
+    rig.assert_closed(Why::MacLeft(Left::Asleep));
+    rig.assert_kept(&id, 10_000, 14_000);
+    let (asked, slept) = (rig.capture.asked(), ms(rig.now));
+    rig.run(60_000);
+    assert_eq!(rig.capture.asked(), asked);
+
+    let next = rig.yes().unwrap();
+    rig.run(1_000);
+    rig.send(Input::MacLeft {
+        left: Left::Asleep,
+        at: slept,
+    });
+    rig.send(Input::Stop(id.clone()));
+    rig.send(Input::NoSign(id));
+    assert_eq!(rig.shown().state, State::Recording);
+    rig.send(Input::NoSign(next));
+    rig.assert_closed(Why::Fault(Fault::NoSign));
+}
+
+/// AC-9, AC-16: killed in the middle, the next launch finds the meeting closed at its last sound,
+/// with its reading still to do.
+#[test]
+fn a_crash_loses_nothing_on_the_disk() {
+    let (mut rig, id) = Rig::recording("crash");
+    rig.run(7_000);
+    assert!(rig.store.left_to_do().unwrap().is_empty());
+    rig.crash();
+    rig.assert_kept(&id, 10_000, 17_000);
+    assert_eq!(rig.ended(&id), Some(7_000));
+    assert_eq!(rig.store.left_to_do().unwrap(), [id]);
+}
+
+/// AC-9: what the streams of a closed meeting still say is not given to the next one.
+#[test]
+fn a_closed_meeting_says_nothing_to_the_next() {
+    let (mut rig, first) = Rig::recording("late");
+    rig.run(1_000);
+    let meeting = rig.capture.meeting().unwrap();
+    rig.send(Input::Stop(first.clone()));
+    let second = rig.yes().unwrap();
+    let from = ms(rig.now);
+    for what in [
+        What::Sound {
+            from,
+            pcm: vec![9; 1_600],
+        },
+        What::Lost,
+        What::Refused,
+    ] {
+        rig.send(Input::Capture(News {
+            meeting,
+            side: Side::Me,
+            what,
+        }));
+    }
+    rig.run(1_000);
+    assert_eq!(rig.shown().state, State::Recording);
+    rig.send(Input::Stop(second.clone()));
+    rig.assert_kept(&first, 10_000, 11_000);
+    rig.assert_kept(&second, 11_000, 12_000);
+}
+
+/// R-7: a stream that does not close keeps the sign red, nothing of it is kept, and its deadline
+/// closes it.
+#[test]
+fn the_sign_follows_the_streams() {
+    let (mut rig, id) = Rig::recording("sign");
+    rig.run(2_000);
+    rig.capture.act(Act::Cling);
+    rig.send(Input::Stop(id.clone()));
+    assert_eq!(rig.shown().state, State::Closed(Why::Stopped));
+    rig.run(3_000);
+    assert!(rig.shown().recording);
+    rig.run(4_000);
+    rig.assert_closed(Why::Stopped);
+    rig.assert_kept(&id, 10_000, 12_000);
+}
+
+/// R-16: the loop hangs for 8 seconds. The streams close by themselves after 5, and open again
+/// when it is back, with everything in its place.
+#[test]
+fn a_hung_loop_closes_the_streams() {
+    let (mut rig, id) = Rig::recording("hung");
+    rig.run(2_000);
+    let news = rig.blocked(8_000);
+    assert!(!rig.capture.is_open());
+    for news in news {
+        rig.send(Input::Capture(news));
+    }
+    rig.run(2_000);
+    rig.send(Input::Stop(id.clone()));
+    let me = rig.sound(&id, Side::Me);
+    assert_eq!(me.len(), 12_000 * 16);
+    assert!(me[10_000 * 16..] == said(Side::Me, 20_000, 22_000));
+    assert_eq!(rig.last_ended().gaps.len(), 2);
+}
+
+/// AC-36, R-30: a side that sends no frames is shown as lost within 10 seconds and asked for
+/// again, and its gap is told, with the rest of the call in its place. One that gives only zeros
+/// is not heard yet, and not lost.
+#[test]
+fn a_lost_side_comes_back() {
+    let (mut rig, id) = Rig::recording("lost");
+    let them = |rig: &Rig| rig.shown().meeting.unwrap().sides[1].1;
+    rig.capture.act(Act::Zeros(Side::Them));
+    rig.run(8_000);
+    assert_eq!(them(&rig), Hears::NothingYet);
+    rig.capture.act(Act::Sounds(Side::Them));
+    rig.run(2_000);
+    assert_eq!(them(&rig), Hears::Sound);
+
+    rig.capture.act(Act::Wait);
+    rig.capture.act(Act::Stuck(Side::Them));
+    rig.run(5_000);
+    assert_eq!(them(&rig), Hears::Lost);
+    assert_eq!(rig.shown().state, State::Recording);
+    rig.capture.act(Act::Answer);
+    rig.run(1_000);
+    assert_eq!(them(&rig), Hears::Sound);
+    rig.send(Input::Stop(id.clone()));
+
+    assert_eq!(
+        rig.last_ended().gaps,
+        [Gap {
+            side: Side::Them,
+            from: ms(10_000),
+            to: ms(15_000),
+        }]
+    );
+    assert!(rig.sound(&id, Side::Me) == said(Side::Me, 10_000, 26_000));
+    let mut heard = vec![0; 8_000 * 16];
+    heard.extend(said(Side::Them, 18_000, 20_000));
+    heard.extend(vec![0; 5_000 * 16]);
+    heard.extend(said(Side::Them, 25_000, 26_000));
+    assert!(rig.sound(&id, Side::Them) == heard);
+}
+
+/// AC-36, R-9: nothing starts on a nearly full disk, and one that fills up stops the meeting and
+/// keeps what there is.
+#[test]
+fn a_full_disk() {
+    let mut rig = Rig::new("disk");
+    rig.free.store(TO_START - 1, Ordering::SeqCst);
+    assert_eq!(rig.yes(), None);
+    rig.assert_closed(Why::Fault(Fault::DiskFull));
+    assert_eq!(rig.last_ended().meeting, None);
+    assert_eq!((rig.capture.asked(), rig.folders()), (0, 0));
+
+    rig.free.store(TO_START, Ordering::SeqCst);
+    let id = rig.yes().unwrap();
+    rig.run(3_000);
+    rig.free.store(TO_GO_ON - 1, Ordering::SeqCst);
+    rig.run(1_000);
+    rig.assert_closed(Why::Fault(Fault::DiskFull));
+    // The disk is looked at before the piece of that moment.
+    rig.assert_kept(&id, 10_000, 13_900);
+}
+
+/// 6.5: with the microphone refused it does not start, and leaves nothing.
+#[test]
+fn a_refused_microphone_leaves_nothing() {
+    let mut rig = Rig::new("refused");
+    rig.capture.act(Act::Wait);
+    rig.yes().unwrap();
+    rig.capture.act(Act::Refuse);
+    rig.run(100);
+    rig.assert_closed(Why::Fault(Fault::StreamsRefused));
+    assert_eq!(rig.last_ended().meeting, None);
+    assert_eq!(rig.folders(), 0);
+}
+
+/// R-21: Stop and delete closes first and then asks, also when it had just closed by itself.
+#[test]
+fn stop_and_delete_asks_once_closed() {
+    let (mut rig, id) = Rig::recording("delete");
+    rig.run(1_000);
+    rig.send(Input::StopAndDelete(id.clone()));
+    rig.assert_closed(Why::Stopped);
+    assert!(matches!(
+        rig.told.as_slice(),
+        [Told::Closed(_), Told::AskDelete(asked)] if *asked == id
+    ));
+    rig.send(Input::StopAndDelete(id.clone()));
+    assert_eq!(rig.told.last(), Some(&Told::AskDelete(id)));
+}

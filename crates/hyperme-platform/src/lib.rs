@@ -9,6 +9,9 @@ pub mod call_sense;
 pub mod card_keys;
 pub mod crash;
 pub mod dictionary_store;
+// Spec 1293: the made-up streams of a meeting, for tests and the rig. Never in a release.
+#[cfg(any(test, feature = "replay"))]
+pub mod fake_capture;
 #[cfg(target_os = "macos")]
 pub mod field_watcher;
 pub mod history;
@@ -16,6 +19,7 @@ pub mod hotkey;
 #[cfg(target_os = "macos")]
 pub mod keychain;
 pub mod log_file;
+pub mod meeting_files;
 pub mod meeting_store;
 pub mod microphone;
 pub mod native_bubble;
