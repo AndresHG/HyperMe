@@ -67,6 +67,11 @@ fn door_open<H: CommandHost>(host: &H) -> bool {
             .is_ok_and(|models| models.joined().is_some())
 }
 
+/// "Let Hyper work things out" is on with no model to run it (spec 922, R-7).
+fn needs_model<H: CommandHost>(host: &H) -> bool {
+    host.config().is_ok_and(|config| config.agent_needs_model())
+}
+
 fn is_day_question<H: CommandHost>(host: &H, question: &str) -> bool {
     host.config().is_ok_and(|config| {
         hyperme_core::commands::day::DayRows::new(&config.commands.day).is_day_question(question)
@@ -492,7 +497,7 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
         result = Err(Handed::Question);
     }
     let said = &pending.said;
-    match spoken(result, &command, said) {
+    match spoken(result, &command, said, needs_model(&host)) {
         Ok((step, card)) => {
             // A notice ("no task matches") is the end of the command.
             if matches!(step, Step::Notice(_)) {
@@ -524,11 +529,12 @@ fn spoken(
     found: Result<Option<(Step, Option<CommandView>)>, Handed>,
     command: &Command,
     said: &Said,
+    needs_model: bool,
 ) -> Result<(Step, Option<CommandView>), Handed> {
     match found? {
         Some(found) => Ok(found),
         None => {
-            let (step, card) = unclear(command.clone(), said.clone());
+            let (step, card) = unclear(command.clone(), said.clone(), needs_model);
             Ok((step, Some(card)))
         }
     }
@@ -1698,8 +1704,9 @@ fn tried(
     command: &Command,
     said: &Said,
     open: &[Task],
+    needs_model: bool,
 ) -> Tried {
-    match spoken(found, command, said) {
+    match spoken(found, command, said, needs_model) {
         Ok(found) => match for_retry(Some(found), open, false) {
             Retried::Card(card) => Tried::Card(card),
             Retried::Ended(end, why) => Tried::Ended(end, why),
@@ -1742,7 +1749,7 @@ async fn try_again(app: &AppHandle, command: Command, said: Said) -> Option<(Ste
         },
         _ => Vec::new(),
     };
-    let tried = tried(found, &command, &said, &open);
+    let tried = tried(found, &command, &said, &open, needs_model(app));
     if !crate::runtime::card_still_shown(app, shown) {
         said.steps
             .push("Trying again was dismissed: nothing was done".to_owned());
@@ -2249,13 +2256,18 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
 
 /// The "didn't understand" card (R-23 as amended 5 December 2026): the words as heard, as its
 /// quiet line (the note: secondary colour, cut at the card's width; style coordinator), Try
-/// again (↵) and Paste as text (⌘↵), which pastes only when asked.
-fn unclear(command: Command, said: Said) -> (Step, CommandView) {
+/// again (↵) and Paste as text (⌘↵), which pastes only when asked. With "Let Hyper work things
+/// out" on and no model for it, it names the setting (spec 922, R-7).
+fn unclear(command: Command, said: Said, needs_model: bool) -> (Step, CommandView) {
+    let setting = "\u{201c}Let Hyper work things out\u{201d} has no model yet";
     let view = CommandView {
         serial: 0,
         step: CommandStep::Confirm,
         title: "Didn\u{2019}t understand".to_owned(),
-        lines: vec![],
+        lines: needs_model
+            .then(|| setting.to_owned())
+            .into_iter()
+            .collect(),
         options: vec![],
         main: Some("Try again".to_owned()),
         second: Some("Paste as text".to_owned()),
@@ -2921,7 +2933,7 @@ mod tests {
         let command = spoken_command();
         let mut heard = said(Some(7));
         heard.words = command.words.clone();
-        let Ok((step, Some(card))) = spoken(Ok(None), &command, &heard) else {
+        let Ok((step, Some(card))) = spoken(Ok(None), &command, &heard, false) else {
             panic!("no card for words not understood");
         };
         let Step::Unclear {
@@ -2957,17 +2969,48 @@ mod tests {
         // A card, a question and a failure pass through unchanged.
         let (notice_step, notice_view) = notice_for(Some(&heard), "No task", "");
         assert!(matches!(
-            spoken(Ok(Some((notice_step, Some(notice_view)))), &command, &heard),
+            spoken(
+                Ok(Some((notice_step, Some(notice_view)))),
+                &command,
+                &heard,
+                false
+            ),
             Ok((Step::Notice(_), Some(_)))
         ));
         assert!(matches!(
-            spoken(Err(Handed::Question), &command, &heard),
+            spoken(Err(Handed::Question), &command, &heard, false),
             Err(Handed::Question)
         ));
         assert!(matches!(
-            spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard),
+            spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard, false),
             Err(Handed::Failed(m)) if m == "Groq: offline"
         ));
+    }
+
+    /// Spec 922 AC-13 (R-7): with "Let Hyper work things out" on and no fit model, the "didn't
+    /// understand" card names the setting, and the rest of it stays; with a fit model, or the
+    /// switch off, it is today's.
+    #[test]
+    fn spec922_words_not_understood_name_the_setting() {
+        let command = spoken_command();
+        let heard = said(Some(7));
+        let card = |needs_model| match spoken(Ok(None), &command, &heard, needs_model) {
+            Ok((_, Some(card))) => card,
+            _ => panic!("no card"),
+        };
+        let named = card(true);
+        assert_eq!(
+            named.lines,
+            ["\u{201c}Let Hyper work things out\u{201d} has no model yet"]
+        );
+        assert!(named.lines[0].chars().count() <= 46, "one line of the card");
+        assert_eq!(
+            CommandView {
+                lines: vec![],
+                ..named
+            },
+            card(false)
+        );
     }
 
     /// #539 AC-2 (reviews of #539): Try again never writes: a change that would save at once
@@ -2989,11 +3032,11 @@ mod tests {
             lines: vec![],
         };
         assert!(matches!(
-            card(tried(Ok(Some((apply, None))), &command, &heard, &[])),
+            card(tried(Ok(Some((apply, None))), &command, &heard, &[], false)),
             Step::Confirm { .. }
         ));
         assert!(matches!(
-            card(tried(Ok(None), &command, &heard, &[])),
+            card(tried(Ok(None), &command, &heard, &[], false)),
             Step::Unclear { .. }
         ));
         let ticket = Step::Ticket {
@@ -3002,14 +3045,20 @@ mod tests {
         };
         let view = ticket_card(&ticket_plan(), &heard);
         assert!(matches!(
-            card(tried(Ok(Some((ticket, Some(view)))), &command, &heard, &[])),
+            card(tried(
+                Ok(Some((ticket, Some(view)))),
+                &command,
+                &heard,
+                &[],
+                false
+            )),
             Step::Ticket { .. }
         ));
         let offline = Step::Offline {
             task: task_actions::offline("check the mark", 0, date!(2026 - 12 - 05)),
             said: heard.clone(),
         };
-        let ends = |found| match tried(found, &command, &heard, &[]) {
+        let ends = |found| match tried(found, &command, &heard, &[], false) {
             Tried::Ended(end, _) => end,
             Tried::Card(_) => panic!("a card"),
         };
@@ -3028,7 +3077,7 @@ mod tests {
     #[test]
     fn the_unclear_card_ends_dropped_whichever_way_it_goes() {
         use hyperme_platform::history::CommandOutcome as O;
-        let unclear_step = || unclear(spoken_command(), said(Some(7))).0;
+        let unclear_step = || unclear(spoken_command(), said(Some(7)), false).0;
         assert!(matches!(
             pasting(unclear_step()),
             Ok((_, Some(End::Dropped)))

@@ -367,7 +367,8 @@ opens and focus stays where it was.
 
 - **Route first.** Before anything happens the pill names the route: "Dictation", "Question" or
   "Action". A dictation that became a command goes back to plain text with one key (⌘Z).
-- **Answer card.** Up to four lines of answer and the source, if there is one. Esc closes it.
+- **Answer card.** Up to four lines of answer and the source, if there is one. When Hyper works
+  something out, its steps show first, then up to three things the answer used. Esc closes it.
   ↵ copies the answer, ⌘↵ pastes it at the cursor.
 - **Preview card.** What will be created or sent, laid out the way the destination shows it (a
   GitHub issue looks like an issue). **↵ does it, Esc cancels, ⌘K opens more actions** (edit,

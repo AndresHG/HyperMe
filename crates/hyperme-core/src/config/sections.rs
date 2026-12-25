@@ -376,6 +376,21 @@ pub struct AgentModel {
     pub prices: crate::cost::TokenPrices,
 }
 
+/// "Let Hyper work things out" in Settings and Privacy (spec 922, R-4, R-7, R-18): who gets what
+/// Hyper reads, and why the switch would do nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentView {
+    /// As people write it: "Anthropic". Empty, as `model` is, when nothing can reach one: no fit
+    /// model is set, or its provider has no key.
+    pub provider_name: String,
+    pub model: String,
+    /// A server on this Mac: nothing leaves it.
+    pub on_this_mac: bool,
+    /// Why a new request does not reach it; none when it does.
+    pub why_not: Option<String>,
+}
+
 /// `[commands]`: voice commands (specs/27-voice-commands).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Commands {
