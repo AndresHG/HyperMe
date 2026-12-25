@@ -37,11 +37,11 @@ Shipped with no step here, and why:
 ## What stops the release
 
 N-1, N-2, N-3 and N-5 were faults of the native panel, open when it was merged switched off (#1232).
-Each row is red by itself until its test passes on the candidate, so an exception for one never lifts
-another. Each is a criterion that failed, not an accepted limit: whether one may stay in 0.3.5 is the
-owner's decision, in the owner's own words in the candidate's record. #1330 fixes the four and turns the panel on. N-1's fault was also looked for in the motion
-recording of the code that will ship: with Reduce motion the hop shows in all 16 takes (run
-51696597885, 94e95fc).
+Each row is red by itself until its test passes on the candidate, so an exception for one never
+lifts another. Each is a criterion that failed, not an accepted limit: whether one may stay in 0.3.5
+is the owner's decision, in the owner's own words in the candidate's record. #1330 fixes the four
+and turns the panel on. N-1's fault was also looked for in the motion recording of the code that
+will ship: with Reduce motion the hop shows in all 16 takes (run 51696597885, 94e95fc).
 
 **N-6 is open, and 0.3.5 is not released before the owner has done it** (the coordinator,
 25 December 2026). To the question whether the full hop shows a flash, the design gate answered on
