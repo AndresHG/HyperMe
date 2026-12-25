@@ -519,6 +519,33 @@ fn one_that_waits_and_cannot_be_read() {
     );
 }
 
+/// AC-8b: of what was taken back before, the same words of another one and other words of the same one
+/// are other facts: they are not counted, and the log keeps them.
+#[test]
+fn others_taken_back_before_stay() {
+    let home = home();
+    for (text, about, words, change) in [
+        ("m1 Acme is there", "Acme", "is calm", "c1"),
+        ("m2 Ana Ruiz is there", "Ana Ruiz", "likes email", "c2"),
+    ] {
+        learns(&home, text, &[(about, words, false)], change);
+        let row = learned::list(&home.folder()).unwrap().remove(0);
+        learned::undo(&mut home.folder(), &row, at("2026-03-04T10:00:00.5Z")).unwrap();
+    }
+    let calm = [("Ana Ruiz", "is calm", false)];
+    learns(&home, "m3 Ana Ruiz is there", &calm, "c3");
+    let of = |id: &str| -> Vec<String> {
+        let lines = log(&home).into_iter();
+        lines.filter(|line| line.contains(id)).collect()
+    };
+    let before = [of("m100000000"), of("m200000000")];
+    assert!(before.iter().all(|lines| !lines.is_empty()));
+    let shown = plan(&home, "m300000000");
+    assert_eq!(shown.before, 0);
+    forgets(&home, &shown).unwrap();
+    assert_eq!([of("m100000000"), of("m200000000")], before);
+}
+
 /// AC-8a: the same words taken back before go too, also while the page of some other fact is away.
 #[test]
 fn taken_back_before_while_another_page_is_away() {
