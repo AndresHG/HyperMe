@@ -619,7 +619,10 @@ impl Asked {
             // One that fails goes on waiting, and the page offers Delete again.
             let _ = self.delete(id, || false, || delete(id));
         }
-        self.to_run(told)
+        // One just deleted waits no more, and has nothing left to run.
+        let mut run = self.to_run(told);
+        run.retain(|id| !over.contains(id));
+        run
     }
 }
 
