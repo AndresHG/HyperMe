@@ -559,6 +559,47 @@ fn a_closed_meeting_says_nothing_to_the_next() {
     rig.assert_kept(&second, 11_000, 12_000);
 }
 
+/// AC-9, R-16: the question about system sound is left open, and macOS answers the start once the
+/// meeting has closed. That stream is closed at once, and nothing of the meeting changes.
+#[test]
+fn a_late_start_is_closed() {
+    for end in ["stop", "lock", "hold"] {
+        let (mut rig, id) = Rig::recording("late-start");
+        rig.run(1_000);
+        rig.capture.act(Act::Wait);
+        rig.capture.act(Act::Lose(Side::Them));
+        rig.run(3_000);
+        let why = match end {
+            "stop" => {
+                rig.send(Input::Stop(id.clone()));
+                Why::Stopped
+            }
+            "lock" => {
+                rig.left(Left::Locked);
+                Why::MacLeft(Left::Locked)
+            }
+            _ => {
+                rig.calls(&[]);
+                rig.run(30_100);
+                Why::Unanswered
+            }
+        };
+        rig.assert_closed(why);
+        let kept = |rig: &Rig| {
+            let sound = [Side::Me, Side::Them].map(|side| rig.sound(&id, side));
+            (rig.files(&id), sound, rig.ended(&id), rig.capture.asked())
+        };
+        let before = kept(&rig);
+
+        rig.capture.act(Act::Answer);
+        assert_eq!(rig.capture.answered_late(), 1, "{end}");
+        rig.assert_closed(why);
+        rig.run(10_000);
+        rig.assert_closed(why);
+        assert!(kept(&rig) == before, "{end}");
+    }
+}
+
 /// R-7: a stream that does not close keeps the sign red, nothing of it is kept, and its deadline
 /// closes it.
 #[test]
@@ -575,13 +616,15 @@ fn the_sign_follows_the_streams() {
     rig.assert_kept(&id, 10_000, 12_000);
 }
 
-/// R-16: the loop hangs for 8 seconds. The streams close by themselves after 5, and open again
-/// when it is back, with everything in its place.
+/// AC-9, R-16: the loop hangs for 7 seconds. The streams close by themselves after 5, and open
+/// again when it is back, with everything in its place.
 #[test]
 fn a_hung_loop_closes_the_streams() {
     let (mut rig, id) = Rig::recording("hung");
     rig.run(2_000);
-    let news = rig.blocked(8_000);
+    let mut news = rig.blocked(4_900);
+    assert!(rig.capture.is_open());
+    news.extend(rig.blocked(2_100));
     assert!(!rig.capture.is_open());
     for news in news {
         rig.send(Input::Capture(news));
@@ -589,8 +632,8 @@ fn a_hung_loop_closes_the_streams() {
     rig.run(2_000);
     rig.send(Input::Stop(id.clone()));
     let me = rig.sound(&id, Side::Me);
-    assert_eq!(me.len(), 12_000 * 16);
-    assert!(me[10_000 * 16..] == said(Side::Me, 20_000, 22_000));
+    assert_eq!(me.len(), 11_000 * 16);
+    assert!(me[9_000 * 16..] == said(Side::Me, 19_000, 21_000));
     assert_eq!(rig.gaps(&id).len(), 2);
 }
 

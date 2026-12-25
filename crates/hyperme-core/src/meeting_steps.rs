@@ -88,7 +88,8 @@ pub trait MeetingReader: Send + Sync {
     fn ready(&self, language: &str) -> impl Future<Output = Result<bool, Error>> + Send;
 
     /// Reads one side to its end. `on_heard` gets each stretch once with its settled words, and
-    /// before that, from a reader for live text, as often as they change.
+    /// before that, from a reader for live text, as often as they change. An error's message is
+    /// kept and shown, so it holds no words of the meeting.
     fn read(
         &self,
         language: &str,
