@@ -107,8 +107,8 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
-    // 15 mail threads hidden by the quick panel's Not now (spec 1049).
-    assert_eq!(version, 15);
+    // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 meetings (spec 1293).
+    assert_eq!(version, 16);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -1073,7 +1073,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        15
+        16
     );
     // Migration 14 (#749) adds `closed_by_source`, last, as 0: every other value is unchanged.
     let after: Vec<_> = rows(&db)

@@ -216,6 +216,124 @@ const MIGRATIONS: &[&str] = &[
         mark        TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account, thread)
     ) WITHOUT ROWID;",
+    // 16: meetings (specs/1293-meetings, section 5; `meeting_store.rs`). The whole form at once,
+    // so that the knowledge base reads it with no migration. AUTOINCREMENT: an id that others
+    // point at is never used again. `erased`: 1 blanked when the user forgot it, 2 blank since it
+    // was read, over such a stretch. `owner_said`: a name in the words that is nobody on the list.
+    // `owner_by`: `user` when he made the line his. `left_out`: lines of the notes that the text
+    // does not hold.
+    // `meeting_sweep`: a row while deleted words may still be in the file's unused space.
+    // `IF NOT EXISTS`: as in 15. A later migration that makes `task` anew turns `foreign_keys` off
+    // first, or every `meeting_item.task` is lost.
+    "CREATE TABLE IF NOT EXISTS meeting (
+        id             TEXT    PRIMARY KEY,
+        started_ms     INTEGER NOT NULL,
+        utc_offset_min INTEGER NOT NULL,
+        ended_ms       INTEGER,
+        started_by     TEXT    NOT NULL,
+        language       TEXT    NOT NULL,
+        cleanup        TEXT    NOT NULL,
+        named_provider TEXT,
+        named_endpoint TEXT,
+        title          TEXT,
+        title_by       TEXT,
+        reading        INTEGER,
+        sound          TEXT    NOT NULL DEFAULT 'kept',
+        revision       INTEGER NOT NULL DEFAULT 0,
+        guests_partial INTEGER NOT NULL DEFAULT 0,
+        event_account  TEXT,
+        event_id       TEXT,
+        event_series   TEXT,
+        event_title    TEXT,
+        event_start    INTEGER,
+        event_end      INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS meeting_started ON meeting (started_ms);
+    CREATE TABLE IF NOT EXISTS meeting_person (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        meeting  TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,
+        name     TEXT,
+        address  TEXT,
+        is_user  INTEGER NOT NULL DEFAULT 0,
+        role     TEXT,
+        answer   TEXT,
+        presence TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS meeting_person_meeting ON meeting_person (meeting);
+    CREATE TABLE IF NOT EXISTS meeting_reading (
+        meeting  TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,
+        number   INTEGER NOT NULL,
+        language TEXT    NOT NULL,
+        model    TEXT    NOT NULL,
+        made_ms  INTEGER NOT NULL,
+        PRIMARY KEY (meeting, number)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS meeting_turn (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        meeting   TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,
+        reading   INTEGER NOT NULL,
+        position  INTEGER NOT NULL,
+        side      TEXT    NOT NULL,
+        speaker   TEXT,
+        start_ms  INTEGER NOT NULL,
+        end_ms    INTEGER NOT NULL,
+        language  TEXT    NOT NULL,
+        raw       TEXT    NOT NULL,
+        cleaned   TEXT,
+        corrected TEXT,
+        erased    INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS meeting_turn_reading ON meeting_turn (meeting, reading, start_ms);
+    CREATE TABLE IF NOT EXISTS meeting_item (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        meeting   TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,
+        kind      TEXT    NOT NULL,
+        text      TEXT    NOT NULL,
+        language  TEXT    NOT NULL,
+        owner     INTEGER REFERENCES meeting_person (id) ON DELETE SET NULL,
+        recipient INTEGER REFERENCES meeting_person (id) ON DELETE SET NULL,
+        owner_said     TEXT,
+        owner_by       TEXT,
+        recipient_said TEXT,
+        due_said  TEXT,
+        due_day   TEXT,
+        notes_run INTEGER NOT NULL,
+        state     TEXT    NOT NULL DEFAULT 'proposed',
+        task      INTEGER REFERENCES task (id) ON DELETE SET NULL,
+        ticket    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS meeting_item_meeting ON meeting_item (meeting);
+    CREATE INDEX IF NOT EXISTS meeting_item_task ON meeting_item (task);
+    CREATE INDEX IF NOT EXISTS meeting_item_owner ON meeting_item (owner);
+    CREATE INDEX IF NOT EXISTS meeting_item_recipient ON meeting_item (recipient);
+    CREATE TABLE IF NOT EXISTS meeting_quote (
+        id         INTEGER PRIMARY KEY,
+        item       INTEGER NOT NULL REFERENCES meeting_item (id) ON DELETE CASCADE,
+        turn       INTEGER NOT NULL REFERENCES meeting_turn (id) ON DELETE CASCADE,
+        words      TEXT,
+        words_from TEXT
+    );
+    CREATE INDEX IF NOT EXISTS meeting_quote_item ON meeting_quote (item);
+    CREATE INDEX IF NOT EXISTS meeting_quote_turn ON meeting_quote (turn);
+    CREATE TABLE IF NOT EXISTS meeting_step (
+        meeting          TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,
+        step             TEXT    NOT NULL,
+        state            TEXT    NOT NULL,
+        service          TEXT    NOT NULL DEFAULT '',
+        model            TEXT    NOT NULL DEFAULT '',
+        at_ms            INTEGER,
+        reading          INTEGER,
+        run              INTEGER NOT NULL DEFAULT 0,
+        from_older_words INTEGER NOT NULL DEFAULT 0,
+        by_itself        INTEGER NOT NULL DEFAULT 0,
+        left_out         INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (meeting, step)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS meeting_gone (
+        id         TEXT    PRIMARY KEY,
+        deleted_ms INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS meeting_sweep (id INTEGER PRIMARY KEY);",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -307,7 +425,7 @@ fn sql<T>(result: rusqlite::Result<T>) -> Result<T, TaskError> {
     result.map_err(store_error)
 }
 
-fn date_text(d: Date) -> String {
+pub(crate) fn date_text(d: Date) -> String {
     format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
 }
 
@@ -315,7 +433,7 @@ fn time_text(t: Time) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
-fn parse_date(text: &str) -> Result<Date, TaskError> {
+pub(crate) fn parse_date(text: &str) -> Result<Date, TaskError> {
     let bad = || store_error(format!("bad date {text:?}"));
     let mut parts = text.splitn(3, '-');
     let mut next = || parts.next().ok_or_else(bad);
@@ -477,7 +595,7 @@ fn exists(db: &Connection, id: TaskId) -> Result<(), TaskError> {
 }
 
 /// Inserts a task and its links. Every blocker must exist.
-fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
+pub(crate) fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
     for &blocker in &task.blocked_by {
         exists(tx, blocker)?;
     }
@@ -600,7 +718,7 @@ impl SqliteTaskStore {
         Ok(SqliteTaskStore { db: Mutex::new(db) })
     }
 
-    fn db(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 

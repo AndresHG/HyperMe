@@ -51,3 +51,6 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   alerts (spec 1291), each with its own rule on top. The plain part only; the macOS side is slice 1a-2.
 - `crates/hyperme-core/src/meeting.rs`: when a recording may start and every way it ends. The only place that makes a `Consent`. It is given
   events and the time and says what to do; it opens nothing. Slice 1c-2 puts streams and cards on it.
+- `crates/hyperme-core/src/meeting_store.rs` and `crates/hyperme-platform/src/meeting_store.rs`: what stays of a meeting, in the to-dos' database
+  (migration 16) with the sound beside it. A step saves only if the meeting has not changed since it began. Nothing in the app opens it yet; people,
+  notes and quotes have tables, and their functions come with the slices that write them.
