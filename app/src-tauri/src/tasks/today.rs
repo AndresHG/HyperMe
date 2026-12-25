@@ -449,11 +449,11 @@ pub async fn act(
 ) -> Result<(), String> {
     use hyperme_platform::task_store::DayCounter;
     let e = |e: hyperme_core::tasks::TaskError| e.to_string();
+    // A day the user gives ends the reminder (specs/1291-alerts, R-23).
     let day = |day: Date| TaskUpdate {
-        title: None,
-        notes: None,
         day: Some(Some(day)),
-        due: None,
+        remind: Some(None),
+        ..TaskUpdate::default()
     };
     match action {
         Act::Done | Act::Drop => {
@@ -489,9 +489,7 @@ pub async fn act(
                     id,
                     TaskUpdate {
                         title: Some(title.to_owned()),
-                        notes: None,
-                        day: None,
-                        due: None,
+                        ..TaskUpdate::default()
                     },
                 )
                 .await

@@ -197,7 +197,7 @@ fn agrees(ours: Said, model: &str) -> bool {
 }
 
 /// Lower case, accents folded (ñ kept), split at anything but letters, digits and `:`.
-fn tokens(text: &str) -> Vec<String> {
+pub(super) fn tokens(text: &str) -> Vec<String> {
     text.split(|c: char| !(c.is_alphanumeric() || c == ':'))
         .filter(|w| !w.is_empty())
         .map(dictionary::key)
@@ -226,6 +226,9 @@ pub enum Reading {
     /// "a la una"), and a bare hour from 1 to 6 with no "am", "pm" or part of the day is in the
     /// afternoon, as people book them: "lunch at one" is 13:00 (AC-13).
     Event,
+    /// When a to-do comes back (specs/1291-alerts, R-43): as an event, and a bare hour from 7 to
+    /// 12 with no day is the next one to come: "at 8" said at 14:00 is 20:00.
+    Reminder,
 }
 
 /// [`resolve`], with a bare hour read as `reading` says.
@@ -257,7 +260,11 @@ pub fn resolve_on(
     let tokens = tokens(words);
     let mut used = vec![false; tokens.len()];
     let day = day(&tokens, &mut used, rules.day_of(now))?;
-    let time = time_of(&tokens, &mut used, reading)?;
+    let clock = time_of(&tokens, &mut used, reading)?;
+    let (time, bare) = (
+        clock.as_ref().map(|c| c.time),
+        clock.is_some_and(|c| c.bare),
+    );
     let whole = tokens
         .iter()
         .zip(&used)
@@ -276,6 +283,7 @@ pub fn resolve_on(
             })
         }
         (Some(date), time) => Some(Said { date, time }),
+        (None, Some(t)) if bare && reading == Reading::Reminder => next_hour(now, t),
         // A time alone is today, or tomorrow once it has passed.
         (None, Some(t)) => Some(Said {
             date: if t > now.time() {
@@ -287,6 +295,18 @@ pub fn resolve_on(
         }),
         (None, None) => None,
     }
+}
+
+/// The first time after `now` that a clock with twelve hours shows `t`.
+fn next_hour(now: PrimitiveDateTime, t: Time) -> Option<Said> {
+    let first = now.date().with_hms(t.hour() % 12, t.minute(), 0).ok()?;
+    let next = (0..3)
+        .map(|halves| first + Duration::hours(12 * halves))
+        .find(|at| *at > now)?;
+    Some(Said {
+        date: next.date(),
+        time: Some(next.time()),
+    })
 }
 
 /// Marks `at..at + len` used.
@@ -426,10 +446,18 @@ enum Half {
     Pm,
 }
 
+/// A time said.
+struct Clock {
+    time: Time,
+    /// An hour from 7 to 12 with nothing that says which half of the day.
+    bare: bool,
+}
+
 /// The time said, if any: `Some(None)` for none, `None` when it is not understood (two times,
 /// an hour out of range).
-fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Option<Time>> {
+fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Option<Clock>> {
     let mut half = None;
+    let mut night = false;
     // A part of the day: "por la tarde", "de la mañana", "in the evening".
     for (phrase, h) in [
         (&["por", "la", "mañana"][..], Half::Am),
@@ -447,9 +475,10 @@ fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Opt
         {
             mark(used, at, phrase.len());
             half = Some(h);
+            night = matches!(*phrase.last()?, "noche" | "evening");
         }
     }
-    let mut found: Vec<Time> = Vec::new();
+    let mut found: Vec<Clock> = Vec::new();
     for i in 0..tokens.len() {
         if used[i] {
             continue;
@@ -457,13 +486,16 @@ fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Opt
         let t = tokens[i].as_str();
         if t == "noon" || t == "mediodia" {
             used[i] = true;
-            found.push(Time::from_hms(12, 0, 0).ok()?);
+            found.push(Clock {
+                time: Time::from_hms(12, 0, 0).ok()?,
+                bare: false,
+            });
             continue;
         }
         let after_marker = i > 0 && matches!(tokens[i - 1].as_str(), "at" | "las" | "la");
         // "once" is eleven only after "a las" or "la", never in "at once".
         let spanish_marker = i > 0 && matches!(tokens[i - 1].as_str(), "las" | "la");
-        let word_hour = (reading == Reading::Event && after_marker)
+        let word_hour = (reading != Reading::Task && after_marker)
             .then(|| hour_word(t))
             .flatten()
             .filter(|_| t != "once" || spanish_marker);
@@ -500,22 +532,36 @@ fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Opt
                 _ => {}
             }
         }
-        match said_half.or(half) {
+        // "12 de la mañana" is noon to some and midnight to others.
+        if reading == Reading::Reminder && half == Some(Half::Am) && hour == 12 {
+            return None;
+        }
+        let said_half = said_half.or(half);
+        // "05:30" is written as a clock shows it, so a reminder takes it as it is.
+        let as_shown = reading == Reading::Reminder && t.len() > 1 && t.starts_with('0');
+        let bare = said_half.is_none() && !as_shown && (7..=12).contains(&hour);
+        match said_half {
             Some(Half::Pm) if hour < 12 => hour += 12,
             // 12am is midnight, 12:30am half past it.
             Some(Half::Am) if hour == 12 => hour = 0,
             // An event "at 1" is at 13:00 (spec 232 AC-13).
-            None if reading == Reading::Event && (1..=6).contains(&hour) => hour += 12,
+            None if reading != Reading::Task && !as_shown && (1..=6).contains(&hour) => hour += 12,
             _ => {}
         }
         if minute > 59 || hour > 23 {
             return None;
         }
-        found.push(Time::from_hms(hour, minute, 0).ok()?);
+        // "Tonight at 12", "a la 1 de la noche": the night's end, and which day is not said.
+        if reading == Reading::Reminder && night && hour < 17 {
+            return None;
+        }
+        found.push(Clock {
+            time: Time::from_hms(hour, minute, 0).ok()?,
+            bare,
+        });
     }
-    match found.as_slice() {
-        [] => Some(None),
-        [one] => Some(Some(*one)),
+    match found.len() {
+        0 | 1 => Some(found.pop()),
         _ => None,
     }
 }

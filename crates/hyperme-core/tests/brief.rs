@@ -27,6 +27,7 @@ fn now() -> Now {
     Now {
         today: day(THU),
         day_began_ms: BEGAN,
+        now_ms: BEGAN,
         rules: DayRules::default(),
         morning_shown_ms: Some(MORNING_AT),
         today_seen_ms: None,

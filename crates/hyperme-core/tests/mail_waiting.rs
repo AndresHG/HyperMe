@@ -194,6 +194,7 @@ fn now() -> Now {
     Now {
         today: day(WED),
         day_began_ms: BEGAN,
+        now_ms: BEGAN,
         rules: DayRules::default(),
         morning_shown_ms: Some(BEGAN + 1),
         today_seen_ms: None,
