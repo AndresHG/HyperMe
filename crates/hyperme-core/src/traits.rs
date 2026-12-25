@@ -173,12 +173,13 @@ pub trait Inserter {
     /// returns its text, or `None` when the clipboard does not change within `wait`. The
     /// clipboard as it was before is kept: the next [`paste`](Self::paste) puts it back after
     /// pasting, or [`restore_clipboard`](Self::restore_clipboard) does (R-20). An inserter that
-    /// cannot copy answers `None`.
+    /// cannot copy answers `None`; an error means the copy was refused, which says nothing about
+    /// what is selected (#1498).
     fn copy_selection(
         &mut self,
         _wait: std::time::Duration,
-    ) -> impl Future<Output = Option<String>> + Send {
-        async { None }
+    ) -> impl Future<Output = Result<Option<String>, Error>> + Send {
+        async { Ok(None) }
     }
 
     /// Puts back the clipboard kept by [`copy_selection`](Self::copy_selection) when the edit

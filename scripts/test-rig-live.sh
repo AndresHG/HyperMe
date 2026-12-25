@@ -1442,6 +1442,36 @@ quitting 3 "#1390: no dictation on the clipboard is not measured" 'rm took.txt'
 quitting 3 "#1390: a quit as slow as the paste's own timer is not measured" 'echo 2100 > took.txt'
 quitting 1 "#1390: a slow quit that left the dictation is red" 'echo 2100 > took.txt; echo x > clip-after.txt'
 
+# #1498 AC-4: a dictation still being written when the app ends.
+ending() { # <want> <name> [setup]
+  local d="$scratch/s5-ending" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  for f in clip-before at-quit clip-after; do echo old > "$d/$f.txt"; done
+  echo 0 > "$d/code.txt"
+  echo "failed paste" > "$d/outcome.txt"
+  : > "$d/value.txt"
+  echo "failed with sound" > "$d/state.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  ending_pastes_nothing_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+ending 0 "#1498: nothing pasted at the end, the dictation kept as failed, is green"
+ending 1 "#1498: a paste while the app ends is red" 'echo "pasted " > outcome.txt; printf "Remind me." > value.txt'
+ending 1 "#1498: a copy while the app ends is red" 'echo "copied " > outcome.txt'
+ending 1 "#1498: words seen on the clipboard are red" ': > seen'
+ending 1 "#1498: words left on the clipboard are red" 'echo "Remind me." > clip-after.txt'
+ending 1 "#1498: words in the field are red" 'printf "Remind me." > value.txt'
+ending 1 "#1498: an unread field is red" 'rm value.txt'
+ending 1 "#1498: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
+ending 1 "#1498: a dictation not in History is red" ': > state.txt'
+ending 1 "#1498: a dictation kept without its sound is red" 'echo "failed without sound" > state.txt'
+ending 1 "#1498: an app that did not quit is red" 'rm code.txt'
+ending 3 "#1498: words that came before the quit are not measured" 'echo "Remind me." > at-quit.txt'
+ending 3 "#1498: no quit is not measured" 'rm at-quit.txt'
+ending 3 "#1498: a dictation that never reached the paste is not measured" ': > outcome.txt'
+ending 3 "#1498: a dictation that failed before the paste is not measured" 'echo "failed speech" > outcome.txt'
+
 
 # --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
 # flick_file <file> <dir 1|-1> <points a frame> <frames> [fault] [first key]: a list of rows 70 pt
@@ -1673,6 +1703,7 @@ verdict_for() {
     busy_app_gets_the_dictation) echo busy_app_paste_verdict ;;
     a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
+    ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;

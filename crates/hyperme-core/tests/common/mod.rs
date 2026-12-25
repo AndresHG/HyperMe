@@ -312,6 +312,8 @@ pub struct FakeInserter {
     pub log: Log,
     /// Spec 151, R-7: what the frontmost app copies on Cmd+C; `None` copies nothing.
     pub copies: Option<String>,
+    /// Every Cmd+C is refused, as once HyperMe is ending (#1498).
+    pub copy_refused: bool,
     /// Every paste fails, as when the paste shortcut cannot be sent.
     pub paste_fails: bool,
     /// Every paste only copies, as when the field it was meant for is gone (issue 561).
@@ -323,12 +325,15 @@ impl Inserter for FakeInserter {
         self.only_copies
     }
 
-    async fn copy_selection(&mut self, wait: Duration) -> Option<String> {
+    async fn copy_selection(&mut self, wait: Duration) -> Result<Option<String>, Error> {
         self.log.push("copy selection");
+        if self.copy_refused {
+            return Err(err(ErrorKind::Device, "HyperMe is ending"));
+        }
         if self.copies.is_none() {
             sleep(wait).await;
         }
-        self.copies.clone()
+        Ok(self.copies.clone())
     }
 
     fn restore_clipboard(&mut self) {
@@ -656,6 +661,8 @@ pub struct FakeEdits {
     pub selection: FakeSelection,
     /// What Cmd+C copies, for the copy fallback.
     pub copies: Option<String>,
+    /// Every Cmd+C is refused (#1498).
+    pub copy_refused: bool,
     /// Every paste fails.
     pub paste_fails: bool,
     /// Every paste only copies (issue 561).
@@ -673,6 +680,7 @@ impl FakeEdits {
         FakeEdits {
             selection,
             copies: None,
+            copy_refused: false,
             paste_fails: false,
             only_copies: false,
             questions: None,
@@ -997,6 +1005,7 @@ impl Harness {
             inserter: FakeInserter {
                 log: log.clone(),
                 copies: edits.as_ref().and_then(|e| e.copies.clone()),
+                copy_refused: edits.as_ref().is_some_and(|e| e.copy_refused),
                 paste_fails: edits.as_ref().is_some_and(|e| e.paste_fails),
                 only_copies: edits.as_ref().is_some_and(|e| e.only_copies),
             },

@@ -156,7 +156,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - The user's clipboard comes back 2 s after the ⌘V (`RESTORE_AFTER`), not 0.5 s: a busy app reads it
   late (once, 552 ms was seen), after the clipboard had changed ([#1390](https://github.com/AndresHG/hyperme/issues/1390)).
   Every paste goes through `paste::macos::inserter()`, which shares what is still to be put back:
-  an inserter of its own would take a dictation for the user's clipboard. A trace's "pasted" says
+  an inserter of its own would take a dictation for the user's clipboard. Once HyperMe is ending
+  (`put_back_now`) it pastes and copies nothing more; a dictation still being written is in History as
+  failed, with Retry, at the next start ([#1498](https://github.com/AndresHG/hyperme/issues/1498)). A trace's "pasted" says
   only that the ⌘V was sent.
 - Clips and transcripts of real speech never enter the repository; the harness's sets are
   synthetic or stay on the owner's Mac.

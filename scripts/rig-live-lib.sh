@@ -1125,6 +1125,37 @@ quit_restores_clipboard_verdict() {
   return "$bad"
 }
 
+# ending_pastes_nothing_verdict <folder> <text>: #1498 AC-4: the app asked to quit while a dictation
+# is still being written, its end held for some seconds, pastes and copies nothing: the fixture's
+# field stays empty, <text> is never on the clipboard, which holds what it held before, and the
+# next start has the dictation as failed, with its sound to retry (AC-3). <folder> holds clip-before.txt,
+# at-quit.txt and clip-after.txt (the clipboard), outcome.txt (the dictation's trace), code.txt (the
+# app's exit status, empty when it did not end), seen (only when <text> was on the clipboard),
+# value.txt and state.txt (its row after the next start). Not measured (3) when the words came
+# before the quit, or the dictation never got as far as the paste. Says each fault.
+ending_pastes_nothing_verdict() {
+  local d=$1 bad=0 got before
+  got=$(cat "$d/at-quit.txt" 2> /dev/null)
+  if [ -z "$got" ] || [ "$got" = "$2" ]; then echo "not measured: no quit before the dictation was written"; return 3; fi
+  got=$(cat "$d/code.txt" 2> /dev/null)
+  if [ "$got" != 0 ]; then echo "the app did not quit by itself (status '${got:-still running}')"; return 1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  case $got in
+    "failed paste") ;;
+    pasted* | copied*) echo "the dictation ended '${got% }' while the app was ending"; bad=1 ;;
+    *) echo "not measured: the dictation never got as far as the paste ('$got')"; return 3 ;;
+  esac
+  if [ -e "$d/seen" ]; then echo "the dictated words were on the clipboard while the app was ending"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read"; return 1; }
+  if [ -n "$got" ]; then echo "the fixture's field holds '$got'"; bad=1; fi
+  before=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$before" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$before" ]; then echo "the clipboard is not what the user had"; bad=1; fi
+  got=$(cat "$d/state.txt" 2> /dev/null)
+  if [ "$got" != "failed with sound" ]; then echo "after the next start the dictation is '$got' in History, not failed with its sound to retry"; bad=1; fi
+  return "$bad"
+}
+
 # panel_key_holds_paste_verdict <folder> <paste folder>: issue 561: with the rig saying the native
 # panel is key (`/rig/panels-key/native`), a dictation for the app is only copied: the fixture's
 # emptied field stays empty and the trace says `copied`. <folder> holds override and dictated

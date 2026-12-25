@@ -1781,6 +1781,61 @@ elif [ -n "${RIG_READER:-}" ]; then
   stop
   say "#   run 2e: the rig build's driver did not answer in 60 s (draft)"
 fi
+# #1498, a start of its own: the app is asked to quit while a dictation is still being written, and
+# its end takes 6 s (`exit_ms`), so the words are ready before it is over. Then a second start on
+# the same data, for what History has.
+ending="$work/ending"
+mkdir -p "$ending"
+data_dir="$ending/data"
+ending_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$ending/logs\"
+exit_ms = 6000
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 2500
+[cleanup]
+text = \"$cleaned\""
+if HYPERME_NO_WALKTHROUGH=1 start_app ending "$ending_scenario"; then
+  sleep "$SETTLED_S" # #1221
+  front
+  fx "clear"
+  printf 'rig-live ending %s' "$RANDOM$RANDOM" | pbcopy
+  pbpaste > "$ending/clip-before.txt" 2> /dev/null
+  rig_post /rig/press > "$ending/press.json"
+  # The key is held for 1.6 s and the words take 2.5 s more.
+  sleep 2.2
+  pbpaste > "$ending/at-quit.txt" 2> /dev/null
+  fx "quit-app $pid"
+  for _ in $(seq 300); do
+    if gone; then break; fi
+    if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then : > "$ending/seen"; fi
+    sleep 0.05
+  done
+  pbpaste > "$ending/clip-after.txt" 2> /dev/null
+  fx "value $ending/value.txt"
+  if gone; then
+    wait "$pid"
+    echo "$?" > "$ending/code.txt"
+    pid=""
+    session=""
+  fi
+  sql "SELECT outcome || ' ' || coalesce((SELECT json_extract(fields, '\$.error_kind') FROM span WHERE trace_id = trace.id AND parent IS NULL LIMIT 1), '') FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$ending/outcome.txt"
+  stop
+  if HYPERME_NO_WALKTHROUGH=1 start_app ending-again "$ending_scenario"; then
+    # Its sound counts when it holds more than the WAV's header: with that, History offers Retry.
+    # shellcheck disable=SC2329 # called through until_n
+    ended_row() {
+      sql "SELECT state || CASE WHEN audio_bytes > 44 THEN ' with sound' ELSE ' without sound' END FROM dictations ORDER BY id DESC LIMIT 1" > "$ending/state.txt"
+      grep -q '^failed' "$ending/state.txt"
+    }
+    until_n 10 ended_row || true
+  else
+    say "#   run 2e: the second start on the ended app's data did not answer in 60 s"
+  fi
+else
+  say "#   run 2e: the rig build's driver did not answer in 60 s (ending)"
+fi
+stop
 data_dir=""
 fx "clear"
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
@@ -1797,6 +1852,7 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 report_check busy_app_gets_the_dictation busy_app_paste_verdict "$ask_box/late" "$cleaned"
 report_check a_copy_after_a_dictation_is_kept copy_kept_verdict "$ask_box/copied"
 report_check quitting_puts_the_clipboard_back quit_restores_clipboard_verdict "$ask_box/quit"
+report_check ending_pastes_nothing ending_pastes_nothing_verdict "$ending" "$cleaned"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
