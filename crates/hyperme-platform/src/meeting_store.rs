@@ -510,6 +510,19 @@ impl MeetingStore for SqliteMeetingStore {
             .map_err(failed)
     }
 
+    fn left_to_do(&self) -> Result<Vec<MeetingId>, Error> {
+        self.tasks
+            .db()
+            .prepare(
+                "SELECT id FROM meeting m WHERE ended_ms IS NOT NULL AND EXISTS
+                    (SELECT 1 FROM meeting_step WHERE meeting = m.id AND by_itself
+                       AND state IN ('waiting', 'running', 'cut_off'))
+                 ORDER BY started_ms DESC, id",
+            )
+            .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect())
+            .map_err(failed)
+    }
+
     fn set_by_itself(&self, id: &MeetingId, step: Step, on: bool) -> Result<bool, Error> {
         self.write(|tx| {
             if on {
