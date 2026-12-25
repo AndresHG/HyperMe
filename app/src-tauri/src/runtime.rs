@@ -96,7 +96,8 @@ struct Shared {
     own: Option<pill::OwnCard>,
     /// Cards that would have risen on their own while the sheet was open, newest last (R-53).
     held: Vec<(pill::Card, pill::OwnCard)>,
-    /// The last key, click or pointer on the card, or when it was shown (spec 1291 R-6).
+    /// The last key, click or pointer on the card, or when it was shown (spec 1291 R-6). An alert in
+    /// its place leaves it be, so a card that is back after one cut short gives way again at once.
     card_touched: Instant,
     /// An edit's text whose place an alert took, back as it was once the panel is free (spec 1291
     /// R-6).
@@ -2016,7 +2017,10 @@ fn own_answered(app: &AppHandle, serial: Option<u64>) -> bool {
         Ok(own) => own,
         Err(up) => {
             crate::tasks::alert_left(app, &up.keys, hyperme_core::alerts::State::Answered);
-            lock(app).own.take_if(|own| own.alert.as_ref() == Some(&up))
+            let mut shared = lock(app);
+            // The user is there: what comes back in its place has its 2 minutes again (R-6).
+            shared.card_touched = Instant::now();
+            shared.own.take_if(|own| own.alert.as_ref() == Some(&up))
         }
     };
     // The alert has no mark of its own; the morning card has, beside its to-dos' (R-12).
@@ -2259,7 +2263,12 @@ fn show_card_as(
         };
         if !update {
             shared.question_card = question;
-            shared.card_touched = Instant::now();
+            let text = !is_alert && shared.gave_way.take_if(|text| *text == card).is_some();
+            let draft = matches!(&card, pill::Card::Command(view)
+                if shared.restoring.as_ref().is_some_and(|(serial, _)| *serial == view.serial));
+            if !is_alert && !text && !draft {
+                shared.card_touched = Instant::now();
+            }
             // An edit's text gives its place to the alert, and is back whole after it (spec 1291
             // R-6): kept until the show that brings it back, so nothing in between loses it.
             if is_alert && shared.card.card().is_some_and(pill::Card::is_text) {
@@ -2276,7 +2285,6 @@ fn show_card_as(
                 };
                 shared.held.push((card, own));
             }
-            let text = !is_alert && shared.gave_way.take_if(|text| *text == card).is_some();
             shared.came_back = text || shared.own.as_ref().is_some_and(|own| own.back);
         }
         shared.generation += 1;
@@ -3025,7 +3033,9 @@ fn join_meeting(app: &AppHandle, serial: Option<u64>) -> bool {
         let Some(joins) = up.and_then(|up| up.joins.as_mut()) else {
             return false;
         };
-        (std::mem::take(joins), link)
+        let joins = std::mem::take(joins);
+        shared.card_touched = Instant::now();
+        (joins, link)
     };
     if !joins.is_empty() {
         crate::tasks::alert_left(app, &joins, hyperme_core::alerts::State::Answered);
@@ -4933,7 +4943,7 @@ pub fn touch_sheet(app: &AppHandle) {
     let mut shared = lock(app);
     if crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)) {
         shared.sheet_touched = Instant::now();
-    } else {
+    } else if !shared.own.as_ref().is_some_and(pill::OwnCard::is_alert) {
         shared.card_touched = Instant::now();
     }
 }
