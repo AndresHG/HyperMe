@@ -463,6 +463,7 @@ pub mod mac {
     use std::cell::Cell;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
     use hyperme_platform::native_bubble::macos::NativeBubble;
     use hyperme_platform::native_bubble::{Bubble, Event};
@@ -546,16 +547,28 @@ pub mod mac {
         !awake().on()
     }
 
-    /// A lost notification does not silence every alert (spec 1291): one that thinks the user away
-    /// is set right by the Mac's own state. Not in a rig build, whose lock is pretend.
+    /// A lost notification does not silence every alert (spec 1291): an old absence is set right by
+    /// the Mac's own state. Not in a rig build, whose lock is pretend.
     pub fn check_away(app: &AppHandle) {
-        if !cfg!(feature = "rig")
-            && away()
-            && !presence::screen_locked()
-            && !presence::displays_asleep()
-        {
+        if cfg!(feature = "rig") || !away() {
+            return;
+        }
+        let quiet = last_event().map_or(Duration::MAX, |at| at.elapsed());
+        if hyper_signals::missed_the_return(
+            quiet,
+            presence::screen_locked(),
+            presence::displays_asleep(),
+        ) {
             somebody_there(app);
         }
+    }
+
+    /// When the last presence event came.
+    fn last_event() -> std::sync::MutexGuard<'static, Option<Instant>> {
+        static LAST_EVENT: Mutex<Option<Instant>> = Mutex::new(None);
+        LAST_EVENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn awake() -> std::sync::MutexGuard<'static, Awake> {
@@ -591,6 +604,8 @@ pub mod mac {
     }
 
     fn saw(app: &AppHandle, event: PresenceEvent) {
+        // Before the answer changes: whoever it wakes must not find the event old.
+        *last_event() = Some(Instant::now());
         if awake().event(event).is_some() {
             send_awake(app);
         }
