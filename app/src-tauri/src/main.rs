@@ -449,6 +449,9 @@ fn main() {
 pub(crate) const PAUSE_ALERTS_ID: &str = "pause-alerts";
 #[cfg(target_os = "macos")]
 pub(crate) const PAUSE_ALERTS: &str = "Pause alerts for 1 hour";
+/// The same line while a pause runs.
+#[cfg(target_os = "macos")]
+pub(crate) const RESUME_ALERTS: &str = "Resume alerts";
 
 /// The menu items whose text or state changes while the app runs, and the whole menu, which the
 /// bubble's right-click shows too (spec 391, R-5).

@@ -684,19 +684,14 @@ pub(crate) fn alerts_paused(app: &tauri::AppHandle) -> bool {
     tasks_on(app).is_ok_and(|tasks| tasks.alerts.paused(AppClock.now()).is_some())
 }
 
-/// The menu's "Pause alerts for 1 hour", or "Resume alerts" while it runs (specs/1291-alerts,
-/// R-61).
-pub(crate) fn pause_or_resume(app: &tauri::AppHandle) {
+/// The menu's "Pause alerts for 1 hour" was pressed, or "Resume alerts" (`resume`), as the line
+/// read then (specs/1291-alerts, R-61).
+pub(crate) fn pause_or_resume(app: &tauri::AppHandle, resume: bool) {
     let Ok(tasks) = tasks_on(app) else {
         return;
     };
-    let now = AppClock.now();
-    if tasks.alerts.paused(now).is_some() {
-        // Over now: [`keep_the_alert`] ends it as it does at its hour.
-        tasks.alerts.pause(now);
-    } else {
-        let until = now + hyperme_core::alerts::PAUSE;
-        tasks.alerts.pause(until);
+    // One resumed is over now: [`keep_the_alert`] ends it as it does at its hour.
+    if let Some(until) = tasks.alerts.pressed(resume, AppClock.now()) {
         let _ = tasks
             .commands
             .send(hyperme_core::scheduler::Command::Pause { until });
@@ -705,8 +700,8 @@ pub(crate) fn pause_or_resume(app: &tauri::AppHandle) {
     alerts_changed();
 }
 
-/// A pause ended: the menu says so, and what waited for it may show. The scheduler, which woke for
-/// its hour or is told now, shows the morning card and plans the alerts again.
+/// A pause ended: the menu says so, and the scheduler, which woke for its hour or is told now,
+/// shows the morning card and plans the alerts again.
 fn pause_ended(app: &tauri::AppHandle) {
     crate::runtime::show_pause(app);
     if let Ok(tasks) = tasks_on(app) {
@@ -720,7 +715,6 @@ fn pause_ended(app: &tauri::AppHandle) {
                 .send(hyperme_core::scheduler::Command::Pause { until });
         }
     }
-    crate::runtime::rise_held_when_free(app);
 }
 
 /// Something the alert depends on changed: the plan, who is there, what is on the panel, a
@@ -743,10 +737,16 @@ async fn keep_the_alert(app: tauri::AppHandle, alerts: Arc<Alerts>) {
             }
             None => ALERTS_CHANGED.notified().await,
         }
-        if alerts.pause_over(AppClock.now()) {
+        let resumed = alerts.pause_over(AppClock.now());
+        if resumed {
             pause_ended(&app);
         }
         again = crate::runtime::say_alert(&app, &alerts);
+        // After the alert: a card in its place first could keep a meeting's Join back (R-6). With
+        // one up they rise when it goes.
+        if resumed {
+            crate::runtime::rise_held_when_free(&app);
+        }
     }
 }
 

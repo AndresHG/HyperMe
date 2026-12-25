@@ -85,6 +85,21 @@ impl Alerts {
         self.keep_pause(Some(until));
     }
 
+    /// The menu's line was pressed as "Resume alerts" (`resume`), which only ever ends a pause, or
+    /// as "Pause alerts for 1 hour": when the pause it started ends. By what the line said, not by
+    /// the time of the click, which may come just after the pause ended.
+    pub fn pressed(&self, resume: bool, now: UtcDateTime) -> Option<UtcDateTime> {
+        if resume {
+            if self.paused(now).is_some() {
+                self.pause(now);
+            }
+            return None;
+        }
+        let until = now + alerts::PAUSE;
+        self.pause(until);
+        Some(until)
+    }
+
     /// When the pause that runs at `now` ends; `None` with none running.
     pub fn paused(&self, now: UtcDateTime) -> Option<UtcDateTime> {
         self.until().filter(|until| alerts::paused(*until, now))

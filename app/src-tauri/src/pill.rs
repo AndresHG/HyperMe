@@ -2032,6 +2032,21 @@ impl OwnCard {
     }
 }
 
+/// Takes out the held cards that are free to rise, and leaves those that wait for a pause of the
+/// alerts, `paused` while it runs (spec 1291 R-61). Dropped, what is taken does not rise later.
+pub fn take_held<C>(held: &mut Vec<(C, OwnCard)>, paused: bool) -> Vec<(C, OwnCard)> {
+    let (waits, free) = std::mem::take(held)
+        .into_iter()
+        .partition(|(_, own)| paused && own.waits_for_the_pause());
+    *held = waits;
+    free
+}
+
+/// Whether [`take_held`] would take any.
+pub fn any_held<C>(held: &[(C, OwnCard)], paused: bool) -> bool {
+    (held.iter()).any(|(_, own)| !(paused && own.waits_for_the_pause()))
+}
+
 /// R-53 (review of PR 535): which held card rises when the sheet closes: the newest that still
 /// applies. Its mark still waits (`missed`: a look at Today ends it,
 /// its item then shown), and a connector's alert only while `needs_ok` still lists its account
@@ -5042,6 +5057,28 @@ mod own_card_tests {
         let seen = |_: &str| false;
         assert_eq!(held_rises(held(&cards[..1]), seen, all), None, "seen");
         assert!(held_rises::<usize>(Vec::new(), all, all).is_none());
+    }
+
+    /// Spec 1291 AC-31 (R-61): while alerts are paused only a missing permission counts as held, so
+    /// it rises and nothing else keeps a dictation's message back; the others are there after.
+    #[test]
+    fn a_pause_keeps_the_held_cards_that_wait_for_it() {
+        use super::{any_held, take_held};
+        let permission = OwnCard::alert(crate::permission_notice::CARD_KEY);
+        let mut held = vec![
+            (0, OwnCard::morning(Vec::new())),
+            (1, permission),
+            (2, OwnCard::alert("job:sync")),
+        ];
+        let which = |cards: Vec<(usize, OwnCard)>| -> Vec<usize> {
+            cards.into_iter().map(|(i, _)| i).collect()
+        };
+        assert!(any_held(&held, true));
+        assert_eq!(which(take_held(&mut held, true)), [1]);
+        assert!(!any_held(&held, true));
+        assert!(any_held(&held, false));
+        assert_eq!(which(take_held(&mut held, false)), [0, 2]);
+        assert!(held.is_empty());
     }
 
     /// Spec 1291 R-10: an alert with an "Also" line is one line taller.

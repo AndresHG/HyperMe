@@ -1229,9 +1229,13 @@ fn a_pause_holds_an_alert_until_it_ends() {
     assert!(!alerts.pause_over(local(FRI, 16, 45)), "said once");
     assert_eq!(store.pause_until(), Ok(None));
 
-    alerts.pause(local(FRI, 17, 0) + PAUSE);
-    alerts.pause(local(FRI, 17, 1));
-    assert!(alerts.pause_over(local(FRI, 17, 1)), "Resume");
+    // The menu's line does what it said: a Resume that comes as the pause ends starts no other.
+    let at = |minute| local(FRI, 17, minute);
+    assert_eq!(alerts.pressed(false, at(0)), Some(at(0) + PAUSE));
+    assert_eq!(alerts.pressed(true, at(1)), None);
+    assert!(alerts.pause_over(at(1)), "Resume");
+    assert_eq!(alerts.pressed(true, at(2)), None);
+    assert_eq!(alerts.paused(at(2)), None, "already over");
 }
 
 /// Spec 1291, AC-1 (R-2), and "costly failure": answered at the first, a to-do is silent at its
@@ -1405,7 +1409,7 @@ fn the_connectors_share_the_schedulers_store() {
         commands,
         store: store.clone(),
         alerts: Arc::new(Alerts::new(store.clone())),
-        rules: DayRules::default(),
+        rules: Mutex::default(),
         on: true,
     });
     let shared = shared_store(app.handle()).expect("the managed store");
@@ -1434,7 +1438,7 @@ fn daily_tasks_refuse_while_off() {
             commands,
             store: store.clone(),
             alerts: Arc::new(Alerts::new(store.clone())),
-            rules: DayRules::default(),
+            rules: Mutex::default(),
             on,
         });
         assert!(shared_store(app.handle()).is_some());

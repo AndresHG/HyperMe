@@ -1552,7 +1552,7 @@ pub(crate) fn show_pause(app: &AppHandle) {
         if let Some(item) = item.as_menuitem() {
             let paused = crate::tasks::alerts_paused(&handle);
             let _ = item.set_text(if paused {
-                "Resume alerts"
+                crate::RESUME_ALERTS
             } else {
                 crate::PAUSE_ALERTS
             });
@@ -1605,6 +1605,7 @@ fn card_replaced(shared: &mut Shared) -> bool {
 /// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
 /// set when it showed, so what follows acts on this view and no later one (review of PR 446).
 fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> Option<u64> {
+    let paused = crate::tasks::alerts_paused(app);
     let (generation, was_pill, dropped, sheet_ended, keyboard_back, own) = {
         let mut shared = lock(app);
         if !may(&shared) {
@@ -1633,9 +1634,10 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         }
         let own = shared.own.take();
         // A pill state in the sheet's place (a dictation): what was held has left its mark and
-        // does not rise later (review of PR 535).
+        // does not rise later (review of PR 535), but for what waits for the pause (spec 1291
+        // R-61).
         if sheet_ended {
-            shared.held.clear();
+            pill::take_held(&mut shared.held, paused);
         }
         (
             shared.generation,
@@ -2076,11 +2078,9 @@ fn own_answered(app: &AppHandle, serial: Option<u64>) -> bool {
 /// rises (`pill::held_rises`); the others stay as their marks. Call it last, after the panel's
 /// own work, so nothing hides the card it shows (review of PR 535).
 fn rise_held(app: &AppHandle) {
-    // The end of the pause asks again (specs/1291-alerts, R-61).
-    if crate::tasks::alerts_paused(app) {
-        return;
-    }
-    let held = std::mem::take(&mut lock(app).held);
+    // What waits for the pause stays: its end asks again (specs/1291-alerts, R-61).
+    let paused = crate::tasks::alerts_paused(app);
+    let held = pill::take_held(&mut lock(app).held, paused);
     if held.is_empty() {
         return;
     }
@@ -2237,8 +2237,8 @@ fn show_card_as(
     shown: impl FnOnce(u64),
 ) -> CardFate {
     // Spec 1291 R-61: what rises on its own waits for the pause of the alerts.
-    let paused = own.as_ref().is_some_and(pill::OwnCard::waits_for_the_pause)
-        && crate::tasks::alerts_paused(app);
+    let paused = crate::tasks::alerts_paused(app);
+    let waits = paused && own.as_ref().is_some_and(pill::OwnCard::waits_for_the_pause);
     let generation = {
         let mut shared = lock(app);
         if !may(&shared) {
@@ -2261,7 +2261,7 @@ fn show_card_as(
         // Spec 1291 R-12: the morning card waits for an alert that names a meeting.
         let meeting = matches!(card, pill::Card::Morning(_))
             && (shared.own.as_ref()).is_some_and(pill::OwnCard::names_a_meeting);
-        let holds = holds || meeting || paused;
+        let holds = holds || meeting || waits;
         if let Some(own) = own.as_ref().filter(|_| holds && !is_alert && !update) {
             shared.held.push((card, own.clone()));
             return CardFate::Held;
@@ -2348,9 +2348,10 @@ fn show_card_as(
             }),
         );
         // A card in the sheet's place (a command from the ask box): what was held while the
-        // sheet was open has left its mark already and does not rise later (review of PR 535).
+        // sheet was open has left its mark already and does not rise later (review of PR 535), but
+        // for what waits for the pause (spec 1291 R-61).
         if sheet_ended {
-            shared.held.clear();
+            pill::take_held(&mut shared.held, paused);
         }
         // Issue 561: an answer card a dictation left on screen, replaced now by another card.
         let answer_gone = if update {
@@ -4109,6 +4110,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     // for the sheet or a card a dictation left on screen (its message, a parked draft, a
     // fallback notice) rises once the panel is empty for good; a card held while the sheet was
     // open or a Draft showed or was parked rises once none is (spec 577 R-8f).
+    let paused = crate::tasks::alerts_paused(app);
     let freed = {
         let shared = lock(app);
         pill::panel_freed(
@@ -4118,7 +4120,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
             shared.panel.card_message.is_some() || shared.gave_way.is_some(),
             draft_parked(&shared),
             shared.fallback_notice.is_some(),
-            !shared.held.is_empty(),
+            pill::any_held(&shared.held, paused),
         )
     };
     match freed {
@@ -5578,7 +5580,15 @@ pub fn menu_action(app: &AppHandle, id: &str) {
             });
         }
         "settings" => crate::settings::open(app, "setup"),
-        crate::PAUSE_ALERTS_ID => crate::tasks::pause_or_resume(app),
+        // By what the line says: the pause may have ended while the menu was open.
+        crate::PAUSE_ALERTS_ID => {
+            let menu = tray_menu(app);
+            let item = menu.get(id);
+            let line = (item.as_ref().and_then(|item| item.as_menuitem()))
+                .and_then(|item| item.text().ok());
+            let resume = line.as_deref() == Some(crate::RESUME_ALERTS);
+            crate::tasks::pause_or_resume(app, resume);
+        }
         "reset-position" => crate::native_bubble::mac::reset_position(app),
         "open-home" => crate::home::open(app, "home"),
         "dictionary" => crate::home::open(app, "dictionary"),
