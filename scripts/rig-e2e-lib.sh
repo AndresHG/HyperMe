@@ -78,7 +78,7 @@ tests="$tests the_could_not_start_card_opens_advanced"
 # HYPERME_KNOWLEDGE on, in this order: the first makes the page the other two write on.
 tests="$tests remember_unknown_name remember_a_fact remember_something_private"
 # Spec 12 AC-57: a question in Chat teaches nothing with the switch off, and with it on puts a fact in
-# what waits; in the same start, in this order: the second turns it on and starts the app again.
+# what waits; in the same start, in this order: each starts the app again, the second with the switch.
 tests="$tests learning_is_off learn_from_a_question"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
@@ -1356,9 +1356,9 @@ learn_waiting() {
     "SELECT count(*) || ' ' || coalesce(sum(instr(body, '$1') > 0), 0) FROM fact WHERE change IS NULL" 2> /dev/null
 }
 learn_waits() { [ "$(learn_waiting "$LEARN_FACT")" = "1 1" ]; }
-# learn_config <config.toml>: turns learning on, from now, with a model of its own on the stand-in.
+# learn_config: all that learning needs but its switch, with a model of its own on the stand-in.
 learn_config() {
-  cat >> "$1" << EOF
+  cat >> "${data_dir:-$work/data}/config.toml" << EOF
 
 # Spec 12, AC-57 (scripts/rig-e2e-lib.sh, learn_config).
 [[providers.rig-cleanup.models]]
@@ -1373,17 +1373,26 @@ month_usd = 1.0
 [learning.model]
 provider = "rig-cleanup"
 model = "rig-learning"
-
-[learning.questions]
-since = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 EOF
 }
+# learn_switch: turns it on, from now.
+learn_switch() {
+  printf '\n[learning.questions]\nsince = "%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${data_dir:-$work/data}/config.toml"
+}
+# learn_restart <change>: starts the app again on the same folder, with that change to its config.
+learn_restart() {
+  keep_keychain knowledge
+  stop
+  "$1" && launch "$work/knowledge/scenario.toml"
+}
 
-# AC-57: with the switch off no model is asked for facts, well after the chat is quiet. That the wait
-# is long enough, learn_from_a_question shows.
+# AC-57: with only the switch missing no model is asked for facts, well after the chat is quiet. That
+# the wait is long enough and the rest is there, learn_from_a_question shows.
 learning_is_off() {
   local why="" sent
-  if ! learn_question "$LEARN_OFF"; then
+  if ! learn_restart learn_config; then
+    why="the app did not start again with learning's model"
+  elif ! learn_question "$LEARN_OFF"; then
     why="the question had no answer in Chat: $(pill_text)"
   else
     sleep $((LEARN_QUIET_S * 2))
@@ -1397,9 +1406,7 @@ learning_is_off() {
 # before; the fact waits, and no page has it.
 learn_from_a_question() {
   local why="" sent
-  keep_keychain knowledge
-  stop
-  if ! learn_config "$data_dir/config.toml" || ! launch "$work/knowledge/scenario.toml"; then
+  if ! learn_restart learn_switch; then
     why="the app did not start again with learning on"
   elif ! learn_question "$LEARN_FACT"; then
     why="the question had no answer in Chat: $(pill_text)"
@@ -1417,7 +1424,7 @@ learn_from_a_question() {
       why="the request has the answer"
     elif grep -qF "$LEARN_OFF" <<< "$sent"; then
       why="the request has a chat from before the switch"
-    elif grep -rqF "$LEARN_FACT" "$data_dir/Knowledge" 2> /dev/null; then
+    elif grep -rqF "$LEARN_FACT" "${data_dir:-$work/data}/Knowledge" 2> /dev/null; then
       why="a page has the fact before a yes"
     fi
   fi
