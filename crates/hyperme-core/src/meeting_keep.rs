@@ -10,7 +10,9 @@
 
 use serde::Deserialize;
 
-use crate::meeting_store::{Meeting, MeetingId, MeetingStore, Sound, Step, StepLine, StepState};
+use crate::meeting_store::{
+    Had, Meeting, MeetingId, MeetingStore, Sound, Step, StepLine, StepState,
+};
 use crate::traits::Error;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -18,8 +20,8 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// `[meetings] keep_sound`: when the sound of a meeting is deleted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 pub enum KeepSound {
-    /// When its notes are ready. A meeting that gets no notes, or whose reading found no words,
-    /// keeps its sound for 30 days.
+    /// When its notes are ready. A meeting that gets no notes, or where no words were found in the
+    /// sound of a side, keeps its sound for 30 days.
     #[serde(rename = "until-notes")]
     UntilNotes,
     #[serde(rename = "7-days")]
@@ -49,7 +51,10 @@ pub fn is_due(meeting: &Meeting, steps: &[StepLine], keep: KeepSound, now_ms: i6
         return false;
     }
     // An empty reading ends the notes as empty too, but it may have been in the wrong language.
+    // So may a side that had sound and gave no words: the page says that its sound is kept.
+    let no_words = meeting.sides.iter().any(|s| s.had == Had::SoundNoWords);
     let notes_ready = reading == Some(StepState::Done)
+        && !no_words
         && matches!(state(Step::Notes), Some(StepState::Done | StepState::Empty));
     let days = match keep {
         KeepSound::UntilNotes if notes_ready => return true,
@@ -97,7 +102,7 @@ fn delete_if_due(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meeting_store::{MeetingCleanup, NewMeeting, StartedBy};
+    use crate::meeting_store::{MeetingCleanup, NewMeeting, ReadSide, StartedBy, TurnSide};
     use KeepSound::{SevenDays, ThirtyDays, UntilNotes};
     use StepState::{CutOff, Done, Empty, Failed, Running, Waiting};
 
@@ -171,6 +176,38 @@ mod tests {
             let due = |at| is_due(&meeting(), &steps, UntilNotes, at);
             assert_eq!(due(END), at_once, "{read:?}, {notes:?}");
             assert!(due(END + 30 * DAY_MS), "{read:?}, {notes:?}");
+        }
+    }
+
+    /// 1356 AC-2: the notes are ready, but a side had sound and no words: it has 30 days.
+    #[test]
+    fn a_side_without_words_keeps_its_sound() {
+        let steps = [line(Step::Read, Done), line(Step::Notes, Done)];
+        for (had, at_once) in [
+            (Had::Words, true),
+            (Had::Silence, true),
+            (Had::NoFile, true),
+            (Had::SoundNoWords, false),
+        ] {
+            let meeting = Meeting {
+                sides: vec![
+                    ReadSide {
+                        side: TurnSide::Me,
+                        had: Had::Words,
+                    },
+                    ReadSide {
+                        side: TurnSide::Them,
+                        had,
+                    },
+                ],
+                ..meeting()
+            };
+            assert_eq!(
+                is_due(&meeting, &steps, UntilNotes, END),
+                at_once,
+                "{had:?}"
+            );
+            assert!(is_due(&meeting, &steps, UntilNotes, END + 30 * DAY_MS));
         }
     }
 
