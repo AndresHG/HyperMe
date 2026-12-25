@@ -384,14 +384,14 @@ expect 0 "AC-29: a run with a check missing ends its report non-zero" exit_line 
 expect 0 "AC-29: a run with every listed check ok ends its report '# exit 0'" exit_line "$scratch/checks.txt" "# exit 0"
 
 # Issue 960: every event the gesture helper posts has its modifier flags set on the line before,
-# to none or to one written-out mask (#1028's ⌘Tab), so a modifier left in the HID system state
+# to none or to written-out masks (#1028's ⌘Tab, #1493's ⇧⌥Space), so a modifier left in the HID system state
 # (the app's own ⌘V) never rides on a key or a click. Read from the source, which this Linux job cannot build.
-bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .maskX`) alone on the line before
+bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .maskX`, `= [.maskX, .maskY]`) alone on the line before
   awk '/^[[:space:]]*\/\// { prev = $0; next }
        /\.post[[:space:]]*\(|postToPid|CGEventPost|tapPostEvent/ {
          n++
          recv = $0; sub(/^[[:space:]]*/, "", recv); sub(/\??\.post.*/, "", recv)
-         want = "^[[:space:]]*" recv "\\??\\.flags = (\\[\\]|\\.mask[A-Za-z]+)$"
+         want = "^[[:space:]]*" recv "\\??\\.flags = (\\[\\]|\\.mask[A-Za-z]+|\\[\\.mask[A-Za-z]+(, \\.mask[A-Za-z]+)*\\])$"
          if (recv !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || prev !~ want) bad++
        }
        { prev = $0 }
@@ -436,6 +436,8 @@ expect 0 "#1028: flags taken from a variable are refused" refused 'event.flags =
 written() { printf '%b' "$1" > "$scratch/g.swift"; bare_posts "$scratch/g.swift"; }
 expect 0 "#1028: a written-out mask is allowed" written 'tab.flags = .maskCommand\ntab.post(tap: at)\n'
 expect 0 "issue 960: a post written another way is counted" refused 'event.flags = []\nevent.post(tap: at)\nCGEventPost(at, e)\n'
+expect 0 "#1493: written-out masks are allowed" written 'event.flags = [.maskShift, .maskAlternate]\nevent.post(tap: at)\n'
+expect 0 "#1493: a variable among the masks is refused" refused 'event.flags = [.maskShift, held]\nevent.post(tap: at)\n'
 # --- AC-8b-1: the soak -------------------------------------------------------------------------
 # soak_verdict <traced> <KiB at the 5th> <KiB at the 30th> <crash files>: 0 ok, 1 red, 3 not
 # measured (never green).
@@ -816,6 +818,12 @@ expect 1 "#1224: a real press with no press time is red" press_wait_verdict "170
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
 expect 1 "#1224: one press traced of two is red" press_wait_verdict "1700"
 expect 1 "#1224: waits not read are red" press_wait_verdict ""
+expect 0 "#1567: the selected text sent by a real shift-return is green" include_key_verdict "0 1 0"
+expect 1 "#1567: the selected text sent before the key is red" include_key_verdict "1 2 0"
+expect 1 "#1567: a key that sends nothing is red" include_key_verdict "0 0 0"
+expect 1 "#1567: a key the app in front gets too is red" include_key_verdict "0 1 1"
+expect 1 "#1567: requests not read are red" include_key_verdict " 0"
+expect 1 "#1567: no card is red" include_key_verdict ""
 
 expect 0 "#1061: Home fitted onto the display is green" home_on_screen_verdict "304 40 720 480 0 0 1024 768" "40 720 480"
 expect 1 "#1061: Home centred instead of moved the least is red" home_on_screen_verdict "152 144 720 480 0 0 1024 768" "40 720 480"
@@ -1230,6 +1238,7 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys
 # good_folder <check> <folder>: what a passing run 2e keeps for that check; each case breaks one
 # thing in a fresh copy.
 s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
+s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s secureinput=%s\n' "$1" "${2:-1}"; }
 good_folder() {
   local d=$2 n
   rm -rf "$d"
@@ -1273,6 +1282,26 @@ good_folder() {
       s5_state 1 1 4,0 4 > "$d/before.state"
       s5_state 1 1 5,0 5 > "$d/after.state"
       printf 'keydown code=0\n' > "$d/keys.txt"
+      ;;
+    held)
+      for n in held-caret held-selection held-click held-repeat held-secure; do
+        mkdir -p "$d/$n"
+        cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
+        echo yes > "$d/$n/gone"
+        printf aaa | tee "$d/$n/value-before.txt" > "$d/$n/value-after.txt"
+        : > "$d/$n/keys.txt"
+        printf 'keydown code=49\n' > "$d/$n/plain.txt"
+        echo '[{"what":"placed"},{"what":"closed"}]' > "$d/$n/panel-log.json"
+      done
+      mkdir -p "$d/held-base"
+      cp "$d/opened.jsonl" "$d/held-base/opened.jsonl"
+      s5_state 1 1 3,0 3 | tee "$d/held-caret/before.state" > "$d/held-caret/after.state"
+      s5_state 1 1 0,2 3 | tee "$d/held-selection/before.state" > "$d/held-selection/after.state"
+      s5_state 1 1 3,0 3 | tee "$d/held-click/before.state" > "$d/held-click/after.state"
+      s5_state 1 1 3,0 3 | tee "$d/held-repeat/before.state" > "$d/held-repeat/after.state"
+      printf 'keydown code=49\n' > "$d/held-caret/shift.txt"
+      echo no > "$d/held-caret/shift-panel"
+      s5_secure 3 | tee "$d/held-secure/before.state" > "$d/held-secure/after.state"
       ;;
     outside)
       echo yes > "$d/gone"
@@ -1359,6 +1388,34 @@ s5_case 1 "#1107: the letter after Esc not in the fixture's field is red" escape
 s5_case 1 "#1107: the fixture not key after Esc is red" escape panel_esc_back_verdict "s5_state 0 0 5,0 5 > after.state"
 s5_case 1 "#1107: an unread text length is red" escape panel_esc_back_verdict ': > before.state'
 s5_case 1 "#1107: the letter not received by the fixture is red" escape panel_esc_back_verdict ': > keys.txt'
+
+s5_case 0 "#1493: ⌥Space changes nothing in the fixture, with a caret and with a selection" held panel_shortcut_held_verdict
+s5_case 3 "#1493: no panel after ⌥Space is not measured" held panel_shortcut_held_verdict 'rm held-caret/opened.jsonl'
+s5_case 3 "#1493: nothing selected before is not measured" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-selection/before.state'
+s5_case 1 "#1493: a space bar that reached the fixture is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-caret/keys.txt"
+s5_case 1 "#1493: a space typed at the caret is red" held panel_shortcut_held_verdict "printf 'aaa ' > held-caret/value-after.txt"
+s5_case 1 "#1493: a selection replaced by the space is red" held panel_shortcut_held_verdict "printf ' a' > held-selection/value-after.txt"
+s5_case 1 "#1493: a selection lost is red" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-selection/after.state'
+s5_case 1 "#1493: a second ⌥Space that leaves the panel open is red" held panel_shortcut_held_verdict 'rm held-caret/gone'
+s5_case 1 "#1493: the fixture not key after it is red" held panel_shortcut_held_verdict 's5_state 1 0 3,0 3 > held-caret/after.state'
+s5_case 1 "#1493: no log of the fixture's keys is red" held panel_shortcut_held_verdict 'rm held-caret/keys.txt'
+s5_case 1 "#1493: a space bar that reached the fixture as ⌥Space closed the panel is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-click/keys.txt"
+s5_case 1 "#1493: a space left in the ask box is red" held panel_shortcut_held_verdict "echo '{\"id\":\"ask\",\"value\":\" \"}' > held-click/opened.jsonl"
+s5_case 1 "#1493: a space typed into the password is red" held panel_shortcut_held_verdict 's5_secure 4 > held-secure/after.state'
+s5_case 1 "#1493: the cursor gone from the password field is red" held panel_shortcut_held_verdict "sed 's/responder=secure/responder=none/' held-secure/before.state > held-secure/after.state"
+s5_case 3 "#1493: the password field without the cursor before is not measured" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-secure/before.state'
+s5_case 3 "#1493: no panel over the password field is not measured" held panel_shortcut_held_verdict 'rm held-secure/opened.jsonl'
+s5_case 1 "#1493: a repeat of the held key that reached the fixture is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-repeat/keys.txt"
+s5_case 3 "#1493: no panel after the held key is not measured" held panel_shortcut_held_verdict 'rm held-repeat/opened.jsonl'
+s5_case 1 "#1493: repeats of the held key typed in the ask box are red" held panel_shortcut_held_verdict "echo '{\"id\":\"ask\",\"value\":\" \"}' > held-repeat/opened.jsonl"
+s5_case 1 "#1493: ⇧⌥Space held back is red" held panel_shortcut_held_verdict ': > held-caret/shift.txt'
+s5_case 1 "#1493: ⇧⌥Space that opens the panel is red" held panel_shortcut_held_verdict 'echo yes > held-caret/shift-panel'
+s5_case 1 "#1493: a held key that opened and closed the panel again and again is red" held panel_shortcut_held_verdict "echo '[{\"what\":\"closed\"},{\"what\":\"closed\"}]' > held-repeat/panel-log.json"
+s5_case 1 "#1493: a panel log that was not read is red" held panel_shortcut_held_verdict ': > held-secure/panel-log.json'
+s5_case 1 "#1493: the same space in the ask box at every ⌥Space is red" held panel_shortcut_held_verdict "for n in caret selection click repeat secure; do echo '{\"id\":\"ask\",\"value\":\" \"}' > held-\$n/opened.jsonl; done"
+s5_case 3 "#1493: no panel to compare the ask box with is not measured" held panel_shortcut_held_verdict 'rm held-base/opened.jsonl'
+s5_case 3 "#1493: a password field where macOS still sends keys to listeners is not measured" held panel_shortcut_held_verdict 's5_secure 3 0 > held-secure/before.state'
+s5_case 1 "#1493: a plain space held back is red" held panel_shortcut_held_verdict ': > held-selection/plain.txt'
 
 s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict
 s5_case 3 "5.5: no panel opened is not measured" outside panel_click_outside_verdict 'rm opened.jsonl'
@@ -1503,6 +1560,36 @@ quitting 1 "#1390: an unread clipboard at the quit proves nothing" ': > clip-bef
 quitting 3 "#1390: no dictation on the clipboard is not measured" 'rm took.txt'
 quitting 3 "#1390: a quit as slow as the paste's own timer is not measured" 'echo 2100 > took.txt'
 quitting 1 "#1390: a slow quit that left the dictation is red" 'echo 2100 > took.txt; echo x > clip-after.txt'
+
+# #1498 AC-4: a dictation still being written when the app ends.
+ending() { # <want> <name> [setup]
+  local d="$scratch/s5-ending" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  for f in clip-before at-quit clip-after; do echo old > "$d/$f.txt"; done
+  echo 0 > "$d/code.txt"
+  echo "failed paste" > "$d/outcome.txt"
+  : > "$d/value.txt"
+  echo "failed with sound" > "$d/state.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  ending_pastes_nothing_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+ending 0 "#1498: nothing pasted at the end, the dictation kept as failed, is green"
+ending 1 "#1498: a paste while the app ends is red" 'echo "pasted " > outcome.txt; printf "Remind me." > value.txt'
+ending 1 "#1498: a copy while the app ends is red" 'echo "copied " > outcome.txt'
+ending 1 "#1498: words seen on the clipboard are red" ': > seen'
+ending 1 "#1498: words left on the clipboard are red" 'echo "Remind me." > clip-after.txt'
+ending 1 "#1498: words in the field are red" 'printf "Remind me." > value.txt'
+ending 1 "#1498: an unread field is red" 'rm value.txt'
+ending 1 "#1498: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
+ending 1 "#1498: a dictation not in History is red" ': > state.txt'
+ending 1 "#1498: a dictation kept without its sound is red" 'echo "failed without sound" > state.txt'
+ending 1 "#1498: an app that did not quit is red" 'rm code.txt'
+ending 3 "#1498: words that came before the quit are not measured" 'echo "Remind me." > at-quit.txt'
+ending 3 "#1498: no quit is not measured" 'rm at-quit.txt'
+ending 3 "#1498: a dictation that never reached the paste is not measured" ': > outcome.txt'
+ending 3 "#1498: a dictation that failed before the paste is not measured" 'echo "failed speech" > outcome.txt'
 
 
 # --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
@@ -1722,11 +1809,13 @@ verdict_for() {
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     a_real_key_press_is_timed) echo press_wait_verdict ;;
+    shift_return_includes_the_selected_text) echo include_key_verdict ;;
     closing_keys_lose_no_click) echo key_filter_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
+    panel_shortcut_is_held) echo panel_shortcut_held_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
     panel_click_outside_every_way) echo panel_outside_ways_verdict ;;
     panel_closes_and_opens_again) echo panel_again_verdict ;;
@@ -1737,6 +1826,7 @@ verdict_for() {
     a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
     ask_card_keys) echo ask_keys_verdict ;;
+    ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;

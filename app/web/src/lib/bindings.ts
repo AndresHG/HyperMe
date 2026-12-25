@@ -11,7 +11,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/**
-	 *  A click on the pill: Retry when it offers Retry (R-31); on the bead, Settings for now;
+	 *  A click on the pill: Retry when it offers Retry (R-31), or Undo (#1486); on the bead, Settings for now;
 	 *  nothing while hands-free, whose buttons have their own command; otherwise the state goes
 	 *  away.
 	 */
@@ -305,6 +305,8 @@ export const commands = {
 	cardSimilarOpen: (serial: number, index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_similar_open", { serial, index }, options),
 	/**  A command card's second button, or ⌘↵: Paste as text on a best guess (R-23). */
 	cardCommandSecond: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_second", { serial }, options),
+	/**  A command card's third button, or ⇧↵: Include the selected text (#1567). */
+	cardCommandThird: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_third", { serial }, options),
 	/**  A pick on a command's choice card, 1 to 3, by click or key (R-24). */
 	cardCommandPick: (serial: number, n: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_pick", { serial, n }, options),
 	settingsView: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("settings_view", undefined, options),
@@ -1165,6 +1167,8 @@ export type CommandCard_Deserialize = {
 	main?: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second?: string | null,
+	/**  The third button's words, on a row of its own: Include the selected text (#1567). */
+	third?: string | null,
 	/**
 	 *  The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
 	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
@@ -1224,6 +1228,8 @@ export type CommandCard_Serialize = {
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second: string | null,
+	/**  The third button's words, on a row of its own: Include the selected text (#1567). */
+	third: string | null,
 	/**
 	 *  The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
 	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
@@ -2855,7 +2861,7 @@ export type PillView = PillView_Serialize | PillView_Deserialize;
 /**  The look of one state, sent to the pill's page (`app/web/src/pill`) as an event. */
 export type PillView_Deserialize = {
 	/**
-	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `undo`, `notice`, `error` or `retry`,
 	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
 	 *  and colour from it.
 	 */
@@ -2871,7 +2877,7 @@ export type PillView_Deserialize = {
 /**  The look of one state, sent to the pill's page (`app/web/src/pill`) as an event. */
 export type PillView_Serialize = {
 	/**
-	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `undo`, `notice`, `error` or `retry`,
 	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
 	 *  and colour from it.
 	 */

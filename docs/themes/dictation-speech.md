@@ -23,6 +23,15 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   (`core::audio::Notch`); with the output muted it plays only when nothing else does. A USB
   headset that is one device for microphone and output always reads as in use, so its countdown is
   silent while muting is on.
+- Esc after the key is released can be undone for 3 s, the way Wispr Flow does it (the owner,
+  25 December 2026; [#1486](https://github.com/AndresHG/hyperme/issues/1486)): spec 25, R-6. The
+  cancelled dictation stays in History, as in Wispr Flow (the owner, 25 December 2026, by button,
+  asked whether one cancelled with Esc and not undone is kept there: "Sí, guárdalo";
+  [#1539](https://github.com/AndresHG/hyperme/issues/1539)); with History off it is deleted when
+  Undo is over. It has a slot of its own in the engine, so the menu's Retry never pastes it, and
+  Undo pastes only into the app it was dictated into, else it copies. In History it is a `failed`
+  row of `kind` 'cancelled', the first to go under the size limit, though not in its first minute. The engine ends the offer
+  3.5 s after the cancel, half a second after the pill, for a click on its last moment.
 - When the network is stuck for more than 10 s during a dictation, the recording goes on until the
   key is released, and then the pill says "Connection lost" with Retry, all the sound kept, even if
   the network came back meanwhile: he is never cut off in the middle of a sentence. Default and
@@ -124,6 +133,14 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   (`core::fallback::send_within`) is a dropped connection, for every provider: the recording goes
   on until the release, and then the fallback answers or the dictation fails with Retry. The wait
   after the release always ends: sending has 75 s and the length recorded, finishing 45 s and it.
+  A Retry sends all its sound from the start, so it has 75 s and twice the length for that
+  ([#1511](https://github.com/AndresHG/HyperMe/issues/1511)).
+- Sound and keys wait in one queue and are taken in their order
+  ([#1485](https://github.com/AndresHG/HyperMe/issues/1485)). It holds twice the longest length a user
+  can set, and sound never takes its last places, so a key always gets in. The longest length and a
+  failed session stop the microphone as soon as the loop runs and end the recording only when nothing
+  waits. The
+  level meter gets a copy from the engine and never stands between the microphone and the queue.
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
   the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at
@@ -168,8 +185,23 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - The user's clipboard comes back 2 s after the ⌘V (`RESTORE_AFTER`), not 0.5 s: a busy app reads it
   late (once, 552 ms was seen), after the clipboard had changed ([#1390](https://github.com/AndresHG/hyperme/issues/1390)).
   Every paste goes through `paste::macos::inserter()`, which shares what is still to be put back:
-  an inserter of its own would take a dictation for the user's clipboard. A trace's "pasted" says
+  an inserter of its own would take a dictation for the user's clipboard. Once HyperMe is ending
+  (`put_back_now`) it pastes and copies nothing more; a dictation still being written is in History as
+  failed, with Retry, at the next start ([#1498](https://github.com/AndresHG/hyperme/issues/1498)). A trace's "pasted" says
   only that the ⌘V was sent.
+- For the moment of a paste the words are on the clipboard for this Mac only (`Reach::ThisMac`,
+  macOS's own `CurrentHostOnly`), so that Universal Clipboard does not offer a dictation to the user's
+  iPhone. Words left there for the user (Copy, "Copied, not pasted") and their own clipboard put back
+  are ordinary copies: with contents for one Mac only, another project saw a paste on the iPhone
+  wait 18 s and come back empty. Not tried with HyperMe on two devices yet
+  ([#1467](https://github.com/AndresHG/hyperme/issues/1467)).
+- What the user had copied goes back with every type that has data, and for this Mac only if it
+  carries `org.nspasteboard.ConcealedType`, the mark password managers set (kept without data too).
+  An app that keeps a copy on this Mac without that mark, such as a private window in Chrome, cannot
+  be told apart: macOS does not say
+  ([#1473](https://github.com/AndresHG/hyperme/issues/1473)).
+- An app on Chromium 155 or 156 (Electron 45 too) can read a paste and drop it. How to tell that
+  from a fault of ours: [#1466](https://github.com/AndresHG/hyperme/issues/1466).
 - Clips and transcripts of real speech never enter the repository; the harness's sets are
   synthetic or stay on the owner's Mac.
 - A permission the dictation key needs is read once at launch and never on the key-down path

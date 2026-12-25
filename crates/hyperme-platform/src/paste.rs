@@ -17,16 +17,28 @@ use hyperme_core::traits::{Error, Inserter};
 /// One clipboard item: each of its types with its data.
 pub type Item = Vec<(String, Vec<u8>)>;
 
+/// Which of the user's devices may paste what HyperMe writes: macOS offers ordinary clipboard
+/// contents to the other ones nearby (Universal Clipboard).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Words that are there only for the moment of a paste, and a password put back.
+    ThisMac,
+    /// Words left there for the user, as anything they copy is.
+    Nearby,
+}
+
 /// The system clipboard.
 pub trait Pasteboard: Send + Sync + 'static {
     /// Goes up every time the clipboard's contents change.
     fn change_count(&self) -> i64;
     /// Every item on the clipboard, with all its types.
     fn save(&self) -> Vec<Item>;
-    /// Replaces the contents with `text`; returns the change count after the write.
-    fn write_text(&self, text: &str) -> Result<i64, Error>;
-    /// Replaces the contents with `items` (none leaves the clipboard empty).
-    fn restore(&self, items: &[Item]) -> Result<(), Error>;
+    /// Replaces the contents with `text`, for the devices `reach` says; returns the change count
+    /// after the write.
+    fn write_text(&self, text: &str, reach: Reach) -> Result<i64, Error>;
+    /// Replaces the contents with `items` (none leaves the clipboard empty), for the devices
+    /// `reach` says.
+    fn restore(&self, items: &[Item], reach: Reach) -> Result<(), Error>;
 }
 
 /// Sends the paste shortcut, and the copy shortcut, to the frontmost app.
@@ -55,6 +67,9 @@ fn plain_text(items: &[Item]) -> Option<String> {
 /// The plain-text type, `NSPasteboardTypeString`.
 pub const PLAIN_TEXT: &str = "public.utf8-plain-text";
 
+/// The type password managers add to what they copy (nspasteboard.org). It may hold no data.
+pub const CONCEALED: &str = "org.nspasteboard.ConcealedType";
+
 /// How often the copy fallback looks at the clipboard while it waits (spec 151, design.md).
 const COPY_POLL: Duration = Duration::from_millis(10);
 
@@ -77,6 +92,23 @@ struct State {
     /// A copy fallback that timed out, still watched for a late Cmd+C (spec 151, R-8): the
     /// generation it belongs to. Any write of ours cancels it, so ours is never undone.
     late: Option<u64>,
+    /// HyperMe is ending: nothing would put the user's clipboard back any more, so the clipboard
+    /// is left alone (#1498).
+    ending: bool,
+}
+
+impl State {
+    /// An error once HyperMe is ending. Asked under the lock of the write it guards, so a paste
+    /// is either put back by [`Restores::put_back_now`] or never made.
+    fn open(&self) -> Result<(), Error> {
+        if self.ending {
+            return Err(Error {
+                kind: hyperme_core::traits::ErrorKind::Device,
+                message: "HyperMe is ending".to_owned(),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// What HyperMe still has to put back on the clipboard. One for all inserters of one clipboard
@@ -97,13 +129,28 @@ impl Restores {
     }
 
     /// Puts the user's clipboard back at once, unless something else wrote to it since: HyperMe
-    /// is quitting, and the wait would end with it (#1390 AC-6).
+    /// is quitting, and the wait would end with it (#1390 AC-6). From here on HyperMe pastes and
+    /// copies nothing more, so call it only when it ends: a dictation still being written stays
+    /// in History, to retry (#1498).
     pub fn put_back_now(&self, board: &impl Pasteboard) {
         let mut state = self.lock();
+        state.ending = true;
         // A watch for a late copy would take this for one.
         state.late = None;
         put_back(state.pending.take(), board);
     }
+}
+
+/// Gives the user back what they had copied. macOS does not say whether their app kept it on this
+/// Mac, so a password, known by its mark, goes back for this Mac only (#1473).
+fn give_back(items: &[Item], board: &impl Pasteboard) {
+    let concealed = items.iter().flatten().any(|(kind, _)| kind == CONCEALED);
+    let reach = if concealed {
+        Reach::ThisMac
+    } else {
+        Reach::Nearby
+    };
+    let _ = board.restore(items, reach);
 }
 
 /// AC-13: if anything else wrote to the clipboard, it is left alone.
@@ -111,7 +158,7 @@ fn put_back(pending: Option<Pending>, board: &impl Pasteboard) {
     if let Some(p) = pending
         && board.change_count() == p.ours
     {
-        let _ = board.restore(&p.saved);
+        give_back(&p.saved, board);
     }
 }
 
@@ -163,11 +210,12 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
     }
 
     /// Spec 151, R-7, R-8: the copy fallback. See [`Inserter::copy_selection`].
-    async fn copy_now(&mut self, wait: Duration) -> Option<String> {
+    async fn copy_now(&mut self, wait: Duration) -> Result<Option<String>, Error> {
         // Taken over from an earlier paste still waiting: its timer firing now would pass for
         // the app's copy, and the user's clipboard for the selection (#1390 AC-5).
-        let (saved, before, generation, earlier) = {
+        let (saved, before, generation, earlier, sent) = {
             let mut state = self.restores.lock();
+            state.open()?;
             state.late = None;
             state.generation += 1;
             let before = self.board.change_count();
@@ -181,17 +229,22 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 generation: state.generation,
                 due: None,
             });
-            (saved, before, state.generation, earlier)
+            // Under the lock, so it never goes out after the end began (#1498).
+            let sent = self.keys.copy_shortcut().is_ok();
+            (saved, before, state.generation, earlier, sent)
         };
-        let sent = self.keys.copy_shortcut().is_ok();
         let until = Instant::now() + wait;
         while sent && self.board.change_count() == before && Instant::now() < until {
             tokio::time::sleep(COPY_POLL).await;
         }
 
         let mut state = self.restores.lock();
-        // Another paste of HyperMe's came meanwhile: the clipboard is its own now.
-        let pending = state.pending.take_if(|p| p.generation == generation)?;
+        let Some(pending) = state.pending.take_if(|p| p.generation == generation) else {
+            // The end began meanwhile, which is a refusal (#1498), or another paste of
+            // HyperMe's came: the clipboard is its own now.
+            state.open()?;
+            return Ok(None);
+        };
         let now = self.board.change_count();
         if now == before {
             // R-8: the app wrote nothing. A slow app may still copy late: for a grace period
@@ -215,7 +268,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
             if sent {
                 self.watch_late(&mut state, saved, seen, wait * 2);
             }
-            return None;
+            return Ok(None);
         }
         let pending = Pending {
             ours: now,
@@ -229,7 +282,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
             // Something without text was copied (an image): not a selection to edit.
             put_back(Some(pending), &*self.board);
         }
-        text
+        Ok(text)
     }
 
     /// Spec 151, R-8, R-20: after a copy fallback timed out, a Cmd+C the app answers within
@@ -254,14 +307,15 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 }
                 let mut state = restores.lock();
                 if state.late.take_if(|late| *late == token).is_some() && changed {
-                    let _ = board.restore(&saved);
+                    give_back(&saved, &*board);
                 }
             });
     }
 
     fn paste_now(&mut self, text: &str) -> Result<(), Error> {
-        let generation = {
+        let (generation, sent) = {
             let mut state = self.restores.lock();
+            state.open()?;
             state.late = None;
             // A restore still pending holds the user's own clipboard: keep that, not our last
             // dictation, unless the user has copied something since (R-16).
@@ -269,7 +323,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 Some(p) if self.board.change_count() == p.ours => p.saved,
                 _ => self.board.save(),
             };
-            let ours = self.board.write_text(text)?;
+            let ours = self.board.write_text(text, Reach::ThisMac)?;
             state.generation += 1;
             state.pending = Some(Pending {
                 saved,
@@ -277,9 +331,9 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 generation: state.generation,
                 due: Some(Instant::now() + self.restore_after),
             });
-            state.generation
+            // Under the lock, so it never goes out after the end began (#1498).
+            (state.generation, self.keys.paste_shortcut())
         };
-        let sent = self.keys.paste_shortcut();
 
         let (board, restores, wait) = (
             self.board.clone(),
@@ -298,7 +352,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
 }
 
 impl<P: Pasteboard, K: Keystrokes + Send + Sync> Inserter for ClipboardInserter<P, K> {
-    async fn copy_selection(&mut self, wait: Duration) -> Option<String> {
+    async fn copy_selection(&mut self, wait: Duration) -> Result<Option<String>, Error> {
         self.copy_now(wait).await
     }
 
@@ -316,9 +370,10 @@ impl<P: Pasteboard, K: Keystrokes + Send + Sync> Inserter for ClipboardInserter<
     /// R-31: the text stays on the clipboard; there is nothing to restore.
     async fn copy(&mut self, text: &str) -> Result<(), Error> {
         let mut state = self.restores.lock();
+        state.open()?;
         state.late = None;
         // A restore still pending would overwrite this copy.
         state.pending = None;
-        self.board.write_text(text).map(|_| ())
+        self.board.write_text(text, Reach::Nearby).map(|_| ())
     }
 }
