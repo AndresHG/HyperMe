@@ -1898,7 +1898,14 @@ fn rises_after_a_double_click(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(pill::DOUBLE_CLICK).await;
-        if !after_kept_panel(&app) {
+        // A dictation that came meanwhile, or its last word still being read, brings them back itself
+        // when it goes.
+        let taken = {
+            let shared = lock(&app);
+            let leaves = |view: &View| view.hide_after_ms.is_some();
+            shared.busy || shared.view.as_ref().is_some_and(leaves)
+        };
+        if !taken && !after_kept_panel(&app) {
             rise_held_when_free(&app);
         }
     });
