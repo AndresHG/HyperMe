@@ -2399,6 +2399,138 @@ test('settings-general-reset-position', async ({ page }) => {
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
+// #1502: the meetings' choices in Settings. `window.__meetings` is what the config has; the answer to
+// a shorter limit is how many meetings would lose their sound now, as `meetings_keep_sound` says.
+const meetingChoices = (over = {}) => ({
+  too_old: false, keep_sound: '30-days', cleanup: 'cloud', by_itself: true,
+  who_reads: 'After the call, the full text goes to Groq, which writes the notes.',
+  after: [{ setting: 'make_notes', title: 'Make the notes when a meeting ends', on: true }], ...over,
+});
+async function openMeetingSettings(page, over = {}, { due = 0, refused = false } = {}) {
+  await page.addInitScript(({ view, due, refused }) => {
+    window.__meetings = view;
+    window.__mockOverrides = {
+      meetings_settings: () => structuredClone(window.__meetings),
+      meetings_keep_sound: ({ keep, agreed }) => {
+        if (refused) throw 'The store could not be read.';
+        if (due > agreed) return due;
+        window.__meetings.keep_sound = keep;
+        return 0;
+      },
+      settings_set: ({ key, value }) => {
+        if (refused) throw 'config.toml could not be written.';
+        if (key === 'make_notes') window.__meetings.after[0].on = value;
+        else window.__meetings[key] = value;
+        if (key === 'cleanup') {
+          window.__meetings.by_itself = value !== 'off';
+          window.__meetings.who_reads = `The text goes where ${value} says.`;
+        }
+        return null;
+      },
+    };
+  }, { view: meetingChoices(over), due, refused });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('meetings'));
+}
+const savedKeys = (page) => page.evaluate(() => window.__mockInvokes.filter((c) => ['settings_set', 'meetings_keep_sound'].includes(c.cmd)).map((c) => c.args));
+
+// AC-1: each choice shows the value in use, saves its own key, counts at once with no restart, and
+// the page says who gets the text now.
+test('settings-meetings', async ({ page }) => {
+  await openMeetingSettings(page);
+  const box = page.locator('#meetings');
+  const sound = box.getByLabel('Keep the sound');
+  const writes = box.getByLabel('Who writes the notes');
+  const notes = box.getByLabel('Make the notes when a meeting ends');
+  const who = page.locator('#meetings-who');
+  await expect(sound).toHaveValue('30-days');
+  await expect(writes).toHaveValue('cloud');
+  await expect(notes).toBeChecked();
+  await expect(who).toHaveText('After the call, the full text goes to Groq, which writes the notes.');
+  await expect(page).toHaveScreenshot('settings-meetings.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+
+  await notes.click();
+  await expect(notes).not.toBeChecked();
+  await writes.selectOption('off');
+  await expect(who).toHaveText('The text goes where off says.');
+  await expect(notes).toBeDisabled();
+  await sound.selectOption('7-days');
+  await expect.poll(() => savedKeys(page)).toEqual([
+    { section: 'meetings', key: 'make_notes', value: false },
+    { section: 'meetings', key: 'cleanup', value: 'off' },
+    { keep: '7-days', agreed: 0 },
+  ]);
+  await expect(page.locator('#meetings-ask')).toHaveCount(0);
+  await expect(page.locator('#banner')).toHaveCount(0);
+});
+
+// AC-2: a limit that would delete sound now says of how many meetings first. Cancel leaves the one
+// there was; only the press on Delete sound saves it.
+test('settings-meetings-asks-before-it-deletes', async ({ page }) => {
+  await openMeetingSettings(page, {}, { due: 3 });
+  const sound = page.locator('#meetings').getByLabel('Keep the sound');
+  const ask = page.locator('#meetings-ask');
+  await sound.selectOption('until-notes');
+  await expect(ask).toContainText('Delete the sound of 3 meetings now?');
+  await expect(page).toHaveScreenshot('settings-meetings-asks.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(sound).toHaveValue('30-days');
+  expect(await page.evaluate(() => window.__meetings.keep_sound)).toBe('30-days');
+
+  await sound.selectOption('7-days');
+  await ask.getByRole('button', { name: 'Delete sound' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(sound).toHaveValue('7-days');
+  expect((await savedKeys(page)).at(-1)).toEqual({ keep: '7-days', agreed: 3 });
+});
+
+// AC-1: a choice that could not be saved goes back to the one in use, and the page says why.
+test('settings-meetings-refused', async ({ page }) => {
+  await openMeetingSettings(page, {}, { refused: true });
+  const box = page.locator('#meetings');
+  await box.getByLabel('Keep the sound').selectOption('7-days');
+  await expect(page.locator('#error')).toContainText('The store could not be read.');
+  await expect(box.getByLabel('Keep the sound')).toHaveValue('30-days');
+  await box.getByLabel('Who writes the notes').selectOption('off');
+  await expect(page.locator('#error')).toContainText('config.toml could not be written.');
+  await expect(box.getByLabel('Who writes the notes')).toHaveValue('cloud');
+  await box.getByLabel('Make the notes when a meeting ends').click();
+  await expect(box.getByLabel('Make the notes when a meeting ends')).toBeChecked();
+});
+
+// AC-3: a model on this Mac is not offered yet, and shows only where it is already set. While nobody
+// may read by itself, the notes cannot be turned on.
+test('settings-meetings-on-this-mac', async ({ page }) => {
+  await openMeetingSettings(page, { cleanup: 'this-mac', by_itself: false });
+  const writes = page.locator('#meetings').getByLabel('Who writes the notes');
+  await expect(writes).toHaveValue('this-mac');
+  await expect(page.locator('#meetings input[type=checkbox]')).not.toBeChecked();
+  await expect(page.locator('#meetings input[type=checkbox]')).toBeDisabled();
+  await writes.selectOption('cloud');
+  await expect(writes.locator('option')).toHaveText(['Cloud', 'Off']);
+});
+
+// AC-4: before macOS 26 there is the one line, and no choice.
+test('settings-meetings-too-old', async ({ page }) => {
+  await openMeetingSettings(page, { too_old: true });
+  await expect(page.locator('#meetings p')).toHaveText('Meetings need macOS 26 or later, which can turn a call into text on this Mac.');
+  await expect(page.locator('#meetings :is(.row, select, input, button)')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('settings-meetings-too-old.png');
+});
+
+// AC-5: with Meetings off Settings shows nothing of it, also when it is searched for.
+test('settings-meetings-off', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await expect(page.locator('.settings nav a').first()).toBeVisible();
+  await expect(page.locator('.settings nav a[href="#meetings"]')).toHaveCount(0);
+  await page.getByLabel('Search settings').fill('meeting');
+  await expect(page.locator('#meetings')).toHaveCount(0);
+});
+
 // The AI models pages (spec 257, R-16 to R-20), after docs/ux/settings-models/.
 // Language model's two mode radios are drawn by macOS, not by the page (`appearance: auto`), and
 // Look run 48890521887 on master caught them drawn in another state with no change to the page:

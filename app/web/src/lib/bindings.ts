@@ -522,6 +522,13 @@ export const commands = {
 	 *  at once, not kept until Home's window goes (R-14, R-22).
 	 */
 	calendarLeave: (options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_leave", undefined, options),
+	/**  The meetings' part of Settings; `None`, and nothing shows, while the switch is off. */
+	meetingsSettings: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingSettings | null>("meetings_settings", undefined, options),
+	/**
+	 *  Saves how long the sound of meetings is kept (R-40). When that would delete the sound of more
+	 *  meetings now than the `agreed` ones, it saves nothing and answers how many; 0 is saved.
+	 */
+	meetingsKeepSound: (keep: KeepSound, agreed: number, options?: InvokeOptions) => __TAURI_INVOKE<number>("meetings_keep_sound", { keep, agreed }, options),
 	/**  Every meeting, the newest first. */
 	meetingsList: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingListed[]>("meetings_list", undefined, options),
 	/**  The page of one meeting. */
@@ -742,6 +749,14 @@ export type Action = {
 	id: string,
 	label: string,
 	key: string,
+};
+
+/**  The setting that says if a step runs by itself when a meeting ends (R-55). */
+export type AfterSetting = {
+	/**  Its key under `[meetings]`. */
+	setting: string,
+	title: string,
+	on: boolean,
 };
 
 /**
@@ -2301,6 +2316,14 @@ export type ItemView_Serialize = {
 	instruction: string | null,
 };
 
+/**  `[meetings] keep_sound`: when the sound of a meeting is deleted. */
+export type KeepSound = 
+/**
+ *  When its notes are ready. A meeting that gets no notes, or where no words were found in the
+ *  sound of a side, keeps its sound for 30 days.
+ */
+"until-notes" | "7-days" | "30-days";
+
 /**
  *  What the keys screen shows about the recommended setup: the provider names, the cost for
  *  each choice and the free-credit line, all worked out from the config (docs/UX.md, "Models
@@ -2525,6 +2548,15 @@ export type MeetingCard = {
 	keys: boolean,
 };
 
+/**  Who cleans the text of a meeting and writes its notes (R-27), the strictest first. */
+export type MeetingCleanup = 
+/**  Nobody, until the user asks for the notes of one meeting (R-28). */
+"off" | 
+/**  A server on this Mac. */
+"this-mac" | 
+/**  The user's cleanup provider. */
+"cloud";
+
 /**  A stretch with no sound of one side, from the start of the meeting. */
 export type MeetingGap = {
 	/**  `me`, `them` or `room`. */
@@ -2660,6 +2692,20 @@ export type MeetingRow_Serialize = {
 	now: boolean,
 	/**  Over already. */
 	past: boolean,
+};
+
+/**  What Settings shows of the meetings (R-27, R-40, R-50, R-55). */
+export type MeetingSettings = {
+	/**  This macOS has no meetings: the page says why, and shows nothing else. */
+	too_old: boolean,
+	keep_sound: KeepSound,
+	cleanup: MeetingCleanup,
+	/**  Who would get the text of a meeting that starts now, in the words of its card. */
+	who_reads: string,
+	/**  Somebody may read it with no press. Without it nothing of `after` runs by itself. */
+	by_itself: boolean,
+	/**  What can be done after a meeting, in order. */
+	after: AfterSetting[],
 };
 
 /**  What a reading found on one side. */

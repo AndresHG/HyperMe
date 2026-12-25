@@ -14,14 +14,16 @@ use std::pin::Pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hyperme_core::config::{Config, on_this_mac};
+use hyperme_core::lang::Lang;
 use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
-use hyperme_core::meeting_card::{name_of, proposed_language};
+use hyperme_core::meeting_card::{TranscribeCard, name_of, proposed_language};
+use hyperme_core::meeting_keep::KeepSound;
 use hyperme_core::meeting_notes::{Guest, Kind, Owner, raw_matters, shown};
 use hyperme_core::meeting_recorder::Told;
-use hyperme_core::meeting_steps::{MeetingReader, Pressed, Steps, StepsHost};
+use hyperme_core::meeting_steps::{AFTER, MeetingReader, Pressed, Steps, StepsHost};
 use hyperme_core::meeting_store::{
-    Gap, Had, Item, ItemState, Meeting, MeetingId, MeetingStore, NewMeeting, ReadSide, Sound, Step,
-    StepLine, StepState, Turn, TurnSide,
+    Gap, Had, Item, ItemState, Meeting, MeetingCleanup, MeetingId, MeetingStore, NewMeeting,
+    ReadSide, Sound, StartedBy, Step, StepLine, StepState, Turn, TurnSide,
 };
 use hyperme_core::tasks::{Due, NewTask, Source};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -119,6 +121,30 @@ pub struct NotesButton {
     pub on_this_mac: bool,
 }
 
+/// What Settings shows of the meetings (R-27, R-40, R-50, R-55).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingSettings {
+    /// This macOS has no meetings: the page says why, and shows nothing else.
+    pub too_old: bool,
+    pub keep_sound: KeepSound,
+    pub cleanup: MeetingCleanup,
+    /// Who would get the text of a meeting that starts now, in the words of its card.
+    pub who_reads: String,
+    /// Somebody may read it with no press. Without it nothing of `after` runs by itself.
+    pub by_itself: bool,
+    /// What can be done after a meeting, in order.
+    pub after: Vec<AfterSetting>,
+}
+
+/// The setting that says if a step runs by itself when a meeting ends (R-55).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AfterSetting {
+    /// Its key under `[meetings]`.
+    pub setting: &'static str,
+    pub title: &'static str,
+    pub on: bool,
+}
+
 /// One line of the notes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct MeetingLine {
@@ -192,6 +218,51 @@ impl NotesButton {
             model: task.model.clone(),
             endpoint: task.endpoint.clone(),
         }
+    }
+}
+
+/// The settings as they would be followed: who reads is asked of the card and the rule that a meeting
+/// started now goes by, so Settings cannot say something else.
+fn settings(config: &Config, too_old: bool) -> MeetingSettings {
+    let card = TranscribeCard::new(StartedBy::Hand, None, Lang::En, config);
+    let may = who_may_read(&card.starts(0, 0), config, true);
+    let who_reads = card.who_reads()
+        + &match &may {
+            MayRead::ByItself(task) if on_this_mac(&task.endpoint) => {
+                " That server may send it on.".to_owned()
+            }
+            MayRead::IfPressed(button) if on_this_mac(&button.names().endpoint) => {
+                " Then a server on this Mac does, and may send it on.".to_owned()
+            }
+            MayRead::IfPressed(button) => {
+                let task = button.names();
+                let name = name_of(&task.provider, &task.endpoint, config);
+                format!(" Then {name} does.")
+            }
+            MayRead::ByItself(_) | MayRead::NoServerHere => String::new(),
+        };
+    let after = AFTER.iter().filter_map(|after| {
+        let (title, on) = match after.step {
+            Step::Notes => (
+                "Make the notes when a meeting ends",
+                config.meetings.make_notes,
+            ),
+            // Always done, or not built.
+            Step::Read | Step::Clean | Step::Facts => return None,
+        };
+        Some(AfterSetting {
+            setting: after.setting,
+            title,
+            on,
+        })
+    });
+    MeetingSettings {
+        too_old,
+        keep_sound: config.meetings.keep_sound,
+        cleanup: config.meetings.cleanup,
+        who_reads,
+        by_itself: matches!(may, MayRead::ByItself(_)),
+        after: after.collect(),
     }
 }
 
@@ -827,6 +898,7 @@ mod mac {
     use hyperme_core::lang::Lang;
     use hyperme_core::meeting_access::Button;
     use hyperme_core::meeting_card::{cannot_hear, tag};
+    use hyperme_core::meeting_keep::{KeepSound, sound_due};
     use hyperme_core::meeting_recorder::Input;
     use hyperme_core::meeting_steps::Pressed;
     use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step, StepLine};
@@ -841,8 +913,8 @@ mod mac {
     use time::UtcDateTime;
 
     use super::{
-        Asked, Kept, MeetingListed, MeetingPage, NotesButton, Place, Runner, SWITCH, as_begun,
-        blocked, listed, page, said, same_button, to_do, why,
+        Asked, Kept, MeetingListed, MeetingPage, MeetingSettings, NotesButton, Place, Runner,
+        SWITCH, as_begun, blocked, listed, page, said, same_button, settings, to_do, why,
     };
 
     pub(super) struct Meetings {
@@ -1035,6 +1107,38 @@ mod mac {
             Ok(Err(e)) => Err(why(&e)),
             Err(_) => Err("It stopped before the end. Try again.".to_owned()),
         }
+    }
+
+    /// The meetings' part of Settings; `None`, and nothing shows, while the switch is off.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_settings(app: AppHandle) -> Result<Option<MeetingSettings>, String> {
+        if !on() {
+            return Ok(None);
+        }
+        let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
+        // A rig build has streams of its own, on any macOS.
+        let too_old =
+            !cfg!(feature = "rig") && !hyperme_platform::meeting_capture::macos::supported();
+        Ok(Some(settings(&config, too_old)))
+    }
+
+    /// Saves how long the sound of meetings is kept (R-40). When that would delete the sound of more
+    /// meetings now than the `agreed` ones, it saves nothing and answers how many; 0 is saved.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_keep_sound(
+        app: AppHandle,
+        keep: KeepSound,
+        agreed: u32,
+    ) -> Result<u32, String> {
+        let due = sound_due(&*open(&app)?, keep, now_ms()).map_err(words)?;
+        if due > agreed {
+            return Ok(due);
+        }
+        let keep = serde_json::to_value(keep).map_err(|e| e.to_string())?;
+        crate::settings::settings_set(app, "meetings".into(), "keep_sound".into(), keep)?;
+        Ok(0)
     }
 
     /// Every meeting, the newest first.
@@ -1306,6 +1410,74 @@ mod tests {
             not_read: None,
             tried: vec![],
             tried_language: None,
+        }
+    }
+
+    /// #1502 AC-1, AC-3 (R-27, R-55): Settings names who gets the text of a meeting that starts now,
+    /// and says that the notes run by themselves only when somebody may read with no press.
+    #[test]
+    fn settings_say_who_reads() {
+        const LOCAL: &str = "[models.meeting_notes]\nprovider = \"local\"\nmodel = \"tiny\"\n";
+        const NO_NOTES: &str = "make_notes = false";
+        for (cleanup, more, says, by_itself) in [
+            (
+                "cloud",
+                "",
+                "After the call, the full text goes to Groq, which writes the notes.",
+                true,
+            ),
+            (
+                "cloud",
+                NO_NOTES,
+                "The full text goes to Groq only if you ask for the notes.",
+                true,
+            ),
+            (
+                "off",
+                "",
+                "No service gets the text unless you press Make notes. Then Groq does.",
+                false,
+            ),
+            (
+                "off",
+                LOCAL,
+                "No service gets the text unless you press Make notes. Then a server on this Mac does, and may send it on.",
+                false,
+            ),
+            (
+                "this-mac",
+                "",
+                "No server on this Mac is chosen, so nobody writes the notes.",
+                false,
+            ),
+            (
+                "this-mac",
+                LOCAL,
+                "After the call, the full text goes to a server on this Mac, which writes the notes. That server may send it on.",
+                true,
+            ),
+            (
+                "cloud",
+                LOCAL,
+                "After the call, the full text goes to a server on this Mac, which writes the notes. That server may send it on.",
+                true,
+            ),
+        ] {
+            let shown = settings(&config(cleanup, more), false);
+            assert_eq!(shown.who_reads, says, "{cleanup}, {more}");
+            assert_eq!(shown.by_itself, by_itself, "{cleanup}, {more}");
+        }
+    }
+
+    /// #1502 AC-1 (R-55): every step that can be chosen has its row, with the value in use.
+    #[test]
+    fn settings_show_every_step_after() {
+        for (more, on) in [("", true), ("make_notes = false", false)] {
+            let shown = settings(&config("cloud", more), false).after;
+            let rows: Vec<_> = shown.iter().map(|row| row.setting).collect();
+            let steps: Vec<_> = AFTER.iter().map(|after| after.setting).collect();
+            assert_eq!(rows, steps);
+            assert_eq!(shown[0].on, on, "{more}");
         }
     }
 

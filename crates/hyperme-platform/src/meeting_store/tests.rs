@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
+use hyperme_core::meeting_keep::{KeepSound, delete_old_sound, sound_due};
 use hyperme_core::tasks::Source;
 
 use super::*;
@@ -691,6 +691,27 @@ fn old_sound_is_deleted_and_nothing_else() {
     for id in [&recorded, &unread] {
         assert!(place.sound(id).join("me.wav").exists());
     }
+}
+
+/// #1502 AC-2: Settings counts the meetings whose sound a limit would delete now, before it is saved:
+/// those that [`delete_old_sound`] then deletes, and it deletes nothing itself.
+#[test]
+fn what_a_limit_would_delete_is_counted() {
+    const DAYS_7: i64 = 7 * 24 * 60 * 60 * 1000;
+    let place = Place::new("counted");
+    for _ in 0..2 {
+        place.read(&place.meeting(), &[turn(TurnSide::Me, 0, 1_000, "words")]);
+    }
+    place.meeting();
+    place.recorded(&[Step::Read]);
+    let now_ms = 8_000 + DAYS_7;
+    let due = |keep| sound_due(&place.store, keep, now_ms).unwrap();
+    assert_eq!(due(KeepSound::ThirtyDays), 0);
+    assert_eq!(due(KeepSound::SevenDays), 2);
+    assert_eq!(place.store.with_sound().unwrap().len(), 4);
+    let gone = delete_old_sound(&place.store, KeepSound::SevenDays, now_ms).unwrap();
+    assert_eq!(gone.len(), 2);
+    assert_eq!(due(KeepSound::SevenDays), 0);
 }
 
 /// 1356 AC-3: a reading that began after somebody looked still keeps its sound.
