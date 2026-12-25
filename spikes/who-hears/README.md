@@ -61,6 +61,13 @@ call, both 10 seconds (the plan) and 2 minutes (the spec) after each; Apple's se
 python3 -B run.py rounds
 ```
 
+It broke the limit of memory on 25 December, letting go without `end`. To see why, five calls of a minute, 16 minutes
+in all (what decides: `docs/research/2026-12-25-detector-memory.md`):
+
+```bash
+./classifier labels.txt 3 tidy A.wav B.wav    # two pieces of the tuning sound with nobody in them, as `rounds` takes
+```
+
 If `make` stops, delete `out/` and begin again: the seed gives the same clips. It also stops if a voice or a song is in
 both sets, or a far voice is not in the room of its own meeting. If a program dies or leaves a file out, `tune` and
 `judge` stop and keep nothing: run them again.

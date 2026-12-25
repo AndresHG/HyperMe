@@ -1,6 +1,6 @@
 // Apple's sound classifier, over files, with the same words as src/main.rs. No microphone, no permission, no window.
 //   classifier known                                   every label it can give
-//   classifier LABELS WINDOWS hear|load|pace|rounds FILE...   LABELS: a file, one label a line. WINDOWS: seconds, as 1,3
+//   classifier LABELS WINDOWS hear|load|pace|rounds|tidy FILE...   LABELS: a file, one label a line. WINDOWS: seconds, as 1,3
 import AVFoundation
 import Foundation
 import SoundAnalysis
@@ -51,6 +51,26 @@ final class Ear {
         analyzer.analyze(b, atAudioFramePosition: at)
         at += AVAudioFramePosition(pcm.count)
     }
+    /// Lets go in the order Apple's header gives: end the sound, wait for the last answers, take the requests out.
+    func end() {
+        analyzer.completeAnalysis()
+        for h in heard where h.ended.wait(timeout: .now() + 10) == .timedOut { fail("no end after 10 s") }
+        analyzer.removeAllRequests()
+    }
+}
+
+/// A line with the time, the load, what macOS charges to this process (its footprint) and what its code still holds of it.
+func weigh(_ when: String) {
+    var info = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let ok = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) }
+    }
+    guard ok == KERN_SUCCESS else { fail("no footprint") }
+    var held = malloc_statistics_t(), load = [0.0]
+    malloc_zone_statistics(nil, &held)
+    getloadavg(&load, 1)
+    let mb = { (b: Double) in String(format: "%.0f", b / 1_048_576) }
+    emit("\(ISO8601DateFormatter().string(from: Date())) load \(String(format: "%.1f", load[0])) \(when): \(mb(Double(info.phys_footprint))) MB, held \(mb(Double(held.size_in_use))) MB")
 }
 
 func samples(_ path: String) -> [Float]? {
@@ -113,10 +133,38 @@ case "pace", "rounds":
                     Thread.sleep(until: start.addingTimeInterval(0.1 * Double(n + 1)))
                     autoreleasepool { for (ear, side) in zip(ears, sides) { ear.hear(side[n]) } }
                 }
+                // After the counted run of 25 December, which only dropped them.
+                if calls > 1 { ears.forEach { $0.end() } }
             }
             emit("released")
             Thread.sleep(forTimeInterval: calls > 1 ? 125 : 12)
         }
     }
-default: fail("hear, load, pace or rounds")
+case "tidy":
+    // Is the memory kept, or only not given back yet? Five calls of a minute, each let go with `end`; 2 minutes later the
+    // allocator is asked to give back what it has free.
+    guard let a = samples(files[0]), let b = samples(files[1]) else { fail("cannot read the files") }
+    let sides = [pieces(a), pieces(b)]
+    try withExtendedLifetime(sides) {
+        weigh("before")
+        for call in 1...5 {
+            try autoreleasepool {
+                let ears = try sides.map { _ in try Ear(labels, windows) }, start = Date()
+                for n in 0..<min(600, sides[0].count, sides[1].count) {
+                    Thread.sleep(until: start.addingTimeInterval(0.1 * Double(n + 1)))
+                    autoreleasepool { for (ear, side) in zip(ears, sides) { ear.hear(side[n]) } }
+                }
+                weigh("call \(call), hearing")
+                ears.forEach { $0.end() }
+            }
+            Thread.sleep(forTimeInterval: 10)
+            weigh("call \(call), 10 s after")
+            Thread.sleep(forTimeInterval: 110)
+            weigh("call \(call), 2 min after")
+            let back = malloc_zone_pressure_relief(nil, 0)
+            Thread.sleep(forTimeInterval: 5)
+            weigh("call \(call), asked for \(back / 1_048_576) MB back")
+        }
+    }
+default: fail("hear, load, pace, rounds or tidy")
 }

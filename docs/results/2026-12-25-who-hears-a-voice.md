@@ -86,7 +86,7 @@ before the first, 10 seconds after each, as in the plan, and also 2 minutes afte
 does not count. It gave 1.5 to 1.6% of a core and 113 MB at most. The memory was 48 MB before, and after the three calls 98, 48 and 104 MB at 10 seconds, and 73, 48
 and 84 MB at 2 minutes, where the limit is 58. So it may well break that limit when it is counted.
 
-**The counted run: it breaks the memory limit** (25 December, 15:28 to 15:50 UTC, 0ed312c, load 1.8 to 6.9, no build beside it):
+**The counted run: it breaks the memory limit** (25 December, 15:28 to 15:50 UTC, 0ed312c, load 1.8 to 6.9):
 
 | | Before | Call 1 | Call 2 | Call 3 | Limit |
 | --- | --- | --- | --- | --- | --- |
@@ -96,9 +96,14 @@ and 84 MB at 2 minutes, where the limit is 58. So it may well break that limit w
 | 2 minutes after, MB | 48 | **48** | **104** | **89** | 58 |
 | Apple's service, 2 minutes after, MB | 19 | 4 | 4 | 4 | 29 |
 
-Processor time and the most it takes are well inside. What it does not do is give the memory back each time: 41 to 56 MB stayed 2 minutes after two of the three
-calls. It does not grow from call to call. In the app that would come on top of what it has at rest, 54 to 55 MB whole on a hosted Mac on 21 December, where the
-budget is under 100. **So it is not built into the app like this**, and the limit stays as it is.
+Processor time and the most it takes are well inside. The memory is not: at 10 seconds, the plan's limit, all three calls broke it, by 51 to 56 MB. At 2 minutes,
+the spec's ("the same as before it"), two of three did, by 41 and 56 MB. In these three calls it did not add up; more calls were not tried, and nothing
+was measured past 2 minutes. Call 1 gave all of it back at once after 24 seconds, so the others may only be late. Added to what the app had at rest on a hosted
+Mac on 21 December (54 to 55 MB, another Mac and another program, so a sum and no measurement), it could come to some 95 to 111 MB, around the budget of 100.
+
+**So it is not built into the app like this**, and the limits stay as they are. **What keeps the memory is not known.** One way of letting go was tried:
+the detector was dropped without being told that the sound had ended. Whether telling it first, or a process of its own, gives the memory back is the
+question of [the next page](../research/2026-12-25-detector-memory.md).
 
 ## What he would have accepted with the careful level
 
@@ -123,8 +128,8 @@ If the choice is opened again, the plan's second round comes first (the recogniz
    to 15.4 (a browser and builds of other sessions).
 4. **Its repeat, before the judging, was discarded**: it was to count only if the load stayed under 8, and it went from 3.3 to 11.0. It
    gave 1.1% of a core, 126 MB at most and a worst first load of 242 ms, but **99 MB ten seconds after it was let go, against 48 before**; the first try gave 12 against 54. The limit
-   is 10 MB more than before. So whether the classifier gives its memory back is not known. It is out in any
-   case; this has to be measured again on a quiet Mac if it ever comes back.
+   is 10 MB more than before. It is out by the
+   rule in any case. Measured again on a quiet Mac after the owner's preference: see the counted run, above.
 5. **New lines and size added to the app were not measured**, though the plan promised them: no option is built into the app. New
    crates: none for the careful level and the classifier, one for `earshot`, which brings no others.
 
