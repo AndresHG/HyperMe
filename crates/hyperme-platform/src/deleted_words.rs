@@ -3,6 +3,10 @@
 //!
 //! Three things, since no one of them is enough: `secure_delete` for the file, emptying the
 //! write-ahead log after a delete, and one rebuild for what was deleted before this was here.
+//!
+//! Its limit: when SQLite lays a page out anew to share rows with its neighbours, a copy of a row
+//! can stay in that page's unused middle, which `secure_delete` does not clear. The words of a row
+//! deleted later can then stay there until the page is used again.
 
 use std::time::Duration;
 
@@ -15,17 +19,16 @@ const AFTER_START: Duration = Duration::from_secs(60);
 const BUSY: Duration = Duration::from_secs(5);
 
 /// The file's `application_id` once it was rebuilt: "HyMe". No schema version, so that an older
-/// HyperMe still opens the file.
+/// HyperMe still opens the file; what that one deletes is not overwritten, nor rebuilt later.
 const REBUILT: i32 = 0x4879_4d65;
 
 /// From now on this connection writes zeros over what it deletes. Said each time a file is opened.
+///
+/// The log is cut after each delete, so what was in it must be on the disk itself by then: a plain
+/// sync does not promise that on a Mac (`checkpoint_fullfsync`; it does nothing elsewhere).
 pub(crate) fn overwrite(db: &Connection) -> rusqlite::Result<()> {
-    db.pragma_update(None, "secure_delete", "ON")
-}
-
-/// Marks a file that was just made: it has nothing deleted from before.
-pub(crate) fn is_new(db: &Connection) -> rusqlite::Result<()> {
-    db.pragma_update(None, "application_id", REBUILT)
+    db.pragma_update(None, "secure_delete", "ON")?;
+    db.pragma_update(None, "checkpoint_fullfsync", "ON")
 }
 
 /// Moves the write-ahead log into the file and cuts it to nothing. `false` when another connection
@@ -62,7 +65,7 @@ pub(crate) fn rebuild_once(db: &Connection) -> rusqlite::Result<bool> {
     if mark == REBUILT || !emptied {
         return Ok(false);
     }
-    // The whole file is written at once: on a Mac, wait until the disk itself has it.
+    // The same for the dictionary, which has no log: its file is written over in place.
     db.pragma_update(None, "fullfsync", "ON")?;
     let built = db.execute_batch("VACUUM");
     // Also after a failure: a half-written rebuild gives its space back.
@@ -72,7 +75,7 @@ pub(crate) fn rebuild_once(db: &Connection) -> rusqlite::Result<bool> {
     if !emptied? {
         return Ok(false);
     }
-    is_new(db)?;
+    db.pragma_update(None, "application_id", REBUILT)?;
     Ok(true)
 }
 

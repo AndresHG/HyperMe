@@ -133,9 +133,6 @@ impl DictionaryStore {
             sql(tx.execute_batch(&format!("PRAGMA user_version = {}", n + 1)))?;
             sql(tx.commit())?;
         }
-        if version == 0 {
-            sql(deleted_words::is_new(&db))?;
-        }
         Ok(Self { db })
     }
 

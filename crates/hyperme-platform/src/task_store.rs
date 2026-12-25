@@ -603,15 +603,12 @@ impl SqliteTaskStore {
             sql(tx.execute_batch(&format!("PRAGMA user_version = {}", n + 1)))?;
             sql(tx.commit())?;
         }
-        if version == 0 {
-            sql(deleted_words::is_new(&db))?;
-        }
         Ok(SqliteTaskStore { db: Mutex::new(db) })
     }
 
     /// Takes out of the file what was deleted before deletes were overwritten (#1429): once in the
-    /// file's life. Gives whether it did it now. It holds the store meanwhile: a write waits for it,
-    /// and none can fail because of it.
+    /// file's life. Gives whether it did it now. It holds the store meanwhile: the rest of the app
+    /// waits for it, and no write of this app fails because of it.
     pub fn rebuild_once(&self) -> Result<bool, TaskError> {
         sql(deleted_words::rebuild_once(&self.db()))
     }
@@ -1005,9 +1002,10 @@ impl SqliteTaskStore {
             (source, account, Some(reference), url, untrusted) => {
                 let found: Option<(TaskId, bool)> = sql(tx
                     .query_row(
-                        "SELECT id, title IS NOT ?4 OR notes IS NOT ?5 FROM task
+                        "SELECT id, title IS NOT ?4 OR notes IS NOT ?5 OR source_url IS NOT ?6
+                         FROM task
                          WHERE source = ?1 AND source_account IS ?2 AND source_ref = ?3",
-                        params![source, account, reference, task.title, task.notes],
+                        params![source, account, reference, task.title, task.notes, url],
                         |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .optional())?;
@@ -1485,6 +1483,7 @@ impl AccountData for SqliteTaskStore {
             "event_people",
             "events",
             "mail_meta",
+            "mail_not_now",
             "connector_sign_in",
             "connector_server_status",
         ] {
