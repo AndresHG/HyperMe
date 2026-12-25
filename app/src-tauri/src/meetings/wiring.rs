@@ -53,7 +53,7 @@ impl<R: Runtime> StepsHost for AppHost<R> {
 
     fn model(&self, task: &ResolvedTask) -> Result<AnyModel, Error> {
         let keys = crate::settings::provider_keychain();
-        hyperme_providers::any::own_task_model(&self.config()?, task, &keys)
+        hyperme_providers::any::own_task_model(&*self.config()?, task, &keys)
     }
 
     fn me(&self) -> String {
