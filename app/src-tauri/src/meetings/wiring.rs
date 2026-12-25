@@ -14,7 +14,7 @@ use hyperme_core::meeting_steps::{Pieces, Steps, StepsHost};
 use hyperme_core::meeting_store::{MeetingId, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::call_sense::macos::{MacCallSense, now};
-use hyperme_platform::meeting_capture::{self, Dictating};
+use hyperme_platform::meeting_capture::Dictating;
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
 use hyperme_platform::meeting_loop::{self, Inbox, Waiting};
 use hyperme_platform::meeting_reader;
@@ -40,7 +40,7 @@ fn capture(dictating: Dictating, news: &Inbox) -> Option<Capture> {
         return None;
     }
     let news = news.clone();
-    meeting_capture::macos::capture(dictating, move |heard| {
+    hyperme_platform::meeting_capture::macos::capture(dictating, move |heard| {
         let _ = news.give(Input::Capture(heard));
     })
 }

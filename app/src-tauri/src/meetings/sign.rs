@@ -201,6 +201,11 @@ fn show(app: &AppHandle) -> Option<SignSeen> {
 
 /// Draws and places it. Whether macOS says that it can be seen.
 fn draw(app: &AppHandle, window: &window::Sign, sign: &Sign, serial: u32) -> bool {
+    #[cfg(feature = "rig")]
+    if crate::rig::meeting::sign_fails() {
+        window.hide();
+        return window.shows();
+    }
     let acts: Vec<_> = sign.acts.iter().map(Act::label).collect();
     let model = serde_json::json!({
         "red": sign.red, "line": sign.line, "text": sign.text, "acts": acts, "serial": serial,

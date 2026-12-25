@@ -31,6 +31,8 @@ final class MeetingSignTests: XCTestCase {
         XCTAssertLessThan(sign.panel.level.rawValue, NSWindow.Level.mainMenu.rawValue)
         XCTAssertFalse(sign.panel.isVisible)
         XCTAssertFalse(sign.shows)
+        // scripts/rig-e2e-lib.sh looks for it by this name.
+        XCTAssertEqual(sign.panel.title, "Meeting sign")
     }
 
     /// The time goes on while a button is pressed: it is the same button, and the click tells the

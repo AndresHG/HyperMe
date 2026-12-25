@@ -59,6 +59,8 @@ final class SignController {
         panel = SignPanel(
             contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        // Nobody sees it: what reads the windows (VoiceOver, the rig) finds it by it.
+        panel.title = "Meeting sign"
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false

@@ -654,8 +654,7 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// - `/rig/meeting…` (spec 1293): a scripted call ([`meeting::request`]).
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
-    let config = || crate::runtime::config(app?).ok();
-    if let Some(answer) = meeting::request(request, config) {
+    if let Some(answer) = meeting::request(request, app) {
         return Some(answer);
     }
     let line = request.lines().next().unwrap_or("");
