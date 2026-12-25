@@ -10,7 +10,7 @@
   import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';
   import { changed, closeWindow, draft } from './draft.svelte';
-  import { stop as stopAudio } from './player.svelte';
+  import { HELD, player, stop as stopAudio } from './player.svelte';
   import { forget, say, stateOf } from './rows.svelte';
   import { closeSettings, openSettings, sheet } from './settings.svelte';
 
@@ -595,6 +595,7 @@
       dictations waiting for a retry are listed.
     </div>
   {/if}
+  {#if player.held}<p class="held" id="held" role="status">{HELD}</p>{/if}
   <HistoryList
     bind:this={list}
     {items}
@@ -688,6 +689,7 @@
   .search:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent); }
   .search input { border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; flex: 1; min-width: 0; }
   .more { color: var(--color-label-secondary); font-size: var(--text-callout); padding: var(--space-3) 0; text-align: center; }
+  .held { margin: 0 0 var(--space-3); color: var(--color-label-secondary); font-size: var(--text-callout); }
   .off { padding: var(--space-3) var(--space-3); border: 1px solid var(--color-separator); border-radius: var(--radius-sheet); background: var(--color-card-bg); margin-bottom: var(--space-3); color: var(--color-label-secondary); }
   .agree h2 { font-size: var(--text-title3); font-weight: 600; text-transform: none; letter-spacing: normal; color: var(--color-label); margin: 0 0 var(--space-2); }
   .agree p { margin: 0; color: var(--color-label-secondary); line-height: 1.45; }

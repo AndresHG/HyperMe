@@ -7735,6 +7735,70 @@ test('meetings-list', async ({ page }) => {
   expect(await sent(page, 'meetings_page')).toEqual([{ id: 'm2' }]);
 });
 
+// AC-14 (R-22): what Home plays would be recorded, so when a meeting begins what plays stops, Play is
+// off on the row and in the details, by key too, and one line says why. It comes back at the end.
+test('meetings-hold-the-player', async ({ page }) => {
+  await silentAudio(page);
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘2' },
+        { id: 'meetings', title: 'Meetings', page: 'home.html', shortcut: '⌘3' },
+      ],
+      meetings_list: [],
+    };
+  });
+  await open(page, 'home.html#history');
+  const meetingIs = (state) =>
+    page.evaluate((state) => {
+      window.__mockOverrides.meetings_list = [{ id: 'm1', title: 'Garden plan', started_ms: Date.now(), lasted: 0, state }];
+      window.__mockEmit('home://refresh', 'meetings');
+    }, state);
+  const why = 'Nothing plays while a meeting is recorded, or it would be in the recording.';
+  const row = page.locator('.row[data-id="3"]');
+  await expect(page.locator('#held')).toHaveCount(0);
+  await row.hover();
+  await row.getByRole('button', { name: 'Play' }).click();
+  await expect(row.getByRole('button', { name: 'Pause' })).toBeVisible();
+
+  await meetingIs('recording');
+  await expect(row.getByRole('button', { name: 'Play' })).toBeDisabled();
+  await expect(page.locator('#held')).toHaveText(why);
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  const details = page.locator('#details');
+  await expect(details.locator('.player button')).toBeDisabled();
+  await expect(details.locator('input[type="range"]')).toBeDisabled();
+  await expect(details.getByRole('status')).toHaveText(why);
+  await page.keyboard.press('Alt+Space');
+  await page.keyboard.press('Alt+Meta+ArrowRight');
+  await expect(details.locator('.clock')).toHaveText('0:00 / 0:12');
+  await expect(details.locator('.player button')).toHaveAttribute('aria-label', 'Play');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+
+  await meetingIs('to_read');
+  await expect(details.getByRole('status')).toHaveCount(0);
+  await page.keyboard.press('Alt+Space');
+  await expect(details.locator('.player button')).toHaveAttribute('aria-label', 'Pause');
+});
+
+// R-22: with Meetings off, as for everybody today, Home asks nothing about meetings and plays.
+test('meetings-off-leave-the-player', async ({ page }) => {
+  await silentAudio(page);
+  await open(page, 'home.html#history');
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'meetings'));
+  const row = page.locator('.row[data-id="3"]');
+  await row.hover();
+  await row.getByRole('button', { name: 'Play' }).click();
+  await expect(row.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(page.locator('#held')).toHaveCount(0);
+  expect(await sent(page, 'meetings_list')).toEqual([]);
+});
+
 // AC-19: with no meetings the page says so.
 test('meetings-empty', async ({ page }) => {
   await openMeetings(page, meeting(), 'meetings');
