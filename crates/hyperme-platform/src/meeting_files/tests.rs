@@ -22,6 +22,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::fake_capture::{Act, FakeCapture, said_at};
+use crate::fake_reader::FakeReader;
 use crate::meeting_loop::inbox;
 use crate::meeting_store::SqliteMeetingStore;
 use crate::task_store::SqliteTaskStore;
@@ -1160,4 +1161,40 @@ async fn a_call_is_recorded_read_and_its_sound_deleted() {
     after.sound = Sound::Kept;
     assert_eq!(after, read);
     assert_eq!(rig.store.turns(&id).unwrap(), turns);
+}
+
+/// Section 9 (row 1b-3): the made-up streams give their script and nothing else, a phrase for its
+/// second and quiet around it, and the made-up recognizer reads its words back from the file. A
+/// phrase said after the hang-up is in neither.
+#[tokio::test]
+async fn the_fakes_follow_their_script() {
+    let (mut rig, id) = Rig::recording("fakes");
+    let reader = FakeReader::default();
+    for side in [Side::Me, Side::Them] {
+        rig.capture.act(Act::Quiet(side));
+    }
+    rig.run(1_000);
+    let hello = reader.learn("Hello, can you hear me?").unwrap();
+    rig.capture.act(Act::Says(Side::Me, hello));
+    rig.run(2_000);
+    rig.calls(&[]);
+    let late = reader.learn("Are they gone?").unwrap();
+    rig.capture.act(Act::Says(Side::Them, late));
+    rig.run(30_100);
+    rig.assert_closed(Why::Unanswered);
+
+    let kept = (3_000 - CUT as usize) * 16;
+    let mut me = vec![1; kept];
+    me[16_000..32_000].fill(hello);
+    assert!(rig.sound(&id, Side::Me) == me);
+    assert!(rig.sound(&id, Side::Them) == vec![1; kept]);
+
+    let host = Host(rig.dir.join("meetings"));
+    let steps = Steps::new(rig.store.clone(), Arc::new(reader.clone()), host);
+    steps.after(&id).await.unwrap();
+    let turns = rig.store.turns(&id).unwrap();
+    let words: Vec<&str> = turns.iter().map(|turn| turn.raw.as_str()).collect();
+    assert_eq!(words, ["Hello, can you hear me?"]);
+    assert_eq!((turns[0].side, turns[0].start_ms), (Side::Me, 1_000));
+    assert_eq!(reader.readings(), 2);
 }

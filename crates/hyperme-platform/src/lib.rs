@@ -9,9 +9,12 @@ pub mod call_sense;
 pub mod card_keys;
 pub mod crash;
 pub mod dictionary_store;
-// Spec 1293: the made-up streams of a meeting, for tests and the rig. Never in a release.
-#[cfg(any(test, feature = "replay"))]
+// Spec 1293: the made-up streams and recognizer of a meeting, for tests and the rig. Never in a
+// release.
+#[cfg(any(test, feature = "replay", feature = "rig"))]
 pub mod fake_capture;
+#[cfg(any(test, feature = "replay", feature = "rig"))]
+pub mod fake_reader;
 #[cfg(target_os = "macos")]
 pub mod field_watcher;
 pub mod history;
