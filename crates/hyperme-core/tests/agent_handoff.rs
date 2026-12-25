@@ -251,12 +251,12 @@ fn table() {
         (
             3,
             (
-                3,
-                (
-                    |s, _| s.stopped = Some(Stop::Reads),
-                    Propose(Reason::UsedUp),
-                ),
+                |s, _| s.stopped = Some(Stop::Reads),
+                Propose(Reason::UsedUp),
             ),
+        ),
+        (
+            3,
             (
                 |s, _| s.stopped = Some(Stop::Rounds),
                 Propose(Reason::UsedUp),
