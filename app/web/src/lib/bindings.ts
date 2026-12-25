@@ -2564,6 +2564,8 @@ export type MeetingPage = {
 	/**  The notes could be made, but only a server on this Mac may read and none is chosen. */
 	no_server: boolean,
 	sound_gone: boolean,
+	/**  Some side has a file with sound in it now, so the page may say that it is kept. */
+	has_sound: boolean,
 	/**  Offered for deletion (R-42): `short`, `no_words`, or empty. */
 	worthless: string,
 	/**  The summary, the decisions and the open items, without the removed ones. */
@@ -2576,6 +2578,8 @@ export type MeetingPage = {
 	not_read: boolean,
 	/**  What that try found on each side, if it got to know. `sides` are of the text shown. */
 	tried: MeetingSide[],
+	/**  The language of that try, `es` or `en`; empty when it did not hear the sound to its end. */
+	tried_in: string,
 	/**  Its sound is the only copy of what was said, so only the user deletes it. */
 	never_read: boolean,
 	/**  The language it is read in: `es` or `en`. */
