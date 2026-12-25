@@ -355,7 +355,8 @@ where
         let replay = async {
             let mut session = fallback.open().await?;
             let sending = send_within(&mut session, &saved);
-            match timeout(FINISH + lasts(saved.len()), sending).await {
+            // Twice the length: a network at half the speed the audio needs still gets through.
+            match timeout(FINISH + 2 * lasts(saved.len()), sending).await {
                 Ok(Ok(())) => {}
                 Ok(Err(Unsent::Failed(error))) => return Err(error),
                 Ok(Err(Unsent::Stalled)) | Err(_) => return Err(stalled()),
