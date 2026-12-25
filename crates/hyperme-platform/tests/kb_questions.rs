@@ -285,12 +285,13 @@ async fn only_what_the_user_asked() {
     for hidden in ["FAILED", "CANCELLED", "PASTED", "I pay", "LONG", "HIDDEN"] {
         assert!(!asked.contains(hidden), "{hidden}");
     }
-    let waiting = mac.waiting();
+    let mut waiting = mac.waiting();
     assert_eq!(waiting.len(), 1);
     let from = &waiting[0].1.from;
     assert_eq!((from.kind, &*from.title), (SourceKind::Question, "Chat"));
     // Said yes to, the folder's log has that title.
     let mut store = mac.0.home.store();
+    waiting[0].1.was_shown();
     store.accept(&waiting, "c9").unwrap();
     assert_eq!(store.finish(&mut mac.0.home.folder(), AT).unwrap(), 1);
     let kept = files(&mac.0.home.0.join("kb"));
