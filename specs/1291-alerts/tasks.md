@@ -269,6 +269,10 @@ From the review of 3a, for 3b (what is still open of them is in the next section
   the alert itself (slice 4); by voice (slice 5).
 - Known and left, rare: after a change of zone ⌘Z may say "Edited since"; a reminder answered at 15:55 also
   silences a due time then changed to 16:03; the undo does not outlive a restart of the app.
+- To do later, from its reviews:
+  - Holding ↵ on a row below the line in the panel can pick Bring back now by the key's own repeat.
+  - While HyperMe is paused, an open Home shows a to-do that came back only at the next plan.
+  - Home's ⌘Z, after a later put-off of the same to-do in the panel, undoes the panel's first.
 
 ## Slice 6: meetings with Google's reminders
 
