@@ -1596,6 +1596,8 @@ pub struct SimilarRow {
 pub struct CommandSlot<S> {
     serial: u64,
     held: Option<(u64, S)>,
+    /// When the last card was armed.
+    armed: Option<std::time::Instant>,
 }
 
 #[cfg(target_os = "macos")]
@@ -1604,6 +1606,7 @@ impl<S> Default for CommandSlot<S> {
         CommandSlot {
             serial: 0,
             held: None,
+            armed: None,
         }
     }
 }
@@ -1614,8 +1617,16 @@ impl<S> CommandSlot<S> {
     /// the caller ends (review of PR 355).
     pub fn arm(&mut self, step: S) -> (u64, Option<S>) {
         self.serial += 1;
+        self.armed = Some(std::time::Instant::now());
         let replaced = self.held.replace((self.serial, step)).map(|(_, step)| step);
         (self.serial, replaced)
+    }
+
+    /// The card came so short ago that a click on it may be the second of a double click on the one
+    /// before, as [`AlertUp::just_opened`].
+    pub fn just_armed(&self, now: std::time::Instant) -> bool {
+        self.armed
+            .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_CLICK)
     }
 
     /// The step, once, if `serial` is the card on screen.
@@ -3898,6 +3909,18 @@ mod command_slot_tests {
         assert_eq!(slot.take_for(old), None);
         assert_eq!(slot.current(), Some(new));
         assert_eq!(slot.take_for(new), Some("done card"));
+    }
+
+    /// Spec 1291 AC-23 (R-41): the second click of a double click on "Which task?" comes with the
+    /// next card just there, and picks no time on it.
+    #[test]
+    fn a_double_click_answers_one_card() {
+        let mut slot = CommandSlot::default();
+        assert!(!slot.just_armed(std::time::Instant::now()));
+        slot.arm("when");
+        let now = std::time::Instant::now();
+        assert!(slot.just_armed(now));
+        assert!(!slot.just_armed(now + super::DOUBLE_CLICK));
     }
 
     #[test]
