@@ -79,7 +79,7 @@ impl Dictating {
         self.0.recorded.store(recorded, Ordering::Relaxed);
     }
 
-    fn is_recorded(&self) -> bool {
+    pub(crate) fn is_recorded(&self) -> bool {
         self.0.recorded.load(Ordering::Relaxed)
     }
 
@@ -165,6 +165,8 @@ impl<M> Beside<M> {
     }
 }
 
+// A method with a default that is not handed on would answer for the microphone.
+#[deny(clippy::missing_trait_methods)]
 impl<M: Microphone> Microphone for Beside<M> {
     fn start(&mut self) -> Result<(), Error> {
         if let Some(meeting) = &self.meeting {
@@ -215,6 +217,7 @@ impl<O> Heard<O> {
     }
 }
 
+#[deny(clippy::missing_trait_methods)]
 impl<O: OutputMute> OutputMute for Heard<O> {
     fn mute(&mut self) -> bool {
         let recorded = self.meeting.as_ref().is_some_and(Dictating::is_recorded);
@@ -281,6 +284,11 @@ mod tests {
         }
     }
 
+    const HDMI: OutputInfo = OutputInfo {
+        kind: Some("hdmi"),
+        rate_hz: Some(48_000),
+    };
+
     #[derive(Clone, Default)]
     struct Output(Arc<AtomicBool>);
 
@@ -298,7 +306,10 @@ mod tests {
             self.0.swap(false, Ordering::SeqCst)
         }
         fn playing(&self) -> bool {
-            false
+            true
+        }
+        fn info(&self) -> OutputInfo {
+            HDMI
         }
     }
 
@@ -425,7 +436,7 @@ mod tests {
     }
 
     /// R-22, R-23: with meetings off no clock is read and nothing changes: the output is muted, and
-    /// the microphone's own answers come through.
+    /// the own answers of the microphone and of the output come through.
     #[test]
     fn with_meetings_off_both_only_hand_on() {
         fn clock() -> At {
@@ -448,5 +459,11 @@ mod tests {
 
         let mut mic = Beside::new(Mic::default(), None, LONGEST, clock);
         assert!(!mic.hear_sound(ms(1)));
+
+        let mut heard = Heard::new(output.clone(), None);
+        assert!(heard.mute() && output.is_muted());
+        assert!(heard.playing());
+        assert_eq!(heard.info(), HDMI);
+        assert!(heard.unmute() && !output.is_muted());
     }
 }

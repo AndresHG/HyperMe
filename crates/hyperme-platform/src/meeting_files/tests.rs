@@ -22,6 +22,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::fake_capture::{Act, FakeCapture, said_at};
+use crate::meeting_capture::Dictating;
 use crate::meeting_loop::{Inbox, inbox};
 use crate::meeting_store::SqliteMeetingStore;
 use crate::task_store::SqliteTaskStore;
@@ -1150,6 +1151,7 @@ fn a_mac_that_was_left_goes_before_a_tick() {
     let recorder = taken(&mut rig);
     waiting.run(
         recorder,
+        Dictating::default(),
         || ms(3 * 60 * 60 * 1_000),
         |_, told| all.extend(told),
     );
@@ -1174,6 +1176,7 @@ fn the_loop_keeps_the_time() {
     let recorder = taken(&mut rig);
     waiting.run(
         recorder,
+        Dictating::default(),
         || now,
         |shown, _| {
             if shown.is_some_and(|shown| shown.card.is_none()) {
@@ -1193,7 +1196,9 @@ fn stop_waits_for_the_end() {
     let (inbox, waiting) = inbox();
     let now = ms(rig.now);
     let recorder = taken(&mut rig);
-    waiting.start(recorder, move || now, |_, _| {}).unwrap();
+    waiting
+        .start(recorder, Dictating::default(), move || now, |_, _| {})
+        .unwrap();
     inbox.give(Input::Tick).unwrap();
     inbox.give_and_wait(Input::Stop(id.clone())).unwrap();
     assert_eq!(rig.ended(&id), Some(3_000));
@@ -1215,10 +1220,39 @@ fn a_recorder_that_dies_shows_nothing() {
                 "the test says so"
             );
         };
-        waiting.run(recorder, || now, dies);
+        waiting.run(recorder, Dictating::default(), || now, dies);
     });
     assert!(thread.join().is_err(), "it was recording, and died");
     assert_eq!(inbox.shown(), None);
+}
+
+/// AC-14, R-22: the loop itself says to the dictation that a meeting is recorded, and that it is
+/// over: at Stop, and when the recorder is gone in the middle of it.
+#[test]
+fn a_dictation_knows_of_the_meeting() {
+    for (name, stops, said) in [
+        ("loop-heard-stop", true, vec![true, false, false]),
+        ("loop-heard-gone", false, vec![true, false]),
+    ] {
+        let (mut rig, id) = Rig::recording(name);
+        let (inbox, waiting) = inbox();
+        inbox.give(Input::Tick).unwrap();
+        if stops {
+            inbox.give(Input::Stop(id)).unwrap();
+        }
+        drop(inbox);
+        let now = ms(rig.now);
+        let recorder = taken(&mut rig);
+        let dictating = Dictating::default();
+        let mut recorded = vec![];
+        waiting.run(
+            recorder,
+            dictating.clone(),
+            || now,
+            |_, _| recorded.push(dictating.is_recorded()),
+        );
+        assert_eq!(recorded, said, "{name}");
+    }
 }
 
 /// Streams that note when they are dropped, and whether something was still to be seen then.
@@ -1275,6 +1309,7 @@ fn the_sign_outlives_the_streams() {
         let thread = std::thread::spawn(move || {
             waiting.run(
                 recorder,
+                Dictating::default(),
                 || now,
                 |shown, _| {
                     assert!(shown.is_none(), "the test says so");

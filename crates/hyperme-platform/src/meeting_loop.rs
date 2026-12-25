@@ -20,6 +20,8 @@ use hyperme_core::meeting_recorder::{
 };
 use hyperme_core::traits::{Error, ErrorKind};
 
+use crate::meeting_capture::Dictating;
+
 #[derive(Debug)]
 struct Message {
     input: Input,
@@ -97,10 +99,12 @@ impl Inbox {
 impl Waiting {
     /// Records from now on, on a thread of its own that ends with the last [`Inbox`]. `now` is the
     /// clock of [`At`]. `on` is called there after each change, so it must not wait for the inbox;
-    /// the last time with `None`, when the recorder is gone, after a panic too.
+    /// the last time with `None`, when the recorder is gone, after a panic too. Before each call
+    /// `dictating` is told whether a meeting is recorded (R-22).
     pub fn start<C, F>(
         self,
         recorder: Recorder<C, F>,
+        dictating: Dictating,
         now: impl Fn() -> At + Send + 'static,
         on: impl FnMut(Option<&Shown>, Vec<Told>) + Send + 'static,
     ) -> Result<(), Error>
@@ -110,7 +114,7 @@ impl Waiting {
     {
         std::thread::Builder::new()
             .name("hyperme-meeting".into())
-            .spawn(move || self.run(recorder, now, on))
+            .spawn(move || self.run(recorder, dictating, now, on))
             .map(|_| ())
             .map_err(|_| not_ready())
     }
@@ -118,9 +122,14 @@ impl Waiting {
     pub(crate) fn run<C: MeetingCapture, F: MeetingFiles>(
         self,
         mut recorder: Recorder<C, F>,
+        dictating: Dictating,
         now: impl Fn() -> At,
         mut on: impl FnMut(Option<&Shown>, Vec<Told>),
     ) {
+        let mut on = |shown: Option<&Shown>, told: Vec<Told>| {
+            dictating.seen(shown);
+            on(shown, told);
+        };
         let record = AssertUnwindSafe(|| self.record(&mut recorder, now, &mut on));
         let ended = catch_unwind(record);
         // In this order: the sign shows for as long as a stream may be open (R-7).

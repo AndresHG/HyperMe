@@ -14,7 +14,7 @@ use hyperme_core::meeting_steps::{Pieces, Steps, StepsHost};
 use hyperme_core::meeting_store::{MeetingId, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::call_sense::macos::{MacCallSense, now};
-use hyperme_platform::meeting_capture;
+use hyperme_platform::meeting_capture::{self, Dictating};
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
 use hyperme_platform::meeting_loop::{self, Inbox, Waiting};
 use hyperme_platform::meeting_reader::{self, macos::AppleReader};
@@ -32,12 +32,12 @@ type Capture = Box<dyn MeetingCapture + Send>;
 
 /// The real streams, which say what they hear to `news`; none before macOS 26, nor in a test or a
 /// `rig` build, which never open the microphone. This opens nothing: a yes does.
-fn capture(news: &Inbox) -> Option<Capture> {
+fn capture(dictating: Dictating, news: &Inbox) -> Option<Capture> {
     if cfg!(any(test, feature = "rig")) {
         return None;
     }
     let news = news.clone();
-    meeting_capture::macos::capture(dictating()?, move |heard| {
+    meeting_capture::macos::capture(dictating, move |heard| {
         let _ = news.give(Input::Capture(heard));
     })
 }
@@ -117,7 +117,10 @@ fn open<R: Runtime>(
     let steps = Arc::new(Steps::new(store.clone(), Arc::new(AppleReader), host));
     let (inbox, waiting) = meeting_loop::inbox();
     // With nothing that records, the inbox has no other end from here on.
-    let recording = capture(&inbox).map(|capture| (waiting, capture));
+    let recording = dictating().and_then(|dictating| {
+        let capture = capture(dictating.clone(), &inbox)?;
+        Some((waiting, capture, dictating))
+    });
     if recording.is_some() {
         let inbox = inbox.clone();
         let observers = watch_leaving(move |left| {
@@ -137,8 +140,8 @@ fn open<R: Runtime>(
                 &*store,
                 &steps,
                 |files| match recording {
-                    Some((waiting, capture)) => {
-                        record(&app, waiting, capture, files, store.clone());
+                    Some((waiting, capture, dictating)) => {
+                        record(&app, waiting, capture, dictating, files, store.clone());
                     }
                     None => tracing::info!("meetings: nothing can record yet"),
                 },
@@ -156,6 +159,7 @@ fn record<R: Runtime>(
     app: &AppHandle<R>,
     waiting: Waiting,
     capture: Capture,
+    dictating: Dictating,
     files: SoundFiles,
     store: Arc<SqliteMeetingStore>,
 ) {
@@ -163,10 +167,7 @@ fn record<R: Runtime>(
     let sense = Arc::new(MacCallSense::of_this_mac());
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();
-    let started = waiting.start(recorder, now, move |shown, told| {
-        if let Some(dictating) = dictating() {
-            dictating.seen(shown);
-        }
+    let started = waiting.start(recorder, dictating, now, move |shown, told| {
         heard(&app, &told, shown.is_none());
     });
     if let Err(e) = started {
