@@ -22,9 +22,9 @@ pub struct Change {
     pub gone_pages: Vec<NewPage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<Detail>,
-    /// Fingerprints of facts the user said are wrong: the same words are not learned again (R-14).
+    /// Facts the user said are wrong: the same words are not learned again of that page (R-14).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub struck: Vec<String>,
+    pub struck: Vec<Struck>,
     /// The change this one takes back, with what that one struck.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoes: Option<String>,
@@ -34,9 +34,18 @@ pub struct Change {
     pub had: Option<Vec<String>>,
 }
 
+/// Words that are wrong of whom one page is about, and of nobody else (K-13).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Struck {
+    /// The page's id.
+    pub page: String,
+    /// Their fingerprint.
+    pub words: String,
+}
+
 /// What the log knows of a new fact and its line does not say (R-9). When it was learned is the
 /// change's `at`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Detail {
     pub fact: String,
     /// The source's exact words.
@@ -50,6 +59,36 @@ pub struct Detail {
     /// Where each of its links leads and why: not to be known again from the words alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Settled>,
+    /// Where it was read. `None` when the user told it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<From>,
+    /// A fact that stays beside this one and does not agree with it, or may be replaced by it: Learned
+    /// shows the two together (R-11, R-12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub against: Option<String>,
+}
+
+/// Where a learned fact comes from (R-68).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct From {
+    /// The one request it came back from: undone together (R-75).
+    pub read: String,
+    pub kind: SourceKind,
+    /// The source's own id, and that of the piece.
+    pub id: String,
+    pub piece: String,
+    pub title: String,
+    /// The day of the piece.
+    pub day: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    Mail,
+    Question,
+    Task,
+    Meeting,
 }
 
 /// A name that became a link (R-21).

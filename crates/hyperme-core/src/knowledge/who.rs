@@ -257,6 +257,11 @@ impl Said {
     }
 }
 
+/// The words that call somebody by a name: "Dr Alex", "the Alex" and "Alex (Acme)" are one word.
+pub(super) fn called(name: &str) -> Vec<String> {
+    without_particles(&Said::read(name).words)
+}
+
 /// A text without what is in brackets, and whether there was any: a firm or a nickname in the names
 /// of mail, "Alex Example (Acme)" or "Robert (Bob) Example".
 fn without_brackets(text: &str) -> (String, bool) {

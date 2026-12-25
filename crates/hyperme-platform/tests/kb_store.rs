@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, NewPage, PageEdit};
+use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, Struck};
 use hyperme_core::knowledge::copies::{FIRST, spread};
 use hyperme_core::knowledge::fact::{Fact, Page, fingerprint, strike, undo};
 use hyperme_core::knowledge::merge::merge;
@@ -684,12 +684,7 @@ fn undone_by_its_id() {
     store
         .commit(&strike(&fact, page, "2026-12-23", "c1", ""))
         .unwrap();
-    assert!(
-        store
-            .struck()
-            .unwrap()
-            .contains(&fingerprint("prefers a call"))
-    );
+    assert!(store.struck().unwrap().contains(&wrong("prefers a call")));
     assert_eq!(store.change("c9").unwrap(), None);
 
     let back = undo(&store.change("c1").unwrap().unwrap(), "c2", "");
@@ -712,12 +707,72 @@ fn undone_by_its_id() {
     assert_eq!(store.commit(&again).unwrap().written, [""; 0]);
 }
 
+/// R-14, R-22: what was struck on a page is struck on the one it was merged into, until that is undone.
+#[test]
+fn a_strike_follows_a_merge() {
+    let root = folder("strike-merge");
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let page = |id: &str, path: &str| {
+        let name = path.rsplit('/').next().unwrap().trim_end_matches(".md");
+        std::fs::write(
+            root.join(path),
+            format!("---\nid: {id}\ntype: person\n---\n# {name}\n"),
+        )
+        .unwrap();
+    };
+    let paths = [
+        ("a", "people/A.md"),
+        ("b", "people/B.md"),
+        ("c", "people/C.md"),
+    ];
+    for (id, path) in paths {
+        page(id, path);
+    }
+    let on = |page: &str| Struck {
+        page: page.into(),
+        ..wrong("prefers a call")
+    };
+    let strike = Change {
+        id: "s1".into(),
+        struck: vec![on("a")],
+        ..Change::default()
+    };
+    store.commit(&strike).unwrap();
+    let mut join = |keep: usize, gone: usize, id: &str| {
+        let text = |n: usize| std::fs::read_to_string(root.join(paths[n].1)).unwrap();
+        let (kept, taken) = (text(keep), text(gone));
+        let of = |n: usize, text| Page {
+            id: paths[n].0,
+            path: paths[n].1,
+            text,
+        };
+        let change = merge(of(keep, &kept), of(gone, &taken), id, "").unwrap();
+        store.commit(&change).unwrap();
+        (change, store.struck().unwrap())
+    };
+    let (_, struck) = join(1, 0, "m1");
+    assert!(struck.contains(&on("b")) && !struck.contains(&on("c")));
+    let (second, struck) = join(2, 1, "m2");
+    assert!(struck.contains(&on("c")));
+    store.commit(&undo(&second, "u1", "")).unwrap();
+    let struck = store.struck().unwrap();
+    assert!(struck.contains(&on("b")) && !struck.contains(&on("c")));
+}
+
+/// Words that are wrong of Alex.
+fn wrong(words: &str) -> Struck {
+    Struck {
+        page: "alex".into(),
+        words: fingerprint(words),
+    }
+}
+
 /// AC-7, R-14: undoing one strike leaves another with the same words, undoing it twice too, and a
 /// damaged line in the middle of the log is said, not passed over.
 #[test]
 fn each_strike_is_its_own() {
     let root = folder("strikes");
-    let words = fingerprint("prefers a call");
+    let words = wrong("prefers a call");
     let strike = |id: &str| Change {
         id: id.into(),
         struck: vec![words.clone()],

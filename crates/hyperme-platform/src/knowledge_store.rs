@@ -6,11 +6,11 @@
 //! last change can be unfinished. Its edits say what each line was and what it becomes, so
 //! finishing it is applying them again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart};
+use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart, Struck};
 use hyperme_core::knowledge::copies::{self, Names};
 use hyperme_core::knowledge::fact::{self, Page};
 use hyperme_core::knowledge::merge;
@@ -349,20 +349,39 @@ impl<D: Disk> KnowledgeStore<D> {
         Ok(found)
     }
 
-    /// Fingerprints of the facts the user struck, which are not learned again (R-14).
-    pub fn struck(&self) -> Result<HashSet<String>, StoreError> {
+    /// What the user struck, which is not learned again of the same page (R-14, K-13).
+    /// What was struck on a page is struck on the one it was merged into.
+    pub fn struck(&self) -> Result<HashSet<Struck>, StoreError> {
         let mut all = Vec::new();
         self.each_change(|change| {
-            if change.undoes.is_some() || !change.struck.is_empty() {
-                all.push((change.id, change.undoes, change.struck));
+            let merged = change.gone_pages.first();
+            let merged = merged.and_then(|gone| {
+                let kept = edits(&change).next()?.page().to_owned();
+                Some((page::header(&gone.text).ok()?.id, kept))
+            });
+            if change.undoes.is_some() || !change.struck.is_empty() || merged.is_some() {
+                all.push((change.id, change.undoes, change.struck, merged));
             }
         })?;
         // The last first: an undo that was itself undone takes nothing back.
         let (mut struck, mut undone) = (HashSet::new(), HashSet::new());
-        for (id, undoes, words) in all.into_iter().rev() {
-            if !undone.contains(&id) {
-                undone.extend(undoes);
-                struck.extend(words);
+        let mut into: HashMap<String, String> = HashMap::new();
+        for (id, undoes, words, merged) in all.into_iter().rev() {
+            if undone.contains(&id) {
+                continue;
+            }
+            undone.extend(undoes);
+            for wrong in words {
+                let kept = into.get(&wrong.page).cloned();
+                struck.extend(kept.map(|page| Struck {
+                    page,
+                    words: wrong.words.clone(),
+                }));
+                struck.insert(wrong);
+            }
+            if let Some((gone, kept)) = merged {
+                let last = into.get(&kept).cloned().unwrap_or(kept);
+                into.insert(gone, last);
             }
         }
         Ok(struck)
@@ -602,12 +621,25 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         // Without the page an undo brings back, its facts stay on the page they are on.
         let homeless = change.undoes.is_some() && !done.left.is_empty();
+        // A fact that its own page did not take goes to no other.
+        let mut not_home: HashSet<&str> = HashSet::new();
         for edit in edits(change) {
+            if let Edit::Line(line) = edit
+                && edit.is_copy()
+                && not_home.contains(line.edit.fact.as_str())
+            {
+                continue;
+            }
             let wrote = if homeless {
                 Wrote::Left
             } else {
                 self.write_edit(edit).map_err(open)?
             };
+            if let (Edit::Line(line), Wrote::Left, false, false) =
+                (edit, &wrote, edit.is_copy(), homeless)
+            {
+                not_home.insert(&line.edit.fact);
+            }
             done.note(edit.path(), wrote);
         }
         // Last: what could not be written elsewhere is still on the page.

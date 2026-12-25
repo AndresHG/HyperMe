@@ -1,7 +1,7 @@
 //! "Hyper, remember …" (spec 12, R-24 and R-25): the tool the command's own model call may choose,
 //! and its answer read into a fact. Whose page it goes to is [`super::who`]'s to say.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use time::{Date, Month, PrimitiveDateTime};
@@ -21,6 +21,11 @@ pub const DESCRIPTION: &str =
 /// Only the sentence must be there: without a name a card asks, and without `sensitive` the fact is
 /// private (R-25, R-26).
 pub fn schema() -> Value {
+    object(fields(), &["sentence"])
+}
+
+/// What a model says of one fact, told or read in a source ([`super::intake`]).
+pub(super) fn fields() -> Vec<(String, Value)> {
     let mut fields = vec![
         text(
             "sentence",
@@ -64,7 +69,7 @@ pub fn schema() -> Value {
             field["description"] = json!(WHOLE);
         }
     }
-    object(fields, &["sentence"])
+    fields
 }
 
 /// What the words of a day are: with all of them the model does not take a day for another, and
@@ -96,7 +101,7 @@ fn name(what: &str) -> Value {
 const MOST: usize = 8;
 
 /// What the user told Hyper, before it has a page and an id.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
     /// `None`: a card asks whose it is (R-25).
     pub about: Option<Name>,
@@ -137,6 +142,7 @@ impl Told {
                 said: some(plain(&name.said))?,
                 whole: name.whole.map(line),
                 other: name.other.map(line),
+                address: None,
             })
         };
         let mut sentence = only_words(&some(answer.sentence)?)?;
@@ -201,6 +207,7 @@ impl Told {
             search: self.search.clone(),
             open: linked.open,
             links: linked.links,
+            ..Detail::default()
         }
     }
 }

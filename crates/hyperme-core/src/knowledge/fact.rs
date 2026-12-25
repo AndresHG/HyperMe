@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::change::{Change, PageEdit, PagePart};
+use super::change::{Change, PageEdit, PagePart, Struck};
 use super::copies::shown;
 use super::page::{self, Kind, LineEdit, Placed, Section};
 use super::private;
@@ -61,7 +61,7 @@ const DUE: &str = " 📅 ";
 
 /// A fact as its line says it: `- words #kind 📅 due (dates) [[source]] · told #private ^id`. What is not
 /// recognised stays in the words, so a line is never cut short.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fact {
     pub id: String,
     pub words: String,
@@ -280,6 +280,25 @@ impl Page<'_> {
         lines.find(is).or_else(|| fact.placed(Section::Now))
     }
 
+    /// The words of this fact, wrong of this page.
+    pub fn struck(&self, fact: &Fact) -> Struck {
+        Struck {
+            page: self.id.to_owned(),
+            words: fact.fingerprint(),
+        }
+    }
+
+    /// The fact goes to History, true until `today` (R-11).
+    pub(super) fn ends(&self, fact: &Fact, today: &str) -> PageEdit {
+        let ended = fact.ended(today).placed(Section::History);
+        self.edit(&fact.id, self.line_of(fact), ended)
+    }
+
+    /// A current fact says it with other words.
+    pub(super) fn becomes(&self, old: &Fact, new: &Fact) -> PageEdit {
+        self.edit(&old.id, self.line_of(old), new.placed(Section::Now))
+    }
+
     /// What this page says now, in its order.
     pub fn current(&self) -> Vec<Fact> {
         let now = page::facts(self.text).into_iter();
@@ -306,14 +325,22 @@ pub fn tell(
     today: &str,
 ) -> (Fact, Vec<PageEdit>) {
     let mut fact = fact.clone();
-    fact.words = one_line(&fact.words);
     fact.told = true;
+    put(&fact, replaces, page, today)
+}
+
+/// The same for a fact that was learned, or told already.
+pub(super) fn put(
+    fact: &Fact,
+    replaces: Option<&Fact>,
+    page: Page<'_>,
+    today: &str,
+) -> (Fact, Vec<PageEdit>) {
+    let mut fact = fact.clone();
+    fact.words = one_line(&fact.words);
     fact.private |= private::is_marked(&fact.words) || private::is_sensitive(&fact.words);
     let mut edits: Vec<_> = replaces
-        .map(|old| {
-            let ended = old.ended(today).placed(Section::History);
-            page.edit(&old.id, page.line_of(old), ended)
-        })
+        .map(|old| page.ends(old, today))
         .into_iter()
         .collect();
     edits.push(page.edit(&fact.id, None, fact.placed(Section::Now)));
@@ -328,7 +355,7 @@ pub fn strike(fact: &Fact, page: Page<'_>, today: &str, id: &str, at: &str) -> C
         id: id.into(),
         at: at.into(),
         edits: vec![page.edit(&fact.id, page.line_of(fact), struck)],
-        struck: vec![fact.fingerprint()],
+        struck: vec![page.struck(fact)],
         ..Change::default()
     }
 }
@@ -419,8 +446,9 @@ pub enum Now {
 pub struct ByHand {
     pub edits: Vec<PageEdit>,
     /// Fingerprints of the facts whose line they deleted, or wrote anew without its id, which
-    /// cannot be told apart: the same words are not learned again. Not of words still on a line.
-    pub struck: Vec<String>,
+    /// cannot be told apart: the same words are not learned again of that page. Not of words still
+    /// on a line of it.
+    pub struck: Vec<Struck>,
     /// Facts whose line is gone while a page is unsure, or is still in a file where no fact is
     /// read: nested, in a block of code, under a heading of the user's. They are not deleted. Until
     /// they are back or gone the caller gives the pages where they were and every other with the id
@@ -566,7 +594,7 @@ pub(super) fn by_hand(
     }
     let unsure = before.iter().any(|b| b.now == Now::Unsure);
 
-    let mut said: HashSet<String> = HashSet::new();
+    let mut said: HashSet<Struck> = HashSet::new();
     let mut copies: HashMap<String, Vec<Fact>> = HashMap::new();
     // The lines that lost their id: by what is left of it when that is of one fact only, by their
     // words, and only then by their place.
@@ -685,7 +713,7 @@ pub(super) fn by_hand(
             }
             // Only what is typed under Now is a new fact. What is under History is still said.
             (None, None) if placed.section != Section::Now => {
-                said.insert(fact.fingerprint());
+                said.insert(line.page.struck(&fact));
                 continue;
             }
             (None, None) => {
@@ -707,7 +735,7 @@ pub(super) fn by_hand(
         };
         let words = fact.fingerprint();
         fact.private |= line.id.is_none() && secret.contains(&words);
-        said.insert(words);
+        said.insert(line.page.struck(&fact));
         let is_old = |line: &str| old.is_some_and(|old| old.iter().any(|old| old.line == line));
         // An id nobody knows is a line HyperMe wrote and has not read back yet.
         if !is_old(&placed.line) && (line.id.is_none() || old.is_some()) {
@@ -727,11 +755,10 @@ pub(super) fn by_hand(
         copies.entry(fact.id.clone()).or_default().push(fact);
     }
     for (id, placed) in same() {
-        if let Some(fact) = Fact::read(&placed.line) {
-            said.insert(fact.fingerprint());
-            if let Some(all) = copies.get_mut(id) {
-                all.push(fact);
-            }
+        if let Some(fact) = Fact::read(&placed.line)
+            && let Some(all) = copies.get_mut(id)
+        {
+            all.push(fact);
         }
     }
     let differ = copies.iter().filter(|(_, all)| {
@@ -747,9 +774,12 @@ pub(super) fn by_hand(
     for gone in gone.iter().chain(&replaced) {
         if let Some(fact) = gone.says() {
             // Of two lines that said the same, the user kept one: those words are not wrong.
-            let words = fact.fingerprint();
-            if !said.contains(&words) {
-                done.struck.push(words);
+            let struck = Struck {
+                page: gone.page.to_owned(),
+                words: fact.fingerprint(),
+            };
+            if !said.contains(&struck) {
+                done.struck.push(struck);
             }
         }
     }

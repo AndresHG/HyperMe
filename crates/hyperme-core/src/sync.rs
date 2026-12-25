@@ -15,6 +15,7 @@ use time::format_description::well_known::Rfc3339;
 use time::{Date, Duration, OffsetDateTime, Time, UtcDateTime};
 
 use crate::config::Connectors;
+use crate::mail::filter::is_no_reply;
 use crate::people::Mailbox;
 use crate::registry::{Connector, Pull, Registry, ToolAccess};
 use crate::schedule::{Schedule, Zone};
@@ -1794,27 +1795,10 @@ pub const MAIL_RECHECK_PAGES: u32 = 5;
 
 /// Whether a thread never waits for an answer (issue #653): its last sender and, when known,
 /// its first are no-reply addresses, so a no-reply reminder in a person's thread does not hide
-/// it. See [`no_reply_address`].
+/// it. See [`crate::mail::filter::is_no_reply`].
 fn no_reply(pull: &Pull, first: Option<&Mailbox>, last: &Mailbox) -> bool {
-    no_reply_address(pull, last) && first.is_none_or(|first| no_reply_address(pull, first))
-}
-
-/// Whether an address is a no-reply one (issue #653): the whole local part, `+tag` dropped, is
-/// one of the pull's `no_reply` names, case and the separators `-`, `_` and `.` folded on both
-/// sides.
-fn no_reply_address(pull: &Pull, sender: &Mailbox) -> bool {
-    let fold = |text: &str| -> String {
-        text.chars()
-            .filter(|c| !matches!(c, '-' | '_' | '.'))
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let Some(address) = sender.address.as_deref() else {
-        return false;
-    };
-    let local = address.rsplit_once('@').map_or(address, |(local, _)| local);
-    let local = fold(local.split_once('+').map_or(local, |(local, _)| local));
-    !local.is_empty() && pull.no_reply.iter().any(|name| fold(name) == local)
+    is_no_reply(&pull.no_reply, last)
+        && first.is_none_or(|first| is_no_reply(&pull.no_reply, first))
 }
 
 /// What reading a missing thread says (issue #608).
