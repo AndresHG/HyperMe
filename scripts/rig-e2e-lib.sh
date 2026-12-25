@@ -8090,6 +8090,7 @@ deep_draft_quit_ends_the_run() {
         wait "$pid"
         pid=""
         session=""
+        # shellcheck disable=SC2034 # read by start_app (scripts/rig-e2e.sh)
         started=""
         deep_quiet || why="the agent outlived HyperMe"
         # The tests after this one run in whichever start is there.
@@ -8372,9 +8373,12 @@ halves="1 2"
 half_of_start() {
   case "$1" in
     main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
-    paragraphs | auto | nokey | keysave | panel | dayturn | deep) echo 1 ;;
+    paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
+    # Named ahead of their tests, so that the branches of 0.4 don't each change this list.
+    meetings | giveway | deep) echo 1 ;;
+    rebuild | selected | deepred) echo 2 ;;
     tabturn | panel-twelve | websheet | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
-    rebuild | idle | size | update | cards | hidden | countdown | stall | deepred) echo 2 ;;
+    idle | size | update | cards | hidden | countdown | stall) echo 2 ;;
     *) return 1 ;;
   esac
 }
