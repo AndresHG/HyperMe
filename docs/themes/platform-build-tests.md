@@ -278,12 +278,19 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   On `master`, each Mac job is skipped when the merged pull request's own run already passed
   that same job on exactly the same content: each pull request run records the tree it tests
   as an artifact, and `scripts/ci-master-mac.sh` looks it up; anything unsure runs the job. The
-  Linux jobs and the gate still run on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
+  Linux jobs still run on every merge with code, and the gate on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
   card [#800](https://github.com/AndresHG/hyperme/issues/800), default and veto).
   A job the pull request skipped is never vouched for: when a pull request that did not need the
   Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
   image (Xcode, the Swift toolchain) that breaks the Swift tests is seen, apart from the next pull
   request that touches the package; a pull request that skipped the job does not see it.
+  A push to `master` skips the code jobs, the Mac ones included, when only documents changed since
+  the newest `master` commit whose push run of `ci.yml` passed (`scripts/ci-master-code.sh`).
+  It never compares with the previous push: a newer push replaces a waiting run, so code no run
+  checked is still in the difference and runs everything. While `master`'s last code has not
+  passed yet, a document merge therefore still takes Macs. Such a run keeps no test reports, so a
+  candidate on that commit needs `ci.yml` started by hand
+  ([#1422](https://github.com/AndresHG/hyperme/issues/1422)).
   Pull requests restore the Mac caches `master` saves, and `master` now runs its Mac jobs less
   often, so a pull request may start from an older Mac cache and build more. The Rust Mac job's
   time before the change is in `docs/results/2026-12-10-ci-mac-times.md`; compare against it
@@ -622,6 +629,12 @@ measured, the report ends with an exit other than 0 and every step tagged `live`
 the only red one there is no second try either, and a step on the quarantined check itself is "not
 run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
+**An active event tap is turned off first and removed later** (#1559): removed straight after it handled
+a key, it takes with it the click or key that macOS had waiting behind that key, and the button or
+key stays down for every app (run 51794621274: 42 of 80 releases behind Escape lost, 0 of 80 without
+the tap or with it turned off at once and removed 300 ms later). A tap that only listens does not. The
+live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/KeyFilter.swift`).
+
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
 to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it
@@ -1048,6 +1061,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
 | --- | --- | --- |
 | Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
 | Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
+| The quick panel open, and after it closes (spec 1049, R-20, R-21) | grows the app by no more than the web panel and 12 MB at most; 2 MB at most left after 30 s; CPU within 0.02 points of Hyper alone | `panel-idle.yml` by hand, on a candidate: `scripts/panel-idle.sh` (#1458) |
 | Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 
