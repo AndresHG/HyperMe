@@ -86,12 +86,14 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
 - 🔌 **Connectors through MCP**: Google, GitHub, Linear, and any MCP server you add. On a server you
   add, tools that send or post start switched off.
 - 🔒 **A privacy boundary you can read.** Your audio goes to your speech provider. The transcript,
-  your dictionary and the app name go to your model provider. A command also sends the date and
-  time zone and any text you have selected. A question sends the date and time zone and the earlier
-  messages of that chat and, if you ask about your day or week, the titles and times of your to-dos
-  and meetings. An edit sends the text you selected. Mail and calendar content
+  your dictionary and the app name go to your model provider. A command also sends the date,
+  time and time zone, the names of your connected accounts and any text you have selected. A
+  question may first go out as a command does, to tell what you are asking for; its answer uses the
+  earlier messages of that chat and, for your day or week, the titles and times of your to-dos and
+  meetings. An edit sends the text you selected. Mail and calendar content
   goes to your model provider only when a summary, answer or draft you asked for needs it. If you set
-  a fallback provider, it gets the same when the first one fails. Never password fields.
+  a fallback provider, it gets the same when the first one fails. The full
+  list is in Settings > Privacy. Never password fields.
   **No telemetry**: **Report a problem** builds a bundle you read before you attach it to an issue
   yourself.
 
