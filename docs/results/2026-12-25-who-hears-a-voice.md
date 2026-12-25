@@ -6,52 +6,75 @@ sound files only, no network during the run. The judging clips were heard once.
 
 ## In short
 
-**By the rule, only the careful level passes**, so the owner chooses between it (recommended) and what there is today: no
-meeting closes by itself for lack of a voice. The other two are out:
+**By the rule, only the careful level passes.** So the owner chooses between it and what there is today: no meeting closes by
+itself for lack of a voice. The plan said beforehand that the careful level is what we recommend if it passes. After this run that
+means **recommended for a trial that closes nothing**. We are fairly sure that it is safe to try, and not at all sure that it gives him what he
+asked for: in rooms like the three real ones here it would hardly ever close, which is the same as today.
 
-| | Careful level | `earshot` | Apple's classifier |
-| --- | --- | --- | --- |
-| Soft voices heard, all needed | 60 of 60 | 50 of 60 | 59 of 60 |
-| Far voices heard, all needed | 60 of 60 | 44 of 60 | 59 of 60 |
-| Starts with speech kept, all needed | 10 of 10 | 10 of 10 | 10 of 10 |
-| Empty starts closed, 9 needed | 10 of 10 | 10 of 10 | 10 of 10 |
-| Keys and music taken for a voice, not a limit | 80 of 80 | 43 of 80 | 12 of 80 |
-| Limits | **passes** | out | out |
+| | Today: nothing | Careful level | `earshot` | Apple's classifier |
+| --- | --- | --- | --- | --- |
+| Normal voices heard, 39 needed | never closes | 40 of 40 | 40 of 40 | 40 of 40 |
+| Voices over noise heard, 39 needed | never closes | 40 of 40 | 40 of 40 | 39 of 40 |
+| Soft voices heard, all needed | never closes | 60 of 60 | **50 of 60** | **59 of 60** |
+| Far voices heard, all needed | never closes | 60 of 60 | **44 of 60** | **59 of 60** |
+| Starts with speech kept, all needed | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
+| Empty starts closed, 9 needed | none | 10 of 10 | 10 of 10 | 10 of 10 |
+| Keys and music taken for a voice, not a limit | never closes | 80 of 80 | 43 of 80 | 12 of 80 |
+| First load, worst of 10, up to 3 s | - | under 1 ms | under 1 ms | 145 ms |
+| Two sides at real speed, up to 15% of a core | - | 0.02% | 0.13% | 1.0%, busy Mac |
+| Memory at most, up to 400 MB | - | 29 MB | 29 MB | 111 MB, busy Mac |
+| Limits | what we have | **passes** | out | out |
 
-**What the careful level will not do.** It hears any sound that stands out, not voices:
+**What the careful level will not do.** It can tell some sound from none, not a voice from a noise:
 
 - With keys or music on either side, an empty call never closes: 80 of 80 clips, and 10 of 10 starts with only typing.
-- **In a real room it may hardly ever close.** The empty starts of this run had a steady made-up noise. In the far English
-  clips, whose room is a real one, it said yes in the 5 seconds *before* anybody spoke in 26 of 30. In the far
-  Spanish ones, whose room is made up, in 0 of 30. The other two said so in 1 of 30 each. This count by language was made
-  after seeing the result: it changes no limit, but it is the most useful number here.
-- For the same reason, its 30 of 30 far English voices do not show that it heard the voice: the room alone was enough.
+- **In a room with somebody in it, it may hardly ever close.** The empty starts of this run had a steady made-up noise. The far
+  English clips have the sound of three real meeting rooms, with four people in them, between turns, and there it said yes in the 5 seconds *before*
+  the voice in 26 of 30 (12 of 12, 8 of 10 and 6 of 8 by room). In the far Spanish ones, whose room is made up, in 0 of 30. The other two said so in 1 of 30
+  each. How to read it:
+  - Those seconds are gaps of 2 seconds or more between the words and noises that the meeting's notes give, joined together. Breathing, paper and
+    chairs are likely in them, the joins may add steps of their own, and a voice that the notes missed is possible: nobody listened.
+  - It says nothing yet of an empty room, of the owner's own, or of the other side of a call.
+  - The count was made after seeing the result. It changes no limit.
 
-These are the harmless mistakes: a meeting stays open. The costly one, closing on somebody, did not happen in any clip.
+**The costly mistake, closing on somebody**, did not happen in the judging clips. In the tuning, the line that was taken missed 1 of 30 far
+voices. And **a real far voice is hardly tested**: in 26 of the 30 real ones the room alone was enough for a yes, which leaves 4 real
+clips and 30 with a made-up room.
 
 **The classifier was close**: it missed 3 of 200 clips, all English, a short turn, through the call's codec. One soft and one far
 put it out, by the rule. No limit is moved for it. It took no typing for a voice, and 12 of 40 pieces of music, all of
 them sung.
 
-**What comes next, whatever he chooses:** the plan's last gate. On his first 10 calls it only writes down what it
-would have done. At least one of them has to be a start with nobody that it would have closed; from the numbers above, that is the part
-in doubt. If it never closes one, the choice is opened again.
+## What he would accept with the careful level
+
+- **It closes nothing at first.** On his first 10 calls it only writes down when it would have closed. That is not built yet.
+- **Those 10 calls hold back the release of 0.4.** One missed voice and it stays off, and the choice is opened again.
+- At least one of the 10 has to be a start with nobody that it would have closed. That is the part in doubt, so one of them
+  should be an empty start on purpose.
+- The promise changes: not "if nobody has been heard" but "if nothing has been heard over the noise of the room" (R-53).
+- Calls only at first, not meetings in a room.
+
+If the choice is opened again, the plan's second round comes first (the recognizer and Silero).
 
 ## What went otherwise than planned
 
 1. **One fault in reading files**, before any detector heard any of the test's sound: `afconvert` refuses `--mix` for a file that is
    mono already. Fixed in 9b25390, with a check in `dry` that failed before. Rule, limits, labels and levels are as they were.
 2. **The labels** were compared with Apple's 303 before any of the test's sound was heard (fc370a8): the five are there.
-3. **The classifier's cost was taken on a busy Mac.** One-minute load: careful level 3.4 to 5.8, `earshot` 2.3 to 5.3, classifier 3.5
+3. **The classifier's cost was taken on a busy Mac.** One-minute load: careful level 3.4 to 5.7, `earshot` 2.4 to 5.0, classifier 2.3
    to 15.4 (a browser and builds of other sessions).
-4. **Its repeat was discarded**, since a build began in its last minute (load 3.3 to 11.0). It gave 1.1% of a core and 126 MB
+4. **Its repeat, before the judging, was discarded**: it was to count only if the load stayed under 8, and it went from 3.3 to 11.0. It
+   gave 1.1% of a core and 126 MB
    at most, but **99 MB ten seconds after it was let go, against 48 before**; the first try gave 12 against 54. The limit
    is 10 MB more than before. So whether the classifier gives its memory back is not known. It is out in any
    case; this has to be measured again on a quiet Mac if it ever comes back.
+5. **New lines and size added to the app were not measured**, though the plan promised them: no option is built into the app. New
+   crates: none for the careful level and the classifier, one for `earshot`, which brings no others.
 
 ## What the numbers cannot say
 
-- None missed in 60 clips still allows up to 5% missed (one-sided, 95%), with 12 people in each language.
+- None missed in 60 clips still allows up to 5% missed (one-sided, 95%). The clips of one person are not independent: with 12
+  people and none missed, up to 22% of **people** could still go unheard, in each language.
 - Soft is speech turned down, not whispering. Far Spanish is made up. The real English is mostly not of native speakers.
 - Nobody listened to the clips to check them.
 
