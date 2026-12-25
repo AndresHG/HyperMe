@@ -1961,6 +1961,11 @@ export type EventRow_Deserialize = {
 	title: string,
 	/**  The account's label ("work"), shown only when more than one account is connected (R-6). */
 	account?: string | null,
+	/**
+	 *  The account's colour: 0 for the first connected account, 1 for the second, in turns
+	 *  (issue #1363). Turning the first off moves the others up one.
+	 */
+	colour: number,
 	/**  "09:00–09:30", or "All day". */
 	time: string,
 	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
@@ -1983,6 +1988,11 @@ export type EventRow_Serialize = {
 	title: string,
 	/**  The account's label ("work"), shown only when more than one account is connected (R-6). */
 	account: string | null,
+	/**
+	 *  The account's colour: 0 for the first connected account, 1 for the second, in turns
+	 *  (issue #1363). Turning the first off moves the others up one.
+	 */
+	colour: number,
 	/**  "09:00–09:30", or "All day". */
 	time: string,
 	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */

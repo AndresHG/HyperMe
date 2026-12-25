@@ -312,6 +312,11 @@ fn now_line_and_past_events() {
     assert!(wednesday[0].timed.iter().all(|t| !t.past));
     let monday = calendar::layout(nov(30), dec(1), &week_events(), &[], now, &Plus1);
     assert_eq!(monday[0].now, None);
+
+    // Issue #1363, AC-2: seen the next day, Tuesday's events are not past: only today's are.
+    let next_day = calendar::layout(from, to, &week_events(), &[], local(2, 11, 20), &Plus1);
+    assert_eq!(next_day[1].timed.len(), 3);
+    assert!(next_day[1].timed.iter().all(|t| !t.past));
 }
 
 /// Design, "The range model": an event that crosses midnight is cut at the day's edge on each

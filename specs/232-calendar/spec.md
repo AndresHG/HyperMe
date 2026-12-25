@@ -80,10 +80,13 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
   The grid shows the hour window of R-3a, as Week's does.
 - R-5. While today is in the shown range, the view shall draw the current-time line: in Week, a
   line across today's column at the current time, with a dot at its left end; in Day, the same
-  line across the day's column. Past events of today show in the tertiary label colour.
+  line across the day's column. Past events of today are pale, in their account's colour, with
+  words that keep 4.5:1 (#1363); other days' past events do not change.
   The line moves at most once a minute and only while the page is visible (R-22).
 - R-6. Each event shall show its time (or "All day") and title, and, when more than one account is
-  connected, the account label as a word, never colour alone (DESIGN.md "Colour"). An event with a
+  connected, the account label as a word, never colour alone (DESIGN.md "Colour"). In a block or
+  bar too small for them beside the title, the account goes first, then the end time and the start;
+  the tooltip and the details always have them (#1363). An event with a
   meeting link shows **Join**. Cancelled events are not shown.
 - R-7. Tasks shall show by their day only (CAL-2): no task is tied to an event, and the section adds
   no link between them. To-dos reach meetings only through contexts, after 1.0 (`CLAUDE.md`,

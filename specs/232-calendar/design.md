@@ -76,18 +76,26 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
 
 ## Week view
 
-- Header: title "Calendar" (`--text-large-title`); below it the range ("1 – 7 December 2026") and
-  the freshness line ("Updated 9:41" / "Updating…" / "Loading…" / "Calendar as of 8:45"). Right:
-  **Today**, ‹ ›, the Day | Week segmented control, the account filter when more than one account.
-- Day heads: weekday in `--text-subheadline`, date in `--text-title3`; today's date in a filled
-  `--color-accent` circle with `--color-on-accent` text, as Google marks it.
+- Header, one line (#1363): title "Calendar" (`--text-large-title`), **Today**, ‹ ›, the range ("1 –
+  7 December 2026", across two years "28 Dec 2026 – 3 Jan 2027", `--text-title2`) over the freshness line ("Updated 9:41" / "Updating…" /
+  "Loading…" / "Calendar as of 8:45", `--text-subheadline`), and at the right the Day | Week
+  segmented control. Under 900 pt of window the range and the freshness take a second line. (The
+  account filter is #1376.)
+- Day heads: weekday in `--text-subheadline`, date in `--text-title1` regular; today's date in a
+  filled 36 pt `--color-accent-strong` circle with `--color-on-accent` text, as Google marks it.
 - Strip: per day, all-day events as small bars, then the day's tasks without a due time as compact
   `TaskRow`s (circle and title). The strip grows to its tallest day, up to four rows, then "+3 more" opens Day view.
 - Grid: the hour window of R-3a, 10 rows that share the grid's height (at least 24 pt each), hour labels at the left in `--text-caption`,
-  `--color-separator` lines. Events are blocks with `--radius-small`, `--color-accent-soft` fill and
-  a 3 pt left bar in the accent (a second account gets `--color-blue` soft with its label as a word;
-    colour is never the only signal). Title in `--text-callout` semibold, time below when the block is
-  tall enough. Past blocks today in `--color-label-tertiary`. A task with a due time is a chip at
+  `--color-separator` lines. Events are solid blocks with `--radius-small` and white words (#1363):
+  `--color-accent-strong` for the first connected account, `--color-blue-strong` for the second, a
+  third takes the first's again; with two or more the account's label is on the block as a word,
+  as colour is never the only signal. All-day events in the strips look the same. Title in
+  `--text-callout` semibold, on as many lines as the block has room for over its time; a block
+  under 36 pt has one line, the title and then, only where they fit whole, the start time and the
+  account; a taller one has the start, the end and the account under the title by the same rule, and
+  the account on a line of its own from 49 pt, with "…" if it is too long. The tooltip has them all. Past blocks today are `--color-accent-selected-solid` with `--color-accent-text` (the
+  second account's in blue). A selected event has a ring inside its edge; Join is the block's
+  colours in reverse. A task with a due time is a chip at
   its time: the task circle and title, no fill, `--color-separator` outline, 24 pt high.
 - Now line: 2 pt `--color-red` across today's column, a 8 pt dot at its left end (Google uses red;
   red is the system's, `--color-red`). Only in today's column.
@@ -102,8 +110,8 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
 
 Google Calendar's day view (D-6, the owner: "Hour grid like Google"): one Week column, wide.
 
-- Same header. A day head (weekday in `--text-subheadline`, date in `--text-title3`, today's date
-in the accent circle).
+- Same header. A day head (weekday in `--text-subheadline`, date in `--text-title1`, today's date
+in the accent circle, as in Week).
 - Strip above the hours: the day's all-day events as bars, then its tasks without a due time as
 `TaskRow`s with their circle (done from the strip, as on Home). Up to six rows, then "+N more"
 expands the strip in place; it never pushes the grid off the page.

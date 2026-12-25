@@ -87,7 +87,8 @@
         const d = at(day);
         const weekday = d.toLocaleDateString('en-GB', { weekday: 'long' });
         const today = day === '2026-11-27';
-        const ev = (key, title, time, extra = {}) => ({ key, title, account: null, time, when: `${weekday.slice(0, 3)} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}, ${time}`, join: false, google: false, link_text: null, ...extra });
+        // The accounts in the order Settings has them: work, then personal; Day's fixture has one.
+        const ev = (key, title, time, extra = {}) => ({ key, title, account: null, colour: week && key.startsWith('google:personal') ? 1 : 0, time, when: `${weekday.slice(0, 3)} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}, ${time}`, join: false, google: false, link_text: null, ...extra });
         if (!week) {
           return {
             day, weekday, date: String(d.getDate()), today,
