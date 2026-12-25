@@ -2,7 +2,8 @@
 
 The run of [who hears a voice](../../docs/research/2026-12-25-who-hears-a-voice.md) (issue
 [#1384](https://github.com/AndresHG/HyperMe/issues/1384)): the careful level, `earshot` and Apple's sound
-classifier on the same sound, by the rule written there. **Written on 25 December 2026; not built or run yet.**
+classifier on the same sound, by the rule written there. Run on 25 December 2026:
+[the result](../../docs/results/2026-12-25-who-hears-a-voice.md).
 
 It never downloads, and opens no microphone, no system sound and no window. The sound stays in
 `~/.hyperme-private/who-hears` (or `$WHO_HEARS`), never in the repository; what it prints goes to `docs/results/`.

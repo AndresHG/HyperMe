@@ -5,7 +5,7 @@ download) keeps every limit of section 6, it is what we recommend. Its price is 
 or typing keeps the recording open, which is not what R-53 says today. So the owner chooses, with that
 trade in front of him, between it and the best detector that also passed.
 
-**A plan. Nothing here was run, built or downloaded.** Issue
+**The plan, as it was before the run.** It was [run on 25 December](../results/2026-12-25-who-hears-a-voice.md). Issue
 [1384](https://github.com/AndresHG/HyperMe/issues/1384), spec
 [1293](../../specs/1293-meetings/spec.md) (R-53, 6.5, 12.1), a full choice by
 [how we decide](../HOW_WE_DECIDE.md). The architect read the first version on 25 December 2026 and asked
@@ -240,7 +240,7 @@ R-53 does (spec 12.1). This writing down is not built yet.
   Then 15 minutes at real speed for the three costs. A second round adds some 25 minutes. Not on GitHub's
   Macs: they have no recognizer, and the cost has to be his Mac's.
 - No microphone, no permission, no window.
-- The tool, [`spikes/who-hears`](../../spikes/who-hears/README.md) (written, not built or run yet), and the downloads of section 4 with a yes.
+- The tool, [`spikes/who-hears`](../../spikes/who-hears/README.md) ([run on 25 December](../results/2026-12-25-who-hears-a-voice.md)), and the downloads of section 4 with a yes.
 - After it: numbers in `docs/results/`, the critic, then the owner.
 
 ## 9. What is built already, whatever wins
