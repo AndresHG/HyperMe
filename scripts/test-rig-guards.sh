@@ -114,16 +114,20 @@ expect_refused "scripts/rig-live.sh refuses off a hosted runner and starts nothi
 # from the repository's source; without swiftc they are "not ok": not run is not passed (R-8).
 if command -v swiftc > /dev/null 2>&1 \
   && swiftc -O "$root/rig/fixture/Gesture.swift" -o "$scratch/gesture" > "$scratch/swiftc.out" 2>&1 \
+  && swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$scratch/key-filter" >> "$scratch/swiftc.out" 2>&1 \
   && swiftc -O "$root/rig/fixture/Fixture.swift" -o "$scratch/fixture" >> "$scratch/swiftc.out" 2>&1; then
   # Each is given arguments it would refuse past its guard (exit 64, no REFUSED), so a broken
   # guard fails this case without posting an event or opening a window where it runs. The guard
   # comes before the arguments are read, so the refusal proves it.
   expect_refused "the gesture helper refuses off a hosted runner and posts nothing" \
     "$scratch/gesture-ran" "$scratch/gesture" key none
+  # No arguments: past a broken guard it would stop at its usage.
+  expect_refused "the key filter helper refuses off a hosted runner and posts nothing" \
+    "$scratch/key-filter-ran" "$scratch/key-filter"
   expect_refused "the live fixture refuses off a hosted runner and opens no window" \
     "$scratch/fixture-log" "$scratch/fixture"
 else
-  not_ok "the gesture helper and the live fixture refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/swiftc.out" 2> /dev/null))"
+  not_ok "the gesture helper, the key filter helper and the live fixture refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/swiftc.out" 2> /dev/null))"
 fi
 
 # #1221: how the gesture helper waits for the button, with a made-up button and clock.
