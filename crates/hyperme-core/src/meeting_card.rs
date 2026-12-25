@@ -29,13 +29,13 @@ pub const TELL_THE_OTHERS: &str = "Tell the others that you are transcribing.";
 /// On the sign, until the first sound of the other side arrives (6.5).
 pub const CANNOT_HEAR_THEM: &str = "I can't hear the others yet";
 
-/// What the red sign says of the sides it cannot hear (6.5, R-30); empty when all is well. A silence
-/// of the user's own side is nothing to tell.
+/// What the red sign says of the sides it cannot hear (6.5, R-30); empty when all is well. Of a
+/// microphone's side a person who is silent is nothing to tell, but pure zeros are.
 pub fn cannot_hear(sides: &[(Side, Hears)]) -> String {
     let lines = sides.iter().filter_map(|side| match side {
-        (Side::Me, Hears::Lost) => Some("I can't hear you"),
+        (Side::Me, Hears::Lost | Hears::OnlyZeros) => Some("I can't hear you"),
         (Side::Them, Hears::Lost) => Some("I can't hear the others"),
-        (Side::Room, Hears::Lost) => Some("I can't hear the room"),
+        (Side::Room, Hears::Lost | Hears::OnlyZeros) => Some("I can't hear the room"),
         (Side::Them, Hears::NothingYet) => Some(CANNOT_HEAR_THEM),
         _ => None,
     });
@@ -349,15 +349,19 @@ mod tests {
     /// AC-36: the sign says which side it cannot hear, and nothing when all is well.
     #[test]
     fn the_sign_says_which_side() {
-        use Hears::{Lost, NothingYet, Sound};
+        use Hears::{Lost, NothingYet, OnlyZeros, Sound};
         for (me, them, says) in [
             (Sound, Sound, ""),
             (NothingYet, NothingYet, CANNOT_HEAR_THEM),
             (Lost, Sound, "I can't hear you"),
+            (OnlyZeros, Sound, "I can't hear you"),
             (Lost, Lost, "I can't hear you. I can't hear the others"),
         ] {
             assert_eq!(cannot_hear(&[(Side::Me, me), (Side::Them, them)]), says);
         }
+        let room = |hears| cannot_hear(&[(Side::Room, hears)]);
+        assert_eq!(room(NothingYet), "");
+        assert_eq!(room(OnlyZeros), "I can't hear the room");
     }
 
     /// AC-21: for every setting, the card says who gets the text.

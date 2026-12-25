@@ -37,6 +37,12 @@ const BEAT: Duration = Duration::from_secs(1);
 /// A side with no frames for this long is lost, whether or not anybody said so, and is asked for
 /// again (6.5). In the one run measured, sound came back 2 to 3 seconds after a device change.
 pub const NO_FRAMES: Duration = Duration::from_secs(4);
+/// A microphone that gives pure zeros for this long is told: a person who is silent does not give
+/// them, one that is muted or broken does.
+const ZEROS: Duration = Duration::from_secs(10);
+/// A piece that begins this long after the one before leaves a gap that is written down, though its
+/// side was never lost.
+const HOLE: Duration = Duration::from_secs(1);
 
 /// How many samples a time holds.
 pub fn samples_in(time: Duration) -> u64 {
@@ -236,20 +242,41 @@ pub struct Recorded {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hears {
-    /// Only zeros so far: it may be refused, or nobody has made a sound yet (6.5).
+    /// Only zeros so far, or since it was lost: it may be refused, or nobody has made a sound yet
+    /// (6.5).
     NothingYet,
+    /// A microphone that has given nothing but zeros for the last 10 seconds, or more.
+    OnlyZeros,
     Sound,
     Lost,
 }
 
 struct Track {
     side: Side,
+    /// Since it was last lost.
     heard: bool,
+    /// The end of its last sound that was not zero, or when it began.
+    sounded: At,
     lost: bool,
     /// The end of its last piece.
     until: At,
     /// When its stream was last asked for: a new one needs time to speak.
     asked: At,
+}
+
+impl Track {
+    fn hears(&self) -> Hears {
+        let zeros = self.until.saturating_sub(self.sounded);
+        if self.lost {
+            Hears::Lost
+        } else if self.side != Side::Them && zeros >= ZEROS {
+            Hears::OnlyZeros
+        } else if self.heard {
+            Hears::Sound
+        } else {
+            Hears::NothingYet
+        }
+    }
 }
 
 /// The meeting whose streams are open.
@@ -335,18 +362,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             meeting: self.open.as_ref().map(|open| Recorded {
                 id: open.id.clone(),
                 since: open.start,
-                sides: open
-                    .tracks
-                    .iter()
-                    .map(|t| {
-                        let hears = match (t.lost, t.heard) {
-                            (true, _) => Hears::Lost,
-                            (false, true) => Hears::Sound,
-                            (false, false) => Hears::NothingYet,
-                        };
-                        (t.side, hears)
-                    })
-                    .collect(),
+                sides: open.tracks.iter().map(|t| (t.side, t.hears())).collect(),
             }),
             card: self.card,
         }
@@ -512,6 +528,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                 .map(|side| Track {
                     side: *side,
                     heard: false,
+                    sounded: self.now,
                     lost: false,
                     until: self.now,
                     asked: self.now,
@@ -637,6 +654,10 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
         let from = from.max(open.start);
         let was_lost = std::mem::take(&mut track.lost);
         if was_lost {
+            track.heard = false;
+            track.sounded = from;
+        }
+        if was_lost || from.saturating_sub(track.until) >= HOLE {
             open.gaps.push(Gap {
                 side: news.side,
                 from_ms: millis(track.until - open.start),
@@ -644,7 +665,10 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
             });
         }
         track.until = track.until.max(from + length_of(pcm.len() as u64));
-        track.heard |= pcm.iter().any(|sample| *sample != 0);
+        if let Some(last) = pcm.iter().rposition(|sample| *sample != 0) {
+            track.heard = true;
+            track.sounded = from + length_of(last as u64 + 1);
+        }
         let back = was_lost && !open.lost();
         let written = self.on_files(|files, start| files.write(news.side, from - start, pcm));
         if back {

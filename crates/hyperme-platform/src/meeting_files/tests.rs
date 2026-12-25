@@ -680,6 +680,63 @@ fn a_lost_side_comes_back() {
     assert!(rig.sound(&id, Side::Them) == heard);
 }
 
+/// AC-36, 6.5: a microphone that gives only zeros for 10 seconds is told, at any moment of the
+/// call; one that comes back from a loss with only zeros is not taken for one that is heard.
+#[test]
+fn a_microphone_with_only_zeros_is_told() {
+    let (mut rig, _) = Rig::recording("zeros");
+    let me = |rig: &Rig| rig.shown().meeting.unwrap().sides[0].1;
+    rig.run(2_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    rig.capture.act(Act::Zeros(Side::Me));
+    rig.run(9_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    rig.run(2_000);
+    assert_eq!(me(&rig), Hears::OnlyZeros);
+
+    rig.capture.act(Act::Sounds(Side::Me));
+    rig.run(1_000);
+    assert_eq!(me(&rig), Hears::Sound);
+    rig.capture.act(Act::Zeros(Side::Me));
+    rig.capture.act(Act::Lose(Side::Me));
+    rig.run(1_000);
+    assert_eq!(me(&rig), Hears::NothingYet);
+    rig.run(10_000);
+    assert_eq!(me(&rig), Hears::OnlyZeros);
+}
+
+/// AC-36, R-30: sound that was missing for a second or more is a gap, though the side came back
+/// before it was lost.
+#[test]
+fn a_hole_is_written_down() {
+    let (mut rig, id) = Rig::recording("hole");
+    rig.run(2_000);
+    rig.capture.act(Act::Stuck(Side::Them));
+    let say = |rig: &mut Rig| {
+        let news = News {
+            meeting: rig.capture.meeting().unwrap(),
+            side: Side::Them,
+            what: What::Sound {
+                from: ms(rig.now - 100),
+                pcm: vec![7; 1600],
+            },
+        };
+        rig.send(Input::Capture(news));
+    };
+    rig.run(1_000);
+    say(&mut rig);
+    rig.run(2_000);
+    say(&mut rig);
+    assert_eq!(rig.shown().meeting.unwrap().sides[1].1, Hears::Sound);
+    rig.send(Input::Stop(id.clone()));
+    let hole = Gap {
+        side: Side::Them,
+        from_ms: 3_000,
+        to_ms: 4_900,
+    };
+    assert_eq!(rig.gaps(&id), [hole]);
+}
+
 /// AC-36, R-9: nothing starts on a nearly full disk, and one that fills up stops the meeting and
 /// keeps what there is.
 #[test]
