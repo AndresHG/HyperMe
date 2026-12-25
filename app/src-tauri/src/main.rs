@@ -45,7 +45,7 @@ mod icon;
 mod insights;
 #[cfg(any(target_os = "macos", test))]
 mod install;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 mod learn_questions;
 #[cfg(any(target_os = "macos", test))]
 mod lifecycle;
