@@ -412,6 +412,14 @@ impl SqliteMeetingStore {
                 [],
             )
             .map_err(failed)?;
+            // A meeting whose Delete was never done. If this fails nothing opens: its text could
+            // be read and sent.
+            db.execute(
+                "INSERT OR IGNORE INTO meeting_gone (id, deleted_ms)
+                 SELECT id, to_delete_ms FROM meeting WHERE to_delete_ms IS NOT NULL",
+                [],
+            )
+            .map_err(failed)?;
         }
         // The rows before the sweep, which takes their words out of the file.
         let rows = store.finish_rows();
@@ -424,17 +432,32 @@ impl SqliteMeetingStore {
         Ok(store)
     }
 
-    /// Writes down that this meeting is to be deleted, and no more: from here on it is not `HERE`,
-    /// and the next [`SqliteMeetingStore::open`] deletes it, also one with no end.
+    /// Writes down that this meeting is to be deleted, and no more: the next
+    /// [`SqliteMeetingStore::open`] deletes it, also one with no end. Until then it is `HERE`, since
+    /// it may still be recorded.
     pub fn to_delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {
         self.write(|tx| {
             tx.execute(
-                "INSERT OR IGNORE INTO meeting_gone (id, deleted_ms)
-                 SELECT id, ?2 FROM meeting WHERE id = ?1",
+                "UPDATE meeting SET to_delete_ms = ?2 WHERE id = ?1",
                 params![id.0, now_ms],
             )?;
             Ok(())
         })
+    }
+
+    /// Takes [`SqliteMeetingStore::to_delete`] back. An error when it is being deleted already.
+    pub fn keep(&self, id: &MeetingId) -> Result<(), Error> {
+        let kept = self.write(|tx| {
+            tx.execute(
+                "UPDATE meeting SET to_delete_ms = NULL
+                 WHERE id = ?1 AND id NOT IN (SELECT id FROM meeting_gone)",
+                [&id.0],
+            )
+        })?;
+        match kept {
+            1 => Ok(()),
+            _ => Err(failed("its deletion has begun")),
+        }
     }
 
     /// Whether some side of this meeting has a file with sound in it, be it only silence.
@@ -1297,7 +1320,14 @@ impl MeetingStore for SqliteMeetingStore {
     fn delete(&self, id: &MeetingId, now_ms: i64) -> Result<(), Error> {
         // First the wish, alone: whatever fails after it, the meeting is not `HERE` any more, and
         // the next launch goes on with it.
-        self.to_delete(id, now_ms)?;
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO meeting_gone (id, deleted_ms)
+                 SELECT id, ?2 FROM meeting WHERE id = ?1",
+                params![id.0, now_ms],
+            )?;
+            Ok(())
+        })?;
         let row = self.delete_row(&id.0);
         // None waits for another: a folder that stays must not keep the words, nor a busy file the
         // sound.

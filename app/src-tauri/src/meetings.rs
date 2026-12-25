@@ -55,9 +55,11 @@ pub struct MeetingPage {
     pub state: &'static str,
     /// While it records, what the red sign says, if anything.
     pub sign: String,
-    /// Delete was pressed and it is still here: it is deleted when the recording stops, or, with
-    /// none, it could not be deleted yet.
+    /// Delete was pressed and it is still here: it is deleted when the recording stops, or see
+    /// `not_deleted`.
     pub to_delete: bool,
+    /// That could not be done yet: nothing records it any more, or it could not be written down.
+    pub not_deleted: bool,
     /// The switch "Make the notes" of this meeting (R-55).
     pub notes_by_themselves: bool,
     /// Why that switch cannot be turned on: `press`, `no_server`, or empty when it can.
@@ -338,6 +340,7 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
     MeetingPage {
         sign: sign.unwrap_or_default().to_owned(),
         to_delete: false,
+        not_deleted: false,
         notes_by_themselves: line_of(&kept.steps, Step::Notes).is_some_and(|line| line.by_itself),
         switch_blocked: blocked(&meeting.start, config),
         steps: kept.steps.iter().filter_map(|l| step(l, config)).collect(),
@@ -494,20 +497,30 @@ pub fn to_do(item: &Item, title: &str, today: Date, now_ms: i64) -> Result<NewTa
 enum Wait {
     /// The question of Stop and delete has no answer yet.
     Question,
-    /// Delete was pressed, and it is not deleted yet.
-    Delete,
+    /// Delete was pressed, and it is not deleted yet. Whether that is `written` for the next launch.
+    Delete { written: bool },
 }
 
 /// The meetings of Stop and delete whose question has no answer yet, and those that are to be
 /// deleted. Their steps wait, those that were running too: a question until it is answered or Home
 /// closes, a Delete until it is done or the user presses Keep, or to read the meeting or make its
-/// notes. The next launch knows of neither, but for a Delete that `quit` writes down.
+/// notes. The next launch knows nothing of a question; a Delete is written down too, and that launch
+/// does it.
 #[derive(Debug, Default)]
-pub struct Asked(Mutex<HashMap<MeetingId, Wait>>);
+pub struct Asked {
+    all: Mutex<HashMap<MeetingId, Wait>>,
+    /// Held while a Delete is written down, done or taken back, so that of a Keep and a deletion one
+    /// is over before the other looks. Always taken before `all`, which must not wait for the disk.
+    writing: Mutex<()>,
+}
 
 impl Asked {
     fn all(&self) -> MutexGuard<'_, HashMap<MeetingId, Wait>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.all.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Does not undo a Delete.
@@ -519,12 +532,33 @@ impl Asked {
     /// this late.
     pub fn kept(&self, id: &MeetingId) {
         self.all()
-            .retain(|other, wait| other != id || *wait == Wait::Delete);
+            .retain(|other, wait| other != id || *wait != Wait::Question);
     }
 
-    /// Nothing holds this meeting any more, a Delete neither. Whether something did.
-    pub fn free(&self, id: &MeetingId) -> bool {
-        self.all().remove(id).is_some()
+    /// Nothing holds this meeting any more, a Delete neither. Whether something did. When `take_back`
+    /// cannot undo what is written of a Delete, it stays to be deleted.
+    pub fn free(
+        &self,
+        id: &MeetingId,
+        take_back: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let _writing = self.writing();
+        if self.to_delete(id) {
+            take_back()?;
+        }
+        Ok(self.all().remove(id).is_some())
+    }
+
+    /// Runs `write` for each that is to be deleted and could not be written down. With none it does
+    /// not wait for a deletion that hangs.
+    pub fn write_deletes(&self, write: impl Fn(&MeetingId)) {
+        if self.held(|written| !written).is_empty() {
+            return;
+        }
+        let _writing = self.writing();
+        for id in self.held(|written| !written) {
+            write(&id);
+        }
     }
 
     pub fn waits(&self, id: &MeetingId) -> bool {
@@ -532,14 +566,30 @@ impl Asked {
     }
 
     pub fn to_delete(&self, id: &MeetingId) -> bool {
-        self.all().get(id) == Some(&Wait::Delete)
+        matches!(self.all().get(id), Some(Wait::Delete { .. }))
+    }
+
+    /// Whether the user must be told that a Delete is not done: only one that is written down and
+    /// waits for the recorder is as it should be.
+    pub fn not_deleted(&self, id: &MeetingId, recorded: bool) -> bool {
+        match self.all().get(id) {
+            Some(Wait::Delete { written }) => !(recorded && *written),
+            _ => false,
+        }
     }
 
     /// Those to be deleted that are not deleted yet.
     pub fn deletes(&self) -> Vec<MeetingId> {
+        self.held(|_| true)
+    }
+
+    /// Those to be deleted that are `which`, given whether each is written down.
+    fn held(&self, which: impl Fn(bool) -> bool) -> Vec<MeetingId> {
         let all = self.all();
-        let deletes = all.iter().filter(|(_, wait)| **wait == Wait::Delete);
-        deletes.map(|(id, _)| id.clone()).collect()
+        let held = all
+            .iter()
+            .filter(|(_, wait)| matches!(wait, Wait::Delete { written } if which(*written)));
+        held.map(|(id, _)| id.clone()).collect()
     }
 
     /// Runs `stop`, with the question of Stop and delete open from before it when it `asks`. It stays
@@ -577,26 +627,49 @@ impl Asked {
         let mut all = self.all();
         let left = all.iter().filter(|(_, wait)| **wait == Wait::Question);
         let left = left.map(|(id, _)| id.clone()).collect();
-        all.retain(|_, wait| *wait == Wait::Delete);
+        all.retain(|_, wait| *wait != Wait::Question);
         left
     }
 
-    /// Delete was pressed: runs `delete`, or answers `false` while the meeting is `recorded`, and
-    /// then [`Asked::told`] deletes it. Its steps wait until it is gone, also when `delete` fails:
-    /// the text of a meeting the user wanted gone must not be sent.
+    /// Delete was pressed: runs `write`, for the next launch, and then `delete`, or answers `false`
+    /// while the meeting is `recorded`, and then [`Asked::told`] deletes it. Its steps wait until it
+    /// is gone, also when `delete` fails: the text of a meeting the user wanted gone must not be sent.
+    /// One that `write` could not write down waits all the same, and the error says so. `false` also
+    /// when a Keep came first.
     pub fn delete(
         &self,
         id: &MeetingId,
+        write: impl FnOnce() -> Result<(), Error>,
         recorded: impl FnOnce() -> bool,
         delete: impl FnOnce() -> Result<(), Error>,
     ) -> Result<bool, Error> {
         // Before looking, so that a recorder that closes it now finds it here.
-        self.all().insert(id.clone(), Wait::Delete);
+        let written = {
+            let _writing = self.writing();
+            let hold = |written| self.all().insert(id.clone(), Wait::Delete { written });
+            hold(false);
+            let done = write();
+            hold(done.is_ok());
+            done
+        };
         if recorded() {
+            return written.map(|()| false);
+        }
+        self.delete_held(id, delete)
+    }
+
+    /// Runs `delete` if this meeting is still to be deleted. Whether it did.
+    fn delete_held(
+        &self,
+        id: &MeetingId,
+        delete: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let _writing = self.writing();
+        if !self.to_delete(id) {
             return Ok(false);
         }
         delete()?;
-        self.free(id);
+        self.all().remove(id);
         Ok(true)
     }
 
@@ -617,9 +690,10 @@ impl Asked {
         over.retain(|id| gone || closed(id));
         for id in &over {
             // One that fails goes on waiting, and the page offers Delete again.
-            let _ = self.delete(id, || false, || delete(id));
+            let _ = self.delete_held(id, || delete(id));
         }
-        // One just deleted waits no more, and has nothing left to run.
+        // One just deleted waits no more, and has nothing left to run. Of one kept since, Keep runs
+        // the steps.
         let mut run = self.to_run(told);
         run.retain(|id| !over.contains(id));
         run
@@ -765,13 +839,31 @@ mod mac {
             self.store.delete(id, now_ms())
         }
 
-        /// HyperMe quits: what is still to be deleted is written down for the next launch.
+        /// Writes down for the next launch that this meeting is to be deleted.
+        pub(super) fn write_delete(&self, id: &MeetingId) -> Result<(), Error> {
+            self.store.to_delete(id, now_ms()).inspect_err(|e| {
+                tracing::warn!("a meeting to be deleted was not written down: {:?}", e.kind);
+            })
+        }
+
+        /// HyperMe quits: a Delete that could not be written down when it was pressed is tried again.
         pub(super) fn keep_deletes(&self) {
-            for id in self.asked.deletes() {
-                if let Err(e) = self.store.to_delete(&id, now_ms()) {
-                    tracing::warn!("a meeting to be deleted was not written down: {:?}", e.kind);
-                }
+            self.asked.write_deletes(|id| {
+                let _ = self.write_delete(id);
+            });
+        }
+
+        /// The user keeps this meeting. Whether something held it; an error when it is deleted.
+        fn free(&self, id: &MeetingId) -> Result<bool, String> {
+            let freed = self.asked.free(id, || self.store.keep(id));
+            let held = freed.map_err(|e| {
+                tracing::warn!("a Delete was not taken back: {:?}", e.kind);
+                NOT_KEPT
+            })?;
+            if !held && self.store.meeting(id).map_err(words)?.is_none() {
+                return Err(GONE.to_owned());
             }
+            Ok(held)
         }
     }
 
@@ -782,6 +874,7 @@ mod mac {
 
     const OFF: &str = "Meetings is not on.";
     const GONE: &str = "This meeting is no longer here.";
+    const NOT_KEPT: &str = "This meeting could not be kept, so it is still to be deleted.";
 
     /// Whether the section shows. Read once: it does not change while HyperMe runs.
     pub fn on() -> bool {
@@ -869,7 +962,7 @@ mod mac {
         if let Some(meetings) = app.try_state::<Meetings>() {
             // Whoever presses this keeps the meeting: a question left with no answer has one, and a
             // Delete that failed is taken back.
-            meetings.asked.free(&id);
+            meetings.free(&id)?;
         }
         let run = tauri::async_runtime::spawn(async move {
             match what {
@@ -922,6 +1015,7 @@ mod mac {
         let sign = sign(&app, &id);
         Ok(MeetingPage {
             to_delete: meetings.asked.to_delete(&id),
+            not_deleted: meetings.asked.not_deleted(&id, sign.is_some()),
             ..page(&kept, &config, sign.as_deref())
         })
     }
@@ -944,16 +1038,17 @@ mod mac {
     /// Keep was pressed: a Delete that is not done is taken back, and the steps that waited run.
     #[tauri::command(async)]
     #[specta::specta]
-    pub fn meetings_keep(app: AppHandle, id: String) {
-        keep(&app, MeetingId(id));
+    pub fn meetings_keep(app: AppHandle, id: String) -> Result<(), String> {
+        keep(&app, MeetingId(id))
     }
 
-    pub(super) fn keep<R: Runtime>(app: &AppHandle<R>, id: MeetingId) {
-        let meetings = app.try_state::<Meetings>();
+    pub(super) fn keep<R: Runtime>(app: &AppHandle<R>, id: MeetingId) -> Result<(), String> {
+        let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
         // Keep on a meeting that nothing held starts no step.
-        if meetings.is_some_and(|meetings| meetings.asked.free(&id)) {
+        if meetings.free(&id)? {
             run_after(app, id);
         }
+        Ok(())
     }
 
     /// The page was left with the question of Stop and delete open: the steps run as after any Stop.
@@ -1088,9 +1183,9 @@ mod mac {
         let meetings = app.try_state::<Meetings>().ok_or(OFF)?;
         let id = MeetingId(id);
         let recorded = || sign(&app, &id).is_some();
-        let deleted = meetings
-            .asked
-            .delete(&id, recorded, || meetings.delete(&id));
+        let write = || meetings.write_delete(&id);
+        let delete = || meetings.delete(&id);
+        let deleted = meetings.asked.delete(&id, write, recorded, delete);
         changed(&app);
         deleted.map_err(words)
     }
@@ -1098,6 +1193,7 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::Path;
 
     use hyperme_core::config::DEFAULT_CONFIG;
@@ -1163,14 +1259,15 @@ mod tests {
             assert!(asked.waits(&pressed), "its steps wait while it is deleted");
             Err(error.clone())
         };
-        let failed = asked.delete(&pressed, || false, delete);
+        let failed = asked.delete(&pressed, || Ok(()), || false, delete);
         assert_eq!(failed, Err(error.clone()));
         assert_eq!(asked.left(), HashSet::from([left.clone()]));
         assert!(asked.waits(&pressed) && !asked.waits(&left));
     }
 
     /// AC-38 (R-21): Keep after a Delete that failed, or that waits for the recorder, takes it back:
-    /// nothing is left to delete at quit, and the meeting closes as any other.
+    /// nothing is left to delete at quit, and the meeting closes as any other. While what is written
+    /// cannot be taken back, it stays to be deleted.
     #[test]
     fn a_keep_takes_the_delete_back() {
         let id = MeetingId("m1".into());
@@ -1180,9 +1277,16 @@ mod tests {
                 kind: ErrorKind::Device,
                 message: "no".into(),
             };
-            let _ = asked.delete(&id, || recorded, || Err(error));
+            let written = Cell::new(false);
+            let write = || {
+                written.set(true);
+                Ok(())
+            };
+            let _ = asked.delete(&id, write, || recorded, || Err(error.clone()));
+            assert!(written.get());
+            assert_eq!(asked.free(&id, || Err(error.clone())), Err(error.clone()));
             assert_eq!(asked.deletes(), std::slice::from_ref(&id));
-            assert!(asked.free(&id));
+            assert_eq!(asked.free(&id, || Ok(())), Ok(true));
             assert!(asked.deletes().is_empty());
             let closed = Told::Closed(Ended {
                 meeting: Some(id.clone()),
@@ -1191,6 +1295,71 @@ mod tests {
             let ran = asked.told(&[closed], false, |_| panic!("it was kept"));
             assert_eq!(ran, std::slice::from_ref(&id));
         }
+    }
+
+    /// AC-38 (R-21): Keep comes as a deletion is about to start, of the page or of the recorder's end
+    /// with two to delete. What was kept is not deleted, and what is deleted was not kept.
+    #[test]
+    fn a_keep_and_a_deletion_take_turns() {
+        let asked = Asked::default();
+        let [one, two] = ["m1", "m2"].map(|id| MeetingId(id.into()));
+        let kept = || {
+            assert_eq!(asked.free(&one, || Ok(())), Ok(true));
+            false
+        };
+        let pressed = asked.delete(&one, || Ok(()), kept, || panic!("it was kept"));
+        assert_eq!(pressed, Ok(false));
+        assert!(!asked.waits(&one));
+
+        for id in [&one, &two] {
+            let held = asked.delete(id, || Ok(()), || true, || panic!("it is recorded"));
+            assert_eq!(held, Ok(false));
+        }
+        let (deleted, keep) = (Mutex::new(vec![]), Mutex::new(None));
+        let (asked, answer) = (&asked, &keep);
+        std::thread::scope(|scope| {
+            let delete = |id: &MeetingId| {
+                deleted.lock().unwrap().push(id.clone());
+                if deleted.lock().unwrap().len() == 1 {
+                    let other = if *id == one { two.clone() } else { one.clone() };
+                    scope.spawn(move || {
+                        let freed = asked.free(&other, || Ok(()));
+                        *answer.lock().unwrap() = Some(freed);
+                    });
+                    // Time for a Keep that does not wait its turn.
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Ok(())
+            };
+            asked.told(&[], true, delete);
+        });
+        let kept = keep.into_inner().unwrap().expect("Keep answered") == Ok(true);
+        let deleted = deleted.into_inner().unwrap();
+        assert_eq!(deleted.len(), if kept { 1 } else { 2 });
+        // Too late: nothing was there to keep.
+        assert_eq!(asked.free(&deleted[0], || Ok(())), Ok(false));
+    }
+
+    /// AC-38 (R-21): a Delete that could not be written down is an error, also while it is recorded,
+    /// and the page says so. A quit writes that one again, and no other.
+    #[test]
+    fn a_delete_not_written_down_says_so() {
+        let asked = Asked::default();
+        let [written, not] = ["m1", "m2"].map(|id| MeetingId(id.into()));
+        let error = Error {
+            kind: ErrorKind::Device,
+            message: "no".into(),
+        };
+        let waits = asked.delete(&written, || Ok(()), || true, || panic!("it is recorded"));
+        assert_eq!(waits, Ok(false));
+        let write = || Err(error.clone());
+        let failed = asked.delete(&not, write, || true, || panic!("it is recorded"));
+        assert_eq!(failed, Err(error));
+        assert!(asked.to_delete(&not) && asked.not_deleted(&not, true));
+        assert!(!asked.not_deleted(&written, true) && asked.not_deleted(&written, false));
+        let again = Mutex::new(vec![]);
+        asked.write_deletes(|id| again.lock().unwrap().push(id.clone()));
+        assert_eq!(again.into_inner().unwrap(), [not]);
     }
 
     /// AC-38 (R-21): Delete while the recorder hangs. The page is left and Home closes, and then the
@@ -1213,7 +1382,8 @@ mod tests {
                 Ok(())
             };
             asked.ask(&id);
-            assert_eq!(asked.delete(&id, || true, || delete(&id)), Ok(false));
+            let pressed = asked.delete(&id, || Ok(()), || true, || delete(&id));
+            assert_eq!(pressed, Ok(false));
             asked.kept(&id);
             assert!(asked.left().is_empty());
             assert!(asked.waits(&id));
