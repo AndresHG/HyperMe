@@ -536,14 +536,18 @@
   // A dictation made while Home is open goes on top of the list (AC-15).
   async function showNew() {
     const mine = token;
+    const had = items.length > 0;
     try {
       const page = info.history ? await commands.homePage(null, PAGE) : await commands.homeFailed(null, PAGE);
       if (query.trim()) return;
       if (items.length === 0) {
         // Nothing is listed: this is the first page (#1347). It is newer than one still being
-        // loaded, whose answer is then dropped; a list started again since has its own.
+        // read, whose answer is then dropped, unless it is empty itself; a list started again
+        // since has its own.
         if (mine !== token) return;
-        token += 1;
+        // The last row was deleted during the read, which may still have it: read again.
+        if (had) return await showNew();
+        if (page.length) token += 1;
         await add(page);
         return;
       }
