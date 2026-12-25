@@ -2005,13 +2005,14 @@ async fn a_slow_network_does_not_delay_the_release() {
     assert_eq!(log.pasted(), ["Every word of it came through."]);
 }
 
-/// #1481 AC-2: on a network far too slow for the audio, whose sends all return, the wait after the
-/// release still ends by itself: 75 s and the length recorded, with the audio kept for Retry.
+/// #1481 AC-2: on a network far too slow for the audio, that takes a block every 9 s and so never
+/// stalls for ten, the wait after the release still ends by itself: 75 s and the length recorded,
+/// with the audio kept for Retry.
 #[tokio::test(start_paused = true)]
 async fn a_network_that_only_trickles_ends_by_itself() {
     let log = Log::new();
     let mut speech = FakeSpeech::new(&log, "words that never arrive");
-    speech.slower = 50;
+    speech.slower = 450;
     let cleanup = FakeCleanup::new(&log, "Never.");
     let mut h = Harness::start(&log, speech, cleanup, settings());
     h.send(Event::KeyDown).await;
@@ -2026,7 +2027,7 @@ async fn a_network_that_only_trickles_ends_by_itself() {
             .any(|s| matches!(s, Status::Failed { retry: true, .. })),
         "{seen:?}"
     );
-    assert!(released.elapsed() >= ms(77_000) && released.elapsed() < ms(90_000));
+    assert!(released.elapsed() >= ms(77_000) && released.elapsed() < ms(78_000));
 }
 
 /// #1481 AC-1: the app puts sound and keys in one queue of 1,024 (256 here) and drops a key that finds it full

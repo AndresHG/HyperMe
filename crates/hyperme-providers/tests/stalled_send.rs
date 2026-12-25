@@ -249,6 +249,16 @@ impl Dictation {
 }
 
 const AT_ONCE: Duration = Duration::from_millis(1000);
+/// The app's own limit on all that is sent after a release: 75 s (`SENDING` in the core's
+/// `dictation.rs`) and the length recorded, here under a second. The stall ends well before it,
+/// ten seconds after the last audio went through. When that was is the system's choice: a Mac
+/// takes a last 14 KB some 5 s into a stall, so the end comes 15 s after it began, and on Linux
+/// 10 s. Which of the two limits ended it is told by the message ([`STALL`]), and the ten seconds
+/// themselves are tested on a fake clock (the core's `speech_fallback.rs`). A provider's session
+/// alone, without the engine, has only the ten seconds; there this is just a cap.
+const LONGEST_WAIT: Duration = Duration::from_secs(75 + 1);
+/// What a stall says; at the longest wait it is "too slow for the audio".
+const STALL: &str = "the connection dropped: nothing more went through";
 
 /// AC-1, AC-2: a release stops the microphone at once; the dictation then ends as on any dropped
 /// connection, with Retry and all of its audio kept, the blocks that waited included.
@@ -263,17 +273,15 @@ async fn a_release_ends_a_stalled_dictation_with_its_audio_kept() {
     // Meanwhile a new dictation cannot start, and the pill says why.
     d.events.send(Event::KeyDown).await.unwrap();
     d.until(AT_ONCE, |s| *s == Status::StillWorking).await;
-    // It ends by itself, ten seconds after the send began to wait.
+    // It ends by itself, as a stall.
     let failed = d
-        .until(Duration::from_secs(12), |s| {
-            matches!(s, Status::Failed { .. })
-        })
+        .until(LONGEST_WAIT, |s| matches!(s, Status::Failed { .. }))
         .await;
     let Status::Failed { message, retry } = failed else {
         unreachable!()
     };
     assert!(retry, "{message}");
-    assert!(message.contains("the connection dropped"), "{message}");
+    assert!(message.contains(STALL), "{message}");
     assert_eq!(*d.kept.lock().unwrap(), (1 + SECONDS) * SECOND);
     // And the next one starts.
     d.events.send(Event::KeyDown).await.unwrap();
@@ -336,7 +344,7 @@ async fn every_provider_gives_up_on_a_stalled_send() {
             }
             session.finish().await
         };
-        timeout(Duration::from_secs(25), sending)
+        timeout(LONGEST_WAIT, sending)
             .await
             .expect("the send still waits")
             .expect_err("the server took nothing")
@@ -349,10 +357,6 @@ async fn every_provider_gives_up_on_a_stalled_send() {
     .into();
     for error in errors {
         assert_eq!(error.kind, ErrorKind::Network, "{}", error.message);
-        assert!(
-            error.message.contains("the connection dropped"),
-            "{}",
-            error.message
-        );
+        assert_eq!(error.message, STALL);
     }
 }
