@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyperme_core::commands::event::CREATE_EVENT;
-use hyperme_core::commands::handler::{Command, CommandHandler, LeftOut, Ran};
+use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
 use hyperme_core::commands::keywords::{KeywordTable, Stage1};
 use hyperme_core::commands::similar::{self, SimilarIssue, SimilarSearch};
 use hyperme_core::commands::stages::{Context, Joined, Noted, ReadBy, Stages, Understood};
@@ -548,6 +548,17 @@ fn without_text(mut step: Step) -> Step {
         said.again = None;
     }
     step
+}
+
+/// Lets go of the selected text a held step has, once another card is over its own: no key reaches
+/// it any more, and the step may stay held until that card has its result ("Writing a draft…").
+pub(crate) fn forget_text(step: &mut Step) {
+    if let Some(said) = may_offer_text(step) {
+        said.again = None;
+    }
+    if let Step::Unclear { command, .. } = step {
+        command.left_out = None;
+    }
 }
 
 /// The command `step`'s card offers to run again, now with the selected text, and what was said;
@@ -1771,6 +1782,22 @@ fn tried(
     }
 }
 
+/// The step of a second run whose card went before it had an answer.
+const DISMISSED: &str = "Trying again was dismissed: nothing was done";
+
+/// `work`'s answer, or `None` when its card went first: the work is dropped where it was, and
+/// starts nothing more.
+async fn unless_gone<T>(
+    work: impl Future<Output = T>,
+    gone: impl Future<Output = ()>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = gone => None,
+        done = work => Some(done),
+    }
+}
+
 /// Try again on the "didn't understand" card: the same words worked out again with a fresh model
 /// call, within the engine's backstop, and the card that comes of them ([`tried`]). If the
 /// "Trying again…" card is gone by then (Esc, a new dictation, another card), the command ends
@@ -1792,12 +1819,23 @@ async fn try_again(
         ..Said::of_said(&command, said.pid)
     };
     said.steps.push(did.to_owned());
-    let found = tokio::time::timeout(
+    // The card going (Esc) stops the work, as it does for a command just said: a request not yet
+    // made, which may hold the selected text (#1567), is never made.
+    let gone = async {
+        while crate::runtime::card_still_shown(app, shown) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let work = tokio::time::timeout(
         hyperme_core::commands::questions::BACKSTOP,
         work_out(app, &command, &mut said),
-    )
-    .await
-    .unwrap_or_else(|_| Err(Handed::Failed(TOO_LONG.to_owned())));
+    );
+    let Some(found) = unless_gone(work, gone).await else {
+        said.steps.push(DISMISSED.to_owned());
+        ended(app, End::Dropped, &said, None);
+        return None;
+    };
+    let found = found.unwrap_or_else(|_| Err(Handed::Failed(TOO_LONG.to_owned())));
     let open = match &found {
         Ok(Some((Step::Apply { .. }, _))) => match crate::tasks::task_store(app) {
             Ok(store) => store.open().await.unwrap_or_default(),
@@ -1807,8 +1845,7 @@ async fn try_again(
     };
     let tried = tried(found, &command, &said, &open);
     if !crate::runtime::card_still_shown(app, shown) {
-        said.steps
-            .push("Trying again was dismissed: nothing was done".to_owned());
+        said.steps.push(DISMISSED.to_owned());
         ended(app, End::Dropped, &said, None);
         return None;
     }
@@ -2143,10 +2180,9 @@ where
     S: Future<Output = Option<Vec<SimilarIssue>>>,
     G: Future<Output = ()>,
 {
-    tokio::select! {
-        found = tokio::time::timeout(cut_off, search) => Some(found.ok().flatten()),
-        () = gone => None,
-    }
+    unless_gone(tokio::time::timeout(cut_off, search), gone)
+        .await
+        .map(|found| found.ok().flatten())
 }
 
 /// The card with what the search found (R-28, R-29): the issues and their links; the quiet line
@@ -2566,6 +2602,7 @@ fn when(day: Option<time::Date>, due: Option<Due>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hyperme_core::commands::handler::LeftOut;
     use hyperme_core::commands::task_actions::Slot;
     use time::macros::{date, time};
 
@@ -3129,9 +3166,12 @@ mod tests {
             assert!(!format!("{said:?} {view:?}").contains(TEXT));
             assert!(!format!("{:?}", log_row(End::Dropped, said, None)).contains(TEXT));
             // A dictation got in the way: its card is only information.
-            let (kept, card) = passive(view, Some(said));
+            // It keeps the words when no History entry does, and never the text.
+            let mut typed = said.clone();
+            typed.dictation = None;
+            let (kept, card) = passive(view, Some(&typed));
             assert_eq!(card.third, None);
-            assert!(kept.said().is_none_or(|said| said.again.is_none()));
+            assert!(kept.said().is_some_and(|said| said.again.is_none()));
 
             let Ok((again, said)) = with_text(step) else {
                 panic!("nothing to run again");
@@ -3147,6 +3187,13 @@ mod tests {
             assert!(after.1.third.is_none() && after.1.lines.is_empty());
             assert!(with_text(after.0).is_err());
         }
+        // Another card over it ("Writing a draft…") lets go of the text, the command's own too.
+        let Ok((mut under, _)) = spoken(Ok(None), &command, &heard) else {
+            panic!("no card");
+        };
+        forget_text(&mut under);
+        assert!(matches!(&under, Step::Unclear { command, .. } if command.left_out.is_none()));
+        assert!(with_text(under).is_err());
         // Any other answer to the card lets go of the text.
         let Ok((step, _)) = spoken(ticket(), &command, &heard) else {
             panic!("no card");
@@ -3173,6 +3220,25 @@ mod tests {
             panic!("no card");
         };
         assert_eq!(plain.third, None);
+    }
+
+    /// #1567: Esc while the command runs again stops it where it is: the classifier's request has
+    /// no selected text, and the one after it, which has, is never made.
+    #[tokio::test(start_paused = true)]
+    async fn a_second_run_makes_no_request_once_its_card_went() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let run = |card_for_ms: u64| async move {
+            let sent = AtomicBool::new(false);
+            let work = async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                sent.store(true, Ordering::SeqCst);
+            };
+            let gone = tokio::time::sleep(Duration::from_millis(card_for_ms));
+            let answered = unless_gone(work, gone).await.is_some();
+            (answered, sent.load(Ordering::SeqCst))
+        };
+        assert_eq!(run(100).await, (false, false));
+        assert_eq!(run(1000).await, (true, true));
     }
 
     /// #539 AC-2 (reviews of #539): Try again never writes: a change that would save at once

@@ -1179,10 +1179,10 @@ a_spoken_command_reaches_only_the_commands_host() {
 
 # #1567 AC-1 (spec 27 R-30): the `selected` start reports SELECTED_TEXT as selected and speaks
 # four commands in turn (scripts/rig-e2e.sh): one that has nothing to do with it, two that may
-# mean it ("that"), and one that says "this text". Each reaches the model; only the last carries
-# the selected text, in any request to any port, and the cards of the two say it was not used. The
-# third is not understood, so its card offers "Include the selected text": only that click sends it,
-# once, and the card that comes back offers nothing more.
+# mean it ("that"), and one that says "this text". Each reaches the model; as said, only the last
+# carries the selected text, in any request to any port, and the cards of the two say it was not used. The
+# third is not understood, so its card offers "Include the selected text": only that click sends
+# it, and the card that comes back offers nothing more.
 SELECTED_TEXT="the harbour ledger, page nine"
 SELECTED_NONE="water the plants"
 SELECTED_MAYBE="call the printer about that"

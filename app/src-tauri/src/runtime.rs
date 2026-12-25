@@ -3048,6 +3048,15 @@ pub fn command_serial(app: &AppHandle) -> Option<u64> {
 /// Shows a card that waits on nothing, while a step runs ("Creating…").
 /// Returns the view's generation, for [`card_still_shown`].
 pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) -> u64 {
+    // #1567: a step still held is under this card now; the selected text goes with its own card.
+    {
+        let mut shared = lock(app);
+        if let Some(serial) = shared.command.current()
+            && let Some(step) = shared.command.step_for_mut(serial)
+        {
+            crate::voice_commands::forget_text(step);
+        }
+    }
     show_card(app, pill::Card::Command(view), false);
     lock(app).generation
 }
