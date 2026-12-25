@@ -366,6 +366,24 @@ test('settings-privacy-voice-edits', async ({ page }) => {
   await expect(page.locator('#privacy')).toContainText('the selected text when you ask Hyper to edit it go to');
 });
 
+// #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
+// command takes any selected text, whatever its words; a question takes none, but its chat's
+// earlier messages, and the day's titles when it is about the day.
+test('settings-privacy-commands-and-questions', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockSettingsPatch = { destinations: [{ role: 'commands', name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false }] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const privacy = page.locator('#privacy');
+  await expect(privacy).toContainText('Your command, the date and time zone, the app name, your dictionary and any text you have selected go to Groq');
+  await expect(privacy).not.toContainText('when you say');
+  const questions = privacy.locator('.row[data-words^="chat question"]');
+  await expect(questions).toContainText('Your question, the earlier messages of that chat, the date and time zone, and your dictionary go to the provider set for “Chat and questions”.');
+  await expect(questions).toContainText("the titles and times of those days' to-dos and meetings, and which to-dos are done.");
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
 // #675 AC-6a: the preview switches are gone. Advanced has no preview row and says "preview"
 // nowhere: the 0.2 switch was removed on 4 December 2026, the 0.3 one on 8 December 2026.
 test('settings-no-preview-row', async ({ page }) => {
