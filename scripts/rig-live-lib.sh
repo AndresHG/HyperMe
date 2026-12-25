@@ -160,7 +160,8 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
 # nearest Hyper's middle stays within DRAG_HOLD_PT of the settled one. A change past that opens a
 # hop: for DRAG_HOP_MS any offset is allowed, then the panel must be on Hyper's other side on
 # some axis (else it moved without a hop), its new offset settles, and another hop may not start
-# within DRAG_HOP_BACK_MS (R-7). AC-6's drag goes through a hop, so a drag with none is red.
+# within DRAG_HOP_BACK_MS (R-7; the exception for a side with no room at all, #1235, needs a far
+# faster drag than this one). AC-6's drag goes through a hop, so a drag with none is red.
 # AC-6's one `placed` per hop with the new side, and Hyper's set_sheet_open side following it, are
 # drag_log_verdict's, below; the live job judges both (drag_full_verdict). Not here: R-19's other
 # exception (while the panel shrinks, the offset is the one geometry gives for that frame; a shrink
@@ -676,7 +677,7 @@ fade_verdict() { # <folder>
 # Reset position to after it; <folder>/log.json the panel's notes from just before it. Green when
 # Rust sent exactly one `place`, no earlier than RESET_EARLY_MS before Hyper's last move (the
 # glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the
-# hop's 200 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
+# hop's 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
 # measured (3) with no frames, no clock or usable area in them, a Hyper that did not glide, or a
 # panel that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
 RESET_EARLY_MS=20
@@ -1223,7 +1224,8 @@ report_check() {
 # #1221: the left button, `up` or `down`, as the window server has it; empty when it cannot be read.
 button_state() { rw pointer 2> /dev/null | sed -n 's/^.* left //p'; }
 button_not_down() { [ "$(button_state)" != down ]; }
-# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after it.
+# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after the
+# gesture helper ended (it stays up to 2 s of its own for the button, Gesture.swift).
 # The gesture is not sent again. The report says that, and a release that came late, whatever the
 # checks say (not on stdout: some callers keep the gesture's output).
 name_stuck_click() {
@@ -1259,8 +1261,12 @@ start_click() {
     return
   fi
   say "#   #1221: the click in the app's start comes $(($(now_ms) - ${app_started_ms:-0})) ms after it"
-  "$gesture" click "$1" "$2" || return
+  local status=0
+  "$gesture" click "$1" "$2" || status=$?
+  # Status 3: posted, and the press or the release not taken by the system in 2 s.
+  [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || return
   start_click_word "$3" > "$4"
+  if [ "$status" -eq 3 ] && [ "$(cat "$4")" != lost ]; then echo untaken > "$4"; fi
   for _ in 1 2 3; do
     button_not_down && break
     "$gesture_bin" click "$1" "$2"
@@ -1268,13 +1274,15 @@ start_click() {
   if button_not_down; then : > "$3"; else say "#   #1221: the button is still down after three more clicks"; fi
 }
 # start_click_verdict <file with start_click_word's word>: how one click on the fixture's field
-# about 2 s after a start ended (#1221). In 1 start of 7 to 1 of 40, by the run, the button stays down, so one click
-# that ended well does not say the fault is gone, and the words say so.
+# about 2 s after a start ended (#1221). While the gesture helper ended 60 ms after the release, the
+# button stayed down in 1 start of 7 to 1 of 40, by the run; now that it stays (Gesture.swift,
+# stayFor), none should.
 start_click_verdict() {
   case "$(cat "$1" 2> /dev/null)" in
-    up) echo "#1221: 1 click in the app's start, 0 stuck (1 in 7 to 1 in 40 sticks, by the run, so this does not say it is gone)" ;;
-    late) echo "#1221: 1 click in the app's start, 1 stuck: the button stayed down over 2 s, then went up by itself"; return 1 ;;
-    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down after 5 s"; return 1 ;;
+    up) echo "#1221: 1 click in the app's start, 0 stuck" ;;
+    late) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down 2 s after the helper ended, then went up by itself"; return 1 ;;
+    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down 5 s after the helper ended"; return 1 ;;
+    untaken) echo "#1221: 1 click in the app's start, its press or release not taken by the system in 2 s"; return 1 ;;
     *) echo "#1221: not measured: no click in the app's start, or the button could not be read"; return 3 ;;
   esac
 }
@@ -1583,31 +1591,67 @@ open_times() {
     $1 == "click" { click = $2; open = 1 }
     $1 == mark && open { printf "%.1f\n", ($2 - click) / 1e6; open = 0 }'
 }
-# open_stats <times>: "<first> <median> <90th> <slowest> <timed after the first>", the first open
-# apart from the rest; fails with fewer than two.
-open_stats() {
-  sed 1d "$1" 2> /dev/null | sort -n | awk -v first="$(sed -n 1p "$1" 2> /dev/null)" '
-    { t[NR] = $1 }
-    END { if (NR == 0) exit 1; print first, t[int((NR - 1) * 0.5) + 1], t[int((NR - 1) * 0.9) + 1], t[NR], NR }'
-}
-# panel_open_verdict <web times> <native times>: AC-13, R-18: the native panel's first frame comes
-# no later after the click than the web panel's of the same run, at the median and on the first
-# open. Not measured when fewer than OPEN_MS_OPENS of either side's opens were timed: the first
-# one timed may then not be the first. Slice 7 takes the web panel away; its recorded numbers
-# (docs/results/) then stand in for the first side. Says both sides' numbers.
-OPEN_MS_OPENS=20
+# AC-13, R-18: OPEN_MS_STARTS starts of the app for each panel, each with its first open and then
+# OPEN_MS_OPENS ordinary ones. A block is one start, since a first open needs a fresh one.
+OPEN_MS_STARTS=6
+OPEN_MS_OPENS=10
+# One refresh of a 60 Hz display.
+OPEN_MS_MARGIN=16.7
+# open_sides <n>: the panels in the order of the nth pair of starts. They take turns, and turns at
+# going first, so a runner that slows down or speeds up favours neither.
+open_sides() { if [ $(($1 % 2)) = 1 ]; then echo web; echo native; else echo native; echo web; fi; }
+# panel_open_verdict <folder>: AC-13, from open-ms-<web|native>-<start>.tsv there (open_times). Red
+# when the native panel's ordinary opens are slower at the median by more than OPEN_MS_MARGIN, or
+# when an open is missing: a start short of one may have lost its first. The first opens are
+# reported, never judged: with six a side, two equal panels can differ by 114 to 153 ms (the
+# simulation of 25 December 2026, in #1330). Always says both medians and their difference; the interval is
+# a bootstrap's, the opens drawn again 4000 times, with no regard to which start they came from. Slice 7 takes the web panel away; its recorded
+# numbers (docs/results/) then stand in for the first side.
 panel_open_verdict() {
-  local side stats web="" native="" short=0 bad=0
-  for side in web native; do
-    if [ "$side" = web ]; then stats=$(open_stats "$1"); else stats=$(open_stats "$2"); fi
-    [ -z "$stats" ] || echo "$side: $(echo "$stats" | awk '{ printf "first %s ms, median %s, 90th %s, slowest %s, of %s more", $1, $2, $3, $4, $5 }')"
-    if [ "$(echo "$stats" | awk '{ print $5 + 1 }')" != "$OPEN_MS_OPENS" ]; then echo "$side: not measured: not all $OPEN_MS_OPENS opens were timed"; short=1; fi
-    if [ "$side" = web ]; then web=$stats; else native=$stats; fi
-  done
-  [ "$short" = 0 ] || return 3
-  if echo "$web $native" | awk '{ exit !($7 > $2) }'; then echo "the native panel's median is slower than the web panel's"; bad=1; fi
-  if echo "$web $native" | awk '{ exit !($6 > $1) }'; then echo "the native panel's first open is slower than the web panel's"; bad=1; fi
-  return "$bad"
+  python3 -I - "$1" "$OPEN_MS_STARTS" "$OPEN_MS_OPENS" "$OPEN_MS_MARGIN" << 'PY'
+import random, statistics, sys
+
+folder, starts, opens, margin = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+first, rest, short = {"web": [], "native": []}, {"web": [], "native": []}, False
+for side in first:
+    for start in range(1, starts + 1):
+        try:
+            with open(f"{folder}/open-ms-{side}-{start}.tsv") as f:
+                times = [float(line) for line in f]
+        except (OSError, ValueError):
+            times = []
+        if len(times) != opens + 1:
+            print(f"{side}, start {start}: {len(times)} of {opens + 1} opens timed")
+            short = True
+            continue
+        first[side].append(times[0])
+        rest[side] += times[1:]
+draw = random.Random(1)
+
+
+def say(what, times):
+    web, native = times["web"], times["native"]
+    if not web or not native:
+        print(f"{what}: nothing to compare")
+        return 0
+    median = statistics.median
+    slower = median(native) - median(web)
+    again = sorted(
+        median(draw.choices(native, k=len(native))) - median(draw.choices(web, k=len(web)))
+        for _ in range(4000))
+    count = f"{len(web)} each" if len(web) == len(native) else f"{len(web)} and {len(native)}"
+    what = what.replace("N each", count)
+    print(f"{what}: web median {median(web):.1f} ms, native {median(native):.1f}; native slower by "
+          f"{slower:.1f} ms (95% interval {again[99]:.1f} to {again[3899]:.1f})")
+    return slower
+
+
+slower = say("ordinary opens, N each", rest)
+say("first opens, N each, not judged", first)
+if slower > margin:
+    print(f"the native panel is slower by more than one frame ({margin} ms)")
+sys.exit(1 if short or slower > margin else 0)
+PY
 }
 
 # PANEL_LOOK_PERMILLE: the panel's own limit, about a row's icon, since what changes with the day is
@@ -1862,21 +1906,39 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # travel, or the flick was not cold and is not measured (a long momentum that ends over warm rows
 # is still measured). In every frame the rows neither overlap
 # nor leave a gap in the viewport; between frames the first row in view never moves against the
-# flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
-# rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
-# recording with too few frames, is not measured.
+# flick (FLICK_SLACK_PT), nor jumps with it (FLICK_JUMP_PT, below); <cold> covers at least
+# FLICK_MIN_SHARE of <up>'s distance, so measuring rows on the way does not cut the momentum short.
+# A flick that moved under FLICK_MIN_PT, or a recording with too few frames, is not measured.
+#
+# A jump with the flick (#1273): the list corrects its rows and its scroll position in one step, so
+# a correction kept leaves the rows moving as the flick does and only the scroll position is off the
+# flick's step; one whose scroll was lost leaves the scroll position on the flick's step and the
+# rows off it. So in a pair of frames where the row's move and the scroll's differ by over
+# FLICK_JUMP_PT, the row's must be the nearer of the two to a step of the flick: one of the three
+# pairs before or after where both agree, twice that (a frame dropped; the least likely) or none (a
+# frame with no scroll). A correction kept while the flick runs can still show as red, when it is as
+# large as the step or as small as the flick's own unevenness: the list makes one only near its top
+# (HistoryList.svelte), so these flicks stay away from there, and one that reaches the top has a
+# rule of its own (flick_top_verdict). A lost correction taller than the viewport leaves no row in both frames: red when
+# the list scrolled under half the viewport between them.
 FLICK_SLACK_PT=0.5
+FLICK_JUMP_PT=1.5
 FLICK_MIN_PT=200
 FLICK_MIN_SHARE=0.9
 FLICK_MIN_COLD=0.5
 flick_stats() { # <recording> <direction 1|-1>
-  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
+  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" --argjson jump "$FLICK_JUMP_PT" '
     def tops: map({key: .[0], value: .[1]}) | from_entries;
     .frames as $f
     | [range(1; $f | length) as $i
         | ($f[$i - 1][5] | tops) as $a | ($f[$i][5] | tops) as $b
         | ([$f[$i - 1][5][] | select(.[1] >= 0) | .[0] | select($b[.] != null)] | first) as $k
-        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k])} end] as $pairs
+        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k]), scrolled: ($f[$i][1] - $f[$i - 1][1])} end] as $pairs
+    | [$pairs[] | select(.moved != null and (.moved | fabs) > $slack and (.moved - .scrolled | fabs) > $jump)
+        | . as $p
+        | ([$pairs[] | select(.moved != null and (.i - $p.i | fabs) <= 3 and (.moved - .scrolled | fabs) <= $jump) | [.moved, 0], [2 * .moved, $jump]] + [[0, 0]]) as $steps
+        | def off($pt): [$steps[] | (.[0] - $pt | fabs) + .[1]] | min; .
+        | select(off($p.moved) >= off($p.scrolled))] as $jumps
     | [$f | to_entries[] | .key as $i | .value as $fr
         | ($fr[5] | sort_by(.[1])) as $e
         | ([$fr[3], 0] | max) as $lo | ([$fr[4], $fr[2]] | min) as $hi
@@ -1890,6 +1952,9 @@ flick_stats() { # <recording> <direction 1|-1>
        moved: ([$pairs[] | .moved // 0] | add // 0),
        lost: ([$pairs[] | select(.lost)] | length),
        against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
+       jumped: ($jumps | first),
+       swapped: ([$pairs[] | select(.lost) | .lost as $i | ($f[$i][1] - $f[$i - 1][1]) as $by
+         | select(($by | fabs) < $f[$i][2] / 2) | {i: $i, by: $by}] | first),
        bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
 }
 flick_verdict() { # <down> <up> <cold> <seen>
@@ -1939,6 +2004,14 @@ flick_verdict() { # <down> <up> <cold> <seen>
       jq -r --arg n "$name" '"\($n): the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
       red=1
     fi
+    if [ "$(jq '.jumped != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i): a correction of the scroll was lost"' <<< "$stats"
+      red=1
+    fi
+    if [ "$(jq '.swapped != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): no row in view at frame \(.swapped.i - 1) was still there at frame \(.swapped.i), where the list scrolled \(.swapped.by) pt"' <<< "$stats"
+      red=1
+    fi
     if [ "$(jq '.bad != null' <<< "$stats")" = true ]; then
       jq -r --arg n "$name" '"\($n): \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame): overlap \(.bad.over | join("; ")); gap \(.bad.gaps | join("; ")); edge uncovered \(.bad.edge)"' <<< "$stats"
       red=1
@@ -1947,6 +2020,56 @@ flick_verdict() { # <down> <up> <cold> <seen>
   done
   if awk -v up="${moved[1]}" -v cold="${moved[2]}" -v share="$FLICK_MIN_SHARE" 'BEGIN { exit !(-cold < share * -up) }'; then
     echo "the flick over rows never drawn covered ${moved[2]} pt, under $FLICK_MIN_SHARE of the ${moved[1]} pt over measured rows: measuring them cut the momentum short"
+    red=1
+  fi
+  return "$red"
+}
+
+# flick_top_verdict <recording> <the newest row's key>: a flick up that goes all the way to the list's start (#1273). Near
+# the start the list puts its waiting height into the scroll while the flick runs; if that write
+# ended the momentum, the flick stops short. Judged on where it ends: the scroll at 0, the first day
+# heading and the newest row in their places, and nothing moving for FLICK_REST_MS. On the way there
+# the rows stay whole and never move against the flick. From the first frame at the top on, only the
+# end counts (the rubber band moves the rows). A step where the rows and the scroll part is said, not
+# judged: a correction the list keeps looks like one it lost when it is as large as the flick's step.
+FLICK_REST_MS=500
+flick_top_verdict() {
+  local way stats end red=0
+  [ -r "${1:-}" ] || { echo "not measured: no recording at '${1:-}'"; return 3; }
+  way="$1.way"
+  jq -c '.frames |= (. as $f | ([range(0; $f | length) | select($f[.][1] <= 0)] | first) as $top | if $top == null then $f else $f[:$top] end)' "$1" > "$way" 2> /dev/null
+  stats=$(flick_stats "$way" -1) || stats=""
+  [ -n "$stats" ] || { echo "not measured: the recording could not be read"; return 3; }
+  jq -r '"top: \(.frames) frames to the top, \(.moved | . * 10 | round / 10) pt moved, \(.wheel) wheel events seen by the page; \(.posted)"' <<< "$stats"
+  if ! jq -e --argjson min "$FLICK_MIN_PT" '.frames >= 5 and .moved <= -$min' <<< "$stats" > /dev/null; then
+    echo "not measured: the flick did not land, or began at the top"
+    return 3
+  fi
+  if jq -e '.against != null' <<< "$stats" > /dev/null; then
+    jq -r '"top: the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
+    red=1
+  fi
+  if jq -e '.bad != null' <<< "$stats" > /dev/null; then
+    jq -r '"top: \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame)"' <<< "$stats"
+    red=1
+  fi
+  jq -r 'select(.jumped != null) | "top: said only: the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i)"' <<< "$stats"
+  end=$(jq -r --arg newest "${2:-}" --argjson rest "$FLICK_REST_MS" --argjson slack "$FLICK_SLACK_PT" '
+    def near($a; $b): ($a - $b | fabs) <= $slack;
+    .frames as $f | $f[-1] as $l | ($l[5] | sort_by(.[1])) as $e
+    | [$f[] | select(.[0] >= $l[0] - $rest)] as $still
+    | [ (if $l[1] != 0 then "the flick stopped \($l[1]) pt short of the top" else empty end),
+        (if ($e | length) < 2 or ($e[0][0] | startswith("d") | not) or $e[1][0] != $newest or (near($e[0][1]; $l[3]) | not)
+           then "the list does not begin with its first day at its own top and \($newest) under it (\($l[3])): \($e[:2] | map("\(.[0]) at \(.[1])") | join(", "))" else empty end),
+        (if $l[0] - $f[0][0] < $rest or ([$still[] | [.[1], .[5]]] | unique | length) > 1
+           then "the list was still moving in its last \($rest) ms" else empty end) ]
+    | .[]' "$1" 2> /dev/null) || { echo "where the flick ended could not be worked out"; return 1; }
+  # The last frame whole: the same rule as on the way.
+  jq -c '.frames |= [.[-1], .[-1]]' "$1" > "$way" 2> /dev/null
+  jq -e '.bad == null' <<< "$(flick_stats "$way" -1)" > /dev/null || end="${end:+$end
+}rows overlapping or a blank at the end"
+  if [ -n "$end" ]; then
+    while IFS= read -r line; do echo "top: $line"; done <<< "$end"
     red=1
   fi
   return "$red"

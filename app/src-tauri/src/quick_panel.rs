@@ -10,7 +10,7 @@
 //! Slice 2 adds the rest of interface.md that is pure: the model v1, the geometry function Swift
 //! calls during a drag and its context, and the panel's state with its handler, which talks to
 //! Swift through [`Renderer`] so it is tested with a fake. [`mac`] is the glue to the running app
-//! and the `hm_panel_*` functions, used only with `HYPERME_NATIVE_PANEL=1` (R-17a).
+//! and the `hm_panel_*` functions, not used with `HYPERME_NATIVE_PANEL=0` (R-17a).
 
 // Pure, and tested on every platform (R-16); outside macOS nothing but the tests calls it, since
 // its callers are the `mac` glue.
@@ -273,13 +273,13 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
 #[cfg(target_os = "macos")]
 pub const TITLE: &str = "Quick panel";
 
-/// R-17a: the environment variable that turns the native panel on until slice 7.
+/// R-17a: the environment variable whose `0` brings the web sheet back, until 0.4 removes both.
 #[cfg(target_os = "macos")]
 pub const SWITCH: &str = "HYPERME_NATIVE_PANEL";
 
-/// R-17a: the native panel only when the variable is exactly `1`.
+/// R-17a: the native panel, unless the variable is exactly `0`.
 pub fn switch_on(value: Option<&str>) -> bool {
-    value == Some("1")
+    value != Some("0")
 }
 
 /// The panel model, version 1 (interface.md, "The model, version 1"). Swift decodes it with
@@ -824,11 +824,12 @@ pub enum Then {
     },
     /// ↵ while the box's dictation listens: it ends, as a second microphone click.
     EndDictation,
-    /// Esc while the box's dictation listens: it is cancelled, and the keyboard goes back as
-    /// with [`Then::Escape`] (`QuickSheet.svelte`'s Esc); a second Esc closes the panel.
-    CancelDictation,
-    /// Esc in the box otherwise: the keyboard goes back, the text kept, and the panel keys are
-    /// held again, so a second Esc closes (5.4).
+    /// A click on the box's microphone (spec 391 R-16, #1329): a dictation starts into the box,
+    /// or the one it started ends; the runtime decides (`ask_mic`), as for the web box's.
+    Dictate,
+    /// Esc in the box: a dictation into it is cancelled, whatever its phase, and the keyboard goes
+    /// back, as `QuickSheet.svelte`'s Esc does. The text is kept and the panel keys are held
+    /// again, so a second Esc closes (5.4).
     Escape,
     /// ⌘↑ with no row of its own selected, or the header's "Open in HyperMe" and "n more in
     /// HyperMe": Home at the tab's place (spec 391 R-27; [`pop_out_to`]).
@@ -1264,6 +1265,10 @@ impl Panel {
             PanelEvent::Tab(tab) => {
                 self.show_tab(tab.n, (todo, dictations, chat), now_ms, renderer)
             }
+            // The box is on every tab, and so is its microphone.
+            PanelEvent::Intent(intent) if intent.row_id == "ask" && intent.action == "dictate" => {
+                Then::Dictate
+            }
             PanelEvent::Intent(intent) if self.tab == 2 => {
                 let act = dictations.intent(&intent.row_id, &intent.action);
                 self.dictations_then(act, (todo, dictations, chat), now_ms, renderer)
@@ -1295,11 +1300,6 @@ impl Panel {
             }
             PanelEvent::AskSubmit(submit) => {
                 self.submit(submit, (todo, dictations, chat), now_ms, renderer)
-            }
-            // 5.4, 7.6: Esc while the box's dictation listens cancels it before the keyboard goes
-            // back; otherwise the keyboard goes back. The text is kept either way.
-            PanelEvent::AskEscape if chat.ask.phase == panel_chat::Phase::Listening => {
-                Then::CancelDictation
             }
             PanelEvent::AskEscape => Then::Escape,
             PanelEvent::AskRelease => Then::Release,
@@ -1458,6 +1458,8 @@ impl Panel {
     /// with no screen; otherwise the new frame, and whether it hopped. After a drop (`dropped`)
     /// it keeps its side (Q-3) while the panel is usable there, at `SHEET_MIN` or larger; a hop
     /// the drag already forced and the 400 ms hold put off (a flick into a corner) is made here.
+    /// With no other screen near, an axis whose side has no room at all hops alone, and the other
+    /// keeps its side (#1235).
     pub fn replace(
         &mut self,
         cell: Rect,
@@ -1786,8 +1788,8 @@ pub mod mac {
         f64::from_bits(FLIP.load(Ordering::Relaxed))
     }
 
-    /// R-17a: the native panel replaces the web sheet only when the app started with
-    /// `HYPERME_NATIVE_PANEL=1` (read once) and the native bubble is active.
+    /// R-17a: the native panel is the quick panel whenever the native bubble is active, unless the
+    /// app started with `HYPERME_NATIVE_PANEL=0` (read once): then it is the web sheet.
     pub fn enabled() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         let switch =
@@ -2135,9 +2137,11 @@ pub mod mac {
     /// still finishing never takes it from the next opening (#1271).
     pub fn focus_box(app: &AppHandle, on: bool) {
         if is_open() {
-            Main(app.clone()).run(move |p| {
+            // On the main thread `Main::focus_box` runs at once, with its wait for a paste (#1266).
+            let main = Main(app.clone());
+            Main(app.clone()).run(move |_| {
                 if crate::runtime::ask_box_is(on) {
-                    p.focus_box(on);
+                    main.focus_box(on);
                 }
             });
         }
@@ -3210,12 +3214,18 @@ pub mod mac {
                 // The box's own dictation listens, so this is its stop (`Mic::Stop`).
                 let _ = crate::runtime::ask_mic(app, false);
             }
-            // `QuickSheet.svelte`'s Esc: the dictation is cancelled, then the keyboard goes back.
-            Then::CancelDictation => {
+            Then::Dictate => {
+                crate::runtime::touch_sheet(app);
+                // Refused (another dictation runs, or is still written): the red line says why.
+                if let Err(why) = crate::runtime::ask_mic(app, false) {
+                    ask_status(app, why, true);
+                }
+            }
+            Then::Escape => {
+                // Nothing is cancelled when no dictation is the box's own.
                 let _ = crate::runtime::ask_mic(app, true);
                 crate::runtime::ask_release(app, true);
             }
-            Then::Escape => crate::runtime::ask_release(app, true),
             Then::PopOut => {
                 let tab = panel().map_or(0, |p| p.tab);
                 // Spec 391 R-27: Chat opens on the thread shown.
@@ -4397,13 +4407,14 @@ mod tests {
         assert_eq!(menu_keys(true, todo.menu.is_some()), Some(MenuKeys::Hold));
     }
 
-    /// R-17a: the native panel only with `HYPERME_NATIVE_PANEL=1`.
+    /// R-17a: the native panel unless the app starts with `HYPERME_NATIVE_PANEL=0`, the way back to
+    /// the web sheet; any other value keeps it, so a slip leaves nobody on the old one.
     #[test]
-    fn the_switch_is_only_1() {
-        assert!(switch_on(Some("1")));
-        for off in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
-            assert!(!switch_on(off), "{off:?}");
+    fn only_0_brings_the_web_sheet_back() {
+        for on in [None, Some("1"), Some(""), Some("false"), Some("00")] {
+            assert!(switch_on(on), "{on:?}");
         }
+        assert!(!switch_on(Some("0")));
     }
 
     /// Calls the exported geometry function as Swift does; `None` when it wrote nothing.
@@ -6682,10 +6693,9 @@ mod tests {
         assert_eq!(on(&edited, &mut chat), Then::Touch);
         assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("¿Y mañana?", 2));
         let escape = decode(kind::ASK_ESCAPE, b"").unwrap();
-        chat.ask.phase = panel_chat::Phase::Listening;
-        assert_eq!(on(&escape, &mut chat), Then::CancelDictation);
         for phase in [
             panel_chat::Phase::Idle,
+            panel_chat::Phase::Listening,
             panel_chat::Phase::Writing,
             panel_chat::Phase::Working,
         ] {
@@ -6698,6 +6708,44 @@ mod tests {
             Then::Release
         );
         assert!(fake.calls.borrow().is_empty(), "nothing to draw");
+    }
+
+    /// #1329, AC-1 (spec 391 R-16): a click on the box's microphone is the runtime's on every
+    /// tab, also while the box listens (a second click ends it); it draws nothing, and no tab's
+    /// rows take it. Nothing while closed.
+    #[test]
+    fn the_box_s_microphone_dictates_on_every_tab() {
+        let click = intent("ask", "dictate");
+        for tab in 0..3 {
+            for phase in [panel_chat::Phase::Idle, panel_chat::Phase::Listening] {
+                let fake = Fake::default();
+                let mut panel = open_panel();
+                panel.tab = tab;
+                let mut chat = Chat::default();
+                chat.ask.phase = phase;
+                chat.ask.edited("Note: end".into(), 6);
+                let before = chat.clone();
+                let mut on = |panel: &mut Panel| {
+                    panel.on_event(
+                        &click,
+                        FLIP,
+                        || panic!("the runtime's click takes the cursor itself"),
+                        (
+                            &mut Todo::default(),
+                            &mut Dictations::default(),
+                            &mut chat,
+                            0,
+                        ),
+                        &fake,
+                    )
+                };
+                assert_eq!(on(&mut panel), Then::Dictate, "tab {tab}, {phase:?}");
+                panel.open = false;
+                assert_eq!(on(&mut panel), Then::Nothing);
+                assert_eq!(chat, before, "the box keeps its text and caret");
+                assert!(fake.calls.borrow().is_empty());
+            }
+        }
     }
 
     /// Spec 1049 5.7, AC-7: Chat's thread is read before a switch to it draws (a click on its

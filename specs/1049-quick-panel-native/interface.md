@@ -4,13 +4,13 @@ The contract between Rust and Swift for the native quick panel (section 7.2 of `
 exact). Slices 3 to 6 extend it; a change here changes both sides and the golden files in the same
 pull request.
 
-## The switch until slice 7
+## The switch
 
-The native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1` on macOS with the
-native bubble active (`quick_panel::enabled()`, read once). Otherwise everything is as before slice
-2: a click on Hyper and ⌥Space open the web sheet, and a drag closes it. The rig, the end to end
-job and the live job set the variable. Slice 7 makes the native panel the default and removes the
-web sheet and the variable (R-17).
+The native panel is the quick panel on macOS whenever the native bubble is active, unless the app
+starts with `HYPERME_NATIVE_PANEL=0` (`quick_panel::enabled()`, read once). Then, or with no native
+bubble, everything is as before slice 2: a click on Hyper and ⌥Space open the web sheet, and a drag
+closes it. The end to end and live jobs set nothing, but where they check the web sheet. 0.4
+removes the web sheet and the variable (R-17).
 
 ## Coordinates and sides
 
@@ -38,7 +38,7 @@ All on the main thread (`MainActor.assumeIsolated`), like `hm_bubble_*`. Every n
 | `hm_panel_place` | `x, y, w, h: f64`, `side: u8`, `hop: bool` | Moves it. Dropped when it arrives during a drag (AC-6a). Emits `placed`. |
 | `hm_panel_close` | `cause: u8` | Closes it: removed as a child, its screen observer, key and pointer gone at once, then hidden (ordered out, kept built). `cause` 0: nothing takes its place, so it fades out over 140 ms first (spec 5.1), taking no press meanwhile (one on it is lost), and an open in that time takes over from the fade. `cause` 1: something shows in its place (R-14b, a Draft, R-11), so it is hidden at once; sent again during a fade, it ends it. Nothing runs while hidden (R-5). |
 | `hm_panel_focus_box` | `on: bool` | `canBecomeKey` follows it; on: the panel becomes key and the ask field takes the cursor; off: the field lets go and the panel resigns key. |
-| `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now, or becomes it at the drop because a `hm_panel_focus_box(true)` waits for a drag to end (#1266); false while closed or fading out. A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
+| `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now, or becomes it at the drop because a `hm_panel_focus_box(true)` waits for a drag to end (#1266); false while closed, but not while it fades out still key, when a paste would go to it. A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
 
 While Hyper is dragged (`BubbleController.dragging`), every command except `hm_panel_place`
 (and the query `hm_panel_is_key`) waits and runs, in order, after the drop; a place that came during the drag is dropped, and
@@ -285,7 +285,8 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   R-26, Q-1 "Keep it open"), in the secondary label colour as the web sheet draws it: "",
   "Listening…", "Writing…", or a dictation's state with words ("Nothing heard", "Copied …", an
   edit's message). A dictation's failure is not in `line`: it is the red `note` (no Retry) on every
-  tab, under a tab's own note, until the next dictation's status or the next opening.
+  tab, under a tab's own note, until the next dictation's status, a
+  question sent or the next opening.
   Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
   and caret; it empties the box after a send and when the panel closes. Swift gets
   the models in the order Rust made them, and leaves out one with an older `rev`. Once an edit was
@@ -298,6 +299,11 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   waits while an accent or an input method's text is unfinished in the box. An opening's first
   model is drawn as it is. On `focus_box(true)` the
   box takes the cursor at `caret` and reports nothing for that change.
+
+The box's microphone, on every tab (kind 1): `{"row_id": "ask", "action": "dictate"}`. Rust runs
+`ask_mic`, the web box's command (spec 391 R-16): the box takes the cursor and a dictation starts
+into it, or the one it listens to ends; refused while another runs, with the reason on the red
+line. The microphone is in the recording colour while `phase` is `listening`.
 
 Intents on Chat (kind 1):
 

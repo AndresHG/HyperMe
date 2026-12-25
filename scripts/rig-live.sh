@@ -119,7 +119,10 @@ logged_gesture() {
   before=$(desktop_prompt "$work/gesture-before.tsv")
   front=$(front_app)
   # title, dock and minimise find their own point and print it, as the callers read it.
-  out=$("$gesture_bin" "$@") || status=$?
+  out=$("$gesture_bin" "$@" 2> "$work/gesture-said.txt") || status=$?
+  # What the helper says about the button (#1221) goes to the report, the rest where it went.
+  sed -n "s|^gesture: #1221: \(.*\)|#   #1221: \1: $*|p" "$work/gesture-said.txt" >> "$tap"
+  cat "$work/gesture-said.txt" >&2
   name_stuck_click "$stuck_clicks" "$*"
   [ -n "$out" ] && printf '%s\n' "$out"
   case "$1" in
@@ -190,7 +193,7 @@ outcome_of_newest() {
 }
 # shellcheck disable=SC2329 # called through until_n
 newest_traced() { [ -n "$(outcome_of_newest)" ]; }
-# The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, HYPERME_NATIVE_PANEL=1)
+# The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, the default)
 # the app's window named "Quick panel" on screen, as the window server lists it.
 # shellcheck disable=SC2329 # called by sheet_open
 # native_panel_window <window list>: that window's number; empty when it is not on screen.
@@ -282,9 +285,11 @@ start_app() {
   echo "$2" > "$work/$1.toml"
   # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
   # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
-  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7; the web
-  # sheet when `native_panel` is 0 (run 2g).
-  HYPERME_NATIVE_PANEL=${native_panel:-1} HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
+  # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, when
+  # `native_panel` is 0 (run 2g).
+  unset HYPERME_NATIVE_PANEL
+  if [ "${native_panel:-1}" = 0 ]; then export HYPERME_NATIVE_PANEL=0; fi
+  HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
   pid=$!
   # shellcheck disable=SC2329 # called through until_n
   ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
@@ -362,11 +367,11 @@ report_check virtual_input input_verdict "$input" "$output" "$playing"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
-# #1221: in the first seconds of a start the left button can stay down after a click, whatever it
-# lands on, 0.3.3 included: 6 of 40 clicks 1.4 to 4.3 s after a start in run 51338850577. None of
-# the 106 clicks made 20 s or more after a start stuck (16, 10 and 80 of them in runs 51331247087,
-# 51338850577 and 51398984539); not proof, since early clicks stuck only 2 times in 80 in the last.
-# A check about something else waits this long after its start before its first real click.
+# #1221: in the first seconds of a start macOS can handle a click's release up to 661 ms late (run
+# 51431033257), and refused it when the gesture helper had ended by then: the button stayed down. The
+# helper now stays until the button is let go. None of the 106 clicks made 20 s or more after a
+# start stuck even before that. A check about something else still waits this long after its start
+# before its first real click, until nights with the new helper say it can go.
 SETTLED_S=20
 keys=""
 for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
@@ -937,6 +942,7 @@ flick_down="$flick/down.json"
 flick_up="$flick/up.json"
 flick_cold="$flick/cold.json"
 flick_cal="$flick/calendar.json"
+flick_top="$flick/top.json"
 flick_seen="$flick/seen.json"
 history_seed_sql "$(($(date +%s) * 1000))" > "$flick/seed.sql"
 flick_ready=""
@@ -1057,6 +1063,17 @@ features = [\"gmail\", \"calendar\"]"; then
     else
       calendar_why="no hour grid on Calendar in 15 s"
     fi
+    # Back from the calendar the list is new: nothing measured but the rows at its start. From 3,000
+    # down the finger leaves the list 1,000 pt short of the start and the momentum, some 1,600 pt,
+    # takes it there over rows not drawn yet (#1273). The list folds from about 700 pt on: the finger
+    # must stop above that, or no momentum runs when it does.
+    js home "location.hash = 'history'; return true" > /dev/null
+    if until_n 15 history_shown; then
+      flick_scroll_to 3000
+      flick_record "$history_recorder" main -2000 "$flick_top" || say "#   run 2f: the flick to the top was not recorded"
+    else
+      say "#   run 2f: History not shown again in 15 s"
+    fi
   fi
   stop
 else
@@ -1066,6 +1083,7 @@ fi
 [ -n "$calendar_why" ] && say "#   run 2f: calendar: $calendar_why"
 data_dir=""
 report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold" "$flick_seen"
+report_check history_flick_reaches_top flick_top_verdict "$flick_top" r1000
 report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
 
 # --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -
@@ -1080,7 +1098,8 @@ hover="$work/hover"
 panel_look="$work/look/panel-results.txt"
 : > "$panel_look"
 # look_panel <name> <tree>: the panel's capture, without what changes with the day; none when the tree
-# does not say where that is.
+# does not say where that is. HyperMe's day starts at 04:00: a run between 00:00 and 04:00 on the
+# runner's clock (UTC) sees the day before, without the seeded event, so it has no captures.
 look_panel() {
   local ignored
   windows_now "$1"
@@ -1112,7 +1131,7 @@ features = [\"gmail\", \"calendar\"]"; then
     say "#   run 2d: no bubble window of the app on screen in 30 s"
   else
     # #1221: the wait below must not hide the fault, so one click on the fixture's field looks for
-    # it at that moment, in every run, and the report says how it ended.
+    # it at that moment, in every run, as a check of its own (click_at_start_lets_go).
     # shellcheck disable=SC2046 # the field's "x y"
     start_click $(field_centre) "$stuck_clicks" "$work/start-click.txt"
     # The mail row's check is about the mail row, so it clicks a settled app.
@@ -1229,7 +1248,7 @@ elif [ -n "${RIG_READER:-}" ]; then
   say "#   run 2d: the rig build's driver did not answer in 60 s"
 fi
 data_dir=""
-say "#   $(start_click_verdict "$work/start-click.txt")"
+report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"
 report_check panel_mail_row_hover hover_verdict "$hover"
 report_check panel_look look_verdict "$panel_look" "panel panel-row" "$PANEL_LOOK_PERMILLE"
 report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
@@ -1424,8 +1443,15 @@ title = \"Water the plants\""; then
 
     # #1256: the same after ⌥Space, which opens the panel with the cursor in the box, and after a
     # real drag of Hyper with the panel open (dragged back after).
+    # The field first holds one letter: with the texts of the checks before, the space ⌥Space types
+    # in the app in front (#1493) most likely wrapped or scrolled it, and a click at its left edge
+    # put the caret at 73 (run 51713773706).
     d="$outside_ways/shortcut"
     front
+    fx "clear"
+    sleep 0.5
+    "$gesture" key a hid
+    sleep 0.5
     "$gesture" key option_space hid
     if until_n 10 panel_read; then
       cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
@@ -1466,7 +1492,13 @@ title = \"Water the plants\""; then
     if open_panel "$d"; then
       for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
         # The round before may have left it closed: open again, by a click of its own.
-        panel_read || open_panel "$d" || continue
+        if ! panel_read && ! open_panel "$d"; then
+          # What the app did with the click, for the round the verdict calls not read (.txt: the
+          # evidence leaves out .json, #1340).
+          { date +%s; rig_get /rig/panel-log | jq -c '.[-20:]'; rig_get /rig/panel-selection; } > "$d/round-$n-missed.txt" 2>&1 || true
+          say "#   run 2e: round $n: no panel 10 s after a click on Hyper (ask-box/again/round-$n-missed.txt)"
+          continue
+        fi
         # shellcheck disable=SC2086 # Hyper's "x y"
         "$gesture" click $hyper_at &
         click=$!
@@ -1684,45 +1716,49 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
-# The same start twice, first with the web panel (native_panel=0), then with the native one, each
-# with one task: OPEN_MS_OPENS real clicks on Hyper, each open closed with a real Escape. The times
-# from the perf marks go to open-ms-web.tsv and open-ms-native.tsv.
-for side in web native; do
-  data_dir="$work/open-ms-$side/data"
-  marks="$work/open-ms-$side.marks"
-  native_panel=1
-  mark="drawn panel"
-  if [ "$side" = web ]; then native_panel=0 mark="drawn sheet"; fi
-  if HYPERME_PERF_LOG="$marks" HYPERME_NO_WALKTHROUGH=1 start_app "open-ms-$side" "data_dir = \"$data_dir\"
-logs_dir = \"$work/open-ms-$side/logs\"
+# The same start for the web panel (native_panel=0) and the native one, OPEN_MS_STARTS times each,
+# by turns (open_sides), each with one task: a first open and OPEN_MS_OPENS more, real clicks on
+# Hyper, each open closed with a real Escape. The times from the perf marks go to
+# open-ms-<side>-<start>.tsv.
+for ((start = 1; start <= OPEN_MS_STARTS; start++)); do
+  for side in $(open_sides "$start"); do
+    name="open-ms-$side-$start"
+    data_dir="$work/$name/data"
+    marks="$work/$name.marks"
+    native_panel=1
+    mark="drawn panel"
+    if [ "$side" = web ]; then native_panel=0 mark="drawn sheet"; fi
+    if HYPERME_PERF_LOG="$marks" HYPERME_NO_WALKTHROUGH=1 start_app "$name" "data_dir = \"$data_dir\"
+logs_dir = \"$work/$name/logs\"
 [speech]
 transcript = \"unused\"
 [cleanup]
 text = \"Unused.\"
 [[tasks]]
 title = \"Water the plants\"" && until_n 30 bubble_up; then
-    sleep "$SETTLED_S" # #1221
-    until_n 10 bubble_up || say "#   run 2g: no bubble window of the app on screen 10 s after the wait"
-    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
-    front
-    for ((n = 1; n <= OPEN_MS_OPENS; n++)); do
-      click_hyper "run 2g"
-      # One open missed leaves the side not measured, so the rest would only use the job's time.
-      until_n 10 sheet_open || { say "#   run 2g: $side, open $n: no panel 10 s after the click; no more opens"; break; }
-      sleep 0.5
-      "$gesture" key escape hid
-      until_n 10 sheet_closed || say "#   run 2g: $side, open $n: the panel still open 10 s after Escape"
-      sleep 0.5
-    done
-  else
-    say "#   run 2g: $side: the rig build's driver did not answer, or Hyper did not show"
-  fi
-  stop
-  open_times "$marks" "$mark" > "$work/open-ms-$side.tsv"
+      sleep "$SETTLED_S" # #1221
+      until_n 10 bubble_up || say "#   run 2g: no bubble window of the app on screen 10 s after the wait"
+      hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+      front
+      for ((n = 0; n <= OPEN_MS_OPENS; n++)); do
+        click_hyper "run 2g"
+        # One open missed makes the check red, so the rest of this start would only use the job's time.
+        until_n 10 sheet_open || { say "#   run 2g: $side, start $start, open $((n + 1)): no panel 10 s after the click; no more opens"; break; }
+        sleep 0.5
+        "$gesture" key escape hid
+        until_n 10 sheet_closed || say "#   run 2g: $side, start $start, open $((n + 1)): the panel still open 10 s after Escape"
+        sleep 0.5
+      done
+    else
+      say "#   run 2g: $side, start $start: the rig build's driver did not answer, or Hyper did not show"
+    fi
+    stop
+    open_times "$marks" "$mark" > "$work/$name.tsv"
+  done
 done
 native_panel=1
 data_dir=""
-report_check panel_open_ms panel_open_verdict "$work/open-ms-web.tsv" "$work/open-ms-native.tsv"
+report_check panel_open_ms panel_open_verdict "$work"
 
 # --- Run 2h: the grip, Reset position and the idle close (spec 1049 slice 6, 5.2, 5.3, R-8) ------
 

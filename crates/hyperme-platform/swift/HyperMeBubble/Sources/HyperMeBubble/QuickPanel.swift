@@ -71,7 +71,7 @@ final class QuickPanelTab: NSButton {
     var shown = false {
         didSet {
             state = shown ? .on : .off
-            contentTintColor = shown ? Tokens.Color.pillLabel : Tokens.Color.pillLabelSecondary
+            contentTintColor = shown ? Tokens.Color.label : Tokens.Color.labelSecondary
         }
     }
 
@@ -79,13 +79,116 @@ final class QuickPanelTab: NSButton {
 }
 
 /// The ask box's cell: the text and the placeholder centred in the box's height, inset from its
-/// leading edge (#1128).
+/// leading edge (#1128) and ending before the microphone.
 final class QuickPanelAskCell: NSTextFieldCell {
+    /// The microphone, its place from the box's end, and a gap, as the web box's.
+    static let trailing = Tokens.Space.n1 + Tokens.Size.controlHeightSmall + Tokens.Space.n2
+
+    /// AppKit draws the text 2 pt further in, so its edge is `n2` from the box's, as every other
+    /// line's of the panel.
+    static let leading = Tokens.Space.n2 - 2
+
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
-        let r = super.drawingRect(forBounds: rect).insetBy(dx: Tokens.Space.n2, dy: 0)
-        let h = cellSize(forBounds: r).height
-        guard h < r.height else { return r }
-        return NSRect(x: r.minX, y: r.minY + (r.height - h) / 2, width: r.width, height: h)
+        var r = super.drawingRect(forBounds: rect)
+        guard rect != placed else { return r }
+        r.origin.x += Self.leading
+        r.size.width = max(r.width - Self.leading - Self.trailing, 0)
+        // The same room above and below at every height: `fitAsk` makes the box as tall as its
+        // lines. The cell's own size would be that of the text before it was typed on.
+        let room = (Tokens.Size.controlHeightLarge - Self.lineHeight) / 2
+        return r.insetBy(dx: 0, dy: min(room, r.height / 2))
+    }
+
+    static let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: Tokens.Text.body)))
+
+    /// The rectangle the editor is being placed in, which already has the insets: a macOS that
+    /// asks for its `drawingRect` on the way must not take them twice. Not a flag: a click stays
+    /// in `super.edit` until the mouse is up, and the box may be laid out meanwhile.
+    private var placed: NSRect?
+
+    /// AppKit hands the editor the whole box: the text would move as the cursor comes, and a long
+    /// line run under the microphone.
+    override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
+        let text = drawingRect(forBounds: rect)
+        let outer = placed
+        placed = text
+        defer { placed = outer }
+        super.edit(withFrame: text, in: view, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int
+    ) {
+        let text = drawingRect(forBounds: rect)
+        let outer = placed
+        placed = text
+        defer { placed = outer }
+        super.select(
+            withFrame: text, in: view, editor: editor, delegate: delegate, start: start, length: length)
+    }
+}
+
+/// The ask box's microphone (spec 391 R-16, #1329): a click starts a dictation into the box, a
+/// second one ends it; Rust decides (`ask` / `dictate`). In the recording colour while the box
+/// listens. It never takes the cursor from the box, nor is it in the Tab order: the hotkey is
+/// the keyboard's way.
+final class QuickPanelMicrophone: QuickPanelButton {
+    /// Its `state` says so to accessibility, as a tab's says whether it is shown.
+    var listening = false { didSet { state = listening ? .on : .off } }
+    var hovered = false { didSet { paint() } }
+    override var isHighlighted: Bool { didSet { paint() } }
+
+    init() {
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        // A toggle: AppKit gives other processes its `state` as the accessibility value only for
+        // a button that shows its state. One image per state, in its colour: AppKit tints an off
+        // toggle in a colour of its own. A press only changes the fill (`paint`).
+        setButtonType(.toggle)
+        (cell as? NSButtonCell)?.highlightsBy = .pushInCellMask
+        imagePosition = .imageOnly
+        image = Self.glyph(Tokens.Color.labelSecondary)
+        alternateImage = Self.glyph(Tokens.Color.recording)
+        refusesFirstResponder = true
+        wantsLayer = true
+        layer?.cornerRadius = Tokens.Radius.small
+        setAccessibilityIdentifier("ask-microphone")
+        setAccessibilityLabel("Dictate")
+        // `.activeAlways`: hover is reported while another app is active (7.3).
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: Tokens.Size.controlHeightSmall).isActive = true
+        heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightSmall).isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    private func paint() {
+        let fill = isHighlighted ? Tokens.Color.pressed : hovered ? Tokens.Color.hover : .clear
+        layer?.backgroundColor = fill.cgColor
+    }
+
+    /// The web box's glyph (`QuickSheet.svelte`), in its own 16 by 16 coordinates, y down.
+    private static func glyph(_ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+            color.setStroke()
+            let path = NSBezierPath(
+                roundedRect: NSRect(x: 5.5, y: 1.5, width: 5, height: 8.5), xRadius: 2.5, yRadius: 2.5)
+            path.move(to: NSPoint(x: 3, y: 7.5))
+            path.appendArc(
+                withCenter: NSPoint(x: 8, y: 7.5), radius: 5, startAngle: 180, endAngle: 0, clockwise: true)
+            path.move(to: NSPoint(x: 8, y: 12.5))
+            path.line(to: NSPoint(x: 8, y: 14.5))
+            path.lineWidth = 1.5
+            path.lineCapStyle = .round
+            path.stroke()
+            return true
+        }
     }
 }
 
@@ -106,6 +209,8 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     var onEdited: ((String, Int, Int, Int) -> Void)?
     /// The text changed: the box may grow or shrink.
     var onTextChange: (() -> Void)?
+    /// The box took the cursor, or let it go.
+    var onCursor: ((Bool) -> Void)?
     /// The key event being handled; tests replace it.
     var currentEvent: () -> NSEvent? = { NSApp.currentEvent }
     /// What was last reported, so a caret move that changed nothing is not sent twice.
@@ -163,6 +268,7 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     /// The cursor left the box: nothing in it is unfinished any more.
     override func textDidEndEditing(_ notification: Notification) {
         super.textDidEndEditing(notification)
+        onCursor?(false)
         takeHeld()
     }
 
@@ -233,6 +339,8 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
         if let editor {
             if editor.string != now.text {
                 applying = true
+                // A drag under way would select words Rust has just put in, and a letter replace them.
+                dragAnchor = nil
                 editor.string = now.text
                 editor.selectedRange = NSRange(location: caret, length: 0)
                 applying = false
@@ -262,18 +370,63 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
         reported = (editor.string, editor.selectedRange.location + editor.selectedRange.length)
     }
 
+    /// The drawn box is what the ring and the microphone are laid out on: AppKit's 2 pt at each
+    /// side of a label would leave it wider than its anchors.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+
     /// The text, while typed or not.
     var shownText: String { currentEditor()?.string ?? stringValue }
 
     /// Not even AppKit's first key view when the panel is ordered in takes the cursor before Rust.
     override var acceptsFirstResponder: Bool { mayTakeCursor() && super.acceptsFirstResponder }
 
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { onCursor?(true) }
+        return took
+    }
+
     override func mouseDown(with event: NSEvent) {
+        dragAnchor = nil
         guard mayTakeCursor() else {
             onRequest?()
             return
         }
-        super.mouseDown(with: event)
+        guard let editor = currentEditor() as? NSTextView else { return super.mouseDown(with: event) }
+        // Beside the text (the editor takes a click on it), with the cursor in the box: AppKit would
+        // select the whole text, and the next letter replace it. The caret goes to the nearest letter.
+        guard !editor.hasMarkedText() else { return }
+        let at = index(of: event, in: editor)
+        dragAnchor = at
+        editor.setSelectedRange(NSRange(location: at, length: 0))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let from = dragAnchor, let editor = currentEditor() as? NSTextView, !editor.hasMarkedText() else {
+            return super.mouseDragged(with: event)
+        }
+        // Text may have been deleted since the press.
+        let end = (editor.string as NSString).length
+        let a = min(from, end)
+        let b = min(index(of: event, in: editor), end)
+        editor.setSelectedRange(NSRange(location: min(a, b), length: abs(a - b)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragAnchor = nil
+        super.mouseUp(with: event)
+    }
+
+    /// Where a click in the box beside its text was pressed, while the button is down: a drag
+    /// selects from there.
+    private var dragAnchor: Int?
+
+    /// The place in the text nearest to the pointer, on the lines that show.
+    private func index(of event: NSEvent, in editor: NSTextView) -> Int {
+        let shown = editor.visibleRect
+        let point = editor.convert(event.locationInWindow, from: nil)
+        return editor.characterIndexForInsertion(at: NSPoint(
+            x: min(max(point.x, shown.minX), shown.maxX - 1), y: min(max(point.y, shown.minY), shown.maxY - 1)))
     }
 }
 
@@ -325,12 +478,25 @@ final class QuickPanelView: NSView {
         field.delegate = field
         return field
     }()
+    /// At the box's end, on its last line.
+    let askMicrophone = QuickPanelMicrophone()
+    /// The focus ring around the box, while it has the cursor (DESIGN.md, "Focus").
+    let askRing = NSView()
     /// The box's height: one line in `controlHeightLarge`, up to three.
     private var askHeight: NSLayoutConstraint!
     /// The quiet line under the box (5.5): "Listening…", "Writing…", or a dictation's quiet
     /// message ("Nothing heard", "Copied", an edit's), in the secondary label colour, as the web
     /// sheet's status; at most two lines, then "…", its whole text in the tooltip.
     let askLine = NSTextField(wrappingLabelWithString: "")
+    /// The room under the box: one line's, whether or not it shows, so the box and its microphone
+    /// stay where they are as "Listening…" comes and goes, and a second click in the same place
+    /// ends the dictation (#1329). A second line of a long message moves the box up.
+    private lazy var askFooter: CGFloat = {
+        let line = NSTextField(labelWithString: "Listening…")
+        line.font = askLine.font
+        return Tokens.Space.n1 + line.intrinsicContentSize.height + Tokens.Space.n1
+    }()
+    private let column = NSStackView()
     /// Chat's thread (slice 5), in the list's place on tab 1.
     let chatView = QuickPanelChatView()
     /// The grip, in the corner farthest from Hyper (slice 6, 5.3), over the rest.
@@ -348,18 +514,20 @@ final class QuickPanelView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = Tokens.Color.pillBg.cgColor
+        // Flat, and every colour here the web sheet's own token (`.sheet-frame`, `QuickSheet.svelte`),
+        // so a Draft takes the panel's place in the same colours (7.3).
+        layer?.backgroundColor = Tokens.Color.contentBg.cgColor
         layer?.cornerRadius = Tokens.Radius.sheet
         layer?.borderWidth = Tokens.Size.borderWidth
-        layer?.borderColor = Tokens.Color.pillBorder.cgColor
+        layer?.borderColor = Tokens.Color.separator.cgColor
         layer?.masksToBounds = true
 
         dateLabel.font = .systemFont(ofSize: Tokens.Text.title3, weight: .bold)
-        dateLabel.textColor = Tokens.Color.pillLabel
+        dateLabel.textColor = Tokens.Color.label
         dateLabel.lineBreakMode = .byTruncatingTail
         dateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         dateLabel.setAccessibilityIdentifier("date")
-        openButton.contentTintColor = Tokens.Color.pillAccentText
+        openButton.contentTintColor = Tokens.Color.accentText
         openButton.target = self
         openButton.action = #selector(openPressed)
         openButton.setAccessibilityIdentifier("open-home")
@@ -374,12 +542,12 @@ final class QuickPanelView: NSView {
         tabBar.spacing = 0
         tabBar.alignment = .centerY
         tabBar.wantsLayer = true
-        tabBar.layer?.backgroundColor = Tokens.Color.pillRaised.cgColor
+        tabBar.layer?.backgroundColor = Tokens.Color.fill.cgColor
         tabBar.layer?.cornerRadius = Tokens.Radius.control
         let inset = Tokens.Size.segmentInset
         tabBar.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
         tabFill.wantsLayer = true
-        tabFill.layer?.backgroundColor = Tokens.Color.pillHover.cgColor
+        tabFill.layer?.backgroundColor = Tokens.Color.controlBg.cgColor
         tabFill.layer?.cornerRadius = Tokens.Radius.small
         tabFill.translatesAutoresizingMaskIntoConstraints = false
         // Before any segment, so it is behind them.
@@ -388,20 +556,33 @@ final class QuickPanelView: NSView {
         tabRow.orientation = .horizontal
 
         emptyLabel.font = .systemFont(ofSize: Tokens.Text.body)
-        emptyLabel.textColor = Tokens.Color.pillLabelSecondary
+        emptyLabel.textColor = Tokens.Color.labelSecondary
         // At the top of the middle, on the rows' leading edge, never centred (theme rule).
         emptyLabel.alignment = .left
 
         askField.font = .systemFont(ofSize: Tokens.Text.body)
-        askField.textColor = Tokens.Color.pillLabel
+        askField.textColor = Tokens.Color.label
         // The fill is the layer's: the cell's own would fill only its centred text rect.
         askField.drawsBackground = false
         askField.isBordered = false
         askField.isBezeled = false
         askField.focusRingType = .none
         askField.wantsLayer = true
-        askField.layer?.backgroundColor = Tokens.Color.pillRaised.cgColor
+        askField.layer?.backgroundColor = Tokens.Color.fill.cgColor
         askField.layer?.cornerRadius = Tokens.Radius.control
+        askField.layer?.borderColor = Tokens.Color.accent.cgColor
+        askField.onCursor = { [weak self] on in
+            self?.askRing.isHidden = !on
+            self?.askField.layer?.borderWidth = on ? Tokens.Size.borderWidth : 0
+        }
+        askRing.wantsLayer = true
+        askRing.layer?.borderColor = Tokens.Color.focusRing.cgColor
+        askRing.layer?.borderWidth = Tokens.Size.focusRingWidth
+        askRing.layer?.cornerRadius = Tokens.Radius.control + Tokens.Size.focusRingWidth
+        askRing.isHidden = true
+        askRing.translatesAutoresizingMaskIntoConstraints = false
+        askMicrophone.target = self
+        askMicrophone.action = #selector(microphonePressed)
 
         rowList.setContentHuggingPriority(.defaultLow, for: .vertical)
         rowList.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -410,7 +591,7 @@ final class QuickPanelView: NSView {
         chatView.isHidden = true
         askField.onTextChange = { [weak self] in self?.fitAsk() }
         askLine.font = .systemFont(ofSize: Tokens.Text.subheadline)
-        askLine.textColor = Tokens.Color.pillLabelSecondary
+        askLine.textColor = Tokens.Color.labelSecondary
         askLine.maximumNumberOfLines = 2
         askLine.cell?.truncatesLastVisibleLine = true
         askLine.lineBreakMode = .byWordWrapping
@@ -438,7 +619,7 @@ final class QuickPanelView: NSView {
         noteLine.addArrangedSubview(retryButton)
         noteLine.isHidden = true
         infoLabel.font = .systemFont(ofSize: Tokens.Text.callout)
-        infoLabel.textColor = Tokens.Color.pillLabelSecondary
+        infoLabel.textColor = Tokens.Color.labelSecondary
         infoLabel.maximumNumberOfLines = 2
         infoLabel.cell?.truncatesLastVisibleLine = true
         infoLabel.lineBreakMode = .byWordWrapping
@@ -454,16 +635,16 @@ final class QuickPanelView: NSView {
         content.spacing = Tokens.Space.n3
         content.setHuggingPriority(.defaultLow, for: .vertical)
         content.wantsLayer = true
-        let column = NSStackView(views: [
-            header, tabRow, separators[0], content, separators[1], askField, askLine,
-        ])
+        for view in [header, tabRow, separators[0], content, separators[1], askField, askLine] {
+            column.addArrangedSubview(view)
+        }
         column.orientation = .vertical
         // Centred: the separators run edge to edge, the rest sits inside the panel's inset.
         column.alignment = .centerX
         // The empty line or the rows (hugging low) take the height between the tabs and the box.
         column.distribution = .fill
         column.spacing = Tokens.Space.n3
-        column.edgeInsets = NSEdgeInsets(top: Tokens.Space.n3, left: 0, bottom: Tokens.Space.n3, right: 0)
+        column.edgeInsets = NSEdgeInsets(top: Tokens.Space.n3, left: 0, bottom: askFooter, right: 0)
         column.setHuggingPriority(.defaultLow, for: .vertical)
         // Only the empty line or the rows take the free height; the other lines keep theirs. The
         // header has its own fixed height (`controlHeight`): a required hug as well pulled it down
@@ -473,7 +654,11 @@ final class QuickPanelView: NSView {
         column.setCustomSpacing(Tokens.Space.n1, after: askField)
         emptyLabel.setContentHuggingPriority(.defaultLow, for: .vertical)
         column.translatesAutoresizingMaskIntoConstraints = false
+        // The ring behind the box, the microphone over it.
+        addSubview(askRing)
         addSubview(column)
+        addSubview(askMicrophone)
+        let ring = Tokens.Size.focusRingWidth
         let inner = -2 * Tokens.Space.n3
         var constraints = [
             column.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -488,6 +673,12 @@ final class QuickPanelView: NSView {
             askLine.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner - 2 * Tokens.Space.n2),
             tabBar.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight + 2 * inset),
             header.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight),
+            askRing.leadingAnchor.constraint(equalTo: askField.leadingAnchor, constant: -ring),
+            askRing.trailingAnchor.constraint(equalTo: askField.trailingAnchor, constant: ring),
+            askRing.topAnchor.constraint(equalTo: askField.topAnchor, constant: -ring),
+            askRing.bottomAnchor.constraint(equalTo: askField.bottomAnchor, constant: ring),
+            askMicrophone.trailingAnchor.constraint(equalTo: askField.trailingAnchor, constant: -Tokens.Space.n1),
+            askMicrophone.bottomAnchor.constraint(equalTo: askField.bottomAnchor, constant: -Tokens.Space.n1),
         ]
         askHeight = askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge)
         constraints.append(askHeight)
@@ -521,11 +712,11 @@ final class QuickPanelView: NSView {
     override func mouseEntered(with event: NSEvent) { onPointer?(true) }
     override func mouseExited(with event: NSEvent) { onPointer?(false) }
 
-    /// A line across the panel, in the pill's border colour.
+    /// A line across the panel, in the separator colour.
     private func separator() -> NSView {
         let line = NSView()
         line.wantsLayer = true
-        line.layer?.backgroundColor = Tokens.Color.pillBorder.cgColor
+        line.layer?.backgroundColor = Tokens.Color.separator.cgColor
         line.heightAnchor.constraint(equalToConstant: Tokens.Size.borderWidth).isActive = true
         return line
     }
@@ -552,8 +743,12 @@ final class QuickPanelView: NSView {
         }
         if model.tab != shownTab || fillEdges.isEmpty { fillSegment(model.tab, from: switches ? fill : nil) }
         var labels = countLabels.makeIterator()
-        for tab in model.tabs {
-            if let count = tab.count { labels.next()?.stringValue = String(count) }
+        for (n, tab) in model.tabs.enumerated() {
+            guard let count = tab.count, let label = labels.next() else { continue }
+            label.stringValue = String(count)
+            // In its tab's colour, as on the web sheet: the secondary label on the shown tab's
+            // segment is 4.4 to 1, short of WCAG AA's 4.5.
+            label.textColor = n == model.tab ? Tokens.Color.label : Tokens.Color.labelSecondary
         }
         dateLabel.stringValue = model.date
         // A read that failed says so on the red line, never "nothing to do" (7.6); the empty
@@ -585,14 +780,16 @@ final class QuickPanelView: NSView {
         askField.placeholderAttributedString = NSAttributedString(
             string: model.ask.placeholder,
             attributes: [
-                .foregroundColor: Tokens.Color.pillLabelTertiary,
+                .foregroundColor: Tokens.Color.labelSecondary,
                 .font: NSFont.systemFont(ofSize: Tokens.Text.body),
             ])
+        askMicrophone.listening = model.ask.phase == "listening"
         // Rust's text and caret, without taking the cursor (5.5).
         askField.apply(model.ask)
         askLine.stringValue = model.ask.line
         askLine.toolTip = model.ask.line.isEmpty ? nil : model.ask.line
         askLine.isHidden = model.ask.line.isEmpty
+        column.edgeInsets.bottom = askLine.isHidden ? askFooter : Tokens.Space.n1
         fitAsk()
         if !chatView.isHidden { chatView.settle() }
     }
@@ -600,9 +797,10 @@ final class QuickPanelView: NSView {
     /// The box's height for its text: one line, up to three, then it scrolls (5.5).
     func fitAsk() {
         guard let font = askField.font else { return }
-        let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
-        // The box's width inside the panel's inset, less the cell's inset and its text padding.
-        let width = max(bounds.width - 2 * Tokens.Space.n3 - 2 * Tokens.Space.n2 - 4, 1)
+        let lineHeight = QuickPanelAskCell.lineHeight
+        // The box's width inside the panel's inset, less the cell's insets and its text padding.
+        let width = max(
+            bounds.width - 2 * Tokens.Space.n3 - QuickPanelAskCell.leading - QuickPanelAskCell.trailing - 4, 1)
         var text = askField.shownText
         if text.isEmpty || text.hasSuffix("\n") { text += " " }
         let height = NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
@@ -676,6 +874,9 @@ final class QuickPanelView: NSView {
     /// Runs `motion` on `layer` for `time` on the rows' clock, then takes it off (5.8).
     private func run(_ motion: CAAnimation, on layer: CALayer?, key: String, for time: TimeInterval) {
         motion.duration = time
+        // Holds the motion's start should a frame be drawn before it begins. In 3 of 16 recorded
+        // switches one frame showed the end first; whether this is why is not known (#1243).
+        motion.fillMode = .backwards
         layer?.add(motion, forKey: key)
         tabEnds.append(rowList.schedule(time) { [weak layer] in layer?.removeAnimation(forKey: key) })
     }
@@ -720,7 +921,7 @@ final class QuickPanelView: NSView {
             if tab.count != nil {
                 let label = NSTextField(labelWithString: "")
                 label.font = .systemFont(ofSize: Tokens.Text.subheadline)
-                label.textColor = Tokens.Color.pillLabelSecondary
+                label.textColor = Tokens.Color.labelSecondary
                 label.setAccessibilityIdentifier(
                     "count:" + (tab.id.hasPrefix("tab:") ? String(tab.id.dropFirst(4)) : tab.id))
                 countLabels.append(label)
@@ -765,6 +966,12 @@ final class QuickPanelView: NSView {
         // The button toggled itself; the shown tab is Rust's, so it is put back (R-2).
         sender.state = sender.shown ? .on : .off
         onTab?(sender.tag)
+    }
+
+    @objc private func microphonePressed() {
+        // The button toggled itself; whether the box listens is Rust's to say.
+        askMicrophone.state = askMicrophone.listening ? .on : .off
+        onIntent?("ask", "dictate")
     }
 
     @objc private func openPressed() { onIntent?("home", "open") }

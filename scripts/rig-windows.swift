@@ -7,6 +7,8 @@
 //       the others. A window's name is visible only to a process
 //       allowed to record the screen: on a hosted runner the job's shell is (the image grants
 //       bash), so the names of the app's windows are read.
+//   rig-windows screens
+//       Each screen's frame, `x,y,WxH` in points from the main screen's top left, main screen first.
 //   swift scripts/rig-windows.swift pointer
 //       `pointer X Y left up` (or `down`): the pointer, top-left points as the list's, and whether
 //       the window server has the left button pressed.
@@ -266,6 +268,11 @@ func frames(pid: Int, seconds: Double, out: String) {
 let arguments = CommandLine.arguments
 switch arguments.count > 1 ? arguments[1] : "" {
 case "list": list()
+case "screens":
+    let main = NSScreen.screens.first?.frame.height ?? 0
+    for f in NSScreen.screens.map(\.frame) {
+        print("\(Int(f.minX)),\(Int(main - f.maxY)),\(Int(f.width))x\(Int(f.height))")
+    }
 case "pointer": pointer()
 case "frames" where arguments.count == 5:
     guard let pid = Int(arguments[2]), let seconds = Double(arguments[3]), seconds > 0 else {
@@ -282,6 +289,6 @@ case "compare" where arguments.count > 5:
     guard let width = Double(arguments[4]), width > 0, rects.allSatisfy({ $0.count == 4 }) else { exit(2) }
     compare(arguments[2], arguments[3], width: width, ignored: rects.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | pointer | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | screens | pointer | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
     exit(2)
 }

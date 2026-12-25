@@ -730,8 +730,14 @@ pub fn resize(place: Place, area: Rect, pointer: Point) -> Sheet {
     }
 }
 
-/// How long after a hop the panel may not hop back (spec 1049, 5.2).
+/// How long after a hop the panel may not hop back (spec 1049, 5.2), unless its side has no room
+/// at all and no other screen is within [`SEAM_REACH`] (#1235).
 pub const HOP_HOLD_MS: f64 = 400.0;
+
+/// How near another screen keeps the whole [`HOP_HOLD_MS`] (#1235): where two screens meet, a hand
+/// that wavers changes the screen, and so the side with no room, at every crossing. Wider than a
+/// Dock and a menu bar between two screens.
+const SEAM_REACH: f64 = 2.0 * CELL;
 
 /// How much more room the other side must have than the panel's own before the panel hops there
 /// (#1239, D-10), so Hyper moved a few points back and forth never flips it.
@@ -753,9 +759,10 @@ pub struct Follow {
 /// axis is taken on its own: the panel keeps its side while it fits, and hops to the other side
 /// of Hyper only when at its present size it would pass the 12 pt margin on its side (or it is
 /// already shrunk there), the other side has room for the remembered size, and [`HOP_HOLD_MS`]
-/// have passed since the last hop. A side under [`SHEET_MIN`] is too small to use: it leaves that
-/// one as soon as the other side has the minimum (D-10, #1239). In both cases the other side must
-/// be [`HOP_SLACK`] better.
+/// have passed since the last hop, or its side has no room at all and no other screen is near
+/// (#1235). A side under
+/// [`SHEET_MIN`] is too small to use: it leaves that one as soon as the other side has the minimum
+/// (D-10, #1239). In both cases the other side must be [`HOP_SLACK`] better.
 /// Otherwise it keeps its side and is as large as the room there allows, up to the remembered
 /// size (the minimum gives way; `saved` itself never changes), so it shrinks and grows back
 /// live. Straight above or below, the axis along the edge keeps the panel's offset from Hyper and
@@ -782,6 +789,13 @@ pub fn follow(
         height: saved.height.max(SHEET_MIN.height),
     };
     let may_hop = since_hop_ms.is_none_or(|t| t >= HOP_HOLD_MS);
+    let near_another = screens
+        .iter()
+        .any(|a| *a != area && a.distance_to(cell.centre()) <= SEAM_REACH);
+    let hop = MayHop {
+        any: may_hop,
+        no_room: !near_another,
+    };
     let x_axis = Axis {
         lo: area.x + MARGIN,
         hi: area.right() - MARGIN,
@@ -802,7 +816,7 @@ pub fn follow(
         side,
         PanelSide::UpLeft | PanelSide::Above | PanelSide::UpRight
     );
-    let (y, height, up) = y_axis.place(up, frame.height, want.height, SHEET_MIN.height, may_hop);
+    let (y, height, up) = y_axis.place(up, frame.height, want.height, SHEET_MIN.height, hop);
     let (x, width, new_side) = match side {
         PanelSide::Above | PanelSide::Below => {
             // Along the edge: the same offset from Hyper, kept 12 pt inside, centred on where it
@@ -820,7 +834,7 @@ pub fn follow(
         _ => {
             let left = matches!(side, PanelSide::UpLeft | PanelSide::DownLeft);
             let (x, width, left) =
-                x_axis.place(left, frame.width, want.width, SHEET_MIN.width, may_hop);
+                x_axis.place(left, frame.width, want.width, SHEET_MIN.width, hop);
             let side = match (left, up) {
                 (true, true) => PanelSide::UpLeft,
                 (false, true) => PanelSide::UpRight,
@@ -867,6 +881,10 @@ pub fn panel_resize(
     // No hop (no time since one has passed): the side stays, the size is `wanted` within the
     // minimum and the room there, and beside Hyper the corner next to it stays put.
     let f = follow(cell, frame, side, wanted, screens, Some(0.0))?;
+    // With no room at all on its side `follow` hops whatever the time (#1235); a resize never does.
+    if f.hopped {
+        return None;
+    }
     if !matches!(side, PanelSide::Above | PanelSide::Below) {
         return Some(f.frame);
     }
@@ -885,6 +903,14 @@ pub fn panel_resize(
         x: x.min(area.right() - MARGIN - w).max(area.x + MARGIN),
         ..f.frame
     })
+}
+
+/// Whether the panel may hop now: from `any` side, or only from one with `no_room` at all, where it
+/// would be left off the margin (#1235).
+#[derive(Debug, Clone, Copy)]
+struct MayHop {
+    any: bool,
+    no_room: bool,
 }
 
 /// One axis of the panel beside Hyper during a drag: the room inside the margins (`lo`..`hi`),
@@ -910,13 +936,14 @@ impl Axis {
     /// hops only when it is forced (at `now`, its length now, it would pass the margin, or it is
     /// already shrunk below `want` because its side has no room for it), the other side has room
     /// for `want`, or for `min` when its own does not (D-10), the other side is better by
-    /// [`HOP_SLACK`], and a hop `may` happen; else it keeps its side at `want` or the room there is.
-    fn place(&self, low: bool, now: f64, want: f64, min: f64, may: bool) -> (f64, f64, bool) {
+    /// [`HOP_SLACK`], and it `may` hop; else it keeps its side at `want` or the room there is.
+    fn place(&self, low: bool, now: f64, want: f64, min: f64, may: MayHop) -> (f64, f64, bool) {
         const EPS: f64 = 1e-9;
         let room = self.room(low);
         let passes = now > room + EPS || (now + EPS < want && room + EPS < want);
         let other = self.room(!low);
         let fits = other + EPS >= want || (room + EPS < min && other + EPS >= min);
+        let may = may.any || (may.no_room && room <= EPS);
         let low = if passes && may && fits && other + EPS >= room + HOP_SLACK {
             !low
         } else {
@@ -2371,6 +2398,169 @@ mod tests {
         assert!(h.hopped);
         assert_eq!(h.side, PanelSide::UpLeft);
         assert_eq!(h.frame.width, 420.0);
+    }
+
+    /// #1235: Hyper thrown across the laptop and straight back, sooner than 400 ms after the hop,
+    /// leaves the panel's new side with no room at all. It hops back at once, so it stays inside
+    /// the margin on every sample (`drag` asserts it).
+    #[test]
+    fn panel_thrown_to_the_edge_and_back_stays_inside() {
+        let right = drop_on(LAPTOP, pt(LAPTOP.right() - 60.0, 700.0));
+        let left = drop_on(LAPTOP, pt(60.0, 700.0));
+        let bottom = Place::bottom_centre(LAPTOP);
+        let across = LAPTOP.width - 2.0 * MARGIN - CELL;
+        let up = LAPTOP.height - 2.0 * MARGIN - CELL;
+        for (place, dx, dy) in [
+            (right, -across, 0.0),
+            (left, across, 0.0),
+            (bottom, 0.0, -up),
+        ] {
+            for ms in [100.0, 150.0, 200.0] {
+                let cell = place.cell();
+                let n = (ms / 16.0_f64).floor();
+                let there = (1..=n as usize).map(|i| i as f64 / n);
+                let back = (0..n as usize).rev().map(|i| i as f64 / n);
+                let path: Vec<Rect> = there
+                    .chain(back)
+                    .map(|t| moved(cell, dx * t, dy * t))
+                    .collect();
+                let start = sheet(place, LAPTOP, SHEET_DEFAULT);
+                let samples = drag(start, cell, &path, &[LAPTOP], SHEET_DEFAULT);
+                let hops = samples.iter().filter(|(_, f)| f.hopped).count();
+                assert_eq!(hops, 2, "there and back in {ms} ms each, by {dx}, {dy}");
+                assert_eq!(samples.last().unwrap().1.side, start.side);
+            }
+        }
+    }
+
+    /// #1235: what the 400 ms are for. Hyper moved to and fro where each side in turn is a little
+    /// too narrow never hops twice within them; near the laptop's middle it never hops at all.
+    #[test]
+    fn panel_does_not_flicker_on_a_drag_near_the_middle() {
+        let narrow = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 900.0,
+        };
+        // To and fro between `low` and `high`, a turn every 96 ms.
+        let sway = |low: f64, high: f64| -> Vec<Rect> {
+            (1..=240)
+                .map(|n| f64::from(n % 12) / 6.0)
+                .map(|t| if t <= 1.0 { t } else { 2.0 - t })
+                .map(|t| cell_at(high + (low - high) * t, 700.0))
+                .collect()
+        };
+        let hops = |area: Rect, low: f64, high: f64| -> Vec<usize> {
+            let cell = cell_at(high, 700.0);
+            // To Hyper's left, as a panel opened at the right edge is while it is dragged here.
+            let start = Sheet {
+                frame: Rect {
+                    x: cell.x - GAP - SHEET_DEFAULT.width,
+                    y: cell.bottom() - SHEET_DEFAULT.height,
+                    width: SHEET_DEFAULT.width,
+                    height: SHEET_DEFAULT.height,
+                },
+                grip: Corner::TopLeft,
+                side: PanelSide::UpLeft,
+            };
+            let samples = drag(start, cell, &sway(low, high), &[area], SHEET_DEFAULT);
+            (0..samples.len())
+                .filter(|&i| samples[i].1.hopped)
+                .collect()
+        };
+        let forced = hops(narrow, 430.0, 475.0);
+        assert!(forced.len() > 2, "{forced:?}");
+        // 25 samples of 16 ms are the 400 ms.
+        assert!(forced.windows(2).all(|w| w[1] - w[0] >= 25), "{forced:?}");
+        assert_eq!(hops(LAPTOP, 600.0, 800.0), Vec::<usize>::new());
+    }
+
+    /// #1235 (both reviews): Hyper held where two screens meet, its middle wavering from one to the
+    /// other, leaves the panel's side with no room at each crossing. The 400 ms hold still counts
+    /// there: also with screens of different heights, and with a large Dock and a menu bar, 188 pt,
+    /// between them, which needs nearly 100 pt of [`SEAM_REACH`].
+    #[test]
+    fn panel_does_not_flicker_where_two_screens_meet() {
+        let below = Rect { y: 975.0, ..LAPTOP };
+        let above = Rect {
+            height: 762.0,
+            ..LAPTOP
+        };
+        let short = Rect {
+            height: 500.0,
+            ..DESK
+        };
+        for (screens, middle, side, across) in [
+            (AREAS, pt(1512.0, 748.0), PanelSide::UpLeft, true),
+            ([LAPTOP, short], pt(1512.0, 480.0), PanelSide::UpLeft, true),
+            ([above, below], pt(700.0, 881.0), PanelSide::Above, false),
+        ] {
+            let mut cell = cell_at(middle.x - CELL / 2.0, middle.y - CELL / 2.0);
+            let (home, mut side) = (cell, side);
+            let mut frame = Rect {
+                x: cell.x - GAP - 420.0,
+                y: cell.y - GAP - 520.0,
+                width: 420.0,
+                height: 520.0,
+            };
+            let mut hops: Vec<u32> = Vec::new();
+            for n in 0..120 {
+                // 3 pt to each side, a crossing every 64 ms.
+                let d = if n / 4 % 2 == 0 { -3.0 } else { 3.0 };
+                let to = if across {
+                    moved(home, d, 0.0)
+                } else {
+                    moved(home, 0.0, d)
+                };
+                frame = moved(frame, to.x - cell.x, to.y - cell.y);
+                cell = to;
+                let since = hops.last().map(|h| f64::from(n - h) * 16.0);
+                // With no answer the panel stays where Hyper carried it.
+                if let Some(f) = follow(cell, frame, side, SHEET_DEFAULT, &screens, since) {
+                    (frame, side) = (f.frame, f.side);
+                    if f.hopped {
+                        hops.push(n);
+                    }
+                }
+            }
+            // 25 samples of 16 ms are the 400 ms.
+            assert!(
+                hops.windows(2).all(|w| w[1] - w[0] >= 25),
+                "{screens:?}: {hops:?}"
+            );
+        }
+    }
+
+    /// #1235: only a side with no room at all ends the 400 ms hold early; a strip does not.
+    #[test]
+    fn panel_on_a_small_side_keeps_the_400_ms() {
+        for (room, hops) in [(200.0, false), (1.0, false), (0.0, true)] {
+            let cell = cell_at(LAPTOP.right() - MARGIN - room - GAP - CELL, 700.0);
+            let frame = Rect {
+                x: cell.right() + GAP,
+                y: cell.bottom() - 520.0,
+                width: 420.0,
+                height: 520.0,
+            };
+            let side = PanelSide::UpRight;
+            let f = follow(cell, frame, side, SHEET_DEFAULT, &AREAS[..1], Some(100.0)).unwrap();
+            assert_eq!(f.hopped, hops, "{room} pt of room");
+        }
+    }
+
+    /// 5.3: the grip never makes the panel hop, not even from a side with no room at all (#1235).
+    #[test]
+    fn panel_resize_with_no_room_gives_nothing() {
+        let cell = cell_at(LAPTOP.right() - MARGIN - CELL, 700.0);
+        let frame = Rect {
+            x: cell.right() + GAP,
+            y: 300.0,
+            width: 420.0,
+            height: 496.0,
+        };
+        let resized = panel_resize(cell, frame, PanelSide::UpRight, SHEET_DEFAULT, &[LAPTOP]);
+        assert_eq!(resized, None);
     }
 
     /// AC-5 (R-39): where neither side fits, the panel keeps its side and shrinks to the room,

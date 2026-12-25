@@ -1,5 +1,5 @@
-// Issue 1243, for the design pass: the quick panel's open, close and tab switch as the screen shows
-// them, the window's shadow included. macOS draws the shadow and the panel's material on the real
+// Issue 1243, for the design pass: the quick panel's open, hop, close and tab switch as the screen
+// shows them, the window's shadow included. macOS draws the shadow and the panel's material on the real
 // screen only, so the offscreen renders (QuickPanelRenderTests) cannot show either.
 //
 // Compiled only with `HYPERME_SWIFT_MOTION_FRAMES=1`, which the "Approve images" workflow sets
@@ -34,13 +34,14 @@ private struct ScreenFrame: @unchecked Sendable {
 private final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var frames: [ScreenFrame] = []
+    /// The screen as last recorded, kept through a take that brings no frame.
+    private var last: ScreenFrame?
     private var recording = false
     private var error: Error?
 
     /// Starts a take; the screen as it was last recorded.
     func start() -> ScreenFrame? {
         lock.withLock {
-            let last = frames.last
             frames = []
             recording = true
             return last
@@ -50,10 +51,9 @@ private final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, 
     /// Ends the take: its frames, and why the stream stopped by itself, if it did.
     func stop() -> (frames: [ScreenFrame], error: Error?) {
         lock.withLock {
-            let taken = frames
-            frames = Array(taken.suffix(1))
             recording = false
-            return (taken, error)
+            defer { frames = [] }
+            return (frames, error)
         }
     }
 
@@ -76,8 +76,9 @@ private final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, 
         else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
         lock.withLock {
-            if !recording { frames = [] }
-            frames.append(ScreenFrame(time: time, image: image))
+            let frame = ScreenFrame(time: time, image: image)
+            last = frame
+            if recording { frames.append(frame) }
         }
     }
 }
@@ -90,18 +91,82 @@ final class QuickPanelMotionFrames: XCTestCase {
     /// How long each motion is recorded, from its command: the motion, and the shadow's return.
     private static let recorded: TimeInterval = 0.5
     /// The runner's display skips frames at times, 33 to 48 ms and more (#1201, its results at
-    /// 0693d8f), so a motion of 140 ms may show in 4 or 5. Each is recorded this many times.
-    private static let takes = 4
+    /// 0693d8f), so a motion of 140 ms may show in 4 or 5. Each is recorded this many times: a switch
+    /// of tab showed its end first in 15 of 48 before its start was held (run 51639835146), so few
+    /// clean ones prove little.
+    private static let takes = 8
     /// Under this many frames with the panel on its way, a motion's takes together, they cannot
     /// show it.
     private static let fewest = 8
-    /// The same for the tab switch with Reduce motion, whose 100 ms fade is over sooner.
+    /// The same for the tab switch and the hop with Reduce motion, over sooner.
     private static let fewestFaint = 6
+    /// And in each take: one that shows no motion is a jump a person would see, whatever the others
+    /// show. Of a 100 ms motion the skips above may leave one frame.
+    private static func fewestInTake(reduced: Bool) -> Int { reduced ? 1 : 2 }
+    /// A hop's longest time in ms from its first change to the first frame with the panel at its new
+    /// place (#1441). In two halves it took 117 to 250 in 16 takes; the hop with Reduce motion, one
+    /// step, took 0 to 34 (run 51696597885).
+    private static let longestGone = 70
+    /// From this take on the main thread notes how the panel's content looks (`Look`), and asks once
+    /// for a screenshot on the way.
+    private static let looksFrom = 7
+    /// In this take, besides, a dot by the panel changes in every frame, so the stream has one to
+    /// send for each the Mac draws. A motion that shows only here does not clear the panel: the dot
+    /// keeps the window server drawing, which no user's Mac has.
+    private static let dotIn = 8
+    /// The panel's edge, in points: the window's shadow, off while it moves, draws a rim there, so a
+    /// panel already in place without it would count as on its way (run 51605181627, dark open).
+    private static let edge: CGFloat = 4
 
     /// A frame of a take, and how long after the command it was shown.
     private struct Shot {
         let ms: Int
         let image: CGImage
+    }
+
+    /// What a take notes about the panel beside its frames.
+    private struct Look {
+        let ms: Int
+        let opacity: Float
+        let scale: CGFloat
+        /// Its motion is on the layer, and the window has its shadow.
+        let runs: Bool
+        let shadow: Bool
+    }
+
+    /// A screenshot asked for while a motion ran, and when it was asked for and came.
+    private struct Midway {
+        let asked: Int
+        let came: Int
+        let image: CGImage
+    }
+
+    /// Chat with To do's count on its tab, as Rust sends it on every tab: without it the tabs are
+    /// built again and the switch has no motion.
+    private static func chat(countOf todo: [UInt8]) throws -> [UInt8] {
+        func object(_ bytes: [UInt8]) throws -> NSMutableDictionary {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(bytes), options: .mutableContainers) as? NSMutableDictionary)
+        }
+        let chat = try object(try model("v1-chat.json"))
+        chat["tabs"] = try object(todo)["tabs"]
+        return Array(try JSONSerialization.data(withJSONObject: chat))
+    }
+
+    /// A dot that changes colour all the time, drawn by the window server and not by this process.
+    private static func ticker(at origin: NSPoint) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: origin, size: CGSize(width: 16, height: 16)), styleMask: .borderless,
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.wantsLayer = true
+        let change = CABasicAnimation(keyPath: "backgroundColor")
+        change.fromValue = CGColor(gray: 0, alpha: 1)
+        change.toValue = CGColor(gray: 1, alpha: 1)
+        change.duration = 1
+        change.autoreverses = true
+        change.repeatCount = .infinity
+        window.contentView?.layer?.add(change, forKey: "tick")
+        return window
     }
 
     private static func model(_ name: String) throws -> [UInt8] {
@@ -152,46 +217,93 @@ final class QuickPanelMotionFrames: XCTestCase {
         // Faster than the runner's display, so no frame is held back.
         config.minimumFrameInterval = CMTime(value: 1, timescale: 240)
         let recorder = ScreenRecorder()
-        let stream = SCStream(
-            filter: SCContentFilter(display: display, excludingWindows: []), configuration: config, delegate: recorder)
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let stream = SCStream(filter: filter, configuration: config, delegate: recorder)
         try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: DispatchQueue(label: "frames"))
         try await stream.startCapture()
 
-        // The panel's own pixels, at the top left of the recording. Hyper, which moves by itself, is
+        // The panel's own pixels but its edge, at the top left of the recording. Hyper, which moves by itself, is
         // outside them.
         let scale = screen.backingScaleFactor
         let panelPixels = CGRect(
             x: Self.margin * scale, y: Self.margin * scale,
-            width: Self.panelSize.width * scale, height: Self.panelSize.height * scale)
+            width: Self.panelSize.width * scale, height: Self.panelSize.height * scale
+        ).insetBy(dx: Self.edge * scale, dy: Self.edge * scale)
+        // How far a hop goes, inside the room around the panel, and the pixels it brings the panel to.
+        let shift = Self.margin * 2 / 3
+        let newPixels = CGRect(
+            x: panelPixels.maxX - (shift - Self.edge) * scale, y: panelPixels.minY,
+            width: (shift - Self.edge) * scale, height: panelPixels.height)
         for backdrop in Backdrop.allCases {
             let behind = NSWindow(contentRect: region, styleMask: .borderless, backing: .buffered, defer: false)
             behind.isReleasedWhenClosed = false
             behind.backgroundColor = NSColor(cgColor: backdrop.color)
             _ = kept(behind)
             behind.orderFrontRegardless()
+            // In the region's corner, clear of the panel, its shadow and Hyper.
+            let ticker = kept(Self.ticker(at: NSPoint(x: region.minX + 4, y: region.minY + 4)))
             for reduced in [false, true] {
                 let c = kept(QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { bubble }))
                 c.takeKey = { _ in }
                 c.reduceMotion = { reduced }
-                let todo = try Self.model("v1-todo.json"), chat = try Self.model("v1-chat.json")
+                let todo = try Self.model("v1-todo.json"), chat = try Self.chat(countOf: todo)
                 let opened = PanelCommand.open(model: todo, frame: frame, side: 1, parented: true)
+                // Where a hop starts: away from Hyper.
+                let aside = frame.offsetBy(dx: -shift, dy: 0)
                 let motions: [(name: String, lasts: TimeInterval, command: PanelCommand)] = [
                     ("open", reduced ? QuickPanelShow.reduced : QuickPanelShow.open, opened),
+                    // From `aside`, so the window moves as in any hop, inside what is recorded.
+                    ("hop", reduced ? QuickPanelHop.reduced : QuickPanelHop.into,
+                     .place(frame: frame, side: 1, hop: true)),
                     ("tab", reduced ? QuickPanelMotion.reducedFade : Tokens.Motion.base, .update(chat)),
                     ("close", reduced ? QuickPanelShow.reduced : QuickPanelShow.close, .close(cause: 0)),
                 ]
-                var moving: [String: Int] = [:]
+                var moving: [String: Int] = [:], wentBack: [String: Int] = [:]
+                // The screen without the panel, for the hop.
+                var empty: CGImage?
                 for n in 1...Self.takes {
+                    if n == Self.dotIn { ticker.orderFrontRegardless() } else { ticker.orderOut(nil) }
                     for motion in motions {
+                        if motion.name == "hop" {
+                            c.apply(.place(frame: aside, side: 1, hop: false))
+                        }
                         // At rest.
                         try await Task.sleep(for: .seconds(0.5))
                         let before = recorder.start()
                         let start = CACurrentMediaTime()
                         c.apply(motion.command)
                         c.panel?.panelView.rowList.reduceMotion = { reduced }
-                        try await Task.sleep(for: .seconds(Self.recorded))
+                        func sinceStart() -> Int { Int(((CACurrentMediaTime() - start) * 1000).rounded()) }
+                        let applied = sinceStart()
+                        var looks: [Look] = []
+                        var midway: Task<Midway, Error>?
+                        if n >= Self.looksFrom {
+                            while CACurrentMediaTime() - start < Self.recorded {
+                                if let panel = c.panel, let layer = panel.panelView.layer {
+                                    let shown = layer.presentation() ?? layer
+                                    let runs = motion.name == "tab"
+                                        ? panel.panelView.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey) != nil
+                                        : layer.animation(forKey: motion.name == "hop" ? QuickPanelHop.key : QuickPanelShow.key) != nil
+                                    looks.append(Look(
+                                        ms: sinceStart(), opacity: shown.opacity, scale: shown.transform.m11,
+                                        runs: runs, shadow: panel.hasShadow))
+                                    if runs, midway == nil, let seen = looks.first(where: \.runs), sinceStart() - seen.ms >= 40 {
+                                        let asked = sinceStart()
+                                        midway = Task {
+                                            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                                            return Midway(asked: asked, came: sinceStart(), image: image)
+                                        }
+                                    }
+                                }
+                                try await Task.sleep(for: .milliseconds(8))
+                            }
+                        } else {
+                            try await Task.sleep(for: .seconds(Self.recorded))
+                        }
                         let (frames, error) = recorder.stop()
                         XCTAssertNil(error, "the stream stopped")
+                        // Whether the stream's last frame is what the screen shows.
+                        let screenNow = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                         let shots = frames.map {
                             Shot(ms: Int((($0.time - start) * 1000).rounded()), image: $0.image)
                         }.filter { $0.ms >= 0 }
@@ -202,22 +314,79 @@ final class QuickPanelMotionFrames: XCTestCase {
                         }
                         // With Reduce motion a tab's content changes at once. What fades is the tab
                         // bar's fill, 11 to 12 of 255 from its track, so it takes a finer comparison.
-                        let onItsWay = try Self.moving(
-                            shots, from: first, in: panelPixels, lasts: motion.lasts,
-                            faint: reduced && motion.name == "tab")
+                        if motion.name == "open" { empty = first }
+                        // A hop only arrives (#1243, #1441): read from its first change, and only
+                        // where the panel was not before, so its old place losing the shadow or the
+                        // panel is no motion, and whole at once is a flash.
+                        let hops = motion.name == "hop"
+                        let part = hops ? newPixels : panelPixels
+                        let half = hops ? try Self.changed(shots, from: first, in: part) : shots
+                        let onItsWay = hops
+                            ? try Self.arriving(half, empty: try XCTUnwrap(empty), in: part)
+                            : try Self.moving(
+                                shots, from: first, in: part, lasts: motion.lasts,
+                                faint: reduced && motion.name == "tab")
                         moving[name, default: 0] += onItsWay.count
-                        print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms))")
+                        XCTAssertGreaterThanOrEqual(
+                            onItsWay.count, Self.fewestInTake(reduced: reduced), "\(name) take \(n): it shows no motion")
+                        // The panel gone from its old place and not yet at the new one is a blink.
+                        if hops, let left = try Self.changed(shots, from: first, in: panelPixels).first?.ms,
+                           let arrived = onItsWay.first {
+                            XCTAssertLessThanOrEqual(
+                                arrived - left, Self.longestGone, "\(name) take \(n): the panel was gone")
+                        }
+                        // The finer measure for every switch: the fill alone may flash.
+                        let back = try Self.goingBack(half, in: part, faint: motion.name == "tab")
+                        XCTAssertEqual(back, [], "\(name) take \(n): it shows its end, then goes back")
+                        if !back.isEmpty { wentBack[name, default: 0] += 1 }
+                        print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
+                        if !looks.isEmpty {
+                            // Milliseconds, opacity, scale; m: its motion is on the layer, s: the shadow is.
+                            print("motion-looks: \(name) take \(n): " + looks.map {
+                                String(format: "%d:%.2f/%.3f", $0.ms, $0.opacity, $0.scale)
+                                    + ($0.runs ? "m" : "") + ($0.shadow ? "s" : "")
+                            }.joined(separator: " "))
+                        }
+                        // Part-way here with no such frame in the take: the stream did not send it.
+                        // Settled or empty proves nothing, as a screenshot can be late.
+                        if case .failure(let error)? = await midway?.result {
+                            print("motion-midway: \(name) take \(n): no screenshot: \(error)")
+                        }
+                        if let shot = try? await midway?.value {
+                            let image = try XCTUnwrap(shot.image.cropping(to: panelPixels))
+                            let fromBefore = OffscreenRender.difference(image, try XCTUnwrap(first.cropping(to: panelPixels)))
+                            let fromAfter = OffscreenRender.difference(image, try XCTUnwrap(screenNow.cropping(to: panelPixels)))
+                            print("motion-midway: \(name) take \(n): asked at \(shot.asked), came at \(shot.came), differs by \(fromBefore) from before and by \(fromAfter) from after")
+                            try OffscreenRender.png(shot.image).write(to: out.appendingPathComponent("midway-\(name)-take\(n).png"))
+                        }
+                        let lastSeen = try XCTUnwrap((shots.last?.image ?? first).cropping(to: panelPixels))
+                        let behindBy = OffscreenRender.difference(
+                            lastSeen, try XCTUnwrap(screenNow.cropping(to: panelPixels)))
+                        if behindBy > 0.001 {
+                            print("motion-stale: \(name) take \(n): the screen differs from the stream's last frame by \(behindBy)")
+                            try OffscreenRender.png(screenNow).write(to: out.appendingPathComponent("screen-\(name)-take\(n).png"))
+                        }
                         try Self.keep(shots, after: first, of: name, take: n, in: out)
                     }
                 }
                 for (name, count) in moving {
-                    let fewest = name.hasSuffix("tab-reduced") ? Self.fewestFaint : Self.fewest
+                    print("motion-back: \(name): \(wentBack[name] ?? 0) of \(Self.takes) went back")
+                    let fewest = name.hasSuffix("tab-reduced") || name.hasSuffix("hop-reduced") ? Self.fewestFaint : Self.fewest
                     XCTAssertGreaterThanOrEqual(count, fewest, "\(name): too few frames show the motion")
                 }
             }
+            ticker.orderOut(nil)
             behind.orderOut(nil)
         }
         try await stream.stopCapture()
+    }
+
+    /// The frames from the first one unlike the screen before the command.
+    private static func changed(_ shots: [Shot], from first: CGImage, in panel: CGRect) throws -> [Shot] {
+        let before = try XCTUnwrap(first.cropping(to: panel))
+        return Array(try shots.drop {
+            OffscreenRender.difference(before, try XCTUnwrap($0.image.cropping(to: panel)), channel: 2) <= 0.001
+        })
     }
 
     /// When the frames were shown that have the panel on its way: unlike before the command and unlike
@@ -238,6 +407,34 @@ final class QuickPanelMotionFrames: XCTestCase {
             if OffscreenRender.difference(settled, image, channel: channel) > 0.001 { found.append(shot.ms) }
         }
         return found
+    }
+
+    /// When the frames were shown that differ from where the panel settled after one that already had
+    /// it settled: the motion's end flashed before the motion.
+    private static func goingBack(_ shots: [Shot], in panel: CGRect, faint: Bool) throws -> [Int] {
+        guard let last = shots.last else { return [] }
+        let settled = try XCTUnwrap(last.image.cropping(to: panel))
+        let channel = faint ? 2 : OffscreenRender.channelTolerance
+        var seen = false, found: [Int] = []
+        for shot in shots {
+            let there = OffscreenRender.difference(
+                settled, try XCTUnwrap(shot.image.cropping(to: panel)), channel: channel) <= 0.001
+            if seen, !there { found.append(shot.ms) }
+            seen = seen || there
+        }
+        return found
+    }
+
+    /// When the frames of a hop were shown that have the panel part-way in: unlike the
+    /// `empty` screen and unlike where it settled.
+    private static func arriving(_ half: [Shot], empty: CGImage, in panel: CGRect) throws -> [Int] {
+        guard let last = half.last else { return [] }
+        let empty = try XCTUnwrap(empty.cropping(to: panel)), settled = try XCTUnwrap(last.image.cropping(to: panel))
+        return try half.filter {
+            let image = try XCTUnwrap($0.image.cropping(to: panel))
+            return OffscreenRender.difference(settled, image, channel: 2) > 0.001
+                && OffscreenRender.difference(empty, image, channel: 2) > 0.001
+        }.map(\.ms)
     }
 
     /// Writes a take's frames and their sheet, the screen before the command first.

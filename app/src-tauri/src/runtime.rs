@@ -3892,9 +3892,11 @@ pub(crate) fn claim_ask_cursor(app: &AppHandle) -> Result<(), String> {
 }
 
 /// A dictation runs (spec 1049 7.6): the native box's ↵ waits while one asked for has had no
-/// phase yet, as the web box's `awaitingPhase`.
+/// phase yet, as the web box's `awaitingPhase`: the microphone's from its click, before the
+/// engine's first status sets `busy` (#1329).
 pub fn dictation_busy(app: &AppHandle) -> bool {
-    lock(app).busy
+    let shared = lock(app);
+    shared.busy || shared.panel.box_mic
 }
 
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
@@ -3978,7 +3980,8 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     if escape {
         hyperme_platform::card_keys::forget_typing();
         let mut shared = lock(app);
-        shared.sheet_keys_after = shared.busy;
+        // The microphone's dictation may not have said anything yet (#1329).
+        shared.sheet_keys_after = shared.busy || shared.panel.box_mic;
     }
     give_keyboard_back(app);
     hold_sheet_keys(app, generation);
