@@ -202,12 +202,18 @@ def rounds(out):
     a, b = [out / "tune" / i["file"] for i in items if i["kind"] == "empty"][:2]
     run, phases, load = subprocess.Popen(tool("classifier", "rounds", a, b, windows=str(line[1])), stdout=subprocess.PIPE, text=True), [], []
     threading.Thread(target=lambda: [phases.append((l.strip(), [])) for l in run.stdout], daemon=True).start()
+    diary, told = open(out / "rounds.log", "w", buffering=1), 0.0  # stays in `out`: it may name the programs of whose Mac it is
     while run.poll() is None:
         phase, rows = phases[-1] if phases else None, list(ps())
         mine = next(((t, footprint(p)) for p, t, _, _ in rows if p == run.pid), None)
         if phase and phase is phases[-1] and mine and mine[1] is not None:  # taken inside one phase, whole
             phase[1].append((time.time(), *mine, *[sum(v) for v in zip((0, 0), *[(t, m) for _, t, m, c in rows if c == "aned"])]))
             load.append((len(phases), os.getloadavg()[0]))
+            print(time.strftime("%H:%M:%S", time.gmtime()), len(phases), phase[0], f"load {load[-1][1]:.2f}, {mine[1]} MB, Apple's service {phase[1][-1][4]} MB", file=diary)
+        if os.getloadavg()[0] >= 8 and time.time() - told >= 15:  # why it is spoiled: the five busiest, every 15 s at most
+            told = time.time()
+            busy = subprocess.run(["ps", "-Aro", "%cpu=,ucomm="], capture_output=True, text=True).stdout.splitlines()[:5]
+            print(time.strftime("%H:%M:%S", time.gmtime()), "BUSY", "; ".join(" ".join(b.split()) for b in busy), file=diary)
         time.sleep(.5)
     if run.returncode or [p for p, _ in phases] != ["ready"] + ["loading", "hearing", "released"] * 3 or not phases[0][1] or any(not s for p, s in phases if p in ("hearing", "released")):
         raise SystemExit("the three calls did not end well: nothing is judged")
