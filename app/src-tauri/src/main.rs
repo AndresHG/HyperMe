@@ -1292,15 +1292,17 @@ mod tests {
         assert!(
             place.find("super::command(").unwrap() < place.find("runtime::pill_moved(").unwrap()
         );
-        for (head, queued) in [
-            ("fn pill_moved(", "run_on_main_thread("),
-            ("fn bubble_activity(", "apply(app);"),
+        for (head, held, queued) in [
+            ("fn pill_moved(", "pill", "run_on_main_thread("),
+            ("fn bubble_activity(", "recording", "apply(app);"),
         ] {
             let body = &runtime[runtime.find(head).expect(head)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
-            let held = body.find("RECORDING_PILL").expect("the pill held");
-            assert!(held < body.rfind(queued).expect("queued"), "{head}");
-            assert!(!body.contains("drop(recording)"), "{head}");
+            let taken = body
+                .find(&format!("let mut {held} = RECORDING_PILL"))
+                .expect("the pill held by a name");
+            assert!(taken < body.rfind(queued).expect("queued"), "{head}");
+            assert!(!body.contains(&format!("drop({held})")), "{head}");
         }
         let back = &runtime[runtime
             .find("fn native_key_back()")
