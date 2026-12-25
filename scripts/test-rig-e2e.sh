@@ -807,6 +807,30 @@ if (setup failedpages > /dev/null && printf '[other]\nenabled = true\n' > "$scra
 else
   fail "#1333: a config with no history setting fails the start"
 fi
+# #1455: a search typed during a slow read, with a stand-in for the page and the rig's hold.
+slow_search() { # <rows while held> <the page reads the search once let go: yes or no>
+  (
+    before=$1 reads=$2
+    setup "slowsearch-$1-$2" > /dev/null
+    in_history_db() { true; }
+    open_home() { echo held > "$work/hold"; }
+    gone_home() { :; }
+    shot() { :; }
+    history_rows() { echo "$before"; }
+    history_search() { echo "$1" > "$work/typed"; }
+    history_found() { [ "$reads" = yes ] && [ "$(cat "$work/hold")" = off ] && [ "$(cat "$work/typed")" = "$1" ]; }
+    rig_get() { [ "$(cat "$work/hold")" = held ] && echo '{"held":true}' || echo '{"held":false}'; }
+    rig_post() {
+      echo "${1##*/}" > "$work/hold"
+      [ "${1##*/}" = on ] && echo '{"hold_history":true}' || echo '{"hold_history":false}'
+    }
+    a_search_typed_during_a_slow_read_is_listed > /dev/null
+    grep -q '^ok a_search_typed_during_a_slow_read_is_listed$' "$tap"
+  )
+}
+verdict_is 0 "#1455: a search typed during a slow read and listed once it ends is ok" slow_search 0 yes
+verdict_is 1 "#1455: a search nothing reads is red" slow_search 0 no
+verdict_is 1 "#1455: rows on the page while one is held are red" slow_search 2 yes
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
