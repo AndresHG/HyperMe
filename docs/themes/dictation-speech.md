@@ -23,6 +23,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   (`core::audio::Notch`); with the output muted it plays only when nothing else does. A USB
   headset that is one device for microphone and output always reads as in use, so its countdown is
   silent while muting is on.
+- When the network is stuck for more than 10 s during a dictation, the recording goes on until the
+  key is released, and then the pill says "Connection lost" with Retry, all the sound kept, even if
+  the network came back meanwhile: he is never cut off in the middle of a sentence. Default and
+  veto (the coordinator, 25 December 2026;
+  [#1481](https://github.com/AndresHG/HyperMe/issues/1481)).
 - A long dictation waits a little longer for its cleaned text instead of being pasted raw (the
   owner, 22 December 2026, by button: "Esperar un poco más";
   [#1234](https://github.com/AndresHG/hyperme/issues/1234)): spec 25, R-12.
@@ -112,6 +117,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 ## Rules
 
+- The recording loop never waits for the speech provider
+  ([#1481](https://github.com/AndresHG/HyperMe/issues/1481)): one future opens the session and
+  sends the audio, and the loop only hands it over, so a stalled or slow network never holds back
+  the key release, Esc or the longest length. A send that moves nothing for 10 s
+  (`core::fallback::send_within`) is a dropped connection, for every provider: the recording goes
+  on until the release, and then the fallback answers or the dictation fails with Retry. The wait
+  after the release always ends: sending has 75 s and the length recorded, finishing 45 s and it.
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
   the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at

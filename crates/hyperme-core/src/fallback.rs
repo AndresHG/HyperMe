@@ -4,7 +4,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
+use tokio::time::timeout;
+
+use crate::audio::CAPTURE_RATE;
 use crate::traits::{
     CleanupProvider, Error, ErrorKind, LiveSession, SpeechProvider, TextEditor, Transcript, Via,
 };
@@ -198,6 +202,7 @@ where
         match self.main.open().await {
             Ok(session) => Ok(FallbackSession {
                 state: State::Main(session),
+                sent: 0,
                 saved: Vec::new(),
                 spare,
             }),
@@ -205,6 +210,7 @@ where
                 Some((fallback, via)) => match fallback.open().await {
                     Ok(session) => Ok(FallbackSession {
                         state: State::Fallback(session, via),
+                        sent: 0,
                         saved: Vec::new(),
                         spare: None,
                     }),
@@ -218,7 +224,8 @@ where
 
 enum State<L> {
     Main(L),
-    /// The main session dropped mid-dictation; the audio is saved for the fallback (R-26).
+    /// The session dropped mid-dictation: the audio is saved for the fallback (R-26), or, with
+    /// none, the engine's history has it for Retry (#1481).
     Dropped(Error),
     Fallback(L, Via),
 }
@@ -226,6 +233,8 @@ enum State<L> {
 /// One dictation on the main speech provider, or on its fallback.
 pub struct FallbackSession<S: SpeechProvider> {
     state: State<S::Session>,
+    /// Samples given to the session so far.
+    sent: usize,
     /// Every frame sent since key-down, kept only while a fallback is waiting: bounded by the
     /// maximum dictation length (design.md, "Budgets").
     saved: Vec<i16>,
@@ -240,6 +249,53 @@ impl<S: SpeechProvider> std::fmt::Debug for FallbackSession<S> {
     }
 }
 
+/// How long 100 ms of audio may wait for the connection to take it (#1481). It waits only once the
+/// system's buffer is full, so this is ten seconds in which next to nothing moved.
+const STALLED: Duration = Duration::from_secs(10);
+/// 100 ms, the most the providers put in one message.
+const PIECE_SAMPLES: usize = SAMPLE_RATE / 10;
+const SAMPLE_RATE: usize = CAPTURE_RATE as usize;
+/// How long a session may take to finish, on top of the time its audio lasts (#1481). The
+/// providers' own wait for the last words is shorter (30 s and up to 0.8 of that time), so this
+/// ends only a closing message that is stuck.
+const FINISH: Duration = Duration::from_secs(45);
+
+/// A send that failed: the provider's error, or the connection took nothing for [`STALLED`].
+enum Unsent {
+    Failed(Error),
+    Stalled,
+}
+
+fn stalled() -> Error {
+    Error {
+        kind: ErrorKind::Network,
+        message: "the connection dropped: nothing more went through".to_owned(),
+    }
+}
+
+/// Sends `pcm` in pieces, each within [`STALLED`]. A send cut there may be half out, so the
+/// session is then only dropped, never used again.
+async fn send_within<L: LiveSession>(session: &mut L, pcm: &[i16]) -> Result<(), Unsent> {
+    for piece in pcm.chunks(PIECE_SAMPLES) {
+        match timeout(STALLED, session.send_audio(piece)).await {
+            Ok(sent) => sent.map_err(Unsent::Failed)?,
+            Err(_) => return Err(Unsent::Stalled),
+        }
+    }
+    Ok(())
+}
+
+fn lasts(samples: usize) -> Duration {
+    Duration::from_secs((samples / SAMPLE_RATE) as u64)
+}
+
+/// Finishes a session that was sent `samples`, within [`FINISH`] and the time they last.
+async fn finish_within<L: LiveSession>(session: L, samples: usize) -> Result<Transcript, Error> {
+    timeout(FINISH + lasts(samples), session.finish())
+        .await
+        .unwrap_or_else(|_| Err(stalled()))
+}
+
 impl<S> LiveSession for FallbackSession<S>
 where
     S: SpeechProvider + Send + Sync,
@@ -249,18 +305,25 @@ where
         if self.spare.is_some() {
             self.saved.extend_from_slice(pcm);
         }
-        match &mut self.state {
-            State::Main(session) => match session.send_audio(pcm).await {
-                Ok(()) => Ok(()),
-                // R-26: keep listening; the saved audio goes to the fallback on release.
-                Err(error) if self.spare.is_some() => {
-                    self.state = State::Dropped(error);
-                    Ok(())
-                }
-                Err(error) => Err(error),
-            },
+        self.sent += pcm.len();
+        let sent = match &mut self.state {
+            State::Main(session) | State::Fallback(session, _) => send_within(session, pcm).await,
             State::Dropped(_) => Ok(()),
-            State::Fallback(session, _) => session.send_audio(pcm).await,
+        };
+        match sent {
+            Ok(()) => Ok(()),
+            // R-26: keep listening; the saved audio goes to the fallback on release.
+            Err(Unsent::Failed(error)) if self.spare.is_some() => {
+                self.state = State::Dropped(error);
+                Ok(())
+            }
+            Err(Unsent::Failed(error)) => Err(error),
+            // #1481: an outage never cuts off someone who is still talking, fallback or not:
+            // without one the release then fails at once, with Retry.
+            Err(Unsent::Stalled) => {
+                self.state = State::Dropped(stalled());
+                Ok(())
+            }
         }
     }
 
@@ -269,17 +332,18 @@ where
     async fn finish(self) -> Result<Transcript, Error> {
         let FallbackSession {
             state,
+            sent,
             saved,
             spare,
         } = self;
         let error = match state {
             State::Fallback(session, via) => {
-                return session.finish().await.map(|t| Transcript {
+                return finish_within(session, sent).await.map(|t| Transcript {
                     via: Some(via),
                     ..t
                 });
             }
-            State::Main(session) => match session.finish().await {
+            State::Main(session) => match finish_within(session, sent).await {
                 Ok(transcript) => return Ok(transcript),
                 Err(error) => error,
             },
@@ -290,8 +354,14 @@ where
         };
         let replay = async {
             let mut session = fallback.open().await?;
-            session.send_audio(&saved).await?;
-            session.finish().await
+            let sending = send_within(&mut session, &saved);
+            // Twice the length: a network at half the speed the audio needs still gets through.
+            match timeout(FINISH + 2 * lasts(saved.len()), sending).await {
+                Ok(Ok(())) => {}
+                Ok(Err(Unsent::Failed(error))) => return Err(error),
+                Ok(Err(Unsent::Stalled)) | Err(_) => return Err(stalled()),
+            }
+            finish_within(session, saved.len()).await
         };
         match replay.await {
             Ok(transcript) => Ok(Transcript {
