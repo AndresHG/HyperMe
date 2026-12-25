@@ -7686,7 +7686,7 @@ const meeting = (over = {}) => ({
     { id: 3, kind: 'open', text: 'Buy the seeds', owner: 'Me', mine: true, due: '2026-12-01', due_said: 'Tuesday', accepted: false, quotes: [{ turn: 11, words: 'I will buy the seeds', side: 'me', at: 5000, heard: '' }] },
     { id: 4, kind: 'open', text: 'Bring 15 pots', owner: '', mine: false, due: '', due_said: '', accepted: false, quotes: [{ turn: 99, words: 'bring 15 pots', side: 'them', at: 70000, heard: 'bring 50 pots' }] },
   ],
-  sides: [{ side: 'me', had: 'words' }, { side: 'them', had: 'words' }], gaps: [], not_read: false, never_read: false, language: 'en',
+  sides: [{ side: 'me', had: 'words' }, { side: 'them', had: 'words' }], gaps: [], not_read: false, tried: [], never_read: false, language: 'en',
   turns: [{ id: 11, side: 'me', at: 5000, words: 'I will buy the seeds.' }, { id: 12, side: 'them', at: 65000, words: 'Yes, we plant tomatoes.' }],
   ...over,
 });
@@ -8142,6 +8142,26 @@ test('meeting-room-missing', async ({ page }) => {
     await refreshMeeting(page, over);
     await expect(missing).toHaveText([said]);
   }
+});
+
+// AC-19 (R-30): a reading that failed says which side gave no words or has no sound, and that the
+// sound is kept only when there is some. The text of a reading before stays, with nothing missing.
+test('meeting-failed-sides', async ({ page }) => {
+  const [read, notes] = meeting().steps;
+  const failed = [{ ...read, state: 'failed' }, { ...notes, state: 'waiting' }];
+  const tried = (me, them) => ({ tried: [{ side: 'me', had: me }, { side: 'them', had: them }] });
+  const unread = { state: 'read_failed', lines: [], turns: [], sides: [], never_read: true, not_read: true, steps: failed };
+  await openMeetings(page, meeting({ ...unread, ...tried('sound_no_words', 'no_file') }));
+  const said = page.locator('#steps .missing');
+  await expect(page.locator('#not-read')).toContainText('Its sound is kept until you delete the meeting.');
+  await expect(said).toHaveText(['Your side has sound, but no words were found in it.', "The others' side has no sound file, or an empty one."]);
+  await expect(page.locator('#worthless')).toHaveCount(0);
+  await refreshMeeting(page, tried('no_file', 'no_file'));
+  await expect(said).toHaveText(['Your side has no sound file, or an empty one.', "The others' side has no sound file, or an empty one."]);
+  await expect(page.locator('#not-read')).not.toContainText('is kept');
+  await refreshMeeting(page, { ...meeting({ steps: [failed[0], notes], not_read: true }), ...tried('silence', 'sound_no_words') });
+  await expect(said).toHaveText(["The others' side has sound, but no words were found in it. Its sound is kept."]);
+  await expect(page.locator('#turns li')).toHaveCount(2);
 });
 
 // AC-19 (R-43): with its sound gone the page says so, promises no sound and reads nothing again.

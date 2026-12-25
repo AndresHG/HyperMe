@@ -2574,6 +2574,8 @@ export type MeetingPage = {
 	gaps: MeetingGap[],
 	/**  The last try to read its sound gave no reading. */
 	not_read: boolean,
+	/**  What that try found on each side, if it got to know. `sides` are of the text shown. */
+	tried: MeetingSide[],
 	/**  Its sound is the only copy of what was said, so only the user deletes it. */
 	never_read: boolean,
 	/**  The language it is read in: `es` or `en`. */
