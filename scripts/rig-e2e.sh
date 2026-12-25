@@ -118,7 +118,7 @@ finish() {
 # nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
 # the day starting 3 to 4 minutes after the scenario is written (the header's date turn).
 # `tabturn`, no press, no Google account and no task, with the day starting 2 to 3 minutes after
-# the scenario is written (the opening tab at a new day, AC-7). `hidden`, no timed press (two of its tests press, /rig/press), with Hyper hidden ("Show while
+# the scenario is written (the opening tab at a new day, AC-7). `hidden`, no timed press (its tests press, /rig/press), with Hyper hidden ("Show while
 # idle" off, AC-10b) and the length limit as 0.3.2 wrote it (#1233). `countdown` (#1233), Hyper
 # hidden: one press held past a limit of 30 s, then a double tap left to reach it. `stall` (#1481),
 # Hyper hidden, no timed press and a limit of 18 s: its tests hold the key while speech reads nothing. Spec 1037's
@@ -205,8 +205,6 @@ scenario() {
     fi
     echo "delay_ms = $delay"
     if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
-    # #1511: so that a Retry's sound waits for speech to read it, and is not all taken in at once.
-    if [ "$1" = countdown ]; then echo "receive_bytes = 65536"; fi
     echo "[cleanup]"
     echo "text = \"$text\""
     case "$1" in

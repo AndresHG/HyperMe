@@ -1846,8 +1846,8 @@ fi
 # #1511: a Retry that trickled is right only ended at its limit, for being slow, its sound kept.
 slow="the connection dropped: too slow for the audio"
 trickled=""
-for got in "1440000 1440000 136 $slow" "1440000 1440000 160 $slow" "1440000 1440000 60 $slow" \
-  "1440000 0 136 $slow" "480000 480000 95 $slow" "1440000 1440000 136 $gone" "0 0 75 $slow"; do
+for got in "2880000 2880000 196 $slow" "2880000 2880000 230 $slow" "2880000 2880000 135 $slow" \
+  "2880000 0 196 $slow" "480000 480000 95 $slow" "2880000 2880000 196 $gone" "0 0 75 $slow"; do
   # shellcheck disable=SC2086 # the first three words are arguments of their own
   set -- $got
   if (setup trickled > /dev/null; trickled_verdict "$1" "$2" "$3" "${got#* * * }" > /dev/null); then trickled="${trickled}y"; else trickled="${trickled}n"; fi

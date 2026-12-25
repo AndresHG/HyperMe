@@ -79,7 +79,6 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
             transcripts: Vec::new(),
             delay_ms: 0,
             protocol: Default::default(),
-            receive_bytes: None,
         },
         cleanup: Cleanup {
             text: "Invented.".to_owned(),

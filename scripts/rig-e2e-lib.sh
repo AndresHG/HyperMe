@@ -175,14 +175,14 @@ tests="$tests the_keyboard_claims_follow_the_panel"
 tests="$tests the_ask_box_waits_out_a_paste"
 # #1233 AC-7: in the same start, whose first config has the length limit as 0.3.2 wrote it.
 tests="$tests an_old_length_limit_is_raised"
+# #1511: in the same start, whose limit is five minutes, and last, since it takes five: a Retry of
+# a minute of sound whose network only trickles ends by itself.
+tests="$tests a_trickling_retry_ends_at_its_limit"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
 # #1485 AC-1: in the same start, the recording loop is held while the key goes up.
 tests="$tests a_held_loop_keeps_the_release"
-# #1511: in the same start, last, since it takes over three minutes: a Retry whose network only
-# trickles ends by itself.
-tests="$tests a_trickling_retry_ends_at_its_limit"
 # #1481 AC-1, AC-2: speech stops reading in the middle of a dictation, in a start of its own
 # (`stall`, Hyper hidden, a limit of 18 s): the release, Esc and the limit still end it.
 tests="$tests a_stalled_dictation_ends_at_the_release a_stalled_dictation_ends_at_its_limit"
@@ -771,11 +771,10 @@ a_held_loop_keeps_the_release() {
 }
 
 # --- Issue 1511: a Retry on a network that only trickles ----------------------------------------
-# Speech reads 100 ms of sound, then rests 750 ms. This start's connections take in 64 KB
-# (`receive_bytes`, scripts/rig-e2e.sh) and the sender's buffer about 150 KB, by arithmetic: some
-# 4 s of sound. The other 26 of a dictation of 30 s need over 190 s, while the Retry has 75 s and
-# twice its length: 135. A waiting piece goes out every 5 s or so, under the 10 s that make a
-# connection stalled.
+# Speech reads 100 ms of sound, then rests 1 s. Measured on a Mac on 25 December 2026, the two ends
+# hold some 21 s of a Retry's sound not read yet, and a waiting piece goes out in 5.5 s at most,
+# under the 10 s that make a connection stalled (rig.rs `paced`). So the other 39 of a dictation of
+# 60 s need about 390 s, while the Retry has 75 s and twice its length: 195.
 
 # speech_pace <ms>: speech rests that long after each 100 ms of sound (rig.rs `SPEECH_PACE`).
 speech_pace() {
@@ -803,7 +802,7 @@ retry_taken() {
 # fault.
 trickled_verdict() {
   local bad=0 limit=$((75 + 2 * ${1:-0} / 48000))
-  if [ "${1:-0}" -lt $((29 * 48000)) ]; then echo "$((${1:-0} / 48000)) s of sound to retry, not 30"; bad=1; fi
+  if [ "${1:-0}" -lt $((58 * 48000)) ]; then echo "$((${1:-0} / 48000)) s of sound to retry, not 60"; bad=1; fi
   if [ "${2:-0}" != "${1:-0}" ]; then echo "${2:-0} bytes of sound kept, not ${1:-0}"; bad=1; fi
   if [ "$3" -lt $((limit - 2)) ] || [ "$3" -gt $((limit + 10)) ]; then
     echo "the Retry ended after $3 s, not $limit"
@@ -812,7 +811,7 @@ trickled_verdict() {
   case "$4" in *"too slow for the audio"*) ;; *) echo "it failed with '$4', not as too slow"; bad=1 ;; esac
   return "$bad"
 }
-# A dictation held to its limit of 30 s fails with its sound kept; its Retry trickles and ends by
+# A dictation of 60 s fails with its sound kept; its Retry trickles and ends by
 # itself; the next Retry, with speech at full speed, writes it.
 a_trickling_retry_ends_at_its_limit() {
   local t=a_trickling_retry_ends_at_its_limit why="" was id kept began took said=""
@@ -820,9 +819,9 @@ a_trickling_retry_ends_at_its_limit() {
   was=$(newest_failed)
   if ! speech_fault on; then
     why="the rig took no speech fault"
-  elif ! hold 31000; then
+  elif ! hold 60000; then
     why="the rig sent no press"
-  elif ! until_n 60 newer_failed "${was:-0}"; then
+  elif ! until_n 90 newer_failed "${was:-0}"; then
     why="no failed dictation was kept"
   fi
   speech_fault off > /dev/null
@@ -830,14 +829,14 @@ a_trickling_retry_ends_at_its_limit() {
     id=$(newest_failed)
     kept=$(sql "SELECT audio_bytes FROM dictations WHERE id = $id")
     hear_retries
-    if ! speech_pace 750; then
+    if ! speech_pace 1000; then
       why="the rig took no pace"
     elif ! until_n 20 retry_taken "$id"; then
       why="Home's Retry was refused"
     else
       began=$(date +%s)
       # Past the limit, and before all the sound could be through.
-      while [ -z "$said" ] && [ $(($(date +%s) - began)) -lt 160 ]; do
+      while [ -z "$said" ] && [ $(($(date +%s) - began)) -lt 230 ]; do
         sleep 1
         said=$(retry_failure "$id")
       done
@@ -6496,11 +6495,11 @@ start_of() {
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
-    the_ask_box_waits_out_a_paste) echo hidden ;;
+    the_ask_box_waits_out_a_paste | a_trickling_retry_ends_at_its_limit) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
     esc_ends_a_stalled_dictation | a_held_loop_keeps_the_sound_at_the_limit) echo stall ;;
-    a_held_loop_keeps_the_release | a_trickling_retry_ends_at_its_limit) echo countdown ;;
+    a_held_loop_keeps_the_release) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
