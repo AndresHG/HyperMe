@@ -5908,8 +5908,12 @@ meet_begin() {
   meet yes | jq -r 'select(.recording and .open and .state == "Recording") | .meeting // empty' 2> /dev/null
 }
 # meet_closed: nothing records and no stream is open, and it was the app that closed them: the
-# streams' own deadline, 5 s, never had to.
-meet_closed() { meet_is '.open == false and .recording == false and .meeting == null and .expired == 0'; }
+# streams' own deadline, 5 s, never had to since this test began (meet_report leaves the count).
+meet_closed() {
+  local before
+  before=$(cat "$work/meet.expired" 2> /dev/null)
+  meet_is ".open == false and .recording == false and .meeting == null and .expired == ${before:-0}"
+}
 # meet_page <id>: Home shows the page of that meeting; with no id, the list.
 meet_page() {
   local hash="meetings${1:+/$1}" there='#page-meetings'
@@ -5979,6 +5983,8 @@ meet_report() {
   fi
   # What still reads would be counted in the next test.
   until_n 15 meet_steps_over
+  # So that one stall of the Mac is this test's fault only.
+  meet_now .expired > "$work/meet.expired"
   gone_home
   report "$1" "$why"
 }
@@ -6222,10 +6228,11 @@ meet_rows() { # <id>: its rows in every table of the meetings, and in meeting_go
     || ' ' || (SELECT count(*) FROM meeting_gone WHERE id = '$1')"
 }
 meet_is_gone() { [ "$(meet_rows "$1")" = "0 1" ]; }
-# meet_left <id> <readings before> <traffic before>: says what is left of a deleted meeting.
+# meet_at_list: the page went back to the list by itself, which it does once the delete has answered.
+meet_at_list() { [ "$(js home "return location.hash === '#meetings' && !!document.querySelector('#page-meetings')")" = true ]; }
+# meet_left <id> <readings before> <traffic before>: says what is left of a deleted meeting. Only for
+# after the delete has answered: a look at the store in the middle would keep old copies in its file.
 meet_left() {
-  # Time to delete: a look at the store in the middle would keep old copies in its file.
-  sleep 2
   until_n 10 meet_is_gone "$1" || { echo "its rows, and those that say it is gone: $(meet_rows "$1")"; return; }
   if [ -e "$(meet_folder "$1")" ]; then echo "its folder is still there"; return; fi
   meet_open || { echo "Meetings does not open"; return; }
@@ -6251,6 +6258,7 @@ a_deleted_meeting_is_neither_read_nor_sent_fault() {
   is_number "$readings" || { echo "the recognizer cannot be read"; return; }
   until_n 10 meet_press '#page-meeting header' "Delete…" || { echo "no Delete…"; return; }
   until_n 10 meet_press .answers "Delete meeting" || { echo "no Delete meeting after Delete…"; return; }
+  until_n 30 meet_at_list || { echo "Delete of one that was read did not end"; return; }
   why=$(meet_left "$id" "$readings" "$traffic")
   if [ -n "$why" ]; then echo "after Delete of one that was read: $why"; return; fi
 
@@ -6264,6 +6272,7 @@ a_deleted_meeting_is_neither_read_nor_sent_fault() {
   if [ "$(meet_now .readings)" != "$readings" ]; then echo "it was read while the question waited"; return; fi
   if [ "$(meet_rows "$id")" = "0 1" ]; then echo "it was deleted before the answer"; return; fi
   until_n 10 meet_press .answers "Delete meeting" || { echo "no Delete meeting"; return; }
+  until_n 30 meet_at_list || { echo "Delete after Stop did not end"; return; }
   why=$(meet_left "$id" "$readings" "$traffic")
   if [ -n "$why" ]; then echo "after Stop and delete: $why"; return; fi
 
@@ -6277,6 +6286,8 @@ a_deleted_meeting_is_neither_read_nor_sent_fault() {
     || { echo "the page does not say that it will be deleted"; return; }
   if meet_is_gone "$id"; then echo "it was deleted while it is recorded"; return; fi
   invoke meet_stop meetings_stop "{\"id\":\"$id\",\"asks\":false}"
+  # The recorder deletes it before Stop answers, and the page stays where it is.
+  if [ "$(answer meet_stop)" != '{"ok":null}' ]; then echo "Stop with a Delete that waits answered $(answer meet_stop)"; return; fi
   until_n 10 meet_closed || { echo "Stop did not close the streams"; return; }
   why=$(meet_left "$id" "$readings" "$traffic")
   if [ -n "$why" ]; then echo "after a Delete while it was recorded: $why"; fi

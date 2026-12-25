@@ -1566,6 +1566,7 @@ meet_says_of 1 "a route that is refused is red" 'status=503' routed yes
 meet_says_of 1 "a route that gives no answer is red" 'status=000' routed say/them words
 meet_says_of 0 "streams that the app closed are closed" : closed
 meet_says_of 1 "streams that only their deadline closed are seen" 'state=${state/\"expired\":0/\"expired\":1}' closed
+meet_says_of 0 "a deadline of an earlier test is not this one's" 'state=${state/\"expired\":0/\"expired\":1}; echo 1 > "$work/meet.expired"' closed
 meet_says_of 0 "a deleted meeting left nothing" : meet_left m1 4 "$left"
 meet_says_of 1 "a row left of a deleted meeting is seen" 'rows="1 1"' meet_left m1 4 "$left"
 meet_says_of 1 "its folder left is seen" 'mkdir -p "$(meet_folder m1)"' meet_left m1 4 "$left"
