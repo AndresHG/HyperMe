@@ -1,7 +1,7 @@
-# Spec 922: slice 1, ready to start
+# Spec 922: slice 1
 
-Only slice 1 is broken down here; the rest are the table in [the spec](spec.md), section 7. **It starts when the owner has approved the spec and 0.4 leaves
-room.** It needs no paid run, no key and no other slice.
+Only slice 1 is broken down here; the rest are the table in [the spec](spec.md), section 7. Started on 24 December 2026 (the spec's status line), beside
+slices C and S, off for everyone. It needs no paid run, no key and no other slice.
 
 ## What it does
 

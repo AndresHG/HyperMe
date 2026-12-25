@@ -38,8 +38,11 @@ export const commands = {
 	/**  History's search (R-12). */
 	homeSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_search", { query, before, limit }, options),
 	homeInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HomeInfo>("home_info", undefined, options),
-	/**  History while history is off: the failed dictations still waiting for a retry (R-19). */
-	homeFailed: (options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_failed", undefined, options),
+	/**
+	 *  History while history is off (R-19): a page of the failed dictations still waiting for a
+	 *  retry, older than `before` as in `home_page` (#1333).
+	 */
+	homeFailed: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_failed", { before, limit }, options),
 	/**  One item again, after an action changed it. */
 	homeItem: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize | null>("home_item", { id }, options),
 	/**  Copy (R-14). */
