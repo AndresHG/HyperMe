@@ -659,9 +659,17 @@ fn sheet_shortcut_listener(
     // Held back from the app in front too, and acted on whichever tells of the press (#1493).
     let held = global_keys::hold_back(permit, app, &shortcut);
     let app = app.clone();
+    // Opening the panel waits for the main thread, so it has a task of its own: `each_press` must
+    // take each report as it comes.
+    let (pressed, mut presses) = mpsc::channel(8);
     tauri::async_runtime::spawn(global_keys::each_press(heard, held, move || {
-        sheet_shortcut(&app);
+        let _ = pressed.try_send(());
     }));
+    tauri::async_runtime::spawn(async move {
+        while presses.recv().await.is_some() {
+            sheet_shortcut(&app);
+        }
+    });
     Some(listener)
 }
 

@@ -271,6 +271,16 @@ pub fn system_chord(hotkey: &Hotkey) -> Option<(u32, u32)> {
     Some((keycode_named(key)?.into(), mask))
 }
 
+/// The moment `seconds` before `now`: a press the main thread was late for. An age that is negative,
+/// or over a minute, is no age, and the press was made now.
+pub fn pressed_ago(seconds: f64, now: Instant) -> Instant {
+    if !(0.0..60.0).contains(&seconds) {
+        return now;
+    }
+    now.checked_sub(Duration::from_secs_f64(seconds))
+        .unwrap_or(now)
+}
+
 /// Who reported a press of a chord that is both listened to and held by macOS (#1493).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reporter {

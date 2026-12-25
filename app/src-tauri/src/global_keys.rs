@@ -9,7 +9,7 @@
 //! hold a key. No other file of the app names the listener, the permit's check or the tap
 //! (`only_this_file_starts_a_listener_or_holds_a_key`).
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use hyperme_core::config::Hotkey;
 use hyperme_core::dictation::Event;
@@ -66,8 +66,8 @@ pub fn listen(
 }
 
 /// Keeps `key` from the app in front (#1493): only with a permit, and beside its listener. When
-/// each press macOS reports was made comes out of the receiver, which is closed where macOS does
-/// not hold the key; that is logged, and the key then also reaches the app, as before.
+/// each press macOS reports was made comes out of the receiver; nothing does where macOS does not
+/// hold the key, which is logged, and the key then also reaches the app, as before.
 pub fn hold_back(permit: &Permit, app: &tauri::AppHandle, key: &Hotkey) -> mpsc::Receiver<Instant> {
     let (held, presses) = mpsc::channel(8);
     let Some(chord) = HeldChord::new(&permit.0, key) else {
@@ -96,6 +96,11 @@ pub fn hold_back(permit: &Permit, app: &tauri::AppHandle, key: &Hotkey) -> mpsc:
 
 /// Runs `act` once for each press of a key both listened to (`heard`, [`listen`]'s events) and held
 /// back (`held`, from [`hold_back`]), whichever of the two tells of it (#1493). Ends with both.
+///
+/// The listener has a thread of its own and tells at once, so its press was made when it arrives
+/// here: `act` must not wait for anything. The event's own time is not used, as nothing shows that
+/// a real keyboard's is on the same clock as the registration's, and two times that differ would
+/// make one press act twice.
 pub async fn each_press(
     mut heard: mpsc::Receiver<Event>,
     mut held: mpsc::Receiver<Instant>,
@@ -108,13 +113,7 @@ pub async fn each_press(
                 if event != Event::KeyDown {
                     continue;
                 }
-                // When it was pressed follows a key-down at once (`hotkey::deliver`), unless its
-                // event has no time: then it was now. Nothing else sent there matters here.
-                let next = tokio::time::timeout(Duration::from_millis(20), heard.recv()).await;
-                match next {
-                    Ok(Some(Event::PressedAt(at))) => (Reporter::Listener, at),
-                    _ => (Reporter::Listener, Instant::now()),
-                }
+                (Reporter::Listener, Instant::now())
             }
             Some(at) = held.recv() => (Reporter::System, at),
             else => return,
@@ -169,6 +168,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
 
     /// #1493 AC-1, AC-6, AC-9: the shortcut acts once at a press both tell of, at one only the
     /// listener hears (the registration refused: its end is closed), and at one only macOS tells of
@@ -180,9 +180,11 @@ mod tests {
             let (held_tx, held) = mpsc::channel(8);
             let at = Instant::now();
             if listener {
+                // The event's own time is of no use here, however wrong it is.
+                let long_ago = at.checked_sub(Duration::from_secs(5)).unwrap();
                 for event in [
                     Event::KeyDown,
-                    Event::PressedAt(at),
+                    Event::PressedAt(long_ago),
                     Event::KeyUp,
                     Event::Esc,
                 ] {

@@ -1443,7 +1443,7 @@ title = \"Water the plants\""; then
     # `click`: opened by a click on Hyper, so the fixture is key when ⌥Space closes it. `repeat`:
     # the first press held down. `caret`: ⇧⌥Space too, which stays the app's. `secure`: the
     # caret in the password field, whose length alone is read.
-    # `base`: the ask box's text before, in a panel opened and closed by clicks and Esc.
+    # `base`: the ask box's text before, in a panel a click opened and a click closes.
     front
     open_panel "$ask_box/held-base"
     close_panel

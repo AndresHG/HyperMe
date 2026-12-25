@@ -37,7 +37,7 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   `make_way_in`, under the same lock.
   ⌥Space is heard by the listen-only tap, as before, and held back from the app in front by a shared
   `RegisterEventHotKey` beside it (`HeldChord`, started only in `global_keys.rs`). Both report each
-  press, and `Presses` (`hotkey/mod.rs`) counts it once by when the key was pressed: a tap hears
+  press, and `Presses` (`hotkey/mod.rs`) counts it once by when the key was pressed (never by the event's own stamp): a tap hears
   nothing in a password field, nor with a stale Input Monitoring grant
   ([#1493](https://github.com/AndresHG/hyperme/issues/1493)).
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;

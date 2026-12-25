@@ -4,7 +4,8 @@
 use hyperme_core::config::{Hotkey, Modifier};
 use hyperme_core::dictation::Event;
 use hyperme_platform::hotkey::{
-    Kind, Matcher, Presses, RawKey, Reporter, flag, keycode, keycode_named, system_chord,
+    Kind, Matcher, Presses, RawKey, Reporter, flag, keycode, keycode_named, pressed_ago,
+    system_chord,
 };
 
 fn flags_changed(code: u16, flags: u64) -> RawKey {
@@ -291,4 +292,17 @@ fn a_held_chords_press_counts_once() {
         count(&[(Listener, 0), (System, 0), (System, 900)]),
         [true, false, true]
     );
+}
+
+/// #1493: a press the main thread was 400 ms late for was made 400 ms ago; an age that cannot be is
+/// now.
+#[test]
+fn a_late_press_is_placed_by_its_age() {
+    let now = std::time::Instant::now();
+    let ago = |ms| now - std::time::Duration::from_millis(ms);
+    assert_eq!(pressed_ago(0.4, now), ago(400));
+    assert_eq!(pressed_ago(0.0, now), now);
+    for wrong in [-0.001, 60.0, 1e6, f64::NAN, f64::INFINITY] {
+        assert_eq!(pressed_ago(wrong, now), now, "{wrong}");
+    }
 }

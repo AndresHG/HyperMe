@@ -179,8 +179,9 @@ mod carbon {
     #[link(name = "Carbon", kind = "framework")]
     unsafe extern "C" {
         pub fn GetApplicationEventTarget() -> *mut c_void;
-        /// When the event happened, in seconds since the system started.
+        /// When the event happened and what time it is, in seconds on one clock of Carbon's own.
         pub fn GetEventTime(event: *mut c_void) -> f64;
+        pub fn GetCurrentEventTime() -> f64;
         pub fn InstallEventHandler(
             target: *mut c_void,
             handler: Handler,
@@ -206,15 +207,11 @@ static PRESSED: OnceLock<Box<dyn Fn(Instant) + Send + Sync>> = OnceLock::new();
 /// macOS calls this on the main thread at each press of the held chord, once however long it is
 /// held. The listener usually tells of the same press; [`Presses`](super::Presses) counts it once.
 extern "C" fn held_chord_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {
-    // SAFETY: Carbon hands its handler the event it is handling, and the call only reads its time.
+    // SAFETY: Carbon hands its handler the event it is handling; the calls only read two times.
     #[allow(unsafe_code)]
-    let seconds = unsafe { carbon::GetEventTime(event) };
-    let now = Instant::now();
-    // The same clock as the listener's stamps (`press_time`); a conversion past its end saturates.
-    let stamp = (seconds * 1e9) as u64;
-    let at = super::pressed_at(stamp, crate::perf_marks::uptime_ns(), now).unwrap_or(now);
+    let ago = unsafe { carbon::GetCurrentEventTime() - carbon::GetEventTime(event) };
     if let Some(act) = PRESSED.get() {
-        act(at);
+        act(super::pressed_ago(ago, Instant::now()));
     }
     0
 }
