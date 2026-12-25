@@ -87,24 +87,22 @@ const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
 /// microphone hands its sound over a little after it was said, and not evenly.
 const TAP_SLACK: Duration = Duration::from_millis(200);
 
-/// How long the audio that waits may take to go out, on top of its own length: after the release
-/// (#1481), where it covers opening the session too, up to 35 s and as much for the fallback; and
-/// on a Retry, from the open session (#1511).
+/// How long the audio that waits may take to go out: after the release, on top of the length
+/// recorded (#1481), where it covers opening the session too, up to 35 s and as much for the
+/// fallback; on a Retry, on top of twice the length and from the open session (#1511).
 const SENDING: Duration = Duration::from_secs(75);
 
-/// `sending` within [`SENDING`] and the `length` of the audio; past it, a dropped connection.
+/// `sending` within [`SENDING`] and `more`; past it, a dropped connection.
 async fn sent_in_time<T>(
-    length: Duration,
+    more: Duration,
     sending: impl Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
-    timeout(SENDING + length, sending)
-        .await
-        .unwrap_or_else(|_| {
-            Err(Error {
-                kind: ErrorKind::Network,
-                message: "the connection dropped: too slow for the audio".to_owned(),
-            })
+    timeout(SENDING + more, sending).await.unwrap_or_else(|_| {
+        Err(Error {
+            kind: ErrorKind::Network,
+            message: "the connection dropped: too slow for the audio".to_owned(),
         })
+    })
 }
 
 /// R-12, #1233 AC-8 (owner, 22 December 2026): what a long dictation's cleanup may take past the
@@ -1579,8 +1577,10 @@ async fn transcribe<L: LiveSession>(
     // Both inside the wait, so Esc ends a send that is stuck too (#1481).
     let finish = pin!(async {
         if !unsent.is_empty() {
+            // Twice its length: a dictation also sends while it records, and a Retry starts from
+            // nothing. So whatever network brings a dictation through brings its Retry too.
             let length = Duration::from_secs(unsent.len() as u64) / CAPTURE_RATE;
-            sent_in_time(length, live.send_audio(unsent)).await?;
+            sent_in_time(2 * length, live.send_audio(unsent)).await?;
         }
         live.finish().await
     });

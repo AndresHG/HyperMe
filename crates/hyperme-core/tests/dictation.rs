@@ -2030,8 +2030,8 @@ async fn a_network_that_only_trickles_ends_by_itself() {
     assert!(released.elapsed() >= ms(77_000) && released.elapsed() < ms(78_000));
 }
 
-/// #1511: on that network a Retry ends by itself too, from the pill or from History: 75 s and the
-/// length of the sound, with the item kept for another.
+/// #1511: on that network a Retry ends by itself too, from the pill or from History: 75 s and
+/// twice the length of the sound, with the item kept for another.
 #[tokio::test(start_paused = true)]
 async fn a_retry_on_a_network_that_only_trickles_ends_by_itself() {
     let log = Log::new();
@@ -2059,10 +2059,38 @@ async fn a_retry_on_a_network_that_only_trickles_ends_by_itself() {
         );
         let took = asked.elapsed();
         assert!(
-            took >= ms(77_000) && took < ms(78_000),
+            took >= ms(79_000) && took < ms(80_000),
             "{retry:?}: {took:?}"
         );
     }
+}
+
+/// #1511: a network at half the speed the sound needs brings a dictation of 100 s through, since it
+/// also sends while it records; a Retry of it, which starts from nothing, comes through as well.
+#[tokio::test(start_paused = true)]
+async fn a_retry_comes_through_where_the_dictation_would() {
+    let log = Log::new();
+    let mut speech = FakeSpeech::new(&log, "every word of it came through");
+    speech.slower = 2;
+    *speech.finish_error.lock().unwrap() = Some(err(ErrorKind::Network, "busy"));
+    let finish_error = speech.finish_error.clone();
+    let cleanup = FakeCleanup::new(&log, "Every word of it came through.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    live_frames(&h, 0, 5000).await;
+    h.send(Event::KeyUp).await;
+    let seen = h.until(&Status::Idle).await;
+    let busy = |s: &Status| matches!(s, Status::Failed { message, .. } if message.contains("busy"));
+    assert!(seen.iter().any(busy), "the dictation was sent: {seen:?}");
+    *finish_error.lock().unwrap() = None;
+    h.send(Event::Retry(None)).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert_eq!(log.pasted(), ["Every word of it came through."]);
 }
 
 /// #1481 AC-1: the app puts sound and keys in one queue (256 here) and drops a key that finds it full

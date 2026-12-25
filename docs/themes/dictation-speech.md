@@ -124,7 +124,8 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   (`core::fallback::send_within`) is a dropped connection, for every provider: the recording goes
   on until the release, and then the fallback answers or the dictation fails with Retry. The wait
   after the release always ends: sending has 75 s and the length recorded, finishing 45 s and it.
-  A Retry has the same limits ([#1511](https://github.com/AndresHG/HyperMe/issues/1511)).
+  A Retry sends all its sound from the start, so it has 75 s and twice the length for that
+  ([#1511](https://github.com/AndresHG/HyperMe/issues/1511)).
 - Sound and keys wait in one queue and are taken in their order
   ([#1485](https://github.com/AndresHG/HyperMe/issues/1485)). It holds twice the longest length a user
   can set, and sound never takes its last places, so a key always gets in. The longest length and a
