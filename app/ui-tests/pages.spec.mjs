@@ -1265,6 +1265,32 @@ for (const history of [false, true]) for (const count of [0, 1]) test(`history-$
   await expect(rows).toHaveCount(1);
 });
 
+// #1347: a dictation that ends while the first page is still being read is listed, once, whether
+// that page was read before it or after it.
+for (const has of [false, true]) test(`history-new-one-while-the-first-page-loads, ${has ? 'which has it' : 'which misses it'}`, async ({ page }) => {
+  await failedHistory(page, 0, true);
+  await page.addInitScript((has) => {
+    const load = window.__mockOverrides.home_page;
+    let first = true;
+    window.__mockOverrides.home_page = (args) => {
+      if (!first) return load(args);
+      first = false;
+      const read = has ? null : load(args);
+      return new Promise((done) => { window.__release = () => done(read ?? load(args)); });
+    };
+  }, has);
+  await open(page, 'home.html#history');
+  await expect.poll(() => page.evaluate(() => typeof window.__release)).toBe('function');
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect(page.locator('.row[data-id="1"]')).toBeVisible();
+  await page.evaluate(async () => { window.__release(); await new Promise((r) => setTimeout(r, 100)); });
+  await expect(page.locator('#list .row')).toHaveCount(1);
+  await expect(page.locator('#more')).toHaveText('');
+  // The list still loads after it.
+  await page.locator('#search').fill('zzz');
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+});
+
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
 // dictation's details with the whole text selected in an editor, never in the list row; Esc
 // cancels; ⌘↵ saves, the first save asks once, in a modal, before anything is kept; the details
