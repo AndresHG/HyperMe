@@ -100,6 +100,26 @@
     loadMore();
   }
 
+  /** Lists the page read from `before` on after the rows there are. */
+  async function add(page: Item[]) {
+    items = [...items, ...page];
+    const last = page[page.length - 1];
+    if (last) before = [last.started_ms, last.id];
+    done = page.length < PAGE;
+    if (items.length === 0) {
+      more = !info.history ? 'No dictation is waiting for a retry.' : query.trim() ? 'Nothing matches.' : 'No dictations yet.';
+    } else {
+      more = done ? '' : 'Scroll for more';
+    }
+    // Spec 1049 R-12: the dictation asked for, selected and scrolled to once its page is in.
+    if (seek !== null && itemOf(seek)) {
+      const id = seek;
+      seek = null;
+      await tick();
+      select(id);
+    }
+  }
+
   async function loadMore() {
     if (loading || done) return;
     loading = true;
@@ -111,22 +131,7 @@
           ? await commands.homeSearch(query, before, PAGE)
           : await commands.homePage(before, PAGE);
       if (mine !== token) return;
-      items = [...items, ...page];
-      const last = page[page.length - 1];
-      if (last) before = [last.started_ms, last.id];
-      done = page.length < PAGE;
-      if (items.length === 0) {
-        more = !info.history ? 'No dictation is waiting for a retry.' : query.trim() ? 'Nothing matches.' : 'No dictations yet.';
-      } else {
-        more = done ? '' : 'Scroll for more';
-      }
-      // Spec 1049 R-12: the dictation asked for, selected and scrolled to once its page is in.
-      if (seek !== null && itemOf(seek)) {
-        const id = seek;
-        seek = null;
-        await tick();
-        select(id);
-      }
+      await add(page);
     } catch (error) {
       if (mine === token) more = String(error);
     } finally {
@@ -530,9 +535,22 @@
 
   // A dictation made while Home is open goes on top of the list (AC-15).
   async function showNew() {
+    const mine = token;
+    const had = items.length > 0;
     try {
       const page = info.history ? await commands.homePage(null, PAGE) : await commands.homeFailed(null, PAGE);
-      if (query.trim() || items.length === 0) return;
+      if (query.trim()) return;
+      if (items.length === 0) {
+        // Nothing is listed: this is the first page (#1347). It is newer than one still being
+        // read, whose answer is then dropped, unless it is empty itself; a list started again
+        // since has its own.
+        if (mine !== token) return;
+        // The last row was deleted during the read, which may still have it: read again.
+        if (had) return await showNew();
+        if (page.length) token += 1;
+        await add(page);
+        return;
+      }
       const newest = items[0]?.started_ms ?? -Infinity;
       const fresh = page.filter((i) => !itemOf(i.id) && i.started_ms >= newest);
       if (fresh.length) items = [...fresh, ...items];
