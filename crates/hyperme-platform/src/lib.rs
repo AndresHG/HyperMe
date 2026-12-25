@@ -35,6 +35,7 @@ pub mod power;
 #[cfg(target_os = "macos")]
 pub mod presence;
 // Spec 1049: the native quick panel's C interface.
+pub mod questions;
 pub mod quick_panel;
 pub mod remembering;
 pub mod sample_store;

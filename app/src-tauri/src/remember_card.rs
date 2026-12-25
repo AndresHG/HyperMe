@@ -26,7 +26,7 @@ use crate::voice_commands::{self, End, Ends, Said};
 /// folder is made, the model is not offered the tool and no word reads otherwise.
 const SWITCH: &str = "HYPERME_KNOWLEDGE";
 
-fn on() -> bool {
+pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var(SWITCH).is_ok_and(|value| value == "1"))
 }
@@ -281,7 +281,7 @@ pub async fn undo(app: &AppHandle, changes: Vec<String>) -> Result<(), String> {
 
 /// The user's folder, and the file with the name this Mac writes under. `~/HyperMe` is the owner's
 /// own (R-1), so a test copy keeps one beside its other data.
-fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+pub fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     let data = crate::runtime::data_dir(app);
     let root = if cfg!(feature = "rig") || crate::install::running_test_copy() {
         data.join("Knowledge")
@@ -292,15 +292,17 @@ fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     Ok((root, data.join("knowledge-writer")))
 }
 
+/// Held by whatever is at the folder: a card's step, or learning before and after its request.
+pub static TURN: Mutex<()> = Mutex::new(());
+
 /// Runs `work` on the folder, off the async threads and one at a time.
 async fn on_folder<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce(&mut KnowledgeStore, Moment<'_>) -> Result<T, Why> + Send + 'static,
 ) -> Result<T, String> {
-    static ONE: Mutex<()> = Mutex::new(());
     let app = app.clone();
     tokio::task::spawn_blocking(move || {
-        let _one = ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _one = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (root, writer) = places(&app)?;
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
         let (_, today) = voice_commands::now(&crate::tasks::command_rules(&app, &config));

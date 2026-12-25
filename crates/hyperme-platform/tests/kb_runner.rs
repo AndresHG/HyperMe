@@ -13,8 +13,8 @@ use hyperme_core::llm::{End, Event, LanguageModel, Request, ToolChoice};
 use hyperme_core::people::Mailbox;
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::intake_store::IntakeStore;
-use hyperme_platform::knowledge_store::{KnowledgeStore, OnDisk};
-use hyperme_platform::learning::{Allows, Learning, Limits, Outcome, Price};
+use hyperme_platform::knowledge_store::KnowledgeStore;
+use hyperme_platform::learning::{self, Allows, Learning, Limits, Outcome, Price};
 use serde_json::{Value, json};
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -32,6 +32,9 @@ impl Allows for User {
     fn show_first(&self, kind: SourceKind, source: &str) -> Option<bool> {
         assert_eq!((kind, source), (SourceKind::Mail, "t1"));
         (!self.off.load(Ordering::Relaxed)).then(|| !self.direct.load(Ordering::Relaxed))
+    }
+    fn still_has(&self, _: SourceKind, _: &str, _: &[&str]) -> bool {
+        true
     }
     fn busy(&self) -> bool {
         self.busy.load(Ordering::Relaxed)
@@ -129,6 +132,7 @@ struct Home {
     store: IntakeStore,
     folder: KnowledgeStore,
     limits: Limits,
+    place: learning::Home<'static>,
 }
 
 impl Drop for Home {
@@ -147,7 +151,14 @@ fn home(name: &str) -> Home {
         "---\nid: ana\ntype: person\n---\n# Ana Ruiz\n",
     )
     .unwrap();
+    static TURN: Mutex<()> = Mutex::new(());
     Home {
+        place: learning::Home {
+            turn: &TURN,
+            folder: root.join("kb"),
+            mac: "this-mac".into(),
+            waiting: root.join("knowledge.sqlite3"),
+        },
         store: IntakeStore::open(&root.join("knowledge.sqlite3")).unwrap(),
         root,
         folder,
@@ -159,7 +170,10 @@ fn home(name: &str) -> Home {
 }
 
 impl Home {
-    fn learning<'a, 'm>(&'a mut self, model: &'a Model<'m>) -> Learning<'a, Model<'m>, OnDisk> {
+    fn learning<'a, 'm>(
+        &'a self,
+        model: &'a Model<'m>,
+    ) -> Learning<'a, Model<'m>, learning::Home<'static>> {
         Learning {
             model,
             reasoning: ReasoningWire::Omit,
@@ -168,8 +182,7 @@ impl Home {
                 output: 10.0,
             },
             limits: self.limits,
-            store: &mut self.store,
-            folder: &mut self.folder,
+            place: &self.place,
         }
     }
     fn page(&self) -> String {
@@ -210,7 +223,7 @@ fn answer() -> Option<Value> {
 #[tokio::test]
 async fn a_read() {
     for direct in [false, true] {
-        let mut home = home(&format!("read-{direct}"));
+        let home = home(&format!("read-{direct}"));
         let (user, model) = (User::default(), model(answer()));
         user.direct.store(direct, Ordering::Relaxed);
         let read = home.learning(&model).read(&mail(&["m1"]), &user, AT).await;
@@ -238,7 +251,7 @@ async fn a_read() {
 /// after it. Turned on again, it is read then.
 #[tokio::test]
 async fn off_in_the_middle() {
-    let mut home = home("off");
+    let home = home("off");
     let (user, before) = (User::default(), home.page());
     let mut stops = model(answer());
     stops.turns_off = Some(&user);
@@ -265,16 +278,16 @@ async fn off_in_the_middle() {
     assert_eq!(waiting.len(), 1);
     waiting[0].1.was_shown();
     user.off.store(true, Ordering::Relaxed);
-    let yes = |home: &mut Home| {
+    let yes = |home: &Home| {
         home.learning(&model)
             .accept(&waiting, &user, "c1", AT)
             .unwrap()
     };
-    assert_eq!(yes(&mut home), 0);
+    assert_eq!(yes(&home), 0);
     assert_eq!(home.store.waiting().unwrap().len(), 1);
     assert_eq!(home.page(), before);
     user.off.store(false, Ordering::Relaxed);
-    assert_eq!(yes(&mut home), 1);
+    assert_eq!(yes(&home), 1);
     assert!(home.page().contains("signs the offer"));
 }
 
@@ -283,7 +296,7 @@ async fn off_in_the_middle() {
 #[tokio::test]
 async fn when_it_reads() {
     // The most one can cost is what a request that never answered counts as.
-    let (mut other, user, down) = (home("most"), User::default(), model(None));
+    let (other, user, down) = (home("most"), User::default(), model(None));
     other
         .learning(&down)
         .read(&mail(&["m1"]), &user, AT)
@@ -330,7 +343,7 @@ async fn when_it_reads() {
 #[tokio::test]
 async fn tried_three_times() {
     for answer in [None, Some(json!({"other": 1}))] {
-        let mut home = home(&format!("tries-{}", answer.is_none()));
+        let home = home(&format!("tries-{}", answer.is_none()));
         let (user, down) = (User::default(), model(answer.clone()));
         for outcome in [
             Outcome::Failed,
@@ -357,7 +370,7 @@ async fn tried_three_times() {
 /// it can have cost, and an answer just before is kept.
 #[tokio::test(start_paused = true)]
 async fn no_longer_than_five_minutes() {
-    let (mut home, user) = (home("slow"), User::default());
+    let (home, user) = (home("slow"), User::default());
     let mut slow = model(answer());
     for (seconds, failed) in [(301, true), (299, false)] {
         slow.slow = Duration::from_secs(seconds);
@@ -372,7 +385,7 @@ async fn no_longer_than_five_minutes() {
 /// that is refused or a limit that is reached costs nothing and is no try.
 #[tokio::test]
 async fn cut_off_or_refused() {
-    let mut home = home("cut");
+    let home = home("cut");
     let user = User::default();
     user.direct.store(true, Ordering::Relaxed);
     for kind in [ErrorKind::Auth, ErrorKind::Limited] {
@@ -433,8 +446,8 @@ async fn the_folder_goes_away() {
 #[test]
 fn runs_on_any_thread() {
     fn any_thread(_: impl Send) {}
-    let (mut home, user, model) = (home("send"), User::default(), model(None));
-    let mut learning = home.learning(&model);
+    let (home, user, model) = (home("send"), User::default(), model(None));
+    let learning = home.learning(&model);
     any_thread(learning.read(&mail(&["m1"]), &user, AT));
 }
 
@@ -442,7 +455,7 @@ fn runs_on_any_thread() {
 /// read says that there is more.
 #[tokio::test]
 async fn no_counts_and_too_long() {
-    let (mut home, user, mut model) = (home("long"), User::default(), model(answer()));
+    let (home, user, mut model) = (home("long"), User::default(), model(answer()));
     model.input = 0;
     let mut long = mail(&["m1", "m2"]);
     long.pieces[1].text = "x ".repeat(35_000);

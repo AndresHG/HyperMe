@@ -312,6 +312,11 @@ impl AnswersModel {
         &self.model
     }
 
+    /// The model alone, for what sends its own reasoning.
+    pub fn into_inner(self) -> AnyModel {
+        self.model
+    }
+
     pub fn host(&self) -> &ChatHost {
         self.model.host()
     }

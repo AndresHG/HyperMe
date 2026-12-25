@@ -342,6 +342,43 @@ impl IntakeStore {
         Ok(facts(rows.collect::<Result<_, _>>()?))
     }
 
+    /// Takes away what still waits from the sources of a kind that are no longer `there`, and the marks of
+    /// what was read of them (R-90). A fact the user said yes to stays.
+    pub fn drop_gone(
+        &mut self,
+        kind: SourceKind,
+        there: impl Fn(&str) -> bool,
+    ) -> Result<(), IntakeError> {
+        let kind = kind_name(kind);
+        let sources: Vec<String> = {
+            let mut all = self
+                .db
+                .prepare("SELECT DISTINCT source FROM read WHERE kind = ?1")?;
+            all.query_map([kind], |r| r.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        let tx = self.db.transaction()?;
+        for source in sources.iter().filter(|source| !there(source)) {
+            tx.execute(
+                "DELETE FROM fact WHERE change IS NULL
+                 AND read IN (SELECT id FROM read WHERE kind = ?1 AND source = ?2)",
+                [kind, source],
+            )?;
+            tx.execute(
+                "DELETE FROM read WHERE kind = ?1 AND source = ?2
+                 AND id NOT IN (SELECT read FROM fact)",
+                [kind, source],
+            )?;
+            // With a read that stays, its marks stay: it is not made again.
+            tx.execute(
+                "DELETE FROM piece WHERE kind = ?1 AND source = ?2
+                 AND NOT EXISTS (SELECT 1 FROM read WHERE kind = ?1 AND source = ?2)",
+                [kind, source],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
     /// How many facts of the file cannot be read, for the user to know.
     pub fn unreadable(&self) -> Result<usize, IntakeError> {
         let mut all = self.db.prepare("SELECT id, body FROM fact")?;

@@ -1,0 +1,108 @@
+//! Learning from the user's questions in the app (spec 12, `intake.md`, R-82 to R-90): its thread, and what
+//! `hyperme_platform::questions` asks of the app. Off unless the knowledge base is on and the settings
+//! file says all that `Config::learns_from_questions` needs.
+
+use hyperme_core::config::FromQuestions;
+use hyperme_core::schedule::Zone;
+use hyperme_core::traits::Error;
+use hyperme_platform::history::SqliteHistory;
+use hyperme_platform::learning::Home;
+use hyperme_platform::power::{MacPower, is_low};
+use hyperme_platform::presence::MacClock;
+use hyperme_platform::questions::{self, App};
+use hyperme_providers::llm::AnyModel;
+use tauri::AppHandle;
+use time::{UtcDateTime, UtcOffset};
+use tokio::sync::Notify;
+
+use crate::remember_card::{TURN, on, places};
+use crate::runtime;
+
+static ANSWERED: Notify = Notify::const_new();
+
+/// An answer is in its chat.
+pub fn answered() {
+    if on() {
+        ANSWERED.notify_one();
+    }
+}
+
+/// The user deleted chats: what waits from them goes too. Not on the thread that asked, since the folder
+/// may be slow.
+pub fn deleted(app: &AppHandle) {
+    if !on() {
+        return;
+    }
+    let here = Here(app.clone());
+    std::thread::spawn(move || {
+        if let Err(error) = questions::drop_gone(&here) {
+            tracing::warn!("what waits from deleted chats: {error}");
+        }
+    });
+}
+
+/// On a thread of its own: it reads files, and waits for whatever else is at the folder.
+pub fn start(app: &AppHandle) {
+    if !on() {
+        return;
+    }
+    let here = Here(app.clone());
+    std::thread::spawn(move || {
+        tauri::async_runtime::block_on(questions::run(&here, &ANSWERED));
+    });
+}
+
+struct Here(AppHandle);
+
+impl Zone for Here {
+    fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
+        MacClock.offset_at(at)
+    }
+}
+
+impl App for Here {
+    type Model = AnyModel;
+
+    fn on(&self) -> Option<FromQuestions> {
+        runtime::config(&self.0).ok()?.learns_from_questions()
+    }
+
+    fn model(&self, on: &FromQuestions) -> Option<AnyModel> {
+        let config = runtime::config(&self.0).ok()?;
+        let live = runtime::live_providers(&self.0)?;
+        let keys = crate::settings::provider_keychain();
+        match hyperme_providers::any::task_model(&config, &on.task, &keys, &live.cleanup) {
+            Ok(model) => Some(model.into_inner()),
+            Err(error) => {
+                tracing::warn!("learning has no model: {error}");
+                None
+            }
+        }
+    }
+
+    fn home(&self) -> Option<Home<'_>> {
+        let (folder, writer) = places(&self.0).ok()?;
+        let mac = std::fs::read_to_string(writer).ok()?.trim().to_owned();
+        Some(Home {
+            turn: &TURN,
+            folder,
+            mac,
+            waiting: runtime::data_dir(&self.0).join("knowledge.sqlite3"),
+        })
+    }
+
+    fn history<T>(
+        &self,
+        read: impl FnOnce(&SqliteHistory) -> Result<T, Error>,
+    ) -> Result<T, String> {
+        runtime::with_history(&self.0, read)
+    }
+
+    fn busy(&self) -> bool {
+        runtime::dictation_busy(&self.0) || runtime::command_on_screen(&self.0) || is_low(&MacPower)
+    }
+
+    fn now(&self) -> UtcDateTime {
+        UtcDateTime::now()
+    }
+}

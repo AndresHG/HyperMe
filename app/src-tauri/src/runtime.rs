@@ -3824,6 +3824,11 @@ pub fn dictation_busy(app: &AppHandle) -> bool {
     lock(app).busy
 }
 
+/// A voice command is on screen, at work or waiting for the user.
+pub fn command_on_screen(app: &AppHandle) -> bool {
+    matches!(lock(app).card.card(), Some(pill::Card::Command(_)))
+}
+
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
 /// running, the box takes the cursor and a dictation starts into it, sent where the hotkey's
 /// key-down goes; a second click sends the key-up, as releasing the key would. `cancel` (Esc in

@@ -347,6 +347,11 @@ impl SqliteHistory {
         Ok(())
     }
 
+    /// Whether **Keep chats** is on.
+    pub fn keeps_chats(&self) -> bool {
+        self.chat.keep
+    }
+
     /// The answer card closed (R-4). With Keep chats off, its thread goes (R-20).
     pub fn card_closed(&mut self, thread: ThreadId) -> Result<(), Error> {
         if self.open_thread == Some(thread) {
