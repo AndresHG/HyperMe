@@ -187,10 +187,10 @@ final class QuickPanelRenderTests: XCTestCase {
 
     /// The panel opened off every screen at `size` with `model` drawn (after `before`, when given),
     /// with Reduce motion `reduced`; no timer runs, so the image is the state the change leaves at
-    /// once.
+    /// once. `seen` gets the view the image is of, while the panel is still open.
     private func render(
         _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false, side: UInt8 = 1,
-        cursor: Bool = false
+        cursor: Bool = false, seen: (QuickPanelView) throws -> Void = { _ in }
     ) throws -> CGImage {
         _ = NSApplication.shared
         let c = kept(QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil }))
@@ -224,8 +224,54 @@ final class QuickPanelRenderTests: XCTestCase {
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         rep.size = size
         view.cacheDisplay(in: view.bounds, to: rep)
+        try seen(view)
         c.apply(.close(cause: 0))
         return try XCTUnwrap(rep.cgImage)
+    }
+
+    /// `color` drawn over the grey `under` (0 to 1), as a level of 255.
+    private static func level(_ color: NSColor, over under: CGFloat) -> Int {
+        Int(((color.redComponent * color.alphaComponent + under * (1 - color.alphaComponent)) * 255).rounded())
+    }
+
+    /// AC-11, #1501: a row's title and the grey texts (a label, a button's title, the ask box's
+    /// placeholder) are drawn in their token's colour, not a lighter one: the brightest pixel in
+    /// each one's place is the token over what is behind it.
+    func testTheTextHasItsTokensColour() throws {
+        var places: [(name: String, rect: CGRect)] = []
+        let image = try render(try Self.todo(), size: Self.sizes[0].size) { view in
+            let sprint = try XCTUnwrap(view.rowList.row("task:16"))
+            let review = try XCTUnwrap(view.rowList.row("waiting:connector:gmail")?.buttons["review"])
+            for (name, part) in [
+                ("title", sprint.titleLabel), ("note", sprint.noteLabel), ("button", review),
+                ("placeholder", view.askField),
+            ] as [(String, NSView)] {
+                let r = part.convert(part.bounds, to: view)
+                places.append((name, CGRect(
+                    x: r.minX, y: view.isFlipped ? r.minY : view.bounds.height - r.maxY,
+                    width: r.width, height: r.height)))
+            }
+        }
+        let panel = Tokens.Color.contentBg.redComponent
+        let box = CGFloat(Self.level(Tokens.Color.fill, over: panel)) / 255
+        let want = [
+            "title": Self.level(Tokens.Color.label, over: panel),
+            "note": Self.level(Tokens.Color.labelSecondary, over: panel),
+            "button": Self.level(Tokens.Color.labelSecondary, over: panel),
+            "placeholder": Self.level(Tokens.Color.labelSecondary, over: box),
+        ]
+        let pixels = OffscreenRender.pixels(image)
+        for (name, rect) in places {
+            let r = rect.applying(.init(scaleX: OffscreenRender.scale, y: OffscreenRender.scale))
+                .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            var brightest = 0
+            for y in Int(r.minY)..<Int(r.maxY) {
+                for x in Int(r.minX)..<Int(r.maxX) {
+                    brightest = max(brightest, Int(pixels[(y * image.width + x) * 4]))
+                }
+            }
+            XCTAssertEqual(Double(brightest), Double(try XCTUnwrap(want[name])), accuracy: 6, name)
+        }
     }
 
     /// AC-11: each To do state at each size matches its reference within the tolerance.
