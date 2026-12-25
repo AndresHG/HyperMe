@@ -52,25 +52,21 @@ const NO_TASK: &[&str] = &[
 ];
 
 /// Words that point at something said elsewhere. With one among the first [`POINTS_WITHIN`] words
-/// ("tell Codex to do it tomorrow"), what follows is not the task.
+/// ("tell Codex to do it tomorrow", "tell Codex to forget it: …"), what follows is not the task.
 const POINTING: &[&str] = &[
     "it", "this", "that", "these", "those", "them", "lo", "esto", "eso",
 ];
 const POINTS_WITHIN: usize = 5;
 
-/// Words that take an order back or put it off with no pause before them ("… or not"). Only a
-/// second net: what follows a pause never needs to be known ([`one_sentence`]).
+/// Words that take an order back or put it off with no pause before them. Only a second net: what
+/// follows a pause never needs to be known ([`one_sentence`]), and a "no" at the end always counts.
 const TAKEN_BACK: &[&str] = &[
-    "or not",
-    "better not",
     "never mind",
     "forget it",
     "wait",
     "maybe",
     "later",
     "tomorrow",
-    "o no",
-    "mejor no",
     "olvídalo",
     "espera",
     "quizá",
@@ -291,42 +287,31 @@ fn task(rest: &str, whole: bool) -> Task {
     if no_task(rest) {
         return Task::None;
     }
-    let pointed = if whole {
-        Some(rest)
-    } else {
-        after_pointing(rest)
-    };
-    if let Some(rest) = pointed {
+    if whole {
         return match rest.trim_start().strip_prefix([':', ';']) {
             Some(rest) => task(rest, false),
             None => Task::Unclear,
         };
     }
+    let words = || {
+        rest.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(key)
+    };
+    let points = words()
+        .take(POINTS_WITHIN)
+        .any(|word| POINTING.contains(&word.as_str()));
+    let ends_in_no = words()
+        .next_back()
+        .is_some_and(|word| word == "no" || word == "not");
     let taken_back = TAKEN_BACK.iter().any(|words| keywords::holds(rest, words));
     let names_agent = AGENTS.iter().any(|(name, _)| keywords::holds(rest, name));
     let one_word = !rest.trim().contains(char::is_whitespace);
-    if one_sentence(rest) && !(taken_back || names_agent || one_word) {
+    if one_sentence(rest) && !(points || ends_in_no || taken_back || names_agent || one_word) {
         Task::Clear
     } else {
         Task::Unclear
     }
-}
-
-/// What follows the first pointing word, when one is near the start.
-fn after_pointing(rest: &str) -> Option<&str> {
-    let mut rest = rest;
-    for _ in 0..POINTS_WITHIN {
-        rest = &rest[rest.find(char::is_alphanumeric)?..];
-        let end = rest
-            .find(|c: char| !c.is_alphanumeric())
-            .unwrap_or(rest.len());
-        let word = key(&rest[..end]);
-        rest = &rest[end..];
-        if POINTING.contains(&word.as_str()) {
-            return Some(rest);
-        }
-    }
-    None
 }
 
 /// Whether `text` has no mark but one at its end: no comma, full stop, question, quotation or new

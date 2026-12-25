@@ -39,10 +39,6 @@ fn an_order_that_opens_the_request_goes() {
             "Hyper, pásaselo a Claude Code: actualiza las librerías",
             CLAUDE,
         ),
-        (
-            "Hyper, have Claude Code look at why the installer test fails",
-            CLAUDE,
-        ),
         ("Hyper, have Codex do the release notes", CODEX),
         (
             "Hyper, tell Claude to research which charting library suits Faro",
@@ -55,7 +51,19 @@ fn an_order_that_opens_the_request_goes() {
         ),
         ("Hyper, have Claude do it: update the dependencies", CLAUDE),
         ("Hyper, pass it to Codex; update the dependencies", CODEX),
-        ("Hyper, tell Codex to do it: update the dependencies", CODEX),
+        // AC-31, in both languages.
+        (
+            "Hyper, have Claude Code look at why the installer test fails",
+            CLAUDE,
+        ),
+        (
+            "Hyper, pásale a Claude Code que mire por qué falla la prueba del instalador",
+            CLAUDE,
+        ),
+        (
+            "Hyper, tell Claude to check whether the installer works or not in Safari",
+            CLAUDE,
+        ),
         (
             "Hyper, tell Claude to test the 2.3 build and don't touch the docs.",
             CLAUDE,
@@ -160,6 +168,11 @@ fn an_order_in_doubt_proposes() {
         "Hyper, que lo haga Codex: mejor Claude",
         "Hyper, tell Claude to update the libraries or Codex",
         "Hyper, tell Codex to do it tomorrow",
+        "Hyper, tell Codex to do it: update the dependencies",
+        "Hyper, tell Codex to forget it: I'll update the libraries",
+        "Hyper, tell Claude to leave it; I will do the libraries",
+        "Hyper, tell Claude to update the libraries actually no",
+        "Hyper, que lo haga Codex: ahora no",
         "Hyper, dile a Codex que lo haga mañana",
         "Hyper, tell Claude to look at it on Friday",
         "Hyper, tell Claude to take a look at this on Friday",
