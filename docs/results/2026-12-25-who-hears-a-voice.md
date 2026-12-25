@@ -6,7 +6,7 @@ sound files only, no network during the run. The judging clips were heard once.
 
 ## In short
 
-**By the rule, only the careful level passes.** So the owner chooses between it and what there is today: no meeting closes by
+**By the rule, only the careful level passes.** (The owner has since preferred Apple's classifier, for a trial: see below.) So the owner chooses between it and what there is today: no meeting closes by
 itself for lack of a voice. The plan said beforehand that the careful level is what we recommend if it passes. After this run that
 means **recommended for a trial that closes nothing**. We are fairly sure that it is safe to try, and not at all sure that it gives him what he
 asked for: in rooms like the three real ones here it would hardly ever close, which is the same as today.
@@ -45,7 +45,40 @@ clips and 30 with a made-up room.
 put it out, by the rule. No limit is moved for it. It took no typing for a voice, and 12 of 40 pieces of music, all of
 them sung.
 
-## What he would accept with the careful level
+## After the result: the owner prefers Apple's classifier
+
+On 25 December 2026, having seen the three side by side, he wrote: «respecto al sistema de terminar las llamadas parece que la
+opción de Apple/Mac funciona bien». **This is a preference stated after the result, and it goes against the rule's verdict, which stays
+as written above**: by the rule the classifier is out. It is taken as the choice for a trial that closes nothing, not as a yes
+to closing calls (#1560).
+
+**The argument for it, checked on the judging answers** (counted after the result, so it is a reason to try and no proof). A meeting closes only if *no* voice is heard on
+any side in 5 minutes. One missed clip is not one closed call. Do the misses come together?
+
+| Turns, through the codec or not | Missed | Could be up to (one-sided, 95%) |
+| --- | --- | --- |
+| Of 1 to 2 seconds, through the codec | 3 of 47 | 16% |
+| All the others: longer, or not through it | 0 of 153 | 2% |
+
+- **For a wrong close**, everybody on both sides would have to say only things of a second or two for 5 minutes, and have every
+  one missed. One longer turn was enough each time, 100 of 100. The 10 starts with speech were all kept.
+- **The three misses are of three people**, and each of them was heard in other clips. Nobody was missed in all of theirs.
+- **But low answers do go together.** Some people get lower ones than others, more than chance gives (p = 0.02, on 160 clips of real
+  voices). The lowest one got 0.09 and 0.37 in two short turns, where the line is 0.2. So the chances of several misses cannot be multiplied as if
+  they were independent.
+- **The danger left**: somebody with a low voice who says only a word or two, on the other side of the call, while the owner's side
+  says nothing. If such a voice is missed one time in two, five of those in a row are all missed 3 times in 100.
+  Whispers, and voices lower than these, were not tested.
+
+What it brings: it took no typing for a voice, and of the music only what is sung, 12 of 40. It heard a voice in the real rooms before anybody spoke in 1 of 30.
+
+**The trial.** On his first 10 calls it only writes down when it would have closed: times, and yes or no; no sound and no
+text, on his Mac only. **0.4 does not wait for them**, unlike in the plan; closing for real is asked of him afterwards, with the numbers. The
+last two are defaults that he can veto. Before it is built in, its processor time and memory are measured again on a quiet Mac, above all whether it gives the
+memory back: `run.py rounds`, three calls in one process, held to section 8 of the spec (15% of a core, 400 MB) and to at most 10 MB more than
+before the first, 2 minutes after each. If it breaks one, the numbers go to him first.
+
+## What he would have accepted with the careful level
 
 - **It closes nothing at first.** On his first 10 calls it only writes down when it would have closed. That is not built yet.
 - **Those 10 calls hold back the release of 0.4.** One missed voice and it stays off, and the choice is opened again.

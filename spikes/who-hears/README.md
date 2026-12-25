@@ -52,6 +52,14 @@ Then the run. `judge` hears the judging set once; asked again, it only prints:
 python3 -B run.py make && python3 -B run.py tune && python3 -B run.py cost && python3 -B run.py judge
 ```
 
+After the run, for the classifier only: three calls of 5 minutes in one process, 2 minutes apart, 21 minutes in all on a
+quiet Mac (a load of 8 or more and it does not count). Held to: 15% of a core, 400 MB, and at most 10 MB more than before the first
+call, 2 minutes after each:
+
+```bash
+python3 -B run.py rounds
+```
+
 If `make` stops, delete `out/` and begin again: the seed gives the same clips. It also stops if a voice or a song is in
 both sets, or a far voice is not in the room of its own meeting. If a program dies or leaves a file out, `tune` and
 `judge` stop and keep nothing: run them again.

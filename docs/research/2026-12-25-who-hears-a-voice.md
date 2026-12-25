@@ -5,7 +5,8 @@ download) keeps every limit of section 6, it is what we recommend. Its price is 
 or typing keeps the recording open, which is not what R-53 says today. So the owner chooses, with that
 trade in front of him, between it and the best detector that also passed.
 
-**The plan, as it was before the run.** It was [run on 25 December](../results/2026-12-25-who-hears-a-voice.md). Issue
+**The plan, as it was before the run.** It was [run on 25 December](../results/2026-12-25-who-hears-a-voice.md), and what follows is not changed
+by its result, nor by the owner's preference for Apple's classifier, stated after it. Issue
 [1384](https://github.com/AndresHG/HyperMe/issues/1384), spec
 [1293](../../specs/1293-meetings/spec.md) (R-53, 6.5, 12.1), a full choice by
 [how we decide](../HOW_WE_DECIDE.md). The architect read the first version on 25 December 2026 and asked

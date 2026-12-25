@@ -184,6 +184,45 @@ def cost(out):
     (out / "costs.json").write_text(json.dumps(costs))
 
 
+def held(rounds, before, aned):
+    """The limits of the classifier's three calls in one process (spec section 8, and the plan's 10 MB), written before the run."""
+    why = [f"call {n + 1}: {r['core']:.1f}% of a core" for n, r in enumerate(rounds) if r["core"] > 15]
+    why += [f"call {n + 1}: {r['peak']:.0f} MB at most" for n, r in enumerate(rounds) if r["peak"] > 400]
+    why += [f"call {n + 1}: {r['after'] - before:.0f} MB more, 2 minutes after it" for n, r in enumerate(rounds) if r["after"] - before > 10]
+    return why + ([f"Apple's service: {rounds[-1]['aned'] - aned:.0f} MB more at the end"] if rounds[-1]["aned"] - aned > 10 else [])
+
+
+def rounds(out):
+    """What Apple's classifier costs over three calls of 5 minutes in one process, 2 minutes apart. Tuning sound only."""
+    from live_bench import ps
+    from usage import footprint
+    line, items = json.loads((out / "lines.json").read_text())["classifier"], json.loads((out / "tune.json").read_text())["items"]
+    a, b = [out / "tune" / i["file"] for i in items if i["kind"] == "empty"][:2]
+    run, phases, load = subprocess.Popen(tool("classifier", "rounds", a, b, windows=str(line[1])), stdout=subprocess.PIPE, text=True), [], []
+    threading.Thread(target=lambda: [phases.append((l.strip(), [])) for l in run.stdout], daemon=True).start()
+    while run.poll() is None:
+        phase, rows = phases[-1] if phases else None, list(ps())
+        mine = next(((t, footprint(p)) for p, t, _, _ in rows if p == run.pid), None)
+        if phase and mine and mine[1] is not None:
+            phase[1].append((time.time(), *mine, *[sum(v) for v in zip((0, 0), *[(t, m) for _, t, m, c in rows if c == "aned"])]))
+            load.append(os.getloadavg()[0])
+        time.sleep(.5)
+    if run.returncode or [p for p, _ in phases] != ["ready"] + ["hearing", "released"] * 3 or not all(s for _, s in phases):
+        raise SystemExit("the three calls did not end well: nothing is judged")
+    _, _, before, _, aned = phases[0][1][-1]
+    got = []
+    for (_, on), (_, off) in zip(phases[1::2], phases[2::2]):
+        ten = next(s for s in off if s[0] - off[0][0] >= 10)
+        got.append(dict(core=100 * (on[-1][1] - on[0][1] + on[-1][3] - on[0][3]) / (on[-1][0] - on[0][0]),
+                        peak=max(s[2] + max(0, s[4] - aned) for s in on), ten=ten[2], after=off[-1][2], aned=off[-1][4]))
+    print(f"before: {before:.0f} MB, Apple's service {aned:.0f} MB; load {min(load):.1f} to {max(load):.1f}")
+    for n, r in enumerate(got):
+        print(f"call {n + 1}: {r['core']:.1f}% of a core, {r['peak']:.0f} MB at most; after 10 s {r['ten']:.0f} MB, after 2 minutes {r['after']:.0f} MB, Apple's service {r['aned']:.0f} MB")
+    print("limits broken:", "; ".join(held(got, before, aned)) or "none")
+    if max(load) >= 8:
+        print("NOT TO BE USED: the load went to 8 or over")
+
+
 def judge(out):
     """Heard once, with the lines fixed. Asked again, it prints the same answers again and hears nothing."""
     lines, costs = json.loads((out / "lines.json").read_text()), json.loads((out / "costs.json").read_text())
@@ -260,13 +299,13 @@ def main():
         for which, made in sets.items():  # without these lists no other step begins
             (out / f"{which}.json").write_text(json.dumps(made, ensure_ascii=False, indent=1))
             print(which, len(made["items"]), "files", made["sha256"])
-    elif what in ("tune", "cost", "judge"):
-        {"tune": tune, "cost": cost, "judge": judge}[what](out)
+    elif what in ("tune", "cost", "judge", "rounds"):
+        {"tune": tune, "cost": cost, "judge": judge, "rounds": rounds}[what](out)
     elif what == "dry":
         import dry
         dry.main()
     else:
-        raise SystemExit("run.py check [--note] | make | tune | cost | judge | dry")
+        raise SystemExit("run.py check [--note] | make | tune | cost | judge | rounds | dry")
 
 
 if __name__ == "__main__":

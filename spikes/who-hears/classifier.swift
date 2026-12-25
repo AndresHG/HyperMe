@@ -1,6 +1,6 @@
 // Apple's sound classifier, over files, with the same words as src/main.rs. No microphone, no permission, no window.
 //   classifier known                                   every label it can give
-//   classifier LABELS WINDOWS hear|load|pace FILE...   LABELS: a file, one label a line. WINDOWS: seconds, as 1,3
+//   classifier LABELS WINDOWS hear|load|pace|rounds FILE...   LABELS: a file, one label a line. WINDOWS: seconds, as 1,3
 import AVFoundation
 import Foundation
 import SoundAnalysis
@@ -94,20 +94,23 @@ case "load":
         return Date().timeIntervalSince(start) * 1000
     }
     emit(json(["first": times[0], "second": times[1]]))
-case "pace":
+case "pace", "rounds":
     guard let a = samples(files[0]), let b = samples(files[1]) else { fail("cannot read the files") }
     let sides = [pieces(a), pieces(b)]
     emit("ready")
     Thread.sleep(forTimeInterval: 2)
-    var ears = try sides.map { _ in try Ear(labels, windows) }
-    emit("hearing")
-    let start = Date()
-    for n in 0..<min(sides[0].count, sides[1].count) {
-        Thread.sleep(until: start.addingTimeInterval(0.1 * Double(n + 1)))
-        autoreleasepool { for (ear, side) in zip(ears, sides) { ear.hear(side[n]) } }
+    // `rounds` is three calls in one process, as in an app that stays open, with 2 minutes after each.
+    for _ in 0..<(args[2] == "rounds" ? 3 : 1) {
+        var ears = try sides.map { _ in try Ear(labels, windows) }
+        emit("hearing")
+        let start = Date()
+        for n in 0..<min(sides[0].count, sides[1].count) {
+            Thread.sleep(until: start.addingTimeInterval(0.1 * Double(n + 1)))
+            autoreleasepool { for (ear, side) in zip(ears, sides) { ear.hear(side[n]) } }
+        }
+        ears = []
+        emit("released")
+        Thread.sleep(forTimeInterval: args[2] == "rounds" ? 123 : 12)
     }
-    ears = []
-    emit("released")
-    Thread.sleep(forTimeInterval: 12)
-default: fail("hear, load or pace")
+default: fail("hear, load, pace or rounds")
 }
