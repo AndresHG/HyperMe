@@ -221,7 +221,9 @@ fn commands_view(
             .map(|m| m.reasoning.clone())
             .unwrap_or_default(),
         options,
-        agent: config.agent_view(choice.score.is_some()),
+        agent: config.agent_view(choice.score.is_some(), |id| {
+            any::key_ready(config, id, keys)
+        }),
     }
 }
 

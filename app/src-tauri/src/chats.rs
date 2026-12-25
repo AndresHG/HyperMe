@@ -1819,10 +1819,7 @@ pub(crate) async fn copy_answer(app: AppHandle, serial: Option<u64>) -> Result<(
     if !view.done {
         return Err("The answer is still coming".to_owned());
     }
-    inserter()
-        .copy(&view.whole())
-        .await
-        .map_err(|e| e.message)?;
+    inserter().copy(&view.text).await.map_err(|e| e.message)?;
     let _ = crate::runtime::dismiss_card(&app, serial);
     Ok(())
 }
@@ -1842,7 +1839,7 @@ pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<
     let (view, at) = answer_on_screen_at(&app, serial)?;
     let text = match (&view.failed, view.done) {
         (Some(_), _) => view.title.clone(),
-        (None, true) => view.whole(),
+        (None, true) => view.text.clone(),
         (None, false) => return Err("The answer is still coming".to_owned()),
     };
     // Only into the app the question came from, never into a password field: otherwise copy,
@@ -2879,7 +2876,7 @@ mod tests {
             source: "google:personal".to_owned(),
             id: id.to_owned(),
             title: "Lunch".to_owned(),
-            when: "Tuesday 8 December 2026, 13:00".to_owned(),
+            when: "Tue 8 Dec, 13:00–14:00".to_owned(),
             page: page.map(str::to_owned),
         };
         let page = "https://calendar.google.com/calendar/event?eid=1";

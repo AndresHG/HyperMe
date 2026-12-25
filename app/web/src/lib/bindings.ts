@@ -703,12 +703,15 @@ export type AgentView = AgentView_Serialize | AgentView_Deserialize;
  *  Hyper reads, and why the switch would do nothing.
  */
 export type AgentView_Deserialize = {
-	/**  As people write it: "Anthropic". Empty, as `model` is, when no fit model is set. */
+	/**
+	 *  As people write it: "Anthropic". Empty, as `model` is, when nothing can reach one: no fit
+	 *  model is set, or its provider has no key.
+	 */
 	provider_name: string,
 	model: string,
 	/**  A server on this Mac: nothing leaves it. */
 	on_this_mac: boolean,
-	/**  Why nothing can run it now; none when it can. */
+	/**  Why a new request does not reach it; none when it does. */
 	why_not?: string | null,
 };
 
@@ -717,12 +720,15 @@ export type AgentView_Deserialize = {
  *  Hyper reads, and why the switch would do nothing.
  */
 export type AgentView_Serialize = {
-	/**  As people write it: "Anthropic". Empty, as `model` is, when no fit model is set. */
+	/**
+	 *  As people write it: "Anthropic". Empty, as `model` is, when nothing can reach one: no fit
+	 *  model is set, or its provider has no key.
+	 */
 	provider_name: string,
 	model: string,
 	/**  A server on this Mac: nothing leaves it. */
 	on_this_mac: boolean,
-	/**  Why nothing can run it now; none when it can. */
+	/**  Why a new request does not reach it; none when it does. */
 	why_not: string | null,
 };
 

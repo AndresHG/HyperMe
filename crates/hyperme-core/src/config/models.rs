@@ -31,30 +31,39 @@ impl Config {
     }
 
     /// What Settings and Privacy say of "Let Hyper work things out" (spec 922, R-4, R-7, R-18),
-    /// on or off. `scored`: the Commands model has a measured score.
-    pub fn agent_view(&self, scored: bool) -> AgentView {
-        let Some(AgentModel { task, .. }) = self.agent_model() else {
-            return AgentView {
-                provider_name: String::new(),
-                model: String::new(),
-                on_this_mac: false,
-                why_not: Some(
-                    "It does nothing yet: no model that passed HyperMe's test is set for it."
-                        .to_owned(),
-                ),
-            };
+    /// on or off. `scored`: the Commands model has a measured score, without which no new request
+    /// reaches the agent (R-4); a chat it started still does. `key_ready`: whether a provider can
+    /// be used now.
+    pub fn agent_view(&self, scored: bool, key_ready: impl FnOnce(&str) -> bool) -> AgentView {
+        let nothing = |why: String| AgentView {
+            provider_name: String::new(),
+            model: String::new(),
+            on_this_mac: false,
+            why_not: Some(format!("It does nothing yet: {why}")),
         };
+        let Some(AgentModel { task, .. }) = self.agent_model() else {
+            return nothing("no model that passed HyperMe's test is set for it.".to_owned());
+        };
+        let name = self
+            .provider(&task.provider)
+            .map_or_else(|| task.provider.clone(), |p| p.name.clone());
+        if !key_ready(&task.provider) {
+            return nothing(format!("HyperMe has no key for {name}."));
+        }
+        let why_not = (!scored).then(|| {
+            let mut why = "New requests do not reach it: HyperMe has not measured your voice \
+                           commands model. Pick another in Advanced."
+                .to_owned();
+            if self.commands.work_it_out {
+                why.push_str(&format!(" Chats it already started still use {name}."));
+            }
+            why
+        });
         AgentView {
-            provider_name: self
-                .provider(&task.provider)
-                .map_or_else(|| task.provider.clone(), |p| p.name.clone()),
             on_this_mac: on_this_mac(&task.endpoint),
+            provider_name: name,
             model: task.model,
-            why_not: (!scored).then(|| {
-                "It does nothing yet: HyperMe has not measured your voice commands model. Pick \
-                 another in Advanced."
-                    .to_owned()
-            }),
+            why_not,
         }
     }
 

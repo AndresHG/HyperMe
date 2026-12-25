@@ -826,7 +826,7 @@ fn the_agents_mark_label_and_sources_are_kept() {
         source: "google:personal".to_owned(),
         id: "e1".to_owned(),
         title: "Lunch with Alex".to_owned(),
-        when: "Thu 2026-11-19 13:00 to 14:00".to_owned(),
+        when: "Thu 19 Nov, 13:00–14:00".to_owned(),
         page: Some("https://calendar.google.com/calendar/event?eid=e1".to_owned()),
     }];
     let mark = |label, sources: &[&str]| Mark {

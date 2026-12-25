@@ -46,7 +46,7 @@
       {#if card.used.length}
         <div class="line">What Hyper used{card.used.length > USED ? ` · ${USED} of ${card.used.length}` : ''}</div>
         {#each card.used.slice(0, USED) as item, i (i)}
-          <button class="line similar" disabled={!item.opens} onclick={() => commands.chatOpenUsed(card.thread, card.turn, i)}>
+          <button class="line similar used" disabled={!item.opens} onclick={() => commands.chatOpenUsed(card.thread, card.turn, i)}>
             <span class="title">{item.title}</span><span class="key">{item.when}</span>{#if item.opens}<span class="go">↗</span>{/if}
           </button>
         {/each}
@@ -167,6 +167,11 @@
   .line.similar .key { color: var(--color-pill-label-secondary); flex: none; }
   .line.similar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .line.similar .go { flex: none; color: var(--color-pill-label-secondary); }
+  /* What an answer used is read, not only opened: full colour with no page. An event over two days
+     has a long date, so its title keeps a third of the row. */
+  .line.used:disabled { opacity: 1; color: var(--color-pill-label); }
+  .line.used .title { min-width: 33%; }
+  .line.used .key { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .task { height: 28px; margin-bottom: var(--space-1); border-radius: var(--radius-card); background: var(--color-pill-raised); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); }
   .task i { width: 7px; height: 7px; border-radius: var(--radius-capsule); box-shadow: inset 0 0 0 1px var(--color-pill-label-secondary); flex: none; }
   .task.due i { background: var(--color-raw); box-shadow: none; }

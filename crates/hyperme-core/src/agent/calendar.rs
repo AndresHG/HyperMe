@@ -8,12 +8,12 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use time::{Date, OffsetDateTime, UtcDateTime};
+use time::{Date, OffsetDateTime, PrimitiveDateTime, UtcDateTime};
 
 use super::access::READ_LIMIT;
 use super::label::Used;
 use crate::chat::ToolRunner;
-use crate::commands::event::open_link;
+use crate::commands::event::{open_link, past_or_coming_text};
 use crate::commands::tools::Tool;
 use crate::registry::{Connector, Pull};
 use crate::schedule::Zone;
@@ -124,8 +124,8 @@ struct Unread {
 
 impl Unread {
     /// Whether an answer to `asked` holds all that this read asked for.
-    fn covered(&self, asked: &Asked<'_>) -> bool {
-        self.words.as_deref() == asked.words && asked.from <= self.from && self.to <= asked.to
+    fn covered(&self, asked: &Asked) -> bool {
+        self.words == asked.words && asked.from <= self.from && self.to <= asked.to
     }
 }
 
@@ -201,8 +201,9 @@ fn marks(inside: &str) -> Option<Vec<usize>> {
         .collect()
 }
 
-/// An event's title as it shows: hidden characters dropped, on one line and never too long.
-fn title_of(text: &str) -> String {
+/// Text HyperMe did not write, such as an event's title or a model's words, as it shows: hidden
+/// characters dropped, on one line and never too long.
+fn one_line(text: &str) -> String {
     // Each word cleaned by itself, so one of hidden characters alone leaves no gap.
     let words: Vec<String> = text.split_whitespace().map(sync::shown).collect();
     let line = words.join(" ");
@@ -214,15 +215,16 @@ fn title_of(text: &str) -> String {
 }
 
 /// What the model asked for.
-struct Asked<'v> {
-    words: Option<&'v str>,
+struct Asked {
+    /// As they are searched for and shown: on one line, so no step can hold a line of its own.
+    words: Option<String>,
     from: Date,
     /// Midnight after the last day, or now.
     to: OffsetDateTime,
 }
 
 impl<C: ToolCaller + Sync> Calendar<'_, C> {
-    fn asked<'v>(&self, arguments: &'v Value) -> Result<Asked<'v>, String> {
+    fn asked(&self, arguments: &Value) -> Result<Asked, String> {
         let day = |name: &str| {
             let text = arguments[name].as_str().unwrap_or_default();
             sync::day_of(text).ok_or_else(|| format!("{name} is not a day that exists"))
@@ -237,7 +239,7 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
         if sync::local_midnight(from, self.zone) >= to {
             return Err("from is after to".to_owned());
         }
-        let words = arguments["words"].as_str().map(str::trim);
+        let words = arguments["words"].as_str().map(one_line);
         Ok(Asked {
             words: words.filter(|w| !w.is_empty()),
             from,
@@ -248,14 +250,14 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
     async fn search(
         &self,
         account: &Account<C>,
-        asked: &Asked<'_>,
+        asked: &Asked,
     ) -> Result<sync::FoundEvents, SyncError> {
         let caller = account.caller.as_ref().ok_or(SyncError::SignInAgain)?;
         let search = sync::search_events(
             caller,
             &account.id,
             self.pull,
-            asked.words,
+            asked.words.as_deref(),
             (asked.from, asked.to),
             self.now,
             self.zone,
@@ -265,7 +267,7 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
             .unwrap_or_else(|_| Err(TOOK_TOO_LONG.into()))
     }
 
-    /// When an event is, in the user's time zone.
+    /// When an event is, in the user's time zone, as the model gets it.
     fn when(&self, found: &FoundEvent) -> String {
         let local = |at: UtcDateTime| at.to_offset(self.zone.offset_at(at));
         let (start, end) = (local(found.event.start), local(found.event.end));
@@ -291,6 +293,20 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
         format!("{} {} to {until}", day(start), clock(start))
     }
 
+    /// When an event is, in the user's time zone, as he reads it.
+    fn shown_when(&self, found: &FoundEvent) -> String {
+        let local = |at: UtcDateTime| {
+            let at = at.to_offset(self.zone.offset_at(at));
+            PrimitiveDateTime::new(at.date(), at.time())
+        };
+        past_or_coming_text(
+            local(found.event.start),
+            local(found.event.end),
+            found.event.all_day,
+            local(self.now).year(),
+        )
+    }
+
     /// The list for the model, each event with its mark, and whether it is all of them.
     fn list(&self, events: &[FoundEvent]) -> (String, bool) {
         let mut found = self.seen.found();
@@ -299,8 +315,8 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
             let item = Used {
                 source: event.event.account.clone(),
                 id: event.event.id.clone(),
-                title: title_of(&event.event.title),
-                when: self.when(event),
+                title: one_line(&event.event.title),
+                when: self.shown_when(event),
                 page: event
                     .page
                     .as_ref()
@@ -313,7 +329,7 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
             let mark = known.unwrap_or(found.items.len()) + 1;
             // Only our marks have square brackets, so a title can never hold one.
             let title = item.title.replace('[', "(").replace(']', ")");
-            let line = format!("[e{mark}] {}: {title}\n", item.when);
+            let line = format!("[e{mark}] {}: {title}\n", self.when(event));
             length += line.chars().count();
             if length > READ_LIMIT - AROUND {
                 return (list, false);
@@ -334,14 +350,14 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
             (self.keep)(&account.id)
                 .map_err(|_| "the read could not be noted, so it did not run".to_owned())?;
         }
-        (self.step)(&match asked.words {
+        (self.step)(&match &asked.words {
             Some(words) => format!("Looking at your calendar: {words}"),
             None => "Looking at your calendar".to_owned(),
         });
         // Unread until it answers: a read dropped at the request's limit is named too (R-14).
         let unread = self.accounts.iter().map(|account| Unread {
             account: account.label.clone(),
-            words: asked.words.map(str::to_owned),
+            words: asked.words.clone(),
             from: asked.from,
             to: asked.to,
         });
@@ -392,7 +408,7 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
             whole,
             "the agent read the calendar"
         );
-        let mut text = match (events.is_empty(), asked.words) {
+        let mut text = match (events.is_empty(), &asked.words) {
             (true, _) => {
                 "No event found. Only the main calendar of each account was searched.\n".to_owned()
             }

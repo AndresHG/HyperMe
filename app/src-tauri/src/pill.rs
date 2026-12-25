@@ -1624,23 +1624,12 @@ pub struct AnswerView {
     /// `text` is the agent's steps so far, not an answer (spec 922, section 8).
     pub working: bool,
     /// What HyperMe itself says under the agent's answer, such as an account it could not read: a
-    /// line each, never cut with the answer (spec 922, R-14).
+    /// line each, never cut with the answer (spec 922, R-14). Copy and Paste leave it out.
     pub added: Vec<String>,
     /// The turn that keeps `used`, for `chat_open_used`; 0 with nothing used.
     pub turn: i64,
     /// What the agent's answer used, in its order (spec 922, R-21).
     pub used: Vec<UsedView>,
-}
-
-impl AnswerView {
-    /// The answer as Copy and Paste take it: with what HyperMe says under it, as Chat shows it.
-    pub fn whole(&self) -> String {
-        std::iter::once(&self.text)
-            .chain(&self.added)
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    }
 }
 
 /// Something an answer used (spec 922, R-21), for the card and for Chat's page. Its address never
@@ -1649,7 +1638,7 @@ impl AnswerView {
 #[serde(rename = "UsedItem")]
 pub struct UsedView {
     pub title: String,
-    /// Its day, and its time unless it lasts all day.
+    /// Its day, and its time unless it lasts all day: "Tue 8 Dec, 13:00–14:00".
     pub when: String,
     /// It has a page to open.
     pub opens: bool,
@@ -3420,16 +3409,20 @@ mod level_tests {
 
     /// Spec 922 AC-14 (R-14, R-21): the agent's answer comes with what HyperMe adds and what it
     /// used, each on lines of its own that the card grows by, three used at most; no address
-    /// reaches the page. Copy and Paste take the answer with what HyperMe adds.
+    /// reaches the page. The answer, which Copy and Paste take, holds no line of HyperMe's.
     #[test]
     fn spec922_the_card_grows_by_what_the_answer_came_with() {
         use super::{AnswerState, UsedView, answer_card};
         use hyperme_core::agent::label::Used;
+        // The table `agent_calendar.rs` holds the real dates to.
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../web/src/lib/pieces/used-when.json")).unwrap();
+        let when = &table["overnight"]["when"];
         let lunch = Used {
             source: "google:personal".into(),
             id: "e-1".into(),
             title: "Lunch".into(),
-            when: "Tuesday 8 December 2026, 13:00".into(),
+            when: when.as_str().unwrap().to_owned(),
             page: Some("https://calendar.google.com/calendar/event?eid=1".into()),
         };
         let card = |note: Option<&str>, used: usize| {
@@ -3454,6 +3447,15 @@ mod level_tests {
         let note = "I could not read this calendar: work.\n\nSome events could not be read.";
         let whole = card(Some(note), 1);
         assert_eq!(lines(&whole), 4.0);
+        // Review of PR 1430: the page draws these on one line each, so the card counts one.
+        for one in [
+            "There were more events than I saw.",
+            "Había más eventos de los que he visto.",
+            "I looked only at your main calendars.",
+            "Solo he mirado tus calendarios principales.",
+        ] {
+            assert_eq!(lines(&card(Some(one), 0)), 1.0, "{one}");
+        }
 
         let json = serde_json::to_string(&whole).unwrap();
         assert!(!json.contains("https://"), "{json}");
@@ -3462,7 +3464,8 @@ mod level_tests {
         };
         assert!(view.used[0].opens);
         assert_eq!((view.turn, view.added.len()), (9, 2));
-        assert_eq!(view.whole(), format!("On Tuesday.\n\n{note}"));
+        assert_eq!(view.text, "On Tuesday.");
+        assert_eq!(view.used[0].when, "Fri 20 Nov, 22:00 – Sat 21 Nov, 06:00");
     }
 
     /// Spec 391, AC-13 (R-29): an answer of one line offers "Open in Chat ⌘O" as a long one

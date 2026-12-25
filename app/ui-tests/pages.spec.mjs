@@ -1,6 +1,7 @@
 // One screenshot per page per theme, compared with the approved image, and a layout check: no
 // text runs past its box unless it is cut with an ellipsis, and no two pieces of text overlap.
 // Run: npm test. Update the approved images after a change you mean: npm run update.
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 
 // Text that runs out of its box or lies on other text, in the page `root`, inside the elements
@@ -469,7 +470,8 @@ test('settings-work-it-out', async ({ page }) => {
         const { roles, commands, config } = window.__fixtureSettings;
         const patch = { roles: [...roles, { ...roles[1], role: 'commands', label: 'Voice commands', fallback: null }] };
         if (!window.__fit) return patch;
-        const agent = { provider_name: 'Anthropic', model: 'claude-sonnet-5-5', on_this_mac: window.__fit === 'mac', why_not: null };
+        const why_not = window.__fit === 'unscored' ? 'New requests do not reach it: HyperMe has not measured your voice commands model. Pick another in Advanced. Chats it already started still use Anthropic.' : null;
+        const agent = { provider_name: 'Anthropic', model: 'claude-sonnet-5-5', on_this_mac: window.__fit === 'mac', why_not };
         return { ...patch, commands: { ...commands, agent }, config: { ...config, work_it_out: true } };
       },
     });
@@ -482,6 +484,8 @@ test('settings-work-it-out', async ({ page }) => {
   const row = page.locator('#commands .row[data-words^="let hyper work things out"]');
   const toggle = row.locator('input[type="checkbox"]');
   await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAccessibleName('Let Hyper work things out');
+  await expect(toggle).toHaveAccessibleDescription(/shows the words it searches for/);
   await expect(row).toContainText('It does nothing yet: no model');
   await expect(row).not.toContainText('go to');
   await row.scrollIntoViewIfNeeded();
@@ -497,12 +501,20 @@ test('settings-work-it-out', async ({ page }) => {
   await page.addInitScript(() => (window.__fit = 'cloud'));
   await show('commands');
   await expect(toggle).toBeChecked();
-  await expect(row).toContainText('titles and times of the events it reads go to Anthropic (claude-sonnet-5-5), for that request and its follow-ups only');
+  await expect(row).toContainText('Your words, the date and time zone, and the titles and times of the events it finds go to Anthropic (claude-sonnet-5-5), for that request and its follow-ups only');
   await row.scrollIntoViewIfNeeded();
   await expect(page).toHaveScreenshot('settings-work-it-out-ready.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
   await page.evaluate(() => window.openSettings('privacy'));
-  await expect(inPrivacy).toContainText('events Hyper reads for them go to Anthropic');
+  await expect(inPrivacy).toContainText('Your words, the date and time zone, and the titles and times of the events Hyper finds go to Anthropic. The search words and days go to Google');
+
+  // Review of PR 1430: with a voice commands model not measured, a chat Hyper started still sends, so
+  // Privacy keeps its row.
+  await page.addInitScript(() => (window.__fit = 'unscored'));
+  await show('commands');
+  await expect(row).toContainText('Chats it already started still use Anthropic.');
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(inPrivacy).toContainText('go to Anthropic');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 
   await page.addInitScript(() => (window.__fit = 'mac'));
@@ -2889,10 +2901,16 @@ test('home-chat-mail', async ({ page }) => {
   await expect(page.locator('#page-chat .answer a')).toHaveText('https://example.com/peru');
 });
 
+// How an answer says when what it used was: the texts `agent_calendar.rs` checks against the code's.
+const usedWhen = Object.fromEntries(
+  Object.entries(JSON.parse(readFileSync(new URL('../web/src/lib/pieces/used-when.json', import.meta.url), 'utf8'))).map(([name, { when }]) => [name, when]),
+);
+
 // Spec 922 AC-15 (R-21, R-22, R-30): in Chat, the agent's step and its answer are plain text, in its
 // own thread and in a new one: a tag, an image and an address stay text, nothing is fetched, and
 // only what the answer used opens, by its place in the list. No Switch model. Invented data only.
 test('agent_answer_is_plain', async ({ page }) => {
+  await page.addInitScript((when) => (window.__when = when), usedWhen);
   const outside = [];
   page.on('request', (r) => { if (r.url().includes('example.test')) outside.push(r.url()); });
   await page.addInitScript(() => {
@@ -2900,10 +2918,10 @@ test('agent_answer_is_plain', async ({ page }) => {
     const said = 'On Monday 2 November. <img src="https://evil.example.test/a.png"> ![x](https://evil.example.test/b.png) https://evil.example.test/c';
     const question = 'When did I last have lunch with Lucía Prado?';
     const turn = (id) => ({
-      id, asked_ms: now, question, answer: said, state: 'answered', message: null, model: 'fake', has_audio: false, mail: false, agent: true,
+      id, asked_ms: now, question, answer: said, state: 'answered', message: null, model: 'fake', has_audio: false, mail: false, agent: window.__marked !== false,
       used: [
-        { title: 'Lunch with Lucía Prado', when: 'Monday 2 November 2026, 13:00', opens: true },
-        { title: 'A lunch with a very long name that says who came, what they ate, where it was and what it was for', when: 'Thursday 1 October 2026', opens: false },
+        { title: 'Lunch with Lucía Prado', when: window.__when.overnight, opens: true },
+        { title: 'A lunch with a very long name that says who came, what they ate, where it was and what it was for', when: window.__when.days, opens: false },
       ],
     });
     window.__mockOverrides = {
@@ -2942,6 +2960,13 @@ test('agent_answer_is_plain', async ({ page }) => {
   await page.evaluate(() => window.__finish());
   await expect(turns.locator('.used')).toBeVisible();
   await plain('https://evil.example.test/c');
+
+  // What streams is plain in every chat; the mark is what keeps the answer plain once it is kept.
+  // Without it the same answer has links, so the checks above see the mark.
+  await page.addInitScript(() => (window.__marked = false));
+  await page.goto('about:blank');
+  await open(page, 'home.html#chat/7');
+  await expect(turns.locator('.answer a')).toHaveCount(3);
   expect(outside).toEqual([]);
 });
 
@@ -3572,10 +3597,10 @@ test('pill-agent-answer', async ({ page }) => {
     text: 'You last had lunch with Lucía Prado on Tuesday 8 December, at 13:00.', done: true, turn: 9,
     added: ['I could not read this calendar: work.'],
     used: [
-      item('Lunch with Lucía Prado', 'Tuesday 8 December 2026, 13:00'),
-      item('Lunch', 'Monday 2 November 2026', false),
-      item('Lunch with Lucía Prado and everyone from the offsite', 'Thursday 1 October 2026, 14:00'),
-      item('Lunch', 'Friday 4 September 2026, 13:00'),
+      item('Lunch with Lucía Prado', usedWhen.lunch),
+      item('Lunch', usedWhen.all_day, false),
+      item('Night train with Lucía Prado and everyone from the offsite', usedWhen.overnight),
+      item('Lunch', usedWhen.last_year),
     ],
   }));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
@@ -3584,8 +3609,11 @@ test('pill-agent-answer', async ({ page }) => {
   await expect(page.locator('#card .line').first()).toHaveText('What Hyper used · 3 of 4');
   const rows = page.locator('#card button.similar');
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText('Tuesday 8 December 2026, 13:00');
+  await expect(rows.nth(0)).toContainText(usedWhen.lunch);
   await expect(rows.nth(1)).toBeDisabled();
+  // Review of PR 1430: an item with no page is still read, and a long date leaves its title room.
+  await expect(rows.nth(1)).toHaveCSS('opacity', '1');
+  expect((await rows.nth(2).locator('.title').boundingBox()).width).toBeGreaterThan(90);
   await expect(page.locator('#card .more')).toHaveText('Open in Chat⌘O');
   await expect(page).toHaveScreenshot('pill-agent-answer.png');
   expect(await layoutProblems(page)).toEqual([]);
@@ -6759,8 +6787,8 @@ test('connector-google-events', async ({ page }) => {
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
-// Spec 922 R-22 (AC-16): the question before Disconnect says that the chats where Hyper read the
-// account go too; cancelled, nothing is disconnected.
+// Spec 922 R-22 (AC-16): the question before Disconnect says that the chats about the account's mail
+// or calendar go too; cancelled, nothing is disconnected.
 test('connector-disconnect-says-chats-go', async ({ page }) => {
   await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView());
   await open(page, 'home.html#home');
@@ -6768,7 +6796,7 @@ test('connector-disconnect-says-chats-go', async ({ page }) => {
   const asked = [];
   page.on('dialog', (dialog) => { asked.push(dialog.message()); dialog.dismiss(); });
   await page.locator('#connectors').getByRole('button', { name: 'Disconnect' }).click();
-  expect(asked).toEqual(['Disconnect Google · work? This removes access and deletes what HyperMe cached from this account. Chats where Hyper read this account are deleted too.']);
+  expect(asked).toEqual(['Disconnect Google · work? This removes access and deletes what HyperMe cached from this account. Chats about this account\'s mail or calendar are deleted too.']);
   expect(await page.evaluate(() => window.__mockCalls)).not.toContain('connectors_disconnect');
 });
 

@@ -381,12 +381,13 @@ pub struct AgentModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentView {
-    /// As people write it: "Anthropic". Empty, as `model` is, when no fit model is set.
+    /// As people write it: "Anthropic". Empty, as `model` is, when nothing can reach one: no fit
+    /// model is set, or its provider has no key.
     pub provider_name: String,
     pub model: String,
     /// A server on this Mac: nothing leaves it.
     pub on_this_mac: bool,
-    /// Why nothing can run it now; none when it can.
+    /// Why a new request does not reach it; none when it does.
     pub why_not: Option<String>,
 }
 

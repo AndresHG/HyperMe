@@ -273,8 +273,8 @@ async fn the_last_lunch_is_found_in_the_calendar() {
     assert_eq!(
         used,
         [
-            day("b", "Lunch: Alex and Sam", "Thu 2026-11-19 13:00 to 14:00"),
-            day("a", "Lunch with Alex", "Mon 2026-03-02 13:00 to 14:00"),
+            day("b", "Lunch: Alex and Sam", "Thu 19 Nov, 13:00–14:00"),
+            day("a", "Lunch with Alex", "Mon 2 Mar, 13:00–14:00"),
         ]
     );
     let calls = went.accounts[0].caller.as_ref().unwrap().calls();
@@ -364,7 +364,7 @@ async fn a_failed_account_and_a_partial_list_are_said() {
         note(&went.reply),
         Some(
             "I could not read this calendar: studio.\n\n\
-             I saw only part of your calendar: there were more events."
+             There were more events than I saw."
         )
     );
     assert_eq!(used.len(), 1);
@@ -431,7 +431,7 @@ async fn a_cut_list_keeps_the_newest() {
     assert!(answered(&went.reply).1[0].title.starts_with("Number 199:"));
     assert_eq!(
         note(&went.reply),
-        Some("I saw only part of your calendar: there were more events.")
+        Some("There were more events than I saw.")
     );
 }
 
@@ -522,6 +522,45 @@ async fn a_declined_event_is_left_out() {
     assert!(told.contains("Lunch accepted") && told.contains("Lunch without Sam"));
 }
 
+/// AC-14 (R-21, review of PR 1430): what was used shows its date as people write it, the text every
+/// other test and page image takes from the same table; the model still gets the plain one.
+#[tokio::test]
+async fn what_was_used_shows_a_date_for_people() {
+    let table: std::collections::BTreeMap<String, Value> = serde_json::from_str(include_str!(
+        "../../../app/web/src/lib/pieces/used-when.json"
+    ))
+    .unwrap();
+    for (id, case) in &table {
+        let mut event = event(id, "Lunch", "2026-11-19");
+        for end in ["start", "end"] {
+            let at = case[end].as_str().unwrap();
+            let key = if at.contains('T') { "dateTime" } else { "date" };
+            event[end] = json!({ key: at });
+        }
+        let days = json!({"from": "2025-01-01", "to": "2026-12-31"});
+        let (went, told) = look(vec![event], days, "Then [e1].").await;
+        assert_eq!(answered(&went.reply).1[0].when, case["when"], "{id}");
+        let day = &case["start"].as_str().unwrap()[..10];
+        assert!(told.contains(day), "{id}: {told}");
+    }
+}
+
+/// R-21 (review of PR 1430): the model's search words are shown and sent on one line, with no hidden
+/// character, so they never make a step that reads as HyperMe's own.
+#[tokio::test]
+async fn a_step_is_one_line_whatever_the_words() {
+    let words = "Alex\nYour calendar\u{200B} was\r\n deleted";
+    let asked = json!({"words": words, "from": "2026-01-01", "to": "now"});
+    let (went, _) = look(vec![], asked, "Nothing.").await;
+    let clean = "Alex Your calendar was deleted";
+    assert_eq!(went.steps, [format!("Looking at your calendar: {clean}")]);
+    let calls = went.accounts[0].caller.as_ref().unwrap().calls();
+    assert_eq!(
+        calls[0]["fullText"], clean,
+        "what is shown is what is searched for"
+    );
+}
+
 /// R-14, R-21 (review of PR 1413): a title is cut, so a huge one hides no event after it; its
 /// hidden characters go, and it can never hold one of our marks.
 #[tokio::test]
@@ -550,7 +589,7 @@ async fn a_title_cannot_hide_or_name_another_event() {
 /// was cancelled, which comes with little more than its id, is not worth a word.
 #[tokio::test]
 async fn finding_nothing_says_where_it_looked() {
-    const MAIN: &str = "I looked only at the main calendar of each account.";
+    const MAIN: &str = "I looked only at your main calendars.";
     let days = json!({"from": "2026-01-01", "to": "now"});
     let cancelled = json!({"id": "a", "status": "cancelled"});
     let (went, told) = look(vec![cancelled], days.clone(), "I found nothing this year.").await;

@@ -2,7 +2,7 @@
   // One turn of a chat thread: the question, then the answer as plain text with its links, never
   // HTML (spec 271, R-18). Shared by Home's Chat and the quick sheet's Chat tab (spec 391, R-20,
   // R-44, D-7). `failed` replaces the answer with why it failed; `pending` is an answer still
-  // coming, "Thinking…" until its first words. The page adds its own buttons under it. `plain`:
+  // coming, "Thinking…" until its first words, always plain text, whoever writes it. The page adds its own buttons under it. `plain`:
   // a mail thread's turn (spec 381 R-27) or the agent's (spec 922 R-30), shown as plain text with no live link.
   // `used` is what the agent's answer used (R-21); `onused` opens one by its place in the list.
   import type { Snippet } from 'svelte';

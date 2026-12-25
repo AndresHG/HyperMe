@@ -503,19 +503,52 @@ fn clock_text(time: Time) -> String {
 pub fn when_text(when: &EventTime) -> String {
     match when {
         EventTime::AllDay(date) => format!("{}, all day", day_text(*date)),
-        EventTime::Timed { start, end } if start.date() == end.date() => format!(
-            "{}, {}–{}",
-            day_text(start.date()),
-            clock_text(start.time()),
-            clock_text(end.time())
+        EventTime::Timed { start, end } => timed_text(
+            (*start, *end),
+            &day_text(start.date()),
+            &day_text(end.date()),
         ),
-        EventTime::Timed { start, end } => format!(
-            "{}, {} – {}, {}",
-            day_text(start.date()),
-            clock_text(start.time()),
-            day_text(end.date()),
-            clock_text(end.time())
-        ),
+    }
+}
+
+fn timed_text(
+    (start, end): (PrimitiveDateTime, PrimitiveDateTime),
+    first: &str,
+    last: &str,
+) -> String {
+    let (from, to) = (clock_text(start.time()), clock_text(end.time()));
+    if start.date() == end.date() {
+        format!("{first}, {from}–{to}")
+    } else {
+        format!("{first}, {from} – {last}, {to}")
+    }
+}
+
+/// [`when_text`] for an event of any year, as `this_year` sees it: another year is written, once
+/// when both days are in it. An all-day event ends at the midnight after its last day.
+pub(crate) fn past_or_coming_text(
+    start: PrimitiveDateTime,
+    end: PrimitiveDateTime,
+    all_day: bool,
+    this_year: i32,
+) -> String {
+    let end = if all_day {
+        (end - Duration::SECOND).max(start)
+    } else {
+        end
+    };
+    let day = |date: Date, year: bool| match year {
+        true => format!("{} {}", day_text(date), date.year()),
+        false => day_text(date),
+    };
+    let last = day(end.date(), end.year() != this_year);
+    let one_day = start.date() == end.date();
+    let said_after = !one_day && start.year() == end.year();
+    let first = day(start.date(), start.year() != this_year && !said_after);
+    match (all_day, one_day) {
+        (true, true) => format!("{first}, all day"),
+        (true, false) => format!("{first} – {last}, all day"),
+        (false, _) => timed_text((start, end), &first, &last),
     }
 }
 

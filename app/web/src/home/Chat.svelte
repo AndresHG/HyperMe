@@ -500,7 +500,7 @@
           </Turn>
         {/each}
         {#if asking && (asking.thread === open || (asking.from === null && open === null))}
-          <Turn pending question={asking.question} answer={asking.text} plain={mail || agent} onlink={openLink} />
+          <Turn pending question={asking.question} answer={asking.text} onlink={openLink} />
         {/if}
       </div>
     </div>

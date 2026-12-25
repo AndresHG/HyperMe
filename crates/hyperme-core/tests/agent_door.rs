@@ -351,8 +351,9 @@ fn config(on: bool, fit: &str, prices: &str, named: &str) -> Config {
 }
 
 /// AC-13 (R-4, R-7, R-18, R-48): Settings names who gets what Hyper reads, switch on or off, and
-/// says why it would do nothing: no fit model, or a Commands model with no score. The switch is
-/// saved over the shipped file's commented line, and off again.
+/// says why it would do nothing: no fit model, or no key for its provider. With a Commands model
+/// that has no score only new requests stop, and with the switch on it says that a chat already
+/// started still sends, and to whom, so Privacy lists it (review of PR 1430). The switch is saved over the shipped file's commented line, and off again.
 #[test]
 fn settings_say_who_gets_it_and_why_not() {
     const FIT: &str = "[[providers.example.models.agent]]\nreasoning = \"low\"\nmeasured = \"2026-12-24\"\n\
@@ -361,15 +362,27 @@ fn settings_say_who_gets_it_and_why_not() {
     const NAMED: &str = "provider = \"example\"\nmodel = \"m\"\nreasoning = \"low\"";
     for on in [true, false] {
         let fit = config(on, FIT, PRICES, NAMED);
-        let ready = fit.agent_view(true);
+        let ready = fit.agent_view(true, |id| id == "example");
         assert_eq!(
             (ready.provider_name.as_str(), ready.model.as_str()),
             ("Example", "m")
         );
         assert_eq!((ready.on_this_mac, ready.why_not), (false, None));
-        let unscored = fit.agent_view(false).why_not.expect("no score");
-        assert!(unscored.contains("voice commands model"), "{unscored}");
-        let unfit = config(on, "", PRICES, NAMED).agent_view(true);
+        let unscored = fit.agent_view(false, |_| true);
+        assert_eq!(unscored.model, "m", "a chat of its own still reaches it");
+        let why = unscored.why_not.expect("no score");
+        assert!(why.starts_with("New requests do not reach it: "), "{why}");
+        assert!(why.contains("not measured your voice commands model"));
+        let chats = why.contains("Chats it already started still use Example.");
+        assert_eq!(
+            chats, on,
+            "with the switch off a follow-up is refused: {why}"
+        );
+        let keyless = fit.agent_view(true, |_| false);
+        assert_eq!(keyless.model, "", "nothing can go to it");
+        let why = keyless.why_not.expect("no key");
+        assert_eq!(why, "It does nothing yet: HyperMe has no key for Example.");
+        let unfit = config(on, "", PRICES, NAMED).agent_view(true, |_| true);
         assert_eq!(unfit.model, "", "never names a model that cannot run it");
         assert!(unfit.why_not.expect("no model").contains("no model"));
     }
