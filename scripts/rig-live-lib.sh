@@ -1075,6 +1075,56 @@ panel_busy_paste_verdict() {
   return "$bad"
 }
 
+# busy_app_paste_verdict <folder> <text>: #1390 AC-1, AC-2: the fixture holds the ⌘V 1.2 s before its
+# field reads the clipboard, as a busy app does. The field still gets exactly <text>, nothing
+# changed the clipboard meanwhile, and afterwards it holds what it held before. <folder> holds
+# held.txt (the fixture's `slow-paste` line), value.txt, outcome.txt, clip-before.txt and
+# clip-after.txt. Not measured (3) when the fixture held no ⌘V. Says each fault.
+busy_app_paste_verdict() {
+  local d=$1 bad=0 got sent read
+  sent=$(sed -n 's/^slow-paste sent=\([0-9]*\) read=[0-9]*$/\1/p' "$d/held.txt" 2> /dev/null)
+  read=$(sed -n 's/^slow-paste sent=[0-9]* read=\([0-9]*\)$/\1/p' "$d/held.txt" 2> /dev/null)
+  if [ -z "$sent" ] || [ -z "$read" ]; then echo "not measured: the fixture held no ⌘V"; return 3; fi
+  if [ "$sent" != "$read" ]; then echo "the clipboard changed while the app was busy with the paste ($sent, then $read)"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
+  if [ "$got" != "$2" ]; then echo "the fixture's field holds '${got}', not the dictated '$2'"; bad=1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  if [ "$got" != pasted ]; then echo "the dictation ended '${got}', not pasted"; bad=1; fi
+  got=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back"; bad=1; fi
+  return "$bad"
+}
+
+# copy_kept_verdict <folder>: #1390 AC-3: what the user copies while a dictation is on the clipboard is
+# still there after the time the old contents would come back. <folder> holds copied.txt (what was
+# copied, absent when no dictation was seen on the clipboard: not measured, 3) and clip-after.txt.
+copy_kept_verdict() {
+  local d=$1 got
+  got=$(cat "$d/copied.txt" 2> /dev/null)
+  [ -n "$got" ] || { echo "not measured: no dictation on the clipboard to copy after"; return 3; }
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "what was copied after the dictation is gone from the clipboard"; return 1; fi
+}
+
+# quit_restores_clipboard_verdict <folder>: #1390 AC-6: the app asked to quit while a dictation is still
+# on the clipboard ends by itself, with status 0, and the clipboard holds what it held before.
+# <folder> holds clip-before.txt, clip-after.txt, code.txt (the app's exit status, empty when it
+# did not end) and took.txt (ms from the dictation on the clipboard to the app gone). Not measured
+# (3) when no dictation was on the clipboard, or when the app took 1.5 s or more: the paste's own
+# timer (2 s) could then have put it back. Says each fault.
+quit_restores_clipboard_verdict() {
+  local d=$1 bad=0 got took
+  took=$(cat "$d/took.txt" 2> /dev/null)
+  [ -n "$took" ] || { echo "not measured: no dictation on the clipboard to quit during"; return 3; }
+  got=$(cat "$d/code.txt" 2> /dev/null)
+  if [ "$got" != 0 ]; then echo "the app did not quit by itself (status '${got:-still running}')"; return 1; fi
+  got=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back when the app quit"; bad=1; fi
+  if [ "$bad" -eq 0 ] && [ "$took" -ge 1500 ]; then echo "not measured: the app took $took ms to quit, so the paste's own timer may have run"; return 3; fi
+  return "$bad"
+}
+
 # panel_key_holds_paste_verdict <folder> <paste folder>: issue 561: with the rig saying the native
 # panel is key (`/rig/panels-key/native`), a dictation for the app is only copied: the fixture's
 # emptied field stays empty and the trace says `copied`. <folder> holds override and dictated
