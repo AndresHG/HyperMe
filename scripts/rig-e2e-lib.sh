@@ -169,7 +169,7 @@ tests="$tests an_old_length_limit_is_raised"
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
 # #1481 AC-1, AC-2: speech stops reading in the middle of a dictation, in a start of its own
-# (`stall`, a limit of 18 s): the release, Esc and the limit still end it.
+# (`stall`, Hyper hidden, a limit of 18 s): the release, Esc and the limit still end it.
 tests="$tests a_stalled_dictation_ends_at_the_release a_stalled_dictation_ends_at_its_limit"
 tests="$tests esc_ends_a_stalled_dictation"
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
@@ -610,7 +610,14 @@ speech_stall() {
 }
 # hold <ms>: a press of the dictation key held that long.
 hold() { [ "$(rig_post "/rig/press/$1" | jq -r '.sent // empty' 2> /dev/null)" = press ]; }
+# The pill says recording and working only with Hyper hidden: otherwise Hyper draws them (pill.rs,
+# change_with).
 pill_kind_is() { [ "$(pill_view_now | jq -r '.ok.kind // empty' 2> /dev/null)" = "$1" ]; }
+# pill_over: the app answered, and the pill no longer records or works. A pill at rest has no view
+# (`{"ok":null}`), as right after Esc, which pill_settled never takes as an answer.
+pill_over() {
+  pill_view_now | jq -e 'has("ok") and (.ok.kind | IN("recording", "locked", "working") | not)' > /dev/null 2>&1
+}
 # stalled_verdict <seconds asked> <seconds until the pill left recording> <audio bytes kept>
 # <message>: recording ended when asked, the audio kept lasts as long (48000 bytes a second), and
 # the connection was given up on as stalled, so the send did wait. Says each fault.
@@ -654,7 +661,7 @@ a_stalled_dictation_ends_at_the_release() {
     until_n 60 dictation_done "$stalled" \
       || why="after Retry dictation $stalled is '$(dictation_state "$stalled")', not done"
   fi
-  until_n 20 pill_settled
+  until_n 20 pill_over
   report "$t" "$why"
 }
 # AC-1: the key stays down past the limit of 18 s, which ends the recording.
@@ -678,7 +685,7 @@ esc_ends_a_stalled_dictation() {
   else
     sleep 14
     invoke stall_esc pill_hands_free '{"stop":false}'
-    if ! until_n 3 pill_settled; then
+    if ! until_n 3 pill_over; then
       why="3 s after Esc the pill still says '$(pill_text)'"
     elif [ "$(sql "SELECT count(*) FROM dictations")" != "$was" ]; then
       why="Esc kept the dictation"

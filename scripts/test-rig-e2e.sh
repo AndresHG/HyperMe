@@ -1734,6 +1734,16 @@ if [ "$stalls" = ynnnnn ]; then
 else
   fail "#1481: a stalled dictation passes only ended on time, all its audio kept, as a stall ($stalls, not ynnnnn)"
 fi
+# #1481: over means the app answered and the pill neither records nor works; at rest it has no view.
+overs=""
+for view in '{"ok":null}' '{"ok":{"kind":"retry"}}' '{"ok":{"kind":"recording"}}' '{"ok":{"kind":"working"}}' '{"pending":true}' ''; do
+  if (setup over > /dev/null; pill_view_now() { echo "$view"; }; pill_over); then overs="${overs}y"; else overs="${overs}n"; fi
+done
+if [ "$overs" = yynnnn ]; then
+  pass "#1481: a pill with no view is over; one that records or works, or no answer, is not"
+else
+  fail "#1481: a pill with no view is over; one that records or works, or no answer, is not ($overs, not yynnnn)"
+fi
 # What the countdown tests keep of each dictation: how it ended and how long the insert took.
 inserts=$(
   setup inserts > /dev/null
