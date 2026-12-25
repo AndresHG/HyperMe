@@ -87,9 +87,23 @@ const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
 /// microphone hands its sound over a little after it was said, and not evenly.
 const TAP_SLACK: Duration = Duration::from_millis(200);
 
-/// How long the audio that waits may take to go out after the release, on top of the length
-/// recorded (#1481). It covers opening the session too: up to 35 s, and as much for the fallback.
+/// How long the audio that waits may take to go out: after the release, on top of the length
+/// recorded (#1481), where it covers opening the session too, up to 35 s and as much for the
+/// fallback; on a Retry, on top of twice the length and from the open session (#1511).
 const SENDING: Duration = Duration::from_secs(75);
+
+/// `sending` within [`SENDING`] and `more`; past it, a dropped connection.
+async fn sent_in_time<T>(
+    more: Duration,
+    sending: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    timeout(SENDING + more, sending).await.unwrap_or_else(|_| {
+        Err(Error {
+            kind: ErrorKind::Network,
+            message: "the connection dropped: too slow for the audio".to_owned(),
+        })
+    })
+}
 
 /// R-12, #1233 AC-8 (owner, 22 December 2026): what a long dictation's cleanup may take past the
 /// configured deadline: this much for each whole 100 words, and never more than the most, whatever
@@ -883,15 +897,7 @@ where
         // The blocks still waiting go out; with none, the session is there at once. A network at
         // half the speed the audio needs takes as long again as was recorded; slower fails here.
         drop(blocks);
-        let sending = pin!(timeout(SENDING + start.elapsed(), speaking));
-        let sending = pin!(async {
-            sending.await.unwrap_or_else(|_| {
-                Err(Error {
-                    kind: ErrorKind::Network,
-                    message: "the connection dropped: too slow for the audio".to_owned(),
-                })
-            })
-        });
+        let sending = pin!(sent_in_time(start.elapsed(), speaking));
         let live = match wait(sending, events, warm.as_mut(), &mut warming, &emit).await {
             Waited::Done(Ok(live)) => live,
             Waited::Done(Err(error)) => {
@@ -1571,7 +1577,10 @@ async fn transcribe<L: LiveSession>(
     // Both inside the wait, so Esc ends a send that is stuck too (#1481).
     let finish = pin!(async {
         if !unsent.is_empty() {
-            live.send_audio(unsent).await?;
+            // Twice its length: a dictation also sends while it records, and a Retry starts from
+            // nothing. So whatever network brings a dictation through brings its Retry too.
+            let length = Duration::from_secs(unsent.len() as u64) / CAPTURE_RATE;
+            sent_in_time(2 * length, live.send_audio(unsent)).await?;
         }
         live.finish().await
     });
