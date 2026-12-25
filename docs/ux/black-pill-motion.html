@@ -183,11 +183,11 @@
         set(b, { x: x - w / 2, y: y - Math.max(h, .1) / 2, width: w, height: Math.max(h, .1), rx: Math.min(w, h) / 2, fill }); b.style.opacity = o;
       });
       // The red dot of the pill, and Hyper's own: one dot where the way joins them, two that cross-fade where it does not.
-      const go = part(f, 0, .5), k = 1 + .3 * beat * (dir === 3 ? 1 : 0);
+      const go = part(f, 0, .5), k = 1 + .3 * beat * (dir === 3 ? u : 0);
       let dx = dot.x, dy = dot.y, dr = dotR, dop = 1 - go;
       if (dir !== 3) { const swap = u >= .5; dx = swap ? seat.x : home.x; dy = swap ? seat.y : home.y; dr = swap ? 4 : 4.8; dop = dir === 0 ? (swap ? u : 1 - u) : swap ? part(seat.x - R.x, 11, 17) * (1 - go) : 1 - part(u, 0, .45); if (dir === 0 && swap) dop *= 1 - go; }
       this.d.setAttribute('transform', `translate(${dx} ${dy})`); this.d.style.opacity = dop; this.dc.setAttribute('r', dr * k);
-      const seated = dir === 3 ? u > .9 : u >= .5; this.dc.setAttribute('fill', seated ? '#ff4d4f' : (red && dir) || dir === 3 ? 'url(#dotR)' : 'url(#dot)'); this.dv.setAttribute('r', dr); this.dv.style.opacity = dir === 3 && !red ? 1 - part(u, .15, .85) : 0; this.dg.setAttribute('fill', red && dir ? 'url(#dotGlowR)' : 'url(#dotGlow)'); this.dg.style.opacity = seated ? 0 : 1;
+      const seated = dir === 3 ? u > .9 : u >= .5; this.dc.setAttribute('fill', seated ? '#ff4d4f' : (red && dir) || dir === 3 ? 'url(#dotR)' : 'url(#dot)'); this.dv.setAttribute('r', dr * k + .3); this.dv.style.opacity = dir === 3 && !red ? 1 - part(u, .15, .85) : 0; this.dg.setAttribute('fill', red && dir ? 'url(#dotGlowR)' : 'url(#dotGlow)'); this.dg.style.opacity = seated ? 0 : 1;
       // Hands-free: the buttons take their final place at once and only come up in place.
       const X = { x: F.x + 18, y: F.y + 16 }, O = { x: F.x + F.w - 18, y: F.y + 16 }, s = dir ? lerp(.5, 1, f) : 1; this.x.style.display = this.ok.style.display = f > 0 ? '' : 'none'; this.x.style.opacity = this.ok.style.opacity = part(f, .4, 1);
       this.x.setAttribute('transform', `translate(${X.x} ${X.y}) scale(${s})`); this.ok.setAttribute('transform', `translate(${O.x} ${O.y}) scale(${s})`);

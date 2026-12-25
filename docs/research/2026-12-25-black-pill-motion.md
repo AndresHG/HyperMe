@@ -82,7 +82,7 @@ limits (section 7): no later first frame, at most 1.0% listening and 0.10% at re
 
 It is a drawing in a browser with a made-up voice. It says nothing about the frame rate, the shadow or the change-over between
 two windows on a real Mac. Pictures of every state, made on Linux in WebKit: [`docs/ux/black-pill-motion/`](../ux/black-pill-motion/)
-(rows 0 to 3; columns: 30% and 70% open, held, 40% to hands-free, hands-free, going back; the fade has no 40%: it changes at once).
+(rows 0 to 3; columns: 30% and 70% open, held, 40% to hands-free, hands-free, going back at 50, 25 and 10%; the fade has no 40%: it changes at once).
 
 **Design gate** (25 December 2026, clean context, on the first version): DIFFERS, six things to fix before the owner sees it, all
 fixed here: the eyes and visor missed Hyper's lean on the way back; at an edge an eye ran into a bar; the first direction left a black band
