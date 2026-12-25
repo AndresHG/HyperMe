@@ -1485,15 +1485,15 @@ mod stand_ins {
     /// 2.7 s of sound, and a slow session would look stalled between two reads.
     const SPEECH_READ_BYTES: usize = 4096;
 
-    /// The receive buffer of a session that opens while a pace is set (#1511): fixed, since macOS
-    /// lets one that is read slowly grow to megabytes, and the sound would then all be through.
-    const PACED_RECEIVE_BYTES: u32 = 64 * 1024;
-
-    /// `tcp` with that buffer. A socket's options are its copies' too, so a copy sets it.
+    /// `tcp`, of a session that opens while a pace is set (#1511), with its receive buffer fixed at
+    /// the size it has: macOS lets one that is read slowly grow to megabytes, and the sound would
+    /// then all be through. Never less: the other end was already told of that much room, and would
+    /// hear of no more until the sound over the new size was read, longer than a send may wait. A
+    /// socket's options are its copies' too, so a copy sets it.
     fn paced(tcp: TcpStream) -> std::io::Result<TcpStream> {
         let tcp = tcp.into_std()?;
-        tokio::net::TcpSocket::from_std_stream(tcp.try_clone()?)
-            .set_recv_buffer_size(PACED_RECEIVE_BYTES)?;
+        let copy = tokio::net::TcpSocket::from_std_stream(tcp.try_clone()?);
+        copy.set_recv_buffer_size(copy.recv_buffer_size()?)?;
         TcpStream::from_std(tcp)
     }
 
