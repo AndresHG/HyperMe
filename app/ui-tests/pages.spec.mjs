@@ -862,6 +862,24 @@ for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`hist
   expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, near: part === 'view' ? undefined : expect.any(Number), frames: 8, ms: expect.any(Number), told: true, wrote: expect.any(String) }], mended: [] });
 });
 
+// #1468: a jump is over once the page has heard it, however late the browser tells it, and the rows'
+// own limits count from there. A page that never hears it is red.
+for (const [name, late] of [['late', 2000], ['never', Infinity]]) test(`history-scroll-up-hears-the-jump ${name}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const jump = page.evaluate(async (late) => {
+    const main = document.querySelector('main');
+    let held = true;
+    window.addEventListener('scroll', (e) => { if (held) e.stopImmediatePropagation(); }, true);
+    if (late < 1e9) setTimeout(() => { held = false; main.dispatchEvent(new Event('scroll')); }, late);
+    await window.__scrollTo(9000);
+    await new Promise((r) => setTimeout(r, 500));
+    const [top, bottom] = [main.getBoundingClientRect().top, main.getBoundingClientRect().bottom];
+    return [...document.querySelectorAll('#list .row')].some((r) => r.getBoundingClientRect().bottom > top && r.getBoundingClientRect().top < bottom);
+  }, late === Infinity ? 1e9 : late);
+  if (late === Infinity) await expect(jump).rejects.toThrow('the page never heard the jump');
+  else expect(await jump, 'rows in view after the jump').toBe(true);
+});
+
 // #1424: rows far above the view may lack in one step of a scroll, not in the next one too, and near
 // it in none: a row that never comes is told of at each step, before its place is in view.
 for (const [name, from, late, told] of [['late once', 590, [1], 0], ['late twice, not in a row', 590, [1, 3], 0], ['late twice in a row', 590, [1, 2], 2], ['late once, near the view', 250, [1], 1], ['never there', 590, Array.from({ length: 30 }, (_, i) => i + 1), null]]) test(`history-scroll-up-rows-above-the-view ${name}`, async ({ page }) => {
