@@ -1456,6 +1456,13 @@ row_saved() { setup s5 > /dev/null && answer() { echo "$said"; } && local said=$
 verdict_is 0 "1291: a saved row says nothing" row_saved '{"ok":null}'
 verdict_is 1 "1291: a row that was not saved is red" row_saved '{"err":"no"}'
 verdict_is 1 "1291: a row with no answer is red" row_saved '{"pending":true}'
+# Spec 1291 slice 8: the scripted call.
+call_said() { setup s5 > /dev/null && rig_post() { echo "$said"; } && local said=$1 && shift && "$@"; }
+verdict_is 0 "1291: a call the rig started" call_said '{"call":"com.example.Talk","seconds":40}' call_on 40
+verdict_is 1 "1291: a call the rig refused is red" call_said '{"error":"no"}' call_on 40
+verdict_is 1 "1291: a call with no answer is red" call_said '' call_on 40
+verdict_is 0 "1291: a call the rig ended" call_said '{"call":"com.example.Talk","ended":true}' call_off
+verdict_is 1 "1291: the end of no call is red" call_said '{"call":"com.example.Talk"}' call_off
 event_moved() { setup s5 > /dev/null && rig_post() { echo "$said"; } && local said=$1 && event_at event-own 1795701600; }
 verdict_is 0 "1291: an event moved in the one account" event_moved '{"event":"event-own","accounts":1}'
 verdict_is 1 "1291: an event no account has is red" event_moved '{"event":"event-own","accounts":0}'

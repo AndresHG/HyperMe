@@ -198,6 +198,8 @@ tests="$tests remind_me_by_voice remind_me_of_it later_with_no_time_asks"
 tests="$tests put_off_comes_back_once a_due_time_by_voice_brings_it_back"
 # Slice 7, AC-30, in the same start: the rows of Settings. It starts with no open to-do.
 tests="$tests alert_settings"
+# Slice 8, AC-32, in the same start: a call, scripted (rig/call.rs). It starts with no open to-do.
+tests="$tests a_call_holds_todos"
 # Slice 2c-ii, last in that start: one starts the app again twice, and AC-9 goes on to the next two
 # workdays. Then AC-11, in a start of its own (`giveway`): a card and a Draft that give way.
 tests="$tests an_alert_outlives_a_restart morning_card_counts_as_the_alert"
@@ -7519,6 +7521,77 @@ alert_settings() {
   clear_pill
   report "$t" "$why"
 }
+# --- Spec 1291 slice 8: quiet in a call -----------------------------------------------------------
+CALL_APP=com.example.Talk
+# call_on <s>: another app has used the microphone for that many seconds; call_off: it lets go now.
+call_on() { rig_post "/rig/call/start/$CALL_APP/$1" | jq -e --argjson s "$1" '.seconds == $s' > /dev/null 2>&1; }
+call_off() { rig_post "/rig/call/end/$CALL_APP" | jq -e '.ended == true' > /dev/null 2>&1; }
+# AC-32 (R-60). A call holds a to-do and a reminder, with Hyper's mark lit, while a meeting comes at
+# its time, alone; the end of the call brings both in one alert. A second one starts with an alert up,
+# which goes, and is back an hour after its moment with the call still on. A third ends with the screen
+# locked: its to-do is there on the unlock. What is no call at all is alerts::what_is_a_call's.
+a_call_holds_todos() {
+  local t=a_call_holds_todos why due start held asked lit board ended up cut=no waits hour quiet locked back saw
+  remind_begin
+  due=$(alert_due 12)
+  start=$((due - 240))
+  why=$(alert_task "Send forms" "$due"; alert_put_off "Pack bag" $((due - 480)); alert_meeting "Board" "$start")
+  if [ -z "$why" ] && ! call_on 40; then why="the rig did not start the call"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Send forms"; held=$saw
+    alert_at $((due - 478)) "Pack bag"; asked=$saw
+    lit=$(ring_lit)
+    alert_at $((start - 118)) "Board"; board=$saw
+    clear_pill
+    until_n 5 alert_down "Board"
+    call_off || why="the rig did not end the call"
+    ended=$(alert_reads "Send forms")
+    clear_pill
+    until_n 5 alert_down "Send forms"
+    due=$(alert_due 5)
+    why="$why$(alert_put_off "Call Ana" "$due")"
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Call Ana"; up=$saw
+    call_on 40 || why="the rig did not start the second call"
+    until_n 5 alert_down "Call Ana" && cut=yes
+    alert_at $((due + 3480)) "Call Ana"; waits=$saw
+    alert_at $((due + 3690)) "Call Ana"; hour=$saw
+    clear_pill
+    call_off || why="${why}the rig did not end the second call"
+    due=$(alert_due 3)
+    why="$why$(alert_put_off "Water palm" "$due")"
+  fi
+  if [ -z "$why" ] && ! call_on 40; then why="the rig did not start the third call"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Water palm"; quiet=$saw
+    presence locked
+    call_off || why="the rig did not end the third call"
+    locked=$(alert_reads "Water palm")
+    presence unlocked
+    back=$(alert_reads "Water palm")
+  fi
+  [ -n "$why" ] || why=$(alert_verdict \
+      "in a call, 10 minutes before" nothing "$held" \
+      "in a call, a reminder" nothing "$asked" \
+      "in a call, a meeting" "Board in 2 min" "$board" \
+      "the call over" "2 to-dos" "$ended" \
+      "the call over, the reminder too" "Pack bag" "$ended" \
+      "before the second call" "Call Ana" "$up" \
+      "58 minutes held" nothing "$waits" \
+      "an hour held, the call still on" "Call Ana" "$hour" \
+      "in the third call" nothing "$quiet" \
+      "the call over, the screen locked" nothing "$locked" \
+      "on the unlock" "Water palm" "$back"
+    state_verdict "Hyper's mark in a call" true "$lit" \
+      "the meeting's card names a to-do" no "$(says "$board" "Also:")" \
+      "the card that was up goes with the second call" yes "$cut")
+  # As the tests after this one need them, whatever happened.
+  call_off
+  presence unlocked
+  clear_pill
+  report "$t" "$why"
+}
 # hyper_menu <name> <title>: Hyper's menu opened with a real click and that item pressed. Prints why
 # not, with the menu closed again: an open one holds the app's main thread.
 hyper_menu() {
@@ -8804,6 +8877,7 @@ start_of() {
     an_alert_outlives_a_restart | morning_card_counts_as_the_alert) echo cards ;;
     an_alert_never_covers_an_answer | a_join_passes_a_draft_and_no_word_is_lost) echo giveway ;;
     alert_settings) echo cards ;;
+    a_call_holds_todos) echo cards ;;
     pause_alerts) echo pause ;;
     calendar_reminder_alerts) echo calendar ;;
     put_off_from_home | put_off_to_a_chosen_day | put_off_from_the_panel) echo cards ;;
