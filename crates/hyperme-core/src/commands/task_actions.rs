@@ -441,7 +441,10 @@ fn read_reminder(words: &str, iso: Option<&str>, heard: &Heard<'_>) -> Remind {
         Ok(reminder) => Remind::At(reminder),
         Err(NoReminder::NotRead) => iso
             .and_then(parse_iso)
-            .map(|(date, time)| Reminder::on(date, time, heard.zone))
+            .map(|(date, time)| {
+                let time = time.unwrap_or_else(remind::day_hour);
+                Reminder::on(date, Some(time), heard.zone)
+            })
             .filter(|reminder| reminder.instant() > heard.now)
             .map_or(Remind::Ask { past: false }, Remind::At),
         Err(no) => Remind::Ask {

@@ -1044,6 +1044,11 @@ async fn remind_me_to_adds_a_task_put_off() {
             five,
         ),
         (
+            "recuérdame a las 5: llamar a Ana",
+            json!({"remind": "a las 5", "remind_iso": "2026-11-27T05:00"}),
+            five,
+        ),
+        (
             "remind me on Thursday to call Ana at 5",
             json!({"remind": "on Thursday", "remind_iso": "2026-12-03", "due": "at 5",
                    "due_iso": "2026-12-03T17:00"}),

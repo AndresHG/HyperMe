@@ -6,7 +6,7 @@
 //! reminder adds is here: "tonight", "next week", an hour for a day that has none, and what
 //! happens with a time already past.
 
-use time::{SignedDuration, UtcDateTime};
+use time::{SignedDuration, Time, UtcDateTime};
 
 use super::dates::{self, Reading};
 use super::event;
@@ -80,7 +80,7 @@ pub fn read(
     zone: &dyn Zone,
     rules: &DayRules,
 ) -> Result<Reminder, NoReminder> {
-    let words = dates::tokens(words).join(" ");
+    let words = spoken(words).join(" ");
     if OPEN.contains(&words.as_str()) {
         return Err(NoReminder::Open);
     }
@@ -109,7 +109,10 @@ pub fn read(
         if part.is_some() {
             past = NoReminder::Open;
         }
-        let hour = part.map_or("at 9", |(_, hour)| hour);
+        let hour = match part {
+            Some((_, hour)) => (*hour).to_owned(),
+            None => format!("at {}", event::clock_text(day_hour())),
+        };
         said = resolve(&format!("{words} {hour}")).ok_or(NoReminder::NotRead)?;
     }
     let reminder = Reminder::on(said.date, said.time, zone);
@@ -118,6 +121,11 @@ pub fn read(
     } else {
         Err(past)
     }
+}
+
+/// The hour of a day given with none, read here or by the model: 9:00 (R-22).
+pub(super) fn day_hour() -> Time {
+    Time::from_hms(9, 0, 0).expect("valid time")
 }
 
 /// "in 30 minutes", "en media hora", "dentro de 2 horas".
@@ -202,15 +210,21 @@ const IT: [&str; 13] = [
     "recuerdamela",
 ];
 
+/// The words of `text`, with no colon left on one: "recuérdame: llamar a Ana".
+fn spoken(text: &str) -> Vec<String> {
+    let bare = |word: String| word.trim_matches(':').to_owned();
+    dates::tokens(text).into_iter().map(bare).collect()
+}
+
 /// Whether the command `said` asks for a reminder.
 pub(super) fn asked(said: &str) -> bool {
-    let said = dates::tokens(said).join(" ");
+    let said = spoken(said).join(" ");
     ASKS.iter().any(|phrase| has(&said, phrase))
 }
 
 /// Whether the command ends in "later" (R-44), which a model may leave out of what it fills.
 pub(super) fn ends_open(said: &str) -> bool {
-    let said = dates::tokens(said).join(" ");
+    let said = spoken(said).join(" ");
     OPEN.iter()
         .any(|later| said.ends_with(&format!(" {later}")))
 }
@@ -218,7 +232,7 @@ pub(super) fn ends_open(said: &str) -> bool {
 /// Whether `words`, a date in the command `said`, is a deadline there: the word that says so is
 /// their first or up to two before them. "Un recordatorio para el viernes" is none.
 pub(super) fn is_deadline(words: &str, said: &str) -> bool {
-    let (words, said) = (dates::tokens(words), dates::tokens(said));
+    let (words, said) = (spoken(words), spoken(said));
     let Some(at) = said
         .windows(words.len().max(1))
         .position(|window| window == &words[..])
@@ -236,13 +250,13 @@ pub(super) fn is_deadline(words: &str, said: &str) -> bool {
 /// Whether every word of `words` is in `said`, in any place: "tomorrow at 5" is, in "remind me
 /// tomorrow to call Ana at 5".
 pub(super) fn all_in(words: &str, said: &str) -> bool {
-    let said = dates::tokens(said);
-    dates::tokens(words).iter().all(|word| said.contains(word))
+    let said = spoken(said);
+    spoken(words).iter().all(|word| said.contains(word))
 }
 
 /// Whether `name` is "it", and names no to-do.
 pub(super) fn is_it(name: &str) -> bool {
-    IT.contains(&dates::tokens(name).join(" ").as_str())
+    IT.contains(&spoken(name).join(" ").as_str())
 }
 
 /// One line of "Remind me later" (R-20).
