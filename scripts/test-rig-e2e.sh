@@ -1369,6 +1369,14 @@ if [ "$got" = "home_opens_once first_loose|esc_ends_a_stalled_dictation second_l
 else
   fail "1496 AC-2: a test with no start of its own stays with the start before it (got: $got)"
 fi
+# The line scripts/rig-e2e.sh writes in a half's report, which the ledger reads (rig-ledger.sh).
+# shellcheck disable=SC2016 # the line of the script, as it is written there
+if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 2" ] \
+  && grep -qxF 'if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi' "$root/scripts/rig-e2e.sh"; then
+  pass "1496 AC-3: a half's report says which part of the run it is"
+else
+  fail "1496 AC-3: a half's report says which part of the run it is"
+fi
 # What the end of a whole run checks of every start, each half checks of its own.
 ends=$(echo "$both" | grep -oE '[a-z_]*saw_nothing_forbidden' | command paste -sd ' ' -)
 if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden" ] \

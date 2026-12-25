@@ -173,7 +173,7 @@ fi
 
 # AC-3: in the evidence upload's paths.
 evidence=$(awk '/^      - name: Keep the run.s evidence/ { s = 1; next } s && /^      - / { exit } s' "$wf")
-for f in 'e2e/data/google-calls.jsonl' 'e2e/packets.txt' 'e2e/tcpdump.err'; do
+for f in 'e2e/data/google-calls.jsonl' 'e2e/*/data/google-calls.jsonl' 'e2e/packets.txt' 'e2e/tcpdump.err'; do
   if printf '%s\n' "$evidence" | grep -qF -- "\${{ runner.temp }}/$f"; then
     ok "AC-3 the evidence keeps $f"
   else

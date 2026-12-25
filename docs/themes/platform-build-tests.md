@@ -557,8 +557,10 @@ What read the whole run is read in each half: its Google record, its Keychain co
 the tools the app started. The first half's check is `the_first_half_saw_nothing_forbidden`, the
 second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
 A lost half is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of2` and
-`rig-reports-e2e-2of2`: download each into `<reports>/e2e-1of2` and `<reports>/e2e-2of2` for
-`rig-ledger.sh --reports <reports>`, which fails every end-to-end test when only one is there.
+`rig-reports-e2e-2of2`: download each into a folder of its own under `<reports>` (as `gh run download`
+does) for `rig-ledger.sh --reports <reports>`. Each report says its half in its second line
+(`# part 1 of 2`), so whatever the folders are called, every end-to-end test fails when one half is
+missing, or when a report and its folder name different halves.
 
 Of the 11 December hands-on steps:
 - M-14 is proven for the test copy;

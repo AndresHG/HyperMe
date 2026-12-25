@@ -33,9 +33,11 @@
 #                      `not ok <case>` or `ok <case> # SKIP` (or `# TODO`: not run), and
 #                      `# exit <code>` last
 #
-# A run cut in parts leaves one folder per part, `<name>-<k>of<n>`, each with a <name>.tap whose
-# first line is `# <name>` (e2e-1of2 and e2e-2of2; issue 1496). A part that is not there, for the
-# commit asked for, makes the whole run a failed one.
+# A run cut in parts leaves one folder per part, each with a <name>.tap whose first line is
+# `# <name>` and whose second is `# part <k> of <n>` (issue 1496). Without that line the folder's
+# name says the part, `<name>-<k>of<n>` (e2e-1of2), with or without the artifact's `rig-reports-`
+# before it. A part that is not there, for the commit asked for, makes the whole run a failed one,
+# and so does a report whose line and folder name different parts. With neither, a run is whole.
 #
 # --from-ci <sha> downloads the `rig-reports-<runner>` artifacts of the newest finished CI run of
 # that commit (a pull request's head, or a commit of master) into target/rig-reports-ci/<sha>/,
@@ -523,6 +525,13 @@ def read_tap(path, runner, where, res):
             res.add(prefix + "::" + case, runner, status, where)
 
 
+def part_line(path):
+    """(name, k, n) of a .tap whose first lines are `# <name>` and `# part <k> of <n>`, or None."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        m = re.match(r"# (.+)\n# part (\d+) of (\d+)\n", f.read())
+    return (m.group(1).strip(), int(m.group(2)), int(m.group(3))) if m else None
+
+
 def gather(reports, want, root):
     res = Results()
     if not os.path.isdir(reports):
@@ -542,11 +551,18 @@ def gather(reports, want, root):
         if hit:  # the folder ran on a merge commit made from the commit asked for
             where += f", the merge commit of {short(commits[hit])}"
             res.merges.add(tested)
-        part = re.fullmatch(r"(.+)-(\d+)of(\d+)", runner)
-        if part and hit is not None:
-            there = parts.setdefault((part.group(1), int(part.group(3))), set())
-            if os.path.isfile(os.path.join(folder, part.group(1) + ".tap")):
-                there.add(int(part.group(2)))
+        named = re.fullmatch(r"(?:rig-reports-)?(.+)-(\d+)of(\d+)", runner)
+        if hit is not None:
+            said = [p for p in (part_line(os.path.join(folder, f)) for f in sorted(os.listdir(folder)) if f.endswith(".tap")) if p]
+            for name, k, n in said:
+                parts.setdefault((name, n), set()).add(k)
+                if named and named.groups() != (name, str(k), str(n)):
+                    res.add(name + "::(script)", runner, "failed",
+                            f"{where}, the report says part {k} of {n}, its folder {runner}")
+            if named and not said:
+                there = parts.setdefault((named.group(1), int(named.group(3))), set())
+                if os.path.isfile(os.path.join(folder, named.group(1) + ".tap")):
+                    there.add(int(named.group(2)))
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
             if name in ("commit", "run") or not os.path.isfile(path):

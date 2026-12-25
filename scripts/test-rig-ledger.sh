@@ -1195,10 +1195,11 @@ P="$work/parts"
 mkdir -p "$P/specs/5-parts"
 # shellcheck disable=SC2016 # the backquotes are the spec's own
 printf -- '- **AC-1** In the first half. `[check: e2e::in_one]`\n- **AC-2** In the second. `[check: e2e::in_two]`\n- **AC-3** All. `[check: e2e::*]`\n' > "$P/specs/5-parts/spec.md"
-part() { # <folder> <commit> <test, or empty for a run lost before its report>
+part() { # <folder> <commit> <test, or empty for a run lost before its report> [<the report's part line>]
   mkdir -p "$P/reports/$1"
   echo "$2" > "$P/reports/$1/commit"
-  if [ -n "$3" ]; then printf '# e2e\nok %s\n# exit 0\n' "$3" > "$P/reports/$1/e2e.tap"; fi
+  if [ -n "$3" ]; then printf '# e2e\n%sok %s\n# exit 0\n' "${4:+$4
+}" "$3" > "$P/reports/$1/e2e.tap"; fi
 }
 judge_parts() { sh "$ledger" --root "$P" --reports "$P/reports" --no-github --commit "$C" "$P/specs/5-parts" > "$P/out" 2>&1 || true; }
 part e2e-1of2 "$C" in_one
@@ -1216,6 +1217,34 @@ for lost in gone unwritten stale; do
   has "1496 AC-3 the second half's report $lost: the ledger says which half" "$P/out" "part 2 of 2 left no report"
   part e2e-2of2 "$C" ""
 done
+# The folder's name is not the only evidence: `gh run download` names it after the artifact, and a
+# person may name it anything. The report says its own part (scripts/rig-e2e.sh writes the line).
+# parts_are <case> <passed|failed> [<text the ledger must say>]: judges the folders made since the last.
+parts_are() {
+  judge_parts
+  expect "1496 AC-3 $1" "$P/out" AC-3 "$2"
+  if [ -n "${3:-}" ]; then has "1496 AC-3 $1: the ledger says why" "$P/out" "$3"; fi
+  rm -r "$P/reports"
+}
+rm -r "$P/reports"
+part rig-reports-e2e-1of2 "$C" in_one
+parts_are "one half alone, in the artifact's own folder name" failed "part 2 of 2 left no report"
+part e2e "$C" in_one "# part 1 of 2"
+parts_are "one half alone, in a folder named e2e" failed "part 2 of 2 left no report"
+part rig-reports-e2e-1of2 "$C" in_one "# part 1 of 2"
+part rig-reports-e2e-2of2 "$C" in_two "# part 2 of 2"
+parts_are "both halves, in the artifacts' own folder names" passed
+part one "$C" in_one "# part 1 of 2"
+part two "$C" in_two "# part 2 of 2"
+parts_are "both halves, in folders of any name" passed
+part e2e "$C" in_one "# part 1 of 2"
+part e2e "$C" in_two "# part 2 of 2"
+parts_are "the second half written over the first in one folder" failed "part 1 of 2 left no report"
+part e2e-1of2 "$C" in_one "# part 2 of 2"
+part e2e-2of2 "$C" in_two "# part 2 of 2"
+parts_are "a report and its folder that name different parts" failed "the report says part 2 of 2, its folder e2e-1of2"
+part local "$C" in_one
+parts_are "a whole run by hand, which names no part" passed
 
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed" >&2

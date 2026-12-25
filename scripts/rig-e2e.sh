@@ -13,7 +13,7 @@
 # own folders, speech and cleanup on loopback stand-ins, the Keychain in memory, one scripted key
 # press, and the stand-in Google connector with one account signed in (spec 975); the driver is
 # registered only under that scenario. A packet capture runs for the whole run (AC-32). Writes <work folder>/e2e.tap for
-# scripts/rig-ledger.sh (`# e2e`, one line per test, `# exit N` last), so its tests are named
+# scripts/rig-ledger.sh (`# e2e`, `# part <k> of 2` for a half, one line per test, `# exit N` last), so its tests are named
 # `e2e::<test>`, and prints the same lines. Exits non-zero when any test is not ok, or when a test
 # of the run, listed in scripts/rig-e2e-lib.sh, did not report exactly once (e2e_verdict). A test on
 # rig/awaiting-checks.txt was added red before the slice that makes it pass: it must report
@@ -76,6 +76,7 @@ baseline=0
 . "$root/scripts/rig-e2e-lib.sh"
 if [ $# -eq 3 ]; then tests=$(tests_of "$3") || exit 2; fi
 echo "# e2e" > "$tap"
+if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi
 
 trap 'stop; capture_stop' EXIT
 finish() {

@@ -6383,6 +6383,9 @@ half_of_start() {
     *) return 1 ;;
   esac
 }
+# part_line <half>: the line of a half's report that says so, for scripts/rig-ledger.sh, which fails
+# the run when the other half is not there. A whole run has no such line.
+part_line() { echo "# part $1 of $(echo "$halves" | wc -w | tr -d ' ')"; }
 # tests_of <half>: that half's tests, in the order of $tests. A test with no start of its own goes
 # with the start before it, which it runs in; the first half's end check comes last in it. Fails,
 # saying why, on a half that does not exist and on a start that is in none.
