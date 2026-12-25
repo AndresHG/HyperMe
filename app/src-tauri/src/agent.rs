@@ -27,6 +27,11 @@ use crate::runtime::{with_history, with_history_mut};
 pub(crate) const OFF: &str =
     "Hyper cannot go on with this chat: working things out is off, or has no model";
 
+/// A follow-up in a thread that read an account whose calendar is not on any more, or that is not
+/// known: what it holds could go to another account (R-19).
+const ANOTHER_ACCOUNT: &str =
+    "Hyper cannot go on with this chat: it read a calendar that is not on now";
+
 /// What a request runs with.
 struct Ready {
     setup: Setup<AnswersModel>,
@@ -50,6 +55,17 @@ fn ready(app: &AppHandle) -> Result<Ready, String> {
         connector,
         accounts,
     })
+}
+
+/// [`ready`], for `thread`: refused when it holds something of an account not in use.
+fn ready_for(app: &AppHandle, thread: i64) -> Result<Ready, String> {
+    let ready = ready(app)?;
+    let mark = with_history(app, |h| h.mark(thread))?;
+    if mark.read_only_from(ready.accounts.iter().map(|a| a.id.as_str())) {
+        Ok(ready)
+    } else {
+        Err(ANOTHER_ACCOUNT.to_owned())
+    }
 }
 
 /// Answers `question` with the agent, in its own `thread` or in a new one, as `chats::run_turn`
@@ -90,7 +106,7 @@ pub(crate) async fn answer(
         prices,
         connector,
         accounts,
-    } = match ready(app) {
+    } = match ready_for(app, thread) {
         Ok(ready) => ready,
         Err(message) => {
             pending.settled = true;

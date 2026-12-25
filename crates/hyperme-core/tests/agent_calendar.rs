@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use hyperme_core::agent::access::READ_LIMIT;
 use hyperme_core::agent::calendar::{Account, Calendar, Seen};
-use hyperme_core::agent::label::{Label, Used};
+use hyperme_core::agent::label::{Label, Mark, Used};
 use hyperme_core::agent::request::{MORE_THAN_ONE, Reply, Request, UNANSWERED, work_it_out};
 use hyperme_core::chat::{AnswerEvent, AnswerModel, Earlier, Message};
 use hyperme_core::commands::stages::Context;
@@ -365,6 +365,39 @@ async fn two_accounts_are_not_looked_at_yet() {
     assert!(model.sent().is_empty() && went.kept.is_empty() && went.steps.is_empty());
     for account in &went.accounts {
         assert!(account.caller.as_ref().unwrap().calls().is_empty());
+    }
+}
+
+/// R-19, R-22 (review of slice 6's design): a chat goes on only while every account it read is
+/// among those in use, so what one held never reaches another turned on after it. A new chat has
+/// read none; one whose accounts are not known does not go on.
+#[test]
+fn a_chat_does_not_go_on_with_another_account() {
+    let mark = |sources: Option<&[&str]>| Mark {
+        agent: true,
+        label: Label::Private,
+        sources: sources.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
+    };
+    type Row = (
+        Option<&'static [&'static str]>,
+        &'static [&'static str],
+        bool,
+    );
+    let rows: [Row; 6] = [
+        (Some(&[]), &["google:studio"], true),
+        (Some(&["google:studio"]), &["google:studio"], true),
+        (Some(&["google:personal"]), &["google:studio"], false),
+        (
+            Some(&["google:studio", "google:personal"]),
+            &["google:studio"],
+            false,
+        ),
+        (Some(&["google:studio"]), &[], false),
+        (None, &["google:studio"], false),
+    ];
+    for (sources, in_use, goes_on) in rows {
+        let read = mark(sources).read_only_from(in_use.iter().copied());
+        assert_eq!(read, goes_on, "{sources:?} with {in_use:?}");
     }
 }
 

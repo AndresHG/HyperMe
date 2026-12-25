@@ -42,6 +42,17 @@ pub struct Mark {
     pub sources: Option<Vec<String>>,
 }
 
+impl Mark {
+    /// Whether all that was read in the thread is known to come from `accounts` (R-19). An account
+    /// is told by the name the user gave it: signing in to another one under that name is not seen.
+    pub fn read_only_from<'a>(&self, accounts: impl IntoIterator<Item = &'a str>) -> bool {
+        let accounts: Vec<&str> = accounts.into_iter().collect();
+        self.sources
+            .as_ref()
+            .is_some_and(|read| read.iter().all(|id| accounts.contains(&id.as_str())))
+    }
+}
+
 /// An item an answer used (R-21), kept with the answer so its link lives as long.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Used {
