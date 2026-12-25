@@ -114,10 +114,14 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   ([#1191](https://github.com/AndresHG/hyperme/issues/1191)): the viewport is read at most once a
   frame; the day cards are built when the items change and each day's label is formatted once,
   never when a row is measured; the rows in view come from a binary search over their tops; a row
-  above the viewport whose measured height differs from its estimate scrolls by the difference, so
-  what is in view stays put (a small jump that comes back is left on a fast flick up, #1273); rows
-  sit on a `translateY`. Page checks count the reads and labels
+  above the viewport whose measured height differs from its estimate never moves what is in view;
+  rows sit on a `translateY`. The list never writes the scroll position while a scroll runs, as one
+  of the two is lost ([#1273](https://github.com/AndresHG/hyperme/issues/1273)): the difference
+  waits in `shift` until the scroll stops or nears the top. A row's estimate follows the list's
+  width (`lineLength`, from the row's columns and the body font): change it with either, so little
+  is left to correct. Page checks count the reads and labels
   (`history-scroll-*`), and a real trackpad flick runs it nightly (`live::history_flick_keeps_place`,
+  and `live::history_flick_reaches_top` for the list's start,
   `scripts/rig-live.sh` run 2f); keep them when changing the list.
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
