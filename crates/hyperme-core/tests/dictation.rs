@@ -2017,6 +2017,31 @@ async fn a_long_stall_never_fills_the_queue_the_keys_share() {
     }
 }
 
+/// #1481: Esc throws away the sound that waits, before the release and after it: once the network
+/// moves again, nothing of it is sent.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_sent_after_esc() {
+    for released in [false, true] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "words that never arrive");
+        speech.sends.lock().unwrap().push_back(ms(5000));
+        let cleanup = FakeCleanup::new(&log, "Never.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+        h.send(Event::KeyDown).await;
+        h.until(&Status::Recording).await;
+        live_frames(&h, 0, 100).await;
+        if released {
+            h.send(Event::KeyUp).await;
+            h.until(&Status::Transcribing).await;
+        }
+        h.send(Event::Esc).await;
+        h.until(&Status::Cancelled).await;
+        tokio::time::sleep(ms(20_000)).await;
+        assert_eq!(samples_sent(&log), 0, "{released}: {:?}", log.entries());
+        assert!(!log.has("finalize"), "{released}");
+    }
+}
+
 /// #1481 AC-1: Esc also ends a Retry whose saved audio is stuck on its way out.
 #[tokio::test(start_paused = true)]
 async fn esc_ends_a_retry_whose_send_never_returns() {

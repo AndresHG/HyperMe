@@ -249,8 +249,12 @@ async fn a_release_ends_a_stalled_dictation_with_its_audio_kept() {
     d.events.send(Event::KeyUp).await.unwrap();
     d.until(AT_ONCE, |s| *s == Status::Transcribing).await;
     assert!(d.mic_stopped() - released < AT_ONCE);
+    // Meanwhile a new dictation cannot start, and the pill says why.
+    d.events.send(Event::KeyDown).await.unwrap();
+    d.until(AT_ONCE, |s| *s == Status::StillWorking).await;
+    // It ends by itself, ten seconds after the send began to wait.
     let failed = d
-        .until(Duration::from_secs(20), |s| {
+        .until(Duration::from_secs(12), |s| {
             matches!(s, Status::Failed { .. })
         })
         .await;
@@ -260,6 +264,9 @@ async fn a_release_ends_a_stalled_dictation_with_its_audio_kept() {
     assert!(retry, "{message}");
     assert!(message.contains("the connection dropped"), "{message}");
     assert_eq!(*d.kept.lock().unwrap(), SECONDS * SECOND);
+    // And the next one starts.
+    d.events.send(Event::KeyDown).await.unwrap();
+    d.until(AT_ONCE, |s| *s == Status::Recording).await;
 }
 
 /// AC-1, AC-2: Esc stops the microphone at once and discards the dictation, as always.
