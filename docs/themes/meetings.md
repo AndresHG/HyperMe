@@ -27,6 +27,8 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - Tests use invented speech. Real meetings follow section 11 of the spec: only on the owner's Mac, no provider but Anthropic, totals only in public.
 - The sound never leaves the Mac, in any setting.
 - macOS does not say that system sound was refused (zeros, the same as silence), and not always that a side died: watch the frames that arrive.
+  A refused microphone it does say, also after a No to its question: `What::Refused`, and the meeting ends with `Fault::StreamsRefused`.
+- Dictated words are found by when the device captured each block, not by when it came; with no such moment a second more is left out.
 - A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
 - A reading is whole only when the recognizer took all the sound and ended by itself after it, within a time limit
   (`crates/hyperme-core/src/meeting_reader.rs`). The level of the sound cannot tell speech from keys, so a side with sound and no

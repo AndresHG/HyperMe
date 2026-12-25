@@ -2,12 +2,15 @@
 //! levels, nothing of what was said, and keeps no sound. By hand, and only on purpose:
 //!
 //!   cargo run --release -p hyperme-platform --example meeting_capture -- \
-//!       --open-the-microphone [--and-system-sound] [seconds]
+//!       --open-the-microphone [--and-system-sound] [--wait-for-a-late-answer] [seconds]
 //!
 //! **With no flag it does nothing.** The first time, macOS asks whether the terminal may use the
 //! microphone, and with the second flag whether it may record system sound; it is the terminal
 //! that gets the permission, not HyperMe. A terminal that does not say why it wants system sound
 //! may be refused with no question, which here is a side whose level is 0.
+//!
+//! `--wait-for-a-late-answer` stays for two minutes after the end, to answer the question about
+//! system sound then: whatever opens has to close at once, with no sound.
 //!
 //! "sound" next to "time" shows whether the rate is right: they should be as long as each other.
 
@@ -128,6 +131,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         closing.elapsed().as_millis(),
         capture.is_open()
     );
+    if has("--wait-for-a-late-answer") {
+        // macOS lets go of a start after 90 seconds, with or without an answer.
+        const LATE: Duration = Duration::from_secs(120);
+        println!("answer macOS's question now; this looks for {LATE:?}");
+        let mut was_open = capture.is_open();
+        while closing.elapsed() < LATE {
+            let since = closing.elapsed().as_millis();
+            for said in news.try_iter() {
+                match said.what {
+                    What::Sound { .. } => println!("{since} ms: WRONG, sound of {:?}", said.side),
+                    what => println!("{since} ms: {:?}: {what:?}", said.side),
+                }
+            }
+            if capture.is_open() != was_open {
+                was_open = !was_open;
+                println!("{since} ms: open: {was_open}");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        println!("at the end, open: {}", capture.is_open());
+    }
     Ok(())
 }
 

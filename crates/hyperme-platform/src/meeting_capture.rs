@@ -45,6 +45,8 @@ const HELD: Duration = Duration::from_secs(2);
 const BLOCKS: usize = 4096;
 /// Blocks further apart than this are not one piece. It is what the files allow too.
 const SLACK: Duration = Duration::from_millis(50);
+/// A block said to be captured longer ago than this has no moment that can be believed.
+const MOST_LATE: Duration = Duration::from_secs(10);
 /// How long dropping the capture waits for its streams to close.
 const TO_CLOSE: Duration = Duration::from_secs(2);
 /// How often closing a stream is tried, and how many streams of a side may have a wrong rate.
@@ -95,15 +97,18 @@ fn lasting(frames: usize, rate: u32) -> Duration {
     Duration::from_nanos(frames as u64 * 1_000_000_000 / u64::from(rate))
 }
 
-/// When a block came, and how many frames it has.
+/// A block that waits in a queue.
 #[derive(Default)]
 struct Block {
+    /// When its last frame was captured, or when it came if the system does not say (`timed`).
     came: AtomicU64,
+    timed: AtomicBool,
     frames: AtomicUsize,
 }
 
 /// One writer, one reader, no lock. The counts only grow; a place is a count modulo the length.
 struct Ring {
+    rate: u32,
     samples: Vec<AtomicU32>,
     samples_in: AtomicUsize,
     samples_out: AtomicUsize,
@@ -119,6 +124,7 @@ pub fn queue(rate: u32, flow: &Flow) -> (Feed, Ear) {
     let rate = rate.max(1);
     let samples = rate as usize * HELD.as_secs() as usize;
     let ring = Arc::new(Ring {
+        rate,
         samples: (0..samples).map(|_| AtomicU32::new(0)).collect(),
         samples_in: AtomicUsize::new(0),
         samples_out: AtomicUsize::new(0),
@@ -132,6 +138,7 @@ pub fn queue(rate: u32, flow: &Flow) -> (Feed, Ear) {
         rate,
         block: Vec::new(),
         came: At::ZERO,
+        timed: false,
     };
     (Feed(ring), ear)
 }
@@ -146,9 +153,10 @@ impl fmt::Debug for Feed {
 }
 
 impl Feed {
-    /// Takes a block that has just come, `channels` samples to a frame. For the audio thread: it
-    /// allocates nothing and waits for nothing. One thread at a time.
-    pub fn put(&self, came: At, data: &[f32], channels: usize) {
+    /// Takes a block that comes `now`, `channels` samples to a frame. `captured` is the moment of
+    /// its first frame, if the system says it: a Bluetooth microphone gives its sound late. For
+    /// the audio thread: it allocates nothing and waits for nothing. One thread at a time.
+    pub fn put(&self, now: At, captured: Option<At>, data: &[f32], channels: usize) {
         let ring = &*self.0;
         // First, and also for a block that is not kept: the stream runs.
         ring.flow.begin();
@@ -171,7 +179,12 @@ impl Feed {
                 .store(mono.to_bits(), Ordering::Relaxed);
         }
         let block = &ring.blocks[blocks_in % ring.blocks.len()];
+        let captured = captured
+            .map(|first| (first + lasting(frames, ring.rate)).min(now))
+            .filter(|last| now.saturating_sub(*last) <= MOST_LATE);
+        let came = captured.unwrap_or(now);
         block.came.store(came.as_nanos() as u64, Ordering::Relaxed);
+        block.timed.store(captured.is_some(), Ordering::Relaxed);
         block.frames.store(frames, Ordering::Relaxed);
         ring.samples_in
             .store(samples_in + frames, Ordering::Relaxed);
@@ -184,9 +197,10 @@ impl Feed {
 pub struct Ear {
     ring: Arc<Ring>,
     rate: u32,
-    /// The last block taken out, and when it came.
+    /// The last block taken out, and its [`Block::came`] and [`Block::timed`].
     block: Vec<f32>,
     came: At,
+    timed: bool,
 }
 
 impl fmt::Debug for Ear {
@@ -210,6 +224,7 @@ impl Ear {
         if until.is_some_and(|until| came > until) {
             return None;
         }
+        let timed = block.timed.load(Ordering::Relaxed);
         let frames = block.frames.load(Ordering::Relaxed);
         let samples_out = ring.samples_out.load(Ordering::Relaxed);
         self.block.clear();
@@ -221,6 +236,7 @@ impl Ear {
             .store(samples_out + frames, Ordering::Release);
         ring.blocks_out.store(blocks_out + 1, Ordering::Release);
         self.came = came;
+        self.timed = timed;
         Some(came.saturating_sub(lasting(frames, self.rate)))
     }
 }
@@ -237,11 +253,20 @@ impl fmt::Debug for IsOver {
 /// Why a stream did not open.
 #[derive(Debug)]
 pub enum NoStream {
-    /// The system refuses the microphone.
-    Refused,
     Failed(String),
     /// It failed, and what it had begun could not be stopped.
     StillRuns(String, IsOver),
+}
+
+/// Whether the system lets a side be heard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Allowed,
+    Refused,
+    /// The user has not answered the system's question, or will be asked by the next start.
+    Asked,
+    /// The system does not say. What the side gives is handed on as it is.
+    NotKnown,
 }
 
 /// The system's calls about streams.
@@ -251,6 +276,8 @@ pub trait Devices: Send + Sync + 'static {
 
     /// The clock of the whole meeting. It must not wait.
     fn now(&self) -> At;
+    /// It asks the user nothing.
+    fn access(&self, side: Side) -> Access;
     /// Opens the stream of a side and starts it. This may take as long as it wants. `flow`
     /// is for its [`queue`], and to be told once the stream cannot go on as it was opened.
     fn start(&self, side: Side, flow: &Flow) -> Result<(Self::Stream, Ear), NoStream>;
@@ -306,6 +333,14 @@ impl Pace {
     }
 }
 
+/// Sound with no holes.
+struct Piece {
+    from: At,
+    pcm: Vec<i16>,
+    /// Whether `from` is when it was captured, or only when it came.
+    timed: bool,
+}
+
 /// A stream that is open.
 struct Listening {
     ear: Ear,
@@ -329,25 +364,28 @@ impl Listening {
     }
 
     /// What came by `until`, or all of it, in as few pieces as it has no holes.
-    fn pieces(&mut self, until: Option<At>) -> Vec<(At, Vec<i16>)> {
-        let mut pieces: Vec<(At, Vec<i16>)> = Vec::new();
+    fn pieces(&mut self, until: Option<At>) -> Vec<Piece> {
+        let mut pieces: Vec<Piece> = Vec::new();
         while let Some(from) = self.ear.next(until) {
             let ear = &self.ear;
             self.off = self.pace.take(ear.came, ear.block.len(), ear.rate);
             if self.off.is_some() {
                 break;
             }
-            let joins = pieces
-                .last()
-                .is_some_and(|(at, pcm)| from.abs_diff(*at + length_of(pcm.len() as u64)) <= SLACK);
+            let timed = ear.timed;
+            let joins = pieces.last().is_some_and(|piece| {
+                let end = piece.from + length_of(piece.pcm.len() as u64);
+                piece.timed == timed && from.abs_diff(end) <= SLACK
+            });
             if !joins {
-                pieces.push((from, Vec::new()));
+                let pcm = Vec::new();
+                pieces.push(Piece { from, pcm, timed });
             }
-            if let Some((_, pcm)) = pieces.last_mut() {
-                self.resampler.push(&self.ear.block, pcm);
+            if let Some(piece) = pieces.last_mut() {
+                self.resampler.push(&self.ear.block, &mut piece.pcm);
             }
         }
-        pieces.retain(|(_, pcm)| !pcm.is_empty());
+        pieces.retain(|piece| !piece.pcm.is_empty());
         pieces
     }
 }
@@ -467,15 +505,16 @@ impl<D: Devices> Shared<D> {
                     start.on_trial = false;
                     call.wrong.remove(&side);
                 }
-                for (from, pcm) in pieces {
+                for piece in pieces {
                     if start.on_trial {
                         break;
                     }
+                    let Piece { from, pcm, timed } = piece;
                     if !own {
                         self.tell(meeting, side, What::Sound { from, pcm });
                         continue;
                     }
-                    for part in self.dictating.leave_out(from, pcm) {
+                    for part in self.dictating.leave_out(from, timed, pcm) {
                         self.tell(meeting, side, part);
                     }
                 }
@@ -575,12 +614,16 @@ impl<D: Devices> Owner<D> {
         if !self.is_wanted(&shared.state()) {
             return;
         }
-        let (mut stream, ear) = match shared.devices.start(self.side, &self.flow) {
+        let access = shared.devices.access(self.side);
+        if access == Access::Refused {
+            self.is_not_wanted_for(What::Refused);
+            return;
+        }
+        let (mut stream, mut ear) = match shared.devices.start(self.side, &self.flow) {
             Ok(started) => started,
             Err(why) => {
                 tracing::warn!("meeting: no stream of {:?}: {why:?}", self.side);
                 match why {
-                    NoStream::Refused => self.is_not_wanted_for(What::Refused),
                     // The owner tells it as lost when it ends, which is now.
                     NoStream::Failed(_) => {}
                     NoStream::StillRuns(_, is_over) => {
@@ -598,6 +641,11 @@ impl<D: Devices> Owner<D> {
         if let Some(stream) = state.streams.get_mut(&self.number) {
             stream.seen = true;
         }
+        if access == Access::Asked {
+            drop(state);
+            self.wait_for_the_answer(&mut ear);
+            state = shared.state();
+        }
         // Looked at and kept under the lock that `close` takes: an answer that comes late, or to
         // a start that is no longer the side's last, is closed with nothing read from it.
         let now = shared.devices.now();
@@ -606,7 +654,7 @@ impl<D: Devices> Owner<D> {
             .get_mut(&self.meeting)
             .filter(|call| call.lease.holds(now))
             .and_then(|call| call.sides.get_mut(&self.side))
-            .filter(|start| start.number == self.number);
+            .filter(|start| start.number == self.number && access != Access::Asked);
         if let Some(start) = mine {
             start.listening = Some(Listening::new(ear, self.flow.clone()));
             while self.is_wanted(&state) {
@@ -627,6 +675,26 @@ impl<D: Devices> Owner<D> {
             drop(stream);
         } else {
             self.outlast(&shared.devices.let_go(stream));
+        }
+    }
+
+    /// The system's question is on the screen, and nothing the stream gives is sound yet. After a
+    /// No the side is told as refused. After a yes this stream ends too, since one that began with
+    /// no permission may go on giving nothing: the side is lost, and the recorder asks again.
+    fn wait_for_the_answer(&self, ear: &mut Ear) {
+        let shared = &*self.shared;
+        loop {
+            match shared.devices.access(self.side) {
+                Access::Asked => {}
+                Access::Refused => return self.is_not_wanted_for(What::Refused),
+                Access::Allowed | Access::NotKnown => return,
+            }
+            while ear.next(None).is_some() {}
+            let state = shared.state();
+            if !self.is_wanted(&state) {
+                return;
+            }
+            drop(shared.changed.wait_timeout(state, shared.every));
         }
     }
 

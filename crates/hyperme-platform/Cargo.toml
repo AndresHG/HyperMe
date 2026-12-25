@@ -51,7 +51,7 @@ block2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSNotification", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSTimeZone", "NSUUID", "NSValue"] }
 # Core Audio's mute switch on the default output (output_mute.rs, #221), and system sound
 # (meeting_capture/macos.rs, #1293). Already in the tree through cpal, with the same features, MIT.
-objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-core-audio-types", "objc2-foundation"] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "HostTime", "block2", "dispatch2", "objc2", "objc2-core-audio-types", "objc2-foundation"] }
 # The buffers and the format of system sound (meeting_capture/macos.rs, #1293): types of the crate
 # above. Already in the tree at this version, through it and cpal; Zlib OR Apache-2.0 OR MIT.
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }

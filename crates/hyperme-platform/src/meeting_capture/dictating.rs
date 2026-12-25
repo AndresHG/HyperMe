@@ -23,6 +23,9 @@ use hyperme_core::traits::{Error, Microphone};
 pub(super) const LEAD: Duration = Duration::from_millis(200);
 /// And until this long after its end: a microphone gives its sound late, a Bluetooth one more.
 const TAIL: Duration = Duration::from_millis(300);
+/// The same for sound that only says when it came, not when it was captured: rather more silence
+/// than a dictated word.
+const TAIL_UNSURE: Duration = Duration::from_secs(1);
 /// How long after the longest dictation one with no end is over all the same. A provider that
 /// hangs may hold a real one past its length for a while.
 const NO_END: Duration = Duration::from_secs(30);
@@ -83,8 +86,9 @@ impl Dictating {
         self.0.recorded.load(Ordering::Relaxed)
     }
 
-    /// The samples of a dictation in a piece of `length` samples that begins at `from`.
-    fn dictated(&self, from: At, length: usize) -> Vec<Range<usize>> {
+    /// The samples of a dictation in a piece of `length` samples that begins at `from`. It lasts
+    /// `tail` longer than its microphone.
+    fn dictated(&self, from: At, length: usize, tail: Duration) -> Vec<Range<usize>> {
         let place = |at: At| {
             let samples = samples_in(at.saturating_sub(from));
             usize::try_from(samples).map_or(length, |samples| samples.min(length))
@@ -96,7 +100,7 @@ impl Dictating {
                 let span = &self.0.spans[i % KEPT];
                 let start = At::from_nanos(span.from.load(Ordering::Relaxed));
                 let end = At::from_nanos(span.to.load(Ordering::Relaxed));
-                place(start.saturating_sub(LEAD))..place(end + TAIL)
+                place(start.saturating_sub(LEAD))..place(end + tail)
             })
             .filter(|range| !range.is_empty())
             .collect();
@@ -105,12 +109,13 @@ impl Dictating {
     }
 
     /// A piece of the user's own side with what was dictated left out of it (R-23), by the moment
-    /// each sample was made.
-    pub(super) fn leave_out(&self, from: At, mut pcm: Vec<i16>) -> Vec<What> {
+    /// each sample was made. `timed` says whether `from` is that moment, or only when it came.
+    pub(super) fn leave_out(&self, from: At, timed: bool, mut pcm: Vec<i16>) -> Vec<What> {
         let at = |place: usize| from + length_of(place as u64);
+        let tail = if timed { TAIL } else { TAIL_UNSURE };
         let mut parts = Vec::new();
         let mut done = 0;
-        for range in self.dictated(from, pcm.len()) {
+        for range in self.dictated(from, pcm.len(), tail) {
             if range.end <= done {
                 continue;
             }
@@ -316,7 +321,7 @@ mod tests {
     /// The moments, in ms, that are silent on the user's side between 0 and 1000 seconds.
     fn silent(dictating: &Dictating) -> Vec<(u128, u128)> {
         let samples = samples_in(ms(1_000_000)) as usize;
-        let ranges = dictating.dictated(ms(0), samples);
+        let ranges = dictating.dictated(ms(0), samples, TAIL);
         let at = |place: usize| length_of(place as u64).as_millis();
         ranges.iter().map(|r| (at(r.start), at(r.end))).collect()
     }
@@ -382,10 +387,10 @@ mod tests {
         let pcm = |range: Range<i16>| range.collect::<Vec<i16>>();
         let sound = |from, pcm| What::Sound { from, pcm };
         assert_eq!(
-            dictating.leave_out(ms(0), pcm(0..1_600)),
+            dictating.leave_out(ms(0), true, pcm(0..1_600)),
             [sound(ms(0), pcm(0..1_600))]
         );
-        let parts = dictating.leave_out(ms(700), pcm(0..20_000));
+        let parts = dictating.leave_out(ms(700), true, pcm(0..20_000));
         let dictated = [(800, 600 * 16), (1_400, 300 * 16)].map(|(from, samples)| What::Dictated {
             from: ms(from),
             samples,
