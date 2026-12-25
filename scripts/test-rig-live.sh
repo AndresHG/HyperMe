@@ -1718,24 +1718,51 @@ status_is 3 "#1251: a Draft that opened before Hyper moved is not measured" foll
 status_is 3 "#1251: a Draft that opened once the panel had followed is not measured" follows 302 hyper_moved,place,closed,draft
 status_is 3 "#1251: no Draft is not measured" follows 302 hyper_moved,closed
 status_is 3 "#1251: an old place centred on Hyper's new one is not measured" follows 302 hyper_moved,closed,draft 302
-# AC-13: 20 opens a side, the first apart.
-opens() { # <file> <first> <each of the rest> [<how many>]
-  local n
-  echo "$2" > "$scratch/$1"
-  for ((n = 2; n <= ${4:-20}; n++)); do echo "$3" >> "$scratch/$1"; done
+# AC-13: every start's opens in a file of its own, its first one apart.
+opens() { # <web|native> <first of each start> <each of the rest, by turns...>
+  local side=$1 first=$2 s n
+  shift 2
+  for ((s = 1; s <= OPEN_MS_STARTS; s++)); do
+    echo "$first" > "$scratch/open-ms-$side-$s.tsv"
+    for ((n = 0; n < OPEN_MS_OPENS; n++)); do
+      set -- "$@" "$1"
+      echo "$1" >> "$scratch/open-ms-$side-$s.tsv"
+      shift
+    done
+  done
 }
-open_case() { status_is "$1" "$2" panel_open_verdict "$scratch/web.tsv" "$scratch/native.tsv"; }
-opens web.tsv 596.0 56.0
-opens native.tsv 80.0 20.5
-open_case 0 "AC-13: the native panel no slower than the web one"
-opens native.tsv 80.0 56.1
-open_case 1 "AC-13: a slower median is red"
-opens native.tsv 600.0 20.5
-open_case 1 "AC-13: a slower first open is red"
-opens native.tsv 80.0 20.5 19
-open_case 3 "AC-13: an open that was not timed is not measured"
-rm "$scratch/native.tsv"
-open_case 3 "AC-13: no times are not measured"
+open_case() {
+  status_is "$1" "$2" panel_open_verdict "$scratch"
+  cp "$scratch/out" "$scratch/said"
+}
+says() { grep -qF "$1" "$scratch/said"; } # what the last open_case printed
+opens web 150.0 50.0 60.0
+opens native 120.0 45.0 55.0
+open_case 0 "AC-13: the native panel faster than the web one is green"
+opens native 120.0 66.6 76.6
+open_case 0 "AC-13: slower by less than a frame is green"
+expect 0 "AC-13: a green one prints both medians" says "ordinary opens, 60 each: web median 55.0 ms, native 71.6"
+expect 0 "AC-13: and the difference with its interval" says "native slower by 16.6 ms (95% interval "
+opens native 120.0 66.8 76.8
+open_case 1 "AC-13: slower by more than a frame is red"
+expect 0 "AC-13: a red one prints the difference too" says "native slower by 16.8 ms (95% interval "
+opens native 900.0 45.0 55.0
+open_case 0 "AC-13: a slow first open is not red"
+expect 0 "AC-13: a slow first open is printed" says "first opens, 6 each, not judged: web median 150.0 ms, native 900.0"
+opens native 120.0 45.0 55.0
+sed -i.bak '$d' "$scratch/open-ms-native-4.tsv"
+open_case 1 "AC-13: one open too few is red"
+expect 0 "AC-13: and names its start" says "native, start 4: 10 of 11 opens timed"
+opens native 120.0 45.0 55.0
+rm "$scratch/open-ms-native-6.tsv"
+open_case 1 "AC-13: a start with no times is red"
+opens native 120.0 45.0 55.0
+echo x >> "$scratch/open-ms-native-2.tsv"
+open_case 1 "AC-13: a time that is no number is red"
+enough_opens() { [ $((OPEN_MS_STARTS * OPEN_MS_OPENS)) -ge 60 ] && [ "$OPEN_MS_STARTS" -ge 6 ]; }
+expect 0 "AC-13 (the coordinator, 25 December 2026): at least 60 ordinary opens and 6 first ones a side" enough_opens
+open_order() { [ "$(for s in 1 2 3 4; do open_sides "$s"; done | paste -sd ' ' -)" = "web native native web web native native web" ]; }
+expect 0 "AC-13: the two panels take turns, and turns at going first" open_order
 printf 'click\t1000000\ndrawn panel\t21500000\ndrawn panel\t30000000\nclick\t40000000\nclick\t50000000\ndrawn panel\t60000000\n' > "$scratch/marks.tsv"
 marks_named() { # the names run 2g reads are the ones the app writes
   grep -qF 'DrawnMark.write("drawn panel"' "$here/crates/hyperme-platform/swift/HyperMeBubble/Sources/HyperMeBubble/QuickPanelController.swift" &&

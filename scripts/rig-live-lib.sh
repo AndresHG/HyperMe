@@ -1591,31 +1591,67 @@ open_times() {
     $1 == "click" { click = $2; open = 1 }
     $1 == mark && open { printf "%.1f\n", ($2 - click) / 1e6; open = 0 }'
 }
-# open_stats <times>: "<first> <median> <90th> <slowest> <timed after the first>", the first open
-# apart from the rest; fails with fewer than two.
-open_stats() {
-  sed 1d "$1" 2> /dev/null | sort -n | awk -v first="$(sed -n 1p "$1" 2> /dev/null)" '
-    { t[NR] = $1 }
-    END { if (NR == 0) exit 1; print first, t[int((NR - 1) * 0.5) + 1], t[int((NR - 1) * 0.9) + 1], t[NR], NR }'
-}
-# panel_open_verdict <web times> <native times>: AC-13, R-18: the native panel's first frame comes
-# no later after the click than the web panel's of the same run, at the median and on the first
-# open. Not measured when fewer than OPEN_MS_OPENS of either side's opens were timed: the first
-# one timed may then not be the first. Slice 7 takes the web panel away; its recorded numbers
-# (docs/results/) then stand in for the first side. Says both sides' numbers.
-OPEN_MS_OPENS=20
+# AC-13, R-18: OPEN_MS_STARTS starts of the app for each panel, each with its first open and then
+# OPEN_MS_OPENS ordinary ones. A block is one start, since a first open needs a fresh one.
+OPEN_MS_STARTS=6
+OPEN_MS_OPENS=10
+# One refresh of a 60 Hz display.
+OPEN_MS_MARGIN=16.7
+# open_sides <n>: the panels in the order of the nth pair of starts. They take turns, and turns at
+# going first, so a runner that slows down or speeds up favours neither.
+open_sides() { if [ $(($1 % 2)) = 1 ]; then echo web; echo native; else echo native; echo web; fi; }
+# panel_open_verdict <folder>: AC-13, from open-ms-<web|native>-<start>.tsv there (open_times). Red
+# when the native panel's ordinary opens are slower at the median by more than OPEN_MS_MARGIN, or
+# when an open is missing: a start short of one may have lost its first. The first opens are
+# reported, never judged: with six a side, two equal panels can differ by 114 to 153 ms (the
+# simulation of 25 December 2026). Always says both medians and their difference; the interval is
+# a bootstrap's, the opens drawn again 4000 times. Slice 7 takes the web panel away; its recorded
+# numbers (docs/results/) then stand in for the first side.
 panel_open_verdict() {
-  local side stats web="" native="" short=0 bad=0
-  for side in web native; do
-    if [ "$side" = web ]; then stats=$(open_stats "$1"); else stats=$(open_stats "$2"); fi
-    [ -z "$stats" ] || echo "$side: $(echo "$stats" | awk '{ printf "first %s ms, median %s, 90th %s, slowest %s, of %s more", $1, $2, $3, $4, $5 }')"
-    if [ "$(echo "$stats" | awk '{ print $5 + 1 }')" != "$OPEN_MS_OPENS" ]; then echo "$side: not measured: not all $OPEN_MS_OPENS opens were timed"; short=1; fi
-    if [ "$side" = web ]; then web=$stats; else native=$stats; fi
-  done
-  [ "$short" = 0 ] || return 3
-  if echo "$web $native" | awk '{ exit !($7 > $2) }'; then echo "the native panel's median is slower than the web panel's"; bad=1; fi
-  if echo "$web $native" | awk '{ exit !($6 > $1) }'; then echo "the native panel's first open is slower than the web panel's"; bad=1; fi
-  return "$bad"
+  python3 -I - "$1" "$OPEN_MS_STARTS" "$OPEN_MS_OPENS" "$OPEN_MS_MARGIN" << 'PY'
+import random, statistics, sys
+
+folder, starts, opens, margin = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+first, rest, short = {"web": [], "native": []}, {"web": [], "native": []}, False
+for side in first:
+    for start in range(1, starts + 1):
+        try:
+            with open(f"{folder}/open-ms-{side}-{start}.tsv") as f:
+                times = [float(line) for line in f]
+        except (OSError, ValueError):
+            times = []
+        if len(times) != opens + 1:
+            print(f"{side}, start {start}: {len(times)} of {opens + 1} opens timed")
+            short = True
+            continue
+        first[side].append(times[0])
+        rest[side] += times[1:]
+draw = random.Random(1)
+
+
+def say(what, times):
+    web, native = times["web"], times["native"]
+    if not web or not native:
+        print(f"{what}: nothing to compare")
+        return 0
+    median = statistics.median
+    slower = median(native) - median(web)
+    again = sorted(
+        median(draw.choices(native, k=len(native))) - median(draw.choices(web, k=len(web)))
+        for _ in range(4000))
+    count = f"{len(web)} each" if len(web) == len(native) else f"{len(web)} and {len(native)}"
+    what = what.replace("N each", count)
+    print(f"{what}: web median {median(web):.1f} ms, native {median(native):.1f}; native slower by "
+          f"{slower:.1f} ms (95% interval {again[99]:.1f} to {again[3899]:.1f})")
+    return slower
+
+
+slower = say("ordinary opens, N each", rest)
+say("first opens, N each, not judged", first)
+if slower > margin:
+    print(f"the native panel is slower by more than one frame ({margin} ms)")
+sys.exit(1 if short or slower > margin else 0)
+PY
 }
 
 # PANEL_LOOK_PERMILLE: the panel's own limit, about a row's icon, since what changes with the day is
