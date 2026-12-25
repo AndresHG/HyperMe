@@ -144,6 +144,13 @@ fn a_clear_name_is_a_link() {
         &[],
     );
     check("knows ines", &["Inés"], "knows [[Inés Núñez|ines]]", &[]);
+    // The accent as a letter of its own, as macOS may write it.
+    check(
+        "knows Ine\u{301}s",
+        &["Inés"],
+        "knows [[Inés Núñez|Ine\u{301}s]]",
+        &[],
+    );
     check(
         "works with Sam",
         &["Sam"],
@@ -187,6 +194,19 @@ fn never_inside_a_longer_name() {
         "Ana, García and Acme's team",
         &["Ana García", "Acme"],
         "Ana, García and [[Acme]]'s team",
+        &[],
+    );
+    // A longer name beside the one given, and not over it: the model did not name it.
+    check(
+        "the Acme pilot began when Ana joined",
+        &["Ana"],
+        "the Acme pilot began when [[Ana Ruiz|Ana]] joined",
+        &[],
+    );
+    check(
+        "Ana runs the Acme pilot",
+        &["Ana"],
+        "[[Ana Ruiz|Ana]] runs the Acme pilot",
         &[],
     );
 }
@@ -498,6 +518,14 @@ fn what_a_page_is_called() {
         (broken.id.as_str(), broken.kind),
         ("organisations/Acme.md", Kind::Organisation)
     );
+    for (path, kind) in [
+        ("me.md", Kind::Me),
+        ("contexts/Acme pilot.md", Kind::Context),
+        ("meetings/Acme.md", Kind::Meeting),
+        ("people/Ana Ruiz.md", Kind::Person),
+    ] {
+        assert_eq!(Known::of(path, None).unwrap().kind, kind, "{path}");
+    }
 }
 
 /// AC-12: what was said once is on every page it concerns.
