@@ -966,4 +966,42 @@ mod tests {
             assert_eq!(apply(head, &add), Err(BrokenHeader), "{head}");
         }
     }
+
+    /// R-10: the lines from other pages go at the end of Now, below the user's own headings in it and
+    /// above the next part, with or without an empty line between.
+    #[test]
+    fn lines_from_other_pages_go_last_in_now() {
+        let now = "---\nid: k\ntype: person\n---\n## Now\n- plays chess ^faaaaaaaaa\n### Work\n- sells tea ^fbbbbbbbbb\n";
+        let line = "- knows [[Alex]] ^fccccccccc";
+        let new = edit("fccccccccc", None, at(Section::Others, line));
+        assert_eq!(
+            applied(&format!("{now}## Notes\n- mine\n"), &new),
+            format!("{now}\n### From other pages\n{line}\n## Notes\n- mine\n")
+        );
+    }
+
+    /// AC-10: a heading made above History is kept as it was put there, from the start of its line.
+    #[test]
+    fn a_heading_made_above_history() {
+        let text = "---\nid: k\ntype: person\n---\nmine\n\n## History\n- plays chess ^faaaaaaaaa\n";
+        let new = edit("f0q7r4c9ze", None, at(Section::Now, ADDED));
+        let made = made_heading(text, &new).unwrap();
+        assert_eq!(made.to.as_deref(), Some("## Now\n\n"));
+    }
+
+    /// AC-10: the heading of the lines from other pages is not the user's text; one of theirs is.
+    #[test]
+    fn own_text_has_only_their_headings() {
+        let text = "## Now\n### From other pages\n- plays chess ^faaaaaaaaa\n### Work\n";
+        assert_eq!(own_text(text), "### Work");
+    }
+
+    /// R-16: notes are of the line they are under, not of another in the same part.
+    #[test]
+    fn notes_are_of_the_line_above_them() {
+        let (one, two) = ("- plays chess ^faaaaaaaaa", "- sells tea ^fbbbbbbbbb");
+        let text = format!("## Now\n{one}\n{two}\n  on Mondays\n");
+        let noted = [one, two].map(|line| has_notes(&text, &at(Section::Now, line).unwrap()));
+        assert_eq!(noted, [false, true]);
+    }
 }
