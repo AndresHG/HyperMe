@@ -6,6 +6,12 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Esc after you release the key can be undone: for 3 seconds the pill says "Cancelled · Undo", and a
+  click brings the dictation back. If you don't click, it stays in History as cancelled, and Retry
+  there gives you the words (#1486).
+
 ### Changed
 
 - The quick panel (a click on Hyper, or ⌥Space) is a native Mac panel. It moves with Hyper when you

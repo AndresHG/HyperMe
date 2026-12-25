@@ -600,6 +600,12 @@ pub fn keep_pasting() -> Duration {
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
 static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// #1486: while on, the speech stand-in keeps a forced end of utterance waiting
+/// (`POST /rig/speech-hold/on`, `/off`), so a test can press Esc while the words are on their way.
+static SPEECH_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many of them wait now: the key is up and the app waits for its words.
+static SPEECH_HELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
@@ -621,6 +627,11 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
 ///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
+/// - `POST /rig/speech-hold/<on|off>` (#1486): the speech stand-in keeps its answers waiting, or
+///   gives them ([`SPEECH_HOLD`]). 202, `{"speech_held": <how many wait now>}`; `GET
+///   /rig/speech-hold` says the same, 200.
+/// - `POST /rig/esc` (#1486): an Esc for the dictation, sent where the key listener sends it. 202
+///   once sent; 503 before the app listens.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
@@ -665,6 +676,37 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
                 json!({"why": "no app yet"}).to_string(),
             )
         });
+    }
+    // #1486: Esc, while the words are on their way.
+    if line.starts_with("POST /rig/esc ") {
+        let sent = app.is_some_and(crate::runtime::rig_esc);
+        return Some(if sent {
+            ("202 Accepted", json!({"sent": "esc"}).to_string())
+        } else {
+            (
+                "503 Service Unavailable",
+                json!({"why": "no app yet"}).to_string(),
+            )
+        });
+    }
+    // #1486: the speech stand-in's answers wait from now on, or come ([`SPEECH_HOLD`]).
+    let held = || {
+        json!({"speech_held": SPEECH_HELD.load(std::sync::atomic::Ordering::SeqCst)}).to_string()
+    };
+    if line.starts_with("GET /rig/speech-hold ") {
+        return Some(("200 OK", held()));
+    }
+    if let Some(on) = line
+        .strip_prefix("POST /rig/speech-hold/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        SPEECH_HOLD.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", held()));
     }
     // #1086: one account's key unreadable from now on, as a locked keychain would leave it
     // (`keychain::fail_reads_of`), so a test reaches "Commands could not start". 202 once set.
@@ -1575,6 +1617,14 @@ mod stand_ins {
             }
             Some("ForceEndOfUtterance") => {
                 tokio::time::sleep(std::time::Duration::from_millis(speech.delay_ms)).await;
+                // #1486: until the test lets the words come.
+                if super::SPEECH_HOLD.load(std::sync::atomic::Ordering::SeqCst) {
+                    super::SPEECH_HELD.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    while super::SPEECH_HOLD.load(std::sync::atomic::Ordering::SeqCst) {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    super::SPEECH_HELD.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                }
                 if fault.load(std::sync::atomic::Ordering::SeqCst) {
                     return vec![json!({"message": "Error", "type": "internal_error",
                         "reason": "the rig's speech fault is on"})];
@@ -2961,6 +3011,26 @@ reasoning = ["off"]
         assert_eq!(body, r#"{"speech_fails":false}"#);
         assert!(!SPEECH_FAULT.load(std::sync::atomic::Ordering::SeqCst));
         assert!(panel_request(&post("/rig/speech-fault/maybe"), None).is_none());
+    }
+
+    /// #1486: `POST /rig/speech-hold/on` and `/off`, and how many answers wait; Esc needs the app.
+    #[test]
+    fn the_rig_holds_speech_until_let_go() {
+        let ask = |line: &str| {
+            panel_request(
+                &format!("{line} HTTP/1.1\r\ncontent-length: 0\r\n\r\n"),
+                None,
+            )
+        };
+        let (status, body) = ask("POST /rig/speech-hold/on").unwrap();
+        assert!(SPEECH_HOLD.load(std::sync::atomic::Ordering::SeqCst));
+        ask("POST /rig/speech-hold/off").unwrap();
+        assert!(!SPEECH_HOLD.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(status, "202 Accepted");
+        assert!(body.contains("speech_held"), "{body}");
+        assert_eq!(ask("GET /rig/speech-hold").unwrap().0, "200 OK");
+        assert!(ask("POST /rig/speech-hold/maybe").is_none());
+        assert_eq!(ask("POST /rig/esc").unwrap().0, "503 Service Unavailable");
     }
 
     /// Spec 1049 AC-7, through the app's own Speechmatics client: the stand-in answers its

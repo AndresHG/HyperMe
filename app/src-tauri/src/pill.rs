@@ -3,7 +3,7 @@
 //! hides the panel.
 
 use hyperme_core::config::{Config, ResolvedTask, Role};
-use hyperme_core::dictation::Status;
+use hyperme_core::dictation::{Status, UNDO_FOR};
 use hyperme_core::microphones::{Moved, Silent};
 use serde::Serialize;
 #[cfg(target_os = "macos")]
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "PillView")]
 pub struct View {
-    /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+    /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `undo`, `notice`, `error` or `retry`,
     /// `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
     /// and colour from it.
     pub kind: &'static str,
@@ -23,6 +23,10 @@ pub struct View {
     pub hide_after_ms: Option<u64>,
     /// A click retries the failed dictation (R-31).
     pub retry: bool,
+    /// A click gives back this dictation, cancelled a moment ago (#1486). Not for the page: the
+    /// click asks Rust.
+    #[serde(skip)]
+    pub undo: Option<i64>,
 }
 
 /// Whether the panel shows macOS's own shadow for this view (docs/DESIGN.md, "Windows"; the
@@ -52,6 +56,7 @@ fn show(kind: &'static str, label: &str, hide_after_ms: Option<u64>) -> Change {
         label: label.to_owned(),
         hide_after_ms,
         retry: false,
+        undo: None,
     })
 }
 
@@ -87,6 +92,14 @@ pub fn change_for(status: &Status) -> Change {
         Status::StillWorking => show("working", "Still working", None),
         // R-6: nothing pasted, and nothing to read; the pill just goes.
         Status::Cancelled => Change::Hide,
+        // #1486 AC-1.
+        Status::CancelledKept { id } => Change::Show(View {
+            kind: "undo",
+            label: "Cancelled · Undo".to_owned(),
+            hide_after_ms: Some(UNDO_FOR.as_millis() as u64),
+            retry: false,
+            undo: Some(*id),
+        }),
         // R-19 to R-21. The message already names the provider and never holds a key.
         Status::Failed {
             message,
@@ -101,6 +114,7 @@ pub fn change_for(status: &Status) -> Change {
             label: format!("{} · Retry", short(message)),
             hide_after_ms: None,
             retry: true,
+            undo: None,
         }),
         Status::Idle => Change::Keep,
         // Spec 151, R-22.
@@ -209,9 +223,10 @@ pub fn dictation_message(status: &Status) -> Option<View> {
 }
 
 /// Whether the provider fallback notice (spec 96, R-28) waits instead of showing: during a
-/// dictation, and while the sheet or a card is on the panel, which it would replace (issue 561).
+/// dictation, and while the sheet or a card is on the panel, which it would replace (issue 561),
+/// or a cancelled dictation can still be undone (#1486).
 pub fn notice_waits(busy: bool, kind: Option<&str>) -> bool {
-    busy || matches!(kind, Some("sheet" | "card"))
+    busy || matches!(kind, Some("sheet" | "card" | "undo"))
 }
 
 /// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
@@ -253,6 +268,7 @@ pub(crate) fn every_status() -> Vec<Status> {
             via: None,
         },
         Status::Cancelled,
+        Status::CancelledKept { id: 7 },
         Status::NothingHeard,
         Status::StillWorking,
         Status::SecureInput,
@@ -291,6 +307,7 @@ pub(crate) fn every_status() -> Vec<Status> {
             | Status::Pasting
             | Status::Done { .. }
             | Status::Cancelled
+            | Status::CancelledKept { .. }
             | Status::NothingHeard
             | Status::StillWorking
             | Status::SecureInput
@@ -2164,6 +2181,7 @@ pub fn moved_view(status: &Status, moved: &Moved) -> Option<View> {
         label: moved_line(moved, *status == Status::NothingHeard),
         hide_after_ms: Some(4000),
         retry: false,
+        undo: None,
     })
 }
 
@@ -2412,6 +2430,17 @@ mod tests {
             ("Not available in password fields", Some(2000))
         );
         assert_eq!(change_for(&Status::Cancelled), Change::Hide);
+        // #1486 AC-1: only a cancelled dictation that was kept offers Undo, by its id, for 3 s.
+        let undo = view(Status::CancelledKept { id: 7 });
+        assert_eq!(
+            (
+                undo.label.as_str(),
+                undo.hide_after_ms,
+                undo.undo,
+                undo.retry
+            ),
+            ("Cancelled · Undo", Some(3000), Some(7), false)
+        );
         assert_eq!(change_for(&Status::Idle), Change::Keep);
         assert_eq!(view(Status::StillWorking).label, "Still working");
     }
@@ -2562,6 +2591,7 @@ mod tests {
                 via: Some("Groq".into()),
             },
             Status::Cancelled,
+            Status::CancelledKept { id: 7 },
             Status::StillWorking,
             Status::Editing,
             Status::Edited { text: "x".into() },
@@ -2590,6 +2620,7 @@ mod tests {
         assert!(notice_waits(true, None));
         assert!(notice_waits(false, Some("sheet")));
         assert!(notice_waits(false, Some("card")));
+        assert!(notice_waits(false, Some("undo")));
         assert!(!notice_waits(false, None));
         assert!(!notice_waits(false, Some("idle")));
         assert!(!notice_waits(false, Some("done")));
@@ -4017,6 +4048,7 @@ mod draft_card_tests {
             label: String::new(),
             hide_after_ms: None,
             retry: false,
+            undo: None,
         }
     }
 

@@ -395,7 +395,7 @@ impl SqliteHistory {
         if !self.settings.enabled {
             let expired = self.ids(
                 "SELECT id FROM dictations WHERE state = 'done'
-                 OR (state = 'failed' AND finished_ms < ?1)",
+                 OR (state = 'failed' AND (finished_ms < ?1 OR kind = 'cancelled'))",
                 now - FAILED_KEPT_MS,
             )?;
             for id in expired {
@@ -412,10 +412,12 @@ impl SqliteHistory {
                 self.delete(id)?;
             }
         }
-        // Oldest first, dictations and threads alike (spec 271, R-19a), failed dictations last.
-        let mut order: Vec<(bool, i64, Oldest)> = {
+        // Cancelled dictations first (#1486 AC-11), failed ones last, and in between the rest,
+        // dictations and threads alike (spec 271, R-19a); each oldest first.
+        let mut order: Vec<(i64, i64, Oldest)> = {
             let mut query = Self::sql(self.db.prepare(
-                "SELECT state = 'failed', started_ms, id FROM dictations WHERE state != 'recording'",
+                "SELECT CASE WHEN state != 'failed' THEN 1 WHEN kind = 'cancelled' THEN 0 ELSE 2 END,
+                 started_ms, id FROM dictations WHERE state != 'recording'",
             ))?;
             let rows = Self::sql(query.query_map([], |r| {
                 Ok((r.get(0)?, r.get(1)?, Oldest::Dictation(r.get(2)?)))
@@ -425,9 +427,9 @@ impl SqliteHistory {
         order.extend(
             self.threads_by_age()?
                 .into_iter()
-                .map(|(ms, id)| (false, ms, Oldest::Thread(id))),
+                .map(|(ms, id)| (1, ms, Oldest::Thread(id))),
         );
-        order.sort_by_key(|(failed, ms, item)| (*failed, *ms, *item));
+        order.sort_by_key(|(rank, ms, item)| (*rank, *ms, *item));
         for (_, _, item) in order {
             if self.total_bytes()? <= self.settings.size_limit_bytes {
                 break;
@@ -724,10 +726,31 @@ impl History for SqliteHistory {
         self.finalize(id)?;
         let now = (self.now)();
         Self::sql(self.db.execute(
-            "UPDATE dictations SET state = 'failed', message = ?2, finished_ms = ?3 WHERE id = ?1",
+            // An Undo that failed is a failed dictation, no longer a cancelled one (#1486).
+            "UPDATE dictations SET state = 'failed', message = ?2, finished_ms = ?3,
+             kind = NULLIF(kind, 'cancelled') WHERE id = ?1",
             params![id, message, now],
         ))?;
         self.cleanup()
+    }
+
+    /// No clean-up here: it deletes cancelled dictations first, and this one can still be undone.
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        self.finalize(id)?;
+        let now = (self.now)();
+        Self::sql(self.db.execute(
+            "UPDATE dictations SET state = 'failed', message = 'Cancelled', finished_ms = ?2,
+             kind = 'cancelled' WHERE id = ?1",
+            params![id, now],
+        ))?;
+        Ok(())
+    }
+
+    fn undo_over(&mut self, id: DictationId) -> Result<(), Error> {
+        if self.settings.enabled {
+            return Ok(());
+        }
+        self.delete(id)
     }
 
     fn discard(&mut self, id: DictationId) -> Result<(), Error> {

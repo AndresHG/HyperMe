@@ -23,6 +23,12 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   (`core::audio::Notch`); with the output muted it plays only when nothing else does. A USB
   headset that is one device for microphone and output always reads as in use, so its countdown is
   silent while muting is on.
+- Esc after the key is released can be undone for 3 s, the way Wispr Flow does it (the owner,
+  25 December 2026; [#1486](https://github.com/AndresHG/hyperme/issues/1486)): spec 25, R-6. The
+  cancelled dictation has a slot of its own in the engine, so the menu's Retry never pastes it, and
+  Undo pastes only into the app it was dictated into, else it copies. In History it is a `failed`
+  row of `kind` 'cancelled', the first to go under the size limit. The engine ends the offer
+  3.5 s after the cancel, half a second after the pill, for a click on its last moment.
 - A long dictation waits a little longer for its cleaned text instead of being pasted raw (the
   owner, 22 December 2026, by button: "Esperar un poco más";
   [#1234](https://github.com/AndresHG/hyperme/issues/1234)): spec 25, R-12.

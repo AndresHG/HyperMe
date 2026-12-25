@@ -293,6 +293,16 @@ pub trait History {
     }
     /// The dictation failed; its audio stays for a retry.
     fn failed(&mut self, id: DictationId, message: &str) -> Result<(), Error>;
+    /// Cancelled once recording had ended (#1486): it is offered for Undo, so its audio stays,
+    /// and it is listed as cancelled.
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        self.failed(id, "Cancelled")
+    }
+    /// The Undo of a [`cancelled`](Self::cancelled) dictation is no longer offered. With history
+    /// off nothing is left behind.
+    fn undo_over(&mut self, _id: DictationId) -> Result<(), Error> {
+        Ok(())
+    }
     /// Cancelled, or nothing was heard: the dictation and its audio are deleted.
     fn discard(&mut self, id: DictationId) -> Result<(), Error>;
     /// The saved audio of a dictation, for a retry.

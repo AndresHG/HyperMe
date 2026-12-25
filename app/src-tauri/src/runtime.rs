@@ -686,6 +686,7 @@ fn sheet_shortcut(app: &AppHandle) {
                     label: ASK.to_owned(),
                     hide_after_ms: None,
                     retry: false,
+                    undo: None,
                 };
                 // The native panel's box already took the cursor (`ask_take_cursor`).
                 if sheet_still_shown(app, generation) && !crate::quick_panel::mac::enabled() {
@@ -746,6 +747,14 @@ pub fn rig_press(app: &AppHandle, hold: Duration) -> bool {
     };
     tauri::async_runtime::spawn(press_keys(events, vec![(Duration::ZERO, hold)], false));
     true
+}
+
+/// #1486: an Esc an end-to-end test asks for (`POST /rig/esc`), sent where the key listener sends
+/// it. False before the app listens.
+#[cfg(feature = "rig")]
+pub fn rig_esc(app: &AppHandle) -> bool {
+    let events = lock(app).events.clone();
+    events.is_some_and(|events| events.try_send(Event::Esc).is_ok())
 }
 
 /// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
@@ -2000,6 +2009,7 @@ fn show_card_as(
                 label: String::new(),
                 hide_after_ms: None,
                 retry: false,
+                undo: None,
             }),
         );
         // A card in the sheet's place (a command from the ask box): what was held while the
@@ -3331,6 +3341,7 @@ pub fn demo(app: &AppHandle, which: &str) {
             label: label.to_owned(),
             hide_after_ms: None,
             retry: false,
+            undo: None,
         },
     );
 }
@@ -4480,17 +4491,18 @@ pub fn pill_hands_free(app: AppHandle, stop: bool) {
     }
 }
 
-/// A click on the pill: Retry when it offers Retry (R-31); on the bead, Settings for now;
+/// A click on the pill: Retry when it offers Retry (R-31), or Undo (#1486); on the bead, Settings for now;
 /// nothing while hands-free, whose buttons have their own command; otherwise the state goes
 /// away.
 #[tauri::command]
 #[specta::specta]
 pub fn pill_clicked(app: AppHandle) {
-    let (retry, idle, locked, events) = {
+    let (retry, undo, idle, locked, events) = {
         let shared = lock(&app);
         let kind = shared.view.as_ref().map(|v| v.kind);
         (
             shared.view.as_ref().is_some_and(|v| v.retry),
+            shared.view.as_ref().and_then(|v| v.undo),
             // The bead, or its hover label (spec 391, R-3).
             crate::bubble::click_is_bead(kind),
             kind == Some("locked"),
@@ -4505,8 +4517,12 @@ pub fn pill_clicked(app: AppHandle) {
         return;
     }
     settle(&app);
-    if retry && let Some(events) = events {
-        let _ = events.try_send(Event::Retry(None));
+    let asked = match undo {
+        Some(id) => Some(Event::Undo(id)),
+        None => retry.then_some(Event::Retry(None)),
+    };
+    if let (Some(event), Some(events)) = (asked, events) {
+        let _ = events.try_send(event);
     }
 }
 
@@ -4544,6 +4560,7 @@ fn open_sheet(app: &AppHandle, in_box: bool) -> Option<u64> {
         label: String::new(),
         hide_after_ms: None,
         retry: false,
+        undo: None,
     };
     let generation = show_when(app, view, |shared| {
         !shared.busy && shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND)
@@ -4783,6 +4800,8 @@ fn follow_for_home(app: &AppHandle, status: &Status) {
             Status::Done { .. }
                 | Status::Copied { .. }
                 | Status::Failed { retry: true, .. }
+                // #1486: kept as cancelled.
+                | Status::CancelledKept { .. }
                 // Spec 151, R-28: an edit kept in the history.
                 | Status::Replaced { .. }
                 | Status::Edited { .. }
@@ -4987,6 +5006,14 @@ impl History for SharedHistory {
 
     fn failed(&mut self, id: DictationId, message: &str) -> Result<(), Error> {
         self.inner().store()?.failed(id, message)
+    }
+
+    fn cancelled(&mut self, id: DictationId) -> Result<(), Error> {
+        self.inner().store()?.cancelled(id)
+    }
+
+    fn undo_over(&mut self, id: DictationId) -> Result<(), Error> {
+        self.inner().store()?.undo_over(id)
     }
 
     fn discard(&mut self, id: DictationId) -> Result<(), Error> {
@@ -5512,6 +5539,7 @@ mod tests {
             label: "Mac mic silent · used headset".into(),
             hide_after_ms: Some(4000),
             retry: false,
+            undo: None,
         };
         let sheet = Some(crate::sheet_panel::KIND);
         let (on_sheet, _) = kept_words(sheet, &Change::Keep, Some(line()), &done, false, true);
