@@ -19,12 +19,13 @@ use hyperme_core::meeting_recorder::{Input, SignSeen, Told};
 use hyperme_core::meeting_sign::{Act, Held, Sign, notice, sign};
 use hyperme_core::meeting_store::MeetingId;
 use hyperme_platform::call_sense::macos::now;
-use hyperme_platform::meeting_sign::{self as window, LINE, icon_shows, on_main};
+use hyperme_platform::meeting_sign::{self as window, LINE, icon_shows, on_main, screens_asleep};
 use tauri::image::Image;
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
-use super::mac::{Meetings, delete, go_on, keep, stop};
+use super::Place;
+use super::mac::{Meetings, delete, go_on, keep, macos_asks, stop};
 use crate::permission_notice::mac::microphone_off;
 use crate::pill::{AlertView, Card, OwnCard};
 use crate::{icon, native_bubble};
@@ -156,6 +157,7 @@ fn show(app: &AppHandle) -> Option<SignSeen> {
         };
         let asks = |id: &MeetingId| meetings.asked.asks(id, recorded(id));
         state.held.seen(shown.as_ref(), now(), asks);
+        state.held.asking = macos_asks();
         let sign = sign(shown.as_ref(), &state.held, now());
         let acts = |sign: &Option<Sign>| sign.as_ref().map(|sign| sign.acts.clone());
         if acts(&sign) != acts(&state.drawn) {
@@ -187,6 +189,7 @@ fn show(app: &AppHandle) -> Option<SignSeen> {
         at: now(),
         sign: seen,
         icon: state().icon_is_red && icon_is_seen(app),
+        dark: screens_asleep(),
     };
     let unseen = std::mem::replace(&mut state().unseen, !seen.sign);
     // The next second puts it up again.
@@ -203,7 +206,8 @@ fn show(app: &AppHandle) -> Option<SignSeen> {
 fn draw(app: &AppHandle, window: &window::Sign, sign: &Sign, serial: u32) -> bool {
     let acts: Vec<_> = sign.acts.iter().map(Act::label).collect();
     let model = serde_json::json!({
-        "red": sign.red, "line": sign.line, "text": sign.text, "acts": acts, "serial": serial,
+        "red": sign.red, "above": sign.above, "line": sign.line, "text": sign.text, "acts": acts,
+        "serial": serial,
     });
     let size = window.draw(model.to_string().as_bytes());
     let Some((x, y, size)) = size.and_then(|size| place(app, size)) else {
@@ -257,8 +261,7 @@ fn icon_is_seen(app: &AppHandle) -> bool {
 }
 
 /// Draws it each second for as long as it shows, and tells the recorder what was seen. Only from
-/// here, so two answers are a second apart: one moment between two Spaces is not two answers. A
-/// main thread that does not answer gets no second question.
+/// here and from a yes. A main thread that does not answer gets no second question.
 fn tick(app: &AppHandle) {
     if std::mem::replace(&mut state().ticking, true) {
         return;
@@ -298,10 +301,16 @@ fn clicked(button: u8, serial: u32) {
     let Some(app) = APP.get() else { return };
     tauri::async_runtime::spawn_blocking(move || {
         if button == LINE {
-            let left = state().held.clicked();
+            let left = {
+                let mut state = state();
+                // Meant for what was drawn: the second click of a double-click leaves no other
+                // question.
+                let current = state.serial == serial;
+                current.then(|| state.held.clicked()).flatten()
+            };
             // Left with no answer, as when the page is left: never a Delete.
             if let Some(id) = left {
-                go_on(app, id);
+                go_on(app, id, Place::Sign);
             }
         } else {
             let act = {
@@ -332,14 +341,14 @@ fn press(app: &AppHandle, act: Act) {
             give(Input::StopNow(card));
             Ok(())
         }
-        Act::Stop(id) => stop(app, id, false),
+        Act::Stop(id) => stop(app, id, None),
         Act::StopAndDelete(id) => {
             // The question is open before the sign says so, or the sign would take it for answered.
             if let Some(meetings) = app.try_state::<Meetings>() {
-                meetings.asked.ask(&id);
+                meetings.asked.ask(&id, Place::Sign);
             }
             state().held.ask(id.clone());
-            stop(app, id, true)
+            stop(app, id, Some(Place::Sign))
         }
         Act::OpenPage(id) => {
             let handle = app.clone();

@@ -29,9 +29,16 @@ pub const TELL_THE_OTHERS: &str = "Tell the others that you are transcribing.";
 /// On the sign, until the first sound of the other side arrives (6.5).
 pub const CANNOT_HEAR_THEM: &str = "I can't hear the others yet";
 
+/// On the sign while macOS's question about the microphone is on the screen.
+pub const MACOS_ASKS: &str = "macOS is asking about the microphone";
+
 /// What the red sign says of the sides it cannot hear (6.5, R-30); empty when all is well. Of a
-/// microphone's side a person who is silent is nothing to tell, but pure zeros are.
-pub fn cannot_hear(sides: &[(Side, Hears)]) -> String {
+/// microphone's side a person who is silent is nothing to tell, but pure zeros are. While macOS is
+/// `asking` for the microphone nothing is broken: the answer is the user's.
+pub fn cannot_hear(sides: &[(Side, Hears)], asking: bool) -> String {
+    if asking {
+        return MACOS_ASKS.to_owned();
+    }
     let lines = sides.iter().filter_map(|side| match side {
         (Side::Me, Hears::Lost | Hears::OnlyZeros) => Some("I can't hear you"),
         (Side::Them, Hears::Lost) => Some("I can't hear the others"),
@@ -380,9 +387,12 @@ mod tests {
             (OnlyZeros, Sound, "I can't hear you"),
             (Lost, Lost, "I can't hear you. I can't hear the others"),
         ] {
-            assert_eq!(cannot_hear(&[(Side::Me, me), (Side::Them, them)]), says);
+            let sides = [(Side::Me, me), (Side::Them, them)];
+            assert_eq!(cannot_hear(&sides, false), says);
+            // Its question is still open: no side is called broken.
+            assert_eq!(cannot_hear(&sides, true), MACOS_ASKS);
         }
-        let room = |hears| cannot_hear(&[(Side::Room, hears)]);
+        let room = |hears| cannot_hear(&[(Side::Room, hears)], false);
         assert_eq!(room(NothingYet), "");
         assert_eq!(room(OnlyZeros), "I can't hear the room");
     }

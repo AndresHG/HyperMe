@@ -2,8 +2,9 @@
 //! R-3, R-5, R-20). It shows for as long as the recorder has that card up, 20 seconds.
 //!
 //! **The costly failure is a yes that nobody gave.** So only [`transcribe`] gives one, for the card
-//! whose serial the click or the key carries, once: whoever answers takes the card out of [`State`].
-//! The yes is made of that same card, never of the settings read again.
+//! whose serial the click or the key carries, once: whoever answers takes the card out of
+//! [`Asking`], which holds the rules. The yes is made of that same card, never of the settings read
+//! again.
 //!
 //! A card that leaves the panel in any other way is a no. That is seen by looking at the panel while
 //! the card is up, so that nothing is added to the ways in which cards go, which the dictation uses.
@@ -16,7 +17,7 @@ use std::time::Duration;
 use hyperme_core::meeting::{CardId, CardKind};
 use hyperme_core::meeting_card::{TranscribeCard, proposed_language, start_item};
 use hyperme_core::meeting_recorder::Input;
-use hyperme_core::meeting_sign::may_hold_keys;
+use hyperme_core::meeting_sign::{Asking, Up, may_hold_keys};
 use hyperme_core::meeting_store::{MeetingStore, StartedBy};
 use hyperme_core::schedule::Zone;
 use hyperme_platform::call_sense::macos::now;
@@ -36,19 +37,10 @@ use crate::runtime;
 /// How often the panel is looked at while the card is up.
 const EACH: Duration = Duration::from_millis(250);
 
-/// The card on the panel.
-struct Up {
-    /// Of the page and the keys.
-    serial: u64,
-    /// Of the recorder.
-    id: CardId,
-    card: TranscribeCard,
-    keys: bool,
-}
-
 #[derive(Default)]
 struct State {
-    up: Option<Up>,
+    /// The card on the panel.
+    asking: Asking,
     /// The recorder's last card that was shown here: it goes on having it for a moment after the
     /// answer.
     last: Option<CardId>,
@@ -62,11 +54,6 @@ static ITEM: OnceLock<MenuItem<tauri::Wry>> = OnceLock::new();
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Takes the card with this serial, for the one answer it gets.
-fn take(serial: u64) -> Option<Up> {
-    state().up.take_if(|up| up.serial == serial)
 }
 
 /// "Start meeting" after "Open HyperMe", in the menu-bar menu and so in Hyper's right-click menu
@@ -129,10 +116,10 @@ fn follow(app: &AppHandle) {
     let asked = meetings.inbox.shown().and_then(|shown| shown.card);
     let asked = asked.filter(|card| card.kind == CardKind::Transcribe);
     let asked = asked.map(|card| card.id);
-    if state.up.as_ref().map(|up| up.id) == asked {
+    if state.asking.up().map(|up| up.id) == asked {
         return;
     }
-    if let Some(old) = state.up.take() {
+    if let Some(old) = state.asking.take() {
         runtime::close_meeting_card(app, old.serial);
     }
     let Some(id) = asked.filter(|id| state.last != Some(*id)) else {
@@ -146,7 +133,7 @@ fn follow(app: &AppHandle) {
         return;
     }
     state.serial += 1;
-    let up = match card(app, &meetings) {
+    let mut up = match card(app, &meetings) {
         Ok(card) => Up {
             serial: state.serial,
             id,
@@ -155,6 +142,7 @@ fn follow(app: &AppHandle) {
                 runtime::bubble_now(app).busy,
                 dictating().and_then(|dictating| dictating.ended_ago(now())),
             ),
+            since: now(),
         },
         Err(e) => {
             sign::say("Nothing can be recorded", &e);
@@ -168,7 +156,8 @@ fn follow(app: &AppHandle) {
         return;
     }
     let serial = up.serial;
-    state.up = Some(up);
+    up.since = now();
+    state.asking.show(up);
     drop(state);
     tauri::async_runtime::spawn(watch(app.clone(), serial));
 }
@@ -202,14 +191,15 @@ fn view(up: &Up) -> MeetingView {
 async fn watch(app: AppHandle, serial: u64) {
     loop {
         tokio::time::sleep(EACH).await;
-        if state().up.as_ref().is_none_or(|up| up.serial != serial) {
+        if state().asking.up().is_none_or(|up| up.serial != serial) {
             return;
         }
         if runtime::meeting_card_shows(&app, serial) {
             continue;
         }
-        if let (Some(up), Some(meetings)) = (take(serial), app.try_state::<Meetings>()) {
-            let _ = meetings.inbox.give(Input::No(up.id));
+        let gone = state().asking.gone(serial);
+        if let (Some(id), Some(meetings)) = (gone, app.try_state::<Meetings>()) {
+            let _ = meetings.inbox.give(Input::No(id));
         }
         return;
     }
@@ -217,7 +207,8 @@ async fn watch(app: AppHandle, serial: u64) {
 
 /// The yes: ↵ on a card that held its keys, or its button.
 pub async fn transcribe(app: AppHandle, serial: u64) {
-    let Some(up) = take(serial) else { return };
+    let yes = state().asking.yes(serial, now());
+    let Some(up) = yes else { return };
     // First of all, so that nothing of ours covers what macOS may ask about the sound.
     runtime::close_meeting_card(&app, serial);
     let yes = move || {
@@ -231,11 +222,9 @@ pub async fn transcribe(app: AppHandle, serial: u64) {
 
 /// The other language, on the same card.
 pub fn change_language(app: &AppHandle, serial: u64) {
-    let mut state = state();
-    if let Some(up) = state.up.as_mut().filter(|up| up.serial == serial) {
-        up.card.change_language();
-        runtime::show_meeting_card(app, view(up), true);
-    }
+    state().asking.change_language(serial, now(), |up| {
+        runtime::show_meeting_card(app, view(up), true)
+    });
 }
 
 /// Transcribe on the card with this serial (spec 1293, R-1).
@@ -257,11 +246,7 @@ pub fn meetings_card_language(app: AppHandle, serial: u64) {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn meetings_copy_message(serial: u64) -> Result<bool, String> {
-    let message = {
-        let state = state();
-        let up = state.up.as_ref().filter(|up| up.serial == serial);
-        up.map(|up| up.card.message())
-    };
+    let message = state().asking.message(serial, now());
     let Some(message) = message else {
         return Ok(false);
     };
@@ -271,19 +256,6 @@ pub fn meetings_copy_message(serial: u64) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    /// AC-2 (R-1): with the switch off, as in every test, there is no item and no card, so no serial
-    /// is a yes; and what follows the dictation or the recorder has nothing to do.
-    #[test]
-    fn with_the_switch_off_there_is_no_card() {
-        assert!(!super::super::on());
-        refresh();
-        assert!(ITEM.get().is_none());
-        assert!((0..3).all(|serial| take(serial).is_none()));
-        assert!(sign::app().is_none());
-    }
-
     /// AC-2 (R-1): the item is made, and the sign gets the app, only behind the switch.
     #[test]
     fn the_switch_guards_the_item_and_the_sign() {

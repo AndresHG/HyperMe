@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::sync::OnceLock;
 
+use core_graphics::display::CGDisplay;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSStatusItem, NSWindowOcclusionState};
 use objc2_core_foundation::{CFRunLoop, kCFRunLoopCommonModes};
@@ -68,6 +69,13 @@ pub fn icon_shows(icon: &NSStatusItem) -> bool {
                 .occlusionState()
                 .contains(NSWindowOcclusionState::Visible)
         })
+}
+
+/// Whether the screens are asleep, so that nothing shows on any and nobody looks.
+pub fn screens_asleep() -> bool {
+    let asleep = |id| CGDisplay::new(id).is_asleep();
+    CGDisplay::main().is_asleep()
+        && CGDisplay::active_displays().is_ok_and(|all| all.into_iter().all(asleep))
 }
 
 /// The sign's window. Made on the main thread, which it never leaves.

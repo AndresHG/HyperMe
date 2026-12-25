@@ -12,8 +12,8 @@ use hyperme_core::meeting::{CardId, Fault, Hearing, Left, Session, State, Why};
 use hyperme_core::meeting_card::TranscribeCard;
 use hyperme_core::meeting_keep::{KeepSound, delete_old_sound};
 use hyperme_core::meeting_recorder::{
-    Ended, Hears, Input, MeetingCapture, NO_ANSWER, News, Recorder, SIGN_FRESH, Shown, SignSeen,
-    TO_GO_ON, TO_START, Told, What,
+    Ended, Hears, Input, MeetingCapture, NEITHER, NO_ANSWER, News, Recorder, SIGN_FRESH, Shown,
+    SignSeen, TO_GO_ON, TO_START, Told, What,
 };
 use hyperme_core::meeting_steps::{Heard, MeetingReader, Pieces, Steps, StepsHost};
 use hyperme_core::meeting_store::{
@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use super::*;
 use crate::fake_capture::{Act, FakeCapture, said_at};
 use crate::meeting_capture::Dictating;
-use crate::meeting_loop::{Inbox, inbox};
+use crate::meeting_loop::{Awake, Inbox, inbox};
 use crate::meeting_store::SqliteMeetingStore;
 use crate::task_store::SqliteTaskStore;
 
@@ -108,6 +108,8 @@ struct Rig {
     told: Vec<Told>,
     /// Whether the sign and the icon show, told every second; `None`: nobody answers.
     sign: Option<(bool, bool)>,
+    /// The screens are asleep.
+    dark: bool,
 }
 
 impl Drop for Rig {
@@ -170,6 +172,7 @@ impl Rig {
             now: 0,
             told: vec![],
             sign: None,
+            dark: false,
         };
         rig.read(Cause::ListChanged);
         rig.calls(&[CHROME]);
@@ -198,7 +201,12 @@ impl Rig {
     fn look(&mut self) {
         if let Some((sign, icon)) = self.sign {
             let at = ms(self.now);
-            self.send(Input::Sign(SignSeen { at, sign, icon }));
+            self.send(Input::Sign(SignSeen {
+                at,
+                sign,
+                icon,
+                dark: self.dark,
+            }));
         }
     }
 
@@ -542,6 +550,7 @@ fn no_sign_no_start() {
         at: ms(at),
         sign,
         icon: true,
+        dark: false,
     };
     let old = 10_000 - SIGN_FRESH.as_millis() as u64 - 1;
     for seen in [None, Some(looked(10_000, false)), Some(looked(old, true))] {
@@ -558,20 +567,47 @@ fn no_sign_no_start() {
     }
 }
 
-/// AC-5, R-7: either the sign or the red icon keeps it going, and so does one answer that sees
-/// neither. Two in a row close it at once, with its sound.
+/// AC-5, R-7: either the sign or the red icon keeps it going, and so do answers that see neither for
+/// less than 5 seconds, as while Mission Control is open. 5 seconds of them without a break close
+/// it, with its sound.
 #[test]
-fn neither_twice_ends_it() {
+fn neither_for_five_seconds_ends_it() {
     let (mut rig, id) = Rig::recording("neither");
-    for one in [(true, false), (false, true), (false, false), (false, true)] {
-        rig.sign = Some(one);
-        rig.run(1_000);
-        assert_eq!(rig.shown().state, State::Recording, "{one:?}");
+    let just_under = NEITHER.as_millis() as u64;
+    for (seen, length) in [
+        ((false, false), just_under),
+        ((true, false), 1_000),
+        ((false, false), just_under),
+        ((false, true), 1_000),
+        // The first answer comes after a second, so this is 4 seconds of them.
+        ((false, false), just_under),
+    ] {
+        rig.sign = Some(seen);
+        rig.run(length);
+        assert_eq!(rig.shown().state, State::Recording, "{seen:?}");
     }
-    rig.sign = Some((false, false));
-    rig.run(2_000);
+    rig.run(1_000);
     rig.assert_closed(Why::Fault(Fault::NoSign));
-    rig.assert_kept(&id, 10_000, 16_000);
+    rig.assert_kept(&id, 10_000, 28_000);
+}
+
+/// AC-5, R-7: with the screens asleep nothing shows, and the recording goes on. A start is refused
+/// all the same, and once they are awake the sign must be there again.
+#[test]
+fn a_dark_screen_ends_nothing_and_starts_nothing() {
+    let (mut rig, _) = Rig::recording("dark");
+    (rig.sign, rig.dark) = (Some((false, false)), true);
+    rig.run(60_000);
+    assert_eq!(rig.shown().state, State::Recording);
+    rig.dark = false;
+    rig.run(6_000);
+    rig.assert_closed(Why::Fault(Fault::NoSign));
+
+    let mut rig = Rig::new("dark-start");
+    (rig.sign, rig.dark) = (Some((false, false)), true);
+    assert_eq!(rig.yes(), None);
+    rig.assert_closed(Why::Fault(Fault::NoSign));
+    assert_eq!((rig.capture.asked(), rig.folders()), (0, 0));
 }
 
 /// AC-5, R-7: with nobody to answer it goes on for a while, since the sign stays on the screen, and
@@ -586,6 +622,7 @@ fn no_answer_ends_it_later() {
         at: ms(12_000),
         sign: true,
         icon: true,
+        dark: false,
     }));
     rig.run(7_000);
     assert_eq!(rig.shown().state, State::Recording);
@@ -605,6 +642,21 @@ fn a_recorder_that_was_away_reads_its_answers_first() {
     assert_eq!(rig.shown().state, State::Recording);
     rig.run(3_000);
     assert_eq!(rig.shown().state, State::Recording);
+}
+
+/// AC-5, R-7: a recorder that comes back 2 seconds late each time, with nobody to say that the sign
+/// shows, still ends the recording.
+#[test]
+fn a_recorder_that_is_always_late_does_not_go_on_for_ever() {
+    let (mut rig, id) = Rig::recording("always-late");
+    rig.sign = None;
+    let wait = NO_ANSWER.as_millis() as u64;
+    for _ in 0..(wait + 10_000) / 2_000 {
+        rig.blocked(2_000);
+        rig.send(Input::Tick);
+    }
+    rig.assert_closed(Why::Fault(Fault::NoSign));
+    assert!(rig.ended(&id).is_some());
 }
 
 /// AC-9, AC-16: killed in the middle, the next launch finds the meeting closed at its last sound,
@@ -1411,6 +1463,92 @@ fn a_dictation_knows_of_the_meeting() {
         );
         assert_eq!(recorded, said, "{name}");
     }
+}
+
+/// Something to hold, which counts how often it was taken.
+fn awake() -> (Awake<Arc<()>>, Arc<()>, Arc<AtomicU64>) {
+    let (one, taken) = (Arc::new(()), Arc::new(AtomicU64::new(0)));
+    let (given, count) = (one.clone(), taken.clone());
+    let awake = Awake::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        Some(given.clone())
+    });
+    (awake, one, taken)
+}
+
+/// AC-8 (R-17): the Mac is kept awake from the opening of the streams, once, and let go at the end,
+/// after a fault and when the recorder's thread ends. A start that is refused keeps nothing.
+#[test]
+fn the_mac_is_kept_awake_while_it_records() {
+    let refused = |rig: &Rig| {
+        Input::Capture(News {
+            meeting: rig.capture.meeting().unwrap(),
+            side: Side::Me,
+            what: What::Refused,
+        })
+    };
+    for (name, kept) in [
+        ("awake-stop", vec![true, false, false]),
+        ("awake-fault", vec![true, false, false]),
+        ("awake-gone", vec![true, false]),
+        ("awake-refused", vec![false, false]),
+    ] {
+        let (inbox, waiting) = inbox();
+        let mut rig = Rig::new(name);
+        if name == "awake-refused" {
+            let card = TranscribeCard::new(StartedBy::Card, None, Lang::En, &Config::default());
+            // Nobody has seen the sign.
+            let yes = Input::yes(rig.ask(), &card, STARTED_MS, 60);
+            inbox.give(yes).unwrap();
+        } else {
+            let id = rig.yes().unwrap();
+            inbox.give(Input::Tick).unwrap();
+            match name {
+                "awake-stop" => inbox.give(Input::Stop(id)).unwrap(),
+                "awake-fault" => inbox.give(refused(&rig)).unwrap(),
+                _ => {}
+            }
+        }
+        drop(inbox);
+        let now = ms(rig.now);
+        let recorder = taken(&mut rig);
+        let (mut awake, one, times) = awake();
+        let mut held = vec![];
+        waiting.run(
+            recorder,
+            Dictating::default(),
+            || now,
+            |shown, _| {
+                awake.seen(shown);
+                // The test's, the one to give, and the one that is held.
+                held.push(Arc::strong_count(&one) == 3);
+            },
+        );
+        assert_eq!(held, kept, "{name}");
+        let once = u64::from(kept[0]);
+        assert_eq!(times.load(Ordering::SeqCst), once, "{name}");
+    }
+}
+
+/// AC-8 (R-17): the recorder's thread panics while it records, and the Mac may sleep again.
+#[test]
+fn a_recorder_that_dies_lets_the_mac_sleep() {
+    let (mut rig, _) = Rig::recording("awake-dies");
+    let (inbox, waiting) = inbox();
+    inbox.give(Input::Tick).unwrap();
+    let now = ms(rig.now);
+    let recorder = taken(&mut rig);
+    let (mut awake, one, times) = awake();
+    let thread = std::thread::spawn(move || {
+        let dies = |shown: Option<&Shown>, _| {
+            awake.seen(shown);
+            assert!(shown.is_none(), "the test says so");
+        };
+        waiting.run(recorder, Dictating::default(), || now, dies);
+    });
+    assert!(thread.join().is_err());
+    assert_eq!(times.load(Ordering::SeqCst), 1);
+    assert_eq!(Arc::strong_count(&one), 1);
 }
 
 /// Streams that note when they are dropped, and whether something was still to be seen then.

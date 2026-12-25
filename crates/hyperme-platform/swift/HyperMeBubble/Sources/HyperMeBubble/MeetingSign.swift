@@ -9,12 +9,20 @@ import AppKit
 /// What the sign shows; the JSON that Rust sends.
 struct SignModel: Codable, Equatable {
     var red: Bool
+    /// Above other apps' full-screen windows.
+    var above: Bool
     var line: String
     var text: String
     var acts: [String]
     /// A new one for each new set of buttons. A click carries it back.
     var serial: UInt32
 }
+
+/// Above every window of an app, in full screen and in a slide show too, and above the menu bar, but
+/// one under its menus, which must open over the sign.
+let signAboveLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+/// One above Hyper and its label, which may come up beside it, and under the menu bar.
+let signLevel = NSWindow.Level(rawValue: bubbleLevel.rawValue + 1)
 
 /// Never key or main, so a click never takes the keyboard from the app in front (R-8).
 final class SignPanel: NSPanel {
@@ -25,6 +33,11 @@ final class SignPanel: NSPanel {
 /// The part that is there all the time. A click on it, or anywhere that is not a button, is `line`.
 final class SignView: NSView {
     var onPress: (() -> Void)?
+    /// The time and the text would take the click otherwise: only the buttons have their own.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit == nil || hit is NSButton ? hit : self
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
@@ -62,8 +75,9 @@ final class SignController {
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false
-        // One above Hyper and its label, which may come up beside it, and under the menu bar.
-        panel.level = NSWindow.Level(rawValue: bubbleLevel.rawValue + 1)
+        // ⌘H with Home open hides the app, and not this.
+        panel.canHide = false
+        panel.level = signLevel
         panel.collectionBehavior = [
             .canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle,
         ]
@@ -117,6 +131,7 @@ final class SignController {
         line.stringValue = model.line
         text.stringValue = model.text
         text.isHidden = model.text.isEmpty
+        panel.level = model.above ? signAboveLevel : signLevel
         view.setAccessibilityLabel(
             [model.red ? "Recording" : "", model.line, model.text]
                 .filter { !$0.isEmpty }.joined(separator: ". "))

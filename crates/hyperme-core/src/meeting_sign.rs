@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::call_sense::At;
 use crate::meeting::{CardId, CardKind, Fault, Side, State, Why};
 use crate::meeting_card::{
-    Press, Question, call_ended, cannot_hear, elapsed, nobody_yet, still_there,
+    Press, Question, TranscribeCard, call_ended, cannot_hear, elapsed, nobody_yet, still_there,
 };
 use crate::meeting_recorder::{Ended, Hears, Shown};
 use crate::meeting_store::MeetingId;
@@ -21,6 +21,9 @@ pub const STARTING: &str = "Starting";
 pub const STOPPING: &str = "Stopping";
 /// They still are, after [`SLOW`].
 pub const NOT_RELEASED: &str = "macOS has not released the sound yet. Nothing is being saved.";
+/// Above the question of Stop and delete, for the last meeting and for one before it.
+const STOPPED: &str = "Stopped";
+const STOPPED_EARLIER: &str = "Stopped · an earlier meeting";
 /// The question of Stop and delete, as the page asks it.
 pub const DELETE: &str = "Delete this meeting? Its sound is deleted, and this cannot be undone.";
 /// The way out when nothing of the others is heard yet. macOS never says that it refused their
@@ -32,6 +35,81 @@ const SLOW: Duration = Duration::from_secs(3);
 /// "Transcribe?" holds no key for this long after a dictation (R-3): the ↵ that comes then is for
 /// the text that was dictated.
 pub const AFTER_DICTATION: Duration = Duration::from_secs(30);
+
+/// No press counts for this long after "Transcribe?" shows: the second click of a double-click on
+/// "Start meeting", or on what was there before, is not an answer to it.
+pub const SETTLE: Duration = Duration::from_millis(500);
+
+/// "Transcribe?" while it is on the panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Up {
+    /// Of the page and the keys.
+    pub serial: u64,
+    /// Of the recorder.
+    pub id: CardId,
+    pub card: TranscribeCard,
+    /// Whether it holds ↵ and Esc.
+    pub keys: bool,
+    /// When it was shown.
+    pub since: At,
+}
+
+/// The one "Transcribe?" there may be, and what may be done with it. **The costly failure is a yes
+/// that nobody gave, or to something else than what the card says.** So whoever answers takes the
+/// card out, and what is kept here is always what was painted.
+#[derive(Debug, Default)]
+pub struct Asking {
+    up: Option<Up>,
+}
+
+impl Asking {
+    pub fn show(&mut self, up: Up) {
+        self.up = Some(up);
+    }
+
+    pub fn up(&self) -> Option<&Up> {
+        self.up.as_ref()
+    }
+
+    /// The recorder no longer asks.
+    pub fn take(&mut self) -> Option<Up> {
+        self.up.take()
+    }
+
+    /// The yes to the card with this serial: only one, and none before [`SETTLE`].
+    pub fn yes(&mut self, serial: u64, now: At) -> Option<Up> {
+        self.up
+            .take_if(|up| up.serial == serial && now >= up.since + SETTLE)
+    }
+
+    /// The card with this serial left the panel with no answer, which is a no to what this gives.
+    pub fn gone(&mut self, serial: u64) -> Option<CardId> {
+        self.up.take_if(|up| up.serial == serial).map(|up| up.id)
+    }
+
+    /// The other language, if `paint` put it on the screen. It is refused while a dictation goes on,
+    /// and then the card stays as it is, and so do its yes and its message.
+    pub fn change_language(&mut self, serial: u64, now: At, paint: impl FnOnce(&Up) -> bool) {
+        let Some(up) = self.settled(serial, now) else {
+            return;
+        };
+        let mut changed = up.clone();
+        changed.card.change_language();
+        if paint(&changed) {
+            self.up = Some(changed);
+        }
+    }
+
+    /// What Copy message copies (R-20).
+    pub fn message(&self, serial: u64, now: At) -> Option<String> {
+        self.settled(serial, now).map(|up| up.card.message())
+    }
+
+    fn settled(&self, serial: u64, now: At) -> Option<&Up> {
+        self.up()
+            .filter(|up| up.serial == serial && now >= up.since + SETTLE)
+    }
+}
 
 /// What HyperMe says of a recording that could not go on or could not start, as a title and a line;
 /// `None` for one that ended as it should.
@@ -95,6 +173,9 @@ impl Act {
 pub struct Sign {
     /// Red: something is recorded, about to be, or not closed yet.
     pub red: bool,
+    /// Above other apps' full-screen windows and slide shows, which would cover it: while it is red,
+    /// but not while macOS asks about the microphone, whose question it must not cover.
+    pub above: bool,
     /// The small line that is always there.
     pub line: String,
     /// A question or an explanation under it; empty when there is none.
@@ -107,12 +188,17 @@ pub struct Sign {
 pub struct Held {
     /// A yes was pressed and the recorder has not answered it.
     pub starting: bool,
+    /// macOS's question about the microphone has no answer yet.
+    pub asking: bool,
     /// The user opened it with a click.
     open: bool,
-    /// Stop and delete was pressed on the sign, and nobody answered its question yet.
-    asks: Option<MeetingId>,
-    /// The meeting shown last.
+    /// Stop and delete was pressed on the sign, and nobody answered its question yet; the newest
+    /// last. Each keeps its question until it has its own answer.
+    asks: Vec<MeetingId>,
+    /// The meeting that is recorded.
     meeting: Option<MeetingId>,
+    /// The meeting recorded last, whose question needs no other name.
+    last: Option<MeetingId>,
     /// Since when a stream is open with no meeting.
     over: Option<At>,
 }
@@ -129,12 +215,13 @@ impl Held {
             .map(|m| &m.id);
         if meeting != self.meeting.as_ref() {
             self.meeting = meeting.cloned();
+            self.last = meeting.or(self.last.as_ref()).cloned();
             self.open = false;
         }
         let over = shown.is_some_and(|shown| shown.recording && shown.meeting.is_none());
         self.over = over.then(|| self.over.unwrap_or(now));
         // Answered on the page, or left there: one question, whichever place answers it.
-        self.asks.take_if(|id| !waits(id));
+        self.asks.retain(|id| waits(id));
     }
 
     /// A click on the sign. Of an open question of Stop and delete, answers the meeting that was
@@ -144,16 +231,13 @@ impl Held {
             self.open = !self.open;
             return None;
         }
-        self.asks.take()
+        self.asks.pop()
     }
 
     /// Stop and delete was pressed on the sign.
     pub fn ask(&mut self, id: MeetingId) {
-        self.asks = Some(id);
-    }
-
-    pub fn asks(&self) -> Option<&MeetingId> {
-        self.asks.as_ref()
+        self.asks.retain(|other| *other != id);
+        self.asks.push(id);
     }
 }
 
@@ -161,6 +245,7 @@ impl Held {
 pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
     let red = |line: &str| Sign {
         red: true,
+        above: !held.asking,
         line: line.to_owned(),
         ..Sign::default()
     };
@@ -168,12 +253,16 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
         if held.starting {
             return Some(red(STARTING));
         }
-        let id = held.asks.as_ref()?;
+        let id = held.asks.last()?;
+        let line = match held.last.as_ref().is_none_or(|last| last == id) {
+            true => STOPPED,
+            false => STOPPED_EARLIER,
+        };
         return Some(Sign {
-            red: false,
-            line: "Stopped".to_owned(),
+            line: line.to_owned(),
             text: DELETE.to_owned(),
             acts: vec![Act::Keep(id.clone()), Act::Delete(id.clone())],
+            ..Sign::default()
         });
     };
     let Some(meeting) = &shown.meeting else {
@@ -188,7 +277,7 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
         });
     };
     let mut sign = red(&elapsed(now.saturating_sub(meeting.since)));
-    let unheard = cannot_hear(&meeting.sides);
+    let unheard = cannot_hear(&meeting.sides, held.asking);
     if !unheard.is_empty() {
         sign.line = format!("{} · {unheard}", sign.line);
     }
@@ -229,8 +318,11 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+    use crate::lang::Lang;
     use crate::meeting::Card;
-    use crate::meeting_recorder::Recorded;
+    use crate::meeting_recorder::{Input, Recorded};
+    use crate::meeting_store::StartedBy;
 
     fn s(seconds: u64) -> At {
         At::from_secs(seconds)
@@ -391,6 +483,119 @@ mod tests {
         assert_eq!(sign(Some(&shown), &answered, s(2)), None);
         assert_eq!(asked.clicked(), Some(id("a")));
         assert_eq!(sign(Some(&shown), &asked, s(2)), None);
+    }
+
+    /// AC-38, R-21: Stop and delete of a second meeting, with the first still not answered. Each
+    /// keeps its question, one at a time, and an earlier meeting is never taken for the last one,
+    /// also when the last one was not asked about.
+    #[test]
+    fn each_stop_and_delete_keeps_its_question() {
+        let mut now = held(&recorded(Hears::Sound), s(10));
+        now.ask(id("a"));
+        let mut second = recorded(Hears::Sound);
+        second.meeting.as_mut().unwrap().id = id("b");
+        now.seen(Some(&second), s(20), |_| true);
+        let mut not_asked = now.clone();
+        let over = closed(false);
+        let shown = |held: &mut Held| {
+            held.seen(Some(&over), s(30), |_| true);
+            let sign = sign(Some(&over), held, s(30)).unwrap();
+            (sign.line, sign.acts)
+        };
+        let of = |name| vec![Act::Keep(id(name)), Act::Delete(id(name))];
+        let earlier = (STOPPED_EARLIER.to_owned(), of("a"));
+        assert_eq!(shown(&mut not_asked), earlier);
+
+        now.ask(id("b"));
+        assert_eq!(shown(&mut now), (STOPPED.to_owned(), of("b")));
+        now.seen(Some(&over), s(31), |asked| *asked != id("b"));
+        assert_eq!(shown(&mut now), earlier);
+        assert_eq!(now.clicked(), Some(id("a")));
+        assert_eq!(sign(Some(&over), &now, s(32)), None);
+    }
+
+    /// AC-5, AC-36: the sign is above full-screen windows for as long as it is red, but under macOS's
+    /// question about the microphone, and then it says that macOS asks, not that something is broken.
+    #[test]
+    fn it_gives_way_to_the_question_of_macos() {
+        let mut shown = recorded(Hears::NothingYet);
+        let mut held = held(&shown, s(10));
+        assert!(sign(Some(&shown), &held, s(15)).unwrap().above);
+        shown.meeting.as_mut().unwrap().sides[0].1 = Hears::Lost;
+        held.asking = true;
+        let now = sign(Some(&shown), &held, s(15)).unwrap();
+        assert!(now.red && !now.above);
+        assert_eq!(now.line, "0:05 · macOS is asking about the microphone");
+
+        let mut asked = Held::default();
+        asked.ask(id("a"));
+        assert!(!sign(None, &asked, s(1)).unwrap().above);
+    }
+
+    /// "Transcribe?" for a call, in Spanish, shown at second 10 with the serial 1.
+    fn up() -> (Asking, CardId) {
+        let id = CardId::for_tests(7);
+        let config = Config::default();
+        let mut asking = Asking::default();
+        asking.show(Up {
+            serial: 1,
+            id,
+            card: TranscribeCard::new(StartedBy::Hand, None, Lang::Es, &config),
+            keys: true,
+            since: s(10),
+        });
+        (asking, id)
+    }
+
+    /// AC-2, R-1: a double press gives one yes, and nothing in the card's first 500 ms gives any, so
+    /// neither does the second click of a double-click on "Start meeting".
+    #[test]
+    fn a_double_press_is_one_yes() {
+        let (mut asking, id) = up();
+        let early = s(10) + Duration::from_millis(499);
+        assert_eq!(asking.yes(1, early), None);
+        assert_eq!(asking.message(1, early), None);
+        asking.change_language(1, early, |_| panic!("too early to paint"));
+        let settled = s(10) + SETTLE;
+        assert_eq!(asking.yes(2, settled), None);
+        assert_eq!(asking.yes(1, settled).map(|up| up.id), Some(id));
+        assert_eq!(asking.yes(1, settled), None);
+        assert_eq!(asking.gone(1), None, "a yes is not a no as well");
+    }
+
+    /// AC-2, R-1: a card that was closed or replaced is a no, once, and no press gives a yes after it.
+    #[test]
+    fn a_card_that_is_gone_is_a_no() {
+        let (mut asking, id) = up();
+        assert_eq!(asking.gone(2), None);
+        assert_eq!(asking.gone(1), Some(id));
+        assert_eq!(asking.gone(1), None);
+        assert_eq!(asking.yes(1, s(20)), None);
+    }
+
+    /// AC-2, R-18, R-20: what the card shows, what Copy message copies and what the yes carries are
+    /// the same, also when a change of language could not be painted, as during a dictation.
+    #[test]
+    fn the_yes_is_what_the_card_shows() {
+        for paints in [false, true] {
+            let (mut asking, id) = up();
+            let mut painted = asking.up().unwrap().card.clone();
+            asking.change_language(1, s(11), |up| {
+                if paints {
+                    painted = up.card.clone();
+                }
+                paints
+            });
+            let language = if paints { "en" } else { "es" };
+            assert_eq!(asking.message(1, s(11)), Some(painted.message()));
+            let up = asking.yes(1, s(12)).unwrap();
+            assert_eq!(up.card, painted);
+            let Input::Yes { card, start, .. } = Input::yes(up.id, &up.card, 0, 0) else {
+                panic!("not a yes");
+            };
+            assert_eq!(card, id);
+            assert!(start.language.starts_with(language), "{}", start.language);
+        }
     }
 
     /// AC-5, R-7: a recording that nobody could be shown says why it stopped, and one that did not
