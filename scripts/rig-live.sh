@@ -1098,7 +1098,8 @@ hover="$work/hover"
 panel_look="$work/look/panel-results.txt"
 : > "$panel_look"
 # look_panel <name> <tree>: the panel's capture, without what changes with the day; none when the tree
-# does not say where that is.
+# does not say where that is. HyperMe's day starts at 04:00: a run between 00:00 and 04:00 on the
+# runner's clock (UTC) sees the day before, without the seeded event, so it has no captures.
 look_panel() {
   local ignored
   windows_now "$1"
@@ -1442,8 +1443,15 @@ title = \"Water the plants\""; then
 
     # #1256: the same after ⌥Space, which opens the panel with the cursor in the box, and after a
     # real drag of Hyper with the panel open (dragged back after).
+    # The field first holds one letter: with the texts of the checks before, the space ⌥Space types
+    # in the app in front (#1493) most likely wrapped or scrolled it, and a click at its left edge
+    # put the caret at 73 (run 51713773706).
     d="$outside_ways/shortcut"
     front
+    fx "clear"
+    sleep 0.5
+    "$gesture" key a hid
+    sleep 0.5
     "$gesture" key option_space hid
     if until_n 10 panel_read; then
       cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
@@ -1484,7 +1492,13 @@ title = \"Water the plants\""; then
     if open_panel "$d"; then
       for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
         # The round before may have left it closed: open again, by a click of its own.
-        panel_read || open_panel "$d" || continue
+        if ! panel_read && ! open_panel "$d"; then
+          # What the app did with the click, for the round the verdict calls not read (.txt: the
+          # evidence leaves out .json, #1340).
+          { date +%s; rig_get /rig/panel-log | jq -c '.[-20:]'; rig_get /rig/panel-selection; } > "$d/round-$n-missed.txt" 2>&1 || true
+          say "#   run 2e: round $n: no panel 10 s after a click on Hyper (ask-box/again/round-$n-missed.txt)"
+          continue
+        fi
         # shellcheck disable=SC2086 # Hyper's "x y"
         "$gesture" click $hyper_at &
         click=$!
@@ -1702,45 +1716,49 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
-# The same start twice, first with the web panel (native_panel=0), then with the native one, each
-# with one task: OPEN_MS_OPENS real clicks on Hyper, each open closed with a real Escape. The times
-# from the perf marks go to open-ms-web.tsv and open-ms-native.tsv.
-for side in web native; do
-  data_dir="$work/open-ms-$side/data"
-  marks="$work/open-ms-$side.marks"
-  native_panel=1
-  mark="drawn panel"
-  if [ "$side" = web ]; then native_panel=0 mark="drawn sheet"; fi
-  if HYPERME_PERF_LOG="$marks" HYPERME_NO_WALKTHROUGH=1 start_app "open-ms-$side" "data_dir = \"$data_dir\"
-logs_dir = \"$work/open-ms-$side/logs\"
+# The same start for the web panel (native_panel=0) and the native one, OPEN_MS_STARTS times each,
+# by turns (open_sides), each with one task: a first open and OPEN_MS_OPENS more, real clicks on
+# Hyper, each open closed with a real Escape. The times from the perf marks go to
+# open-ms-<side>-<start>.tsv.
+for ((start = 1; start <= OPEN_MS_STARTS; start++)); do
+  for side in $(open_sides "$start"); do
+    name="open-ms-$side-$start"
+    data_dir="$work/$name/data"
+    marks="$work/$name.marks"
+    native_panel=1
+    mark="drawn panel"
+    if [ "$side" = web ]; then native_panel=0 mark="drawn sheet"; fi
+    if HYPERME_PERF_LOG="$marks" HYPERME_NO_WALKTHROUGH=1 start_app "$name" "data_dir = \"$data_dir\"
+logs_dir = \"$work/$name/logs\"
 [speech]
 transcript = \"unused\"
 [cleanup]
 text = \"Unused.\"
 [[tasks]]
 title = \"Water the plants\"" && until_n 30 bubble_up; then
-    sleep "$SETTLED_S" # #1221
-    until_n 10 bubble_up || say "#   run 2g: no bubble window of the app on screen 10 s after the wait"
-    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
-    front
-    for ((n = 1; n <= OPEN_MS_OPENS; n++)); do
-      click_hyper "run 2g"
-      # One open missed leaves the side not measured, so the rest would only use the job's time.
-      until_n 10 sheet_open || { say "#   run 2g: $side, open $n: no panel 10 s after the click; no more opens"; break; }
-      sleep 0.5
-      "$gesture" key escape hid
-      until_n 10 sheet_closed || say "#   run 2g: $side, open $n: the panel still open 10 s after Escape"
-      sleep 0.5
-    done
-  else
-    say "#   run 2g: $side: the rig build's driver did not answer, or Hyper did not show"
-  fi
-  stop
-  open_times "$marks" "$mark" > "$work/open-ms-$side.tsv"
+      sleep "$SETTLED_S" # #1221
+      until_n 10 bubble_up || say "#   run 2g: no bubble window of the app on screen 10 s after the wait"
+      hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+      front
+      for ((n = 0; n <= OPEN_MS_OPENS; n++)); do
+        click_hyper "run 2g"
+        # One open missed makes the check red, so the rest of this start would only use the job's time.
+        until_n 10 sheet_open || { say "#   run 2g: $side, start $start, open $((n + 1)): no panel 10 s after the click; no more opens"; break; }
+        sleep 0.5
+        "$gesture" key escape hid
+        until_n 10 sheet_closed || say "#   run 2g: $side, start $start, open $((n + 1)): the panel still open 10 s after Escape"
+        sleep 0.5
+      done
+    else
+      say "#   run 2g: $side, start $start: the rig build's driver did not answer, or Hyper did not show"
+    fi
+    stop
+    open_times "$marks" "$mark" > "$work/$name.tsv"
+  done
 done
 native_panel=1
 data_dir=""
-report_check panel_open_ms panel_open_verdict "$work/open-ms-web.tsv" "$work/open-ms-native.tsv"
+report_check panel_open_ms panel_open_verdict "$work"
 
 # --- Run 2h: the grip, Reset position and the idle close (spec 1049 slice 6, 5.2, 5.3, R-8) ------
 

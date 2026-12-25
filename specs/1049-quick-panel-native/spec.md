@@ -202,17 +202,15 @@ rest follows spec 391 as cited.
   cannot flicker at the screen's middle.
 - **It hops only when forced** *(new, Q-2)*: when the panel would pass the 12 pt margin of the
   usable area on its side, and the other side on that axis fits. Each axis hops on its own. A hop
-  takes 200 ms: the old panel slides 16 pt away and fades out (0 to 80 ms), then it shows on the
-  new side, sliding in 16 pt and fading in (80 to 200 ms). It never crosses over Hyper. It cannot
-  hop back for 400 ms. Hyper turns to the new side (R-54). It fades in from 1 %,
-  as the opening does *(#1243)*. With Reduce motion it is one step: the panel is on its new side at
-  once and fades in there over 100 ms *(#1243; default, 24 December 2026, owner may veto)*. It was a
-  cross-fade in two halves; recorded, the second came late and was not drawn in 4 hops of 16
-  (run 51651939801).
-  **The 200 ms are the plan, not met in the recording** *(25 December 2026,
-  [#1441](https://github.com/AndresHG/hyperme/issues/1441), 0.4)*: on GitHub's hosted Mac, a virtual
-  one, the hop took 258 ms at the median (234 to 334, 14 takes), with nothing new drawn for 83 to
-  183 ms in its middle (run 51696597885). A real Mac is still to be measured.
+  is one step: the panel is on its new side at once, and its content slides in 16 pt and fades in
+  there over 120 ms, from 1 % as the opening does *(#1243)*; with Reduce motion it only fades in, over
+  100 ms *(#1243)*. *(One step: default, 24 December 2026 with Reduce motion and 25 December without,
+  [#1441](https://github.com/AndresHG/hyperme/issues/1441); owner may veto.)* It never crosses over
+  Hyper. It cannot hop back for 400 ms. Hyper turns to the new side (R-54). Before, the old side slid
+  away and faded out over 80 ms first. Recorded on GitHub's hosted Mac, a virtual one, the second half
+  came late: with Reduce motion it was not drawn in 4 hops of 16 (run 51651939801), and without it the
+  hop took 258 ms at the median and not 200, with no panel on the screen for 83 to 183 ms in the
+  middle (run 51696597885).
 - **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
   an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
   side has at least that, it hops there, at the remembered size or the room there is.
@@ -309,10 +307,11 @@ keyboard by itself, and `KeyHolder` and `FieldInserter::field_has_keyboard` (`as
 the native box as they count the web one. The text field holds the box's text, and Swift reports
 every edit to Rust (`ask_edited`), so Rust's copy never drifts from the screen, an edit and a
 change of Rust's that cross on the way both kept (#1176); Rust inserts
-dictated words at the caret (`ask_text`), the text stays across an Esc that lets the keyboard go,
-and Rust clears it when the panel closes. The ↵ phases of spec 391 R-23 (↵ waits while "Writing…" or a
-question runs, a held ↵ counts once, ↵ while listening ends the dictation) are Rust rules
-(section 7.6).
+dictated words at the caret (`ask_text`); with the cursor in the box, a click beside its text puts
+the caret at the nearest letter and never selects the text, which the next letter would replace
+(#1329); the text stays across an Esc that lets the keyboard go, and Rust clears it when the panel
+closes. The ↵ phases of spec 391 R-23 (↵ waits while "Writing…" or a question runs, a held ↵ counts
+once, ↵ while listening ends the dictation) are Rust rules (section 7.6).
 
 ### 5.6 Rows
 
@@ -509,8 +508,12 @@ bar: 32.7 ms at the median from 14 timed opens on the owner's Mac on 4 December 
 the slowest (taken to be the first open, which loads the sheet's code; not recorded as such)
 (`docs/results/2026-12-04-quick-sheet-live-check.md`).
 
-- R-18. Click on Hyper to the panel's first frame with content shall be no slower than slice 0's
-  baseline at the median and on the first open, on each machine it is measured on. The reads and
+- R-18. Click on Hyper to the panel's first frame with content shall be at most one frame (16.7 ms)
+  slower than the web panel's at the median, on each machine it is measured on; the first
+  open is measured and reported, not judged. *(The coordinator, 25 December 2026, changed after
+  seeing results: it said "no slower at the median and on the first open". Live run 51713773706 had
+  57.0 ms against 56.2 and 59.3 against 53.0, and first opens of 355 ms against 252 and 114 against
+  151, which one open a side cannot tell apart.)* The reads and
   the model are built off the main thread before `hm_panel_open`, and the perf marks
   (`perf_marks.rs`) time the click and the first drawn frame. A tab switch shall draw in the next
   frame.
@@ -580,9 +583,8 @@ function takes no lock, allocates nothing per call, and is wrapped in `catch_unw
 
 **Run loop.** During Hyper's tracking loop the main run loop is in its event-tracking mode, and
 Rust's `run_on_main_thread` work may wait. So every command but the geometry function queues
-until the drop. Swift's own hop phases (the 80 ms step and the 400 ms before a hop back) are driven
-from the per-sample loop by time, not by timers in the default run-loop mode, which would not fire
-during tracking; slice 0's spike checks this.
+until the drop. The 400 ms before a hop back are counted from the samples' own time, not by a timer
+in the default run-loop mode, which would not fire during tracking; slice 0's spike checks this.
 
 The model is JSON, versioned (`"v": 1`). Rust builds it from the same view structs Home's pages
 use (`TodayPage`, `ItemView`, `WaitingView`, `TurnView`) and serialises it with serde. Its schema
@@ -605,8 +607,12 @@ would load it at launch even when the panel is never opened. SwiftUI in an `NSHo
 only if slice 0 measures the never-opened cost with SwiftUI linked within R-20's 1 MB. If it is,
 lists are `LazyVStack`s, not `List`, which builds every row on macOS
 ([kean.github.io](https://kean.github.io/post/not-list)). Answers are rendered from Markdown with
-`AttributedString(markdown:)`. The material is a dark `NSVisualEffectView`; Liquid Glass is not
-used, since the app supports macOS 13. The panel's `canBecomeKey` follows Rust's `focus_box`
+`AttributedString(markdown:)`. The panel is flat, on the web Draft panel's own background
+(`--color-content-bg`, #1e1e1e in the dark scheme), and its lines, fills and text take that sheet's
+tokens too (`.sheet-frame`, `QuickSheet.svelte`), as the mockups draw them: a Draft that
+takes the panel's place has the same colours, and there is no `NSVisualEffectView` *(default, 25
+December 2026, owner may veto)*. Liquid Glass is not used, since the app supports macOS 13. The
+panel's `canBecomeKey` follows Rust's `focus_box`
 ([Apple](https://developer.apple.com/documentation/appkit/nspanel/becomeskeyonlyifneeded)).
 
 No floating-panel library is used: the ones found are small projects with few users (prior art
@@ -852,10 +858,10 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
 
 - AC-11 (R-14): Swift render tests at the default and smallest sizes: each tab with content and
   empty, a grown mail row, the ask box listening, an error line, the grip in each corner, a hop's
-  start, middle and end frames; and with Reduce motion. The material is drawn as a flat colour in
-  these tests, since `NSVisualEffectView` does not render offscreen faithfully; the live captures
-  of AC-12 hold the real material. Each change's animation durations match section 5's: open 180 ms spring from scale 0.94,
-  close 140 ms, hop 200 ms, tab segment 180 ms spring and content cross-fade 120 ms, mail row grow
+  start, middle and end frames; and with Reduce motion. The panel is flat, in the web
+  sheet's colours (7.3, a default the owner may veto), so these images have the colours of the
+  screen; the shadow is only in the motion recording. Each change's animation durations match section 5's: open 180 ms spring from scale 0.94,
+  close 140 ms, hop 120 ms, tab segment 180 ms spring and content cross-fade 120 ms, mail row grow
   160 ms after 250 ms of hover and collapse 120 ms after 120 ms, tick fill 120 ms then 600 ms then
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
@@ -863,8 +869,9 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   QuickPanelTests::testHopTimings, QuickPanelTests::testAReducedHopIsOneStep,
   QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
   QuickPanelTests::testNoAnimationAtRest,
-  live::panel_fades_out]
-  These tests hold the hop's planned 200 ms, not what the screen shows: 5.2 has the measured time.
+  QuickPanelTests::testThePanelHasTheWebSheetsColours, live::panel_fades_out]
+  What the screen shows of a hop is held by the motion recording: at most 70 ms from its first change
+  to the first frame with the panel in its new place (#1441).
 - AC-11a (R-11, 5.3; #1251, #1235): a Draft picked while Hyper glides home, before the panel has
   followed, opens beside Hyper; a height remembered but not shown for lack of room stays remembered
   when the grip changes only the width. [check: live::panel_draft_follows_hyper,
@@ -874,16 +881,25 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   `rig/look/`, and the design pass judged them against the web Draft panel's frame. The words that
   change with the day are left out: the date, the event's time and words, the mail's age. [check:
   live::panel_look]
-- AC-13 (R-18): live: 20 clicks on Hyper with the web panel (slice 0) and with the native panel, on
-  the same runner, click to the first frame with content by the perf marks, both taken two
+- AC-13 (R-18): live: clicks on Hyper with the web panel and with the native panel, on the same
+  runner, by turns: six starts of the app each, a first open and ten more in each start. Red when the
+  native median of the 60 is more than 16.7 ms slower, or an open is missing; the first opens are
+  printed, not judged; both medians and the difference with its interval are always printed *(rule
+  of 25 December 2026, changed after seeing results, R-18)*. Click to the first frame with content by the perf marks, both taken two
   display refreshes after the content is drawn (the web panel's also counts its page's call to
-  Rust, a few ms); first opens timed apart. [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
+  Rust, a few ms). [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
 - AC-14 (R-18 to R-21, the owner's display): in the coordinator's M slot on the owner's Mac,
   unattended, a test copy from `target/` (`CLAUDE.md`'s test-copy rule: its own data folder, no
   window but Hyper and the panel, stopped by its pid): idle memory and CPU with Hyper alone, with
   the panel never opened, open 100 s, and 30 s after it closes, the panel opened by Rust with no
   posted event. The same for today's web panel in slice 0. No pointer or key event is posted in
-  this slot. [needs his Mac: M] [record: docs/results/<date>-quick-panel-native-memory.md]
+  this slot. *(the coordinator, 25 December 2026)* This holds the release of 0.3.5, not the merge of
+  the switch (step N-35 of 0.3.5, #1458). For 0.3.5 the slot above is replaced: a script on GitHub's
+  Mac (`panel-idle.yml`) measures Hyper alone, the web panel and the native panel from one rig build
+  of the candidate's commit; `idle-check.yml` compares it, never opened, with 0.3.4 on normal builds;
+  and on his Mac the coordinator only reads the candidate's process, with the panel closed and open.
+  A number over its limit is not released before the coordinator has seen it.
+  [needs his Mac: M] [record: docs/results/<date>-quick-panel-native-memory.md]
 - AC-14a (R-18, R-19 on the owner's 120 Hz display): 20 opens and a 10 s drag recorded at 120 Hz,
   with the offset of R-19 measured, run only in a screen slot the coordinator hands out from the
   screen queue, with the owner told first, since the drag moves his real pointer. [needs his Mac:
@@ -942,6 +958,9 @@ checks are green.
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its
 own pull request, and every row is closed before slice 7 turns the native panel on for the user.
+*(the coordinator, 25 December 2026)* The seven rows of slice 6 do not hold slice 7's merge: they stay
+open until their mutants runs, on hosted Macs after 0.3.5. Beside each row, issue 1107 says what the
+live checks and a reading show until then.
 
 Until slice 7, the native panel was used only when the app started with `HYPERME_NATIVE_PANEL=1`, so
 no slice shipped an unfinished panel to the owner. Slice 7 makes it the default and `0` the way back

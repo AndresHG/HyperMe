@@ -628,8 +628,12 @@ final class QuickPanelTests: XCTestCase {
 
     /// Every animation running in the panel's layers.
     private func running(_ c: QuickPanelController) -> [String] {
-        guard let root = c.panel?.contentView?.layer else { return ["no layer"] }
-        return layerTree(root).flatMap { $0.animationKeys() ?? [] }
+        guard let view = c.panel?.contentView, let root = view.layer else { return ["no layer"] }
+        // Every view's own layer too: the tree from the root missed a tab switch's (run 51713933664).
+        func layers(_ view: NSView) -> [CALayer] {
+            (view.layer.map(layerTree) ?? []) + view.subviews.flatMap(layers)
+        }
+        return Set(layerTree(root) + layers(view)).flatMap { $0.animationKeys() ?? [] }
     }
 
     private func motion(_ view: NSView?) -> CAAnimation? {
@@ -990,7 +994,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(row.noteLabel.isHidden, "the offer takes the note's place")
         XCTAssertFalse(list.stack.arrangedSubviews.contains { $0 === offer })
         XCTAssertEqual(offer.yes.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
-        XCTAssertEqual(offer.notNow.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        XCTAssertEqual(offer.notNow.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
 
         c.apply(.update(todo { ($0["offer"] as? NSMutableDictionary)?["keys"] = false }))
         XCTAssertTrue(list.offerView === offer)
@@ -1235,7 +1239,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(view.noteLabel.isHidden)
         XCTAssertEqual(view.infoLabel.stringValue, "The GitHub issue is still closed.")
         XCTAssertEqual(view.infoLabel.accessibilityIdentifier(), "info")
-        XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.labelSecondary)
         let info = view.infoLabel.convert(view.infoLabel.bounds, to: view)
         XCTAssertLessThan(info.maxY, view.rowList.convert(view.rowList.bounds, to: view).minY + 1)
         XCTAssertGreaterThan(info.minY, view.askField.frame.maxY - 1)
@@ -1481,15 +1485,34 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.dateLabel.frame.midY, header.bounds.midY, accuracy: 0.5)
         XCTAssertEqual(view.dateLabel.stringValue, "Thursday 17 December")
         XCTAssertEqual(view.openButton.title, "Open in HyperMe ⌘↑")
-        XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.pillAccentText)
+        XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.accentText)
         view.openButton.performClick(nil)
         XCTAssertEqual(intents, [intent("home", "open")])
         let count = try XCTUnwrap(view.countLabels.first)
         XCTAssertTrue(count.isDescendant(of: view.segments[0]))
         XCTAssertTrue(view.tabButtons[0].isDescendant(of: view.segments[0]))
         layout(c)
-        XCTAssertEqual(view.tabFill.layer?.backgroundColor, Tokens.Color.pillHover.cgColor)
+        XCTAssertEqual(view.tabFill.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
         XCTAssertEqual(view.segments.map { $0.frame == view.tabFill.frame }, [true, false, false])
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (7.3): the panel is the web sheet's flat frame, with that sheet's colours for the edge,
+    /// the tabs' track and the ask box, so none of them is lost on it. The images do not hold the
+    /// background: their tolerance is wider than the step from the pill's near-black; the shown tab's count has
+    /// its tab's colour, another tab's the secondary one.
+    func testThePanelHasTheWebSheetsColours() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        layout(c)
+        XCTAssertEqual(view.layer?.backgroundColor, Tokens.Color.contentBg.cgColor)
+        XCTAssertEqual(view.layer?.borderColor, Tokens.Color.separator.cgColor)
+        XCTAssertEqual(view.tabFill.superview?.layer?.backgroundColor, Tokens.Color.fill.cgColor)
+        XCTAssertEqual(view.askField.layer?.backgroundColor, Tokens.Color.fill.cgColor)
+        let count = try XCTUnwrap(view.countLabels.first)
+        XCTAssertEqual(count.textColor, Tokens.Color.label)
+        c.apply(.update(todo { $0["tab"] = 1 }))
+        XCTAssertEqual(try XCTUnwrap(view.countLabels.first).textColor, Tokens.Color.labelSecondary)
         c.apply(.close(cause: 0))
     }
 
@@ -1503,26 +1526,26 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(event.layer?.backgroundColor, Tokens.Color.accentSoft.cgColor)
         XCTAssertEqual(event.noteLabel.stringValue, "09:30")
         XCTAssertEqual(event.soonLabel.stringValue, "in 1 h 30 min")
-        XCTAssertEqual(event.soonLabel.textColor, Tokens.Color.pillAccentText)
+        XCTAssertEqual(event.soonLabel.textColor, Tokens.Color.accentText)
         XCTAssertEqual(event.buttons["join"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
         XCTAssertEqual(event.buttons["join"]?.contentTintColor, Tokens.Color.onAccent)
         XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.orangeText)
         XCTAssertEqual(list.row("task:13")?.noteLabel.textColor, Tokens.Color.orangeText)
-        XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.labelSecondary)
         // Swift decides nothing: the colour follows `warn`, not the note's words.
         c.apply(.update(todo {
             $0["selected"] = NSNull()
             (($0["rows"] as? NSArray)?[2] as? NSMutableDictionary)?["warn"] = false
         }))
         XCTAssertEqual(list.row("task:12")?.noteLabel.stringValue, "overdue")
-        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.labelSecondary)
         let review = try XCTUnwrap(list.row("waiting:connector:gmail")?.buttons["review"])
         XCTAssertEqual(review.layer?.backgroundColor, NSColor.clear.cgColor)
-        XCTAssertEqual(review.contentTintColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(review.contentTintColor, Tokens.Color.labelSecondary)
         let mail = try XCTUnwrap(list.row("mail:14"))
         XCTAssertEqual(mail.buttons["draft"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
-        XCTAssertEqual(mail.buttons["reply"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
-        XCTAssertEqual(mail.buttons["more"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        XCTAssertEqual(mail.buttons["reply"]?.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
+        XCTAssertEqual(mail.buttons["more"]?.layer?.backgroundColor, Tokens.Color.controlBg.cgColor)
         // "n more · n done" on one line, the dot only when both show.
         XCTAssertFalse(list.footer.arrangedSubviews[2].isHidden)
         c.apply(.update(todo { $0["done_line"] = NSNull() }))
@@ -1645,9 +1668,9 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertLessThanOrEqual(long.titleLabel.frame.height, Tokens.Size.rowHeight)
         XCTAssertEqual(list.row("dictation:40")?.titleLabel.stringValue, "Buy milk and bread")
         XCTAssertEqual(list.rows.map(\.noteLabel.stringValue), ["09:42", "09:15", "08:58"])
-        XCTAssertEqual(list.rows.map(\.noteLabel.textColor), Array(repeating: Tokens.Color.pillLabelSecondary, count: 3))
+        XCTAssertEqual(list.rows.map(\.noteLabel.textColor), Array(repeating: Tokens.Color.labelSecondary, count: 3))
         XCTAssertEqual(list.rows.map(\.titleLabel.textColor),
-                       [Tokens.Color.pillLabel, Tokens.Color.pillLabel, Tokens.Color.orangeText])
+                       [Tokens.Color.label, Tokens.Color.label, Tokens.Color.orangeText])
         XCTAssertEqual(list.rows.map { $0.buttons.keys.sorted() }, [[], [], ["retry"]])
         let retry = try XCTUnwrap(list.row("dictation:39")?.buttons["retry"])
         XCTAssertEqual(retry.title, "Retry")
@@ -1856,7 +1879,7 @@ extension QuickPanelTests {
         XCTAssertEqual(first.question.text, "What's on tomorrow?")
         XCTAssertEqual(first.answer.text, "Standup at 09:30 and the design review at 14:00. The agenda is at https://example.com/agenda.")
         XCTAssertEqual(first.answer.accessibilityLabel(), first.answer.text)
-        XCTAssertEqual(first.answer.textColor, Tokens.Color.pillLabel)
+        XCTAssertEqual(first.answer.textColor, Tokens.Color.label)
         XCTAssertEqual(first.answer.links.map(\.n), [0])
         XCTAssertEqual(first.answer.links.map(\.range), [NSRange(location: 66, length: 26)])
         // A long answer wraps at the panel's width: more than one line, inside the list.
@@ -1901,14 +1924,14 @@ extension QuickPanelTests {
         let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
         let pending = try XCTUnwrap(chatView.turn("turn:pending"))
         XCTAssertEqual(pending.answer.text, "Thinking…")
-        XCTAssertEqual(pending.answer.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(pending.answer.textColor, Tokens.Color.labelSecondary)
         XCTAssertTrue(chatView.newButton.isHidden, "no New while a question runs")
         XCTAssertFalse(chatView.olderButton.isHidden)
         c.apply(.update(golden("v1-chat-streaming.json")))
         layout(c)
         XCTAssertTrue(chatView.turn("turn:pending") === pending, "the same turn, drawn again")
         XCTAssertEqual(pending.answer.text, "On Friday you have")
-        XCTAssertEqual(pending.answer.textColor, Tokens.Color.pillLabel)
+        XCTAssertEqual(pending.answer.textColor, Tokens.Color.label)
         XCTAssertTrue(chatView.newButton.isHidden)
         c.apply(.update(chat { self.turns($0).add(self.turn("turn:9", "failed", question: "And now?", answer: "The model did not answer.")) }))
         layout(c)
@@ -2567,6 +2590,64 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// #1329, AC-1 (e2e run 51701225362: a letter after a click in the margin replaced the dictated
+    /// words): a click in the box beside its text, which reaches the box and not its editor, puts
+    /// the caret at the nearest letter and selects nothing; a drag from there selects as it goes.
+    func testAClickBesideTheBoxsTextKeepsItsWords() throws {
+        let words = "The meeting moved to Friday."
+        let (c, field, editor) = try boxWithCursor()
+        let panel = try XCTUnwrap(c.panel)
+        type(editor, words)
+        panel.layoutIfNeeded()
+        let area = field.bounds
+        func event(_ kind: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: kind, location: field.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        func press(_ point: NSPoint) throws {
+            let view = panel.panelView
+            XCTAssertTrue(
+                view.hitTest(view.convert(point, from: field)) === field, "the click reaches the box, not its editor")
+            // AppKit's own path waits for the release.
+            NSApp.postEvent(try event(.leftMouseUp, point), atStart: false)
+            field.mouseDown(with: try event(.leftMouseDown, point))
+            while NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil {}
+        }
+        let left = NSPoint(x: 3, y: area.midY)
+        // Left of the first letter, and above and below the line, past its last letter.
+        let past = area.maxX - QuickPanelAskCell.trailing - 10
+        for (point, caret) in [(left, 0), (NSPoint(x: past, y: 2), 28), (NSPoint(x: past, y: area.maxY - 2), 28)] {
+            editor.setSelectedRange(NSRange(location: 5, length: 0))
+            events = []
+            try press(point)
+            XCTAssertTrue(field.currentEditor() === editor, "the box keeps the cursor")
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: caret, length: 0), "a click at \(point)")
+            XCTAssertEqual(edited.last?["caret"] as? Int, caret, "Rust hears the caret")
+        }
+        try press(left)
+        type(editor, "x")
+        XCTAssertEqual(editor.string, "x" + words, "a letter after the click loses none of the words")
+        try press(left)
+        field.mouseDragged(with: try event(.leftMouseDragged, NSPoint(x: past, y: area.midY)))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 29), "a drag from the margin selects")
+        // Words that land while the button is down are not selected by the rest of the drag.
+        try press(left)
+        c.apply(.update(box("Hi. " + editor.string, 4, 1, seen: field.sent)))
+        XCTAssertEqual(editor.string, "Hi. x" + words)
+        field.mouseDragged(with: try event(.leftMouseDragged, NSPoint(x: past, y: area.midY)))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 4, length: 0), "the drag ended")
+        c.apply(.update(box("x" + words, 0, 2, seen: field.sent)))
+        // An accent or an input method's text is unfinished: a click beside it leaves it alone.
+        editor.setSelectedRange(NSRange(location: 29, length: 0))
+        editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try press(left)
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, "x" + words + "´")
+        editor.unmarkText()
+        c.apply(.close(cause: 0))
+    }
+
     /// 5.5, 7.6: ↵ sends `ask_submit` (kind 4) with the text and whether the key repeats; ⇧↵ and
     /// ⌃↵ make a new line in the box and are never sent.
     func testReturnSubmitsAndShiftReturnMakesANewLine() throws {
@@ -2662,7 +2743,7 @@ extension QuickPanelTests {
         layout(c)
         XCTAssertFalse(view.askLine.isHidden)
         XCTAssertEqual(view.askLine.stringValue, "Listening…")
-        XCTAssertEqual(view.askLine.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(view.askLine.textColor, Tokens.Color.labelSecondary)
         XCTAssertEqual(view.askLine.accessibilityIdentifier(), "ask-line")
         // The rig finds the box by this id (spec 1049 AC-9, AC-10; e2e::panel_dictation_into_box).
         XCTAssertEqual(view.askField.accessibilityIdentifier(), "ask")
@@ -2806,7 +2887,7 @@ extension QuickPanelTests {
         let hint = try XCTUnwrap(view.askField.placeholderAttributedString)
         XCTAssertEqual(
             hint.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
-            Tokens.Color.pillLabelSecondary)
+            Tokens.Color.labelSecondary)
         func rings(_ on: Bool, _ when: String) {
             XCTAssertEqual(view.askRing.isHidden, !on, when)
             XCTAssertEqual(view.askField.layer?.borderWidth, on ? Tokens.Size.borderWidth : 0, when)
@@ -2843,7 +2924,7 @@ extension QuickPanelTests {
         let view = try XCTUnwrap(c.panel?.panelView)
         let line = view.askLine
         XCTAssertEqual(line.font?.pointSize, Tokens.Text.subheadline)
-        XCTAssertEqual(line.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(line.textColor, Tokens.Color.labelSecondary)
         for message in ["Nothing heard", "Copied"] {
             c.apply(.update(ask(message)))
             layout(c)
@@ -2967,8 +3048,8 @@ extension QuickPanelTests {
         XCTAssertEqual((json["frame"] as? NSDictionary)?["x"] as? Double, answer.minX - 10)
         XCTAssertEqual(bubble.state.sheetSide, .upRight, "Hyper turns at once (R-54)")
         XCTAssertTrue(c.hopping)
-        XCTAssertEqual(panel.frame, frame, "the old panel leaves from where it was")
-        clock.advance(QuickPanelHop.out + QuickPanelHop.into)
+        XCTAssertEqual(panel.frame, answer.offsetBy(dx: -10, dy: -5), "on its new side at once (#1441)")
+        clock.advance(QuickPanelHop.into)
         XCTAssertFalse(c.hopping)
         XCTAssertEqual(panel.frame, answer.offsetBy(dx: -10, dy: -5))
         XCTAssertTrue(panel.parent === bubble.panel, "still Hyper's child")
@@ -2979,8 +3060,8 @@ extension QuickPanelTests {
 
     /// 5.3 (spec 391 R-38): the grip is in the corner farthest from Hyper: by the side beside it,
     /// and straight above or below on the side the panel leans to (top left when centred, as
-    /// `geometry::layout`), drawn in that corner whatever the size. After a hop it moves to the
-    /// new far corner when the panel shows on the new side, not before.
+    /// `geometry::layout`), drawn in that corner whatever the size. A hop moves it to the new far
+    /// corner with the panel.
     func testGripCornerFollowsTheSide() throws {
         let bubble = makeBubble()
         let (c, panel) = try movingPanel(bubble: bubble)
@@ -3013,8 +3094,6 @@ extension QuickPanelTests {
 
         c.apply(.place(
             frame: NSRect(x: hyper.minX - 368, y: hyper.maxY + 8, width: 360, height: 400), side: 1, hop: true))
-        XCTAssertEqual(grip.corner, .bottomRight, "not before the panel shows on its new side")
-        clock.advance(QuickPanelHop.out)
         XCTAssertEqual(grip.corner, .topLeft)
         XCTAssertEqual(grip.frame.minX, view.bounds.minX)
         XCTAssertEqual(grip.frame.maxY, view.bounds.maxY)
@@ -3241,42 +3320,87 @@ extension QuickPanelTests {
         }
     }
 
-    /// AC-11 (5.2): a hop takes 200 ms: the panel slides 16 pt away from Hyper and fades out over
-    /// the first 80 ms, then shows on the new side, sliding in 16 pt and fading in over 120 ms,
-    /// eased. Rust's place with `hop` runs it too, and `placed` goes at its start.
+    /// AC-11 (5.2, #1441): the hop is one step: the panel is on its new side at once, and its content
+    /// slides in 16 pt and fades in there over 120 ms. In two halves the second one waited for a timer
+    /// that came late, and for 80 to 180 ms the screen showed no panel. Rust's place with `hop` runs
+    /// it too, and `placed` goes at its start. The grip's reset springs 180 ms.
     func testHopTimings() throws {
-        XCTAssertEqual(QuickPanelHop.out, 0.08)
         XCTAssertEqual(QuickPanelHop.into, 0.12)
         XCTAssertEqual(QuickPanelHop.distance, 16)
         XCTAssertEqual(QuickPanelHop.spring, 0.18)
         let right = frame.offsetBy(dx: 524, dy: 0)
         let (c, panel) = try movingPanel(side: 1)
+        let timers = clock.delays.count
         c.apply(.place(frame: right, side: 3, hop: true))
+        XCTAssertEqual(panel.frame, right, "no time on the old side")
         XCTAssertEqual(events.map(\.kind), [10])
         XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
-        let away = try XCTUnwrap(hopMotion(panel))
-        XCTAssertEqual(away.duration, QuickPanelHop.out)
-        XCTAssertEqual(clock.delays.last, QuickPanelHop.out)
-        XCTAssertEqual(controlPoints(away.timingFunction), Tokens.Motion.easing)
-        XCTAssertEqual(number(part(away, "opacity")?.fromValue), 1)
-        XCTAssertEqual(number(part(away, "opacity")?.toValue), 0)
-        XCTAssertEqual(number(part(away, "transform.translation.x")?.toValue), -16, "away from Hyper")
-        XCTAssertEqual(number(part(away, "transform.translation.y")?.toValue), 0)
-        clock.advance(QuickPanelHop.out - 0.001)
-        XCTAssertEqual(panel.frame, frame)
-        clock.advance(0.001)
-        XCTAssertEqual(panel.frame, right)
-        let back = try XCTUnwrap(hopMotion(panel))
-        XCTAssertEqual(back.duration, QuickPanelHop.into)
-        XCTAssertEqual(clock.delays.last, QuickPanelHop.into)
-        XCTAssertEqual(number(part(back, "opacity")?.fromValue), 0.01, "never from nothing, as the opening (#1243)")
-        XCTAssertEqual(number(part(back, "opacity")?.toValue), 1)
-        XCTAssertEqual(number(part(back, "transform.translation.x")?.fromValue), 16, "from away on the new side")
-        XCTAssertEqual(number(part(back, "transform.translation.x")?.toValue), 0)
+        let into = try XCTUnwrap(hopMotion(panel))
+        XCTAssertEqual(into.duration, QuickPanelHop.into)
+        XCTAssertEqual(controlPoints(into.timingFunction), Tokens.Motion.easing)
+        XCTAssertEqual(number(part(into, "opacity")?.fromValue), 0.01, "never from nothing, as the opening (#1243)")
+        XCTAssertEqual(number(part(into, "opacity")?.toValue), 1)
+        XCTAssertEqual(number(part(into, "transform.translation.x")?.fromValue), 16, "from away on the new side")
+        XCTAssertEqual(number(part(into, "transform.translation.x")?.toValue), 0)
+        XCTAssertEqual(number(part(into, "transform.translation.y")?.fromValue), 0)
+        XCTAssertFalse(panel.hasShadow, "none while it fades")
+        XCTAssertEqual(Array(clock.delays.dropFirst(timers)), [QuickPanelHop.into], "one timer, its end")
         clock.advance(QuickPanelHop.into)
         XCTAssertNil(hopMotion(panel))
         XCTAssertFalse(c.hopping)
-        XCTAssertEqual(clock.now, 0.2, accuracy: 1e-9)
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.2 "Drop" (#1441): Hyper let go while the hop still shows, with and without Reduce motion:
+    /// `placed` says where the panel is, on its new side, and the hop ends there.
+    func testADropDuringAHopSaysWhereThePanelIs() throws {
+        for reduced in [false, true] {
+            let bubble = makeBubble()
+            let (c, panel) = try movingPanel(
+                bubble: bubble, geometry: fakeGeometryFunction, reduced: reduced)
+            c.setGeometryContext([1, 982, 420, 520, 1, 0, 0, 1512, 913])
+            let hyper = bubble.panel.frame
+            let right = NSRect(x: hyper.maxX + 18, y: hyper.minY, width: 400, height: 500)
+            fakeGeometry = FakeGeometry(hopFrom: 1, frame: right, side: 3)
+            let start = NSPoint(x: hyper.midX, y: hyper.midY)
+            bubble.pressBegan(at: start)
+            bubble.beginDrag()
+            bubble.sampleDrag(at: start)
+            clock.advance(0.016)
+            XCTAssertTrue(c.hopping)
+            XCTAssertEqual(panel.frame, right)
+            events = []
+            bubble.pressEnded(at: start)
+            let said = try XCTUnwrap(object(try XCTUnwrap(events.first { $0.kind == 10 }).json))
+            XCTAssertEqual(said["side"] as? String, "up_right")
+            XCTAssertEqual((said["frame"] as? NSDictionary)?["x"] as? Double, right.minX)
+            clock.advance(QuickPanelHop.into)
+            XCTAssertFalse(c.hopping)
+            XCTAssertNil(hopMotion(panel))
+            c.apply(.close(cause: 0))
+        }
+    }
+
+    /// 5.2, #1235, #1441: a side with no room sends the panel back while its hop still shows: it is in
+    /// the last place at once, with one timer, and lands once.
+    func testAHopDuringAHopEndsInTheLastPlace() throws {
+        let (c, panel) = try movingPanel(side: 1)
+        c.apply(.place(frame: frame.offsetBy(dx: 524, dy: 0), side: 3, hop: true))
+        clock.advance(QuickPanelHop.into / 2)
+        c.apply(.place(frame: frame, side: 1, hop: true))
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertEqual(events.compactMap { object($0.json)?["side"] as? String }, ["up_right", "up_left"])
+        XCTAssertEqual(clock.pending, 1, "the first hop's end is cancelled")
+        clock.advance(QuickPanelHop.into / 2)
+        XCTAssertTrue(c.hopping, "the second hop has its whole time")
+        XCTAssertFalse(panel.hasShadow)
+        clock.advance(QuickPanelHop.into / 2)
+        XCTAssertFalse(c.hopping)
+        XCTAssertNil(hopMotion(panel))
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(clock.pending, 0)
         c.apply(.close(cause: 0))
     }
 
@@ -3308,7 +3432,7 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
-    /// 5.8: after a hop and its 200 ms nothing runs, no animation and no timer, and the panel is
+    /// 5.8: after a hop and its 120 ms nothing runs, no animation and no timer, and the panel is
     /// whole again (opaque, its content unmoved, its shadow back). Closed during a hop, it lands
     /// at once and leaves nothing running.
     func testNoAnimationAtRestAfterAHop() throws {
@@ -3638,6 +3762,7 @@ extension QuickPanelTests {
             c.apply(.update(chat))
             XCTAssertEqual(view.tabFill.frame, view.segments[2].frame)
             let moves = try XCTUnwrap(fill.animation(forKey: QuickPanelView.segmentKey))
+            XCTAssertNotEqual(running(c), [], "a motion is seen")
             let fades = view.content.layer?.animation(forKey: kCATransition) as? CATransition
             // A frame drawn before the motion begins would show the new tab whole.
             XCTAssertEqual(moves.fillMode, .backwards)
@@ -3664,6 +3789,33 @@ extension QuickPanelTests {
             XCTAssertEqual(running(c), [])
             XCTAssertEqual(clock.pending, 0)
         }
+    }
+
+    /// #1243 (default, owner may veto): To do's count appearing or going in the same update as a switch
+    /// of tab builds the tabs again, so that switch has no motion: the new tab is there at once, and
+    /// the next switch moves again.
+    func testATabSwitchWithACountComingOrGoingHasNoMotion() throws {
+        func counted(_ n: Int?, tab: Int) -> [UInt8] {
+            todo {
+                (($0["tabs"] as? NSMutableArray)?[0] as? NSMutableDictionary)?["count"] = n.map { $0 as Any } ?? NSNull()
+                $0["tab"] = tab
+            }
+        }
+        let (c, _) = try todoPanel(counted(4, tab: 0))
+        let view = try XCTUnwrap(c.panel?.panelView)
+        for (count, tab) in [(nil, 2), (4, 0)] as [(Int?, Int)] {
+            c.apply(.update(counted(count, tab: tab)))
+            let what = "count \(String(describing: count)), tab \(tab)"
+            XCTAssertNil(view.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey), what)
+            XCTAssertNil(view.content.layer?.animation(forKey: kCATransition), what)
+            // The new tabs get their places in the layout before the next frame.
+            view.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(view.segments[tab].frame.width, 0, what)
+            XCTAssertEqual(view.tabFill.frame, view.segments[tab].frame, what)
+        }
+        c.apply(.update(counted(4, tab: 2)))
+        XCTAssertNotNil(view.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey), "a switch alone moves")
+        c.apply(.close(cause: 0))
     }
 }
 

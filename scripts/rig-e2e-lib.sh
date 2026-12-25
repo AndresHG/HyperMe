@@ -3376,7 +3376,7 @@ panel_mail_summarise() {
     until_n 5 home_is_open
   fi
   if home_is_open; then gone_home; fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -3442,7 +3442,7 @@ panel_draft_takes_the_frame() {
       fi
     fi
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -3743,13 +3743,16 @@ panel_dictations_follow_new_ones() {
       why="a press with Dictations shown left no new done dictation"
     else
       new=$(newest_done)
-      until_n 20 pill_settled
+      # Not pill_settled: an open panel holds the pill's view, so that one waits its 20 s.
+      until_n 20 not_busy
       until_n 5 first_dictation_is "$new"
       panel_keep "$t-while-shown"
       if why=$(panel_first_dictation_verdict "$work/panel/tree.jsonl" "$new" "while Dictations showed"); then
-        clear_pill
+        # No clear_pill here: it would close the panel itself, and the click is what is checked.
         was=$new
         if ! panel_close; then
+          panel_keep "$t-not-closed"
+          rig_get /rig/panel-log > "$work/panel/$t-not-closed-log.json"
           why="the panel did not close"
         elif ! press || ! until_n 60 newer_done "$was"; then
           why="a press with the panel closed left no new done dictation"
@@ -3767,7 +3770,7 @@ panel_dictations_follow_new_ones() {
       fi
     fi
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -4435,7 +4438,7 @@ panel_ask_command_card() {
       why=$(panel_command_card_verdict "$gone" "$card" "$task")
     fi
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -4579,7 +4582,7 @@ panel_dictation_into_box() {
       fi
     fi
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -4653,7 +4656,7 @@ panel_microphone_dictates() {
       fi
     fi
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -4722,7 +4725,7 @@ panel_box_waits_for_a_dictation() {
       why=$(panel_box_wait_verdict "$before" "$during" "$after" "$box" "$outcome")
     fi
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -4765,7 +4768,7 @@ panel_box_takes_a_dictation() {
       why=$(panel_box_claim_verdict "$refused" "$late" "$(box_text)" "$BOX_WORDS")
     fi
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -5219,7 +5222,7 @@ panel_holds_cards() {
       why=$(panel_holds_verdict "$open" "$lit" "$card_open" "$card_after" "$words")
     fi
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -5255,7 +5258,7 @@ panel_parked_draft_returns() {
     until_n 5 parked_is false && unparked=yes
     why=$(panel_parked_verdict "$parked" "$open" "$back" "$unparked")
   fi
-  clear_pill
+  clear_panel
   panel_close
   report "$t" "$why"
 }
@@ -5812,6 +5815,9 @@ report() {
 }
 # Ends whatever card the pill shows, so the next test starts clean.
 clear_pill() { invoke clear card_dismiss '{}'; answer clear > /dev/null; }
+# clear_panel: clear_pill where a quick panel may be open. It closes that too, with a fade during
+# which the panel still reads as open and a click opens it again, so it is waited for.
+clear_panel() { clear_pill; until_n 2 panel_gone; }
 
 # AC-23, M-11 (the state): a Draft on T-1 shows its preview; a typed question's card takes its
 # place, which parks it (spec 577 R-8): parked and lit. create_draft set to Off through its

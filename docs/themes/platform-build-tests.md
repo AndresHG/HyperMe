@@ -179,7 +179,7 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   made on that runner by "Approve images" (`approve-images.yml`, by hand or by the label
   "approve images"), never on a developer's Mac, and committed by the thread; it has read
   permission only. Its choice `motions` (#1243) makes no approved image: it records the native quick
-  panel opening, switching tab and closing from the runner's own screen, the window's shadow
+  panel opening, hopping, switching tab and closing from the runner's own screen, the window's shadow
   included, for the design gate (`QuickPanelMotionFrames.swift`; artifact `quick-panel-motions`). Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
   package). The page comparison is Playwright's `ssim-cie94` at 0 differing pixels: pixelmatch
   at 0.2% let a 2-point change of a card's corner radius through on every image (it skips
@@ -799,7 +799,8 @@ lean on a key Google no longer sends.
 cent for the built-in catalogue, unmeasured) and the most it can cost, with each cleanup answer
 capped at 2000 tokens. `--run --yes-cost <cents>`, at or above that bound, makes one short real
 call per speech and cleanup provider in the owner's terminal, with the dev copy's keys
-(`HyperMe Dev`, read-only), never in CI. Results go to `docs/results/<date>-provider-check.md`
+(`HyperMe Dev`, read-only), never in CI. OpenRouter is checked with an open-weight model, never
+the closed ones the catalogue lists there (`crates/hyperme-core/src/own_runs.rs`). Results go to `docs/results/<date>-provider-check.md`
 and the candidate record. `scripts/provider-files.txt` says which files under
 `crates/hyperme-providers/src/` are provider code for R-4; a new file there must be added to it
 (a test fails otherwise). The logic is a Rust example so nextest runs its tests; shell tests run

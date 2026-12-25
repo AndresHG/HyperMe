@@ -62,14 +62,15 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   tokens. Two named exceptions: the walkthrough's microphone level bars grow by `height`, on the
   tokens, because a scaled bar flattens its round ends and one drawn in parts shows seams while it
   moves (review of #1195; 24 small bars on a screen shown once); and a looping indicator (the busy
-  dot) has no token for its period and stops under Reduce motion. The native quick panel has three
-  more, from spec 1049 (5.1 to 5.3, approved 17 December): it closes in 140 ms, ease-in; its hop to Hyper's other side fades
-  out over 80 ms, which no token has (with Reduce motion it moves at once and fades in over 100 ms); and the grip's
+  dot) has no token for its period and stops under Reduce motion. The native quick panel has two
+  more, from spec 1049 (5.1 to 5.3, approved 17 December): it closes in 140 ms, ease-in; and the grip's
   double-click springs the panel's size over `--duration`, at once with Reduce motion. The
   page checks `motion-*` in `app/ui-tests/pages.spec.mjs` hold the walkthrough, the shared
   controls and Chat's field to it; the pill's motion is rewritten by its own thread.
 - **The big panel beside Hyper is drawn as the quick sheet** (`.sheet-frame`, dark scheme),
-  never as a wider pill card.
+  never as a wider pill card. The native panel too: flat, with the sheet's tokens for the
+  background, lines, fills and text, never the pill's (spec 1049, 7.3; default, 25 December 2026,
+  owner may veto). On the sheet's grey the pill's raised colour is darker than the panel.
 - **Opening the panel**: the frame is cut, then the sheet rises. No size morph between a card
   and the panel.
 - **Every state keeps the same frame, header and bottom bar**; only the middle changes. A
