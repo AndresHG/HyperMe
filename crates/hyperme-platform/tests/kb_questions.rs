@@ -16,10 +16,12 @@ use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
 use hyperme_core::llm::{End, Event, LanguageModel, Request};
 use hyperme_core::schedule::Zone;
 use hyperme_core::traits::{Error, ErrorKind};
+use hyperme_platform::forgetting;
 use hyperme_platform::history::{ChatSettings, HistorySettings, MailRef, SqliteHistory};
 use hyperme_platform::learning::Home;
 use hyperme_platform::questions::{App, drop_gone, look, run};
-use kb_home::{AT, TEXT, home};
+use hyperme_platform::remembering::Moment;
+use kb_home::{AT, TEXT, files, home};
 use serde_json::{Value, json};
 use time::{UtcDateTime, UtcOffset};
 use tokio::sync::Notify;
@@ -56,6 +58,8 @@ struct Inner {
     /// Seconds until it connects.
     slow: AtomicU64,
     looks: AtomicU32,
+    /// How often it went to the folder.
+    homes: AtomicU32,
     /// Which models were made ready.
     models: Mutex<Vec<String>>,
 }
@@ -77,6 +81,7 @@ impl App for Mac {
         Some(self.clone())
     }
     fn home(&self) -> Option<Home<'_>> {
+        self.0.homes.fetch_add(1, Ordering::Relaxed);
         let root = &self.0.home.0;
         root.join("kb").exists().then(|| Home {
             turn: &self.0.turn,
@@ -216,6 +221,7 @@ fn mac() -> Mac {
         answering: Mutex::default(),
         slow: AtomicU64::new(0),
         looks: AtomicU32::new(0),
+        homes: AtomicU32::new(0),
         models: Mutex::default(),
     }))
 }
@@ -283,8 +289,18 @@ async fn only_what_the_user_asked() {
     assert_eq!(waiting.len(), 1);
     let from = &waiting[0].1.from;
     assert_eq!((from.kind, &*from.title), (SourceKind::Question, "Chat"));
+    // Said yes to, the folder's log has that title.
+    let mut store = mac.0.home.store();
+    store.accept(&waiting, "c9").unwrap();
+    assert_eq!(store.finish(&mut mac.0.home.folder(), AT).unwrap(), 1);
+    let kept = files(&mac.0.home.0.join("kb"));
+    let titled = |bytes: &Vec<u8>| String::from_utf8_lossy(bytes).contains(r#""title":"Chat""#);
+    assert!(kept.values().any(titled));
 
-    // Begun before the switch, tied to a mail, or not kept.
+    // With the switch off, begun before it, tied to a mail, or not kept.
+    let off = self::mac();
+    off.asks(LEADS);
+    *off.0.on.lock().unwrap() = None;
     let old = self::mac();
     old.asks(LEADS);
     old.0.on.lock().unwrap().as_mut().unwrap().since_ms = START;
@@ -298,9 +314,9 @@ async fn only_what_the_user_asked() {
     let unkept = self::mac();
     unkept.asks(LEADS);
     unkept.keep_chats(false);
-    for mac in [old, mail, unkept] {
+    for mac in [off, old, mail, unkept] {
         assert_eq!(look(&mac).await, Ok(None));
-        assert!(mac.asked().is_empty());
+        assert!(mac.asked().is_empty() && mac.waiting().is_empty());
     }
 }
 
@@ -396,13 +412,47 @@ async fn settings_changed() {
         assert_eq!(mac.waiting().len(), asked);
         assert_eq!(mac.0.models.lock().unwrap().len(), 2);
     }
+    for (with, asked, model) in [(other, 1, "other"), (less, 0, "invented")] {
+        let mac = mac();
+        mac.asks(LEADS);
+        *mac.0.connecting.lock().unwrap() = Some(Box::new(move |mac: &Mac| change(mac, with)));
+        assert_eq!(look(&mac).await, Ok(TEN));
+        assert!(mac.asked().is_empty());
+        assert_eq!(look(&mac).await, Ok(None));
+        assert_eq!(mac.asked().len(), asked);
+        assert_eq!(*mac.0.models.lock().unwrap(), ["invented", model]);
+    }
+}
+
+/// AC-53 (R-85): what does not fit in one request is read at once in the next.
+#[tokio::test]
+async fn more_than_one_request() {
     let mac = mac();
-    mac.asks(LEADS);
-    *mac.0.connecting.lock().unwrap() = Some(Box::new(move |mac: &Mac| change(mac, other)));
-    assert_eq!(look(&mac).await, Ok(TEN));
-    assert!(mac.asked().is_empty());
+    let (chat, _) = mac.ask(None, LEADS);
+    for n in 0..140 {
+        let question = format!("{n}: does Ana Ruiz {}?", "know them ".repeat(46));
+        mac.ask(Some(chat), &question);
+    }
+    mac.later(10 * MINUTE);
     assert_eq!(look(&mac).await, Ok(None));
-    assert_eq!(*mac.0.models.lock().unwrap(), ["invented", "other"]);
+    let asked = mac.asked();
+    assert_eq!(asked.len(), 2);
+    assert!(!asked[0].contains("139: does") && asked[1].contains("139: does"));
+}
+
+/// AC-53 (R-85): a file that cannot be opened sets no timer; the next answer brings another look.
+#[tokio::test(start_paused = true)]
+async fn cannot_be_opened() {
+    let (mac, answered) = (mac(), Notify::new());
+    mac.asks(LEADS);
+    std::fs::create_dir(mac.0.home.0.join("knowledge.sqlite3")).unwrap();
+    let mut runs = Box::pin(run(&mac, &answered));
+    for homes in [1, 2] {
+        let _ = tokio::time::timeout(Duration::from_secs(1_000_000), &mut runs).await;
+        assert_eq!(mac.0.homes.load(Ordering::Relaxed), homes);
+        answered.notify_one();
+    }
+    assert!(mac.asked().is_empty());
 }
 
 /// AC-53 (R-85): one look ten minutes after the start, then none until there is a reason.
@@ -511,6 +561,56 @@ async fn the_folder_is_free() {
     assert_eq!(mac.waiting(), []);
 }
 
+/// AC-55 (R-87): what was forgotten while the model answered is not learned again. When the folder went
+/// away meanwhile, the answer is kept.
+#[tokio::test]
+async fn forgotten_or_away_meanwhile() {
+    let mac = mac();
+    mac.asks(LEADS);
+    *mac.0.answering.lock().unwrap() = Some(Box::new(|mac: &Mac| {
+        let home = &mac.0.home;
+        let line = PageEdit {
+            page: "ana".into(),
+            path: "people/Ana Ruiz.md".into(),
+            edit: LineEdit {
+                fact: "f8d1x0m4rt".into(),
+                from: None,
+                to: Some(Placed {
+                    section: Section::Now,
+                    line: "- leads the pilot (2026-03-03) ^f8d1x0m4rt".into(),
+                }),
+            },
+        };
+        let told = Change {
+            id: "c1".into(),
+            at: AT.into(),
+            edits: vec![line],
+            ..Change::default()
+        };
+        home.folder().commit(&told).unwrap();
+        let now = || Moment {
+            at: AT,
+            today: "2026-03-03",
+        };
+        let (mut folder, mut waits) = (home.folder(), home.store());
+        let plan = forgetting::look(&mut folder, &mut waits, "f8d1x0m4rt", now()).unwrap();
+        let left = forgetting::forget(&mut folder, &mut waits, &plan, now()).unwrap();
+        assert!(left.is_empty());
+    }));
+    look(&mac).await.unwrap();
+    assert!(mac.0.answering.lock().unwrap().is_none());
+    assert_eq!(mac.waiting(), []);
+
+    let mac = self::mac();
+    mac.asks(LEADS);
+    *mac.0.answering.lock().unwrap() = Some(Box::new(|mac: &Mac| {
+        let folder = mac.0.home.0.join("kb");
+        std::fs::rename(&folder, folder.with_extension("away")).unwrap();
+    }));
+    let _ = look(&mac).await;
+    assert_eq!(mac.waiting().len(), 1);
+}
+
 /// AC-55 (R-87): what the user turned off or deleted while the model answered leaves nothing, and what they
 /// did while it connected is not sent.
 #[tokio::test]
@@ -538,6 +638,9 @@ async fn deleted_meanwhile() {
             // The chat may have other questions.
             assert_eq!(look(&mac).await, Ok(TEN), "{n} {connecting}");
             assert_eq!(mac.waiting(), [], "{n} {connecting}");
+            // What was sent has been paid for.
+            let paid = if connecting { (0, 0) } else { (3000, 1) };
+            assert_eq!(mac.spent(), paid, "{n}");
             let sent = mac.asked().iter().filter(|a| a.contains(LEADS)).count();
             assert_eq!(sent, usize::from(!connecting), "{n}");
             let read = mac.0.home.store().pieces(SourceKind::Question, &source);
@@ -631,4 +734,17 @@ async fn waits_with_its_chat() {
     assert_eq!(look(&mac).await, Ok(None));
     let left: Vec<_> = mac.waiting().into_iter().map(|(_, f)| f.from.id).collect();
     assert_eq!(left, ["t1"]);
+
+    // All cleared, and no byte of it left in the file of what waits.
+    let mac = self::mac();
+    mac.asks(LEADS);
+    look(&mac).await.unwrap();
+    assert_eq!(mac.waiting().len(), 1);
+    mac.chats(|h| h.clear_chats());
+    drop_gone(&mac).unwrap();
+    assert_eq!(mac.waiting(), []);
+    for (path, bytes) in files(&mac.0.home.0) {
+        let theirs = path.contains("knowledge.sqlite3");
+        assert!(!theirs || !String::from_utf8_lossy(&bytes).contains("leads the pilot"));
+    }
 }
