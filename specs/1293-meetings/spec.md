@@ -116,7 +116,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 - R-20. The card shall remind the user to tell the others, and **Copy message** shall put a short text on the clipboard, in the meeting's language. When cleanup is in the
   cloud, the text shall say that an outside service reads the words. HyperMe shall never write in a chat, and shall never say that everyone agreed, that consent is not needed, or that
   nothing leaves the Mac while a cloud service is on.
-- R-21. **Stop and delete** is for when somebody objects. The press closes the streams at once; then one confirmation removes everything, with no Undo. If the user says no there, the meeting stays, closed. The open question is written down before the streams close: after a quit or a crash nothing of that meeting is read or sent, and its page asks again.
+- R-21. **Stop and delete** is for when somebody objects. The press closes the streams at once; then one confirmation removes everything, with no Undo. If the user says no there, the meeting stays, closed. The open question is written down before the streams close, but they never wait for that more than a moment (200 ms): after a quit or a crash nothing of that meeting is read or sent, and its page asks again.
 
 ### Dictation during a meeting
 

@@ -453,9 +453,11 @@ mod tests {
         for step in [Step::Read, Step::Notes] {
             assert!(meetings.store.set_by_itself(&id, step, true).unwrap());
         }
-        let write = || meetings.write_question(&id);
         let close = || meetings.store.end(&id, now_ms + 1_000, &[]);
-        let stopped = meetings.asked.stop(&id, Some(Place::Page), write, close);
+        let (page, write) = (Some(Place::Page), meetings.question(&id));
+        // Written for sure, on a slow machine too.
+        let minute = Duration::from_secs(60);
+        let stopped = meetings.asked.stop_within(minute, &id, page, write, close);
         stopped.unwrap();
         id
     }
