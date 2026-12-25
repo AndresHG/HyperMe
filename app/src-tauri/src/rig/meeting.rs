@@ -22,7 +22,7 @@ use hyperme_core::meeting_recorder::{Input, MeetingCapture};
 use hyperme_core::meeting_steps::{Heard, MeetingReader, Pieces};
 use hyperme_core::meeting_store::StartedBy;
 use hyperme_core::schedule::Zone;
-use hyperme_core::traits::Error;
+use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::call_sense::macos::now;
 use hyperme_platform::fake_capture::{Act, FakeCapture};
 use hyperme_platform::fake_reader::{FakeReader, Reads};
@@ -158,6 +158,17 @@ impl MeetingReader for Reader {
     }
 }
 
+fn failed(why: &str) -> Error {
+    Error {
+        kind: ErrorKind::Other,
+        message: why.to_owned(),
+    }
+}
+
+fn not_asked() -> Error {
+    failed("no card was asked for")
+}
+
 impl Run {
     fn call(&self) -> MutexGuard<'_, Call> {
         self.call.lock().unwrap_or_else(PoisonError::into_inner)
@@ -190,6 +201,8 @@ impl Run {
             "open": self.streams.is_open(),
             "asked": self.streams.asked(),
             "answered_late": self.streams.answered_late(),
+            // After `open`: a deadline that closed a stream is counted by the time it reads closed.
+            "expired": self.streams.expired(),
             "readings": READER.readings(),
         })
     }
@@ -200,8 +213,12 @@ impl Run {
             "ask" => {
                 let mut call = self.call();
                 self.microphone(&mut call, true)?;
+                call.asked = None;
                 let app = Some(AppKey::Bundle(APP.to_owned()));
                 self.inbox.give_and_wait(Input::Ask { app })?;
+                let shown = self.inbox.shown().and_then(|shown| shown.card);
+                let shown = shown.filter(|shown| shown.kind == CardKind::Transcribe);
+                let shown = shown.ok_or_else(|| failed("the app shows no card"))?;
                 let card = TranscribeCard::new(StartedBy::Card, Some(NAME), Lang::En, config);
                 let says = json!({
                     "title": card.title(),
@@ -209,30 +226,26 @@ impl Run {
                     "who_reads": card.who_reads(),
                     "message": card.message(),
                 });
-                let shown = self.inbox.shown().and_then(|shown| shown.card);
-                let shown = shown.filter(|shown| shown.kind == CardKind::Transcribe);
-                if let Some(shown) = shown {
-                    call.asked = Some((shown.id, card));
-                }
+                call.asked = Some((shown.id, card));
                 return Ok(Some(says));
             }
             "yes" => {
-                if let Some((id, card)) = &self.call().asked {
-                    let at = UtcDateTime::now();
-                    let started_ms = (at - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
-                    let offset = i32::from(MacClock.offset_at(at).whole_minutes());
-                    let yes = Input::yes(*id, card, started_ms, offset);
-                    self.inbox.give_and_wait(yes)?;
-                }
+                let call = self.call();
+                let (id, card) = call.asked.as_ref().ok_or_else(not_asked)?;
+                let at = UtcDateTime::now();
+                let started_ms = (at - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+                let offset = i32::from(MacClock.offset_at(at).whole_minutes());
+                let yes = Input::yes(*id, card, started_ms, offset);
+                self.inbox.give_and_wait(yes)?;
             }
             "no" => {
-                if let Some((id, _)) = &self.call().asked {
-                    self.inbox.give_and_wait(Input::No(*id))?;
-                }
+                let call = self.call();
+                let (id, _) = call.asked.as_ref().ok_or_else(not_asked)?;
+                self.inbox.give_and_wait(Input::No(*id))?;
             }
             "hang-up" => self.microphone(&mut self.call(), false)?,
-            "say/me" => self.say(Side::Me, body),
-            "say/them" => self.say(Side::Them, body),
+            "say/me" => self.say(Side::Me, body)?,
+            "say/them" => self.say(Side::Them, body)?,
             "lose/me" => self.streams.act(Act::Lose(Side::Me)),
             "lose/them" => self.streams.act(Act::Lose(Side::Them)),
             "starts/late" => self.streams.act(Act::Wait),
@@ -245,10 +258,15 @@ impl Run {
         Ok(Some(self.state()))
     }
 
-    fn say(&self, side: Side, words: &str) {
-        if let Some(value) = READER.learn(words.trim()) {
-            self.streams.act(Act::Says(side, value));
+    fn say(&self, side: Side, words: &str) -> Result<(), Error> {
+        let words = words.trim();
+        if words.is_empty() {
+            return Err(failed("no words to say"));
         }
+        let value = READER.learn(words);
+        let value = value.ok_or_else(|| failed("too many phrases"))?;
+        self.streams.act(Act::Says(side, value));
+        Ok(())
     }
 }
 
@@ -257,11 +275,13 @@ impl Run {
 /// - `GET /rig/meeting`: what the app shows (`state`, `recording`, `card`, `meeting`) and what the
 ///   made-up streams and recognizer say of themselves: `open`, whether a stream is open or being
 ///   opened; `asked`, how often one was asked for; `answered_late`, how many starts came after
-///   their meeting had closed; `readings`, how often a side was read. Each `POST` but `ask` answers
+///   their meeting had closed; `expired`, how often the streams' deadline closed them because the
+///   app had not; `readings`, how often a side was read. Each `POST` but `ask` answers
 ///   the same, 200, once it was carried out.
 /// - `POST /rig/meeting/ask`: a call app takes the microphone and the app is asked for its card.
 ///   Answers with the card's words.
-/// - `POST /rig/meeting/yes` and `no`: the answer to the last card asked, also when it is gone.
+/// - `POST /rig/meeting/yes` and `no`: the answer to the last card asked. The app gets it also when
+///   the card is gone: refusing it is the app's work.
 /// - `POST /rig/meeting/say/<me|them>`, the words in the body: that side makes for a second the
 ///   sound that stands for them, whether anybody records or not.
 /// - `POST /rig/meeting/lose/<me|them>`: that side's stream ends by itself.
@@ -270,8 +290,9 @@ impl Run {
 /// - `POST /rig/meeting/hang-up`: the call app lets the microphone go.
 /// - `POST /rig/meeting/reader/<well|fails|no-model>`: how the recognizer does from now on.
 ///
-/// 404 for any other; 503 when no meeting can be scripted, or with the app's own reason when it
-/// refused. `None` when the request is not for a meeting.
+/// 404 for any other; 503 when no meeting can be scripted, when there was nothing to do it to (no
+/// card shown or asked, no words), or with the app's own reason when it refused. `None` when the
+/// request is not for a meeting.
 pub fn request(
     request: &str,
     config: impl FnOnce() -> Option<Arc<Config>>,
@@ -368,6 +389,14 @@ mod tests {
         let recorder = Recorder::new(Hearing::Nothing, streams, files, store, sense);
         waiting.start(recorder, now, |_, _| {}).unwrap();
 
+        assert_eq!(
+            ask("POST /rig/meeting/yes", "").0,
+            "503 Service Unavailable"
+        );
+        assert_eq!(
+            ask("POST /rig/meeting/say/me", "").0,
+            "503 Service Unavailable"
+        );
         assert_eq!(done("ask", "")["title"], "In a call in Zoom. Transcribe?");
         done("no", "");
         let late = done("yes", "");
@@ -387,8 +416,8 @@ mod tests {
         news.give_and_wait(Input::Stop(id)).unwrap();
         let (_, closed) = ask("GET /rig/meeting", "");
         assert_eq!(
-            (&closed["open"], &closed["meeting"]),
-            (&json!(false), &Value::Null)
+            (&closed["open"], &closed["meeting"], &closed["expired"]),
+            (&json!(false), &Value::Null, &json!(0))
         );
 
         assert_eq!(ask("POST /rig/meeting/sing", "").0, "404 Not Found");

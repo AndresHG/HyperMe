@@ -79,6 +79,7 @@ struct Streams {
     slow: bool,
     asked: usize,
     answered_late: usize,
+    expired: usize,
     news: Vec<News>,
 }
 
@@ -198,6 +199,7 @@ impl FakeCapture {
                     what: What::Lost,
                 }));
                 call.close();
+                s.expired += 1;
             }
         }
         std::mem::take(&mut s.news)
@@ -219,6 +221,11 @@ impl FakeCapture {
     /// How many starts macOS answered after their meeting had closed. Each was closed at once.
     pub fn answered_late(&self) -> usize {
         self.streams().answered_late
+    }
+
+    /// How many times the deadline closed the streams of a meeting, and not the recorder.
+    pub fn expired(&self) -> usize {
+        self.streams().expired
     }
 
     /// How many times a stream was asked for.

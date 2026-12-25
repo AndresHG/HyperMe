@@ -617,6 +617,7 @@ fn the_sign_follows_the_streams() {
     assert!(rig.shown().recording);
     rig.run(4_000);
     rig.assert_closed(Why::Stopped);
+    assert_eq!(rig.capture.expired(), 1);
     rig.assert_kept(&id, 10_000, 12_000);
 }
 
@@ -1321,6 +1322,8 @@ async fn the_fakes_follow_their_script() {
     rig.capture.act(Act::Says(Side::Them, late));
     rig.run(30_100);
     rig.assert_closed(Why::Unanswered);
+    rig.run(6_000);
+    assert_eq!(rig.capture.expired(), 0);
 
     let kept = (3_000 - CUT as usize) * 16;
     let mut me = vec![1; kept];

@@ -167,6 +167,8 @@ fn record<R: Runtime>(
     store: Arc<SqliteMeetingStore>,
 ) {
     // No recognizer listens during the call yet, so no rule about silence runs (spec, 12.1).
+    // A rig build must not listen to this Mac's calls once the real sensor is here: it needs the
+    // split that `capture` has, since the rig's routes say who uses the microphone.
     let sense = Arc::new(MacCallSense::of_this_mac());
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();

@@ -1518,7 +1518,7 @@ meet_with() {
   (
     setup "meet-$RANDOM" > /dev/null
     mkdir -p "$work/logs" "$(meet_folder)"
-    state='{"open":false,"recording":false,"meeting":null,"asked":0,"readings":4}'
+    state='{"open":false,"recording":false,"meeting":null,"asked":0,"expired":0,"readings":4}'
     requests='{"rig":2}'
     rows="0 1"
     meetings=0
@@ -1532,6 +1532,14 @@ meet_with() {
     task_db() { case $1 in *"FROM meeting") echo "$meetings" ;; *) echo "$rows" ;; esac; }
     meet_open() { true; }
     meet_unlisted() { true; }
+    # A route that is carried out, and one test's end: what the report says of it.
+    status=200
+    curl() { printf '%s\n%s' '{}' "$status"; }
+    gone_home() { :; }
+    meet_steps_over() { true; }
+    report() { [ -z "$2" ] || echo "$2"; }
+    routed() { meet "$@" > /dev/null; status=200; meet_report t ""; }
+    closed() { meet_closed || echo "not closed by the app"; }
     eval "$1"
     shift
     "$@"
@@ -1553,6 +1561,11 @@ meet_says_of 1 "a stream asked for with no yes is seen" 'state=${state/\"asked\"
 meet_says_of 1 "an open stream is seen" 'state=${state/\"open\":false/\"open\":true}' meet_untouched 0 0
 meet_says_of 1 "a meeting written with no yes is seen" 'meetings=1' meet_untouched 0 0
 meet_says_of 1 "an app that does not answer proves nothing" 'state=""' meet_untouched 0 0
+meet_says_of 0 "a route that is carried out is no fault" : routed yes
+meet_says_of 1 "a route that is refused is red" 'status=503' routed yes
+meet_says_of 1 "a route that gives no answer is red" 'status=000' routed say/them words
+meet_says_of 0 "streams that the app closed are closed" : closed
+meet_says_of 1 "streams that only their deadline closed are seen" 'state=${state/\"expired\":0/\"expired\":1}' closed
 meet_says_of 0 "a deleted meeting left nothing" : meet_left m1 4 "$left"
 meet_says_of 1 "a row left of a deleted meeting is seen" 'rows="1 1"' meet_left m1 4 "$left"
 meet_says_of 1 "its folder left is seen" 'mkdir -p "$(meet_folder m1)"' meet_left m1 4 "$left"
