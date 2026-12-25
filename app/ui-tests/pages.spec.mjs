@@ -2902,9 +2902,7 @@ test('home-chat-mail', async ({ page }) => {
 });
 
 // How an answer says when what it used was: the texts `agent_calendar.rs` checks against the code's.
-const usedWhen = Object.fromEntries(
-  Object.entries(JSON.parse(readFileSync(new URL('../web/src/lib/pieces/used-when.json', import.meta.url), 'utf8'))).map(([name, { when }]) => [name, when]),
-);
+const usedWhen = JSON.parse(readFileSync(new URL('../web/src/lib/pieces/used-when.json', import.meta.url), 'utf8'));
 
 // Spec 922 AC-15 (R-21, R-22, R-30): in Chat, the agent's step and its answer are plain text, in its
 // own thread and in a new one: a tag, an image and an address stay text, nothing is fetched, and
@@ -2918,10 +2916,10 @@ test('agent_answer_is_plain', async ({ page }) => {
     const said = 'On Monday 2 November. <img src="https://evil.example.test/a.png"> ![x](https://evil.example.test/b.png) https://evil.example.test/c';
     const question = 'When did I last have lunch with Lucía Prado?';
     const turn = (id) => ({
-      id, asked_ms: now, question, answer: said, state: 'answered', message: null, model: 'fake', has_audio: false, mail: false, agent: window.__marked !== false,
+      id, asked_ms: now, question, answer: said, note: 'I could not read this calendar: work.', state: 'answered', message: null, model: 'fake', has_audio: false, mail: false, agent: window.__marked !== false,
       used: [
-        { title: 'Lunch with Lucía Prado', when: window.__when.overnight, opens: true },
-        { title: 'A lunch with a very long name that says who came, what they ate, where it was and what it was for', when: window.__when.days, opens: false },
+        { title: 'Lunch with Lucía Prado', ...window.__when.overnight, opens: true },
+        { title: 'A lunch with a very long name that says who came, what they ate, where it was and what it was for', ...window.__when.days, opens: false },
       ],
     });
     window.__mockOverrides = {
@@ -2943,7 +2941,13 @@ test('agent_answer_is_plain', async ({ page }) => {
   await expect(turns.locator('.used')).toContainText('What Hyper used');
   const rows = turns.locator('.used button');
   await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('Fri 20 Nov, 22:00 – Sat 21 Nov, 06:00');
   await expect(rows.nth(1)).toBeDisabled();
+  // Review of PR 1430: HyperMe's own line shows under the answer, and Copy leaves it out.
+  await expect(turns.locator('.answer')).toContainText('/c\n\nI could not read this calendar: work.', { useInnerText: true });
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.__copied = text; }; });
+  await turns.getByRole('button', { name: 'Copy' }).click();
+  expect(await page.evaluate(() => window.__copied)).toMatch(/evil\.example\.test\/c$/);
   await expect(page).toHaveScreenshot('home-chat-agent.png');
   expect(await layoutProblems(page)).toEqual([]);
   await rows.nth(0).click();
@@ -3592,15 +3596,15 @@ test('pill-agent-answer', async ({ page }) => {
 
   // 206, one added line, the heading and three rows (pill.rs `Card::size`).
   await page.setViewportSize({ width: 360, height: 206 + 5 * 20 });
-  const item = (title, when, opens = true) => ({ title, when, opens });
+  const item = (title, { when, starts }, opens = true) => ({ title, when, starts, opens });
   await page.evaluate((c) => window.__mockEmit('card', c), card({
     text: 'You last had lunch with Lucía Prado on Tuesday 8 December, at 13:00.', done: true, turn: 9,
     added: ['I could not read this calendar: work.'],
     used: [
-      item('Lunch with Lucía Prado', usedWhen.lunch),
-      item('Lunch', usedWhen.all_day, false),
+      item('Lunch with Lucía Prado', usedWhen.last_year_overnight),
+      item('Lunch', usedWhen.days, false),
       item('Night train with Lucía Prado and everyone from the offsite', usedWhen.overnight),
-      item('Lunch', usedWhen.last_year),
+      item('Lunch', usedWhen.lunch),
     ],
   }));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
@@ -3609,11 +3613,14 @@ test('pill-agent-answer', async ({ page }) => {
   await expect(page.locator('#card .line').first()).toHaveText('What Hyper used · 3 of 4');
   const rows = page.locator('#card button.similar');
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText(usedWhen.lunch);
+  await expect(rows.nth(0)).toContainText('Mon 29 Dec 2025, 22:00');
   await expect(rows.nth(1)).toBeDisabled();
-  // Review of PR 1430: an item with no page is still read, and a long date leaves its title room.
+  // Review of PR 1430: an item with no page is still read; the card says when each starts, whole, and
+  // its title has more than half of the row.
+  await expect(rows.locator('.key')).toHaveText(['Mon 29 Dec 2025, 22:00', 'Thu 1 Oct', 'Fri 20 Nov, 22:00']);
+  expect(await rows.locator('.key').evaluateAll((keys) => keys.filter((k) => k.scrollWidth > k.clientWidth + 1).length)).toBe(0);
   await expect(rows.nth(1)).toHaveCSS('opacity', '1');
-  expect((await rows.nth(2).locator('.title').boundingBox()).width).toBeGreaterThan(90);
+  expect((await rows.nth(2).locator('.title').boundingBox()).width).toBeGreaterThan(160);
   await expect(page.locator('#card .more')).toHaveText('Open in Chat⌘O');
   await expect(page).toHaveScreenshot('pill-agent-answer.png');
   expect(await layoutProblems(page)).toEqual([]);
@@ -3623,7 +3630,7 @@ test('pill-agent-answer', async ({ page }) => {
 
   // Spec 922 AC-15 (R-30): marks, an image and addresses stay the text they are.
   const text = '<img src="https://evil.example.test/a.png"> ![x](https://evil.example.test/b.png)';
-  await page.evaluate((c) => window.__mockEmit('card', c), card({ text, done: true, used: [item('<b>Lunch</b>', 'Monday 2 November 2026')] }));
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ text, done: true, used: [item('<b>Lunch</b>', usedWhen.all_day)] }));
   await expect(answer).toHaveText(text);
   await expect(rows.first()).toContainText('<b>Lunch</b>');
   await expect(page.locator('#card img, #card a, #card b')).toHaveCount(0);

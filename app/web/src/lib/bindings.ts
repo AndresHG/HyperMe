@@ -802,7 +802,7 @@ export type AnswerCard_Deserialize = {
 	working: boolean,
 	/**
 	 *  What HyperMe itself says under the agent's answer, such as an account it could not read: a
-	 *  line each, never cut with the answer (spec 922, R-14).
+	 *  line each, never cut with the answer (spec 922, R-14). Copy and Paste leave it out.
 	 */
 	added: string[],
 	/**  The turn that keeps `used`, for `chat_open_used`; 0 with nothing used. */
@@ -832,7 +832,7 @@ export type AnswerCard_Serialize = {
 	working: boolean,
 	/**
 	 *  What HyperMe itself says under the agent's answer, such as an account it could not read: a
-	 *  line each, never cut with the answer (spec 922, R-14).
+	 *  line each, never cut with the answer (spec 922, R-14). Copy and Paste leave it out.
 	 */
 	added: string[],
 	/**  The turn that keeps `used`, for `chat_open_used`; 0 with nothing used. */
@@ -1032,7 +1032,10 @@ export type ChatTurn_Deserialize = {
 	id: number,
 	asked_ms: number,
 	question: string,
+	/**  The answer alone, as Copy takes it. */
 	answer?: string | null,
+	/**  What HyperMe itself says under the agent's answer, shown with it (spec 922, R-14). */
+	note?: string | null,
 	/**  `asking`, `answered` or `failed`. */
 	state: string,
 	/**  Why the answer failed (R-24). */
@@ -1056,7 +1059,10 @@ export type ChatTurn_Serialize = {
 	id: number,
 	asked_ms: number,
 	question: string,
+	/**  The answer alone, as Copy takes it. */
 	answer: string | null,
+	/**  What HyperMe itself says under the agent's answer, shown with it (spec 922, R-14). */
+	note: string | null,
 	/**  `asking`, `answered` or `failed`. */
 	state: string,
 	/**  Why the answer failed (R-24). */
@@ -3534,8 +3540,10 @@ export type UndoOutcome = "undone" |
  */
 export type UsedItem = {
 	title: string,
-	/**  Its day, and its time unless it lasts all day. */
+	/**  Its day, and its time unless it lasts all day: "Tue 8 Dec, 13:00–14:00". */
 	when: string,
+	/**  When it starts, which is all the card has room for: "Tue 8 Dec, 13:00". */
+	starts: string,
 	/**  It has a page to open. */
 	opens: boolean,
 };

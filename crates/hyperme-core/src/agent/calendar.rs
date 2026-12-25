@@ -13,7 +13,7 @@ use time::{Date, OffsetDateTime, PrimitiveDateTime, UtcDateTime};
 use super::access::READ_LIMIT;
 use super::label::Used;
 use crate::chat::ToolRunner;
-use crate::commands::event::{open_link, past_or_coming_text};
+use crate::commands::event::{open_link, past_or_coming_text, start_text};
 use crate::commands::tools::Tool;
 use crate::registry::{Connector, Pull};
 use crate::schedule::Zone;
@@ -193,6 +193,21 @@ impl Seen {
     }
 }
 
+/// `text`, an answer cut anywhere, without the mark it was cut in: `[`, `[e1` or `[e1, e`.
+pub(super) fn without_cut_mark(text: &str) -> &str {
+    let cut = |mark: &str| {
+        let mark = mark.trim();
+        mark.is_empty()
+            || mark
+                .strip_prefix('e')
+                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    match text.rsplit_once('[') {
+        Some((before, inside)) if inside.split(',').all(cut) => before,
+        _ => text,
+    }
+}
+
 /// The numbers of `e1, e2`, when that is all `inside` holds.
 fn marks(inside: &str) -> Option<Vec<usize>> {
     inside
@@ -293,17 +308,17 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
         format!("{} {} to {until}", day(start), clock(start))
     }
 
-    /// When an event is, in the user's time zone, as he reads it.
-    fn shown_when(&self, found: &FoundEvent) -> String {
+    /// When an event is, and when it starts, in the user's time zone, as he reads them.
+    fn shown_when(&self, found: &FoundEvent) -> (String, String) {
         let local = |at: UtcDateTime| {
             let at = at.to_offset(self.zone.offset_at(at));
             PrimitiveDateTime::new(at.date(), at.time())
         };
-        past_or_coming_text(
-            local(found.event.start),
-            local(found.event.end),
-            found.event.all_day,
-            local(self.now).year(),
+        let (start, end) = (local(found.event.start), local(found.event.end));
+        let (all_day, year) = (found.event.all_day, local(self.now).year());
+        (
+            past_or_coming_text(start, end, all_day, year),
+            start_text(start, all_day, year),
         )
     }
 
@@ -312,11 +327,13 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
         let mut found = self.seen.found();
         let (mut list, mut length) = (String::new(), 0);
         for event in events {
+            let (when, starts) = self.shown_when(event);
             let item = Used {
                 source: event.event.account.clone(),
                 id: event.event.id.clone(),
                 title: one_line(&event.event.title),
-                when: self.shown_when(event),
+                when,
+                starts,
                 page: event
                     .page
                     .as_ref()

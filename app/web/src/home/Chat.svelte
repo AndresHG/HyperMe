@@ -489,7 +489,7 @@
       {/if}
       <div class="turns">
         {#each turns as t, i (t.id)}
-          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail || agent} used={t.used} onlink={openLink} onused={(at) => openUsed(t.id, at)}>
+          <Turn question={t.question} answer={t.answer ?? null} note={t.note} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail || agent} used={t.used} onlink={openLink} onused={(at) => openUsed(t.id, at)}>
             {#snippet actions()}
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
               {#if i === turns.length - 1 && !(mail && DRAFT_LINES.includes(t.answer ?? ''))}

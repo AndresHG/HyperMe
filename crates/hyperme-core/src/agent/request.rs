@@ -2,7 +2,7 @@
 //! model is told, and what its end is in words. Nothing here opens a window or a connection.
 
 use super::access::{Access, is_read};
-use super::calendar::{Calendar, Seen, read_of};
+use super::calendar::{Calendar, Seen, read_of, without_cut_mark};
 use super::label::Used;
 use super::{Outcome, Params, Ran, Stop, run};
 use crate::chat::{self, AnswerModel, Earlier, Message};
@@ -127,11 +127,12 @@ fn reply(outcome: Outcome, seen: &Seen, language: Option<Lang>) -> Reply {
             ..
         } => (text, (tokens_in, tokens_out)),
         Outcome::Stopped { why, text, ran } => {
-            let said = stopped(why, text.trim().is_empty(), &ran, es);
+            let begun = without_cut_mark(&text).trim();
+            let said = stopped(why, begun.is_empty(), &ran, es);
             // Apart from the words the model got to, which a card cuts to a few lines.
-            let text = match text.trim() {
+            let text = match begun {
                 "" => said,
-                begun => {
+                _ => {
                     notes.push(said);
                     format!("{begun}…")
                 }
@@ -238,18 +239,30 @@ mod tests {
     /// the card always shows whole, and not after the model's words, which it cuts to four lines.
     #[test]
     fn a_cut_answer_says_so_apart() {
-        let outcome = Outcome::Stopped {
-            why: Stop::Time,
-            text: "In March, and before that ".to_owned(),
-            ran: Vec::new(),
+        let cut = |text: &str| {
+            let outcome = Outcome::Stopped {
+                why: Stop::Time,
+                text: text.to_owned(),
+                ran: Vec::new(),
+            };
+            let Reply::Answered { text, note, .. } = reply(outcome, &Seen::default(), None) else {
+                panic!("not answered")
+            };
+            (text, note)
         };
-        let Reply::Answered { text, note, .. } = reply(outcome, &Seen::default(), None) else {
-            panic!("not answered")
-        };
+        let (text, note) = cut("In March, and before that ");
         assert_eq!(text, "In March, and before that…");
         assert_eq!(
             note.as_deref(),
             Some("The answer is cut short: it took too long. I did not get to read your calendar.")
         );
+        // Cut inside a mark, the mark goes; other brackets are the answer's own.
+        for mark in ["[", "[e", "[e1", "[e1,", "[e1, e2", "[e1][e"] {
+            assert_eq!(cut(&format!("In March {mark}")).0, "In March…", "{mark}");
+        }
+        assert_eq!(cut("In March [12").0, "In March [12…");
+        let (text, note) = cut("[e1");
+        assert!(text.starts_with("I stopped before the end"), "{text}");
+        assert_eq!(note, None);
     }
 }

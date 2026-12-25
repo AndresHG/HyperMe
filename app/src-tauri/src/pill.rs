@@ -1640,6 +1640,8 @@ pub struct UsedView {
     pub title: String,
     /// Its day, and its time unless it lasts all day: "Tue 8 Dec, 13:00–14:00".
     pub when: String,
+    /// When it starts, which is all the card has room for: "Tue 8 Dec, 13:00".
+    pub starts: String,
     /// It has a page to open.
     pub opens: bool,
 }
@@ -1649,6 +1651,7 @@ impl From<&hyperme_core::agent::label::Used> for UsedView {
         UsedView {
             title: used.title.clone(),
             when: used.when.clone(),
+            starts: used.starts.clone(),
             opens: used.page.is_some(),
         }
     }
@@ -3417,12 +3420,13 @@ mod level_tests {
         // The table `agent_calendar.rs` holds the real dates to.
         let table: serde_json::Value =
             serde_json::from_str(include_str!("../../web/src/lib/pieces/used-when.json")).unwrap();
-        let when = &table["overnight"]["when"];
+        let said = |of: &str| table["overnight"][of].as_str().unwrap().to_owned();
         let lunch = Used {
             source: "google:personal".into(),
             id: "e-1".into(),
             title: "Lunch".into(),
-            when: when.as_str().unwrap().to_owned(),
+            when: said("when"),
+            starts: said("starts"),
             page: Some("https://calendar.google.com/calendar/event?eid=1".into()),
         };
         let card = |note: Option<&str>, used: usize| {
@@ -3466,6 +3470,7 @@ mod level_tests {
         assert_eq!((view.turn, view.added.len()), (9, 2));
         assert_eq!(view.text, "On Tuesday.");
         assert_eq!(view.used[0].when, "Fri 20 Nov, 22:00 – Sat 21 Nov, 06:00");
+        assert_eq!(view.used[0].starts, "Fri 20 Nov, 22:00");
     }
 
     /// Spec 391, AC-13 (R-29): an answer of one line offers "Open in Chat ⌘O" as a long one

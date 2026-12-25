@@ -2506,6 +2506,7 @@ pub mod mac {
                     state: panel_chat::Asked::named(&t.state).unwrap_or(panel_chat::Asked::Asking),
                     question: t.question,
                     answer: t.answer,
+                    said: t.note,
                     message: t.message,
                 })
                 .collect(),
@@ -5283,6 +5284,7 @@ mod tests {
                          https://example.com/agenda."
                             .into(),
                     ),
+                    said: None,
                     state: Asked::Answered,
                     message: None,
                 },
@@ -5290,6 +5292,7 @@ mod tests {
                     id: 32,
                     question: "Who is in the review?".into(),
                     answer: None,
+                    said: None,
                     state: Asked::Failed,
                     message: Some("Couldn't reach the model".into()),
                 },

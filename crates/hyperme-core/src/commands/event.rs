@@ -524,6 +524,23 @@ fn timed_text(
     }
 }
 
+fn day_and_year(date: Date, year: bool) -> String {
+    match year {
+        true => format!("{} {}", day_text(date), date.year()),
+        false => day_text(date),
+    }
+}
+
+/// When an event starts, where there is no room for [`past_or_coming_text`]: "Thu 3 Dec, 13:00", or
+/// the day alone when it lasts all day, with the year when it is not `this_year`.
+pub(crate) fn start_text(start: PrimitiveDateTime, all_day: bool, this_year: i32) -> String {
+    let day = day_and_year(start.date(), start.year() != this_year);
+    match all_day {
+        true => day,
+        false => format!("{day}, {}", clock_text(start.time())),
+    }
+}
+
 /// [`when_text`] for an event of any year, as `this_year` sees it: another year is written, once
 /// when both days are in it. An all-day event ends at the midnight after its last day.
 pub(crate) fn past_or_coming_text(
@@ -537,14 +554,10 @@ pub(crate) fn past_or_coming_text(
     } else {
         end
     };
-    let day = |date: Date, year: bool| match year {
-        true => format!("{} {}", day_text(date), date.year()),
-        false => day_text(date),
-    };
-    let last = day(end.date(), end.year() != this_year);
+    let last = day_and_year(end.date(), end.year() != this_year);
     let one_day = start.date() == end.date();
     let said_after = !one_day && start.year() == end.year();
-    let first = day(start.date(), start.year() != this_year && !said_after);
+    let first = day_and_year(start.date(), start.year() != this_year && !said_after);
     match (all_day, one_day) {
         (true, true) => format!("{first}, all day"),
         (true, false) => format!("{first} – {last}, all day"),

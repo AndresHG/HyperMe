@@ -46,7 +46,10 @@ pub struct TurnView {
     pub id: i64,
     pub asked_ms: i64,
     pub question: String,
+    /// The answer alone, as Copy takes it.
     pub answer: Option<String>,
+    /// What HyperMe itself says under the agent's answer, shown with it (spec 922, R-14).
+    pub note: Option<String>,
     /// `asking`, `answered` or `failed`.
     pub state: String,
     /// Why the answer failed (R-24).
@@ -68,7 +71,8 @@ impl From<Turn> for TurnView {
         TurnView {
             id: t.id,
             asked_ms: t.asked_ms,
-            answer: t.shown_answer(),
+            answer: t.answer,
+            note: t.note,
             used: t.used.iter().map(Into::into).collect(),
             question: t.question,
             state: match t.state {
@@ -2877,6 +2881,7 @@ mod tests {
             id: id.to_owned(),
             title: "Lunch".to_owned(),
             when: "Tue 8 Dec, 13:00–14:00".to_owned(),
+            starts: "Tue 8 Dec, 13:00".to_owned(),
             page: page.map(str::to_owned),
         };
         let page = "https://calendar.google.com/calendar/event?eid=1";
@@ -3092,9 +3097,12 @@ mod tests {
             // Shown under the answer, and never sent with it (spec 922, R-14).
             note: Some("I could not read this calendar: studio.".to_owned()),
         };
+        // The pages get them apart, so Copy takes the answer alone.
+        let view = super::TurnView::from(turn(1));
+        assert_eq!(view.answer.as_deref(), Some("A1"));
         assert_eq!(
-            super::TurnView::from(turn(1)).answer.as_deref(),
-            Some("A1\n\nI could not read this calendar: studio.")
+            view.note.as_deref(),
+            Some("I could not read this calendar: studio.")
         );
         let earlier = super::earlier_of((1..=3).map(turn).collect(), Some(3));
         assert_eq!(

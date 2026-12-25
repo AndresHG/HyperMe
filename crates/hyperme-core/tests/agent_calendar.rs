@@ -261,11 +261,12 @@ async fn the_last_lunch_is_found_in_the_calendar() {
         text,
         "You last had lunch with Alex on 19 November. Before that, in March."
     );
-    let day = |id: &str, title: &str, when: &str| Used {
+    let day = |id: &str, title: &str, when: &str, starts: &str| Used {
         source: "google:personal".to_owned(),
         id: id.to_owned(),
         title: title.to_owned(),
         when: when.to_owned(),
+        starts: starts.to_owned(),
         page: Some(format!(
             "https://calendar.google.com/calendar/event?eid={id}"
         )),
@@ -273,8 +274,18 @@ async fn the_last_lunch_is_found_in_the_calendar() {
     assert_eq!(
         used,
         [
-            day("b", "Lunch: Alex and Sam", "Thu 19 Nov, 13:00–14:00"),
-            day("a", "Lunch with Alex", "Mon 2 Mar, 13:00–14:00"),
+            day(
+                "b",
+                "Lunch: Alex and Sam",
+                "Thu 19 Nov, 13:00–14:00",
+                "Thu 19 Nov, 13:00"
+            ),
+            day(
+                "a",
+                "Lunch with Alex",
+                "Mon 2 Mar, 13:00–14:00",
+                "Mon 2 Mar, 13:00"
+            ),
         ]
     );
     let calls = went.accounts[0].caller.as_ref().unwrap().calls();
@@ -539,7 +550,9 @@ async fn what_was_used_shows_a_date_for_people() {
         }
         let days = json!({"from": "2025-01-01", "to": "2026-12-31"});
         let (went, told) = look(vec![event], days, "Then [e1].").await;
-        assert_eq!(answered(&went.reply).1[0].when, case["when"], "{id}");
+        let used = &answered(&went.reply).1[0];
+        assert_eq!(used.when, case["when"], "{id}");
+        assert_eq!(used.starts, case["starts"], "{id}: on the card");
         let day = &case["start"].as_str().unwrap()[..10];
         assert!(told.contains(day), "{id}: {told}");
     }
