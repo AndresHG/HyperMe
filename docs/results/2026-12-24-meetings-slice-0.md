@@ -183,7 +183,27 @@ We had counted what each process has in RAM. That includes the model files of Ap
 - **Against the approved rule: not settled.** The recognizers' part alone grows about 9 MB from minute 5 to minute 60, at 8 times real speed, just under the rule's 10, before capture, the window and a second language. The rule and the 400 MB stand as approved. If the full hour breaks them, it goes to the owner.
 - `aned`, a service of the system, gives no footprint and is not in these totals: 3 to 8 MB in RAM.
 - By footprint 400 MB is a much looser limit than it looked when it was set, from T-1's RAM figures. The owner should know when he is next asked about it.
-- **Left:** the same at real speed, since 8 times faster may not grow alike, and whether starting the recognizer again at a pause gives the memory back without losing words. A night's run, from files. With these numbers a restart is not needed; it would be kept in hand.
+- **Left then, done the next night:** the same at real speed, below.
+
+### Three hours at real speed, with and without starting again
+
+Night of 24 to 25 December 2026, on the owner's Mac, from files: 68 minutes of Spanish repeated until three hours were full, both sides at once, the fast option. No microphone, window or battery in it. The second run started the recognizer again at the first pause after every 30 minutes, five times on each side.
+
+| Measure | Left running | Started again every 30 minutes |
+| --- | --- | --- |
+| Footprint of Apple's service and our tool together, minute 5 | 52 MB | 55 MB |
+| The same, minute 60 | 59 MB | 62 MB |
+| The same, minute 177 | 74 MB | 63 MB |
+| Highest reading | 81 MB | 73 MB |
+| Processor, mean of the three hours | 6.8% of one core | 6.6% |
+| Processor, worst 5 minutes | 8.1% | 7.7% |
+| Final text after the words, middle and most | 0.9 s, 2.0 s | 0.7 s, 1.3 s |
+
+- **Against the approved rule** (minute 60 within 10 MB of minute 5): 7 MB in both, so the recognizers' part passes at real speed. Capture and the window are still to be added, in slice 1.
+- **It still grows without a restart**, by about 22 MB in three hours, far under the limit of 400.
+- **Starting again holds the memory from the first hour on, and no lost words were found.** Two runs on the same sound never give quite the same text, so the 30 seconds around each restart are compared with the rest of the night. On the user's side 1.8% of the words around a restart are not in the other run, against 1.3% elsewhere; on the other side, whose sound is harder, 14.7% against 10.7%. That is inside chance: five windows taken at random elsewhere lose that much more often than one time in twenty. Ten restarts are few: this rules out a lost sentence at each one, not a word now and then.
+- **Decision: the recognizer is not started again during a meeting.** The rule passes without it, and it would be one more thing to go wrong. It is kept in hand if slice 1's measure with capture breaks the rule.
+- The Mac was in light use for some minutes of both runs (shell checks, git). Their processor figures, 5.5 to 7.5%, lie around the hourly ones, 6.3 to 7.2%, so nothing was left out.
 
 ## The other side through the speakers (T-7, from files)
 
