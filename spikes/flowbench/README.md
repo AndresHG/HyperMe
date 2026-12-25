@@ -295,9 +295,12 @@ Each case names the tool it expects (`expect`: a name, or a list of names that a
 and for tasks how many (`tasks`) and the day of the first task (`day`: `today`, `tomorrow` or
 `none`; leave it out to not check the day). Cases are written for the bench, in English and
 Spanish, never spoken by anyone; `--commands-file` takes another file of the same shape, such
-as a private one outside the repository. A case is scored as one of: right (tool, task count
+as a private one outside the repository. A "remind me" case may name its reminder instead
+(`remind`: `YYYY-MM-DD HH:MM`, or `ask` when no time is said) and its to-do (`task`); a file with
+`now` is said at that moment whatever the day of the run. A case is scored as one of: right (tool, task count
 and day), wrong count, wrong day (no date, another date, or a date the card would show twice
-because the words and the model disagree), wrong tool, **pasted as dictation** (a real command
+because the words and the model disagree; for a reminder, another time, another to-do or a due
+time beside it), wrong tool, **pasted as dictation** (a real command
 the app would paste: the worst miss), invalid call (refused after its retry), or failed. The
 report gives per model: those counts, right by language, how many cases went to the classifier,
 stage 3 p50 / p90 (a retry included), stages 1 to 3 p50 / p90, and how many cases plus the
@@ -357,6 +360,26 @@ target/release/flowbench --commands --runs 1 \
 A row whose key you skip (type `-` and press Enter) is not run: the console and the report say
 "Not run: … is not set", and the other rows run as usual. So the command works without an
 Anthropic key.
+
+**Reminders by voice** (`specs/1291-alerts`, AC-26): `remind.json` holds 40 invented phrases, 20
+in each language, said on a Thursday at 14:00. The criterion is 38 of 40 right, and no case of
+`commands.json` worse than before the change. Paid, so only when the owner has said yes. It asks
+the app's default model for commands (`[models.default]`), an open one, on Groq:
+
+```bash
+( while printf 'Paste the GROQ_API_KEY key and press Enter (not shown): '
+  IFS= read -rs key || exit 1; echo; [ -z "$key" ]; do :; done; export GROQ_API_KEY="$key"
+for cases in remind commands; do
+  target/release/flowbench --commands --runs 1 --commands-file "$cases.json" \
+    --classifier groq:openai/gpt-oss-20b:low --fields groq:openai/gpt-oss-20b:low || exit 1
+done )
+```
+
+That is 95 calls for the fields (40 and 55), one more for each invalid answer asked again, and one
+to the classifier for each case no keyword decides (none of the 40). For the "before", build the
+commit before the change and run its `commands.json` the same day: 55 more. Another model is one
+more `--fields`, with its maker's own API and key, and as many calls again. Write the counts to
+`docs/results/<date>-remind-me-phrases.md`.
 
 Claude Haiku 5.5 and Sonnet 5.5 take no thinking budget (`budget_tokens` is refused); the
 smallest thinking is the `low` effort. `openai:gpt-6-luna:none` is the app's Chat Completions
@@ -680,6 +703,7 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/split.rs` | `--split`: ways to split command stages 2 and 3, each through the app's `Stages` (issue #1037) |
 | `src/orproxy.rs` | The loopback relay that pins each OpenRouter model to one host and logs its cost (issue #1074) |
 | `judge/fields_judge.py` | Blind judge of the fields a command filled, on `--split`'s calls |
+| `remind.json` | `--commands`' reminder phrases (section 9) |
 | `routing.json` | `--stage2`'s extra cases, all of which stage 1 leaves to stage 2 |
 | `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
