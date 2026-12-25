@@ -136,7 +136,7 @@ Wispr Flow on the same key presses.
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 13 or later (the build's minimum; it is used on
+You need a Mac with Apple silicon and macOS 14.2 or later (the build's minimum; it is used on
 macOS 26), and API keys for the providers you
 choose. The walkthrough suggests [Speechmatics](https://www.speechmatics.com/) for speech and
 [Groq](https://groq.com/) for cleanup; others are in Settings.

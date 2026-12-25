@@ -72,6 +72,10 @@ jobs:
           scripts/bundle-macos.sh --dev --dest "$RUNNER_TEMP/dev-app"
           echo "Build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Issue 1477 AC-1: nothing it needs at launch is newer than the macOS it says it runs on.
+      - name: Its minimum macOS is true
+        run: sh scripts/macos-minimum.sh "$RUNNER_TEMP/dev-app/HyperMe Dev.app/Contents/MacOS/hyperme"
+
       # The verdict's report for the test rig's ledger: one case per check, and the run's verdict
       # as its exit line (rig/probe/verdict.sh, issue 764).
       - name: Report folder for the ledger

@@ -21,7 +21,7 @@
   "bundle": {
     "active": false,
     "macOS": {
-      "minimumSystemVersion": "13.0"
+      "minimumSystemVersion": "14.2"
     }
   },
   "plugins": {

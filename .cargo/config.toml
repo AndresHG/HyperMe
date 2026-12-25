@@ -3,4 +3,4 @@
 # (spec 391, crates/hyperme-platform/build.rs) links the Swift runtime; with the default
 # deployment target rustc links Swift's concurrency library through @rpath and the app fails to
 # start. Ignored on Linux and Windows.
-MACOSX_DEPLOYMENT_TARGET = "13.0"
+MACOSX_DEPLOYMENT_TARGET = "14.2"

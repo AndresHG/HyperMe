@@ -132,7 +132,10 @@ jobs:
         run: |
           shellcheck scripts/replay-suite.sh scripts/release-symbols.sh scripts/test-release-symbols.sh \
             scripts/keydown-turns.sh scripts/test-keydown-turns.sh \
-            scripts/mic-first-sample.sh scripts/test-mic-first-sample.sh
+            scripts/mic-first-sample.sh scripts/test-mic-first-sample.sh \
+            scripts/macos-minimum.sh scripts/test-macos-minimum.sh
+          # Issue 1477 AC-1: the check of the built program's minimum macOS.
+          sh scripts/rig-ledger.sh --record-shell scripts/test-macos-minimum.sh --runner scripts-linux
           sh scripts/rig-ledger.sh --record-shell scripts/test-release-symbols.sh --runner scripts-linux
           sh scripts/rig-ledger.sh --record-shell scripts/test-keydown-turns.sh --runner scripts-linux
           # Issue 1224 AC-6: the idle-gap run's report and refusals, on made-up inputs.

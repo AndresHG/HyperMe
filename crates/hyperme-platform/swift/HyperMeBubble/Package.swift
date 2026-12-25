@@ -16,7 +16,7 @@ let package = Package(
     name: "HyperMeBubble",
     // The app's minimum (LSMinimumSystemVersion in scripts/bundle-macos.sh), which build.rs
     // passes to swift-rs and .cargo/config.toml to rustc.
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS("14.2")],
     products: [
         .library(name: "HyperMeBubble", type: .static, targets: ["HyperMeBubble"])
     ],

@@ -29,7 +29,7 @@ while IFS= read -r path || [ -n "$path" ]; do
     .github/workflows/ci.yml | .github/workflows/app-start.yml | scripts/ci-*) app=true ;;
     # The scripts the App start runs, and the probe's files they source.
     scripts/bundle-macos.sh | scripts/signing.sh | scripts/create-signing-identity.sh) app=true ;;
-    scripts/rig-ledger.sh | scripts/rig-app-start.sh) app=true ;;
+    scripts/rig-ledger.sh | scripts/rig-app-start.sh | scripts/macos-minimum.sh) app=true ;;
     scripts/rig-windows.swift | scripts/responsible-pid.swift | rig/probe/*) app=true ;;
     # Not the app's: other workflows, other scripts and rig files, the page tests (Playwright,
     # outside the build) and the test runner's settings.
