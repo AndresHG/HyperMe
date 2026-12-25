@@ -140,7 +140,7 @@ pub fn nudge_card(
 ) -> Option<crate::pill::AlertView> {
     let minutes = |at: UtcDateTime| ((at - now).whole_seconds() + 59).max(60) / 60;
     if let Some(m) = meetings.iter().find(|m| alerts::join_key(m) == key) {
-        let join = m.url.as_deref().filter(|u| u.starts_with("https://"));
+        let join = alerts::join_link(m);
         return Some(crate::pill::AlertView {
             title: if m.start > now {
                 format!("{} in {} min", m.title, minutes(m.start))
