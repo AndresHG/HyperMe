@@ -805,6 +805,7 @@ mod tests {
 
     /// Runs `dictate` with a dictation trace, as the engine does, and returns that trace.
     fn traced(dictate: impl FnOnce(&crate::trace::DictationTrace)) -> crate::trace::FinishedTrace {
+        register_spans();
         let sink = Arc::new(Sink::default());
         let sinks: Vec<Arc<dyn crate::trace::TraceSink>> = vec![sink.clone()];
         tracing::dispatcher::with_default(&crate::trace::subscriber(sinks), || {
@@ -816,7 +817,23 @@ mod tests {
         traces.remove(0)
     }
 
+    /// Registers the mute's two spans with `tracing` before a test reads them (#1241). The
+    /// thread that registers a span decides, for the whole process, whether it is recorded. When
+    /// that was a test with no subscriber, while another test's trace was open, the answer was
+    /// "never" and that trace had no mute. Registered here under a subscriber that wants them,
+    /// since without one the level is off and a span is not registered at all.
+    fn register_spans() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            tracing::dispatcher::with_default(&crate::trace::subscriber(Vec::new()), || {
+                mute_span(Some(&Span::none()), false, OutputInfo::default());
+                restore_span(Some(&Span::none()), false, OutputInfo::default());
+            });
+        });
+    }
+
     fn muting(on: bool, delay: Duration) -> (Muting<FakeMic, FakeOutput>, Arc<AtomicBool>) {
+        register_spans();
         let output = FakeOutput::default();
         let muted = output.muted.clone();
         let mic = Muting::new(FakeMic::default(), output, MuteSettings::new(on), delay);

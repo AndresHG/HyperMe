@@ -1,0 +1,19 @@
+# Every tracked file with a password command of macOS's `security` tool, and how many of its lines
+# have one (issue 1277, scripts/check-key-entry.sh). None may reach HyperMe's own entries: the
+# services HyperMe, HyperMe Dev and ai.hyperme.connector. Before adding or raising a line, look
+# at which entry the command opens, also when its name comes from a variable.
+#
+#   file  lines  what it opens
+
+.github/workflows/idle-compare.yml                         1  writes service HyperMe with invented keys, on a GitHub-hosted runner only
+crates/hyperme-providers/examples/linear_live_check.rs     1  its own ai.hyperme.livecheck
+crates/hyperme-providers/examples/support/keychain.rs      3  the entry its caller names (the lines with Keychain::new)
+crates/hyperme-providers/examples/test_account.rs          6  its own ai.hyperme.test-seeder, and the test copy's ai.hyperme.connector.dev
+docs/RELEASING.md                                          1  the updater's key
+docs/results/2026-11-25-summary.md                         1  words about an old run
+docs/results/2026-12-04-linear-live-check-owner.md         1  its own ai.hyperme.livecheck
+rig/rehearsal/fake-release.sh                              1  a stand-in, no Keychain
+scripts/release-macos.sh                                   1  the updater's key
+scripts/test-release-rehearsal.sh                          2  a stand-in's log
+specs/232-calendar/live-check-ac20.md                      1  deletes the test copy's ai.hyperme.connector.dev
+spikes/flowbench/README.md                                 9  entries the reader makes for flowbench

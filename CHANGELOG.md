@@ -6,6 +6,10 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).
+
 ## [0.3.4] - 2026-12-23
 
 Long dictations: up to 5 minutes, with a countdown before the end, and pasted in paragraphs. To-dos

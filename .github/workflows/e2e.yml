@@ -33,6 +33,9 @@ on:
       - "scripts/rig-e2e-lib.sh"
       - "scripts/test-rig-e2e.sh"
       - "scripts/rig-ledger.sh"
+      # #1318: its `reopen` part, which installs the build this run made.
+      - "scripts/update-test.sh"
+      - "scripts/bundle-macos.sh"
       - "rig/probe/guard.sh"
       # Spec 1049, slice 1: the accessibility reader, its test, and the checks awaiting a slice.
       - "rig/probe/Reader.swift"
@@ -96,9 +99,14 @@ jobs:
         run: sh scripts/rig-ledger.sh --ci-folder e2e
 
       - name: Build the rig build with the driver
+        id: build
         run: |
           start=$(date +%s)
-          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
+          # #1318 AC-5: this build takes updates signed with a key made here and thrown away with
+          # the runner, from a loopback address (tauri.rig.json), never the release's.
+          npm ci --prefix app/web --no-audit --no-fund
+          app/web/node_modules/.bin/tauri signer generate --ci --password "" -w "$RUNNER_TEMP/rig-update.key" > /dev/null
+          TAURI_CONFIG="$(jq --rawfile key "$RUNNER_TEMP/rig-update.key.pub" '.plugins.updater.pubkey = ($key | gsub("\\s"; ""))' app/src-tauri/rig/tauri.rig.json)" \
             cargo build -p hyperme-app --features rig,custom-protocol --locked
           echo "Rig build with the driver: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -142,6 +150,23 @@ jobs:
           fi
           exit "$status"
 
+      # #1318 AC-4, AC-5: the same build as the installed kind, which alone opens itself again; a
+      # test copy only quits (#750). Also after a red run above: it reads nothing of it.
+      - name: HyperMe opens itself again (issue 1318)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          RIG_READER: ${{ runner.temp }}/reader
+          RIG_GESTURE: ${{ runner.temp }}/e2e/gesture
+        run: |
+          start=$(date +%s)
+          status=0
+          bash scripts/update-test.sh reopen --binary target/debug/hyperme --key "$RUNNER_TEMP/rig-update.key" \
+            --signer app/web/node_modules/.bin/tauri --work "$RUNNER_TEMP/reopen" || status=$?
+          cp "$RUNNER_TEMP/reopen/reopen.tap" target/rig-reports/e2e/reopen.tap
+          cat "$RUNNER_TEMP/reopen/reopen.tap" >> "$GITHUB_STEP_SUMMARY"
+          echo "HyperMe opens itself again: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: Keep the run's evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -158,6 +183,11 @@ jobs:
             ${{ runner.temp }}/e2e/shots
             ${{ runner.temp }}/e2e/reader
             ${{ runner.temp }}/e2e/panel
+            ${{ runner.temp }}/reopen/*.tap
+            ${{ runner.temp }}/reopen/*.txt
+            ${{ runner.temp }}/reopen/app.out
+            ${{ runner.temp }}/reopen/logs
+            ${{ runner.temp }}/reopen/panel
           retention-days: 7
           if-no-files-found: warn
 

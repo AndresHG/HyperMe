@@ -11,8 +11,10 @@ use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart};
+use hyperme_core::knowledge::copies::{self, Names};
+use hyperme_core::knowledge::fact::{self, Page};
 use hyperme_core::knowledge::merge;
-use hyperme_core::knowledge::page::{self, Applied, BrokenHeader};
+use hyperme_core::knowledge::page::{self, Applied, BrokenHeader, LineEdit, Placed, Section};
 use hyperme_core::safe_write;
 use serde_json::{Value, json};
 
@@ -394,7 +396,78 @@ impl<D: Disk> KnowledgeStore<D> {
         Ok(())
     }
 
-    /// Makes one change (R-3, R-4). Nothing is written unless every page can take it.
+    /// The names a link can have, one page in memory at a time.
+    pub fn names(&self) -> Result<Names, StoreError> {
+        let mut names = Names::default();
+        for path in self.pages()? {
+            let text = self.read(&path).ok();
+            names.add(&path, text.as_deref());
+        }
+        Ok(names)
+    }
+
+    /// Gives a folder from before facts showed on every page they concern those lines, as one
+    /// change that can be undone (R-17). Once: `None` when it was done, undone since or not.
+    pub fn add_copies(&mut self, at: &str) -> Result<Option<Done>, StoreError> {
+        if self.change(copies::FIRST)?.is_some() {
+            return Ok(None);
+        }
+        let mut all = Vec::new();
+        for path in self.pages()? {
+            // One that cannot be read still has its name, and a header nobody sees.
+            let text = self.read(&path).unwrap_or_else(|_| "---".into());
+            let id = page::header(&text).map_or_else(|_| String::new(), |h| h.id);
+            all.push((id, path, text));
+        }
+        let pages: Vec<_> = all
+            .iter()
+            .map(|(id, path, text)| Page { id, path, text })
+            .collect();
+        self.commit(&copies::first(&pages, at)).map(Some)
+    }
+
+    /// Undoes a change (R-14), its facts' lines on other pages included, also those that came after
+    /// it. It reads every page, one at a time. A page where the fact still stands is in `left`, and so
+    /// is one that cannot be read, which may have it. `None` when there is no such change.
+    pub fn undo(&mut self, change: &str, id: &str, at: &str) -> Result<Option<Done>, StoreError> {
+        let Some(change) = self.change(change)? else {
+            return Ok(None);
+        };
+        let mut back = fact::undo(&change, id, at);
+        let mut left: Vec<String> = Vec::new();
+        // A merge moves facts whole, with the page they were on.
+        if back.new_pages.is_empty() && back.gone_pages.is_empty() {
+            let (mut names, mut with) = (Names::default(), Vec::new());
+            for path in self.pages()? {
+                let text = self.read(&path).ok();
+                names.add(&path, text.as_deref());
+                let Some(text) = text else {
+                    left.push(path);
+                    continue;
+                };
+                let has = |e: &PageEdit| page::names_fact(&text, &e.edit.fact);
+                if back.edits.iter().any(has) {
+                    let id = page::header(&text).map_or_else(|_| String::new(), |h| h.id);
+                    with.push((id, path, text));
+                }
+            }
+            let pages: Vec<_> = with
+                .iter()
+                .map(|(id, path, text)| Page { id, path, text })
+                .collect();
+            let whole: Vec<_> = pages.iter().filter(|p| !p.id.is_empty()).copied().collect();
+            copies::spread(&mut back, &whole, &names);
+            left.extend(copies::behind(&back, &pages).into_iter().map(str::to_owned));
+        }
+        let mut done = self.commit(&back)?;
+        for path in &left {
+            done.note(path, Wrote::Left);
+        }
+        Ok(Some(done))
+    }
+
+    /// Makes one change (R-3, R-4). Nothing is written unless every page can take it, but for a
+    /// line from another page: the fact is saved at home all the same, and that page is in `left`.
     pub fn commit(&mut self, change: &Change) -> Result<Done, StoreError> {
         if !self.writable()? {
             return Err(StoreError::ReadOnly);
@@ -436,12 +509,32 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         // Each page as all its edits leave it, so two edits of one page are checked in order.
         let mut texts: Vec<(String, String)> = Vec::new();
-        for edit in edits(change) {
+        // What is logged: without the lines a page cannot take, and with the headings made for them.
+        let mut change = change.clone();
+        let (mut passed, mut kept, mut made) = (Vec::new(), Vec::new(), Vec::new());
+        for edit in edits(&change) {
+            let path = || edit.path().to_owned();
+            let copy = edit.is_copy();
+            let mut pass = || {
+                passed.push(path());
+                kept.push(false);
+            };
             let new = change.new_pages.iter().find(|n| n.path == edit.path());
             // Known by its file: one duplicated by hand has the same id.
             let (file, text) = match new {
                 Some(new) => (new.path.clone(), new.text.clone()),
-                None => self.find(edit.page(), edit.path())?,
+                None => match self.find(edit.page(), edit.path()) {
+                    Ok(found) => found,
+                    Err(StoreError::Missing(_) | StoreError::BrokenHeader(_)) if copy => {
+                        pass();
+                        continue;
+                    }
+                    Err(StoreError::Disk(e)) if copy && is_the_pages_own(&e) => {
+                        pass();
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                },
             };
             let at = match texts.iter().position(|(known, _)| *known == file) {
                 Some(at) => at,
@@ -450,21 +543,53 @@ impl<D: Disk> KnowledgeStore<D> {
                     texts.len() - 1
                 }
             };
-            let path = || edit.path().to_owned();
+            if let Edit::Line(line) = edit
+                && copy
+                && cannot_take(&texts[at].1, &line.edit)
+            {
+                pass();
+                continue;
+            }
             match edit.apply(&texts[at].1) {
-                Ok(Applied::Changed(text)) => texts[at].1 = text,
+                Ok(Applied::Changed(text)) => {
+                    if let Edit::Line(line) = edit
+                        && copy
+                        && let Some(heading) = page::made_heading(&texts[at].1, &line.edit)
+                    {
+                        made.push(PagePart {
+                            page: line.page.clone(),
+                            path: line.path.clone(),
+                            edit: heading,
+                        });
+                    }
+                    texts[at].1 = text;
+                }
                 Ok(Applied::Already) => {}
                 Ok(Applied::Theirs) => return Err(StoreError::ChangedMeanwhile(path())),
+                Ok(Applied::Hidden) | Err(_) if copy => {
+                    pass();
+                    continue;
+                }
                 Ok(Applied::Hidden) => return Err(StoreError::Hidden(path())),
                 Err(_) => return Err(StoreError::BrokenHeader(path())),
             }
+            kept.push(true);
         }
+        // The edits of facts come first in `kept`; the parts after them are never passed over.
+        let mut keep = kept.into_iter();
+        change.edits.retain(|_| keep.next() != Some(false));
+        made.retain(|m| !change.parts.contains(m));
+        change.parts.extend(made);
         if self.own_file(WRITER)?.is_none() {
             self.take_over()?;
         }
         self.log(&json!({ "change": change }))
             .map_err(StoreError::Disk)?;
-        self.write_pages(change)
+        let mut done = self.write_pages(&change)?;
+        for path in &passed {
+            done.note(path, Wrote::Left);
+        }
+        Ok(done)
     }
 
     /// Writes a change that is in the log, and marks it done.
@@ -738,6 +863,18 @@ enum Edit<'a> {
     Part(&'a PagePart),
 }
 
+/// Whether a line from another page has to stay as it is on this one: it is where no fact is read,
+/// or taking it away would leave the user's notes under another fact.
+fn cannot_take(text: &str, edit: &LineEdit) -> bool {
+    let read = page::known(text).iter().any(|(id, _)| *id == edit.fact);
+    // With words typed after its id it is not read as the fact's, but it is there as given.
+    let from = |(_, line): &(_, Placed)| edit.from.as_ref() == Some(line);
+    let hidden =
+        !read && page::names_fact(text, &edit.fact) && !page::copies(text).iter().any(from);
+    let away = edit.from.as_ref().filter(|_| edit.to.is_none());
+    hidden || away.is_some_and(|line| page::has_notes(text, line))
+}
+
 /// All the edits of a change, in the order they are made.
 fn edits(change: &Change) -> impl Iterator<Item = Edit<'_>> {
     let lines = change.edits.iter().map(Edit::Line);
@@ -757,6 +894,15 @@ impl<'a> Edit<'a> {
             Self::Line(edit) => &edit.path,
             Self::Part(edit) => &edit.path,
         }
+    }
+
+    /// Whether it is only of a line from another page.
+    fn is_copy(self) -> bool {
+        let Self::Line(edit) = self else {
+            return false;
+        };
+        let places = edit.edit.from.iter().chain(&edit.edit.to);
+        places.into_iter().all(|p| p.section == Section::Others)
     }
 
     fn takes_away(self) -> bool {

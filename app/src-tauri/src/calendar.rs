@@ -988,7 +988,7 @@ mod mac {
             events.extend(held.events.iter().cloned());
         }
         let url = link_to_open(&events, &key).ok_or("This event has no web link to open")?;
-        std::process::Command::new("open")
+        hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
             .arg(url)
             .status()
             .map(drop)

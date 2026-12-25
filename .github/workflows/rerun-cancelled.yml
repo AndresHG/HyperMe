@@ -1,8 +1,8 @@
 name: Re-run cancelled Mac jobs
 
 # A hosted Mac runner is sometimes never given, and a Mac job is then cancelled with no runner
-# and no step. This re-runs such a job of CI, End to end, Look, Rig build, or the nightly App start
-# or Live rig once; a second cancel
+# and no step. This re-runs such a job once, in the workflows listed below, and
+# never in a run a person or a newer push cancelled; a second loss
 # fails here with the job named, and the run stays red: on master the morning report names it and
 # the tracking issue gets it (test system T-2, AC-7; issues 964 and 977; scripts/ci-rerun-cancelled.sh).
 # workflow_run always runs the default branch's copy of this file and of the script: no pull
@@ -10,12 +10,12 @@ name: Re-run cancelled Mac jobs
 
 on:
   workflow_run:
-    workflows: [App start, CI, End to end, Live rig, Look, Rig build]
+    workflows: [App start, CI, End to end, Live rig, Look, Release rehearsal, Rig build, Update test, Upgrade fixtures]
     types: [completed]
   workflow_dispatch:
     inputs:
       run_id:
-        description: The id of a finished run of App start, CI, End to end, Live rig, Look or Rig build
+        description: The id of a finished run of one of the workflows above
         required: true
 
 # Re-running a job needs actions: write; nothing else is held, and no secret is named.

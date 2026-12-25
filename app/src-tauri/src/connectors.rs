@@ -1386,7 +1386,7 @@ pub fn connectors_open_url(app: AppHandle, connector: String, which: String) -> 
         }
     }
     .ok_or_else(|| format!("{which} is not a setup page"))?;
-    std::process::Command::new("open")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(url)
         .status()
         .map(drop)

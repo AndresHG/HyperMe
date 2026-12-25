@@ -288,7 +288,7 @@ pub fn dictionary_export(app: AppHandle, format: String) -> Result<String, Strin
     let (name, contents) = export(&dictionary, &format);
     let path = dir.join(name);
     std::fs::write(&path, contents).map_err(|e| format!("{}: {e}", path.display()))?;
-    let _ = std::process::Command::new("open")
+    let _ = hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg("-R")
         .arg(&path)
         .spawn();

@@ -1081,7 +1081,7 @@ pub fn result_open(source: String) -> Result<(), String> {
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         })
         .ok_or_else(|| format!("{source} is not a result file"))?;
-    std::process::Command::new("open")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(format!(
             "https://github.com/AndresHG/hyperme/blob/master/docs/results/{name}"
         ))
@@ -1121,7 +1121,7 @@ fn open_catalogue_page(url: &str, what: &str) -> Result<(), String> {
             "the {what} in the catalogue is not an https address"
         ));
     }
-    std::process::Command::new("open")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(url)
         .status()
         .map(|_| ())
@@ -1430,7 +1430,7 @@ pub fn settings_open(app: AppHandle, what: String) -> Result<(), String> {
     let Some(target) = open_target(&what, || config_path(&app), run_asking_call)? else {
         return Ok(());
     };
-    std::process::Command::new("open")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(target)
         .status()
         .map(|_| ())

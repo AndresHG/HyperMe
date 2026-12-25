@@ -71,7 +71,7 @@ passes the user's MCP file by path, and has HyperMe decide **every** call before
 | R-17 | Links are refused by Claude Code too (P-1, P-4) | Unchanged, two layers |
 | R-21 | Holds, tested end to end (P-3, P-4) | Every call also passes the hook |
 | R-26, R-27 | #561 is closed: its card, `KEY_HOLDER` (`runtime.rs:3665`) and the edit form exist. The key tap has no letter key (`CardKey`, `crates/hyperme-platform/src/card_keys/mod.rs`), and picks go to 3 | The card takes the keyboard after a click, as the Edit form does (R-27a), slice 7 |
-| R-30 | Holds: `OpenCards` and `within` (`crates/hyperme-core/src/approval.rs:360`, `:412`) | Same rule, counted by the run itself (slice 2) |
+| R-30 | Holds: `OpenCards` and `within` (`crates/hyperme-core/src/approval.rs:317`, `:369`) | Same rule, counted by the run itself (slice 2) |
 | R-32, R-33 | Since #654 a quick draft may answer "this mail needs no reply" | R-44 |
 | R-36 | `objc2-io-kit` is in the tree with its `pwr_mgt` feature on already (`crates/hyperme-platform/Cargo.toml`) | No new feature |
 | Section 7, "a stream line that cannot be parsed stops the run" | **Too strict as read:** Claude Code now sends line types it adds between versions | R-21a |

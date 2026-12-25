@@ -53,7 +53,9 @@ new `ErrorKind::Busy` variant added so it compiles: all five tests failed (busy 
 `Other`, finished, cancelled and half-open sessions all still holding their place). The busy
 fallback test failed with the 1 s retry in place (the fallback waited 1 s). The early-refusal
 test read 0 of 200 refusals as busy on master's client, and 145 to 186 of 200 with the fix; the
-rest are resets where the kernel threw the refusal away unread.
+rest were put down to the kernel throwing the refusal away unread. Corrected on 23 December 2026
+(#810): the test's own server had not sent them yet when it reset the connection. Sent at once,
+200 of 200 read as busy.
 
 ## Live, on the owner's key (free plan), 30 November 2026
 

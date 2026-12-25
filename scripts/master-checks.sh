@@ -16,9 +16,9 @@
 #     master finishes (AC-2). For a push run on master of this repository it reads that run and
 #     the newest finished push run on master of every workflow, so a report run that GitHub
 #     dropped from its queue costs nothing (review of PR 981). Each of those runs that failed,
-#     timed out or did not start, or was cancelled while still the newest run of its workflow (in
-#     a later attempt, or in the first with anything but Mac jobs no runner took, which
-#     scripts/ci-rerun-cancelled.sh re-runs), is a line; the lines the one issue titled "Master
+#     timed out or did not start, or was cancelled while still the newest run of its workflow, is a
+#     line; a first attempt that only lost Mac runners (GitHub ends it `failure`) is not, since
+#     scripts/ci-rerun-cancelled.sh re-runs it. The lines the one issue titled "Master
 #     checks are red" (label harness) does not hold yet open it or are added to it. A cancel a
 #     newer run replaced is no line. With no line, the issue is closed once every workflow's
 #     newest finished push run on master is green. Every other branch, event or repository
@@ -127,7 +127,7 @@ line_of() {
 }
 
 # red_line <run json>: the issue's line for a finished push run on master, or nothing when it is
-# green, was replaced by a newer run of its workflow, or is a cancel ci-rerun-cancelled.sh re-runs.
+# green, was replaced by a newer run of its workflow, or only lost Mac runners and is re-run.
 red_line() {
   f=$(printf '%s' "$1" | jq -r '[(.id | tostring), (.conclusion // "none"), (.run_attempt | tostring),
       (.path | sub("^\\.github/workflows/"; ""))] | join("\n")') || broken "a run is not what was expected"
@@ -136,12 +136,25 @@ red_line() {
   ra=$(printf '%s\n' "$f" | sed -n 3p)
   rf=$(printf '%s\n' "$f" | sed -n 4p)
   case "$ra" in "" | *[!0-9]*) broken "run $rid has no attempt number ('$ra')" ;; esac
+  # GitHub ends a run `failure` when it gave a Mac job no runner, `cancelled` when a person or a
+  # newer push stopped it (scripts/ci-rerun-cancelled.sh re-runs only the first kind).
+  lost=""
   case "$rc" in
     success | skipped | neutral) return 0 ;;
     cancelled) ;;
     *)
-      line_of "$1" "$rc"
-      return 0
+      if [ "$rc" = failure ]; then
+        case " $RERUN_WORKFLOWS " in *" $rf "*)
+          # Jobs that cannot be read leave it a failure, which is written.
+          if kinds=$("$GH" api --paginate "repos/$repo/actions/runs/$rid/attempts/$ra/jobs?per_page=100" 2> /dev/null | job_kinds 2> /dev/null) \
+            && [ -n "$(kind_names unrun)" ] && [ -z "$(kind_names other)" ]; then lost=1; fi
+          ;;
+        esac
+      fi
+      if [ -z "$lost" ]; then
+        line_of "$1" "$rc"
+        return 0
+      fi
       ;;
   esac
   # A cancel: asked as scripts/ci-rerun-cancelled.sh asks it, the newest run of any event.
@@ -158,24 +171,22 @@ red_line() {
   newest_id=$(printf '%s' "$newest" | jq -r '.workflow_runs[0].id // empty') \
     || broken "the newest $rf run on master is not what was expected"
   if [ -n "$newest_id" ] && [ "$newest_id" != "$rid" ]; then
-    echo "master-checks: run $newest_id replaced cancelled run $rid on master." >&2
+    # Only push runs are tracked, so a lost run that a run by hand replaced is written here.
+    if [ -n "$lost" ] && [ "$(printf '%s' "$newest" | jq -r '.workflow_runs[0].event // empty')" != push ]; then
+      line_of "$1" "$rc"
+      return 0
+    fi
+    echo "master-checks: run $newest_id replaced run $rid on master." >&2
     return 0
   fi
   if [ "$ra" -gt 1 ]; then
     line_of "$1" "cancelled twice"
     return 0
   fi
-  case " $RERUN_WORKFLOWS " in
-    *" $rf "*)
-      jobs=$("$GH" api --paginate "repos/$repo/actions/runs/$rid/attempts/$ra/jobs?per_page=100") \
-        || broken "the jobs of run $rid cannot be read"
-      kinds=$(printf '%s' "$jobs" | job_kinds) || broken "the jobs of run $rid are not what was expected"
-      if [ -n "$(kind_names unrun)" ] && [ -z "$(kind_names other)" ]; then
-        echo "master-checks: run $rid holds only Mac jobs no runner took; rerun-cancelled.yml re-runs it once." >&2
-        return 0
-      fi
-      ;;
-  esac
+  if [ -n "$lost" ]; then
+    echo "master-checks: run $rid failed only on Mac jobs no runner took; rerun-cancelled.yml re-runs it once." >&2
+    return 0
+  fi
   line_of "$1" cancelled
 }
 

@@ -1588,7 +1588,16 @@ pub mod mac {
             self.run(move |p| p.close(cause));
         }
         fn focus_box(&self, on: bool) {
-            self.run(move |p| p.focus_box(on));
+            let app = self.0.clone();
+            self.run(move |p| {
+                // Issue 1266 AC-4: the box may have let go since, or a paste into the app in front
+                // may be on its way (issue 561): then it waits for that paste to be over.
+                if on && !crate::runtime::box_may_take_key(p.is_key()) {
+                    crate::runtime::box_takes_key_later(app);
+                    return;
+                }
+                p.focus_box(on);
+            });
         }
     }
 
@@ -1797,8 +1806,9 @@ pub mod mac {
         }
     }
 
-    /// The native panel is the key window now. On the main thread only (elsewhere, or before
-    /// the panel's C side was registered, false); it registers nothing.
+    /// The native panel is the key window now, or becomes it at the drop of a drag of Hyper. On
+    /// the main thread only (elsewhere, or before the panel's C side was registered, false); it
+    /// registers nothing.
     pub fn key_on_main() -> bool {
         // Off the main thread NATIVE is that thread's own, always empty: a caller there would
         // read "not key" and pass the keyboard on wrongly, so debug builds stop it (#1163).

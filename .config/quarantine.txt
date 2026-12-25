@@ -36,8 +36,3 @@
 #
 # live: a check of the nightly live job (spec 671 R-10), binary `live`, test a name of
 # rig/live-checks.txt. It still runs and is reported, and does not turn the job red until its date.
-#
-# Renewed on 22 December 2026 (#810): the cause is known (macOS may throw the refusal away when the
-# connection is reset; the app's code is not at fault). The fix, on the branch
-# fix/810-early-refusal-in-memory, merges right after 0.3.4 and removes this entry.
-all hyperme-providers::speechmatics_quota a_refusal_before_start_recognition_is_still_busy @AndresHG #810 2027-01-05

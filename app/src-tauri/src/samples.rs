@@ -241,7 +241,7 @@ mod commands {
     pub fn samples_reveal(app: AppHandle) -> Result<(), String> {
         let dir = folder(&app);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::process::Command::new("open")
+        hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
             .arg(&dir)
             .spawn()
             .map(|_| ())

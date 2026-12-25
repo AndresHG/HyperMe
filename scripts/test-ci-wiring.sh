@@ -110,7 +110,7 @@ edit master-report.yml 's/workflows: \[CI, /workflows: [CI, Matrix, /'
 fails "AC-4 a macOS job in a matrix is found" "matrix.yml ('Matrix') has a macOS job but rerun-cancelled.yml does not follow it"
 
 fresh
-edit rerun-cancelled.yml 's/, Rig build\]/]/'
+edit rerun-cancelled.yml 's/, Rig build,/,/'
 fails "AC-4 a master Mac workflow left out of rerun-cancelled.yml" "rig-build.yml ('Rig build') has a macOS job but rerun-cancelled.yml does not follow it"
 
 fresh
@@ -119,6 +119,15 @@ fails "AC-4 a master Mac workflow left out of RERUN_WORKFLOWS" "pages-look.yml h
 
 # A scheduled run is a run of master too (GitHub runs it on the default branch): the nightly App
 # start was cancelled with no runner on 14 December 2026 and nothing re-ran it.
+fresh
+# A Mac workflow only pull requests start: run 51057248426 lost its runner and was not re-run.
+fresh
+edit rerun-cancelled.yml 's/, Update test//'
+fails "a pull request's Mac workflow left out of rerun-cancelled.yml" "update-test.yml ('Update test') has a macOS job but rerun-cancelled.yml does not follow it"
+fresh
+sed 's/^\(RERUN_WORKFLOWS=.*\) update-test.yml/\1/' "$work/root/scripts/ci-runs-lib.sh" > "$work/lib" && mv "$work/lib" "$work/root/scripts/ci-runs-lib.sh"
+fails "a pull request's Mac workflow left out of RERUN_WORKFLOWS" "update-test.yml has a macOS job but RERUN_WORKFLOWS in scripts/ci-runs-lib.sh does not name it"
+
 fresh
 sed 's/^RERUN_WORKFLOWS=.*/RERUN_WORKFLOWS="ci.yml e2e.yml live.yml pages-look.yml rig-build.yml"/' "$work/root/scripts/ci-runs-lib.sh" > "$work/lib" && mv "$work/lib" "$work/root/scripts/ci-runs-lib.sh"
 fails "a nightly Mac workflow left out of RERUN_WORKFLOWS" "app-start.yml has a macOS job but RERUN_WORKFLOWS in scripts/ci-runs-lib.sh does not name it"
@@ -191,6 +200,9 @@ fails "1240 AC-6 converted_to_draft as a trigger" "e2e.yml runs on 'converted_to
 shape() {
   fresh
   { printf 'name: Shape\non:\n  pull_request:\n'; [ -z "$1" ] || printf '    %s\n' "$1"; printf 'jobs:\n'; printf '%b' "$2"; } > "$W/shape.yml"
+  # Followed by the re-run, so that a guarded Mac job leaves no other gap.
+  edit rerun-cancelled.yml 's/workflows: \[/workflows: [Shape, /'
+  sed 's/^RERUN_WORKFLOWS="/&shape.yml /' "$work/root/scripts/ci-runs-lib.sh" > "$work/lib" && mv "$work/lib" "$work/root/scripts/ci-runs-lib.sh"
 }
 mac='    runs-on: macos-26\n    steps:\n      - run: true\n'
 would="shape.yml: a draft would start the Mac job 'a'"

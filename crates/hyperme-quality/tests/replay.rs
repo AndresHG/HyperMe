@@ -383,6 +383,7 @@ mod mic {
     use std::time::Duration;
 
     use hyperme_core::dictation::{Engine, Event, Parts, Status, fixed};
+    use hyperme_core::trace::{WithSubscriber, subscriber};
     use hyperme_core::traits::{
         Error, FocusInfo, Inserter, LiveSession, SpeechProvider, Transcript,
     };
@@ -502,8 +503,13 @@ mod mic {
         };
         // The microphone holds a sender of the engine's channel, so the engine never sees it
         // close: the dictation's end ends the run.
+        // It listens to its own spans, or it could switch them off for the replays that run beside
+        // it in this binary (#1279).
+        let run = engine
+            .run(events_rx)
+            .with_subscriber(subscriber(Vec::new()));
         tokio::select! {
-            () = engine.run(events_rx) => panic!("the engine stopped"),
+            () = run => panic!("the engine stopped"),
             () = drive => {}
         }
         received.lock().unwrap().clone()

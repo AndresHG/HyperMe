@@ -328,15 +328,21 @@ the misses counted by reason: the stage, and a rate limit (HTTP 429), another HT
 rejected key, a timeout or an invalid call. Each miss line names its reason too.
 
 The app's keys are one keychain item (service `HyperMe`, account `HyperMe keys`, a JSON object
-by provider). Reading it shows a keychain dialog; nothing is printed:
+by provider). Never read it with macOS's `security` tool: its prompt puts "Always Allow" beside
+"Allow", and that click lets every program of yours read every key from then on (issue 1277).
+Paste each key instead. It is not shown, and it lives only inside the parentheses, so it is gone
+when the run ends. An empty answer asks again, so a key copied with its line break cannot push the
+next one out of place. Build first, so no build script sees the keys:
 
 ```bash
-keys=$(security find-generic-password -s HyperMe -a "HyperMe keys" -w)
-export GROQ_API_KEY=$(printf %s "$keys" | jq -r '.groq // empty')
-export OPENAI_API_KEY=$(printf %s "$keys" | jq -r '.openai // empty')
-export ANTHROPIC_API_KEY=$(printf %s "$keys" | jq -r '.anthropic // empty')
-unset keys
-CARGO_INCREMENTAL=0 cargo run --release -- --commands --runs 1 \
+CARGO_INCREMENTAL=0 cargo build --release
+```
+
+```bash
+( ask() { unset "$1"; while printf 'Paste the %s key and press Enter (not shown; - to skip it): ' "$1"
+  IFS= read -rs key || return 1; echo; [ -z "$key" ]; do :; done; [ "$key" = - ] || export "$1=$key"; }
+ask GROQ_API_KEY && ask OPENAI_API_KEY && ask ANTHROPIC_API_KEY && \
+target/release/flowbench --commands --runs 1 \
   --classifier groq:openai/gpt-oss-20b:low \
   --fields openai:gpt-6-luna:none \
   --fields openai-responses:gpt-6-luna:none \
@@ -345,12 +351,12 @@ CARGO_INCREMENTAL=0 cargo run --release -- --commands --runs 1 \
   --fields openai:gpt-6.1-terra:none \
   --fields anthropic-messages:claude-haiku-5-5:off \
   --fields anthropic-messages:claude-haiku-5-5:low \
-  --fields anthropic-messages:claude-sonnet-5-5:between-tools
+  --fields anthropic-messages:claude-sonnet-5-5:between-tools )
 ```
 
-A row whose key is not in the keychain item (its variable is then empty) is not run: the
-console and the report say "Not run: … is not set", and the other rows run as usual. So the
-command works whether or not an Anthropic key is stored.
+A row whose key you skip (type `-` and press Enter) is not run: the console and the report say
+"Not run: … is not set", and the other rows run as usual. So the command works without an
+Anthropic key.
 
 Claude Haiku 5.5 and Sonnet 5.5 take no thinking budget (`budget_tokens` is refused); the
 smallest thinking is the `low` effort. `openai:gpt-6-luna:none` is the app's Chat Completions
@@ -408,10 +414,9 @@ catalogue, else `prices.json` (Decisions charges input tokens only).
 
 The paid run that counts, in your own terminal, from this folder. First turn off the shell's
 history for this terminal, so no command line of the run is saved to a file (the 6 December run
-left a `.histfile` here). Build next, so no build script sees the keys; when macOS asks for the
-keychain, click **Allow**, not Always Allow (Always Allow would let `security` read every key
-without asking again). The keys live only inside the parentheses, so they are gone when the run
-ends, even after Ctrl-C. Nothing is printed:
+left a `.histfile` here). Build next, so no build script sees the keys. Then paste each key when
+it asks: it is not shown. The keys live only inside the parentheses, so they are gone when the
+run ends, even after Ctrl-C:
 
 ```bash
 unset HISTFILE
@@ -422,10 +427,9 @@ CARGO_INCREMENTAL=0 cargo build --release
 ```
 
 ```bash
-( keys=$(security find-generic-password -s HyperMe -a "HyperMe keys" -w) && \
-  export GROQ_API_KEY=$(printf %s "$keys" | jq -r '.groq // empty') \
-         OPENAI_API_KEY=$(printf %s "$keys" | jq -r '.openai // empty') && \
-  unset keys && \
+( ask() { unset "$1"; while printf 'Paste the %s key and press Enter (not shown; - to skip it): ' "$1"
+  IFS= read -rs key || return 1; echo; [ -z "$key" ]; do :; done; [ "$key" = - ] || export "$1=$key"; }
+  ask GROQ_API_KEY && ask OPENAI_API_KEY && \
   target/release/flowbench --stage2 groq:openai/gpt-oss-20b:low \
     --stage2 openai-decisions:gpt-6-luna \
     --stage2 openai:gpt-6-luna:none \

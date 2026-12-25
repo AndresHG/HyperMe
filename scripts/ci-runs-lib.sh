@@ -4,10 +4,11 @@
 # read. Sourced, never run.
 
 # The workflow files whose Mac jobs .github/workflows/rerun-cancelled.yml re-runs (T-2 AC-7,
-# issue 964). scripts/test-ci-wiring.sh holds this list against every workflow that runs on push
-# to master or on a schedule (a nightly runs on master too; issue 1008) and has a macOS job.
+# issue 964). scripts/ci-wiring.sh holds this list against every workflow that has a macOS job and
+# runs on push to master, on a schedule (a nightly runs on master too; issue 1008) or when a pull
+# request is marked ready (issue 1240).
 # shellcheck disable=SC2034 # read by the scripts that source this file
-RERUN_WORKFLOWS="app-start.yml ci.yml e2e.yml live.yml pages-look.yml rig-build.yml"
+RERUN_WORKFLOWS="app-start.yml ci.yml e2e.yml live.yml pages-look.yml release-rehearsal.yml rig-build.yml update-test.yml upgrade-fixtures.yml"
 
 # job_kinds: reads a run attempt's jobs as GitHub lists them (pages as separate objects) on
 # stdin and prints one line per job: its kind, a tab, its name. Kinds: `unrun` (a Mac job, a

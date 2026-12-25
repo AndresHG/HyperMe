@@ -222,7 +222,7 @@ impl Browser for SystemBrowser {
     fn open(&self, url: &str) -> Result<(), String> {
         // The URL is one argument, never passed through a shell.
         #[cfg(target_os = "macos")]
-        let mut command = std::process::Command::new("open");
+        let mut command = hyperme_core::tools::command(hyperme_core::tools::Tool::Open);
         #[cfg(target_os = "windows")]
         let mut command = {
             let mut c = std::process::Command::new("rundll32");

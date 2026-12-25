@@ -424,6 +424,9 @@ trait Relaunch {
     fn relaunch(&self) -> Result<(), String>;
 }
 
+/// Waits until this process has gone, then opens the bundle it is given again.
+pub(crate) const REOPEN: &str = "/bin/sleep 1; /usr/bin/open -n \"$0\"";
+
 struct Relauncher<'a> {
     app: &'a AppHandle,
     bundle: std::path::PathBuf,
@@ -436,9 +439,9 @@ impl Relaunch for Relauncher<'_> {
 
     fn relaunch(&self) -> Result<(), String> {
         // A detached shell waits until this process has gone, then reopens the bundle.
-        std::process::Command::new("/bin/sh")
+        hyperme_core::tools::command(hyperme_core::tools::Tool::Sh)
             .arg("-c")
-            .arg("sleep 1; /usr/bin/open -n \"$0\"")
+            .arg(REOPEN)
             .arg(&self.bundle)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -530,7 +533,7 @@ pub fn onboarding_get_key(app: AppHandle, role: String) -> Result<(), String> {
     if !url.starts_with("https") {
         return Err("the key page in the config is not an https address".to_owned());
     }
-    std::process::Command::new("open")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(url)
         .status()
         .map(|_| ())

@@ -551,6 +551,11 @@ where
         Arc::new(AtomicBool::new(true)),
         KeepTiming(seen.clone()),
     ));
+    // Held for the whole run (#1279). `tracing` decides once per process whether a span is wanted,
+    // when a thread first reaches it, and with a single subscriber alive it asks only that thread's
+    // own: an engine without one, on another thread, would switch the span off here too, and the
+    // timings with it. With a second one alive it asks them all.
+    let _second = subscriber(Vec::new());
     let (events, events_rx) = mpsc::channel(1024);
     let (status_tx, mut statuses) = mpsc::unbounded_channel();
     let engine = Engine::new(parts, settings, status_tx);
@@ -601,7 +606,10 @@ where
                     first_ms: t.first_ms,
                     total_ms: t.total_ms,
                 }),
-                _ => Err("the engine reported a paste but no text or timings".to_owned()),
+                (None, _) => Err("the engine reported a paste but no text".to_owned()),
+                (Some(_), None) => {
+                    Err("the text was pasted but its timings are missing".to_owned())
+                }
             });
             let replayed = Replayed {
                 sample: sample.name.clone(),

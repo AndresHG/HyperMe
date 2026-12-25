@@ -1,10 +1,10 @@
 # HyperMe vision
 
-**Status: from the owner's interview of 22 December 2026** (decisions V-1 to V-14 below). This file
-says where HyperMe is going and why. [PRD.md](PRD.md) stays the source of truth for scope and
-priority, [ROADMAP.md](ROADMAP.md) for phases and gates, [RELEASES.md](RELEASES.md) for versions.
-When this file and an older one disagree, the dated decisions here win and the older one is
-corrected.
+**Status: from the owner's interview of 22 December 2026** (decisions V-1 to V-14 below), with his
+line and pillars of 24 December 2026 (V-15, V-16). This file says where HyperMe is going and why.
+[PRD.md](PRD.md) stays the source of truth for scope and priority, [ROADMAP.md](ROADMAP.md) for
+phases and gates, [RELEASES.md](RELEASES.md) for versions. When this file and an older one
+disagree, the dated decisions here win and the older one is corrected.
 
 ## What HyperMe is
 
@@ -14,8 +14,8 @@ every month (owner, V-1).
 
 "Voice to done" ([PRD](PRD.md) section 2) still describes how it works: you speak and the thing
 is done, as text, an answer, an action or a task. "A copilot that learns" describes it too. The
-concept behind both is the personal assistant. The public name of that idea and its one-line
-pitch are a branding question, still open (V-1, V-14).
+concept behind both is the personal assistant. Its public line is "Tu asistente personal para el
+trabajo: lo dices y está hecho" (V-15); the English wording is in [PITCH.md](PITCH.md#one-line).
 
 The owner is realistic about the field: large companies are building personal assistants with far
 more people. HyperMe aims at the same idea from a different place: open source, light, native, on
@@ -36,26 +36,15 @@ indexes or searches the user's files, and there is no account with us and no tel
 
 ## Three pillars
 
-### 1. Proactive: it tells you and prepares
+In the order the owner names them: "Voice first, learns and proactive" (V-16).
 
-Hyper tells you at the right moment and leaves the work ready, and **nothing leaves the app
-without your Enter** (owner, V-4). Examples the owner gave:
-
-- Before a meeting, a card that prepares it.
-- After a meeting, without being asked: the summary, the facts and decisions saved to the
-  knowledge base, and the pending tasks proposed for the to-do list.
-
-What exists today: the morning card, "meeting now" nudges, and mail waiting for you (0.2, 0.3).
-Proactivity will come from every side of the product; the other places are still to be defined,
-feature by feature.
-
-### 2. Voice first
+### 1. Voice first
 
 You hold a key and speak; Hyper answers with text on a card. That stays as it is for now (owner,
 V-5). Spoken answers and a keyless "Hyper, …" wake word are possible future versions, not
-planned.
+planned before 1.0 (V-13).
 
-### 3. It learns over time
+### 2. It learns over time
 
 Learning is decided **feature by feature**, not by one rule for everything (owner, V-6). What is
 decided so far:
@@ -71,6 +60,19 @@ decided so far:
 This changes the earlier rule that nothing is learned without approval ([PRD](PRD.md) 7.5, M-1):
 facts now arrive by themselves from the sources above; the approval stays for mail, calendar, new
 people and companies, and merges. Ordinary dictation is not a source.
+
+### 3. Proactive: it tells you and prepares
+
+Hyper tells you at the right moment and leaves the work ready, and **nothing leaves the app
+without your Enter** (owner, V-4). Examples the owner gave:
+
+- Before a meeting, a card that prepares it.
+- After a meeting, without being asked: the summary, the facts and decisions saved to the
+  knowledge base, and the pending tasks proposed for the to-do list.
+
+What exists today: the morning card, "meeting now" nudges, and mail waiting for you (0.2, 0.3).
+Proactivity will come from every side of the product; the other places are still to be defined,
+feature by feature.
 
 ## The knowledge base
 
@@ -112,11 +114,12 @@ this to the recommendation (V-13).
 
 ## How the story is told
 
-The landing page and the README open with the vision: a personal voice assistant for your workday
-that tells you things before you ask and learns you over time. Right below, what works today:
-fast dictation, voice commands, the to-do list, mail and the calendar. Only what exists is
-promised, as the [claims ledger](PITCH.md#claims-ledger) requires (owner, V-14). The rewrite of
-both, and the public name of the idea, come after the knowledge-base definition.
+The landing page and the README open with the vision: a personal assistant for work, "say it, and
+it's done" (V-15). Right below, what works today: fast dictation, voice commands, the to-do list,
+mail and the calendar. That it learns is told there too, as what comes. Only what exists is
+promised, as the [claims ledger](PITCH.md#claims-ledger) requires (owner, V-14). The rewrite of both
+comes after the knowledge-base definition (V-14), unless the owner approves a new README opening
+before. Proposed, not decided by him: open source stays among the first things said.
 
 ## Decisions of 22 December 2026
 
@@ -137,6 +140,16 @@ both, and the public name of the idea, come after the knowledge-base definition.
 | V-13 | Deep runs, after 1.0 | Deep runs 0.4 and delegation 0.5 unchanged; after 1.0 all four directions wanted, order open |
 | V-14 | The story | Open with the vision, then what works today; claims only when earned; the name in branding |
 
+## Decisions of 24 December 2026
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| V-15 | The public line | "Tu asistente personal para el trabajo: lo dices y está hecho", chosen by button from three. That it learns is told right below, as what comes. It replaces "the open-source voice copilot for your workday" as headline. Settles the line V-1 and V-14 left to branding |
+| V-16 | The pillars | "Voice first, learns and proactive": the same three pillars as on 22 December, in this order |
+
+Branding for now is only this: what HyperMe is, where it goes, its pillars and the pitch. The logo
+and the avatar stay as they are, and that work is paused (owner, 24 December 2026).
+
 The word that came through dictation as "Netspace" in the owner's request: he said it does not
 matter, so it is dropped.
 
@@ -146,5 +159,5 @@ matter, so it is dropped.
    what is relevant), with a proposal reviewed with the owner.
 2. The knowledge base's functional definition (0.6), then its spec.
 3. A deep dive per version: 0.4, 0.5, 0.6.
-4. Branding: the public name and line for the personal assistant.
+4. The English wording of the line, approved by the owner ([PITCH.md](PITCH.md#one-line)).
 5. The landing page and the README, told as above.

@@ -68,12 +68,15 @@ impl OneOrMany {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrokenHeader;
 
-/// The two parts of a page HyperMe writes facts in. A line anywhere else is the user's own (R-16).
+/// The parts of a page HyperMe writes facts in. A line anywhere else is the user's own (R-16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Section {
     Now,
     History,
+    /// Inside Now, the lines of facts whose home is another page (R-10). They are not facts of this
+    /// one: a fact counts once, on its home page.
+    Others,
 }
 
 impl Section {
@@ -81,6 +84,7 @@ impl Section {
         match self {
             Self::Now => "## Now",
             Self::History => "## History",
+            Self::Others => "### From other pages",
         }
     }
 
@@ -175,7 +179,7 @@ fn split_header(text: &str) -> Option<(&str, usize)> {
 
 /// The heading of one of the two parts, which HyperMe makes when a fact needs it.
 pub(super) fn is_part(line: &str) -> bool {
-    [Section::Now, Section::History]
+    [Section::Now, Section::History, Section::Others]
         .iter()
         .any(|part| part.heading() == bare(line))
 }
@@ -205,7 +209,7 @@ struct Line<'a> {
     /// With its ending.
     text: &'a str,
     /// The part this line is in, under a heading of the user's own inside it too; `None` in any
-    /// other part, among the copies from other pages, and inside a block of code.
+    /// other part and inside a block of code.
     section: Option<Section>,
     heading: bool,
 }
@@ -269,14 +273,20 @@ fn scan(text: &str) -> (Vec<Line<'_>>, Option<&str>) {
         match heading {
             Some((1, _)) => part = None,
             Some((2, title)) => (part, copies) = (Section::named(title), false),
-            Some((3, title)) => copies = title.eq_ignore_ascii_case("From other pages"),
+            Some((3, title)) => {
+                copies = title.eq_ignore_ascii_case(&Section::Others.heading()[4..]);
+            }
             // A smaller heading belongs to the one it is under.
             Some(_) | None => {}
         }
         all.push(Line {
             start: at,
             text: line,
-            section: part.filter(|_| !code && !copies),
+            section: match part.filter(|_| !code) {
+                Some(Section::Now) if copies => Some(Section::Others),
+                Some(_) if copies => None,
+                part => part,
+            },
             heading: heading.is_some(),
         });
         at += line.len();
@@ -284,8 +294,16 @@ fn scan(text: &str) -> (Vec<Line<'_>>, Option<&str>) {
     (all, open)
 }
 
-/// Every fact on the page, in order, with its id.
+/// Every fact whose home this page is, in order, with its id.
 pub fn facts(text: &str) -> Vec<(String, Placed)> {
+    let mut all = known(text);
+    all.retain(|(_, placed)| placed.section != Section::Others);
+    all
+}
+
+/// The same with the lines from other pages: all HyperMe has to know of a page to tell later what
+/// the user did to it.
+pub fn known(text: &str) -> Vec<(String, Placed)> {
     lines(text)
         .iter()
         .filter_map(|l| {
@@ -305,6 +323,19 @@ pub fn facts(text: &str) -> Vec<(String, Placed)> {
 /// Every line of a list in the two parts, with its id if it has one: a line without is one the user
 /// typed (R-16).
 pub fn lines_of_facts(text: &str) -> Vec<(Option<String>, Placed)> {
+    let mut all = lists(text);
+    all.retain(|(_, placed)| placed.section != Section::Others);
+    all
+}
+
+/// The same for the lines from other pages.
+pub fn copies(text: &str) -> Vec<(Option<String>, Placed)> {
+    let mut all = lists(text);
+    all.retain(|(_, placed)| placed.section == Section::Others);
+    all
+}
+
+fn lists(text: &str) -> Vec<(Option<String>, Placed)> {
     let line = |l: &Line<'_>| {
         let line = bare(l.text).to_owned();
         let section = l.section.filter(|_| line.starts_with("- "))?;
@@ -314,11 +345,39 @@ pub fn lines_of_facts(text: &str) -> Vec<(Option<String>, Placed)> {
 }
 
 /// Whether a fact's line is still in the file with words of its own, where it is not read as one.
+/// The one from another page is: it says nothing of whether the fact is still at home.
 pub fn still_has(text: &str, id: &str) -> bool {
+    let copy = |l: &Line<'_>| l.section == Some(Section::Others) && bare(l.text).starts_with("- ");
+    let all = lines(text);
+    all.iter().any(|l| !copy(l) && says(l.text, id))
+}
+
+/// Whether any line of the page has this id after words, wherever it is. A reference to the line,
+/// `[[Alex#^id]]`, is not it.
+pub fn names_fact(text: &str, id: &str) -> bool {
+    text.lines().any(|line| says(line, id))
+}
+
+fn says(line: &str, id: &str) -> bool {
     let mark = format!("^{id}");
-    text.lines().any(|line| {
-        let words = line.split_once(&mark).map(|(words, _)| words);
-        words.is_some_and(|w| w.contains(char::is_alphanumeric))
+    let mut words = line.match_indices(&mark).map(|(at, _)| &line[..at]);
+    words.any(|w| !w.ends_with('#') && w.contains(char::is_alphanumeric))
+}
+
+/// Whether the line at `placed` has words of the user's under it, further in or right on the next
+/// line, which Markdown reads as part of it: without it they would be under another fact.
+pub fn has_notes(text: &str, placed: &Placed) -> bool {
+    let all = lines(text);
+    let is = |l: &Line<'_>| l.section == Some(placed.section) && bare(l.text) == bare(&placed.line);
+    (0..all.len()).filter(|n| is(&all[*n])).any(|n| {
+        let mut below = all[n + 1..].iter();
+        let item = |l: &Line<'_>| ["- ", "* ", "+ "].iter().any(|m| l.text.starts_with(m));
+        let right_below = below
+            .clone()
+            .next()
+            .is_some_and(|l| !bare(l.text).is_empty() && !item(l) && heading(l.text).is_none());
+        let next = below.find(|l| !bare(l.text).is_empty());
+        right_below || next.is_some_and(|l| l.text.starts_with([' ', '\t']))
     })
 }
 
@@ -333,9 +392,14 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
         .from
         .as_ref()
         .filter(|from| fact_id(&from.line).is_none());
+    // A page may have a fact and, until it is taken away, its line from another page.
+    let ends = [&edit.from, &edit.to].map(|p| p.as_ref().map(|p| p.section == Section::Others));
     let mut there = all
         .iter()
-        .filter(|l| l.section.is_some())
+        .filter(|l| {
+            let copy = l.section.map(|s| s == Section::Others);
+            copy.is_some() && ends.contains(&copy)
+        })
         .filter(|l| fact_id(l.text) == Some(&edit.fact) || typed.is_some_and(|from| is(l, from)))
         .peekable();
     let done = match &edit.to {
@@ -386,7 +450,7 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
         }
     };
     let read_back = |to: &Placed| {
-        facts(&new)
+        known(&new)
             .iter()
             .any(|(id, p)| *id == edit.fact && p.section == to.section && p.line == bare(&to.line))
     };
@@ -489,6 +553,11 @@ pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> 
     Ok(Applied::Changed(new))
 }
 
+/// Whether the text has a header, even one that cannot be read. A note of the user's has none.
+pub fn has_header(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}').starts_with("---")
+}
+
 /// The page's title: its first heading of the first level.
 pub fn title(text: &str) -> Option<&str> {
     let all = lines(text);
@@ -553,7 +622,12 @@ pub fn own_text(text: &str) -> String {
     let ours = |l: &&Line<'_>| {
         let fact = l.section.is_some() && fact_id(l.text).is_some();
         let named = heading(l.text).filter(|_| l.heading);
-        let part = named.is_some_and(|(level, t)| level == 2 && Section::named(t).is_some());
+        let copies = l.section == Some(Section::Others);
+        let part = named.is_some_and(|(level, t)| match level {
+            2 => Section::named(t).is_some(),
+            3 => copies,
+            _ => false,
+        });
         let first = named.is_some_and(|(level, _)| level == 1) && std::mem::take(&mut title);
         !(fact || part || first)
     };
@@ -581,7 +655,7 @@ fn without_heading(text: &str, section: Section, made: &str) -> Option<String> {
     // A smaller heading is under it too.
     let under = |l: &&Line<'_>| !l.heading || heading(l.text).is_some_and(|(level, _)| level > 2);
     let below = all[at + 1..].iter().take_while(under);
-    let start = all[at].start.checked_sub(made.find("##")?)?;
+    let start = all[at].start.checked_sub(made.rfind(section.heading())?)?;
     let empty = below.into_iter().all(|l| bare(l.text).is_empty());
     if !empty || !text.get(start..)?.starts_with(made) {
         return None;
@@ -617,9 +691,14 @@ pub fn made_heading(text: &str, edit: &LineEdit) -> Option<PartEdit> {
     };
     let heading = lines(&with).iter().find(|l| is(l))?.start;
     let more = with.len().checked_sub(text.len())?;
-    // Where taking that much out gives the page as it was.
+    // Where taking that much out gives the page as it was, from the start of a line: a heading made
+    // above one of the user's begins as theirs does, and must not end in the middle of it.
+    let starts =
+        |at: usize| at == 0 || with[..at].ends_with('\n') || with[at..].starts_with(['\r', '\n']);
     let start = (0..=heading).rev().find(|at| {
-        with.get(..*at) == text.get(..*at) && with.get(at + more..) == text.get(*at..)
+        with.get(..*at) == text.get(..*at)
+            && with.get(at + more..) == text.get(*at..)
+            && starts(*at)
     })?;
     Some(PartEdit {
         part: Part::Heading(section),
@@ -628,8 +707,8 @@ pub fn made_heading(text: &str, edit: &LineEdit) -> Option<PartEdit> {
     })
 }
 
-/// Puts a line after the last one of its part; a part that is not there yet is made, Now before
-/// History.
+/// Puts a line after the last one of its part; a part that is not there yet is made: Now before
+/// History, and the lines from other pages at the end of Now.
 fn insert(text: &str, placed: &Placed, ending: &str) -> String {
     let all = lines(text);
     let line = bare(&placed.line);
@@ -647,8 +726,15 @@ fn insert(text: &str, placed: &Placed, ending: &str) -> String {
             .rfind(|l| !bare(l.text).is_empty())
             .unwrap_or(&all[head]);
         (last.start + last.text.len(), format!("{line}{ending}"))
+    } else if let Some(end) = end_of_now(&all).filter(|_| placed.section == Section::Others) {
+        let head = placed.section.heading();
+        (end, format!("{ending}{head}{ending}{line}{ending}"))
     } else {
-        let part = format!("{}{ending}{line}{ending}", placed.section.heading());
+        let now = Section::Now.heading();
+        let mut part = format!("{}{ending}{line}{ending}", placed.section.heading());
+        if placed.section == Section::Others {
+            part = format!("{now}{ending}{part}");
+        }
         let history = all
             .iter()
             .find(|l| l.heading && l.section == Some(Section::History));
@@ -668,6 +754,18 @@ fn insert(text: &str, placed: &Placed, ending: &str) -> String {
         ""
     };
     splice(text, at, 0, &format!("{join}{new}"))
+}
+
+/// Where the last line with words of Now ends, under the user's own headings in it too.
+fn end_of_now(all: &[Line<'_>]) -> Option<usize> {
+    let head = all
+        .iter()
+        .position(|l| l.heading && l.section == Some(Section::Now))?;
+    let next = |l: &Line<'_>| l.heading && heading(l.text).is_some_and(|(level, _)| level < 3);
+    let end = all[head + 1..].iter().position(next);
+    let end = end.map_or(all.len(), |n| head + 1 + n);
+    let last = all[head..end].iter().rfind(|l| !bare(l.text).is_empty())?;
+    Some(last.start + last.text.len())
 }
 
 #[cfg(test)]
@@ -867,5 +965,43 @@ mod tests {
         ] {
             assert_eq!(apply(head, &add), Err(BrokenHeader), "{head}");
         }
+    }
+
+    /// R-10: the lines from other pages go at the end of Now, below the user's own headings in it and
+    /// above the next part.
+    #[test]
+    fn lines_from_other_pages_go_last_in_now() {
+        let now = "---\nid: k\ntype: person\n---\n## Now\n- plays chess ^faaaaaaaaa\n### Work\n- sells tea ^fbbbbbbbbb\n";
+        let line = "- knows [[Alex]] ^fccccccccc";
+        let new = edit("fccccccccc", None, at(Section::Others, line));
+        assert_eq!(
+            applied(&format!("{now}## Notes\n- mine\n"), &new),
+            format!("{now}\n### From other pages\n{line}\n## Notes\n- mine\n")
+        );
+    }
+
+    /// AC-10: a heading made above History is kept as it was put there, from the start of its line.
+    #[test]
+    fn a_heading_made_above_history() {
+        let text = "---\nid: k\ntype: person\n---\nmine\n\n## History\n- plays chess ^faaaaaaaaa\n";
+        let new = edit("f0q7r4c9ze", None, at(Section::Now, ADDED));
+        let made = made_heading(text, &new).unwrap();
+        assert_eq!(made.to.as_deref(), Some("## Now\n\n"));
+    }
+
+    /// AC-10: the heading of the lines from other pages is not the user's text; one of theirs is.
+    #[test]
+    fn own_text_has_only_their_headings() {
+        let text = "## Now\n### From other pages\n- plays chess ^faaaaaaaaa\n### Work\n";
+        assert_eq!(own_text(text), "### Work");
+    }
+
+    /// R-16: notes are of the line they are under, not of another in the same part.
+    #[test]
+    fn notes_are_of_the_line_above_them() {
+        let (one, two) = ("- plays chess ^faaaaaaaaa", "- sells tea ^fbbbbbbbbb");
+        let text = format!("## Now\n{one}\n{two}\n  on Mondays\n");
+        let noted = [one, two].map(|line| has_notes(&text, &at(Section::Now, line).unwrap()));
+        assert_eq!(noted, [false, true]);
     }
 }

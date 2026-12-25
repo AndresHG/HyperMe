@@ -203,6 +203,16 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   status line goes through `runtime::set_status`, which never leaves an older text over a newer
   one. A source check in `main.rs` holds this
   ([#1250](https://github.com/AndresHG/hyperme/issues/1250)).
+- A paste asks the main thread whether a panel of HyperMe's has the keyboard only when one can: every
+  field that takes the keyboard counts a claim (`KeyClaims`, `pill.rs`), and the main thread settles
+  the claims once nobody holds the keyboard and no panel is key. Settled, the paste goes at once, so
+  a busy app never turns it into "Copied"; not settled, it asks and waits 250 ms, and no answer
+  means only copied, so words never land in HyperMe itself. A claim that Swift holds back until a
+  drag of Hyper ends counts as key. A new way to make a panel key must go through
+  `update_key_holder`, check on the main thread that no paste is running, and count as key while it
+  waits
+  ([#1266](https://github.com/AndresHG/hyperme/issues/1266), after
+  [#561](https://github.com/AndresHG/hyperme/issues/561)).
 
 ## Open questions
 
