@@ -44,8 +44,8 @@ tests="$tests an_event_of_several_days_is_one_bar"
 tests="$tests create_draft_off_ends_a_parked_draft signing_in_without_drafts_closes_the_draft"
 tests="$tests draft_with_drafts_off_asks_to_turn_them_on"
 tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves_once"
-# Spec 1291 AC-6 (slice 2): last in the same start (`slow`), since it moves the app's clock.
-tests="$tests a_slow_sync_does_not_hold_alerts"
+# Spec 1291 AC-6 (slice 2): last in the same start (`slow`), since they move the app's clock.
+tests="$tests a_slow_sync_does_not_hold_alerts a_redraw_of_home_keeps_the_alert"
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
 # Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
 tests="$tests a_near_form_of_the_name_routes"
@@ -6782,6 +6782,45 @@ a_slow_sync_does_not_hold_alerts() {
   clear_pill
   report "$t" "$why"
 }
+# home_marked: marks the Home page on screen, so a redraw, which builds the page again, loses it.
+home_marked() { [ "$(js home "const p = document.getElementById('page-home'); if (!p) return false; p.dataset.before = '1'; return true")" = true ]; }
+home_redrawn() { [ "$(js home "const p = document.getElementById('page-home'); return !!p && !p.dataset.before")" = true ]; }
+# AC-6 (R-9; `slow`): Home is open on Today when an alert rises, and the calendar's sync, asked for just
+# before, ends while it is up and has the app redraw Home. Nobody looked, so the alert stays.
+a_redraw_of_home_keeps_the_alert() {
+  local t=a_redraw_of_home_keeps_the_alert why title="Feed the cat" due up before=no redrawn=no stays=yes after saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "$title" "$due")
+  # Open before the alert is up: the user's own opening lets go of it.
+  if [ -z "$why" ] && ! { open_home home && until_n 20 home_has_today "$title"; }; then
+    why="no row '$title' in Today: $(home_titles today)"
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 660)) "$title"
+    # The sync the test before asked for may still run.
+    if ! until_n 90 refresh_says true; then
+      why="the calendar's sync did not start: $(answer refresh)"
+    else
+      alert_at $((due - 598)) "$title"; up=$saw
+      # Marked with the alert up, so the redraw that takes the mark away came after it rose.
+      home_marked && ! home_redrawn && alert_up "$title" && before=yes
+      # Inside the alert's minute: the calendar answers after 25 s.
+      until_n 35 home_redrawn && until_n 5 home_has_today "$title" && redrawn=yes
+      until_n 3 alert_down "$title" && stays=no
+      after=$(up_now "$title")
+      why=$(alert_verdict \
+        "10 minutes before, with Home open" "in 10 min" "$up" \
+        "the page marked with the alert up" yes "$before" \
+        "the sync's redraw of Home" yes "$redrawn" \
+        "for 3 s after the redraw it stays" yes "$stays" \
+        "after the redraw" "$title" "$after")
+    fi
+  fi
+  gone_home
+  clear_pill
+  report "$t" "$why"
+}
 
 # parked_is <true|false>: /rig/marks says a Draft is parked, or not.
 parked_is() { [ "$(rig_get /rig/marks | jq -r '.parked | tostring' 2> /dev/null)" = "$1" ]; }
@@ -7853,7 +7892,7 @@ history_off_loads_in_pages() {
 start_of() {
   case "$1" in
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
-    a_slow_sync_does_not_hold_alerts) echo slow ;;
+    a_slow_sync_does_not_hold_alerts | a_redraw_of_home_keeps_the_alert) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;

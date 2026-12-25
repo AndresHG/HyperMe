@@ -180,7 +180,8 @@ Nothing of it has been compiled or run on a Mac yet, but for the rules in `hyper
 - End to end, in the start `cards`: `a_mixed_alert`, `alerts_at_once`, `a_joining_moment_takes_no_old_press`,
   `alert_answers_the_first_key`, `keys_after_a_dictation`, `an_alert_outlives_a_restart` and
   `morning_card_counts_as_the_alert`; in a new start, `giveway`: `an_alert_never_covers_an_answer` and
-  `a_join_passes_a_draft_and_no_word_is_lost`. Live: `first_key_goes_to_the_app` and
+  `a_join_passes_a_draft_and_no_word_is_lost`. In the start `slow`: `a_redraw_of_home_keeps_the_alert`, where
+  a calendar sync redraws an open Home while an alert is up (AC-6, R-9). Live: `first_key_goes_to_the_app` and
   `enter_after_a_dictation_goes_to_the_app`.
 - For them, in `rig/clock.rs`: `POST /rig/untouched/<s>`, so no test waits 2 minutes, and
   `POST /rig/card-return/<keep|send>`, a late ↵ for a card that has changed.
