@@ -2660,32 +2660,34 @@ fn two_homes_in_doubt_are_both_kept() {
     }
 }
 
+/// By hand on the three pages, all read again but the one that is away.
+fn round(was: &[String; 3], now: &[String; 3], away: Option<usize>) -> (ByHand, [String; 3]) {
+    let lines = was.each_ref().map(|t| known(t));
+    let all = pages(now);
+    let before: [Before<'_>; 3] = std::array::from_fn(|n| Before {
+        page: IDS[n].0,
+        path: IDS[n].1,
+        facts: &lines[n],
+        now: if away == Some(n) {
+            Now::Unsure
+        } else {
+            Now::Read
+        },
+    });
+    let given: Vec<_> = (0..3)
+        .filter(|n| away != Some(*n))
+        .map(|n| all[n])
+        .collect();
+    let done = copies::by_hand(&before, &given, &Names::of(&all), || unreachable!());
+    let after = all_after(now, &reaching(&done.edits, away));
+    (done, after)
+}
+
 /// R-26, R-16: a mark made, or a line deleted, while another page is away is told then, and the mark is on
 /// every line once that page is back.
 #[test]
 fn a_mark_waits_for_a_page_that_is_away() {
     let secret = RUNS.replace(" ^", " #private ^");
-    let round = |was: &[String; 3], now: &[String; 3], away: Option<usize>| {
-        let lines = was.each_ref().map(|t| known(t));
-        let all = pages(now);
-        let before: [Before<'_>; 3] = std::array::from_fn(|n| Before {
-            page: IDS[n].0,
-            path: IDS[n].1,
-            facts: &lines[n],
-            now: if away == Some(n) {
-                Now::Unsure
-            } else {
-                Now::Read
-            },
-        });
-        let given: Vec<_> = (0..3)
-            .filter(|n| away != Some(*n))
-            .map(|n| all[n])
-            .collect();
-        let done = copies::by_hand(&before, &given, &Names::of(&all), || unreachable!());
-        let after = all_after(now, &reaching(&done.edits, away));
-        (done, after)
-    };
     // Marked on Acme's page with the home away, and at home with Acme's away.
     for (marked, away) in [(1, 0), (0, 1)] {
         let was = shared();
@@ -2714,4 +2716,58 @@ fn a_mark_waits_for_a_page_that_is_away() {
     let mut now = was.clone();
     now[1] = now[1].replace(&format!("{RUNS}\n"), "");
     assert_eq!(round(&was, &now, Some(0)).0.differ, ["f8d1x0m4rt"]);
+}
+
+/// R-16: with one line under Now and one under History, the one under Now is the fact.
+#[test]
+fn what_is_said_now_is_the_fact() {
+    // Both deleted: its lines on other pages go, though the past one had other words.
+    let mut was = shared();
+    was[0] += &format!("\n## History\n{}\n", RUNS.replace("runs", "ran"));
+    let mut now = was.clone();
+    now[0] = folder([""; 3])[0].clone();
+    let (done, all) = three(&was, &now);
+    assert!(all.iter().all(|t| !t.contains("f8d1x0m4rt")), "{all:?}");
+    assert!(done.differ.is_empty(), "{done:?}");
+
+    // Moved to History, and new words under Now on a page that had no line of it: those are followed.
+    let runs = "- runs the team at [[Acme]] · told ^f8d1x0m4rt";
+    let leads = runs.replace("runs", "leads");
+    let was = folder([
+        &format!("{runs}\n"),
+        &format!("- mine · told ^fddddddddd\n\n### From other pages\n{runs}\n"),
+        "",
+    ]);
+    let now = [
+        folder([&format!("\n## History\n{runs}\n"), "", ""])[0].clone(),
+        was[1].clone(),
+        folder(["", "", &format!("{leads}\n")])[2].clone(),
+    ];
+    let (_, all) = three(&was, &now);
+    assert_eq!(
+        lines_with(&all, "f8d1x0m4rt"),
+        [vec![runs.to_owned()], vec![leads.clone()], vec![leads]]
+    );
+}
+
+/// R-16: while the page with the line under Now is away, one under History does not stand for it.
+#[test]
+fn the_past_does_not_stand_for_a_page_away() {
+    let copy = format!("{RUNS}\n");
+    let past = format!("\n## History\n{copy}");
+    // A line deleted on a third page: asked about, and Acme's stays.
+    let mut was = shared();
+    was[1] += &past;
+    let mut now = was.clone();
+    now[2] = now[2].replace(&copy, "");
+    let (done, all) = round(&was, &now, Some(0));
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+
+    // The past one deleted: that says nothing of now, so nothing is asked.
+    let mut was = shared();
+    was[1] = was[1].replace(&copy, "") + &past;
+    let mut now = was.clone();
+    now[1] = now[1].replace(&past, "");
+    let (done, all) = round(&was, &now, Some(0));
+    assert_eq!((done.differ, all), (Vec::<String>::new(), now));
 }
