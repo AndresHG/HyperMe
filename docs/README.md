@@ -135,6 +135,7 @@ Numbers from measurements are in `docs/results/`.
 - `docs/research/2026-12-23-hyper-animations.md`: Hyper's animations: what there is, what other companions do, and what keeps movement from tiring
 - `docs/research/2026-12-24-hyper-agent.md`: Hyper as an agent (0.5): the loop, safety, the model and its run, and handing over to Claude Code or Codex, 24 December 2026
 - `docs/research/2026-12-24-mac-capacity.md`: more Mac capacity for the checks: Apple's licence, what a Windows or Linux computer would and would not save, and every way to get another Mac (research only), 24 December 2026
+- `docs/research/2026-12-25-who-hears-a-voice.md`: what tells that somebody speaks in a meeting, for the start with nobody: the options, and the rule and the sound of the run, written before it (not run yet), 25 December 2026
 - `docs/research/2026-12-23-mobile.md`: HyperMe on a phone: the moments, what the phone allows, the shapes compared and how it would be built (research only, nothing decided, shelved), 23 December 2026
 - `specs/1037-commands-model/spec.md`: Commands on their own model: a measured split per model, and an automatic default
 - `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper
