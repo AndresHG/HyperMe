@@ -1406,6 +1406,8 @@ mod tests {
             !hide[rise..].contains("place("),
             "nothing moves the panel after it"
         );
+        // Spec 507: none of the held cards may apply any more; a waiting run then comes back.
+        assert!(hide[rise..].starts_with("rise_held(app);\n            after_kept_panel(app);"));
         for path in ["fn show_when(", "fn show_card_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
