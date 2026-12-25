@@ -788,6 +788,25 @@ warm_verdict() { # <port> <model> <after_fn> <after_command>
   return 1
 }
 
+# key_filter_verdict <rounds.tsv of rig/fixture/KeyFilter.swift>: #1559, no click or key lost behind the
+# key that ends HyperMe's key filter, no Escape leaked or swallowed after it (`after`), and a filter
+# made at once behind another takes its own (`again`). A round left out (the filter went early, a
+# press not taken) proves nothing: at least 40 of 48, and 6 of 8 of each Escape round, must count.
+key_filter_verdict() {
+  [ -r "$1" ] || { echo "#1559: the key filter's rounds were not made"; return 1; }
+  awk -F'\t' '
+    NR == 1 || NF < 3 { next }
+    $1 == "after" || $1 == "again" { if ($3 == "clean") clean[$1]++; else if ($3 ~ /^left out/) out++; else bad = bad sprintf("; Escape %s, %s (%s)", $1, $3, $4); next }
+    $3 == "taken" { taken++; if ($5 + 0 > slow) slow = $5 + 0; next }
+    $3 == "lost" { lost++; by[$1]++; next }
+    { out++ }
+    END {
+      if (lost) { bad = bad sprintf("; %d of %d lost behind the key that ends the filter:", lost, lost + taken); for (k in by) bad = bad " " k " " by[k] }
+      if (bad != "") { print "#1559: " substr(bad, 3); exit 1 }
+      if (taken < 40 || clean["after"] < 6 || clean["again"] < 6) { printf "#1559: too few rounds: %d taken of 48, %d and %d Escape rounds clean of 8, %d left out\n", taken, clean["after"], clean["again"], out; exit 1 }
+      printf "%d clicks and keys behind the key that ends the filter, none lost, the slowest there in %d ms\n", taken, slow
+    }' "$1" 2> /dev/null
+}
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
 # the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each
 # under 5 s: a stamp on another clock would read as days, or as none.
@@ -1104,6 +1123,56 @@ panel_busy_paste_verdict() {
     echo "the main thread was not held across the paste: $(head -c 200 "$1/key-state.json" 2> /dev/null)"
     bad=1
   fi
+  return "$bad"
+}
+
+# busy_app_paste_verdict <folder> <text>: #1390 AC-1, AC-2: the fixture holds the ⌘V 1.2 s before its
+# field reads the clipboard, as a busy app does. The field still gets exactly <text>, nothing
+# changed the clipboard meanwhile, and afterwards it holds what it held before. <folder> holds
+# held.txt (the fixture's `slow-paste` line), value.txt, outcome.txt, clip-before.txt and
+# clip-after.txt. Not measured (3) when the fixture held no ⌘V. Says each fault.
+busy_app_paste_verdict() {
+  local d=$1 bad=0 got sent read
+  sent=$(sed -n 's/^slow-paste sent=\([0-9]*\) read=[0-9]*$/\1/p' "$d/held.txt" 2> /dev/null)
+  read=$(sed -n 's/^slow-paste sent=[0-9]* read=\([0-9]*\)$/\1/p' "$d/held.txt" 2> /dev/null)
+  if [ -z "$sent" ] || [ -z "$read" ]; then echo "not measured: the fixture held no ⌘V"; return 3; fi
+  if [ "$sent" != "$read" ]; then echo "the clipboard changed while the app was busy with the paste ($sent, then $read)"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
+  if [ "$got" != "$2" ]; then echo "the fixture's field holds '${got}', not the dictated '$2'"; bad=1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  if [ "$got" != pasted ]; then echo "the dictation ended '${got}', not pasted"; bad=1; fi
+  got=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back"; bad=1; fi
+  return "$bad"
+}
+
+# copy_kept_verdict <folder>: #1390 AC-3: what the user copies while a dictation is on the clipboard is
+# still there after the time the old contents would come back. <folder> holds copied.txt (what was
+# copied, absent when no dictation was seen on the clipboard: not measured, 3) and clip-after.txt.
+copy_kept_verdict() {
+  local d=$1 got
+  got=$(cat "$d/copied.txt" 2> /dev/null)
+  [ -n "$got" ] || { echo "not measured: no dictation on the clipboard to copy after"; return 3; }
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "what was copied after the dictation is gone from the clipboard"; return 1; fi
+}
+
+# quit_restores_clipboard_verdict <folder>: #1390 AC-6: the app asked to quit while a dictation is still
+# on the clipboard ends by itself, with status 0, and the clipboard holds what it held before.
+# <folder> holds clip-before.txt, clip-after.txt, code.txt (the app's exit status, empty when it
+# did not end) and took.txt (ms from the dictation on the clipboard to the app gone). Not measured
+# (3) when no dictation was on the clipboard, or when the app took 1.5 s or more: the paste's own
+# timer (2 s) could then have put it back. Says each fault.
+quit_restores_clipboard_verdict() {
+  local d=$1 bad=0 got took
+  took=$(cat "$d/took.txt" 2> /dev/null)
+  [ -n "$took" ] || { echo "not measured: no dictation on the clipboard to quit during"; return 3; }
+  got=$(cat "$d/code.txt" 2> /dev/null)
+  if [ "$got" != 0 ]; then echo "the app did not quit by itself (status '${got:-still running}')"; return 1; fi
+  got=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back when the app quit"; bad=1; fi
+  if [ "$bad" -eq 0 ] && [ "$took" -ge 1500 ]; then echo "not measured: the app took $took ms to quit, so the paste's own timer may have run"; return 3; fi
   return "$bad"
 }
 

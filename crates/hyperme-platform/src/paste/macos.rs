@@ -4,6 +4,8 @@
 //! Sending Cmd+V needs the Accessibility permission; without it macOS drops the event silently,
 //! so the first-launch walkthrough (slice 11) tests it.
 
+use std::sync::{Arc, LazyLock};
+
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, EventField};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use hyperme_core::traits::{Error, ErrorKind, FocusInfo};
@@ -16,7 +18,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSData, NSPoint, NSString};
 
-use super::{Item, Keystrokes, PLAIN_TEXT, Pasteboard};
+use super::{ClipboardInserter, Item, Keystrokes, PLAIN_TEXT, Pasteboard, RESTORE_AFTER, Restores};
 
 /// Types that ask clipboard managers not to record our temporary write (nspasteboard.org).
 const MARKERS: &[&str] = &[
@@ -147,6 +149,20 @@ impl Keystrokes for CmdV {
     fn copy_shortcut(&self) -> Result<(), Error> {
         command_key(KEY_C)
     }
+}
+
+/// What HyperMe has still to put back on the one general pasteboard.
+static RESTORES: LazyLock<Restores> = LazyLock::new(Restores::default);
+
+/// The app's one way to paste or copy. All share what is to be put back (#1390 AC-4).
+pub fn inserter() -> ClipboardInserter<MacPasteboard, CmdV> {
+    ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER).sharing(&RESTORES)
+}
+
+/// Puts the user's clipboard back now if a paste is still waiting to: HyperMe is about to end
+/// (#1390 AC-6).
+pub fn put_back_now() {
+    RESTORES.put_back_now(&MacPasteboard);
 }
 
 /// The frontmost app and secure input.
