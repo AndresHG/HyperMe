@@ -240,8 +240,8 @@ Everything is in `hyperme.sqlite3`; no new data leaves the Mac.
 - `rise_on_its_own` keeps its order of who may show, for these alerts and for the other cards that rise on their own. It no longer holds a queue of these: refused, or replaced by another kind of card, their rows are still open, and the next free place asks for the view.
 - Whether the user is away is spec 1276 slice 1's presence stream (it adds display-off). Nothing new is observed.
 - `CallSense`, a trait in core with a macOS side in `hyperme-platform`, over Core Audio's process objects (`kAudioProcessPropertyIsRunningInput`), which say
-  *which* process is using a microphone, so HyperMe's own use is left out. They need a newer macOS than our minimum of 13.0 (14.2 as far as we know; slice 8 checks it first);
-  on an older one nothing is held. The simpler device-wide flag (`kAudioDevicePropertyDeviceIsRunningSomewhere`) was rejected: it cannot leave HyperMe out, and on a headset with sound and microphone in one device, music may
+  *which* process is using a microphone, so HyperMe's own use is left out. They need a newer macOS than 13; our minimum of 14.2 (#1477) has them as far as we know, and slice 8 checks it first.
+  If it finds they need a newer one, nothing is held below it. The simpler device-wide flag (`kAudioDevicePropertyDeviceIsRunningSomewhere`) was rejected: it cannot leave HyperMe out, and on a headset with sound and microphone in one device, music may
   look like a call. Listeners, no poll, nothing recorded. The meetings version needs the same sense for its "Transcribe?" question and shall use this one.
 - `dates.rs` gains a third reading, for reminders, and an answer that is a length; the readings of due times and events do not change.
 
