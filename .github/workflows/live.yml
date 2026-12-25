@@ -193,7 +193,8 @@ jobs:
             # The clicks and the screen after each check, on the retry too (clicks.tsv,
             # after-checks.tsv; the red nights of 21 December 2026).
             ${{ runner.temp }}/live-retry/*.tsv
-            # The app's output, where information is echoed: "Hyper moved … (R-9)" (#1221).
+            # What the app printed, on the retry too (the first try's is below): "Hyper moved …
+            # (R-9)" is echoed there (#1221).
             ${{ runner.temp }}/live-retry/*.out
             # Each click on Hyper's window lists, before and after (#1221).
             ${{ runner.temp }}/live/hyper-clicks

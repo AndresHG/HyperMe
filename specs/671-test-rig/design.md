@@ -932,6 +932,7 @@ poll with a deadline (`until_n`):
 | 3 s | the 5th and 30th soak dictation | the paste and its trace written, before a memory reading |
 | 30 s, 60 s | idle | settle, then the processor sample |
 | 60 ms, 300 ms | `Gesture.swift` | between a click's events; after the move before a click |
+| up to 2 s | `Gesture.swift` | after a press or a release, until the button reads that way (#1221) |
 
 ## 10. The ledger and the owner's steps (slice 3)
 

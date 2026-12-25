@@ -3814,7 +3814,7 @@ tray_open() {
     return 1
   fi
   if ! real_gesture click "${at% *}" "${at#* }"; then
-    echo "no real click on the menu-bar icon (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    echo "no real click on the menu-bar icon ($(gesture_why))"
     return 1
   fi
   until_n 5 tray_opened
@@ -4090,8 +4090,13 @@ PANEL_IDLE_POLL_S=5
 sheet_idle_ms_of() { if [ "$1" = idle ]; then echo $((PANEL_IDLE_S * 1000)); fi; }
 
 # real_gesture <args…>: a real pointer or key event from the gesture helper
-# (rig/fixture/Gesture.swift, built by scripts/rig-e2e.sh as RIG_GESTURE); fails without it.
-real_gesture() { [ -n "${RIG_GESTURE:-}" ] && "$RIG_GESTURE" "$@" > /dev/null 2>&1; }
+# (rig/fixture/Gesture.swift, built by scripts/rig-e2e.sh as RIG_GESTURE); fails without it, and
+# when the system did not take the button's press or release (#1221). gesture_why says which.
+real_gesture() {
+  : > "$work/gesture-said.txt"
+  [ -n "${RIG_GESTURE:-}" ] && "$RIG_GESTURE" "$@" > /dev/null 2> "$work/gesture-said.txt"
+}
+gesture_why() { tail -1 "$work/gesture-said.txt" 2> /dev/null | grep . || echo "RIG_GESTURE: ${RIG_GESTURE:-not set}"; }
 # panel_event <kind> [json]: one event of 7.2 to the open panel (`POST /rig/panel/<kind>`); fails
 # when no panel took it.
 panel_event() { rig_post "/rig/panel/$1" "${2:-}" | jq -e '.delivered == true' > /dev/null 2>&1; }
@@ -4278,7 +4283,7 @@ panel_chat_click_copies() {
       elif ! at=$(panel_point "$work/panel/tree.jsonl" "turn:$turn:question"); then
         why="no turn:$turn:question with a frame to click"
       elif ! real_gesture click "${at% *}" "${at#* }"; then
-        why="no real click on the question (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+        why="no real click on the question ($(gesture_why))"
       elif sleep 1 && ! clip_is "$marker"; then
         why="a real click on the question copied '$(clip)'"
       fi
@@ -4511,14 +4516,14 @@ panel_dictation_into_box() {
     if ! at=$(panel_point "$work/panel/tree.jsonl" ask); then
       why="no ask box with a frame to click"
     elif ! real_gesture click "${at% *}" "${at#* }"; then
-      why="no real click on the ask box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+      why="no real click on the ask box ($(gesture_why))"
     elif ! until_n 5 box_focused; then
       panel_keep "$t-clicked"
       rw list > "$work/panel/$t-windows.tsv" 2> /dev/null
       cp "$work/perf.log" "$work/panel/$t-perf.log" 2> /dev/null
       why="a real click on the ask box at $at did not give it the cursor (Rust: $(grep -o -E 'ask_focus_[a-z]*|panel_event_5' "$work/perf.log" 2> /dev/null | tail -1 | grep . || echo 'no ask_focus'); windows on screen at that point, highest layer first: $(awk -F'\t' -v x="${at% *}" -v y="${at#* }" '$5 == 1 && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 { print $4 "\t" $3 " layer " $4 " " $6 "," $7 " " $8 "x" $9 " " $10 }' "$work/panel/$t-windows.tsv" 2> /dev/null | sort -t "$(printf '\t')" -k1,1nr | cut -f2 | paste -sd ';' - | grep . || echo unknown))"
     elif ! box_type "$text" 4; then
-      why="no real keys typed '$text' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+      why="no real keys typed '$text' into the box ($(gesture_why))"
     elif ! until_n 3 box_text_is "$text"; then
       panel_keep "$t-typed"
       why="the box says '$(box_text)', not the typed '$text'"
@@ -4543,7 +4548,7 @@ panel_dictation_into_box() {
       until_n 20 pill_settled
       was=$(newest_done)
       if ! box_retype "Keep this"; then
-        why="no real keys typed 'Keep this' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+        why="no real keys typed 'Keep this' into the box ($(gesture_why))"
       elif ! until_n 3 box_text_is "Keep this"; then
         why="the box says '$(box_text)', not the typed 'Keep this'"
       elif ! press || ! until_fast 15 box_line_is "$BOX_LISTENING"; then

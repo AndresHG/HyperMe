@@ -168,7 +168,7 @@ home_once() {
   done
   # The page loads before the click, as when a person looks at it.
   sleep 5
-  gesture close "$1" >/dev/null 2>&1 || true
+  gesture close "$1" >/dev/null || true
   n=0
   while gesture frame "$1" >/dev/null 2>&1; do
     n=$((n + 1)); [ $n -lt 20 ] || { echo "home not-closed"; return 0; }

@@ -1224,7 +1224,8 @@ report_check() {
 # #1221: the left button, `up` or `down`, as the window server has it; empty when it cannot be read.
 button_state() { rw pointer 2> /dev/null | sed -n 's/^.* left //p'; }
 button_not_down() { [ "$(button_state)" != down ]; }
-# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after it.
+# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after the
+# gesture helper ended (it stays up to 2 s of its own for the button, Gesture.swift).
 # The gesture is not sent again. The report says that, and a release that came late, whatever the
 # checks say (not on stdout: some callers keep the gesture's output).
 name_stuck_click() {
@@ -1260,8 +1261,12 @@ start_click() {
     return
   fi
   say "#   #1221: the click in the app's start comes $(($(now_ms) - ${app_started_ms:-0})) ms after it"
-  "$gesture" click "$1" "$2" || return
+  local status=0
+  "$gesture" click "$1" "$2" || status=$?
+  # Status 3: posted, and the press or the release not taken by the system in 2 s.
+  [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || return
   start_click_word "$3" > "$4"
+  if [ "$status" -eq 3 ] && [ "$(cat "$4")" != lost ]; then echo untaken > "$4"; fi
   for _ in 1 2 3; do
     button_not_down && break
     "$gesture_bin" click "$1" "$2"
@@ -1269,13 +1274,15 @@ start_click() {
   if button_not_down; then : > "$3"; else say "#   #1221: the button is still down after three more clicks"; fi
 }
 # start_click_verdict <file with start_click_word's word>: how one click on the fixture's field
-# about 2 s after a start ended (#1221). In 1 start of 7 to 1 of 40, by the run, the button stays down, so one click
-# that ended well does not say the fault is gone, and the words say so.
+# about 2 s after a start ended (#1221). While the gesture helper ended 60 ms after the release, the
+# button stayed down in 1 start of 7 to 1 of 40, by the run; now that it stays (Gesture.swift,
+# stayFor), none should.
 start_click_verdict() {
   case "$(cat "$1" 2> /dev/null)" in
-    up) echo "#1221: 1 click in the app's start, 0 stuck (1 in 7 to 1 in 40 sticks, by the run, so this does not say it is gone)" ;;
-    late) echo "#1221: 1 click in the app's start, 1 stuck: the button stayed down over 2 s, then went up by itself"; return 1 ;;
-    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down after 5 s"; return 1 ;;
+    up) echo "#1221: 1 click in the app's start, 0 stuck" ;;
+    late) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down 2 s after the helper ended, then went up by itself"; return 1 ;;
+    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down 5 s after the helper ended"; return 1 ;;
+    untaken) echo "#1221: 1 click in the app's start, its press or release not taken by the system in 2 s"; return 1 ;;
     *) echo "#1221: not measured: no click in the app's start, or the button could not be read"; return 3 ;;
   esac
 }
@@ -1863,21 +1870,39 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # travel, or the flick was not cold and is not measured (a long momentum that ends over warm rows
 # is still measured). In every frame the rows neither overlap
 # nor leave a gap in the viewport; between frames the first row in view never moves against the
-# flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
-# rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
-# recording with too few frames, is not measured.
+# flick (FLICK_SLACK_PT), nor jumps with it (FLICK_JUMP_PT, below); <cold> covers at least
+# FLICK_MIN_SHARE of <up>'s distance, so measuring rows on the way does not cut the momentum short.
+# A flick that moved under FLICK_MIN_PT, or a recording with too few frames, is not measured.
+#
+# A jump with the flick (#1273): the list corrects its rows and its scroll position in one step, so
+# a correction kept leaves the rows moving as the flick does and only the scroll position is off the
+# flick's step; one whose scroll was lost leaves the scroll position on the flick's step and the
+# rows off it. So in a pair of frames where the row's move and the scroll's differ by over
+# FLICK_JUMP_PT, the row's must be the nearer of the two to a step of the flick: one of the three
+# pairs before or after where both agree, twice that (a frame dropped; the least likely) or none (a
+# frame with no scroll). A correction kept while the flick runs can still show as red, when it is as
+# large as the step or as small as the flick's own unevenness: the list makes one only near its top
+# (HistoryList.svelte), so these flicks stay away from there, and one that reaches the top has a
+# rule of its own (flick_top_verdict). A lost correction taller than the viewport leaves no row in both frames: red when
+# the list scrolled under half the viewport between them.
 FLICK_SLACK_PT=0.5
+FLICK_JUMP_PT=1.5
 FLICK_MIN_PT=200
 FLICK_MIN_SHARE=0.9
 FLICK_MIN_COLD=0.5
 flick_stats() { # <recording> <direction 1|-1>
-  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
+  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" --argjson jump "$FLICK_JUMP_PT" '
     def tops: map({key: .[0], value: .[1]}) | from_entries;
     .frames as $f
     | [range(1; $f | length) as $i
         | ($f[$i - 1][5] | tops) as $a | ($f[$i][5] | tops) as $b
         | ([$f[$i - 1][5][] | select(.[1] >= 0) | .[0] | select($b[.] != null)] | first) as $k
-        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k])} end] as $pairs
+        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k]), scrolled: ($f[$i][1] - $f[$i - 1][1])} end] as $pairs
+    | [$pairs[] | select(.moved != null and (.moved | fabs) > $slack and (.moved - .scrolled | fabs) > $jump)
+        | . as $p
+        | ([$pairs[] | select(.moved != null and (.i - $p.i | fabs) <= 3 and (.moved - .scrolled | fabs) <= $jump) | [.moved, 0], [2 * .moved, $jump]] + [[0, 0]]) as $steps
+        | def off($pt): [$steps[] | (.[0] - $pt | fabs) + .[1]] | min; .
+        | select(off($p.moved) >= off($p.scrolled))] as $jumps
     | [$f | to_entries[] | .key as $i | .value as $fr
         | ($fr[5] | sort_by(.[1])) as $e
         | ([$fr[3], 0] | max) as $lo | ([$fr[4], $fr[2]] | min) as $hi
@@ -1891,6 +1916,9 @@ flick_stats() { # <recording> <direction 1|-1>
        moved: ([$pairs[] | .moved // 0] | add // 0),
        lost: ([$pairs[] | select(.lost)] | length),
        against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
+       jumped: ($jumps | first),
+       swapped: ([$pairs[] | select(.lost) | .lost as $i | ($f[$i][1] - $f[$i - 1][1]) as $by
+         | select(($by | fabs) < $f[$i][2] / 2) | {i: $i, by: $by}] | first),
        bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
 }
 flick_verdict() { # <down> <up> <cold> <seen>
@@ -1940,6 +1968,14 @@ flick_verdict() { # <down> <up> <cold> <seen>
       jq -r --arg n "$name" '"\($n): the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
       red=1
     fi
+    if [ "$(jq '.jumped != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i): a correction of the scroll was lost"' <<< "$stats"
+      red=1
+    fi
+    if [ "$(jq '.swapped != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): no row in view at frame \(.swapped.i - 1) was still there at frame \(.swapped.i), where the list scrolled \(.swapped.by) pt"' <<< "$stats"
+      red=1
+    fi
     if [ "$(jq '.bad != null' <<< "$stats")" = true ]; then
       jq -r --arg n "$name" '"\($n): \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame): overlap \(.bad.over | join("; ")); gap \(.bad.gaps | join("; ")); edge uncovered \(.bad.edge)"' <<< "$stats"
       red=1
@@ -1948,6 +1984,56 @@ flick_verdict() { # <down> <up> <cold> <seen>
   done
   if awk -v up="${moved[1]}" -v cold="${moved[2]}" -v share="$FLICK_MIN_SHARE" 'BEGIN { exit !(-cold < share * -up) }'; then
     echo "the flick over rows never drawn covered ${moved[2]} pt, under $FLICK_MIN_SHARE of the ${moved[1]} pt over measured rows: measuring them cut the momentum short"
+    red=1
+  fi
+  return "$red"
+}
+
+# flick_top_verdict <recording> <the newest row's key>: a flick up that goes all the way to the list's start (#1273). Near
+# the start the list puts its waiting height into the scroll while the flick runs; if that write
+# ended the momentum, the flick stops short. Judged on where it ends: the scroll at 0, the first day
+# heading and the newest row in their places, and nothing moving for FLICK_REST_MS. On the way there
+# the rows stay whole and never move against the flick. From the first frame at the top on, only the
+# end counts (the rubber band moves the rows). A step where the rows and the scroll part is said, not
+# judged: a correction the list keeps looks like one it lost when it is as large as the flick's step.
+FLICK_REST_MS=500
+flick_top_verdict() {
+  local way stats end red=0
+  [ -r "${1:-}" ] || { echo "not measured: no recording at '${1:-}'"; return 3; }
+  way="$1.way"
+  jq -c '.frames |= (. as $f | ([range(0; $f | length) | select($f[.][1] <= 0)] | first) as $top | if $top == null then $f else $f[:$top] end)' "$1" > "$way" 2> /dev/null
+  stats=$(flick_stats "$way" -1) || stats=""
+  [ -n "$stats" ] || { echo "not measured: the recording could not be read"; return 3; }
+  jq -r '"top: \(.frames) frames to the top, \(.moved | . * 10 | round / 10) pt moved, \(.wheel) wheel events seen by the page; \(.posted)"' <<< "$stats"
+  if ! jq -e --argjson min "$FLICK_MIN_PT" '.frames >= 5 and .moved <= -$min' <<< "$stats" > /dev/null; then
+    echo "not measured: the flick did not land, or began at the top"
+    return 3
+  fi
+  if jq -e '.against != null' <<< "$stats" > /dev/null; then
+    jq -r '"top: the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
+    red=1
+  fi
+  if jq -e '.bad != null' <<< "$stats" > /dev/null; then
+    jq -r '"top: \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame)"' <<< "$stats"
+    red=1
+  fi
+  jq -r 'select(.jumped != null) | "top: said only: the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i)"' <<< "$stats"
+  end=$(jq -r --arg newest "${2:-}" --argjson rest "$FLICK_REST_MS" --argjson slack "$FLICK_SLACK_PT" '
+    def near($a; $b): ($a - $b | fabs) <= $slack;
+    .frames as $f | $f[-1] as $l | ($l[5] | sort_by(.[1])) as $e
+    | [$f[] | select(.[0] >= $l[0] - $rest)] as $still
+    | [ (if $l[1] != 0 then "the flick stopped \($l[1]) pt short of the top" else empty end),
+        (if ($e | length) < 2 or ($e[0][0] | startswith("d") | not) or $e[1][0] != $newest or (near($e[0][1]; $l[3]) | not)
+           then "the list does not begin with its first day at its own top and \($newest) under it (\($l[3])): \($e[:2] | map("\(.[0]) at \(.[1])") | join(", "))" else empty end),
+        (if $l[0] - $f[0][0] < $rest or ([$still[] | [.[1], .[5]]] | unique | length) > 1
+           then "the list was still moving in its last \($rest) ms" else empty end) ]
+    | .[]' "$1" 2> /dev/null) || { echo "where the flick ended could not be worked out"; return 1; }
+  # The last frame whole: the same rule as on the way.
+  jq -c '.frames |= [.[-1], .[-1]]' "$1" > "$way" 2> /dev/null
+  jq -e '.bad == null' <<< "$(flick_stats "$way" -1)" > /dev/null || end="${end:+$end
+}rows overlapping or a blank at the end"
+  if [ -n "$end" ]; then
+    while IFS= read -r line; do echo "top: $line"; done <<< "$end"
     red=1
   fi
   return "$red"

@@ -561,8 +561,8 @@ test('connect-dialog-example', async ({ page }) => {
 // taller or shorter than their estimate, and counters on what a scroll may cost: reads of the
 // list's `offsetTop` and of the scroller's `scrollHeight` (each can force a layout), and day labels
 // formatted (Intl). Counted in the page, before it loads; nothing in the app is there for the test.
-async function openLongHistory(page, opener = open) {
-  await page.addInitScript(() => {
+async function openLongHistory(page, opener = open, say = 'send the weekly update to the team before lunch and mention the release moved to thursday', at = '') {
+  await page.addInitScript((say) => {
     const counts = { offsetTop: 0, scrollHeight: 0, dayLabels: 0 };
     window.__counts = counts;
     // Reads are also counted per animation frame (`perFrame[key]` holds the most in any one frame).
@@ -600,17 +600,24 @@ async function openLongHistory(page, opener = open) {
       });
     }
     Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, get: () => Counted, set: (v) => { Current = v; } });
-    const words = 'send the weekly update to the team before lunch and mention the release moved to thursday'.split(' ');
+    const words = say.split(' ');
     const now = Date.now();
     const all = Array.from({ length: 2000 }, (_, i) => {
       const n = 3 + ((i * 37) % 60);
       const text = Array.from({ length: n }, (_, k) => words[(i + k) % words.length]).join(' ') + '.';
       return { id: 2000 - i, started_ms: now - i * 17 * 60000, app: 'Notes', language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 4000, heard: text, actions: [{ id: 'copy', label: 'Copy', key: '⌘C' }] };
     });
-    window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
-  });
-  await opener(page, 'home.html#history');
-  await expect(page.locator('.row[data-id="2000"]')).toBeVisible();
+    // Given once the styles are loaded: WebKit can run the page before them (#1116), where nothing
+    // scrolls yet and all 2,000 rows are drawn at once, which holds the page for a minute or more.
+    // The app asks for 50 at a time.
+    window.__mockOverrides = { home_page: ({ before }) => {
+      const page = before ? [] : all;
+      const late = [...document.querySelectorAll('link[rel="stylesheet"]')].filter((l) => !l.sheet);
+      return late.length ? Promise.all(late.map((l) => new Promise((r) => l.addEventListener('load', r)))).then(() => page) : page;
+    } };
+  }, say);
+  await opener(page, 'home.html#history' + (at && '/' + at));
+  await expect(page.locator(`.row[data-id="${at || 2000}"]`)).toBeVisible();
 }
 const frames = (page, n = 2) => page.evaluate((n) => new Promise((done) => { const step = (k) => (k ? requestAnimationFrame(() => step(k - 1)) : done()); step(n); }), n);
 const resetCounts = (page) => page.evaluate(() => { for (const k in window.__counts) window.__counts[k] = k === 'perFrame' ? {} : 0; });
@@ -718,27 +725,423 @@ test('history-scroll-no-relabel', async ({ page }) => {
   expect((await page.evaluate(() => window.__counts)).dayLabels).toBe(0);
 });
 
+// #1273: a scroll position the page writes while a scroll runs competes with that scroll, and one
+// of the two is lost. Each write the list makes is counted; the test scrolls through the browser's
+// own setter. `scrollUp` scrolls a step a frame, as a flick does, and tells of each step where the
+// first row in view moved beyond the scroll itself. Each write says how long the page had heard no
+// scroll (`quiet`): the list takes a scroll as stopped after 150 ms of that, and may write then.
+//
+// On a busy machine the page hears of a scroll late, and the test would run ahead of its rows. So
+// each step waits until the page has heard it, then up to 8 frames for the rows around the view to
+// be drawn and measured: end to end, from 600 px above it (the list's OVERSCAN); no
+// longer, as a list that lost its rows gets them back when it takes the scroll as stopped. A step
+// whose rows are not there by then says which part lacked them (`missing`: the view, the 600 px
+// above it or below), after how many frames, and whether the page had been told of the scroll
+// at all (`told`); so does one that drew something above
+// the list's own start (`above`). So a blank that lasts under 8 frames is not reported. A write
+// also says whether a scroll had been made that the page had not heard yet (`unheard`).
+//
+// The list estimates a row's height from its characters. Words of wide letters make the rows
+// taller than that, words of narrow ones shorter, so height always waits to go into the scroll.
+const WIDE = 'women summon common warm mammoth gamma commando wigwam swimming mammal';
+const NARROW = 'till it is ill still lift little fifty tilt list jill fill';
+async function historyScroller(page, words = WIDE) {
+  await openLongHistory(page, open, words);
+  await page.evaluate(() => {
+    const main = document.querySelector('main');
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    window.__writes = [];
+    window.__heard = [];
+    window.__asked = -Infinity;
+    main.addEventListener('scroll', () => window.__heard.push(performance.now()), { passive: true });
+    Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(to) { window.__writes.push({ to, quiet: performance.now() - (window.__heard.at(-1) ?? -Infinity), unheard: window.__asked > (window.__heard.at(-1) ?? -Infinity) }); d.set.call(this, to); } });
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const top = () => main.getBoundingClientRect().top;
+    const entries = () => [...document.querySelectorAll('#list .day, #list .row')].map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+    const holes = (all) => all.slice(1).filter((r, i) => Math.abs(r.top - all[i].bottom) > 1).length;
+    // The part where rows are not drawn or not measured yet, the view first; '' when all are.
+    const lacking = () => {
+      const all = entries();
+      const list = document.getElementById('list').getBoundingClientRect();
+      const view = main.getBoundingClientRect();
+      const [from, to] = [Math.max(list.top, view.top), Math.min(list.bottom, view.bottom)];
+      if (!all.length || all[0].top > from + 1 || all.at(-1).bottom < to - 1) return 'view';
+      const gaps = all.slice(1).map((r, i) => [r.top, all[i].bottom].sort((a, b) => a - b)).filter(([a, b]) => b - a > 1);
+      if (gaps.some(([a, b]) => b > from && a < to)) return 'view';
+      if (all[0].top > Math.max(list.top, view.top - 600) + 1 || gaps.some(([, b]) => b <= from)) return 'above the view';
+      return gaps.length ? 'below the view' : '';
+    };
+    const ready = async (heard) => {
+      for (let i = 0; i < 60 && window.__heard.length === heard; i++) await frame();
+      let frames = 0;
+      for (; frames < 8 && lacking(); frames++) await frame();
+      return { missing: lacking(), frames, told: window.__heard.length > heard };
+    };
+    const scroll = (y) => { const from = d.get.call(main); d.set.call(main, y); if (d.get.call(main) !== from) window.__asked = performance.now(); };
+    window.__scrollBy = (by) => scroll(d.get.call(main) + by);
+    window.__scrollTo = async (y) => { const heard = window.__heard.length; scroll(y); await ready(heard); };
+    window.__scrollUp = async (by, until) => {
+      const seen = [];
+      while (d.get.call(main) > until) {
+        const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().bottom > top());
+        const was = row.getBoundingClientRect().top;
+        const from = d.get.call(main);
+        const heard = window.__heard.length;
+        scroll(from - by);
+        const asked = from - d.get.call(main);
+        const { missing, frames, told } = await ready(heard);
+        // Read once the rows this step drew are measured: they move the row, not the scroll.
+        await frame();
+        await frame();
+        const off = row.isConnected ? row.getBoundingClientRect().top - was - asked : 0;
+        const above = entries()[0].top < document.getElementById('list').getBoundingClientRect().top - 1;
+        if (Math.abs(off) > 1 || above || missing) seen.push({ at: from, off, above, missing, frames, told });
+      }
+      return seen;
+    };
+    // The list's first heading against its own place, and the rows in view with no hole over them.
+    window.__topOfList = () => {
+      const list = document.getElementById('list').getBoundingClientRect();
+      const all = entries();
+      return { scrollTop: d.get.call(main), first: Math.round((all[0].top - list.top) * 10) / 10, holes: holes(all) };
+    };
+  });
+}
+
+// `scrollUp` can go red, and names the part: a row moved out of its place leaves a gap in the view,
+// or in the rows kept above it. Shorter rows: what they add to the scroll keeps it to one step.
+for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`history-scroll-up-names-a-gap ${part}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const seen = await page.evaluate(async (from) => {
+    await window.__scrollTo(9000);
+    await new Promise((r) => setTimeout(r, 500));
+    const main = document.querySelector('main');
+    const top = main.getBoundingClientRect().top;
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > top + from);
+    row.style.translate = '0 5px';
+    const until = main.scrollTop - 100;
+    const gap = await window.__scrollUp(100, until);
+    row.style.translate = '';
+    return { gap, mended: await window.__scrollUp(100, until - 100) };
+  }, from);
+  expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, frames: 8, told: true }], mended: [] });
+});
+
 // #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from
 // their estimate, the row in view moves only by the scroll itself.
 test('history-scroll-up-keeps-place', async ({ page }) => {
-  await openLongHistory(page);
-  const main = page.locator('main');
-  await main.evaluate((m) => { m.scrollTop = 60000; });
-  await frames(page, 4);
-  const firstInView = () => page.evaluate(() => {
-    const top = document.querySelector('main').getBoundingClientRect().top;
-    const row = [...document.querySelectorAll('#list .row')].map((r) => [r, r.getBoundingClientRect().top]).filter(([, t]) => t >= top).sort((a, b) => a[1] - b[1])[0];
-    return { id: row[0].dataset.id, y: row[1] };
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  expect(await page.evaluate(() => window.__scrollUp(300, 57600))).toEqual([]);
+});
+
+test('history-scroll-up-writes-no-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { seen, heard, during, after, moved } = await page.evaluate(async () => {
+    window.__writes.length = window.__heard.length = 0;
+    const seen = await window.__scrollUp(120, 52000);
+    const heard = window.__heard.length;
+    const during = [...window.__writes];
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
+    const was = row.getBoundingClientRect().top;
+    await new Promise((r) => setTimeout(r, 500));
+    return { seen, heard, during, after: window.__writes.length - during.length, moved: row.getBoundingClientRect().top - was };
   });
-  const yOf = (id) => page.locator(`.row[data-id="${id}"]`).evaluate((r) => r.getBoundingClientRect().top);
-  for (let i = 0; i < 8; i++) {
-    const before = await firstInView();
-    const scrolled = await main.evaluate((m) => { const from = m.scrollTop; m.scrollTop -= 300; return from - m.scrollTop; });
-    await frames(page, 3);
-    // Rows mounted above measure and correct the scroll; the row stays where the scroll put it.
-    const shift = (await yOf(before.id)) - before.y;
-    expect(Math.abs(shift - scrolled), `step ${i}: moved ${shift} for a scroll of ${scrolled}`).toBeLessThanOrEqual(1);
-  }
+  expect(during.filter((w) => w.quiet < 140 || w.unheard), 'scroll positions written while the scroll ran').toEqual([]);
+  expect(heard, 'scrolls the page heard').toBeGreaterThan(20);
+  expect(seen).toEqual([]);
+  // Once it stops, what the rows above gained goes into the scroll, and nothing in view moves.
+  expect(during.length + after).toBeGreaterThan(0);
+  expect(Math.abs(moved)).toBeLessThanOrEqual(1);
+});
+
+// The page too busy for 200 ms to hear a scroll: the list's 150 ms are over, but the scroll is not.
+test('history-busy-page-writes-no-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { during, after } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 57000);
+    window.__writes.length = 0;
+    for (let i = 0; i < 5; i++) {
+      const heard = window.__heard.length;
+      window.__scrollBy(-120);
+      for (const end = performance.now() + 200; performance.now() < end; );
+      while (window.__heard.length === heard) await new Promise((r) => setTimeout(r));
+    }
+    const during = [...window.__writes];
+    await new Promise((r) => setTimeout(r, 500));
+    return { during, after: window.__writes.length - during.length };
+  });
+  expect(during.filter((w) => w.quiet < 140 || w.unheard)).toEqual([]);
+  expect(during.length + after, 'written once it stopped').toBeGreaterThan(0);
+});
+
+// A busy WebKit can tell the page of a scroll frames after it was made. Held back here for half a
+// second: the list sees that the scroll moved, and does not take it as stopped.
+test('history-late-scroll-event-writes-no-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { during, after } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 57000);
+    window.__writes.length = 0;
+    const hold = (e) => e.stopImmediatePropagation();
+    document.addEventListener('scroll', hold, { capture: true });
+    for (let i = 0; i < 5; i++) {
+      window.__scrollBy(-20);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const during = [...window.__writes];
+    document.removeEventListener('scroll', hold, { capture: true });
+    await new Promise((r) => setTimeout(r, 700));
+    return { during, after: window.__writes.length };
+  });
+  expect(during).toEqual([]);
+  expect(after, 'written once it stopped').toBeGreaterThan(0);
+});
+
+// Slowly, and in steps nearly as long as the rows kept drawn above the view; and with rows that
+// measure shorter, where a blank would open over the first heading.
+for (const [by, words] of [[120, WIDE], [500, WIDE], [120, NARROW]]) test(`history-scroll-up-reaches-the-top by ${by}, ${words === WIDE ? 'taller' : 'shorter'} rows`, async ({ page }) => {
+  await historyScroller(page, words);
+  await page.evaluate(() => window.__scrollTo(9000));
+  const { seen, top, later } = await page.evaluate(async (by) => {
+    const seen = await window.__scrollUp(by, 0);
+    const top = window.__topOfList();
+    await new Promise((r) => setTimeout(r, 500));
+    return { seen, top, later: window.__topOfList() };
+  }, by);
+  expect(seen).toEqual([]);
+  // The whole list is there: the first heading at the list's own top, no hole under it.
+  expect(top).toEqual({ scrollTop: 0, first: 0, holes: 0 });
+  expect(later).toEqual(top);
+});
+
+// The Home key or the scroll bar goes to the top in one step, with rows above measured on the way.
+test('history-jump-to-the-top-shows-the-first-row', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { top, later } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 56000);
+    await window.__scrollTo(0);
+    const top = window.__topOfList();
+    await new Promise((r) => setTimeout(r, 500));
+    return { top, later: window.__topOfList() };
+  });
+  expect(top).toEqual({ scrollTop: 0, first: 0, holes: 0 });
+  expect(later).toEqual(top);
+});
+
+// The estimate follows the list's width: with plain words in a narrow window, 10,000 points of rows
+// never drawn leave little to correct (at 80 characters a line whatever the width, thousands).
+test('history-estimate-follows-the-width', async ({ page }) => {
+  await historyScroller(page, 'send the weekly update to the team before lunch and mention the release moved to thursday');
+  await page.setViewportSize({ width: 760, height: 600 });
+  await page.evaluate(() => window.__scrollTo(60000));
+  const corrected = await page.evaluate(async () => {
+    const list = document.getElementById('list');
+    await new Promise((r) => setTimeout(r, 400));
+    const was = list.offsetHeight;
+    await window.__scrollUp(300, 50000);
+    await new Promise((r) => setTimeout(r, 400));
+    return list.offsetHeight - was;
+  });
+  expect(Math.abs(corrected)).toBeLessThan(300);
+});
+
+// A long dictation comes on top, not drawn yet, and a jump lands just under the first heading: the
+// row measures far from its estimate, and the heading is at the list's own start at once.
+test('history-new-first-row-measured-near-the-top', async ({ page }) => {
+  await historyScroller(page);
+  await page.setViewportSize({ width: 1500, height: 600 });
+  await page.evaluate(() => window.__scrollTo(60000));
+  const first = await page.evaluate(async () => {
+    const all = window.__mockOverrides.home_page({ before: null });
+    window.__mockOverrides.home_page = () => [{ ...all[0], id: 2001, text: 'till it is ill '.repeat(130) }, all[0]];
+    window.__mockEmit('home://changed', null);
+    await new Promise((r) => setTimeout(r, 400));
+    await window.__scrollTo(document.getElementById('list').offsetTop + 50);
+    return window.__topOfList().first;
+  });
+  expect(first).toBe(0);
+});
+
+// The window gets wider, then narrow: every row not drawn yet has another estimate, and the first
+// row whole under the top edge, by place and not by order in the page, stays. (One cut by the edge
+// keeps its bottom.)
+test('history-resize-keeps-place', async ({ page }) => {
+  await historyScroller(page);
+  // Narrow, the page puts more above the list. Set here, not left to the line under the title
+  // wrapping: that hangs on the system font, by one point on a Mac and never on Linux.
+  await page.addStyleTag({ content: '#page-history .lead { white-space: nowrap } @media (max-width: 800px) { #page-history .lead { height: 60px } }' });
+  await page.evaluate(() => window.__scrollTo(60000));
+  const row = () => page.evaluate(async () => {
+    await new Promise((r) => setTimeout(r, 400));
+    const top = document.querySelector('main').getBoundingClientRect().top;
+    const row = window.__row ??= [...document.querySelectorAll('#list .row')].filter((r) => r.getBoundingClientRect().top >= top)
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    return row.isConnected ? row.getBoundingClientRect().top - top : null;
+  });
+  const was = await row();
+  await page.setViewportSize({ width: 1200, height: 600 });
+  expect(Math.abs((await row()) - was)).toBeLessThanOrEqual(1);
+  const above = () => page.evaluate(() => document.getElementById('list').offsetTop);
+  const wide = await above();
+  await page.evaluate(() => { window.__row = undefined; });
+  const then = await row();
+  await page.setViewportSize({ width: 760, height: 600 });
+  expect(Math.abs((await row()) - then)).toBeLessThanOrEqual(1);
+  expect(await above()).toBeGreaterThan(wide);
+});
+
+// WebKit can run the page before its stylesheets apply, so the list first reads a width and a place
+// that are not its own. Here they apply only once the list is there, and the dictations come after.
+const lateStyles = async (page, url) => {
+  await page.route('**/home.html*', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: (await res.text()).replace(/<link rel="stylesheet"[^>]*>/g, (link) => link.replace('rel="stylesheet"', 'rel="later"')) });
+  });
+  await page.addInitScript(() => {
+    const read = window.__mockOverrides.home_page;
+    const styled = new Promise((r) => { window.__styled = r; });
+    window.__mockOverrides.home_page = async (args) => { await styled; return read(args); };
+  });
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto(url);
+  await page.locator('#list').waitFor({ state: 'attached' });
+  await frames(page, 3);
+  const place = () => page.evaluate(() => { const l = document.getElementById('list'); return [l.offsetTop, l.clientWidth]; });
+  const early = await place();
+  await page.evaluate(() => Promise.all([...document.querySelectorAll('link[rel="later"]')].map((l) => new Promise((r) => { l.onload = r; l.rel = 'stylesheet'; }))));
+  await frames(page, 3);
+  expect(await place(), 'the styles moved the list').not.toEqual(early);
+  await page.evaluate(() => window.__styled());
+};
+
+test('history-late-styles-first-scroll-stays', async ({ page }) => {
+  await openLongHistory(page, lateStyles);
+  const at = await page.evaluate(async () => {
+    const main = document.querySelector('main');
+    main.scrollTop = 10;
+    await new Promise((r) => setTimeout(r, 400));
+    return main.scrollTop;
+  });
+  expect(at).toBe(10);
+});
+
+// Opening at a dictation lands where it lands with the styles there from the start. The one near the
+// end needs the page as tall as the new width makes it before the scroll is written.
+for (const id of [1955, 3]) {
+  test('history-late-styles-opens-at-the-dictation ' + id, async ({ page }) => {
+    const place = async (opener) => {
+      await openLongHistory(page, opener, WIDE, id);
+      const row = page.locator(`.row[data-id="${id}"]`);
+      await expect(row).toHaveClass(/sel/);
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+      await expect(row).toBeInViewport();
+      return row.evaluate((r) => Math.round(r.getBoundingClientRect().top));
+    };
+    const there = await place(open);
+    // The same address again would only move to its hash, not load the page.
+    await page.goto('about:blank');
+    expect(await place(lateStyles)).toBe(there);
+  });
+}
+
+// An arrow key with height still waiting to go into the scroll: the row it selects is whole in
+// view, 8 px under the top, not off by that height.
+test('history-arrow-key-in-a-scroll-shows-the-row', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { written, at, later } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 52000);
+    const main = document.querySelector('main').getBoundingClientRect();
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top >= main.top);
+    row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    // The scroll goes on, however long the steps above took.
+    document.querySelector('main').dispatchEvent(new Event('scroll'));
+    window.__writes.length = 0;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const at = () => Math.round((document.querySelector('.row.sel')?.getBoundingClientRect().top ?? NaN) - main.top);
+    const now = at();
+    const written = window.__writes.length;
+    await new Promise((r) => setTimeout(r, 500));
+    return { written, at: now, later: at() };
+  });
+  // One write puts the waiting height into the scroll, one shows the row: height was waiting.
+  expect(written).toBe(2);
+  expect(at).toBe(8);
+  expect(later).toBe(8);
+});
+
+// A new dictation comes on top with height still waiting to go into the scroll: the rows in view
+// move by the new row's own height only, then and once the scroll stops, and rows fill the view.
+test('history-new-dictation-in-a-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { waiting, added, filled, settled } = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
+    const all = window.__mockOverrides.home_page({ before: null });
+    window.__mockOverrides.home_page = () => [{ ...all[0], id: 2001, text: 'A new one.' }, all[0]];
+
+    await window.__scrollUp(120, 52000);
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
+    const y = () => row.getBoundingClientRect().top;
+    const list = document.getElementById('list');
+    const tall = list.offsetHeight;
+    const was = y();
+    // The scroll goes on, however long the steps above took.
+    document.querySelector('main').dispatchEvent(new Event('scroll'));
+    window.__writes.length = 0;
+    window.__mockEmit('home://changed', null);
+    await frames();
+    const waiting = window.__writes.length === 0;
+    const added = { moved: y() - was, grew: list.offsetHeight - tall };
+    const filled = [...document.querySelectorAll('#list .row')].at(-1).getBoundingClientRect().bottom >= document.querySelector('main').getBoundingClientRect().bottom;
+    await wait(500);
+    const settled = { moved: y() - was, writes: window.__writes.length };
+    return { waiting, added, filled, settled };
+  });
+  expect(waiting, 'height was still waiting when the dictation came').toBe(true);
+  expect(added).toEqual({ moved: 61, grew: 61 });
+  expect(filled).toBe(true);
+  expect(settled).toEqual({ moved: 61, writes: 1 });
+});
+
+// At the end of the list, where the scroll has no room left. Rows that measured shorter: the scroll
+// is corrected from where it was before the list got shorter, not from where that left it. Rows
+// that measured taller: the list has its new height before the scroll goes further.
+for (const [rows, words, sign] of [['shorter', NARROW, -1], ['taller', WIDE, 1]]) test(`history-end-of-the-list-keeps-place, ${rows} rows`, async ({ page }) => {
+  await historyScroller(page, words);
+  await page.setViewportSize({ width: 1500, height: 600 });
+  // The rows in view in each frame, from the jump until the scroll has stopped.
+  const frames = await page.evaluate(async () => {
+    const main = document.querySelector('main');
+    const view = main.getBoundingClientRect();
+    await new Promise((r) => setTimeout(r, 300));
+    window.__writes.length = 0;
+    main.scrollBy(0, main.scrollHeight);
+    const frames = [];
+    for (const end = performance.now() + 700; performance.now() < end; ) {
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+      const rows = [...document.querySelectorAll('#list .row')].map((r) => [r.dataset.id, r.getBoundingClientRect()]);
+      const last = rows.find(([id]) => id === '1')?.[1];
+      frames.push({ tail: last ? Math.round(document.getElementById('list').getBoundingClientRect().bottom - last.bottom) : null, at: main.scrollTop, to: window.__writes[0]?.to, ys: Object.fromEntries(rows.filter(([, b]) => b.bottom > view.top && b.top < view.bottom).map(([id, b]) => [id, b.top])) });
+    }
+    return frames;
+  });
+  const i = frames.findIndex((f) => f.to !== undefined);
+  expect(i).toBeGreaterThan(0);
+  const [before, after] = [frames[i - 1], frames[i]];
+  expect(before.tail, 'the last row is drawn').not.toBeNull();
+  expect(Math.abs(before.tail), 'the list ends with its last row while height waits').toBe(0);
+  expect(sign * (after.to - before.at), `the rows above measured ${rows}`).toBeGreaterThan(20);
+  const kept = Object.keys(before.ys).filter((id) => id in after.ys);
+  expect(kept.length).toBeGreaterThan(3);
+  expect(kept.filter((id) => Math.abs(after.ys[id] - before.ys[id]) > 1)).toEqual([]);
 });
 
 // Review of PR 1198 (#1191 AC-2): the day labels are cached, but not past midnight. History open

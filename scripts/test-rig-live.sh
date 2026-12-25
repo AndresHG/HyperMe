@@ -400,6 +400,34 @@ bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .m
 here="$(cd "$(dirname "$0")/.." && pwd -P)"
 expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$here/rig/fixture/Gesture.swift"
 expect 0 "issue 960: every event the probe posts carries no modifier" bare_posts "$here/rig/probe/Probe.swift"
+# #1221: macOS refuses an event whose sender has ended by the time it handles it, so the helper stays
+# after each press and release until the button reads that way. rig/fixture/test-button-wait.sh holds
+# how it waits (on a Mac); this holds that every press and release goes through it, with the real button.
+stays_for_button() { # <swift file>
+  awk '/^[[:space:]]*\/\// { next }
+       /^func post\(/ { inpost = 1 } inpost && /event\?\.post\(/ { sent = 1 }
+       inpost && sent && $0 == "    stayFor(event?.type)" { post = 1 } /^}/ { inpost = 0 }
+       want != "" { if ($0 == "    stayFor(" want ")") drag++; want = "" }
+       /^    send\(\.leftMouse(Down|Up),/ { want = $0; sub(/^    send\(/, "", want); sub(/,.*/, "", want) }
+       reading && index($0, "[CGEventSourceStateID.hidSystemState, .combinedSessionState].allSatisfy { CGEventSource.buttonState($0, button: .left) == down }") { real++ }
+       { reading = ($0 == "func buttonReads(_ down: Bool) -> Bool {") }
+       index($0, "reads: (Bool) -> Bool = buttonReads,") { real++ }
+       index($0, "clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 },") { real++ }
+       { last = $0 }
+       END { exit !(post && drag == 2 && real == 3 && last == "exit(status())") }' "$1"
+}
+expect 0 "#1221: the gesture helper stays for each press and release" stays_for_button "$here/rig/fixture/Gesture.swift"
+for gone in 'stayFor(event?.type)' 'stayFor(.leftMouseDown)' 'stayFor(.leftMouseUp)' '.allSatisfy' '= buttonReads,' 'exit(status())'; do
+  grep -vF "$gone" "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift" || true
+  expect 1 "#1221: the helper without \`$gone\` is caught" stays_for_button "$scratch/no-wait.swift"
+done
+early_wait() { awk '/^    stayFor\(event\?\.type\)$/ { next } /^    event\?\.post\(/ { print "    stayFor(event?.type)" } { print }' "$1"; }
+early_wait "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper that waits before it posts is caught" stays_for_button "$scratch/no-wait.swift"
+awk '{ print } /^func buttonReads/ { print "    return true" }' "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper that never reads the button is caught" stays_for_button "$scratch/no-wait.swift"
+sed 's|(CLOCK_UPTIME_RAW)) / 1e6|(CLOCK_UPTIME_RAW))|' "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper whose 2 s are not 2 s is caught" stays_for_button "$scratch/no-wait.swift"
 refused() { printf '%b' "$1" > "$scratch/g.swift"; ! bare_posts "$scratch/g.swift"; }
 expect 0 "issue 960: a post with no flags line before it is refused" refused 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n'
 expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'
@@ -998,6 +1026,10 @@ expect 0 "#1221: a stuck one is read before it is freed, and then not blamed on"
 expect 0 "#1221: one that cannot be freed stays named" block_is yes 0 "down" "lost 3 1"
 expect 0 "#1221: with the fixture not under the point nothing is clicked" block_is no 0 "up" "none 0 0"
 expect 0 "#1221: a click that was not posted has no word" block_is yes 1 "up" "none 0 0"
+expect 0 "#1221: one posted but not taken by the system (status 3) is read, not left out" block_is yes 3 "$downs down down up" "lost 2 0"
+expect 0 "#1221: a press the system never took is not a click that ended well" block_is yes 3 "up" "untaken 0 0"
+untaken_red() { local got=0 why; echo untaken > "$scratch/untaken.txt"; why=$(start_click_verdict "$scratch/untaken.txt") || got=$?; [ "$got" = 1 ] && [[ "$why" == "#1221: "*"not taken"* ]]; }
+expect 0 "#1221: that click is red, by its number" untaken_red
 late_said() { (tap="$scratch/late.tap" tick=0; : > "$tap"; echo 0 > "$scratch/n"
   # shellcheck disable=SC2329 # called by name_stuck_click
   button_state() { local n; n=$(cat "$scratch/n"); echo $((n + 1)) > "$scratch/n"; if [ "$n" -lt 2 ]; then echo down; else echo up; fi; }
@@ -1035,11 +1067,43 @@ wrapper_status() {
     logged_gesture click 1 2
   )
 }
+gesture_said() ( # what the helper said about #1221 goes to the report; the caller still gets its output
+  # shellcheck disable=SC2329 # called by logged_gesture
+  fails() { echo "1 2"; echo "gesture: #1221: the system took the release 412 ms late" >&2; return 0; }
+  wrapper_status() (
+    work="$scratch" tap="$scratch/w.tap" clicks="$scratch/w-clicks.tsv" stuck_clicks="$scratch/stuck.txt"
+    last_check=x last_prompt=down last_gesture=x gesture_bin=fails
+    # shellcheck disable=SC2329 # these are called by logged_gesture
+    { rw() { echo "pointer 1 2 left up"; }; desktop_prompt() { echo down; }; front_app() { echo x; }; window_at() { echo x; }; }
+    eval "$(sed -n '/^logged_gesture() {/,/^}/p' "$root/scripts/rig-live.sh")"
+    logged_gesture dock 1
+  )
+  : > "$scratch/w.tap"
+  [ "$(wrapper_status 2> /dev/null)" = "1 2" ] && grep -qxF '#   #1221: the system took the release 412 ms late: dock 1' "$scratch/w.tap"
+)
+expect 0 "#1221: a release the system took late is in the report" gesture_said
 status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
 expect 0 "#1221: a click that was not posted is told to its caller" status_kept
 # shellcheck disable=SC2016 # the script's own words, written as is
-start_click_said() { [ "$(grep -cxF 'say "#   $(start_click_verdict "$work/start-click.txt")"' "$1")" = 1 ]; }
-expect 0 "#1221: the report says once how the click in a start ended" start_click_said "$root/scripts/rig-live.sh"
+start_click_checked() { [ "$(grep -cxF 'report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"' "$1")" = 1 ]; }
+expect 0 "#1221: how the click in a start ended is a check, reported once" start_click_checked "$root/scripts/rig-live.sh"
+# The run's exit line, from that click's word on.
+start_click_exit() { # <word> <want>
+  (
+    tap="$scratch/sce.tap" work="$scratch/sce" stuck_clicks="" failures=0
+    mkdir -p "$work"
+    echo "$1" > "$work/start-click.txt"
+    echo "# live" > "$tap"
+    echo live::click_at_start_lets_go > "$scratch/sce.txt"
+    eval "$(grep '^report_check click_at_start_lets_go ' "$root/scripts/rig-live.sh")" > /dev/null
+    live_close "$scratch/sce.txt" > /dev/null
+    [ "$(tail -1 "$tap")" = "$2" ] && grep -q '^#   #1221: ' "$tap"
+  )
+}
+expect 0 "#1221: a click in a start that let go leaves the run green" start_click_exit up "# exit 0"
+for word in late lost untaken; do
+  expect 0 "#1221: a click in a start that ended '$word' makes the run red" start_click_exit "$word" "# exit 1"
+done
 printf 'live::one\nlive::two\n' > "$scratch/checks-sc.txt"
 printf '# live\n#   #1221: 1 click, 1 stuck\nok one\nnot ok two\n' > "$scratch/sc1.tap"
 printf '# live\n#   #1221: 1 click, 0 stuck\nok one\nok two\n' > "$scratch/sc2.tap"
@@ -1324,16 +1388,22 @@ held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/o
 
 
 # --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
-# flick_file <file> <dir 1|-1> <points a frame> <frames> [overlap|gap|against] [first key]: a
-# list of rows 70 pt tall moving <points a frame> towards the end times <dir>, through a 600 pt
-# viewport; the rows' keys count from <first key> (0).
+# flick_file <file> <dir 1|-1> <points a frame> <frames> [fault] [first key]: a list of rows 70 pt
+# tall moving <points a frame> towards the end times <dir>, through a 600 pt viewport; the rows'
+# keys count from <first key> (0). A fault is overlap, gap or against, or a 40 pt correction of the
+# scroll (#1273): kept or lost, at frame 20 with the flick running or (-rest) three frames after it
+# stops at frame 34. Kept, only the scroll position moves; lost, only the rows do. `lost-tall-rest`
+# is a lost one of 700 pt, over the viewport's height, so no row is in both frames.
 flick_file() {
   jq -n --argjson dir "$2" --argjson step "$3" --argjson n "$4" --arg fault "${5:-}" --argjson base "${6:-0}" '
     {posted: "posted 59 scroll events", wheel: 59,
      frames: [range(0; $n) as $i
-       | ($dir * $step * $i) as $s
+       | (if $fault | endswith("-rest") then [$i, 34] | min else $i end) as $steps
+       | (if $i >= (if $fault | endswith("-rest") then 37 else 20 end) then $dir * (if $fault | startswith("lost-tall") then 700 else 40 end) else 0 end) as $by
+       | ($dir * $step * $steps + (if $fault | startswith("kept") then -$by else 0 end)) as $scroll
+       | ($dir * $step * $steps + (if $fault | startswith("lost") then $by else 0 end)) as $s
        | ($s - ($s / 70 | floor) * 70) as $off
-       | [$i * 16, $s, 600, -100000, 100000,
+       | [$i * 16, $scroll, 600, -100000, 100000,
           [range(-1; 10) as $k
             | ((($s / 70 | floor) + $k + $base) | tostring) as $key
             | [("r" + $key), ($k * 70 - $off), 70]
@@ -1364,6 +1434,11 @@ expect 0 "#1191: a cold flick cut to 80% of the warm one is red" flick_is 1 "cut
 expect 0 "#1191: rows overlapping in a frame are red" flick_is 1 "overlap r" 30 overlap
 expect 0 "#1191: a blank between rows is red" flick_is 1 "gap r" 30 gap
 expect 0 "#1191: the row in view moving against the flick is red" flick_is 1 "against the flick" 30 against
+expect 0 "#1273: a correction of the scroll once the flick stops is green" flick_is 0 "cold for" 30 kept-rest
+expect 0 "#1273: a correction of the scroll near the top, with the flick running, is green" flick_is 0 "cold for" 30 kept
+expect 0 "#1273: a correction lost once the flick stops is red" flick_is 1 "moved -40 pt where the list scrolled 0 at frame 37: a correction of the scroll was lost" 30 lost-rest
+expect 0 "#1273: a correction lost with the flick running is red" flick_is 1 "moved -70 pt where the list scrolled -30 at frame 20: a correction of the scroll was lost" 30 lost
+expect 0 "#1273: a lost correction taller than the viewport is red" flick_is 1 "no row in view at frame 36 was still there at frame 37, where the list scrolled 0 pt" 30 lost-tall-rest
 expect 0 "#1191: a cold flick over rows drawn before is not measured" flick_is 3 "it was not cold" 30 "" '["r990","r991","r992","r993","r994","r995","r996","r997","r998","r999","r980","r981","r982"]'
 # Rows drawn before only where the momentum ends (the last fifth of the travel): still measured.
 expect 0 "#1191: a cold flick that ends over rows drawn before is measured" flick_is 0 "cold for" 30 "" '["r985","r984"]'
@@ -1385,6 +1460,60 @@ flick_cold_fails() {
   [ $? -eq 1 ] && grep -q "how cold the cold flick was could not be worked out" flick.out
 }
 expect 0 "#1191: a cold flick whose coldness cannot be worked out is red" flick_cold_fails
+# top_file [fault]: a flick up from 1,200 pt, 60 pt a frame, to a list that starts 90 pt down the
+# page (a day heading of 40 pt, then rows of 70), and 60 frames at rest there.
+top_file() {
+  jq -nc --arg fault "${1:-}" '{posted: "p", wheel: 9, frames: [range(0; 80) as $i
+    | ([1200 - 60 * $i, (if $fault == "short" then 300 else 0 end)] | max) as $s
+    | (if $fault == "band" and $i >= 21 and $i < 26 then -20 else $s end) as $s
+    | (90 - $s + (if $fault == "lost" and $i >= 20 then -30 else 0 end) + (if $fault == "moving" and $i == 70 then 5 else 0 end)
+        + (if $fault == "against" and $i == 5 then -200 else 0 end)) as $t
+    | [$i * 17, $s, 600, (90 - $s), 3000,
+       [(["dToday", $t, 40], (range(0; 40) as $k | ["r\(900 - $k)", ($t + 40 + 70 * $k + (if ($fault == "blank" and $k == 3) or ($fault == "gap" and $i == 12 and $k == 12) then 9 else 0 end)), 70]))
+        | select(.[1] + .[2] > 0 and .[1] < 600)]]]}' > top.json
+}
+top_is() { # <status> <words> [fault]
+  local got=0
+  top_file "${3:-}"
+  flick_top_verdict top.json r900 > top.out || got=$?
+  [ "$got" -eq "$1" ] && grep -q "$2" top.out
+}
+expect 0 "#1273: a flick that ends at the list's start, still, is green" top_is 0 "frames to the top"
+expect 0 "#1273: the rubber band at the top is not judged" top_is 0 "frames to the top" band
+expect 0 "#1273: a flick whose momentum ends short of the top is red" top_is 1 "stopped 300 pt short of the top" short
+expect 0 "#1273: a list whose start is out of its place at the end is red" top_is 1 "does not begin with its first day at its own top" lost
+expect 0 "#1273: a list still moving at the end is red" top_is 1 "still moving in its last 500 ms" moving
+expect 0 "#1273: a row that moves against the flick on the way to the top is red" top_is 1 "against the flick" against
+expect 0 "#1273: a blank at the end is red" top_is 1 "rows overlapping or a blank at the end" blank
+expect 0 "#1273: a blank on the way to the top is red" top_is 1 "1 frames with rows overlapping or a blank, first at frame 12" gap
+top_changed() { # <words> <jq change>: that recording is red with those words
+  local got=0
+  top_file; jq -c "$2" top.json > top2.json
+  flick_top_verdict top2.json r900 > top.out || got=$?
+  [ "$got" -eq 1 ] && grep -q "$1" top.out
+}
+expect 0 "#1273: a list that ends without its newest row is red" top_changed "and r900 under it" '.frames[][5] |= map(if .[0] == "r900" then .[0] = "r42" else . end)'
+expect 0 "#1273: a list that ends without its first day is red" top_changed "first day at its own top" '.frames[][5] |= map(if .[0] == "dToday" then .[0] = "rToday" else . end)'
+expect 0 "#1273: a recording too short to show the list at rest is red" top_changed "still moving in its last" '.frames |= .[:25]'
+top_small() { top_file; jq -c '.frames = [range(0; 30) as $i | .frames[0]]' top.json > top2.json; flick_top_verdict top2.json r900 > top.out; [ $? -eq 3 ] && grep -q "^top: 30 frames" top.out; }
+expect 0 "#1273: a flick that moved under 200 pt is not measured" top_small
+# The finger must leave the list above where it folds (about 700 pt), and the momentum (0.8 of the
+# finger's points in Gesture.swift) must be enough for the rest.
+top_flick_fits() { # <rig-live.sh>
+  local start points
+  start=$(sed -n '/history_shown; then$/,/flick_top/s/.*flick_scroll_to \([0-9]*\)$/\1/p' "$1" | tail -1)
+  # shellcheck disable=SC2016 # the script's own words, written as is
+  points=$(sed -n 's/.*main -\([0-9]*\) "$flick_top".*/\1/p' "$1")
+  [ $((start - points)) -ge 850 ] && [ $((points * 18 / 10)) -ge $((start + 300)) ]
+}
+expect 0 "#1273: the flick to the top gets there by its momentum" top_flick_fits "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # the script's own words, written as is
+sed 's/main -2000 "$flick_top"/main -3000 "$flick_top"/' "$root/scripts/rig-live.sh" > "$scratch/top-long.sh"
+expect 1 "#1273: a finger that reaches the top by itself is caught" top_flick_fits "$scratch/top-long.sh"
+top_none() { flick_top_verdict nothing.json r900 > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1273: a flick to the top not recorded is not measured" top_none
+top_unmoved() { top_file; jq -c '.frames |= .[25:]' top.json > top2.json; flick_top_verdict top2.json r900 > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1273: a flick that never left the top is not measured" top_unmoved
 # macOS's bash 3.2 expands braces with a comma inside a quoted "$(...)", so that run's page got two
 # broken scripts for one and the list never grew. The real line, its page a stand-in; and, as the
 # bash of CI's Linux does not do that, no such braces in the source either.
@@ -1469,6 +1598,7 @@ verdict_for() {
     panel_tab_click) echo tab_click_verdict ;;
     panel_paste_again) echo paste_again_verdict ;;
     panel_double_click_opens_history) echo double_click_verdict ;;
+    click_at_start_lets_go) echo start_click_verdict ;;
     panel_mail_row_hover) echo hover_verdict ;;
     panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
@@ -1485,6 +1615,7 @@ verdict_for() {
     panel_dictation_pastes_while_busy) echo panel_busy_paste_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
+    history_flick_reaches_top) echo flick_top_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;
     *) return 1 ;;
   esac
