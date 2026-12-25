@@ -440,6 +440,13 @@ async fn a_half_written_file_is_named() {
     stays.sort_unstable();
     let recording = "A recording that was not written whole";
     assert_eq!(stays, [recording, "Chose the red bicycle"]);
+
+    // Versions up to 0.3.4 named theirs so. A folder of the user's stops nothing.
+    std::fs::remove_file(dir.join(".en-h7.wav.abcdefghij.tmp")).unwrap();
+    std::fs::write(dir.join("en-h8.wav.tmp"), "RIFF").unwrap();
+    std::fs::create_dir(dir.join("theirs.tmp")).unwrap();
+    let shown = all.look(&fact);
+    assert!(shown.stays.iter().any(|s| s.words == recording));
 }
 
 /// One question of a chat goes alone: the others stay, and so does the chat's title, which is named.

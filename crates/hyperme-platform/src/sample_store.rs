@@ -154,9 +154,12 @@ impl SampleStore {
                 .filter(|name| is_sample_name(name))
             {
                 samples.entry(name.to_owned()).or_default();
-            } else if safe_write::leftover_of(file).is_some_and(|of| of.ends_with(".wav")) {
+            } else if safe_write::leftover_of(file)
+                .or_else(|| file.strip_suffix(".tmp"))
+                .is_some_and(|of| of.ends_with(".wav"))
+            {
                 left.push("A recording that was not written whole".to_owned());
-            } else if file.ends_with(".tmp") {
+            } else if file.ends_with(".tmp") && path.is_file() {
                 let text =
                     std::fs::read(&path).map_err(|e| error(format!("{}: {e}", path.display())))?;
                 // Cut short, so it cannot be read as JSON: only the ends of its lines are.
