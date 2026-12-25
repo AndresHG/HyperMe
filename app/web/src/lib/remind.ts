@@ -8,9 +8,16 @@ const PUTS_OFF: TaskAction[] = ['remind', 'remind_words', 'remind_day', 'bring_b
 /** The to-dos put off or brought back here, the last one last. It outlives a page's redraw. */
 const moved: number[] = [];
 
-/** Runs a row's action. */
+/** Why an undo can never work now (`CHANGED_SINCE` in `tasks/put_off.rs`). */
+const CHANGED_SINCE = 'Changed since, so it stays as it is now';
+
+/** Runs a row's action. A ⌘Z that failed keeps its place, so the next one tries it again. */
 export async function rowAct(id: number, action: TaskAction, value: string | null): Promise<CloseOfferView | null> {
-  const offer = await commands.tasksAct(id, action, value);
+  const place = moved.length;
+  const offer = await commands.tasksAct(id, action, value).catch((e) => {
+    if (action === 'put_back' && String(e) !== CHANGED_SINCE) moved.splice(place, 0, id);
+    throw e;
+  });
   if (PUTS_OFF.includes(action)) moved.push(id);
   return offer;
 }

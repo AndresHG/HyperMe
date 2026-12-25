@@ -360,6 +360,37 @@ test('home-today-remind-me-later', async ({ page }) => {
   await expect.poll(async () => (await acts()).filter((a) => a.action === 'put_back')).toEqual(Array(4).fill({ id: 3, action: 'put_back', value: null }));
 });
 
+// Specs/1291-alerts AC-12 (R-23): a ⌘Z the store refused is not lost: the next one tries the same
+// to-do again. One that can never work, since the to-do changed, goes on to the one before it.
+test('today tries a failed undo again', async ({ page }) => {
+  await page.addInitScript(() => {
+    const answers = ['The list is busy', null, 'Changed since, so it stays as it is now', null];
+    window.__mockOverrides = {
+      tasks_act: ({ action }) => {
+        const why = action === 'put_back' ? answers.shift() : null;
+        return why ? Promise.reject(why) : null;
+      },
+    };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 700 });
+  const acts = () => invokes(page, 'tasks_act');
+  const row = (n) => page.locator('#today-root .tasks [data-piece="task-row"]').nth(n);
+  const ids = [];
+  for (const n of [0, 1, 2]) {
+    await hoverOpen(page, row(n));
+    await row(n).getByRole('button', { name: /^More actions/ }).click();
+    await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+    await page.keyboard.press('2');
+    await expect.poll(async () => (await acts()).length).toBe(n + 1);
+    ids.push((await acts()).at(-1).id);
+  }
+  for (let i = 1; i <= 5; i++) {
+    await page.keyboard.press('Meta+z');
+    await expect.poll(async () => (await acts()).length).toBe(3 + Math.min(i, 4));
+  }
+  expect((await acts()).slice(3).map((a) => a.id)).toEqual([ids[2], ids[2], ids[1], ids[0]]);
+});
+
 // Specs/1291-alerts AC-16 (R-33, R-9): a to-do that comes back joins the open list where it is: the
 // new task being typed and another row's open field stay, and the page does not say again that it
 // was looked at, which would let go of the alert that has just risen.
