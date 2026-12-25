@@ -409,10 +409,9 @@ impl Request {
                 let figure = bare_value.starts_with(|c: char| c.is_ascii_digit());
                 let sign = SIGNS.iter().rfind(|sign| value.starts_with(**sign));
                 let sign = sign.filter(|_| figure).unwrap_or(&"");
+                sent.words.push(name.clone());
                 let value = self.token(bare_value, sent)?;
-                let written = format!("{name}:{sign}{value}");
-                sent.words.push(name);
-                return Ok(written);
+                return Ok(format!("{name}:{sign}{value}"));
             }
         }
         if let Some(date) = date(token) {

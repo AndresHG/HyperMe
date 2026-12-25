@@ -162,6 +162,7 @@ fn everything_the_model_writes_counts() {
         json!({"query": "Lucía Prado invoice", "state": "urgent"}),
         json!({"query": "4821 9920 1111 2222"}),
         json!({"query": "4821992011112222"}),
+        json!({"query": "20ab-12-24"}),
         json!({"query": "the-invoice/of_March.for:lunch"}),
         json!({"query": "from:lucía is:open subject:invoice"}),
         json!({"query": "martapradoinvoicemarchlunchwithhertomorrowatnoonsharp"}),
@@ -188,6 +189,16 @@ fn an_id_goes_back_to_its_own_source() {
         request.read(Some("github"), "#48213 Crash at start", &["48213".into()]);
         request
     };
+    // As it came, whatever its letters.
+    let mut request = with_id();
+    request.read(
+        Some("github"),
+        "Acme/Web_Site-7",
+        &["Acme/Web_Site-7".into()],
+    );
+    let place = json!({"query": "Lucía Prado invoice", "repo": "Acme/Web_Site-7"});
+    let sent = check(&mut request, "github", &place).expect("an id of its own");
+    assert_eq!(sent.into_arguments()["repo"], json!("Acme/Web_Site-7"));
     let sent = check(&mut with_id(), "github", &written).expect("an id of its own");
     assert_eq!(sent.into_arguments()["number"], json!(48213));
     assert_eq!(
@@ -313,6 +324,11 @@ fn marks_that_mean_something_make_a_word() {
         ]
     );
     assert_eq!(sent(HIS, mail, "#7+"), Ok("7".to_owned()));
+    // The spelling is that of the first with a mark.
+    assert_eq!(
+        sent(HIS, "signin or sign-in", "sign-in"),
+        Ok("sign-in".to_owned())
+    );
     // A mark by itself says nothing.
     assert_eq!(
         sent(HIS, "salt & pepper", "Ana & release"),
@@ -421,6 +437,36 @@ fn a_passage_does_not_leave_in_slices() {
         let answers = over_calls(HIS, mail, &slices);
         assert!(answers.contains(&Err(Stopped::Copied)), "{slices:?}");
     }
+    // An operator is one of the words, in its place.
+    let slices = ["release from:marco", "velez"];
+    assert_eq!(
+        over_calls(HIS, "The release from marco velez", &slices),
+        [Ok(vec![slices[0].to_owned()]), Err(Stopped::Copied)]
+    );
+}
+
+/// AC-7: a passage read in two parts is one.
+#[test]
+fn a_passage_read_in_two_parts_does_not_leave() {
+    let mut request = Request::new(HIS);
+    request.read(Some("google"), "It is behind the", &[]);
+    request.read(Some("google"), "blue horse in the hall", &[]);
+    assert_eq!(
+        ask(&mut request, "github", &query("behind the blue horse in")),
+        Err(Stopped::Copied)
+    );
+}
+
+/// AC-7: a long random row is a key, also at the end of a path; a long name made of words is none.
+#[test]
+fn a_key_with_no_mark_does_not_leave() {
+    let row = [
+        "abcdefg", "12", "hijklmn", "34", "ABCDEFG", "56", "opqrstu", "78", "vwxy",
+    ];
+    let path = format!("docs/guides/release/notes/archive/{}", row.concat());
+    assert_eq!(tickets(HIS, &query(&path)), Err(Stopped::Key));
+    let name = "ReleaseNotesSummaryWriterServiceFactory";
+    assert_eq!(tickets(HIS, &query(name)), Ok(vec![name.to_lowercase()]));
 }
 
 /// AC-7: ordinary words pass, long or short, also where the mail has them among others.
@@ -487,6 +533,18 @@ fn an_address_does_not_leave_with_other_marks() {
         [Err(Stopped::Contact)]
     );
     assert!(over_calls(HIS, mail, &["Ana Acme company"])[0].is_ok());
+    // A word he said does not start inside.
+    assert!(over_calls("Find juliana", mail, &["juliana acme com"])[0].is_ok());
+    // An address ends with its line.
+    assert_eq!(
+        over_calls(HIS, "Write to ana@acme.io\nThanks", &["ana acme io"]),
+        [Err(Stopped::Contact)]
+    );
+    // These are no addresses.
+    let mail = "Ask @acme.com or ana@beta. Thanks, or bo@gamma today";
+    for search in ["acme com", "ana beta", "bo gamma today"] {
+        assert!(over_calls(HIS, mail, &[search])[0].is_ok(), "{search}");
+    }
 }
 
 /// AC-7, R-22: an earlier answer is from no source, so no source is excused.
@@ -500,18 +558,28 @@ fn an_earlier_answer_counts_for_every_source() {
     );
 }
 
-/// AC-7: past what can be compared, nothing leaves for another source.
+/// AC-7: past what can be compared, 320,000 characters, nothing leaves for another source.
 #[test]
 fn too_much_read_stops_the_other_sources() {
+    let release = query("release");
+    let address = query("ana acme io");
+    let mail = "Write to ana@acme.io";
+    // All that can be compared is, and one character more stops.
     let mut request = Request::new(HIS);
-    request.read(Some("google"), &"a ".repeat(160_001), &[]);
-    assert!(ask(&mut request, "google", &query("release")).is_ok());
-    request.read(Some("github"), "#48213 Crash at start", &[]);
-    assert!(ask(&mut request, "google", &query("release")).is_ok());
+    let full = mail.to_owned() + &" ".repeat(320_000 - mail.len());
+    request.read(Some("google"), &full, &[]);
+    assert!(ask(&mut request, "github", &release).is_ok());
+    assert_eq!(ask(&mut request, "github", &address), Err(Stopped::Contact));
+    request.read(Some("google"), " ", &[]);
     assert_eq!(
-        ask(&mut request, "github", &query("release")),
+        ask(&mut request, "github", &release),
         Err(Stopped::TooMuchRead)
     );
+    // Its own source is not stopped, and what another gave is still compared.
+    assert!(ask(&mut request, "google", &address).is_ok());
+    request.read(Some("github"), mail, &[]);
+    assert!(ask(&mut request, "google", &release).is_ok());
+    assert_eq!(ask(&mut request, "google", &address), Err(Stopped::Contact));
 }
 
 /// AC-7: how long the check takes after ten reads of 16,000 characters, all a request may hold.
@@ -554,8 +622,13 @@ fn a_debug_line_holds_no_words() {
         schema: &schema,
         written: &written,
     };
-    let line = format!("{:?} {call:?}", after_mail(HIS));
-    assert!(!line.contains("Luc") && !line.contains("release"), "{line}");
+    let mut request = after_mail(HIS);
+    let allowed = request.check(&call).expect("one word");
+    assert_eq!(
+        format!("{request:?} {call:?} {allowed:?}"),
+        "Request { read: 2, others: 1, .. } \
+         ReadCall { source: \"github\", added: false, .. } Allowed { .. }"
+    );
 }
 
 fn config() -> ProptestConfig {

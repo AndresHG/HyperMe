@@ -125,9 +125,9 @@ fn first(text: &str) -> &str {
     end.map_or(text, |(at, _)| &text[..at])
 }
 
-/// The last ones.
+/// The last ones, and one more.
 fn last(text: &str) -> &str {
-    let start = text.char_indices().rev().nth(SEAM - 1);
+    let start = text.char_indices().rev().nth(SEAM);
     start.map_or(text, |(at, _)| &text[at..])
 }
 
@@ -415,7 +415,7 @@ pub(crate) fn readings(text: &str) -> Vec<String> {
         },
         |line| {
             let colon = line.find(':').unwrap_or(line.len());
-            let dash = marks(line, '-').into_iter().rfind(|(at, _)| *at < colon);
+            let dash = marks(&line[..colon], '-').pop();
             dash.or(marks(line, ':').first().copied())
                 .map(|(_, start)| start)
         },
@@ -584,7 +584,7 @@ pub(crate) fn emails(text: &str) -> Vec<String> {
             let before = &text[..at];
             let name = before
                 .rfind(|c| !part(c))
-                .map_or(before, |i| before[i..].trim_start_matches(|c| !part(c)))
+                .map_or(before, |i| &before[i..])
                 .trim_start_matches(|c: char| !c.is_alphanumeric());
             let mut host = text[at + 1..].split(|c: char| !(c.is_alphanumeric() || c == '-'));
             let (site, end) = (host.next()?, host.next()?);
@@ -657,3 +657,6 @@ fn is_date(groups: &[&str]) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests;
