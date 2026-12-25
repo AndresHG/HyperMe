@@ -546,6 +546,18 @@ pub mod mac {
         !awake().on()
     }
 
+    /// A lost notification does not silence every alert (spec 1291): one that thinks the user away
+    /// is set right by the Mac's own state. Not in a rig build, whose lock is pretend.
+    pub fn check_away(app: &AppHandle) {
+        if !cfg!(feature = "rig")
+            && away()
+            && !presence::screen_locked()
+            && !presence::displays_asleep()
+        {
+            somebody_there(app);
+        }
+    }
+
     fn awake() -> std::sync::MutexGuard<'static, Awake> {
         AWAKE
             .lock()

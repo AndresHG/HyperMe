@@ -156,7 +156,8 @@ impl Speaker {
             .unwrap_or_default();
         let again = if shows.is_empty() {
             // What Hyper is about to show may come to nothing, and then nothing else asks.
-            (conditions.working && !waiting.is_empty()).then_some(LOOK_AGAIN)
+            let held = conditions.working && !conditions.away && !waiting.is_empty();
+            held.then_some(LOOK_AGAIN)
         } else if up.is_empty() || self.alone_since.is_some() {
             Some(LOOK_AGAIN)
         } else {

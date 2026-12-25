@@ -98,6 +98,8 @@ struct Shared {
     held: Vec<(pill::Card, pill::OwnCard)>,
     /// "<provider> keeps failing", waiting for the dictation to end (specs/96, R-28).
     fallback_notice: Option<pill::Card>,
+    /// How many of [`ToCome`] there are.
+    to_come: usize,
     /// An edit's text that could not be pasted, shown with Copy once the edit ends (spec 151,
     /// R-18, R-19).
     edited: Option<String>,
@@ -313,6 +315,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         own: None,
         held: Vec::new(),
         fallback_notice: None,
+        to_come: 0,
         command: pill::CommandSlot::default(),
         command_pending: None,
         command_models: Err(crate::voice_commands::NO_PROVIDERS.to_owned()),
@@ -1255,7 +1258,9 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 // and never over the sheet, a card or the next dictation (review of PR 762).
                 if let Some(card) = crate::permission_notice::take_due() {
                     let app = app.clone();
+                    let to_come = ToCome::new(&app);
                     tauri::async_runtime::spawn(async move {
+                        let _to_come = to_come;
                         tokio::time::sleep(Duration::from_millis(1600)).await;
                         let waits = {
                             let shared = lock(&app);
@@ -1267,9 +1272,13 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                     });
                 }
                 // R-28: the notice waits until the "Pasted · via" pill has been read.
-                if let Some(card) = lock(&app).fallback_notice.take() {
+                // Taken first: `ToCome` takes the same lock.
+                let notice = lock(&app).fallback_notice.take();
+                if let Some(card) = notice {
                     let app = app.clone();
+                    let to_come = ToCome::new(&app);
                     tauri::async_runtime::spawn(async move {
+                        let _to_come = to_come;
                         tokio::time::sleep(Duration::from_millis(1600)).await;
                         // Issue 561: nor does it open over the sheet or a card a dictation left
                         // on screen; it rises once the panel empties (`hide_as`).
@@ -1529,7 +1538,7 @@ fn card_replaced(shared: &mut Shared) -> bool {
 /// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
 /// set when it showed, so what follows acts on this view and no later one (review of PR 446).
 fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> Option<u64> {
-    let (generation, was_pill, dropped, sheet_ended, keyboard_back, own, held) = {
+    let (generation, was_pill, dropped, sheet_ended, keyboard_back, own) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return None;
@@ -1731,11 +1740,12 @@ fn alert_conditions(shared: &Shared) -> hyperme_core::alerts::Conditions {
         _ => Place::Free,
     };
     // What the user asked for and has not seen yet comes before an alert that is not up: the step
-    // of a command, a dictation's message or notice, a pill that says how it went.
+    // of a command, a dictation's message or notice, a pill that says how it went. A notice that
+    // waits for the panel to empty is not among them: it could wait for good.
     let on_its_way = shared.command_pending.is_some()
         || shared.edited.is_some()
         || shared.panel.card_message.is_some()
-        || shared.fallback_notice.is_some()
+        || shared.to_come > 0
         || (shared.view.as_ref()).is_some_and(|v| v.kind != "card" && v.hide_after_ms.is_some());
     hyperme_core::alerts::Conditions {
         away: crate::native_bubble::mac::away(),
@@ -1744,6 +1754,24 @@ fn alert_conditions(shared: &Shared) -> hyperme_core::alerts::Conditions {
         busy: shared.busy,
         place,
         ..Default::default()
+    }
+}
+
+/// Something the user asked for shows soon, and an alert waits for it: until this is dropped,
+/// however the work ends.
+struct ToCome(AppHandle);
+
+impl ToCome {
+    fn new(app: &AppHandle) -> Self {
+        lock(app).to_come += 1;
+        ToCome(app.clone())
+    }
+}
+
+impl Drop for ToCome {
+    fn drop(&mut self) {
+        lock(&self.0).to_come -= 1;
+        crate::tasks::alerts_changed();
     }
 }
 
@@ -1757,6 +1785,7 @@ fn alert_up(shared: &Shared) -> Option<&pill::AlertUp> {
 /// nothing else asks before. Every path that changes the panel asks ([`sync_panel`]).
 pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Option<Duration> {
     use hyperme_core::alerts::{LOOK_AGAIN, State};
+    crate::native_bubble::mac::check_away(app);
     let (conditions, up, on_screen) = {
         let shared = lock(app);
         let up = alert_up(&shared).cloned();
@@ -1790,23 +1819,28 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
         return said.again;
     };
     let card = pill::Card::Alert(card);
-    if let Some(up) = &up
-        && up.keys == want.keys
-        && on_screen.as_ref() == Some(&card)
-    {
+    if let Some(up) = &up {
+        let changes = up.keys != want.keys || on_screen.as_ref() != Some(&card);
+        // First, whatever else changes: a dictation refuses the rest while it runs.
         if up.clicks != want.clicks {
             alert_keys(app, up, want.clicks);
+            return if changes {
+                Some(Duration::ZERO)
+            } else {
+                said.again
+            };
         }
-        return said.again;
+        if !changes {
+            return said.again;
+        }
     }
     // Its keys are held anew when ↵ would do something else, so a press meant for what was there
-    // does not act (R-9), and when it takes clicks only from here.
+    // does not act (R-9).
     let action = |card: &pill::Card| match card {
         pill::Card::Alert(alert) => (alert.action.clone(), alert.link.clone()),
         _ => Default::default(),
     };
-    let keep_keys = up.as_ref().is_some_and(|up| up.clicks == want.clicks)
-        && on_screen.as_ref().map(action) == Some(action(&card));
+    let keep_keys = on_screen.as_ref().map(action) == Some(action(&card));
     let own = pill::OwnCard::moments(want);
     match show_card_as(app, card, keep_keys, false, Some(own), same, |_| {}) {
         // Asked again at once: its time on screen starts there.
@@ -2088,6 +2122,11 @@ fn show_card_as(
         if !may(&shared) {
             return CardFate::Refused;
         }
+        let is_alert = own.as_ref().is_some_and(|own| own.alert.is_some());
+        // A command's step is armed a moment before its card shows: an alert would end it.
+        if is_alert && shared.command.current().is_some() {
+            return CardFate::Refused;
+        }
         // Spec 577 R-8f: held also while a Draft shows or is parked.
         let holds = pill::holds_rising(
             shared.view.as_ref().map(|v| v.kind),
@@ -2096,7 +2135,7 @@ fn show_card_as(
         );
         if let Some(own) = own.as_ref().filter(|_| holds) {
             // An alert waits as its open moments (spec 1291).
-            if own.alert.is_some() {
+            if is_alert {
                 return CardFate::Refused;
             }
             shared.held.push((card, own.clone()));
@@ -2104,6 +2143,7 @@ fn show_card_as(
         }
         // A sync filled in a morning card that is held: the held one rises with it (R-18).
         if update
+            && !is_alert
             && let Some(held) = shared
                 .held
                 .iter_mut()
@@ -2132,7 +2172,6 @@ fn show_card_as(
             return CardFate::Refused;
         }
         // A new card in the place of one that rose on its own and was not answered (R-31).
-        let is_alert = own.as_ref().is_some_and(|own| own.alert.is_some());
         let replaced_own = if update {
             if is_alert {
                 shared.own = own;
@@ -4588,7 +4627,9 @@ fn begin_command(
     match (step, card) {
         (step, _) if step.runs_first() => {
             let app = app.clone();
+            let to_come = ToCome::new(&app);
             tauri::async_runtime::spawn(async move {
+                let _to_come = to_come;
                 let next = crate::voice_commands::start(&app, step).await;
                 next_command_card(&app, next);
             });

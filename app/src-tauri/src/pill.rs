@@ -4599,6 +4599,14 @@ mod own_card_tests {
         use super::alert_mark;
         assert_eq!(OwnCard::morning().missed, Some(WaitingKind::Task));
         assert_eq!(OwnCard::alert("job:sync").missed, None);
+        let up = super::AlertUp {
+            keys: vec!["meeting:1000:join:google:work:e1".to_owned()],
+            joins: None,
+            clicks: false,
+        };
+        let own = OwnCard::moments(up.clone());
+        assert_eq!((own.missed, own.alert), (None, Some(up)));
+        assert_eq!(OwnCard::morning().alert, None);
         assert_eq!(
             alert_mark("meeting:1000:join:google:work:e1"),
             (

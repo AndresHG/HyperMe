@@ -4089,6 +4089,14 @@ test('pill-card-keys', async ({ page }) => {
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
   await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
   await expect(page.locator('#card .hint')).toHaveText('Keys need Accessibility · click');
+  // Spec 1291 (review of PR 1527): an alert whose words change keeps its keys, so what it says of
+  // them stays.
+  const alert = (detail) => ({ kind: 'alert', title: 'Weekly planning in 2 min', detail, action: 'Join', link: null, copy: null });
+  await page.evaluate((c) => window.__mockEmit('card', c), alert('10:30–11:00'));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await page.evaluate((c) => window.__mockEmit('card', c), alert('10:30–11:00\nAlso: Call Ana'));
+  await expect(page.locator('#card .line.strong')).toHaveText(['10:30–11:00', 'Also: Call Ana']);
+  await expect(main).toHaveText('Join↵');
   // A new card starts unknown again until Rust says.
   await page.evaluate((c) => window.__mockEmit('card', c), morning);
   await expect(page.locator('#card .hint')).toHaveCount(0);

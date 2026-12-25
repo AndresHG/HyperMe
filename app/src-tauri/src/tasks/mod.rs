@@ -594,7 +594,8 @@ pub(crate) fn alerts_changed() {
 static ALERTS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The one place that decides what alert is up, for the life of the app: asked by
-/// [`alerts_changed`], and by its own wait only while an alert is up (R-70).
+/// [`alerts_changed`], and by its own wait only while an alert is up, or one waits for a work of
+/// Hyper's or for a panel that refused it (R-70).
 async fn keep_the_alert(app: tauri::AppHandle, alerts: Arc<Alerts>) {
     let mut again: Option<std::time::Duration> = None;
     loop {

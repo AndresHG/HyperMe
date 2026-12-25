@@ -1100,11 +1100,21 @@ fn a_plan_and_a_moment_ask_for_the_alert() {
     let store = store("alert_asks");
     block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
     let mut s = setup(store, local(FRI, 9, 0), Feeds::default(), false);
+    block_on((s.runner.syncer).sync("sync:google-calendar", &[], local(FRI, 9, 0))).unwrap();
     let nudges = block_on(s.runner.plan_alerts());
     let mut at: Vec<_> = nudges.iter().map(|n| n.at).collect();
     at.sort();
     at.dedup();
-    assert_eq!(at, [local(FRI, 15, 50), local(FRI, 16, 0)]);
+    assert_eq!(
+        at,
+        [
+            local(FRI, 9, 58),
+            // The meeting ends: its alert goes.
+            local(FRI, 10, 15),
+            local(FRI, 15, 50),
+            local(FRI, 16, 0)
+        ]
+    );
     assert_eq!(*s.ui.alerts.lock().unwrap(), 1);
     block_on(s.runner.run(&job(&nudges[0].id, JobKind::Nudge))).unwrap();
     assert_eq!(*s.ui.alerts.lock().unwrap(), 2);
