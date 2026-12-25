@@ -167,6 +167,22 @@ impl Rig {
         );
         let card = self.id();
         self.at(now, Event::Yes { card, kind });
+        // The others' side can be heard, though nobody speaks: noise, or somebody's keys.
+        if kind == Kind::Call {
+            self.raw(now, Event::TheySound);
+        }
+    }
+
+    /// Recording since 10 s in a Zoom call whose other side gives only zeros.
+    fn only_zeros(hearing: Hearing) -> Self {
+        let mut rig = Rig::with(Meeting::new(hearing));
+        rig.app(s(5), ZOOM, true, true);
+        let app = Some(bundle(ZOOM));
+        rig.at(s(9), Event::Ask { app });
+        let card = rig.id();
+        let kind = Kind::Call;
+        rig.at(s(10), Event::Yes { card, kind });
+        rig
     }
 
     /// In a Zoom call since 5 s, recording since 10 s, both sides talking.
@@ -1587,7 +1603,7 @@ fn never_long_after_the_end() {
                 5 => rig.cannot_read(now),
                 6 => {
                     rig.at(now, Event::Tick);
-                    if let Some(card) = rig.card.filter(|c| c.kind != CardKind::NobodyYet) {
+                    if let Some(card) = rig.card {
                         rig.raw(now, Event::KeepGoing(card.id));
                         over = true;
                         there_until = now;
@@ -1673,12 +1689,11 @@ fn a_start_with_nobody() {
         let card = rig.card.expect("the notice");
         assert_eq!((card.kind, card.until), (CardKind::NobodyYet, s(310)));
         assert!(!card.takes_keys());
-        // It is not a hold, and has no "Keep going" yet (6.2, OPEN 3).
+        // It is not a hold.
         assert_eq!(
             (rig.meeting.state(), rig.held_from),
             (State::Recording, None)
         );
-        rig.raw(s(131), Event::KeepGoing(card.id));
         rig.quiet(s(309));
         assert_eq!(rig.kind(), Some(CardKind::NobodyYet));
         rig.quiet(s(310));
@@ -2156,4 +2171,93 @@ fn keep_going_ends_the_wait_for_a_voice() {
     rig.keep_going(s(312));
     rig.quiet(s(10) + LONG - s(1));
     assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+}
+
+// --- What waits for the owner (#1384) -----------------------------------------------------
+
+/// OPEN 3 (6.2, R-53): "Keep going" on the notice ends the rule and cuts nothing. The rows about
+/// silence count from the click, and an old click is worth nothing.
+#[test]
+fn keep_going_on_the_notice_ends_the_rule() {
+    for kind in [Kind::Call, Kind::Room] {
+        let mut rig = Rig::nobody_with(Hearing::Voices, kind);
+        rig.quiet(s(140));
+        let notice = rig.id();
+        assert!(rig.meeting.waits_for_a_voice());
+        rig.keep_going(s(140));
+        assert_eq!((rig.card, rig.held_from), (None, None));
+        assert!(!rig.meeting.waits_for_a_voice());
+        rig.raw(s(141), Event::KeepGoing(notice));
+        rig.quiet(s(10) + LONG - s(1));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(s(10) + LONG);
+        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{kind:?}");
+    }
+
+    let mut rig = Rig::nobody(Kind::Call);
+    rig.quiet(s(300));
+    rig.keep_going(s(300));
+    rig.quiet(s(899));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    rig.quiet(s(900));
+    assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+}
+
+/// OPEN 3, R-12: who answers the notice before joining has not joined yet: the call that comes next
+/// is this meeting's, and not another one that closes it.
+#[test]
+fn a_call_joined_after_the_notice_was_answered() {
+    let mut rig = Rig::with(Meeting::new(Hearing::Voices));
+    rig.yes_in_silence(s(10), None, Kind::Call);
+    rig.quiet(s(140));
+    rig.keep_going(s(140));
+    rig.app(s(200), ZOOM, true, true);
+    rig.quiet(s(1_000));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    rig.app(s(1_000), ZOOM, false, false);
+    rig.quiet(s(1_030));
+    rig.assert_closed(Why::Unanswered, s(1_000));
+}
+
+/// #1384, 6.5: while the others' side has given only zeros nobody knows whether they speak: no
+/// notice, and no end at 5 minutes. It is asked about after 20, and a voice of the user's ends that.
+#[test]
+fn only_zeros_of_theirs_close_nothing() {
+    for hearing in [Hearing::Voices, Hearing::Words] {
+        let mut rig = Rig::only_zeros(hearing);
+        // Only a recognizer asks about their side alone, after 15 minutes (R-12).
+        let asked = match hearing {
+            Hearing::Words => (s(910), CardKind::CallEnded),
+            _ => (s(1_210), CardKind::StillThere),
+        };
+        rig.quiet(asked.0 - s(1));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(asked.0);
+        assert_eq!(rig.kind(), Some(asked.1), "{hearing:?}");
+    }
+
+    let mut rig = Rig::only_zeros(Hearing::Voices);
+    rig.quiet(s(400));
+    let (side, until) = (Side::Me, s(400));
+    rig.raw(until, Event::Heard { side, until });
+    rig.quiet(s(10) + LONG - s(1));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+}
+
+/// #1384: their first sound shows that they can be heard, so the rule holds from there: the notice
+/// after 2 minutes and the end after 5. A second one changes nothing.
+#[test]
+fn the_rule_counts_from_their_first_sound() {
+    let mut rig = Rig::only_zeros(Hearing::Voices);
+    rig.quiet(s(400));
+    rig.raw(s(400), Event::TheySound);
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    rig.quiet(s(450));
+    rig.raw(s(450), Event::TheySound);
+    rig.quiet(s(519));
+    assert_eq!(rig.card, None);
+    rig.quiet(s(520));
+    assert_eq!(rig.kind(), Some(CardKind::NobodyYet));
+    rig.quiet(s(700));
+    rig.assert_closed(Why::NobodyHeard, s(700));
 }

@@ -29,6 +29,7 @@ pub mod meeting_reader;
 #[cfg(target_os = "macos")]
 pub mod meeting_sign;
 pub mod meeting_store;
+pub mod meeting_voices;
 pub mod microphone;
 pub mod native_bubble;
 #[cfg(target_os = "macos")]

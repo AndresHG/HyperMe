@@ -32,8 +32,8 @@ use std::time::Duration;
 use crate::call_sense::{AppKey, AppUse, At, Reading};
 
 mod start;
-use start::Start;
-pub use start::{NOBODY_ENDS, NOBODY_NOTICE};
+pub use start::{NOBODY_ENDS, NOBODY_NOTICE, NOTICE_KEEPS_GOING};
+use start::{ONLY_ZEROS_CLOSE, Start};
 
 const fn minutes(n: u64) -> Duration {
     Duration::from_secs(n * 60)
@@ -243,6 +243,9 @@ pub enum Event {
     /// Whether a recognizer, a voice detector or a side is down (6.5). A meeting starts as if none
     /// were: said again after each [`Do::Open`] when one is.
     CannotHear(bool),
+    /// The others' side gave a sound that is not zero. Until then nobody knows whether macOS lets
+    /// it be heard (6.5). Only the first of a meeting counts.
+    TheySound,
     KeepGoing(CardId),
     StopNow(CardId),
     Stop,
@@ -331,8 +334,10 @@ struct Recording {
     pending: BTreeMap<Side, At>,
     /// Since when a recognizer, a voice detector or a side is down.
     deaf: Option<At>,
-    /// When the last one was back: silence counts from there.
+    /// When the last one was back, or the notice was answered: silence counts from there.
     hears: At,
+    /// The others' side has given a sound that is not zero.
+    they_sound: bool,
 }
 
 /// What comes due, the first first when several do at once.
@@ -389,6 +394,13 @@ impl Meeting {
             Phase::Recording(_) => State::Recording,
             Phase::Closed(why) => State::Closed(*why),
         }
+    }
+
+    /// Whether something that hears voices and no words is still of use: until the first voice, or
+    /// "Keep going", and never after it in the same meeting (12.1).
+    pub fn waits_for_a_voice(&self) -> bool {
+        matches!(&self.phase, Phase::Recording(r)
+            if r.hearing == Hearing::Voices && !matches!(r.start, Start::Over))
     }
 
     /// When to send [`Event::Tick`], if nothing comes before.
@@ -570,6 +582,15 @@ impl Meeting {
                     r.hears = self.now;
                 }
             }
+            Event::TheySound => {
+                if let Phase::Recording(r) = &mut self.phase
+                    && !std::mem::replace(&mut r.they_sound, true)
+                    && !ONLY_ZEROS_CLOSE
+                {
+                    // Nothing was counted before, so nothing is due at once.
+                    r.start.restart(self.now);
+                }
+            }
             Event::KeepGoing(id) => self.keep_going(id, out),
             Event::StopNow(id) => {
                 if self.hold_card() == Some(id) || self.notice() == Some(id) {
@@ -647,6 +668,7 @@ impl Meeting {
             pending: BTreeMap::new(),
             deaf: None,
             hears: now,
+            they_sound: false,
         }));
         self.sense(out);
     }
@@ -666,6 +688,17 @@ impl Meeting {
     }
 
     fn keep_going(&mut self, id: CardId, out: &mut Vec<Do>) {
+        if NOTICE_KEEPS_GOING
+            && self.notice() == Some(id)
+            && let Phase::Recording(r) = &mut self.phase
+        {
+            // Not `kept`: there is no hold to join, and a call may still be joined after it (R-12).
+            r.hide_notice(out);
+            r.start.keep_going();
+            r.hears = self.now;
+            r.clicked = self.now;
+            return;
+        }
         if self.hold_card() != Some(id) {
             return;
         }
@@ -890,6 +923,7 @@ impl Recording {
         rows.push((self.long, Row::Ask(StillThere)));
         let words = self.hearing == Hearing::Words;
         match &self.start {
+            Start::Waiting { .. } if self.only_zeros() && !ONLY_ZEROS_CLOSE => self.unsure(rows),
             Start::Waiting { from, notice } => self.nobody(*from, notice.is_none(), rows),
             Start::Unknown => self.unsure(rows),
             Start::Over if words => self.unsure(rows),
@@ -910,6 +944,11 @@ impl Recording {
         };
         let from = self.kept.map_or(known, |kept| kept.max(known));
         rows.push((from + TEN_MINUTES, Row::Ask(kind)));
+    }
+
+    /// The others may be speaking, and macOS keeps their sound from us.
+    fn only_zeros(&self) -> bool {
+        self.kind == Kind::Call && !self.they_sound
     }
 
     /// Nobody has been heard since `from` (R-53).

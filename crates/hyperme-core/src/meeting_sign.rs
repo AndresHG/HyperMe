@@ -30,6 +30,9 @@ pub const DELETE: &str = "Delete this meeting? Its sound is deleted, and this ca
 /// sound, so neither does this: perhaps nobody has spoken.
 pub const NO_SOUND_YET: &str = "Perhaps nobody has spoken yet. If they are speaking, allow the Mac's sound for HyperMe in System Settings.";
 
+/// Why a start with nobody was closed (R-53). It is kept like any other meeting.
+const NOBODY_HEARD: &str = "Nobody was heard in 5 minutes. What was recorded is kept.";
+
 /// How long the streams of a meeting that is over may take to close with nothing to say of it.
 const SLOW: Duration = Duration::from_secs(3);
 /// "Transcribe?" holds no key for this long after a dictation (R-3): the ↵ that comes then is for
@@ -111,11 +114,13 @@ impl Asking {
     }
 }
 
-/// What HyperMe says of a recording that could not go on or could not start, as a title and a line;
-/// `None` for one that ended as it should.
+/// What HyperMe says of a recording that could not go on or could not start, or that it closed
+/// because nobody was heard (R-53), as a title and a line; `None` for one that ended as it should.
 pub fn notice(ended: &Ended) -> Option<(&'static str, &'static str)> {
-    let Why::Fault(fault) = ended.why else {
-        return None;
+    let fault = match ended.why {
+        Why::Fault(fault) => fault,
+        Why::NobodyHeard => return Some(("Recording stopped", NOBODY_HEARD)),
+        _ => return None,
     };
     let title = match ended.meeting {
         Some(_) => "Recording stopped",
@@ -719,6 +724,18 @@ mod tests {
         let not_begun = notice(&ended(None, no_sign));
         assert_eq!(not_begun, Some(("Nothing was recorded", line)));
         assert_eq!(notice(&ended(Some("a"), Why::Stopped)), None);
+    }
+
+    /// AC-37, R-53: a start with nobody that HyperMe closed by itself says why, and that it is kept.
+    #[test]
+    fn a_start_with_nobody_says_why_it_closed() {
+        let ended = Ended {
+            meeting: Some(id("a")),
+            why: Why::NobodyHeard,
+        };
+        let (title, line) = notice(&ended).unwrap();
+        assert_eq!(title, "Recording stopped");
+        assert!(line.contains("Nobody was heard") && line.contains("kept"));
     }
 
     /// AC-4, R-3: no key is held while the user dictates, nor for 30 seconds after.

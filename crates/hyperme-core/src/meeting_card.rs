@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crate::config::{Config, ProviderEntry, Task, on_this_mac};
 use crate::lang::Lang;
-use crate::meeting::Side;
+use crate::meeting::{NOTICE_KEEPS_GOING, Side};
 use crate::meeting_recorder::Hears;
 use crate::meeting_store::{MeetingCleanup, NewMeeting, Service, StartedBy};
 
@@ -310,7 +310,10 @@ pub fn nobody_yet(left: Duration) -> Question {
     let s = if minutes == 1 { "" } else { "s" };
     Question {
         text: format!("I haven't heard anyone yet. I'll stop in {minutes} minute{s}"),
-        buttons: &[Press::StopNow],
+        buttons: match NOTICE_KEEPS_GOING {
+            true => &[Press::StopNow, Press::KeepGoing],
+            false => &[Press::StopNow],
+        },
     }
 }
 
@@ -651,7 +654,7 @@ mod tests {
     }
 
     /// AC-6, AC-37: the cards that end a recording say how long is left, never that it is over
-    /// while it goes on, and only the notice has no "Keep going".
+    /// while it goes on, and each can be answered with "Keep going" (the notice too: OPEN 3).
     #[test]
     fn the_cards_that_stop_a_recording() {
         let seconds = Duration::from_secs;
@@ -675,7 +678,7 @@ mod tests {
         let both = [Press::StopNow, Press::KeepGoing];
         assert_eq!(call_ended(seconds(30)).buttons, both);
         assert_eq!(still_there(seconds(30)).buttons, both);
-        assert_eq!(nobody_yet(seconds(180)).buttons, [Press::StopNow]);
+        assert_eq!(nobody_yet(seconds(180)).buttons, both);
     }
 
     /// AC-5: the time on the sign.
