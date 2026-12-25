@@ -348,7 +348,7 @@ fn a_deep_task_has_no_way_round_the_record() {
     assert_eq!(run.matches("look(").count(), 3);
     // The mail is read inside it, for the project the card told, and nothing else finds a program.
     assert_eq!(run.matches("as_checked(").count(), 1);
-    let checked = "((program, version), (policy, schema, connector, read, today)) =\n        \
+    let checked = "((program, version), (policy, mut mcp_config, schema, connector, read, today)) =\n        \
                    as_checked(&record, &account, given, project, told, gather).await?;";
     assert!(run.contains(checked));
     assert_eq!(run.matches("find_program(").count(), 1);

@@ -222,9 +222,13 @@ fn a_tool_that_did_not_say_it_only_reads_is_refused() {
         let refused = Decision::Refuse(Refusal::Undeclared);
         assert_eq!(decided(name, false), refused, "{name}");
     }
-    for tool in ["save_page", "delete_page", "sendmail"] {
+    for (tool, refusal) in [
+        ("save_page", Refusal::Write),
+        ("delete_page", Refusal::NeedsPreview),
+        ("sendmail", Refusal::Write),
+    ] {
         let decision = decided(&format!("mcp__notes__{tool}"), true);
-        assert_eq!(decision, Decision::Refuse(Refusal::Write), "{tool}");
+        assert_eq!(decision, Decision::Refuse(refusal), "{tool}");
     }
     for name in ["mcp__my-github__list_issues", "Read"] {
         assert_eq!(decided(name, false), decided(name, true), "{name}");
