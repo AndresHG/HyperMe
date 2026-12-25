@@ -1668,7 +1668,7 @@ meet_choices() { # <app>
     mkdir -p "$(meet_folder m1)"
     echo x > "$(meet_folder m1)/me.wav"
     echo 0 > "$work/sent"
-    printf 'cleanup = "off"\nkeep_sound = "30-days"\n' > "$work/data/config.toml"
+    printf 'cleanup = "off"\nkeep_sound = "30-days"\nmake_notes = true\n' > "$work/data/config.toml"
     saves() { sed "s/^$1 = .*/$1 = \"$2\"/" "$work/data/config.toml" > "$work/toml" && mv "$work/toml" "$work/data/config.toml"; }
     meet_settings() { true; }
     shot() { :; }
@@ -1685,8 +1685,14 @@ meet_choices() { # <app>
     meet_sent() { cat "$work/sent"; }
     meet_traffic() { cat "$work/sent"; }
     meet_quiet() { [ "$(meet_traffic)" = "$1" ]; }
+    meet_tick() {
+      local to=true
+      if meet_in_config make_notes true; then to=false; fi
+      sed "s/^make_notes = .*/make_notes = $to/" "$work/data/config.toml" > "$work/toml" && mv "$work/toml" "$work/data/config.toml"
+    }
     meet_whole() {
-      if grep -q '^cleanup = "cloud"' "$work/data/config.toml" || [ "$app" = sends ]; then echo $(($(cat "$work/sent") + 1)) > "$work/sent"; fi
+      if meet_in_config cleanup cloud && { meet_in_config make_notes true || [ "$app" = always ]; } \
+        || { meet_in_config cleanup off && [ "$app" = sends ]; }; then echo $(($(cat "$work/sent") + 1)) > "$work/sent"; fi
       echo m1
     }
     deletes() { rm -f "$(meet_folder m1)/me.wav"; }
@@ -1711,6 +1717,7 @@ meet_choices() { # <app>
 for case in "well|ok" "forgets|Cloud was not saved" "silent|a limit that is met already does not ask" \
   "eager|sound was deleted before the yes" "early|the limit was saved before the yes" \
   "keeps|1 files of its sound are left" "text|its text went with the sound: ''" \
+  "always|with the notes' switch off something was sent: 1, then 2" \
   "sends|with Off something was sent: 1, then 2"; do
   said=$(meet_choices "${case%%|*}")
   if [ "$said" = "${case#*|}" ]; then pass "#1502: meeting settings, app '${case%%|*}'"; else fail "#1502: meeting settings, app '${case%%|*}' (it said: '$said')"; fi

@@ -6567,8 +6567,8 @@ dictated_words_stay_out_fault() {
 
 # #1502 AC-1, AC-2 (spec 1293, R-27, R-40): the choices in Settings, picked on the page. With Cloud
 # the notes of a meeting are made by themselves. A limit that is met already asks first: until the
-# press nothing is saved and no sound goes; after it the sound goes and the text stays. With Off
-# nothing of the next meeting is sent. Each choice is in config.toml, which the next launch reads.
+# press nothing is saved and no sound goes; after it the sound goes and the text stays. With the notes
+# not made by themselves, and with Off, nothing of the next meeting is sent. Each choice is in config.toml, which the next launch reads.
 MEET_KEEP="Keep the sound"
 MEET_WRITES="Who writes the notes"
 meet_settings() { { home_is_open || open_home home; } && until_n 10 settings_place meetings "!!document.querySelector('#meetings select')"; }
@@ -6576,7 +6576,11 @@ meet_pick() { # <the choice's name> <value>
   [ "$(js home "const e = document.querySelector('#meetings select[aria-label=\"$1\"]');
     if (e) { e.value = '$2'; e.dispatchEvent(new Event('change', { bubbles: true })); } return !!e")" = true ]
 }
-meet_in_config() { grep -Eq "^$1 = \"$2\"" "${data_dir:-$work/data}/config.toml" 2> /dev/null; } # <key> <value>
+meet_tick() { # the switch of the notes, pressed
+  [ "$(js home "const e = document.querySelector('#meetings input[type=checkbox]');
+    if (e && !e.disabled) e.click(); return !!e && !e.disabled")" = true ]
+}
+meet_in_config() { grep -Eq "^$1 = \"?$2\"?\$" "${data_dir:-$work/data}/config.toml" 2> /dev/null; } # <key> <value>
 meet_asks() { [ "$(js home "return !!document.querySelector('#meetings-ask')")" = "$1" ]; } # <true|false>
 meet_no_sound() { [ -d "$(meet_folder)" ] && [ "$(meet_files "$1")" = 0 ]; } # <id>
 meet_whole() { # a meeting with words of both, read and with its steps over. Prints its id, or fails.
@@ -6593,6 +6597,8 @@ the_meeting_settings_are_followed() {
   # As the scenario had them, for the tests after it.
   invoke meet_back settings_set '{"section":"meetings","key":"cleanup","value":"off"}'
   [ "$(answer meet_back)" = '{"ok":null}' ] || why="${why:-the notes could not be put back}"
+  invoke meet_back settings_set '{"section":"meetings","key":"make_notes","value":true}'
+  [ "$(answer meet_back)" = '{"ok":null}' ] || why="${why:-the switch could not be put back}"
   invoke meet_back settings_set '{"section":"meetings","key":"keep_sound","value":"30-days"}'
   [ "$(answer meet_back)" = '{"ok":null}' ] || why="${why:-the limit could not be put back}"
   meet_report the_meeting_settings_are_followed "$why"
@@ -6623,6 +6629,13 @@ the_meeting_settings_are_followed_fault() {
     echo "its text went with the sound: '$(meet_text)'"
     return
   fi
+
+  if ! meet_settings || ! meet_tick || ! until_n 10 meet_in_config make_notes false; then echo "the notes' switch was not saved"; return; fi
+  traffic=$(meet_traffic)
+  meet_whole > /dev/null || { echo "no whole meeting without its notes: $(rig_get /rig/meeting)"; return; }
+  sleep 3
+  meet_quiet "$traffic" || { echo "with the notes' switch off something was sent: $traffic, then $(meet_traffic)"; return; }
+  if ! meet_settings || ! meet_tick || ! until_n 10 meet_in_config make_notes true; then echo "the notes' switch was not saved again"; return; fi
 
   if ! meet_settings || ! meet_pick "$MEET_WRITES" off || ! until_n 10 meet_in_config cleanup off; then
     echo "Off was not saved"
