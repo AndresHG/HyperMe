@@ -48,10 +48,16 @@ const CUT: &str = "!";
 const NOISE: &str = "~";
 const NOISE_LEVEL: i16 = 2_000;
 
+/// A second of silence.
+const HUSH: &str = "_";
+
 /// What one piece of fake sound says: its samples are the bytes of the words.
 fn piece(words: &str) -> Vec<i16> {
     if words == NOISE {
         return vec![NOISE_LEVEL; 15 * 16_000];
+    }
+    if words == HUSH {
+        return vec![0; 16_000];
     }
     words.bytes().map(i16::from).collect()
 }
@@ -96,7 +102,7 @@ impl MeetingReader for Reader {
                 std::future::pending::<()>().await;
             }
             let piece = piece?;
-            if piece.first() == Some(&NOISE_LEVEL) {
+            if matches!(piece.first(), Some(&(NOISE_LEVEL | 0))) {
                 continue;
             }
             let words: String = piece.iter().map(|s| *s as u8 as char).collect();
@@ -432,7 +438,13 @@ async fn a_side_missing_or_silent() {
         [(TurnSide::Me, Had::NoFile), (TurnSide::Them, Had::Words)]
     );
 
+    // A file where nothing was recorded is as no file.
     sound(&[(TurnSide::Me, vec![]), (TurnSide::Them, vec!["Hello"])]);
+    let nothing = place.meeting(Cloud, &[Step::Read]);
+    place.steps.after(&nothing).await.unwrap();
+    assert_eq!(place.sides(&nothing), place.sides(&one));
+
+    sound(&[(TurnSide::Me, vec![HUSH]), (TurnSide::Them, vec!["Hello"])]);
     let quiet = place.meeting(Cloud, &[Step::Read]);
     place.steps.after(&quiet).await.unwrap();
     assert_eq!(place.words(&quiet), [(TurnSide::Them, "Hello".to_owned())]);
@@ -461,11 +473,26 @@ async fn a_side_missing_or_silent() {
     assert!(place.steps.after(&none).await.is_err());
     assert_eq!(place.state(&none, Step::Read), Some(Failed));
 
-    sound(&[(TurnSide::Me, vec![]), (TurnSide::Them, vec![])]);
-    let silent = place.whole();
-    place.steps.after(&silent).await.unwrap();
-    assert_eq!(place.state(&silent, Step::Read), Some(Empty));
-    assert_eq!(place.state(&silent, Step::Notes), Some(Empty));
+    // One side silent and the other not there: nobody can say that nobody spoke.
+    for half in [
+        vec![(TurnSide::Me, vec![HUSH])],
+        vec![(TurnSide::Me, vec![HUSH]), (TurnSide::Them, vec![])],
+    ] {
+        sound(&half);
+        let half = place.whole();
+        assert!(place.steps.after(&half).await.is_err());
+        assert_eq!(place.state(&half, Step::Read), Some(Failed));
+        assert!(place.not_read(&half).is_some());
+    }
+
+    // Both silent, or both with nothing in them, as when it was stopped at once.
+    for all in [vec![HUSH], vec![]] {
+        sound(&[(TurnSide::Me, all.clone()), (TurnSide::Them, all)]);
+        let silent = place.whole();
+        place.steps.after(&silent).await.unwrap();
+        assert_eq!(place.state(&silent, Step::Read), Some(Empty));
+        assert_eq!(place.state(&silent, Step::Notes), Some(Empty));
+    }
     assert!(place.asked().is_empty());
 }
 

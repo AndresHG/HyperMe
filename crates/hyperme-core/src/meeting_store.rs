@@ -174,7 +174,7 @@ pub enum Had {
     Silence,
     /// Sound that is not silence, and nobody heard: noise, music or another language.
     SoundNoWords,
-    /// Its sound is not there.
+    /// Its sound is not there: no file, or one where nothing was recorded.
     NoFile,
 }
 

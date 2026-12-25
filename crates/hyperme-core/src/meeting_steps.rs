@@ -365,7 +365,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
 
     /// What each side it should have had, and the turns of all of them, one side at a time.
     async fn hear(&self, meeting: &Meeting) -> Result<(Vec<ReadSide>, Vec<NewTurn>), Error> {
-        let (mut turns, mut sides) = (vec![], vec![]);
+        let (mut turns, mut sides, mut missing) = (vec![], vec![], false);
         let expected = meeting.start.started_by.sides();
         // All three are looked for: sound that nobody expected is not left out.
         for side in [TurnSide::Me, TurnSide::Them, TurnSide::Room] {
@@ -374,6 +374,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
                     continue;
                 }
                 tracing::warn!("a side of a meeting has no sound: {side:?}");
+                missing = true;
                 let had = Had::NoFile;
                 sides.push(ReadSide { side, had });
                 continue;
@@ -391,10 +392,12 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             };
             let language = &meeting.start.language;
             let read = meeting_reader::read_side(&*self.reader, language, sound, &mut keep).await?;
-            let had = match (read.words, read.sounds) {
-                (true, _) => Had::Words,
-                (false, true) => Had::SoundNoWords,
-                (false, false) => Had::Silence,
+            let had = match read {
+                read if read.words => Had::Words,
+                read if read.sounds => Had::SoundNoWords,
+                read if read.any => Had::Silence,
+                // Nothing was recorded, as after a permission question nobody answered.
+                _ => Had::NoFile,
             };
             if had == Had::SoundNoWords {
                 tracing::warn!("a side of a meeting has sound and no words: {side:?}");
@@ -402,15 +405,16 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             sides.push(ReadSide { side, had });
         }
         let any = |had: Had| sides.iter().any(|side: &ReadSide| side.had == had);
-        // Not an empty reading, which would say that nobody spoke.
-        if sides.iter().all(|side| side.had == Had::NoFile) {
-            return Err(failed("the meeting has no sound"));
-        }
         // Speech read in another language can give no words at all.
         if any(Had::SoundNoWords) && !any(Had::Words) {
             return Err(failed(
                 "there is sound and no words: the language may be another",
             ));
+        }
+        // Not an empty reading, which would say that nobody spoke, and offer to delete it. It is
+        // one when every side has its file and nothing in it: the recording was very short.
+        if any(Had::NoFile) && !any(Had::Words) && (missing || any(Had::Silence)) {
+            return Err(failed("a side has no sound, and nobody was heard"));
         }
         Ok((sides, turns))
     }

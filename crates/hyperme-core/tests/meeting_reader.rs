@@ -148,6 +148,7 @@ async fn a_reading_that_is_not_whole_is_an_error() {
     }
     let (side, all) = read(Way::Whole, sound(20, 2_000)).await;
     let whole = Side {
+        any: true,
         words: true,
         sounds: true,
     };
@@ -173,15 +174,17 @@ async fn a_sound_that_breaks_off_is_an_error() {
 /// does not even need a reader. Sound with no words says that it is not silence.
 #[tokio::test(start_paused = true)]
 async fn silence_is_not_a_failure() {
-    assert_eq!(
-        read(Way::Nobody, sound(600, 20)).await.0,
-        Ok(Side::default())
-    );
+    let silence = Side {
+        any: true,
+        ..Side::default()
+    };
+    assert_eq!(read(Way::Nobody, sound(600, 20)).await.0, Ok(silence));
     assert_eq!(
         read(Way::NeverEnds, sound(0, 0)).await.0,
         Ok(Side::default())
     );
     let noise = Side {
+        any: true,
         words: false,
         sounds: true,
     };

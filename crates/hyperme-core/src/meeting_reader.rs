@@ -36,6 +36,8 @@ const LOUD_BLOCKS: u32 = 100;
 /// What a side that was read to its end had.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Side {
+    /// It has sound at all, silence included.
+    pub any: bool,
     /// Somebody was heard.
     pub words: bool,
     /// It has sound that is not silence. The level cannot tell speech from keys or music
@@ -80,6 +82,7 @@ pub async fn read_side<R: MeetingReader>(
         return Err(failed("ended with words it had not settled"));
     }
     Ok(Side {
+        any: meter.samples > 0,
         words,
         sounds: meter.loud >= LOUD_BLOCKS,
     })
