@@ -1205,3 +1205,22 @@ fn the_place_in_a_page_is_a_number() {
     assert_eq!(with(json!(100)), Decision::Allow);
     assert_eq!(with(json!("words")), Decision::Refuse(Refusal::Unreadable));
 }
+
+/// O-10: a link in a file is not one the web returned.
+#[test]
+fn only_the_web_returns_links() {
+    let mut seen = Seen::default();
+    answer(&mut seen, "Read", LINK);
+    assert!(!seen.web_link(LINK));
+    answer(&mut seen, "WebSearch", LINK);
+    assert!(seen.web_link(LINK));
+}
+
+/// R-37: a debug line counts what was read, and says no more.
+#[test]
+fn a_debug_line_only_counts() {
+    assert_eq!(
+        format!("{:?}", Seen::default()),
+        "Seen { read: 0, bytes: 0, waiting: 0, .. }"
+    );
+}
