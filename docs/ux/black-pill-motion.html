@@ -29,7 +29,7 @@
   .name { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 10px 0 0; } .name span { font-size: 14px; color: var(--violet); font-weight: 600; }
   .scroll { overflow-x: auto; } .strip { display: grid; grid-template-columns: repeat(7, minmax(118px, 1fr)); gap: 6px; margin: 6px 0 18px; } .strip small { display: block; text-align: center; color: var(--ink2); }
   table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 15px; } th, td { text-align: left; vertical-align: top; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); } th:first-child, td:first-child { font-weight: 600; width: 128px; }
-  @media (max-width: 720px) { .grid { grid-template-columns: 1fr 1fr; gap: 18px 12px; } .name { display: block; } .name span { display: block; } .bar { flex-wrap: nowrap; } .bar button { flex: 1 1 auto; padding: 0 6px; font-size: 14px; white-space: nowrap; } table { min-width: 0; } thead { display: none; } tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); } td, td:first-child { display: block; width: auto; border: 0; padding: 2px 0; } td[data-l]::before { content: attr(data-l) ': '; color: var(--ink2); } }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr 1fr; gap: 18px 12px; } .name { display: block; } .name span { display: block; } .bar { flex-wrap: nowrap; } .bar button { flex: 1 1 0; padding: 0 4px; font-size: 14px; white-space: nowrap; } .bar #hold { flex-grow: 1.2; } table { min-width: 0; } thead { display: none; } tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); } td, td:first-child { display: block; width: auto; border: 0; padding: 2px 0; } td[data-l]::before { content: attr(data-l) ': '; color: var(--ink2); } }
 </style>
 </head>
 <body>
@@ -59,9 +59,9 @@
 <main>
   <h1 data-t="title"></h1>
   <p data-t="lead"></p>
-  <div class="row" style="margin-top:14px"><button id="loop" aria-pressed="true" data-t="loop"></button><button id="slow" aria-pressed="false" data-t="slow"></button><button id="long" aria-pressed="false" data-t="long"></button><button id="desk" aria-pressed="false" data-t="desk"></button><button id="edge" aria-pressed="false" data-t="edge"></button><button id="narrow" aria-pressed="false" data-t="narrow"></button><button id="reduce" aria-pressed="false" data-t="reduce"></button></div>
   <div class="bar row"><button id="hold" data-t="hold"></button><button id="free" data-t="free"></button><button id="tap" data-t="tap"></button></div>
   <div class="grid" id="live"></div>
+  <div class="row" style="margin-top:24px"><button id="loop" aria-pressed="true" data-t="loop"></button><button id="slow" aria-pressed="false" data-t="slow"></button><button id="long" aria-pressed="false" data-t="long"></button><button id="desk" aria-pressed="false" data-t="desk"></button><button id="edge" aria-pressed="false" data-t="edge"></button><button id="narrow" aria-pressed="false" data-t="narrow"></button><button id="reduce" aria-pressed="false" data-t="reduce"></button></div>
   <h2 data-t="framesT"></h2><p class="muted" data-t="framesP"></p><div id="frames"></div>
   <h2 data-t="costT"></h2><p class="muted" data-t="costP"></p><div class="scroll"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
   <h2 data-t="sameT"></h2><p data-t="sameP"></p>
@@ -168,11 +168,11 @@
       if (dir === 0) op = u;
       if (dir === 1) R = { x: lerp(body.x, F.x, u), y: F.y, w: lerp(body.w, F.w, u), h: 32 }, op = part(u, 0, .3);
       if (dir === 2) R = { x: lerp(visor.x, F.x, u), y: lerp(visor.y, F.y, u), w: lerp(visor.w, F.w, u), h: lerp(24, 32, u) }, op = part(u, 0, .2);
-      if (dir === 3) { const a = part(u, 0, .55), b = part(u, .3, 1); shown = b; R = { x: F.x, y: F.y, w: lerp(36, F.w, b), h: 32 }; op = part(u, .3, .42);
+      if (dir === 3) { const a = part(u, 0, .55), b = part(u, .3, 1); shown = b; R = { x: F.x, y: F.y, w: lerp(36, F.w, b), h: 32 }; op = part(u, .2, .4);
         dot = { x: lerp(home.x, seat.x, a), y: lerp(home.y, seat.y, a * a) }; dotR = lerp(4.8, 4, a); }
       this.p.style.display = u > 0 && op > 0 ? '' : 'none'; this.p.style.opacity = op; this.p.setAttribute('transform', dir === 2 ? `rotate(${V.tilt * (1 - u)} ${R.x + R.w / 2} ${R.y + R.h / 2})` : '');
       const box = { x: R.x, y: R.y, width: R.w, height: R.h, rx: R.h / 2 }; set(this.cap, box); set(this.cl, box); set(this.sh, { ...box, y: R.y + 2.5 });
-      this.h.style.opacity = dir === 0 ? 1 - u : 1 - part(u, 0, dir === 3 ? .4 : .8);
+      this.h.style.opacity = dir === 0 ? 1 - u : 1 - part(u, 0, dir === 3 ? .55 : .8);
       this.bs.forEach((b, i) => {
         if (i >= n) { b.style.display = 'none'; return; } b.style.display = '';
         const out = Math.abs(i - mid), lv = dir === 3 ? levels[i] : (dir === 2 ? soft : levels)[Math.round(out)], env = dir === 3 ? .85 : .55 + .45 * Math.cos((i - mid) / (mid + 1) * Math.PI / 2);
@@ -180,7 +180,7 @@
         if (dir === 1) { const r = part(u, .12 + out * .1, .5 + out * .1); h *= r; o = r; }
         if (dir === 2) { if (out === 1) { const e = eyeAt(kind, i < mid ? -1 : 1); x = mx + lerp(e.x, (i - mid) * 6, u); y = lerp(visor.y + 12 + e.y, y, u); w = lerp(5.6, 3, u); h = lerp(8.8, h, u); fill = mix(IRIS, WHITE, u); } else { const r = part(u, .3 + out * .08, .6 + out * .08); h *= r; o = r; } }
         if (dir === 3) { const r = part(R.x + R.w - x, 2, 14) * part(u, .5, .75); h *= r; o = r; }
-        set(b, { x: x - w / 2, y: y - Math.max(h, .1) / 2, width: w, height: Math.max(h, .1), rx: Math.min(w, h) / 2, fill }); b.style.opacity = o;
+        w = Math.min(w, Math.max(h, .1)); set(b, { x: x - w / 2, y: y - Math.max(h, .1) / 2, width: w, height: Math.max(h, .1), rx: Math.min(w, h) / 2, fill }); b.style.opacity = o;
       });
       // The red dot of the pill, and Hyper's own: one dot where the way joins them, two that cross-fade where it does not.
       const go = part(f, 0, .5), k = 1 + .3 * beat * (dir === 3 ? u : 0);

@@ -69,7 +69,7 @@ refreshes only when the window is placed.
 
 | | CPU while dictating | CPU idle | Main risk |
 | --- | --- | --- | --- |
-| 0 | Not measured for the black pill. Today's glass pill: 0.712% (`docs/results/2026-12-05-hyper-gate-96.md`) | Adds nothing: no window, animation or timer of the pill. Hyper himself: 0.112% | Lowest |
+| 0 | Not measured for the black pill. Today's glass pill: 0.712% (`docs/results/2026-12-05-hyper-gate-96.md`) | Adds nothing: no window, animation or timer of the pill. Hyper alive: 0.062% the app alone, 0.112% all its processes | Lowest |
 | 1 | Expected as 0: 11 bars, 30 times a second | Adds nothing | macOS's window shadow may lag while the capsule opens (2 and 3 too) |
 | 2 | Expected as 0; one more sum for each level | Adds nothing | The visor and eyes must match Hyper's to the point at the change-over |
 | 3 | Expected slightly above 0: 12 layers instead of 11 | Adds nothing | The dot crosses from Hyper's window to the pill's; at the screen's edge its seat is outside Hyper's window |
@@ -87,6 +87,8 @@ two windows on a real Mac. Pictures of every state, made on Linux in WebKit: [`d
 **Design gate** (25 December 2026, clean context, on the first version): DIFFERS, six things to fix before the owner sees it, all
 fixed here: the eyes and visor missed Hyper's lean on the way back; at an edge an eye ran into a bar; the first direction left a black band
 over his face; the fade was called today's; costs were told unevenly; the visor's bars were described wrongly.
+Second pass: WITHIN THE DESIGN SYSTEM, for showing the page. The dot stays the thinnest in the middle of its change; if he picks it,
+its spec settles that.
 
 ## Left out
 
