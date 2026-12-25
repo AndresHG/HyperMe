@@ -239,6 +239,9 @@ async fn a_read() {
         );
         assert!(model.seen.lock().unwrap().contains("signs the offer today"));
         assert_eq!(home.page().contains("signs the offer"), direct);
+        // Nor is the folder read for it: with nothing new, it may even be away.
+        let folder = home.root.join("kb");
+        std::fs::rename(&folder, folder.with_extension("away")).unwrap();
         let read = home.learning(&model).read(&mail(&["m1"]), &user, AT).await;
         assert_eq!(read.unwrap(), Outcome::Nothing(No::NothingNew));
         assert_eq!(model.asked.load(Ordering::Relaxed), 1);

@@ -239,10 +239,11 @@ impl<M: LanguageModel + Sync, P: Place> Learning<'_, M, P> {
         if allows.show_first(source.kind, &source.id).is_none() {
             return Ok(Err(Outcome::Off));
         }
-        if allows.busy() {
-            return Ok(Err(Outcome::Busy));
-        }
+        // Said before the folder is read: most sources are looked at again with nothing new in them.
         let read = store.pieces(source.kind, &source.id)?;
+        if source.pieces.iter().all(|piece| read.contains(&piece.id)) {
+            return Ok(Err(Outcome::Nothing(No::NothingNew)));
+        }
         let waiting = waiting(store)?;
         let struck = folder.struck()?;
         let now = Folder::read(folder)?;
@@ -259,6 +260,10 @@ impl<M: LanguageModel + Sync, P: Place> Learning<'_, M, P> {
         }
         if store.tries(&ask.read)? >= TRIES {
             return Ok(Err(Outcome::GaveUp));
+        }
+        // Not sooner: when nothing is left, there is nothing to come back for.
+        if allows.busy() {
+            return Ok(Err(Outcome::Busy));
         }
         // No token is shorter than a byte.
         let sent = [

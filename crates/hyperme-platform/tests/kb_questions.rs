@@ -9,14 +9,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hyperme_core::config::{FromQuestions, ReasoningWire, ResolvedTask, Retention};
-use hyperme_core::knowledge::change::{Change, SourceKind, Struck};
+use hyperme_core::knowledge::change::{Change, PageEdit, SourceKind, Struck};
 use hyperme_core::knowledge::fact::fingerprint;
 use hyperme_core::knowledge::intake::{Checked, TOOL};
+use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
 use hyperme_core::llm::{End, Event, LanguageModel, Request};
 use hyperme_core::schedule::Zone;
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::history::{ChatSettings, HistorySettings, MailRef, SqliteHistory};
-use hyperme_platform::learning::{Home, Place};
+use hyperme_platform::learning::Home;
 use hyperme_platform::questions::{App, drop_gone, look, run};
 use kb_home::{AT, TEXT, home};
 use serde_json::{Value, json};
@@ -55,6 +56,8 @@ struct Inner {
     /// Seconds until it connects.
     slow: AtomicU64,
     looks: AtomicU32,
+    /// Which models were made ready.
+    models: Mutex<Vec<String>>,
 }
 
 impl Zone for Mac {
@@ -68,7 +71,8 @@ impl App for Mac {
     fn on(&self) -> Option<FromQuestions> {
         self.0.on.lock().unwrap().clone()
     }
-    fn model(&self, _: &FromQuestions) -> Option<Mac> {
+    fn model(&self, on: &FromQuestions) -> Option<Mac> {
+        self.0.models.lock().unwrap().push(on.task.model.clone());
         self.0.looks.fetch_add(1, Ordering::Relaxed);
         Some(self.clone())
     }
@@ -212,6 +216,7 @@ fn mac() -> Mac {
         answering: Mutex::default(),
         slow: AtomicU64::new(0),
         looks: AtomicU32::new(0),
+        models: Mutex::default(),
     }))
 }
 
@@ -334,6 +339,9 @@ async fn when_quiet() {
     mac.later(MINUTE);
     assert_eq!(look(&mac).await, Ok(None));
     assert_eq!(mac.asked().len(), 1);
+    // Nothing is left, so there is nothing to wait for.
+    mac.0.busy.store(true, Ordering::Relaxed);
+    assert_eq!(look(&mac).await, Ok(None));
 
     // Failed three times and then given up; cut off; a key that is refused; a limit reached; busy.
     for (fails, looks) in [
@@ -366,6 +374,35 @@ async fn when_quiet() {
         look(&mac).await.unwrap();
         assert_eq!(mac.asked().len(), reads, "{days}");
     }
+}
+
+/// AC-53 (R-82, R-83): a provider or a limit that the user changes while one chat is read is the next
+/// one's, and what was about to go to the provider before does not.
+#[tokio::test]
+async fn settings_changed() {
+    let change = |mac: &Mac, with: fn(&mut FromQuestions)| {
+        with(mac.0.on.lock().unwrap().as_mut().unwrap());
+    };
+    let other: fn(&mut FromQuestions) = |on| on.task.model = "other".into();
+    let less: fn(&mut FromQuestions) = |on| on.month_usd = 0.000_001;
+    for (with, asked) in [(other, 2), (less, 1)] {
+        let mac = mac();
+        mac.asks(LEADS);
+        mac.asks(RUNS);
+        *mac.0.answering.lock().unwrap() = Some(Box::new(move |mac: &Mac| change(mac, with)));
+        assert_eq!(look(&mac).await, Ok(None));
+        assert_eq!(mac.asked().len(), asked);
+        // The first is paid for, so it is kept.
+        assert_eq!(mac.waiting().len(), asked);
+        assert_eq!(mac.0.models.lock().unwrap().len(), 2);
+    }
+    let mac = mac();
+    mac.asks(LEADS);
+    *mac.0.connecting.lock().unwrap() = Some(Box::new(move |mac: &Mac| change(mac, other)));
+    assert_eq!(look(&mac).await, Ok(TEN));
+    assert!(mac.asked().is_empty());
+    assert_eq!(look(&mac).await, Ok(None));
+    assert_eq!(*mac.0.models.lock().unwrap(), ["invented", "other"]);
 }
 
 /// AC-53 (R-85): one look ten minutes after the start, then none until there is a reason.
@@ -444,7 +481,29 @@ async fn the_folder_is_free() {
             struck: vec![struck],
             ..Change::default()
         };
-        mac.0.home.folder().commit(&change).unwrap();
+        let mut folder = mac.0.home.folder();
+        folder.commit(&change).unwrap();
+        // Told and undone.
+        let line = PageEdit {
+            page: "acme".into(),
+            path: "organisations/Acme.md".into(),
+            edit: LineEdit {
+                fact: "f8d1x0m4rt".into(),
+                from: None,
+                to: Some(Placed {
+                    section: Section::Now,
+                    line: "- has a new office (2026-03-03) ^f8d1x0m4rt".into(),
+                }),
+            },
+        };
+        let told = Change {
+            id: "c2".into(),
+            at: AT.into(),
+            edits: vec![line],
+            ..Change::default()
+        };
+        folder.commit(&told).unwrap();
+        assert!(folder.undo("c2", "c3", AT).unwrap().is_some());
     }));
     look(&mac).await.unwrap();
     assert_eq!(mac.asked().len(), 1);

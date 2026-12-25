@@ -77,21 +77,20 @@ enum Next {
 fn next(outcome: Outcome) -> Next {
     match outcome {
         Outcome::Read { more: true, .. } | Outcome::Nothing(No::NobodyKnown) => Next::Now,
-        Outcome::Failed => Next::Later,
+        // Off, or the question deleted meanwhile: the chat may have others.
+        Outcome::Failed | Outcome::Off => Next::Later,
         Outcome::Busy => Next::Stop(Some(QUIET)),
         Outcome::Limit | Outcome::Refused(_) => Next::Stop(None),
-        Outcome::Off
-        | Outcome::Nothing(_)
-        | Outcome::CutOff
-        | Outcome::GaveUp
-        | Outcome::Read { .. } => Next::Done,
+        Outcome::Nothing(_) | Outcome::CutOff | Outcome::GaveUp | Outcome::Read { .. } => {
+            Next::Done
+        }
     }
 }
 
 /// Reads what is new in the chats that are quiet, and says when to look again, if there is a reason to.
 pub async fn look(app: &impl App) -> Result<Option<Duration>, String> {
     drop_gone(app)?;
-    let Some(on) = app.on() else {
+    let Some(mut on) = app.on() else {
         return Ok(None);
     };
     let Some(home) = app.home() else {
@@ -115,27 +114,25 @@ pub async fn look(app: &impl App) -> Result<Option<Duration>, String> {
     // What a stop left to save.
     home.turn(|store, folder| store.finish(folder, &rfc3339(app)))
         .map_err(|error| error.to_string())?;
-    let Some(model) = app.model(&on) else {
+    let Some(mut model) = app.model(&on) else {
         return Ok(None);
-    };
-    #[expect(clippy::cast_possible_truncation, reason = "a sum of money")]
-    let month = (on.month_usd * 1e6) as i64;
-    let learning = Learning {
-        model: &model,
-        reasoning: on.reasoning.clone(),
-        price: Price {
-            input: on.price.0,
-            output: on.price.1,
-        },
-        limits: Limits {
-            month,
-            reads_a_day: on.reads_a_day,
-        },
-        place: &home,
     };
     for thread in quiet.into_iter().rev() {
         while let Some(source) = source(app, thread)? {
-            let outcome = learning.read(&source, &Asked(app), &rfc3339(app)).await;
+            // The user may have changed them during the read before.
+            match app.on() {
+                Some(now) if now == on => {}
+                Some(now) => {
+                    let Some(other) = app.model(&now) else {
+                        return Ok(None);
+                    };
+                    (on, model) = (now, other);
+                }
+                None => return Ok(None),
+            }
+            let asked = Asked { app, on: &on };
+            let learning = learning(&on, &model, &home);
+            let outcome = learning.read(&source, &asked, &rfc3339(app)).await;
             let outcome = outcome.map_err(|error| error.to_string())?;
             tracing::debug!("a chat was looked at: {outcome:?}");
             match next(outcome) {
@@ -150,6 +147,24 @@ pub async fn look(app: &impl App) -> Result<Option<Duration>, String> {
         }
     }
     Ok(again)
+}
+
+fn learning<'a, M, P>(on: &FromQuestions, model: &'a M, place: &'a P) -> Learning<'a, M, P> {
+    #[expect(clippy::cast_possible_truncation, reason = "a sum of money")]
+    let month = (on.month_usd * 1e6) as i64;
+    Learning {
+        model,
+        reasoning: on.reasoning.clone(),
+        price: Price {
+            input: on.price.0,
+            output: on.price.1,
+        },
+        limits: Limits {
+            month,
+            reads_a_day: on.reads_a_day,
+        },
+        place,
+    }
 }
 
 /// Takes away what waits from chats that are gone or no longer kept, whether the switch is on or not
@@ -177,16 +192,20 @@ pub fn drop_gone(app: &impl App) -> Result<(), String> {
 }
 
 /// What the user allows of their questions. Each fact is shown first, whatever else is set (R-89).
-struct Asked<'a, A>(&'a A);
+struct Asked<'a, A> {
+    app: &'a A,
+    /// What the read began with.
+    on: &'a FromQuestions,
+}
 
 impl<A: App> Allows for Asked<'_, A> {
     fn show_first(&self, kind: SourceKind, _: &str) -> Option<bool> {
-        (kind == SourceKind::Question && self.0.on().is_some()).then_some(true)
+        (kind == SourceKind::Question && self.app.on().is_some()).then_some(true)
     }
 
     fn still_has(&self, _: SourceKind, id: &str, pieces: &[&str]) -> bool {
         let thread = id.split('-').next().and_then(|n| n.parse().ok());
-        let now = thread.and_then(|thread| source(self.0, thread).ok().flatten());
+        let now = thread.and_then(|thread| source(self.app, thread).ok().flatten());
         now.is_some_and(|now| {
             now.id == id
                 && pieces
@@ -195,8 +214,10 @@ impl<A: App> Allows for Asked<'_, A> {
         })
     }
 
+    /// Also when the user has just named another provider or another limit: this read would still go to
+    /// the one before.
     fn busy(&self) -> bool {
-        self.0.busy()
+        self.app.busy() || self.app.on().as_ref() != Some(self.on)
     }
 }
 

@@ -53,7 +53,7 @@ impl Config {
         let price = |usd: Option<f64>| usd.filter(|usd| usd.is_finite() && *usd >= 0.0);
         let protocol = self.provider(provider)?.protocol;
         Some(FromQuestions {
-            since_ms: since.unix_timestamp() * 1000,
+            since_ms: i64::try_from(since.unix_timestamp_nanos().div_euclid(1_000_000)).ok()?,
             task: ResolvedTask {
                 provider: provider.clone(),
                 model: model.clone(),

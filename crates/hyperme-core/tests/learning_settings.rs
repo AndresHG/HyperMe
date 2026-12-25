@@ -57,6 +57,10 @@ fn off_until_all_is_said() {
         assert_eq!(config.learns_from_questions(), None, "{from} -> {to}");
     }
 
+    let half = parse(&ALL.replace(":00+01", ":00.5+01")).unwrap();
+    let half = half.learns_from_questions().unwrap();
+    assert_eq!(half.since_ms, 1_798_189_200_500);
+
     let fewer = ALL.replace("month_usd = 5", "month_usd = 2.5\nreads_a_day = 3");
     let on = parse(&fewer).unwrap().learns_from_questions().unwrap();
     assert_eq!((on.month_usd, on.reads_a_day), (2.5, 3));
