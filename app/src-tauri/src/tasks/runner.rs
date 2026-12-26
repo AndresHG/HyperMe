@@ -29,12 +29,8 @@ pub trait Ui: Send + Sync {
     /// The morning card, built now. `update` is true when a sync filled in a card already
     /// shown today (R-18); the view replaces it only if it is still on screen.
     fn morning(&self, card: &MorningCard, update: bool);
-    /// A nudge before a meeting or at a due time (R-22), by its alert's key
-    /// (`hyperme_core::alerts`), so the card knows what it is about (spec 391, R-31, R-53).
-    fn nudge(&self, id: &str, card: &crate::pill::AlertView);
-    /// The nudge `id` no longer applies: its card leaves the screen, with no mark (spec 1291,
-    /// R-16).
-    fn gone(&self, id: &str);
+    /// What the alert shows may have changed (spec 1291, section 5): it is worked out again.
+    fn alerts(&self);
     /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
     fn sync_ended(&self, _job: &str) {}
 }
@@ -318,11 +314,9 @@ impl Drop for Beside {
 
 impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U> {
     async fn plan_alerts(&mut self) -> Vec<hyperme_core::scheduler::Nudge> {
-        let planned = self.alerts.plan(&self.clock);
-        for key in &planned.gone {
-            self.ui.gone(key);
-        }
-        planned.nudges
+        let nudges = self.alerts.plan(&self.clock);
+        self.ui.alerts();
+        nudges
     }
 
     async fn run(&mut self, job: &Job) -> Result<(), String> {
@@ -347,12 +341,8 @@ impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U
             }
             JobKind::Nudge => {
                 // The rows as they are now: it may have been answered, or its task done.
-                for key in &self.alerts.plan(&self.clock).gone {
-                    self.ui.gone(key);
-                }
-                if let Some(card) = self.alerts.rise(&job.name, &self.clock) {
-                    self.ui.nudge(&job.name, &card);
-                }
+                self.alerts.plan(&self.clock);
+                self.ui.alerts();
             }
             // The evening card and prompt jobs are later slices; a sync goes through `sync`.
             JobKind::Evening | JobKind::Prompt | JobKind::Sync(_) => {}

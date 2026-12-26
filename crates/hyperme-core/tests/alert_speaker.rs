@@ -1,0 +1,532 @@
+//! Spec 1291, slice 2c: when the alert shows, when it goes, and what is let go or marked. The rules
+//! run here against a pretend screen that does what the app does with each answer. The costly
+//! failure is a reminder that never speaks. Tests cite `specs/1291-alerts/spec.md`.
+
+use std::time::{Duration, Instant};
+
+use hyperme_core::alerts::{
+    Conditions, Input, Now, Place, Row, Speaker, State, about, close, joins, reconcile, wanted,
+    words,
+};
+use hyperme_core::schedule::Zone;
+use hyperme_core::sync::Meeting;
+use hyperme_core::tasks::{DayRules, Due, Reminder, Source, Status, Task, TaskId};
+use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset};
+
+struct Utc;
+
+impl Zone for Utc {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        UtcOffset::UTC
+    }
+}
+
+fn day() -> Date {
+    Date::from_calendar_date(2026, Month::November, 27).unwrap()
+}
+
+fn at(h: u8, m: u8) -> UtcDateTime {
+    UtcDateTime::new(day(), Time::from_hms(h, m, 0).unwrap())
+}
+
+fn todo(id: TaskId, title: &str, due: Option<(u8, u8)>) -> Task {
+    Task {
+        id,
+        title: title.into(),
+        notes: None,
+        status: Status::Open,
+        day: None,
+        due: due.map(|(h, m)| Due {
+            date: day(),
+            time: Some(Time::from_hms(h, m, 0).unwrap()),
+        }),
+        remind: None,
+        source: Source::HyperMe,
+        created_at: 0,
+        arrived_day: day(),
+        rolled: 0,
+        finished_at: None,
+        blocked_by: Vec::new(),
+        check_date: false,
+    }
+}
+
+/// A to-do put off until `h:m`.
+fn put_off(id: TaskId, title: &str, h: u8, m: u8) -> Task {
+    let mut task = todo(id, title, None);
+    let hour = Time::from_hms(h, m, 0).unwrap();
+    let reminder = Reminder::on(day(), Some(hour), &Utc);
+    let change = task.put_off(reminder, at(8, 0), &Utc, &DayRules::default());
+    task.remind = change.expect("still ahead").remind.unwrap();
+    task
+}
+
+fn meeting(id: &str, title: &str, start: UtcDateTime) -> Meeting {
+    Meeting {
+        id: id.into(),
+        title: title.into(),
+        start,
+        end: start + SignedDuration::minutes(30),
+        account: "google:work".into(),
+        url: Some("https://meet.example/x".into()),
+        popups: Vec::new(),
+    }
+}
+
+/// The app and its screen, as far as the alert goes.
+struct Mac {
+    speaker: Speaker,
+    rows: Vec<Row>,
+    tasks: Vec<Task>,
+    meetings: Vec<Meeting>,
+    conditions: Conditions,
+    now: UtcDateTime,
+    instant: Instant,
+    input: Input,
+    /// What the alert on screen names, and whether it takes clicks only.
+    up: Vec<String>,
+    clicks: bool,
+    while_away: bool,
+    /// Its words, and what a Join of it answers.
+    says: Option<hyperme_core::alerts::Words>,
+    joins: Vec<String>,
+    marks: Vec<String>,
+    /// The moments that asked for a mark as they waited.
+    asked: Vec<String>,
+    again: Option<Duration>,
+}
+
+impl Mac {
+    /// Planned at `from`, with somebody at the Mac.
+    fn new(tasks: Vec<Task>, meetings: Vec<Meeting>, from: UtcDateTime) -> Mac {
+        let mut mac = Mac {
+            speaker: Speaker::default(),
+            rows: Vec::new(),
+            tasks,
+            meetings,
+            conditions: Conditions::default(),
+            now: from,
+            instant: Instant::now(),
+            input: Input::default(),
+            up: Vec::new(),
+            clicks: false,
+            while_away: false,
+            says: None,
+            joins: Vec::new(),
+            marks: Vec::new(),
+            asked: Vec::new(),
+            again: None,
+        };
+        mac.ask();
+        mac
+    }
+
+    fn ask(&mut self) {
+        let wanted = wanted(&self.tasks, &self.meetings, &self.rows, &Utc);
+        self.rows = reconcile(&self.rows, &wanted, self.now);
+        let open =
+            |key: &String| (self.rows.iter()).any(|r| r.key == *key && r.state == State::Open);
+        self.asked.retain(open);
+        // Again until nothing changes, as the app does after each show.
+        for _ in 0..4 {
+            let now = Now {
+                conditions: self.conditions,
+                at: self.now,
+                instant: self.instant,
+                input: self.input,
+            };
+            let said = (self.speaker).say(&self.rows, &self.tasks, &self.meetings, &self.up, &now);
+            for key in &said.let_go {
+                self.rows = close(&self.rows, key, State::LetGo, self.now);
+            }
+            // One mark for each to-do, whichever of its moments it is, as the app keeps them.
+            self.marks
+                .retain(|m| !said.unmark.iter().any(|key| about(key) == *m));
+            // A moment asks for its mark once as it waits, however often this is asked.
+            for key in said.mark.iter().filter(|key| !said.let_go.contains(key)) {
+                assert!(!self.asked.contains(key), "{key} was marked twice");
+                self.asked.push(key.clone());
+            }
+            for mark in said.mark.iter().map(|key| about(key)) {
+                if !self.marks.contains(&mark) {
+                    self.marks.push(mark);
+                }
+            }
+            let shown = said.alert.as_ref();
+            self.says = shown.map(|v| words(v, said.while_away, self.now, &Utc));
+            self.joins = shown.map(joins).unwrap_or_default();
+            let keys = said.alert.map(|v| v.keys).unwrap_or_default();
+            (self.clicks, self.while_away, self.again) = (said.clicks, said.while_away, said.again);
+            if std::mem::replace(&mut self.up, keys.clone()) == keys {
+                return;
+            }
+        }
+        panic!("it never settles");
+    }
+
+    /// Time passes with somebody at the Mac, a second at a time, asked only when the app would be.
+    fn wait(&mut self, seconds: u64) {
+        for _ in 0..seconds {
+            self.now += SignedDuration::SECOND;
+            self.instant += Duration::from_secs(1);
+            let came = self.rows.iter().any(|r| r.at == self.now);
+            self.again = (self.again).map(|left| left.saturating_sub(Duration::from_secs(1)));
+            if came || self.again == Some(Duration::ZERO) {
+                self.ask();
+            }
+        }
+    }
+
+    /// The same with nobody there.
+    fn alone(&mut self, seconds: u64) {
+        for _ in 0..seconds {
+            self.input.any += Duration::from_secs(1);
+            self.input.key += Duration::from_secs(1);
+            self.wait(1);
+        }
+    }
+
+    fn set(&mut self, change: impl FnOnce(&mut Conditions)) {
+        change(&mut self.conditions);
+        self.ask();
+    }
+
+    /// The titles the alert names.
+    fn names(&self) -> Vec<&str> {
+        let of = |key: &String| {
+            let task = hyperme_core::alerts::task_of(key);
+            (self.tasks.iter().find(|t| Some(t.id) == task))
+                .map(|t| t.title.as_str())
+                .or_else(|| {
+                    let about = |m: &&Meeting| hyperme_core::alerts::is_about(m, key);
+                    self.meetings.iter().find(about).map(|m| m.title.as_str())
+                })
+                .unwrap()
+        };
+        self.up.iter().map(of).collect()
+    }
+
+    /// Its title and what is under it.
+    fn says(&self) -> (&str, &str) {
+        let words = self.says.as_ref().expect("an alert is up");
+        (&words.title, &words.detail)
+    }
+
+    fn open(&self) -> usize {
+        self.rows.iter().filter(|r| r.state == State::Open).count()
+    }
+}
+
+fn three() -> Vec<Task> {
+    vec![
+        put_off(1, "Call Ana", 9, 0),
+        put_off(2, "Send the budget", 9, 30),
+        todo(3, "Book the ferry", Some((9, 45))),
+    ]
+}
+
+/// AC-6 (R-11, R-6): what came with the lid shut is one alert on return, once, and it has its whole
+/// minute then. Nothing shows, and nothing is let go, before the unlock.
+#[test]
+fn what_came_with_the_lid_shut_speaks_on_return() {
+    let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+    mac.set(|c| c.away = true);
+    // The Mac sleeps: no timer runs. It wakes at 10:00, still locked, for a while.
+    mac.now = at(10, 0);
+    mac.ask();
+    mac.wait(300);
+    assert!(mac.up.is_empty());
+    assert_eq!(mac.open(), 3);
+    mac.set(|c| c.away = false);
+    assert_eq!(
+        mac.names(),
+        ["Call Ana", "Send the budget", "Book the ferry"]
+    );
+    assert_eq!(
+        mac.says(),
+        (
+            "While you were away",
+            "Call Ana 09:00, Send the budget 09:30, and 1 more"
+        )
+    );
+    mac.wait(59);
+    assert_eq!(mac.up.len(), 3);
+    mac.wait(1);
+    assert!(mac.up.is_empty());
+    assert_eq!((mac.open(), mac.marks.len()), (0, 3));
+    mac.wait(3600);
+    assert!(mac.up.is_empty(), "once");
+}
+
+/// AC-6: locked with the alert up, it goes, and is back for what is left of its time.
+#[test]
+fn a_lock_cuts_the_alert_short_and_loses_nothing() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+    mac.wait(60);
+    assert_eq!(mac.names(), ["Call Ana"]);
+    assert!(!mac.while_away);
+    mac.wait(20);
+    mac.set(|c| c.away = true);
+    assert!(mac.up.is_empty());
+    mac.wait(500);
+    mac.set(|c| c.away = false);
+    mac.wait(39);
+    assert_eq!(mac.names(), ["Call Ana"]);
+    mac.wait(1);
+    assert!(mac.up.is_empty());
+}
+
+/// AC-6 (R-11): HyperMe was closed when the time came: the rows are all it has at the next start.
+#[test]
+fn what_came_with_hyperme_closed_speaks_at_the_start() {
+    let before = Mac::new(three(), Vec::new(), at(8, 50));
+    let mut after = Mac::new(three(), Vec::new(), at(8, 50));
+    after.speaker = Speaker::default();
+    after.rows = before.rows;
+    after.now = at(10, 0);
+    after.ask();
+    assert_eq!(after.up.len(), 3);
+    assert!(after.while_away);
+}
+
+/// AC-6: a meeting that ended meanwhile is not named, and neither is a to-do done elsewhere.
+#[test]
+fn what_no_longer_applies_is_not_named() {
+    let ended = meeting("e1", "Weekly planning", at(9, 0));
+    let running = meeting("e2", "Budget review", at(9, 50));
+    let mut mac = Mac::new(three(), vec![ended, running], at(8, 50));
+    mac.set(|c| c.away = true);
+    mac.now = at(10, 0);
+    mac.tasks[1].status = Status::Done;
+    mac.set(|c| c.away = false);
+    assert_eq!(mac.names(), ["Call Ana", "Book the ferry", "Budget review"]);
+}
+
+/// AC-11 (R-6): during a dictation, with the quick panel open and under another card only the mark
+/// shows; when it is over, one alert with all that waits.
+#[test]
+fn everything_held_rises_as_one() {
+    let holds: [fn(&mut Conditions, bool); 3] = [
+        |c, on| c.busy = on,
+        |c, on| c.panel_open = on,
+        |c, on| {
+            let untouched = Duration::ZERO;
+            c.place = if on {
+                Place::Card { untouched }
+            } else {
+                Place::Free
+            };
+        },
+    ];
+    for hold in holds {
+        let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+        mac.set(|c| hold(c, true));
+        mac.wait(3600);
+        assert!(mac.up.is_empty());
+        assert_eq!((mac.open(), mac.marks.len()), (3, 3));
+        mac.set(|c| hold(c, false));
+        assert_eq!(mac.up.len(), 3);
+        // Seen and answered, no mark is left.
+        for key in mac.up.clone() {
+            mac.rows = close(&mac.rows, &key, State::Answered, mac.now);
+        }
+        mac.ask();
+        assert!(mac.up.is_empty());
+        assert!(mac.marks.is_empty(), "{:?}", mac.marks);
+    }
+}
+
+/// AC-11 (R-9): a dictation leaves the alert up and stops its time.
+#[test]
+fn a_dictation_stops_the_time_of_an_alert_that_is_up() {
+    let tasks = vec![
+        put_off(1, "Call Ana", 9, 0),
+        put_off(2, "Send the budget", 9, 1),
+    ];
+    let mut mac = Mac::new(tasks, Vec::new(), at(8, 59));
+    mac.wait(80);
+    mac.set(|c| c.busy = true);
+    mac.wait(300);
+    assert_eq!(mac.names(), ["Call Ana"], "it stays, and nothing joins it");
+    mac.set(|c| c.busy = false);
+    assert_eq!(mac.names(), ["Call Ana", "Send the budget"]);
+    mac.wait(40);
+    assert_eq!(mac.names(), ["Send the budget"]);
+}
+
+/// AC-7 (R-13): with nobody there the alert stays, whatever joins it, and its minute starts with
+/// the first input; a key as that first input leaves it click-only, the pointer gives it its keys.
+#[test]
+fn an_alert_waits_for_someone() {
+    for first_is_a_key in [true, false] {
+        let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+        mac.alone(599);
+        assert!(mac.up.is_empty());
+        mac.alone(1);
+        assert_eq!(mac.names(), ["Call Ana"]);
+        mac.alone(2700);
+        assert_eq!(mac.up.len(), 3);
+        assert!(mac.clicks);
+        assert_eq!(mac.open(), 3);
+        mac.input.any = Duration::ZERO;
+        if first_is_a_key {
+            mac.input.key = Duration::ZERO;
+        }
+        mac.wait(10);
+        assert_eq!(mac.clicks, first_is_a_key);
+        mac.wait(60);
+        assert!(mac.up.is_empty());
+        assert_eq!(mac.open(), 0);
+    }
+}
+
+/// AC-7: with someone at the Mac a minute before, the first ↵ answers it.
+#[test]
+fn somebody_who_only_reads_is_there() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+    mac.alone(60);
+    assert_eq!((mac.up.len(), mac.clicks), (1, false));
+    mac.alone(60);
+    assert!(mac.up.is_empty(), "its time ran from the start");
+}
+
+/// AC-35 (R-13): up during a dictation, or risen within 30 seconds after one, it takes clicks only
+/// until it goes; 40 seconds after, it takes keys.
+#[test]
+fn after_a_dictation_clicks_only() {
+    for (gap, clicks) in [(0, true), (20, true), (40, false)] {
+        let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+        mac.set(|c| c.busy = true);
+        mac.wait(60 - gap);
+        mac.set(|c| c.busy = false);
+        mac.wait(gap);
+        assert_eq!((mac.up.len(), mac.clicks), (1, clicks), "{gap} s after");
+        mac.wait(50);
+        assert_eq!((mac.up.len(), mac.clicks), (1, clicks), "until it goes");
+    }
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+    mac.wait(65);
+    assert!(!mac.clicks);
+    mac.set(|c| c.busy = true);
+    mac.set(|c| c.busy = false);
+    mac.wait(40);
+    assert_eq!((mac.up.len(), mac.clicks), (1, true));
+}
+
+/// AC-11 (R-9): opening Today with the alert up, also when the panel already took its place, lets go
+/// what it showed; closing the panel without that brings it back.
+#[test]
+fn a_look_at_today_lets_go_what_was_shown() {
+    for looks in [true, false] {
+        let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+        mac.wait(80);
+        mac.set(|c| c.panel_open = true);
+        assert!(mac.up.is_empty());
+        if looks {
+            for key in mac.speaker.looked() {
+                mac.rows = close(&mac.rows, &key, State::LetGo, mac.now);
+            }
+        }
+        mac.set(|c| c.panel_open = false);
+        assert_eq!(mac.up.is_empty(), looks);
+        if !looks {
+            mac.wait(39);
+            assert_eq!(mac.up.len(), 1);
+            mac.wait(1);
+            assert!(mac.up.is_empty());
+        }
+        assert!(
+            mac.speaker.looked().is_empty(),
+            "nothing it no longer shows"
+        );
+    }
+}
+
+/// AC-34 (R-70): with nothing up, nothing is asked again, however much waits or is to come.
+#[test]
+fn nothing_up_asks_for_nothing() {
+    let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+    assert_eq!(mac.again, None);
+    mac.set(|c| c.away = true);
+    mac.now = at(10, 0);
+    mac.ask();
+    assert_eq!(mac.again, None);
+}
+
+/// AC-1, AC-12 (R-10): what one to-do says at each of its moments; one put off is "Back now", which
+/// until this slice came and said nothing.
+#[test]
+fn what_one_todo_says() {
+    let mut mac = Mac::new(
+        vec![todo(1, "Call Ana", Some((16, 0)))],
+        Vec::new(),
+        at(15, 49),
+    );
+    mac.wait(60);
+    assert_eq!(mac.says(), ("Call Ana", "Due at 16:00 · in 10 min"));
+    mac.wait(600);
+    assert_eq!(mac.says(), ("Call Ana", "Due at 16:00 · now"));
+
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+    mac.wait(60);
+    assert_eq!(mac.says(), ("Call Ana", "Back now"));
+
+    let mut mac = Mac::new(
+        vec![todo(1, "Call Ana", Some((16, 0)))],
+        Vec::new(),
+        at(15, 40),
+    );
+    mac.set(|c| c.away = true);
+    mac.now = at(17, 5);
+    mac.set(|c| c.away = false);
+    assert_eq!(mac.says(), ("Call Ana", "Due at 16:00"));
+    mac.set(|c| c.away = true);
+    mac.now = at(17, 5) + SignedDuration::DAY;
+    mac.set(|c| c.away = false);
+    assert_eq!(mac.says(), ("Call Ana", "Due Fri 27, 16:00"));
+}
+
+/// AC-6, AC-27 (R-7, R-8, R-10): the calendar's own reminder speaks; then a meeting about to start
+/// comes first with the rest under it, and its Join answers it alone: the rest stays up.
+#[test]
+fn a_mixed_alert() {
+    let mut planning = meeting("e1", "Weekly planning", at(10, 0));
+    planning.popups = vec![30];
+    let tasks = vec![
+        put_off(1, "Call Ana", 9, 58),
+        put_off(2, "Send the whole budget to everyone", 9, 58),
+    ];
+    let mut mac = Mac::new(tasks, vec![planning], at(9, 29));
+    mac.wait(60);
+    assert_eq!(mac.says(), ("Weekly planning in 30 min", "10:00–10:30"));
+    assert!(mac.joins.is_empty());
+    mac.wait(1680);
+    assert_eq!(
+        mac.says(),
+        (
+            "Weekly planning in 2 min",
+            "10:00–10:30\nAlso: Call Ana, Send the whole…"
+        )
+    );
+    assert_eq!(mac.joins.len(), 1);
+    for key in mac.joins.clone() {
+        mac.rows = close(&mac.rows, &key, State::Answered, mac.now);
+    }
+    mac.ask();
+    assert_eq!(mac.says(), ("2 to-dos", "Call Ana, Send the whole…"));
+}
+
+/// AC-11 (R-6), costly failure: held while Hyper works on something asked for, it is looked at again
+/// by itself, for a work that ends with nothing to show; with nothing waiting, it is not.
+#[test]
+fn held_by_work_it_looks_again() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 59));
+    mac.set(|c| c.working = true);
+    assert_eq!(mac.again, None);
+    mac.wait(70);
+    assert!(mac.up.is_empty());
+    // It ends, and nobody says so.
+    mac.conditions.working = false;
+    mac.wait(10);
+    assert_eq!(mac.names(), ["Call Ana"]);
+}

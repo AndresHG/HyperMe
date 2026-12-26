@@ -147,6 +147,38 @@ HyperMe was opened again.
 - The check: `e2e::a_slow_sync_does_not_hold_alerts`, in the start `slow`, whose calendar answers after
   25 seconds. It has not run on a Mac yet.
 
+### 2c, in two pull requests
+
+**2c-i, built on `feat/1291-missed-alerts` (25 December 2026): one alert that is never lost.** Before it, a
+reminder came and showed nothing (its card had no words), and a card refused during a dictation, or up for
+its minute under a locked screen, was let go for good.
+
+- `crates/hyperme-core/src/alerts/speaker.rs`: `Speaker::say` decides what is up, what is let go, what is
+  marked, whether it takes clicks only, and when to ask again. `words.rs`: what the alert says (R-10).
+- `app/src-tauri/src/tasks/mod.rs`, `keep_the_alert`: the one task that asks it, woken by
+  `alerts_changed()` (a plan, a moment that comes, the lock and the lid, the panel, a dictation) and by its
+  own wait only while an alert is up, or while one waits for a work of Hyper's to end.
+  `runtime::say_alert` reads what is on the panel and does what it says.
+- An alert is never in the queue of held cards. Its moments stay open in the store until they are answered or
+  have had their minute, so a quit or a crash loses none.
+- `POST /rig/presence/<event>` (`rig/clock.rs`): the lock, the lid and an empty room, told to the app alone.
+- Checks: `crates/hyperme-core/tests/alert_speaker.rs`, `app/src-tauri/src/tasks/tests.rs`, and in the start
+  `cards`: `missed_alerts_come_back_as_one`, `a_missed_reminder_comes_back`, `alert_waits_for_someone`,
+  `everything_held_rises_as_one`, `alert_time_adds_up`. They have not run on a Mac yet.
+- The button that closes an alert still says Later, and answers it as Esc does, until slice 4.
+
+**2c-ii, still to do:**
+
+- A card or a Draft nobody touched for 2 minutes gives way to a meeting and is back after it (R-6). Until
+  then the alert waits until it leaves, with the mark lit. `alert_conditions` says so with `untouched: 0`.
+- The morning card as the to-dos' alert (R-12, AC-9), and its return after a meeting that took its place.
+- Dragging Hyper counts as busy.
+- The other checks of AC-6 to AC-9, AC-11 and AC-35: `a_mixed_alert`, `alerts_at_once`,
+  `a_joining_moment_takes_no_old_press`, `keys_after_a_dictation`, `alert_answers_the_first_key`,
+  `morning_card_counts_as_the_alert`, `an_alert_never_covers_an_answer`,
+  `a_join_passes_a_draft_and_no_word_is_lost`, and the two of `rig-live.sh`.
+- AC-10, on a Mac that really sleeps.
+
 ## Slice 3: Remind me later
 
 Two pull requests, so the rules can be reviewed while the panel's files are busy. Neither ships before
@@ -256,9 +288,7 @@ go and the join stays (R-53). A day Google withholds keeps its cached events who
 1. First, one real `list_events` answer of the test account, with a default reminder and an event of its own
    (AC-29): `examples/test_account.rs check` asserts it, and `docs/results/` records it. The committed shape
    (`tests/fixtures/live-shapes/list_events.json`) gains the new keys from that run.
-2. `tasks/nudges.rs`: `nudge_card` finds a meeting by `join_key` only, so today a calendar moment comes and **shows
-   nothing**. Use `alerts::is_about`, with "In 30 min · 10:00" and Open Today, never Join, for one that is not
-   the join. If 2b has moved the app to `view`, the words are what is left.
+2. Done in 2c-i: a calendar moment shows its meeting, with Open Today and never Join.
 3. The stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
    `e2e::calendar_reminder_alerts` is written on them.
 4. Slice 7's Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The store keeps

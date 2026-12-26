@@ -177,6 +177,10 @@ tests="$tests the_rig_moves_the_clock the_rig_fails_the_task_store"
 # start, in this order: each moves the app's clock on from where the one before left it.
 tests="$tests todo_alerts_ahead_and_on_time todo_set_late_alerts_on_time closed_todo_takes_its_alert"
 tests="$tests alert_without_the_store"
+# Spec 1291 slice 2c, AC-6, AC-7, AC-8 and AC-11, in the same start: an alert that could not show,
+# or that nobody saw, speaks when it can.
+tests="$tests missed_alerts_come_back_as_one a_missed_reminder_comes_back"
+tests="$tests alert_waits_for_someone everything_held_rises_as_one alert_time_adds_up"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -5591,11 +5595,15 @@ alert_go() {
   rig_post "/rig/clock/$to" | jq -e --argjson to "$to" '.clock_ahead == $to' > /dev/null 2>&1 || return 1
   alert_ahead=$to
 }
+# presence <event>: tells the app that, as macOS would (rig/clock.rs); the Mac itself is left alone.
+presence() { rig_post "/rig/presence/$1" | jq -e --arg e "$1" '.presence == $e' > /dev/null 2>&1; }
 # alert_begin: nothing on the screen, and the day's turn (4:00, with its morning card) not inside
 # the hour and a half these tests move the clock: the clock passes it first when it would be.
 alert_begin() {
   local now left hour minute
   panel_close
+  # Somebody at an open Mac, whatever the test before left or the runner's own screen says.
+  presence pointer && presence displays-on && presence unlocked
   now=$(alert_now)
   # Seconds until the next 4:00, from the local hour and minute. Read apart: the self-tests also
   # run on Linux, whose date reads -r as a file and prints nothing.
@@ -5746,6 +5754,147 @@ alert_without_the_store() {
     fi
   fi
   rig_post /rig/task-store-fault/off > /dev/null
+  clear_pill
+  report "$t" "$why"
+}
+# alert_reads <title>: the alert's words now, or `nothing`.
+alert_reads() { if until_n 10 alert_up "$1"; then pill_text | tr '\n' ' '; else echo nothing; fi; }
+# AC-6 (R-11), the machine half of the lid: three to-dos come due with the screen locked, their two
+# moments each. Nothing shows until the unlock; then one alert names them, once, and is gone after
+# its minute. Another lock and unlock bring nothing back.
+missed_alerts_come_back_as_one() {
+  local t=missed_alerts_come_back_as_one why a locked back gone=no again lit saw
+  alert_begin
+  a=$(alert_due 12)
+  why=$(alert_task "Pay the rent" "$a" && alert_task "Feed the cat" $((a + 60)) && alert_task "Buy the bread" $((a + 120)))
+  if [ -z "$why" ] && ! presence locked; then why="the rig did not take the lock"; fi
+  if [ -z "$why" ]; then
+    alert_at $((a - 590)) "Pay the rent"
+    alert_at $((a + 200)) "Pay the rent"; locked=$saw
+    lit=$(ring_lit)
+    presence unlocked
+    back=$(alert_reads "Pay the rent")
+    until_n 75 alert_down "Pay the rent" && gone=yes
+    presence locked
+    presence unlocked
+    again=$(alert_reads "Pay the rent")
+    why=$(alert_verdict \
+      "locked, past all three" nothing "$locked" \
+      "Hyper's mark then" true "$lit" \
+      "on the unlock, one alert" "While you were away" "$back" \
+      "on the unlock, the first by its time" "Pay the rent $(date -r "$a" +%H:%M)" "$back" \
+      "on the unlock, the second" "Feed the cat" "$back" \
+      "on the unlock, the third" "and 1 more" "$back" \
+      "gone after its minute" yes "$gone" \
+      "locked and unlocked again" nothing "$again")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-6 (R-4, R-11): a to-do put off, with no due time, whose reminder comes with the screen locked
+# speaks on the unlock; with the screen open, one speaks when it comes. The row is written as Remind
+# me later writes it, which has no button until slice 3b.
+a_missed_reminder_comes_back() {
+  local t=a_missed_reminder_comes_back why at locked back open saw
+  alert_begin
+  at=$(alert_due 3)
+  why=$(alert_put_off "Call the plumber" "$at" && alert_put_off "Water the ferns" $((at + 300)))
+  if [ -z "$why" ] && ! presence locked; then why="the rig did not take the lock"; fi
+  if [ -z "$why" ]; then
+    alert_at $((at + 60)) "Call the plumber"; locked=$saw
+    presence unlocked
+    back=$(alert_reads "Call the plumber")
+    clear_pill
+    alert_at $((at + 302)) "Water the ferns"; open=$saw
+    why=$(alert_verdict \
+      "locked, past the reminder" nothing "$locked" \
+      "on the unlock" "Back now" "$back" \
+      "the second, with the screen open" "Back now" "$open")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# alert_put_off <title> <s>: a to-do that comes back then, put in the store and planned by the app's
+# own rename of it. Prints why not.
+alert_put_off() {
+  sqlite3 "$data_dir/hyperme.sqlite3" ".timeout 5000" "INSERT INTO task (title, remind_at, created_at, arrived_day)
+    VALUES ('$1', $(($2 * 1000)), $(now_ms), '$(date -r "$(alert_now)" +%F)')" 2>&1
+  invoke plan tasks_act "{\"id\":$(task_id "$1"),\"action\":\"rename\",\"value\":\"$1\"}"
+  answer plan | jq -r 'if has("ok") then empty else "tasks_act: \(.)" end' 2>&1
+}
+# AC-7 (R-13): with nobody at the Mac the alert is up well past its minute; it goes a minute after
+# the first touch, not before.
+alert_waits_for_someone() {
+  local t=alert_waits_for_someone why due up waits soon gone=no saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Sign the lease" "$due")
+  if [ -z "$why" ] && ! presence nobody; then why="the rig did not empty the room"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Sign the lease"; up=$saw
+    sleep 80
+    waits=$(alert_reads "Sign the lease")
+    presence pointer
+    sleep 40
+    soon=$(alert_reads "Sign the lease")
+    until_n 45 alert_down "Sign the lease" && gone=yes
+    why=$(alert_verdict \
+      "10 minutes before, nobody there" "Sign the lease" "$up" \
+      "80 s later, still nobody" "Sign the lease" "$waits" \
+      "40 s after someone came" "Sign the lease" "$soon" \
+      "85 s after someone came: gone" yes "$gone")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-11 (R-6): two to-dos come with the quick panel open: the mark and no card; then one alert with
+# both once it closes, and one press of Later answers both.
+everything_held_rises_as_one() {
+  local t=everything_held_rises_as_one why due open lit both later saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Book the dentist" "$due" && alert_task "Post the parcel" $((due + 60)))
+  [ -n "$why" ] || why=$(panel_open)
+  if [ -z "$why" ]; then
+    alert_go $((due - 530))
+    sleep 5
+    open=$(pill_view_now | jq -r '.ok.kind // "none"' 2> /dev/null)
+    lit=$(ring_lit)
+    panel_close
+    both=$(alert_reads "Book the dentist")
+    clear_pill
+    alert_at $((due + 62)) "Post the parcel"; later=$saw
+    why=$(alert_verdict \
+      "the panel open: what shows" sheet "$open" \
+      "the panel open: Hyper's mark" true "$lit" \
+      "the panel closed: one alert" "2 to-dos" "$both" \
+      "the panel closed: the second in it" "Post the parcel" "$both" \
+      "both answered: at their times" nothing "$later")
+  fi
+  clear_panel
+  report "$t" "$why"
+}
+# AC-11 (R-9): an alert up for 35 s when the screen locks is back on the unlock for what is left of
+# its minute, not for another whole one.
+alert_time_adds_up() {
+  local t=alert_time_adds_up why due up cut=no back gone=no saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Fix the gate" "$due")
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Fix the gate"; up=$saw
+    sleep 35
+    presence locked
+    until_n 5 alert_down "Fix the gate" && cut=yes
+    presence unlocked
+    back=$(alert_reads "Fix the gate")
+    until_n 40 alert_down "Fix the gate" && gone=yes
+    why=$(alert_verdict \
+      "10 minutes before" "Fix the gate" "$up" \
+      "locked: its card gone" yes "$cut" \
+      "on the unlock" "Fix the gate" "$back" \
+      "40 s after the unlock: gone" yes "$gone")
+  fi
   clear_pill
   report "$t" "$why"
 }
@@ -6893,6 +7042,8 @@ start_of() {
     the_rig_moves_the_clock | the_rig_fails_the_task_store) echo cards ;;
     todo_alerts_ahead_and_on_time | todo_set_late_alerts_on_time) echo cards ;;
     closed_todo_takes_its_alert | alert_without_the_store) echo cards ;;
+    missed_alerts_come_back_as_one | a_missed_reminder_comes_back) echo cards ;;
+    alert_waits_for_someone | everything_held_rises_as_one | alert_time_adds_up) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
     the_ask_box_waits_out_a_paste) echo hidden ;;

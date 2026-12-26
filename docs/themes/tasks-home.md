@@ -85,7 +85,10 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   - "for Thursday", with no hour, alerts at 9:00.
 
   What one alert shows, who may speak and each moment's 60 seconds are rules in
-  `crates/hyperme-core/src/alerts/view.rs`; the app does not use them yet.
+  `crates/hyperme-core/src/alerts/` (`view.rs`, `speaker.rs`, `words.rs`). The app follows them in one
+  place, `keep_the_alert`: anything that may change what is up calls `tasks::alerts_changed()` and
+  decides nothing itself. What came with the lid shut, during a dictation or with nobody there waits,
+  and speaks when it can.
 
   Put-off to-dos sit below the active ones with a small separation and no sections. An alert is
   always Hyper's own, never a macOS notification. How it looks and moves is
