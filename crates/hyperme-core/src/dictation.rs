@@ -934,7 +934,9 @@ where
                     // that is kept too, since the two look the same here.
                     Some(Event::Esc) => {
                         stop_mic(mic);
-                        if over {
+                        // By the clock too: a loop held past the longest length can find Esc here
+                        // before the runtime fires `max_length`.
+                        if over || start.elapsed() >= settings.max_length {
                             cancel(history, cancelled);
                         } else {
                             discard(history);
