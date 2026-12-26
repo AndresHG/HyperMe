@@ -280,42 +280,48 @@ If the system refuses a second recognizer, on another Mac, the live window shows
 
 ### 6.2b Live text, as 0.4 has it (step 7)
 
-**Proposed, 26 December 2026; waits for its two reviews and for one answer of the owner (below).** The owner asked for it in 0.4: he wants to read what is said while the call goes on.
+**Proposed, 26 December 2026; waits for its two reviews.** What the owner asked for, as the coordinator relayed it: "que en una pantalla de Hyper se pueda ir viendo cómo va haciendo la transcripción [...] lo que están hablando otras personas y lo que hablo yo". 0.4 waits for it.
 
 **The costly failures:** recorded sound that is lost or late because somebody reads; a dictation that starts later; words of a call kept or sent anywhere.
 
 What he sees:
 
-- A click on the sign opens it, as today, and now the last words of both sides show under the time, as **You** and **Them** ("Room" with one side). The part has a fixed height, so no button moves under the pointer. A question on the sign goes above it. A second click closes it.
-- On the meeting's page, while it records, a button **Show live text** opens the same words, with room for more of them, and **Hide live text** closes it.
-- Words that may still change are drawn as they come and replaced; both places say "Listening…" until the first ones, "Live text has stopped. The recording goes on." after a failure, and "Only their words show." when just the microphone's side failed ("Only your words show." the other way round).
+- **On the meeting's page**, while it records, a button **Show live text** opens what is said, in order, each line under **You** or **Them**, and **Hide live text** closes it. It follows the last line unless he scrolled up.
+- **On the sign**, a click opens it, as today, and now the last words show too, with who says them. That part has a fixed height, so a new line never moves a button. A question of the sign takes its place while it is up. A second click closes it.
+- **It has the whole call, also when it is opened at minute 10**: it reads what was recorded, fast, and then goes on with the call. Until it has caught up both places say "Reading from the start of the call…".
+- Words may change on the screen while the recognizer is not sure. The text after the call is the one that stays (6.2).
+- Nobody spoke yet: "Listening…". One side fails: "Their words are not shown for now." or "Your words are not shown for now." Both: "Live text has stopped. The recording goes on."
+- Several people on the other side are one side. In 0.4 a call without headphones may show their words on both ([1611](https://github.com/AndresHG/HyperMe/issues/1611)).
+
+**The choice: where the sound comes from.** (a) Read the files that are being recorded, from their start, while live text shows; (b) two recognizers for the whole call, as 6.2 says, fed by the recorder. **(a)**, as the coordinator preferred, because it does not touch the recorder: each piece reaches its file before `write` returns, unbuffered (`wav_file::append`), any other reader of that file sees it, and a sample's place is its time. It costs nothing to who never opens it. What it gives up is that nothing listens when live text is closed, which 0.4 does not need: the silence rules and the language question that needed it are not in it (12.1, 1612). (b) would cost 5.4 to 6.8% of a core in every call and put a second receiver on the recorder's thread.
 
 Rules:
 
-- L-1. **It listens only while it shows somewhere**: the sign open or the page's part open. It starts from that click on: what was said earlier is in the text after the call and not here. Nothing runs before, so a call whose live text nobody opens costs what it costs today. *(This replaces "two recognizers run during the call", which was for the silence rules of R-12, R-19 and R-53. Those are not in this step.)* **For the owner: is it right that it shows from the click on, and not from the start of the call?**
-- L-2. **The files come first.** The recorder writes a piece to its file and then offers a copy with a call that never waits (`try_send` on a queue of 5 s for each side). A full queue or a closed one drops the copy and nothing else. No lock is taken there that a reader or a window holds while it works.
-- L-3. It hears what the file gets: the user's own dictation is silence there already (R-22, R-23), and so it is here.
-- L-4. **It stops when the hold starts** (R-13), and no word shows after that, also one that was on its way. "Keep going" and the return of R-14 start it again if it still shows somewhere. It ends with the meeting, before the reading after the call begins.
-- L-5. **It is kept nowhere**: in memory only, at most the last 200 lines, forgotten when the meeting closes. No row, file, log or trace has them, nor the text of an error.
-- L-6. A recognizer that fails is opened again 5 s later while it still shows. The other side goes on.
-- L-7. The language is the meeting's. A model that is not on the Mac is not downloaded: it says that live text has stopped.
+- L-1. **It reads only while it shows**: the sign open or the page's part open. Closed, both readings stop within a second. What was read stays in memory, so opening it again goes on from there and does not read the call twice.
+- L-2. **Nothing of it runs on the recorder's thread, the streams' or the main one, and it holds no lock of theirs.** It opens the files to read only, by itself. A reader that hangs, breaks or is slow changes nothing in them.
+- L-3. The user's dictation is silence in the files (R-22, R-23), and so it is here.
+- L-4. **It stops when the hold starts** (R-13): what comes after is in other files, which it never opens, and a word that arrives late is dropped. "Keep going" and the return of R-14 go on from where it was. It ends when the meeting closes, before the reading after the call.
+- L-5. **It is kept nowhere**: in memory only, forgotten when the meeting closes. No row, file, log or trace has its words, nor does an error.
+- L-6. A side that fails is opened again after 5 s, from its last settled word, while it shows. The other goes on.
+- L-7. The language is the meeting's, as on its card. A model that is not on the Mac is not downloaded: it counts as a failure of both sides.
 
 How it is built, with what there is:
 
 | Piece | Where | What changes |
 | --- | --- | --- |
-| The fast option | `SpeechReader.swift`, `meeting_reader.rs` | `hm_reader_open` takes one flag, live or not. Live asks for `volatileResults` and `fastResults`; a result that is not final ends its stretch with an event of its own, and `listen` gives it as `Heard { settled: false }`, which exists for this. The reading after the call is as it was |
-| `MeetingReader::listen` | `hyperme-core`, the trait | A reader for live text; by default it is `read`. Apple's passes the flag |
-| `Live` | new, `hyperme-platform/src/meeting_live.rs` | Who shows it, the two readings, the lines. Portable; tests with a made-up reader |
-| The copy of the sound | same file, `Listening<F: MeetingFiles>` | Goes around the recorder's files: `write` after the file's own, `hold`, `join_hold` and `close` before it. The recorder and its rules do not change |
-| The sign | `meeting_sign.rs` (core), `sign.rs`, `MeetingSign.swift` | One more field of text, drawn only when the sign is open, at most 4 times a second |
-| The page | `Meeting.svelte`, two commands | `meetings_live_show(id, on)` and `meetings_live(id)`; `home://refresh` with `live`, which reloads nothing else. Closing Home or leaving the page closes it |
+| The fast option | `SpeechReader.swift`, `meeting_reader.rs` | `hm_reader_open` takes a flag. Live asks for `volatileResults` and `fastResults`. A result that is not final ends with an event of its own, and `listen` gives it as `Heard { settled: false }`, which exists for this. The reading after the call stays as it is |
+| `MeetingReader::read_live` | `hyperme-core`, the trait | The same as `read`, with words that may still change; by default it is `read`. Apple's passes the flag |
+| Following a file | `meeting_reader.rs`, beside `sound` | `follow(path, from)`: pieces of at most a second from that sample on, and at the end of the file it looks again every 200 ms. Its thread ends when the pieces are let go |
+| `LiveText` | new, `hyperme-platform/src/meeting_live.rs` | Who shows it, one reading for each side, the lines in order of time, how far each side is. Portable; tests with a made-up reader and real files |
+| Who starts and stops it | `wiring.rs`, `sign.rs` | The recorder's `Shown`, which already goes to the sign after each change, says which meeting records and whether it is held |
+| The sign | `meeting_sign.rs` (core), `sign.rs`, `MeetingSign.swift` | One more text, only while it is open, drawn at most 4 times a second |
+| The page | `Meeting.svelte` | Two commands: show or hide, and the lines after the last one the page has. `home://refresh` with `live` reads only that. Leaving the page or closing Home hides it |
 
-Prior art and reuse: the reader (1b), the made-up reader and streams of the rig, `Heard.settled`, the sign's window. No new library.
+Prior art and reuse: the reader (1b), the files, the made-up reader and streams of the rig, `Heard.settled`, the sign's window. No new library and no change in the recorder.
 
-Cost: Slice 0 measured the two recognizers with this option at 5.4 to 6.8% of one core, 8.9% at the worst 5 minutes, and 59 MB of footprint at minute 60, Apple's service included. The limit is 15% and 400 MB (section 8). What is added here, the copy and the drawing, is measured on a hosted Mac before it is released, or said to be missing if that Mac has no model.
+Cost: slice 0 measured both recognizers with this option at 5.4 to 6.8% of one core over an hour, 8.9% in the worst 5 minutes, and 59 MB of footprint at minute 60 with Apple's service. The limits are 15% and 400 MB (section 8). **Not known: what catching up costs.** After the call the default option reads an hour of one side in 31 to 38 s. If catching up on an hour takes the processor over the limit in its 5 minutes, or delays a dictation, it is slowed down, and the numbers go to the owner. Measured by `examples/live_text.rs`, on files that grow, on a hosted Mac if it has Apple's model.
 
-Checks: `e2e::live_text_is_not_stored` (both places, both sides, within 2 s; nothing before the click; none after the hold begins; the made-up reader says its live words in another way than the final ones, so that one of them in the store, a file or a trace is seen); unit tests for L-1, L-2 (a reader that takes nothing, with the file whole), L-4, L-6; page images of the three states; `live::live_text_window` for the focus and real words stays to be written, with the other live checks (#1605).
+Checks: `e2e::live_text_is_not_stored`: what was said before the click shows, then what is said after within 2 s, in the page and in the sign, each under who said it; nothing said after the hang-up; the made-up reader says its live words in another way than the final ones, so that one of them in the store, a file or a trace is seen. Unit tests for L-1, L-2 (a reader that takes nothing, and the files whole), L-4, L-5, L-6 and the order of the lines. Images of the page and the sign in each state. `live::live_text_window`, for the focus and real words, stays with the other live checks (#1605).
 
 ### 6.3 The bar of the language question
 
@@ -545,7 +551,7 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 
 **Slice 4**
 
-- AC-30 (R-8, R-54, 6.2): the live words show, in the window and on the page, within 2 s of being said, both sides, none after the hold begins, and none is stored as the text; the window never takes the focus; if a second recognizer is refused it says which side it shows; Hyper wears the headphones of spec 1276 while a meeting is open, and makes no rare move. [check: live::live_text_window, e2e::hyper_wears_headphones, e2e::live_text_is_not_stored]
+- AC-30 (R-8, R-54, 6.2): the live words show, in the window and on the page, within 2 s of being said, both sides, none after the hold begins, and none is stored as the text; the window never takes the focus; if a second recognizer is refused it says which side it shows. How 0.4 does it: 6.2b. [check: live::live_text_window, e2e::live_text_is_not_stored]. Not in 0.4 ([1614](https://github.com/AndresHG/HyperMe/issues/1614)): Hyper wears the headphones of spec 1276 while a meeting is open, and makes no rare move [check: e2e::hyper_wears_headphones]
 
 **Before any real meeting**
 
@@ -586,7 +592,7 @@ Each stayed behind a switch that was off until 0.4 was complete; since 26 Decemb
 | 1d | **By hand, whole:** the page, the language, the message, delete. The first one anybody can use | AC-11 to AC-13, AC-17, AC-19, and AC-38 up to the switch | 1c |
 | 2 | **Notes, to-dos and tickets** | AC-21 to AC-27, AC-31, AC-32, AC-34, AC-38 | 1d; the study for the default |
 | 3 | **"Transcribe?" by itself**, the event and who was invited | AC-28, AC-29 | 1d; 1291's alerts for R-47 |
-| 4 | **Live text** in the window and on the page, and Hyper's headphones (spec 1276, D-4) | AC-30 | 1d |
+| 4 | **Live text** in the window and on the page. Hyper's headphones (spec 1276, D-4) left 0.4 ([1614](https://github.com/AndresHG/HyperMe/issues/1614)) | AC-30 | 1d |
 | 5 | **Hard conditions:** laptop speakers with no line twice, and headset changes | AC-33 | 1d; T-4 and T-7 |
 
 Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. Then the gate of section 11.
@@ -607,9 +613,9 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 
 **What never waits:** no recording without a yes (R-1), the sound never leaves the Mac, the red sign or the red icon for as long as a stream is open (R-7), and a recording closed properly on hang-up, sleep or a crash (R-12, R-16).
 
-**What leaves 0.4** (the coordinator, 26 December 2026, after the owner said that live text and tickets from an item stay in): the calendar event and its guests ([1607](https://github.com/AndresHG/HyperMe/issues/1607)), rooms ([1608](https://github.com/AndresHG/HyperMe/issues/1608)), correcting the words ([1609](https://github.com/AndresHG/HyperMe/issues/1609)), cleaning the text ([1610](https://github.com/AndresHG/HyperMe/issues/1610)), repeated lines from the speakers ([1611](https://github.com/AndresHG/HyperMe/issues/1611)), the question about the language ([1612](https://github.com/AndresHG/HyperMe/issues/1612)) and search ([1613](https://github.com/AndresHG/HyperMe/issues/1613)). Their rules and criteria above stay as they are, for when each is built.
+**What leaves 0.4** (26 December 2026; the owner asked for live text and took out tickets from an item, to design what comes after a meeting as one experience): tickets from an item (R-39), Hyper's headphones ([1614](https://github.com/AndresHG/HyperMe/issues/1614)), the calendar event and its guests ([1607](https://github.com/AndresHG/HyperMe/issues/1607)), rooms ([1608](https://github.com/AndresHG/HyperMe/issues/1608)), correcting the words ([1609](https://github.com/AndresHG/HyperMe/issues/1609)), cleaning the text ([1610](https://github.com/AndresHG/HyperMe/issues/1610)), repeated lines from the speakers ([1611](https://github.com/AndresHG/HyperMe/issues/1611)), the question about the language ([1612](https://github.com/AndresHG/HyperMe/issues/1612)) and search ([1613](https://github.com/AndresHG/HyperMe/issues/1613)). Their rules and criteria above stay as they are, for when each is built.
 
-**After the first call, still in 0.4 unless he says otherwise:** the card by itself for other apps, tickets from an item, the private copy, small files and the size limit of R-41, and what slice 5 adds to a headset change (opening the side again is in step 4). **The deletion after 30 days (R-40) blocks the release of 0.4** and must be in before his first recording is 30 days old ([1356](https://github.com/AndresHG/HyperMe/issues/1356)). **The start with nobody (R-53) blocks the release too** ([1384](https://github.com/AndresHG/HyperMe/issues/1384)); his first test calls go without it.
+**After the first call, still in 0.4 unless he says otherwise:** the card by itself for other apps, the private copy, small files and the size limit of R-41, and what slice 5 adds to a headset change (opening the side again is in step 4). **The deletion after 30 days (R-40) blocks the release of 0.4** and must be in before his first recording is 30 days old ([1356](https://github.com/AndresHG/HyperMe/issues/1356)). **The start with nobody (R-53) blocks the release too** ([1384](https://github.com/AndresHG/HyperMe/issues/1384)); his first test calls go without it.
 
 **What the first version does without a recognizer during the call.** It only records, and reads afterwards (R-25). So until step 7:
 
