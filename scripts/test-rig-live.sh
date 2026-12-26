@@ -2503,9 +2503,11 @@ for mode in good early still above noclock nofolder; do
   expect 1 "#1604: no other round after the case '$mode'" reset_round "$mode"
 done
 # The scene's own lines after a round, run on the cases above: how many rounds it makes.
+# shellcheck disable=SC2016 # the scene's own text, and a line for the file
 sed -n '/d="\$panel6\/reset"$/,/d="\$panel6\/fade"$/p' "$root/scripts/rig-live.sh" > "$scratch/reset-scene.sh"
 {
   grep -x '    for round in 1 2 3; do' "$scratch/reset-scene.sh"
+  # shellcheck disable=SC2016 # as above
   echo '      rounds=$round'
   sed -n '/^      got=0$/,/^    done$/p' "$scratch/reset-scene.sh"
 } > "$scratch/reset-loop.sh"
