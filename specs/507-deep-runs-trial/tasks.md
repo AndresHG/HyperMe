@@ -78,7 +78,7 @@ Nothing here has run yet: each starts a hosted Mac. In this order, a red one fix
 | 9 | the five that start with a dictation, another card or drafts off (slice 6 below) | AC-62 to AC-64, R-45 |
 
 **Slice 7, `e2e.yml`,** after slice 6 is green: `deep_ask_a_allows_once` first (AC-27: an allow that works, once), then `deep_ask_unknown_tool_enter_refuses`,
-`deep_ask_cut_arguments_need_more` and `deep_ask_with_mail_words_offers_no_a` (the refusals), then the other ten. **`live.yml`** for `live::ask_card_keys`
+`deep_ask_cut_arguments_need_more` and `deep_ask_with_mail_words_offers_no_a` (the refusals), then the other eleven. **`live.yml`** for `live::ask_card_keys`
 and the five that press a real Esc (`live::deep_draft_esc_*`, `live::deep_ask_esc_key_answers_only_the_ask`,
 `live::deep_ask_during_a_dictation_leaves_its_esc`: AC-46, R-20, R-27a, R-31a, R-45), done only after one green night.
 
