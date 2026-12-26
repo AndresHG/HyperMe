@@ -863,8 +863,8 @@ Said plainly, because each stays true after everything above is built:
    write, or send what it is given to its own service. The guard is the list: only the presets' reads, and the `A` key on full
    arguments for any other tool, each time (R-17b).
 2. **The web check compares text.** It stops copied words, addresses and the keys it can tell. **[26 Dec]** It
-   can miss a key the run never read that is short or written in an unusual way, and it can refuse an ordinary
-   address whose id looks like a key. An agent steered by a hostile
+   can miss some, above all a key that is short, has no known format or is written in an unusual way, and it
+   can refuse an ordinary address whose id looks like a key. An agent steered by a hostile
    mail could reword, translate or encode what it read and get it past, 20 characters at a time. What is
    left is that each query and address shows as it happens, and the stop rule. **[23 Dec]** A hostile page could also
    offer many links and learn something from the one the agent opens (O-10, accepted by the owner). The agent also
