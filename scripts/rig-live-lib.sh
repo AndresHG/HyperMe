@@ -676,11 +676,14 @@ fade_verdict() { # <folder>
 # sampler's file (`rig-windows frames`, whose `# clock` is the Unix ms of its 0 ms), from before
 # Reset position to after it; <folder>/log.json the panel's notes from just before it. Green when
 # Rust sent exactly one `place`, no earlier than RESET_EARLY_MS before Hyper's last move (the
-# glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the
-# hop's 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
-# measured (3) with no frames, no clock or usable area in them, a Hyper that did not glide, or a
-# panel that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
+# glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the hop's
+# 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Hyper came
+# to rest after the last frame that shows it on its way: a place before that frame is red, and one
+# between it and the next, on a Mac that drew none there, is not measured (#1604). Not measured (3)
+# either with no frames, no clock or usable area in them, a Hyper that did not glide, or a panel
+# that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
 RESET_EARLY_MS=20
+RESET_CLOCK_MS=4 # the log's times and the frames' clock are whole ms, read one after the other
 RESET_SETTLE_MS=300
 reset_verdict() { # <folder>
   local d=$1 places at clock
@@ -693,13 +696,13 @@ reset_verdict() { # <folder>
   esac
   places=$(jq -er '[.[] | select(.what == "place")] | length' "$d/log.json" 2> /dev/null) || places=""
   at=$(jq -r '[.[] | select(.what == "place")][0].at // empty' "$d/log.json" 2> /dev/null)
-  awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v settle="$RESET_SETTLE_MS" '
+  awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v slack="$RESET_CLOCK_MS" -v settle="$RESET_SETTLE_MS" '
     /^# usable / { split($0, u, " "); ux = u[3]; uy = u[4]; uw = u[5]; uh = u[6]; usable = 1; next }
     /^#/ { next }
     NF < 9 || $2 == "-" { next }
     {
-      if (have && ($2 != lx || $3 != ly)) { moves++; last = $1 }
-      lx = $2; ly = $3; have = 1
+      if (have && ($2 != lx || $3 != ly)) { moves++; last = $1; way = was }
+      lx = $2; ly = $3; have = 1; was = $1
       n++; t[n] = clock + $1; px[n] = $6; py[n] = $7; pw[n] = $8; ph[n] = $9
     }
     END {
@@ -708,7 +711,10 @@ reset_verdict() { # <folder>
       bad = 0; end = clock + last
       if (places == "") { print "the panel log (GET /rig/panel-log) was not read"; bad = 1 }
       else if (places != 1) { print "Rust placed the panel " places " times after Reset position, not once (AC-6a)"; bad = 1 }
-      if (at != "" && at < end - early) { printf "Rust placed the panel %d ms before the glide ended\n", end - at; bad = 1 }
+      if (at != "" && at < end - early) {
+        if (at < clock + way - slack) { printf "Rust placed the panel %d ms before the glide ended\n", end - at; bad = 1 }
+        else unsure = 1
+      }
       from = (at != "" ? at : end) + settle
       for (i = 1; i <= n; i++) {
         if (t[i] < from) continue
@@ -719,6 +725,7 @@ reset_verdict() { # <folder>
       }
       if (seen < 10) { print "only " seen + 0 " frames from " settle " ms after the place, under 10"; bad = 1 }
       if (out) { print "the panel was off screen or outside the usable area in " out " of " seen " frames after the glide, first at " first " ms"; bad = 1 }
+      if (!bad && unsure) { printf "not measured: no frame from %d to %d ms, when the glide ended, and Rust placed the panel at %d\n", way, last, at - clock; exit 3 }
       if (!bad) printf "placed once, %d ms after the glide ended; inside the usable area in the %d frames after\n", at - end, seen
       exit bad
     }' "$d/frames.tsv"

@@ -2202,24 +2202,31 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
       close_if_open "run 2h"
     fi
     d="$panel6/reset"
-    if click_hyper "run 2h" && until_n 10 panel_read; then
-      # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 95 pt below the top, where
-      # the runner's 768 pt screen has room below for the whole panel
-      "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 95\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
-      sleep 1
-      if until_n 10 hyper_rests; then hyper_at=$rest; fi
-      rig_get /rig/panel-log | jq -r '[.[] | select(.what == "placed")] | last | .side' > "$d/before.txt" 2> /dev/null || true
-      from=$(panel_log_count)
-      rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
-      sampler=$!
-      sleep 0.3
-      invoke reset bubble_reset_position '{}'
-      wait "$sampler" || true
-      answer reset > "$d/answer.json"
-      panel_log_since "$from" > "$d/log.json"
-      panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
-      close_if_open "run 2h"
-    fi
+    # Again when the Mac drew no frame as the glide ended (#1604); a red one stays red.
+    for round in 1 2 3; do
+      if click_hyper "run 2h" && until_n 10 panel_read; then
+        # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 95 pt below the top, where
+        # the runner's 768 pt screen has room below for the whole panel
+        "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 95\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
+        sleep 1
+        if until_n 10 hyper_rests; then hyper_at=$rest; fi
+        rig_get /rig/panel-log | jq -r '[.[] | select(.what == "placed")] | last | .side' > "$d/before.txt" 2> /dev/null || true
+        from=$(panel_log_count)
+        rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
+        sampler=$!
+        sleep 0.3
+        invoke reset bubble_reset_position '{}'
+        wait "$sampler" || true
+        answer reset > "$d/answer.json"
+        panel_log_since "$from" > "$d/log.json"
+        panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
+        close_if_open "run 2h"
+      fi
+      got=0
+      why=$(reset_verdict "$d") || got=$?
+      [ "$got" = 3 ] || break
+      say "#   run 2h: Reset position, round $round: $why"
+    done
     d="$panel6/fade"
     if click_hyper "run 2h" && until_n 10 panel_read; then
       sleep 1

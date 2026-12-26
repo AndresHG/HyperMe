@@ -1018,6 +1018,13 @@ letter_before_outside() { # <rig-live.sh>
   sed -n '/d="\$ask_box\/outside"$/,/click_outside "\$d"/p' "$1" | grep -qx '    "$gesture" key a hid'
 }
 expect 0 "#1493: the click outside is made in a field that holds a letter" letter_before_outside "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # the script's own words, written as is
+reset_asked_again() { # <rig-live.sh>
+  sed -n '/d="\$panel6\/reset"$/,/d="\$panel6\/fade"$/p' "$1" > "$scratch/reset-scene.sh"
+  grep -qx '    for round in 1 2 3; do' "$scratch/reset-scene.sh" &&
+    grep -qx '      \[ "$got" = 3 \] || break' "$scratch/reset-scene.sh"
+}
+expect 0 "#1604: Reset position is tried again, three times at most, only when it was not measured" reset_asked_again "$root/scripts/rig-live.sh"
 expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
 # <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
 click_ended() { # <reads> <want word> <want status> <want in the reason>
@@ -2354,7 +2361,9 @@ reset_case() { # <want status> <mode>
   rm -rf "$d"
   mkdir -p "$d"
   echo below > "$d/before.txt"
-  case "$2" in early) at=1000100 ;; above) echo above > "$d/before.txt" ;; esac
+  # The glide's last step is seen in frame 11 (183.7 ms); without frames 7 to 10, Hyper is seen on
+  # its way at 100.2 ms and then at rest.
+  case "$2" in early) at=1000100 ;; gapearly) at=1000060 ;; gap) at=1000150 ;; above) echo above > "$d/before.txt" ;; esac
   [ "$2" = nofolder ] && rm -rf "$d"
   if [ -d "$d" ]; then
     awk -v mode="$2" -v at="$at" 'BEGIN {
@@ -2362,6 +2371,7 @@ reset_case() { # <want status> <mode>
       if (mode != "noclock") print "# clock 1000000"
       print "# usable 0 33 1512 884"
       for (i = 0; i < 60; i++) {
+        if (mode ~ /^gap/ && i >= 7 && i <= 10) continue
         t = i * 16.7
         hy = (mode == "still" || i >= 11) ? 800 : 100 + 70 * i
         if (mode == "still") hy = 100
@@ -2384,6 +2394,9 @@ expect 0 "AC-6a: placed once, after the glide, and inside the usable area from t
 expect 0 "AC-6a: no place after the glide (today's app), the panel left past the bottom, is red" reset_case 1 none
 expect 0 "AC-6a: placed twice after one glide is red" reset_case 1 twice
 expect 0 "AC-6a: placed before the glide ended is red" reset_case 1 early
+expect 0 "#1604: placed after the glide, with frames missing before its end, is green" reset_case 0 gapgood
+expect 0 "#1604: placed where frames are missing, so before or after the glide's end, is not measured" reset_case 3 gap
+expect 0 "#1604: placed while a later frame still shows Hyper on its way is red, frames missing or not" reset_case 1 gapearly
 expect 0 "AC-6a: placed once but still outside the usable area is red" reset_case 1 outside
 expect 0 "AC-6a: an unreadable log is red" reset_case 1 unread
 expect 0 "AC-6a: frames without the sampler's clock are not measured" reset_case 3 noclock

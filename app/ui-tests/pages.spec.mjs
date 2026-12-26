@@ -3112,10 +3112,15 @@ test.describe('at 2x', () => {
 
     // Mid-move, with motion on: the next level starts every bar's transition, held 60 ms in.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.evaluate(() => window.__mockEmit('onboarding-level', [0.2, false]));
+    // Held in the task that sends the level, before any frame: on a slow Mac the two frames this
+    // waited for outlast the whole transition (#1604). getAnimations starts it by itself.
     const held = await page.evaluate(async () => {
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const moving = document.querySelector('.bars').getAnimations({ subtree: true });
+      window.__mockEmit('onboarding-level', [0.2, false]);
+      let moving = [];
+      for (let turn = 0; turn < 100 && !moving.length; turn++) {
+        await null;
+        moving = document.querySelector('.bars').getAnimations({ subtree: true });
+      }
       for (const a of moving) { a.pause(); a.currentTime = 60; }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       return moving.length;
