@@ -429,6 +429,7 @@ mod tests {
                 sides: Vec::new(),
             }),
             card: None,
+            call: None,
         }
     }
 

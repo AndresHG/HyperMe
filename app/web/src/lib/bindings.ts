@@ -601,6 +601,8 @@ export const commands = {
 	meetingsTranscribe: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_transcribe", { serial }, options),
 	/**  The button that changes the language of the card (R-18). */
 	meetingsCardLanguage: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_card_language", { serial }, options),
+	/**  "Don't ask in …" (R-46): a no, and no card comes by itself for that app until Settings says so. */
+	meetingsNeverAsk: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_never_ask", { serial }, options),
 	/**
 	 *  Copy message: what tells the others, in the language of the card (R-20). `false` when that card
 	 *  has gone.
@@ -1040,6 +1042,14 @@ export type AskServers = {
 	/**  The end has been in view: until then `A` does nothing. */
 	seen: boolean,
 	may_allow: boolean,
+};
+
+/**  Whether HyperMe asks by itself about the calls of one app (R-46). */
+export type AskSetting = {
+	/**  Its key under `[meetings]`. */
+	setting: string,
+	title: string,
+	on: boolean,
 };
 
 /**
@@ -2814,6 +2824,8 @@ export type MeetingCard = {
 	/**  The button that changes it. */
 	other_language: string,
 	who_reads: string,
+	/**  The button that stops asking for the app of the call, on a card that came by itself (R-46). */
+	never: string | null,
 	/**  Whether it may hold its keys: not beside a dictation nor right after one (R-3). */
 	keys: boolean,
 };
@@ -2984,6 +2996,8 @@ export type MeetingSettings = {
 	by_itself: boolean,
 	/**  What can be done after a meeting, in order. */
 	after: AfterSetting[],
+	/**  The apps whose calls bring "Transcribe?" by themselves (R-46). */
+	ask_in: AskSetting[],
 };
 
 /**  What a reading found on one side. */

@@ -160,10 +160,16 @@ fn documented_keys() -> &'static known::Known {
         }
         // Not in the default file until Settings shows them. A misspelt one would keep sound for
         // longer than asked, or make notes that were turned off.
-        known
-            .entry("meetings".to_owned())
-            .or_default()
-            .extend(["cleanup", "keep_sound", "make_notes"].map(str::to_owned));
+        known.entry("meetings".to_owned()).or_default().extend(
+            [
+                "ask_in_brave",
+                "ask_in_chrome",
+                "cleanup",
+                "keep_sound",
+                "make_notes",
+            ]
+            .map(str::to_owned),
+        );
         known
     })
 }

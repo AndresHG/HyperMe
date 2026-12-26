@@ -17,6 +17,7 @@ use std::time::Duration;
 use hyperme_core::config::{Config, on_this_mac};
 use hyperme_core::lang::Lang;
 use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
+use hyperme_core::meeting_ask::ASK_IN;
 use hyperme_core::meeting_card::{TranscribeCard, name_of, proposed_language};
 use hyperme_core::meeting_keep::KeepSound;
 use hyperme_core::meeting_notes::{Guest, Kind, Owner, raw_matters, shown};
@@ -147,6 +148,17 @@ pub struct MeetingSettings {
     pub by_itself: bool,
     /// What can be done after a meeting, in order.
     pub after: Vec<AfterSetting>,
+    /// The apps whose calls bring "Transcribe?" by themselves (R-46).
+    pub ask_in: Vec<AskSetting>,
+}
+
+/// Whether HyperMe asks by itself about the calls of one app (R-46).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskSetting {
+    /// Its key under `[meetings]`.
+    pub setting: &'static str,
+    pub title: String,
+    pub on: bool,
 }
 
 /// The setting that says if a step runs by itself when a meeting ends (R-55).
@@ -276,6 +288,14 @@ fn settings(config: &Config, too_old: bool) -> MeetingSettings {
         who_reads,
         by_itself: matches!(may, MayRead::ByItself(_)),
         after: after.collect(),
+        ask_in: ASK_IN
+            .iter()
+            .map(|ask| AskSetting {
+                setting: ask.setting,
+                title: format!("Ask about calls in {}", ask.name),
+                on: ask.is_on(&config.meetings),
+            })
+            .collect(),
     }
 }
 
@@ -1733,6 +1753,16 @@ mod tests {
             assert_eq!(shown.who_reads, says, "{cleanup}, {more}");
             assert_eq!(shown.by_itself, by_itself, "{cleanup}, {more}");
         }
+    }
+
+    /// AC-28 (R-46): each app that asks has its row, with the value in use, so that "Don't ask in …"
+    /// can be taken back.
+    #[test]
+    fn settings_show_each_app_that_asks() {
+        let shown = settings(&config("cloud", "ask_in_brave = false"), false).ask_in;
+        let rows: Vec<_> = shown.iter().map(|row| (row.setting, row.on)).collect();
+        assert_eq!(rows, [("ask_in_chrome", true), ("ask_in_brave", false)]);
+        assert_eq!(shown[1].title, "Ask about calls in Brave");
     }
 
     /// #1502 AC-1 (R-55): every step that can be chosen has its row, with the value in use.

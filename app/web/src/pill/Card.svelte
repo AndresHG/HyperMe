@@ -130,7 +130,9 @@
     <div class="keys">
       <button class="main" onclick={() => commands.meetingsTranscribe(card.serial)}>Transcribe{#if meetingKeys}<kbd>↵</kbd>{/if}</button>
       <button onclick={closeMeeting}>Close{#if meetingKeys}<kbd>esc</kbd>{/if}</button>
-      {#if !meetingKeys}<span class="hint">{hint || 'Click to confirm'}</span>{/if}
+      <!-- R-46: only on a card that came by itself. -->
+      {#if card.never}<button onclick={() => commands.meetingsNeverAsk(card.serial)}>{card.never}</button>
+      {:else if !meetingKeys}<span class="hint">{hint || 'Click to confirm'}</span>{/if}
     </div>
   {:else if card?.kind === 'alert'}
     {#if card.copy}

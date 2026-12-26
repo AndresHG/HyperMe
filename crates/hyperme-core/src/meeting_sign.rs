@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::call_sense::At;
 use crate::meeting::{CardId, CardKind, Fault, Side, State, Why};
+use crate::meeting_ask::AskIn;
 use crate::meeting_card::{
     Press, Question, TranscribeCard, call_ended, cannot_hear, elapsed, nobody_yet, still_there,
 };
@@ -48,6 +49,8 @@ pub struct Up {
     /// Of the recorder.
     pub id: CardId,
     pub card: TranscribeCard,
+    /// The app it can stop asking for, on a card that came by itself (R-46).
+    pub ask_in: Option<&'static AskIn>,
     /// Whether it holds ↵ and Esc.
     pub keys: bool,
     /// When it was shown.
@@ -80,6 +83,12 @@ impl Asking {
     pub fn yes(&mut self, serial: u64, now: At) -> Option<Up> {
         self.up
             .take_if(|up| up.serial == serial && now >= up.since + SETTLE)
+    }
+
+    /// "Don't ask in …" on the card with this serial, settled as a yes is: a no, and the app.
+    pub fn never(&mut self, serial: u64, now: At) -> Option<(CardId, &'static AskIn)> {
+        let ask = self.settled(serial, now)?.ask_in?;
+        Some((self.gone(serial)?, ask))
     }
 
     /// The card with this serial left the panel with no answer, which is a no to what this gives.
@@ -382,6 +391,7 @@ mod tests {
                 sides: vec![(Side::Me, Hears::Sound), (Side::Them, them)],
             }),
             card: None,
+            call: None,
         }
     }
 
@@ -391,6 +401,7 @@ mod tests {
             recording,
             meeting: None,
             card: None,
+            call: None,
         }
     }
 
@@ -649,6 +660,7 @@ mod tests {
             serial: 1,
             id,
             card: TranscribeCard::new(StartedBy::Hand, None, Lang::Es, &config),
+            ask_in: None,
             keys: true,
             since: s(10),
         });

@@ -214,6 +214,14 @@ impl Rig {
         assert!(!self.card.unwrap().takes_keys());
     }
 
+    /// With nobody's answer, and the app still in the call: a room is of no app.
+    fn assert_unanswered(&self, kind: Kind, kept: At) {
+        match kind {
+            Kind::Call => self.assert_closed_and_asks(Why::Unanswered, kept),
+            Kind::Room => self.assert_closed(Why::Unanswered, kept),
+        }
+    }
+
     fn assert_closed(&self, why: Why, kept: At) {
         assert_eq!(self.meeting.state(), State::Closed(why));
         assert_eq!((self.why, self.kept), (Some(why), Some(kept)));
@@ -254,9 +262,9 @@ fn pid(id: &str) -> u32 {
 /// card that is up, once for each.
 #[test]
 fn no_capture_without_a_yes() {
-    fn go(orders: &[u8]) {
+    fn go(app: &'static str, orders: &[u8]) {
         let mut rig = Rig::new();
-        rig.app(s(1), ZOOM, true, true);
+        rig.app(s(1), app, true, true);
         let (mut now, mut last_card) = (s(2), None);
         for order in orders {
             now += s(3);
@@ -269,7 +277,7 @@ fn no_capture_without_a_yes() {
                 0 => rig.at(
                     now,
                     Event::Ask {
-                        app: Some(bundle(ZOOM)),
+                        app: Some(bundle(app)),
                     },
                 ),
                 1 => {
@@ -284,8 +292,8 @@ fn no_capture_without_a_yes() {
                 }
                 2 => rig.at(now, Event::No(card)),
                 3 => {
-                    let on = rig.apps[ZOOM].0;
-                    rig.app(now, ZOOM, !on, !on);
+                    let on = rig.apps[app].0;
+                    rig.app(now, app, !on, !on);
                 }
                 4 => rig.app(now, TEAMS, true, true),
                 5 => rig.at(now, Event::KeepGoing(card)),
@@ -307,7 +315,9 @@ fn no_capture_without_a_yes() {
             let orders: Vec<u8> = (0..length).map(|i| (n / 8u32.pow(i) % 8) as u8).collect();
             // Shorter ones are the start of longer ones: only what has a yes is worth a run.
             if length < 6 || orders.contains(&1) {
-                go(&orders);
+                go(ZOOM, &orders);
+                // Its card comes by itself too.
+                go(CHROME, &orders);
             }
         }
     }
@@ -411,7 +421,7 @@ fn closing_table() {
     rig.at(s(618), Event::Tick);
     assert_eq!(rig.kind(), Some(CardKind::CallEnded));
     rig.at(s(649), Event::Tick);
-    rig.assert_closed(Why::Unanswered, s(618));
+    rig.assert_closed_and_asks(Why::Unanswered, s(618));
 
     // The other side has been silent for 15 minutes, although the user speaks.
     let mut rig = Rig::in_zoom();
@@ -443,7 +453,7 @@ fn closing_table() {
     }
     assert_eq!(rig.card, None);
     rig.at(s(1_841), Event::Tick);
-    rig.assert_closed(Why::Unanswered, s(1_810));
+    rig.assert_closed_and_asks(Why::Unanswered, s(1_810));
 
     // Started by hand and bound to no app: every 10 minutes.
     let mut rig = Rig::new();
@@ -472,7 +482,7 @@ fn closing_table() {
             }
         }
         rig.at(s(last + 31), Event::Tick);
-        rig.assert_closed(Why::Unanswered, s(last));
+        rig.assert_closed_and_asks(Why::Unanswered, s(last));
     }
 
     // Another call: at once, and only its own seconds go.
@@ -585,7 +595,7 @@ fn back_within_two_seconds_is_the_same_call() {
     rig.app(s(103), ZOOM, true, true);
     assert_eq!(rig.kind(), Some(CardKind::CallEnded));
     rig.at(s(131), Event::Tick);
-    rig.assert_closed(Why::Unanswered, s(100));
+    rig.assert_closed_and_asks(Why::Unanswered, s(100));
 }
 
 /// R-13: an end seen by the 2-second reading, or through another app's notice, goes back to the
@@ -984,7 +994,7 @@ fn a_second_call_in_the_same_browser() {
     rig.keep_going(s(205));
     rig.app(s(300), CHROME, true, true);
     rig.at(s(331), Event::Tick);
-    rig.assert_closed(Why::Unanswered, s(300));
+    rig.assert_closed_and_asks(Why::Unanswered, s(300));
 }
 
 /// Google Meet in Brave, as recorded with the owner (docs/results/2026-12-26-meet-in-brave.md): when,
@@ -1130,6 +1140,234 @@ fn a_call_still_running_at_the_close_is_asked_about() {
     rig.assert_closed(Why::Stopped, s(60));
 }
 
+// --- "Transcribe?" by itself (R-46, R-47) -----------------------------------------------------
+
+const BRAVE: &str = "com.brave.Browser";
+
+impl Rig {
+    /// A card that nobody asked for is up, for a call in `app`: it holds no key, and nothing is open
+    /// for it.
+    fn assert_asks(&self, app: &str) {
+        assert_eq!(self.meeting.state(), State::Asked);
+        assert_eq!(self.kind(), Some(CardKind::Transcribe));
+        assert!(!self.card.unwrap().takes_keys());
+        assert_eq!(self.meeting.asked_for(), Some(&bundle(app)));
+    }
+
+    /// The readings of every 2 seconds up to `until` bring no card and open nothing.
+    fn assert_silent(&mut self, until: At) {
+        let opened = self.opened;
+        while self.now + s(2) <= until {
+            self.read(self.now + s(2), Cause::Check);
+            assert_eq!((self.card, self.opened), (None, opened), "{:?}", self.now);
+        }
+    }
+}
+
+/// AC-28: Meet in Brave as recorded. The card comes 5 s after the page has the microphone and the
+/// sound, for 20 s; and not again for that call, not after he hung up and joined again 7 s later
+/// either. Nothing is opened. The next call brings it again.
+#[test]
+fn the_card_comes_once_for_a_call() {
+    let mut rig = Rig::with(Meeting::new(Hearing::Nothing));
+    rig.meet(ms(48_600));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Idle));
+    rig.meet(ms(48_700));
+    rig.assert_asks(BRAVE);
+    assert_eq!(rig.card.unwrap().until, ms(68_700));
+    rig.meet(ms(68_700));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Idle));
+    for at in 69..=175 {
+        rig.meet(s(at));
+        assert_eq!((rig.card, rig.opened), (None, 0), "{at}");
+    }
+    rig.app(s(180), "com.brave.Browser.helper", true, true);
+    rig.at(s(185), Event::Tick);
+    rig.assert_asks(BRAVE);
+
+    // Its yes records that call, and only until it ends.
+    let card = rig.id();
+    rig.at(
+        s(190),
+        Event::Yes {
+            card,
+            kind: Kind::Call,
+        },
+    );
+    assert_eq!((rig.opened, rig.meeting.state()), (1, State::Recording));
+    rig.app(s(250), "com.brave.Browser.helper", false, false);
+    rig.at(s(281), Event::Tick);
+    rig.assert_closed(Why::Unanswered, s(250));
+}
+
+/// AC-28: after a no it does not come back in that call, also when its microphone comes and goes, as
+/// a mute may do, while the others go on. Ten minutes without it are another call.
+#[test]
+fn a_no_is_for_the_whole_call() {
+    let mut rig = Rig::new();
+    rig.app(s(5), CHROME, true, true);
+    rig.at(s(12), Event::Tick);
+    rig.assert_asks(CHROME);
+    let card = rig.id();
+    rig.at(s(12), Event::No(card));
+    let muted = [(20, 21), (60, 90), (120, 600)];
+    for (off, on) in muted {
+        rig.assert_silent(s(off - 1));
+        rig.app(s(off), CHROME, false, true);
+        rig.assert_silent(s(on - 1));
+        rig.app(s(on), CHROME, true, true);
+    }
+    rig.assert_silent(s(700));
+    rig.app(s(701), CHROME, false, true);
+    rig.assert_silent(s(1_300));
+    rig.app(s(1_301), CHROME, true, true);
+    rig.at(s(1_306), Event::Tick);
+    rig.assert_asks(CHROME);
+}
+
+/// AC-28: less than 5 s, the microphone alone (a voice note), the sound alone (a video), and an app
+/// whose calls nobody measured bring nothing.
+#[test]
+fn what_is_no_call_brings_no_card() {
+    for (app, microphone, sound, seconds) in [
+        (CHROME, true, true, 4),
+        (CHROME, true, false, 600),
+        (CHROME, false, true, 600),
+        (ZOOM, true, true, 600),
+        (OFF_LIST, true, true, 600),
+    ] {
+        let mut rig = Rig::new();
+        rig.app(s(5), app, microphone, sound);
+        rig.assert_silent(s(5 + seconds));
+        rig.app(ms(5_900 + seconds * 1_000), app, false, false);
+        rig.assert_silent(s(1_300));
+    }
+}
+
+/// A meeting he started himself is asked about by nobody: not when he stops it with the call still
+/// on. The next call is.
+#[test]
+fn a_call_he_recorded_brings_no_card() {
+    let mut rig = Rig::new();
+    rig.app(s(5), CHROME, true, true);
+    rig.yes(s(8), None, Kind::Call);
+    rig.at(s(60), Event::Stop);
+    rig.assert_closed(Why::Stopped, s(60));
+    rig.assert_silent(s(200));
+    rig.app(s(200), CHROME, false, false);
+    rig.assert_silent(s(210));
+    rig.app(s(211), CHROME, true, true);
+    rig.at(s(216), Event::Tick);
+    rig.assert_asks(CHROME);
+}
+
+/// The next call begins while "Call ended" is up. "Stop now" is for the one that ended, so the new
+/// one brings its card; "Keep going" takes it into the meeting, and then Stop is for it too.
+#[test]
+fn a_call_that_begins_under_call_ended() {
+    let next = || {
+        let mut rig = Rig::new();
+        rig.app(s(5), CHROME, true, true);
+        rig.yes(s(8), None, Kind::Call);
+        rig.app(s(100), CHROME, false, false);
+        rig.at(s(112), Event::Tick);
+        rig.app(s(113), CHROME, true, true);
+        assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+        rig
+    };
+    let mut rig = next();
+    let card = rig.id();
+    rig.at(s(115), Event::StopNow(card));
+    rig.assert_closed_until(Why::Stopped, s(100), s(118));
+    rig.at(s(118), Event::Tick);
+    rig.assert_asks(CHROME);
+    assert_eq!(rig.opened, 1);
+
+    let mut rig = next();
+    rig.keep_going(s(115));
+    rig.at(s(130), Event::Stop);
+    rig.assert_silent(s(200));
+}
+
+impl Rig {
+    /// Closed, and `next` is when a call is asked about.
+    fn assert_closed_until(&self, why: Why, kept: At, next: At) {
+        assert_eq!(self.meeting.state(), State::Closed(why));
+        assert_eq!((self.kept, self.card), (Some(kept), None));
+        assert_eq!(self.meeting.next_at(), Some(next));
+    }
+}
+
+/// R-47: with its place taken the card tries again each second, for 2 minutes in all, and lasts its
+/// 20 s from when it shows. A call that ended meanwhile is asked about no more, and "Start meeting"
+/// works all that time.
+#[test]
+fn a_card_waits_for_its_place() {
+    let refused = |rig: &mut Rig, from: u64, until: u64| {
+        for at in from..=until {
+            rig.at(s(at), Event::Tick);
+            rig.assert_asks(CHROME);
+            let card = rig.id();
+            rig.at(s(at), Event::NotNow(card));
+            assert_eq!((rig.card, rig.meeting.state()), (None, State::Idle));
+        }
+    };
+    let begun = || {
+        let mut rig = Rig::new();
+        rig.app(s(5), CHROME, true, true);
+        rig
+    };
+    let mut rig = begun();
+    refused(&mut rig, 10, 60);
+    rig.at(s(61), Event::Tick);
+    assert_eq!(rig.card.unwrap().until, s(81));
+    rig.at(s(81), Event::Tick);
+    rig.assert_silent(s(300));
+
+    let mut rig = begun();
+    refused(&mut rig, 10, 130);
+    rig.assert_silent(s(300));
+
+    let mut rig = begun();
+    refused(&mut rig, 10, 60);
+    rig.app(ms(60_500), CHROME, false, false);
+    rig.assert_silent(s(300));
+
+    let mut rig = begun();
+    refused(&mut rig, 10, 60);
+    rig.at(ms(60_500), Event::Ask { app: None });
+    assert!(rig.card.unwrap().takes_keys());
+    rig.at(ms(80_500), Event::Tick);
+    rig.assert_silent(s(300));
+}
+
+/// While nobody can tell who is in a call nothing asks. A tick that comes hours late, as after a
+/// sleep, does not use the card up, and a call that is over by then has none.
+#[test]
+fn a_card_that_comes_late() {
+    let mut rig = Rig::new();
+    rig.app(s(5), CHROME, true, true);
+    rig.cannot_read(s(8));
+    rig.at(s(60), Event::Tick);
+    assert_eq!((rig.card, rig.meeting.next_at()), (None, None));
+    rig.read(s(61), Cause::Check);
+    rig.assert_asks(CHROME);
+
+    let mut rig = Rig::new();
+    rig.app(s(5), CHROME, true, true);
+    rig.raw(s(9_000), Event::Tick);
+    assert_eq!(rig.card.unwrap().until, s(9_020));
+
+    let mut rig = Rig::new();
+    rig.app(s(5), CHROME, true, true);
+    rig.apps.clear();
+    let processes = rig.processes();
+    rig.senses.read(s(9_000), Cause::Check, Some(&processes));
+    let reading = Arc::new(rig.senses.reading().clone());
+    rig.raw(s(9_000), Event::Sense(reading));
+    assert_eq!((rig.card, rig.meeting.next_at()), (None, None));
+}
+
 // --- Silence (R-12, 6.2) --------------------------------------------------------------------
 
 /// AC-7: a lobby or a tab that keeps the microphone brings the card by silence, and again 10
@@ -1171,7 +1409,7 @@ fn pending_words_wait_two_minutes() {
     rig.at(s(730), Event::Tick);
     assert_eq!(rig.kind(), Some(CardKind::CallEnded));
     rig.at(s(761), Event::Tick);
-    rig.assert_closed(Why::Unanswered, s(730));
+    rig.assert_closed_and_asks(Why::Unanswered, s(730));
 
     // They turn out to be speech: no question.
     let mut rig = Rig::in_zoom();
@@ -1249,7 +1487,7 @@ fn speech_does_not_answer_the_card() {
         },
     );
     rig.at(s(641), Event::Tick);
-    rig.assert_closed(Why::Unanswered, s(610));
+    rig.assert_closed_and_asks(Why::Unanswered, s(610));
 }
 
 /// R-15: of the rows that ask, a room has only the 10 minutes of silence and the 2 hours.
@@ -1735,7 +1973,10 @@ fn never_long_after_the_end() {
                 5 => rig.cannot_read(now),
                 6 => {
                     rig.at(now, Event::Tick);
-                    if let Some(card) = rig.card.filter(|c| c.kind != CardKind::NobodyYet) {
+                    if let Some(card) = rig
+                        .card
+                        .filter(|c| !matches!(c.kind, CardKind::NobodyYet | CardKind::Transcribe))
+                    {
                         rig.raw(now, Event::KeepGoing(card.id));
                         over = true;
                         there_until = now;
@@ -2005,7 +2246,7 @@ fn a_recognizer_that_fails_closes_nothing() {
         rig.quiet(s(1270));
         assert_eq!(rig.kind(), Some(CardKind::StillThere));
         rig.quiet(s(1300));
-        rig.assert_closed(Why::Unanswered, s(1270));
+        rig.assert_unanswered(kind, s(1270));
     }
 }
 
@@ -2260,7 +2501,7 @@ fn a_voice_detector_that_fails_asks() {
         rig.quiet(s(1340));
         assert_eq!(rig.kind(), Some(CardKind::StillThere));
         rig.quiet(s(1370));
-        rig.assert_closed(Why::Unanswered, s(1340));
+        rig.assert_unanswered(kind, s(1340));
 
         // It is back: 20 minutes after the yes, and not 10 after it came back.
         let back = || {

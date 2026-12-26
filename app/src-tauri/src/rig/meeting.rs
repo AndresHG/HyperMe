@@ -31,6 +31,14 @@ use crate::call_sense::now;
 /// The call app of the script: one on the list of call apps, which no runner has.
 const APP: &str = "us.zoom.xos";
 
+/// The app a route names in its body, or [`APP`], whose calls bring no card by themselves.
+fn call_app(body: &str) -> &str {
+    match body.trim() {
+        "" => APP,
+        app => app,
+    }
+}
+
 /// How much sound the streams give at a time.
 const STEP: Duration = Duration::from_millis(100);
 
@@ -208,8 +216,8 @@ impl Run {
                 let app = app.ok_or_else(|| failed("no app yet"))?;
                 crate::runtime::menu_action(app, "start-meeting");
             }
-            "call" => super::call::talk(APP, true),
-            "hang-up" => super::call::talk(APP, false),
+            "call" => super::call::talk(call_app(body), true),
+            "hang-up" => super::call::talk(call_app(body), false),
             "say/me" => self.say(Side::Me, body)?,
             "say/them" => self.say(Side::Them, body)?,
             "lose/me" => self.streams.act(Act::Lose(Side::Me)),
@@ -249,7 +257,8 @@ impl Run {
 ///   app had not; `readings`, how often a side was read; `dictating`, whether the dictation's
 ///   microphone is on. Each `POST` answers the same, 200, once it was carried out.
 /// - `POST /rig/meeting/start`: "Start meeting", as the menu's event gives it. Its card comes later.
-/// - `POST /rig/meeting/call`: a call app takes the microphone, on the app's one sensor
+/// - `POST /rig/meeting/call`: a call app, by its bundle id in the body or else Zoom, takes the
+///   microphone and plays sound, on the app's one sensor
 ///   (`rig/call.rs`), so the alerts hear of it too. Only the sensor is moved: the app itself tells
 ///   the recorder, a moment after the answer.
 /// - `POST /rig/meeting/say/<me|them>`, the words in the body: that side makes for a second the
@@ -257,7 +266,7 @@ impl Run {
 /// - `POST /rig/meeting/lose/<me|them>`: that side's stream ends by itself.
 /// - `POST /rig/meeting/starts/<late|now>`: macOS does not answer the starts from now on; or it
 ///   answers all that wait.
-/// - `POST /rig/meeting/hang-up`: the call app lets the microphone go.
+/// - `POST /rig/meeting/hang-up`: that call app, named as for `call`, lets both go.
 /// - `POST /rig/meeting/sign/<fails|shows>`: the red sign cannot be put on the screen; or it can.
 /// - `POST /rig/meeting/icon/<gone|shows>`: the menu-bar icon is taken away; or put back.
 /// - `POST /rig/meeting/reader/<well|fails|no-model>`: how the recognizer does from now on.

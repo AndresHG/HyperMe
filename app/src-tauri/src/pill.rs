@@ -974,6 +974,8 @@ pub struct MeetingView {
     /// The button that changes it.
     pub other_language: String,
     pub who_reads: String,
+    /// The button that stops asking for the app of the call, on a card that came by itself (R-46).
+    pub never: Option<String>,
     /// Whether it may hold its keys: not beside a dictation nor right after one (R-3).
     pub keys: bool,
 }
@@ -2189,6 +2191,13 @@ pub struct AlertUp {
     pub ahead: Option<String>,
     /// Since when the choices of Later are open (R-24).
     pub choosing: Option<std::time::Instant>,
+}
+
+/// Whether the "Transcribe?" of a call may take the place of this alert (spec 1293 R-47): one of a
+/// meeting to join, since the user has joined. Not with to-dos in it, nor under his hands.
+#[cfg(target_os = "macos")]
+pub fn call_card_may_take(up: &AlertUp) -> bool {
+    up.joins.is_some() && up.todos.is_empty() && up.choosing.is_none()
 }
 
 /// The choices of Later close by themselves after this long (spec 1291 R-24).
@@ -5055,6 +5064,7 @@ mod draft_card_tests {
                 language: "Language: Spanish".into(),
                 other_language: "Change to English".into(),
                 who_reads: "No service gets the text unless you press Make notes.".into(),
+                never: None,
                 keys,
             })
         };
@@ -5073,6 +5083,34 @@ mod draft_card_tests {
         assert!(!card(true).lingers());
         assert!(super::shows_meeting(Some(&card(true)), 3));
         assert!(!super::shows_meeting(Some(&card(true)), 4));
+    }
+
+    /// Spec 1293 AC-28 (R-47): the card of a call takes the place of an alert to join, and of no
+    /// other: a to-do in it would go unseen.
+    #[test]
+    fn ac28_1293_a_call_takes_the_place_of_a_join_alone() {
+        let join = super::AlertUp {
+            keys: vec!["meeting".into()],
+            joins: Some(vec!["meeting".into()]),
+            ..Default::default()
+        };
+        assert!(super::call_card_may_take(&join));
+        for other in [
+            super::AlertUp {
+                joins: None,
+                ..join.clone()
+            },
+            super::AlertUp {
+                todos: vec![7],
+                ..join.clone()
+            },
+            super::AlertUp {
+                choosing: Some(std::time::Instant::now()),
+                ..join.clone()
+            },
+        ] {
+            assert!(!super::call_card_may_take(&other), "{other:?}");
+        }
     }
 
     /// Spec 577 AC-9 (R-8e): a card he called parks a Draft quietly (an edit's text, a question's

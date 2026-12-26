@@ -149,6 +149,8 @@ tests="$tests deep_servers_start_only_on_a deep_servers_changed_ask_again"
 # #1587: a recording that stops by itself is said over a Draft and over a deep task that runs.
 tests="$tests deep_draft_form_under_a_stopped_recording deep_draft_run_under_a_stopped_recording"
 # Spec 1291 AC-11: they move the clock on, so only those that start HyperMe again come after it.
+# Spec 1293 AC-28 (R-47) is here since this start has both the meetings and the alerts.
+tests="$tests transcribe_card_and_alerts"
 tests="$tests deep_draft_gives_way_to_a_join deep_draft_lands_under_a_join deep_ask_keeps_its_words_under_a_join"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
@@ -270,7 +272,7 @@ tests="$tests a_trickling_retry_ends_at_its_limit"
 # looked at for the words of the test before it.
 tests="$tests meeting_needs_a_yes meeting_is_read_after meeting_sound_never_leaves"
 tests="$tests meeting_words_not_in_traces a_late_start_is_closed words_after_hang_up_are_gone"
-tests="$tests a_call_still_running_is_asked_again"
+tests="$tests a_call_still_running_is_asked_again transcribe_card_by_itself"
 tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
 # AC-17 (R-21): the app is killed and started again in the middle of it.
 tests="$tests a_question_left_open_is_asked_again"
@@ -11003,17 +11005,18 @@ meet_is() { rig_get /rig/meeting | jq -e "$1" > /dev/null 2>&1; } # <jq conditio
 meet_now() { rig_get /rig/meeting | jq -r "$1 // empty" 2> /dev/null; } # <jq path>
 # meet_says <me|them> <words>: that side says them, which takes a second.
 meet_says() { meet "say/$1" "$2" > /dev/null; sleep 2; }
-# meet_card: what "Transcribe?" says in the pill's page; empty with no such card.
+# meet_card: what "Transcribe?" says in the pill's page; empty with no such card. One that came by
+# itself says of the call first.
 meet_card() {
   js pill "const c = document.querySelector('#card');
-    return c && !c.hidden && c.querySelector('h1')?.textContent.trim() === 'Transcribe?' ? c.innerText : ''" \
+    return c && !c.hidden && c.querySelector('h1')?.textContent.trim().endsWith('Transcribe?') ? c.innerText : ''" \
     | jq -r 'strings' 2> /dev/null
 }
 meet_card_up() { [ -n "$(meet_card)" ]; }
 # Said by the page, so one that does not answer is not a card that went.
 meet_card_gone() {
   [ "$(js pill "const c = document.querySelector('#card');
-    return !c || c.hidden || c.querySelector('h1')?.textContent.trim() !== 'Transcribe?'")" = true ] \
+    return !c || c.hidden || !c.querySelector('h1')?.textContent.trim().endsWith('Transcribe?')")" = true ] \
     && meet_is '.card != "Transcribe"'
 }
 # meet_answer <Transcribe|Close>: that button of the card, pressed. Its key is no part of its words.
@@ -11445,6 +11448,114 @@ a_call_still_running_is_asked_again_fault() {
   meet_stop "$next" || echo "Stop did not close it: $(rig_get /rig/meeting)"
 }
 
+# AC-28 (R-46): 5 s of a call in Brave bring the card by itself, once. It holds no key and opens
+# nothing; ignored, it goes after 20 s and does not come back in that call. The microphone alone, and
+# a call in an app nobody measured, bring none. "Don't ask in Brave" stops it for the next calls, and
+# the switch in Settings brings it back; then its yes records.
+MEET_BRAVE=com.brave.Browser
+MEET_CHROME=com.google.Chrome
+MEET_ASK_BRAVE="Ask about calls in Brave"
+meet_no_card_for() { # <s>: none in all that time
+  local n
+  for ((n = 0; n < $1 * 2; n++)); do
+    if ! meet_is '.card != "Transcribe"' || meet_card_up; then return 1; fi
+    sleep 0.5
+  done
+}
+transcribe_card_by_itself() {
+  local why
+  why=$(transcribe_card_by_itself_fault)
+  meet hang-up "$MEET_BRAVE" > /dev/null
+  meet hang-up "$MEET_CHROME" > /dev/null
+  if meet_in_config ask_in_brave false; then invoke meet_ask_on settings_set '{"section":"meetings","key":"ask_in_brave","value":true}'; fi
+  meet_report transcribe_card_by_itself "$why"
+}
+transcribe_card_by_itself_fault() {
+  local asked said keys id
+  asked=$(meet_now .asked)
+  meet call > /dev/null
+  rig_post "/rig/call/start/$MEET_CHROME/60" > /dev/null
+  meet_no_card_for 8 || { echo "a card came for Zoom, or for a microphone with no sound"; return; }
+  rig_post "/rig/call/end/$MEET_CHROME" > /dev/null
+  meet hang-up > /dev/null
+
+  meet call "$MEET_BRAVE" > /dev/null
+  meet_no_card_for 3 || { echo "the card came before the 5 seconds"; return; }
+  until_n 10 meet_card_up || { echo "a call in Brave brings no card: $(rig_get /rig/meeting)"; return; }
+  said=$(meet_card)
+  case $said in *"In a call in Brave. Transcribe?"*"Don't ask in Brave"*) ;; *) echo "the card says '$said'"; return ;; esac
+  keys=$(pill_view_now | jq -r '[.. | objects | select(.kind? == "meeting") | .keys][0]' 2> /dev/null)
+  if [ "$keys" != false ]; then echo "it may hold the keys: '$keys'"; return; fi
+  until_n 25 meet_card_gone || { echo "the card stays with no answer"; return; }
+  meet_no_card_for 12 || { echo "it came back in the same call"; return; }
+  if [ "$(meet_now .asked)" != "$asked" ]; then echo "a stream was asked for with no yes"; return; fi
+
+  meet hang-up "$MEET_BRAVE" > /dev/null
+  sleep 11
+  meet call "$MEET_BRAVE" > /dev/null
+  until_n 15 meet_card_up || { echo "the next call brings no card"; return; }
+  meet_answer "Don't ask in Brave" || { echo "no Don't ask in Brave on the card"; return; }
+  until_n 5 meet_card_gone || { echo "the card stays after Don't ask in Brave"; return; }
+  until_n 5 meet_in_config ask_in_brave false || { echo "Don't ask in Brave was not saved"; return; }
+  meet hang-up "$MEET_BRAVE" > /dev/null
+  sleep 11
+  meet call "$MEET_BRAVE" > /dev/null
+  meet_no_card_for 9 || { echo "it asks in Brave after Don't ask in Brave"; return; }
+  meet hang-up "$MEET_BRAVE" > /dev/null
+
+  if ! meet_settings || ! meet_tick "$MEET_ASK_BRAVE" || ! until_n 10 meet_in_config ask_in_brave true; then
+    echo "Settings does not turn it on again"
+    return
+  fi
+  sleep 11
+  meet call "$MEET_BRAVE" > /dev/null
+  until_n 15 meet_card_up || { echo "turned on again it does not ask"; return; }
+  if [ "$(meet_now .asked)" != "$asked" ]; then echo "a stream was asked for before the yes"; return; fi
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_recording || { echo "the yes began nothing: $(rig_get /rig/meeting)"; return; }
+  id=$(meet_now .meeting)
+  meet_stop "$id" || { echo "Stop did not close it: $(rig_get /rig/meeting)"; return; }
+  meet_no_card_for 8 || echo "he stopped it and the same call is asked about again"
+}
+# AC-28 (R-47): the card of a call takes the place of the alert to join a meeting, which is answered
+# and does not come back; an alert with a to-do stays, and the card comes when it goes.
+transcribe_card_and_alerts() {
+  local t=transcribe_card_and_alerts why start due saw
+  alert_begin
+  start=$(alert_due 5)
+  why=$(alert_meeting "Standup" "$start")
+  if [ -z "$why" ]; then
+    alert_at $((start - 118)) "Standup"
+    if [ "$saw" = nothing ]; then why="no alert to join"; fi
+  fi
+  if [ -z "$why" ]; then
+    meet call "$MEET_CHROME" > /dev/null
+    until_n 15 meet_card_up || why="the card does not take the place of the alert to join: $(pill_text)"
+    meet_answer Close || why="${why:-no Close on the card}"
+    until_n 5 meet_card_gone || why="${why:-the card stays after Close}"
+    sleep 3
+    if alert_up "Standup"; then why="${why:-the alert to join is back after the card}"; fi
+  fi
+  meet hang-up "$MEET_CHROME" > /dev/null
+  if [ -z "$why" ]; then
+    due=$(alert_due 12)
+    why=$(alert_task "Pay the rent" "$due")
+  fi
+  if [ -z "$why" ]; then
+    alert_at "$due" "Pay the rent"
+    if [ "$saw" = nothing ]; then why="no alert of the to-do"; fi
+  fi
+  if [ -z "$why" ]; then
+    meet call "$MEET_CHROME" > /dev/null
+    sleep 8
+    if meet_card_up || ! alert_up "Pay the rent"; then why="the card covers a to-do: $(pill_text)"; fi
+    clear_pill
+    until_n 5 meet_card_up || why="${why:-the card does not come when the alert goes: $(pill_text)}"
+  fi
+  meet hang-up "$MEET_CHROME" > /dev/null
+  meet_report "$t" "$why"
+}
+
 # AC-17 (R-21, R-42), its deleted part. "Stop and delete" closes the streams and then asks; until
 # the answer nothing is read, and after "Delete meeting" nothing ever is. A Delete that comes while
 # it is still recorded waits for the end, and the page says so. One that was read goes with its text,
@@ -11810,8 +11921,8 @@ meet_pick() { # <the choice's name> <value>
   [ "$(js home "const e = document.querySelector('#meetings select[aria-label=\"$1\"]');
     if (e) { e.value = '$2'; e.dispatchEvent(new Event('change', { bubbles: true })); } return !!e")" = true ]
 }
-meet_tick() { # the switch of the notes, pressed
-  [ "$(js home "const e = document.querySelector('#meetings input[type=checkbox]');
+meet_tick() { # [the switch's name]: pressed; the notes' with none
+  [ "$(js home "const e = document.querySelector('#meetings input[aria-label=\"${1:-Make the notes when a meeting ends}\"]');
     if (e && !e.disabled) e.click(); return !!e && !e.disabled")" = true ]
 }
 meet_in_config() { grep -Eq "^$1 = \"?$2\"?\$" "${data_dir:-$work/data}/config.toml" 2> /dev/null; } # <key> <value>
@@ -11954,7 +12065,7 @@ start_of() {
     meeting_needs_a_yes | meeting_is_read_after | meeting_sound_never_leaves) echo meetings ;;
     meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
     a_deleted_meeting_is_neither_read_nor_sent | a_question_left_open_is_asked_again) echo meetings ;;
-    a_call_still_running_is_asked_again) echo meetings ;;
+    a_call_still_running_is_asked_again | transcribe_card_by_itself) echo meetings ;;
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
     old_meeting_sound_goes_and_a_failure_is_said) echo meetings ;;
     the_meeting_settings_are_followed) echo meetings ;;

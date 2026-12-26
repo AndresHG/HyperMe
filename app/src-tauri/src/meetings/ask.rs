@@ -14,7 +14,9 @@
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use hyperme_core::config::Config;
 use hyperme_core::meeting::{CardId, CardKind};
+use hyperme_core::meeting_ask::AskIn;
 use hyperme_core::meeting_card::{TranscribeCard, proposed_language, start_item};
 use hyperme_core::meeting_recorder::Input;
 use hyperme_core::meeting_sign::{Asking, Up, may_hold_keys};
@@ -112,7 +114,9 @@ fn follow(app: &AppHandle) {
     };
     let mut state = state();
     // Read with the lock held, so what is newest is done last.
-    let asked = meetings.inbox.shown().and_then(|shown| shown.card);
+    let shown = meetings.inbox.shown();
+    let call = shown.as_ref().and_then(|shown| shown.call.clone());
+    let asked = shown.and_then(|shown| shown.card);
     let asked = asked.filter(|card| card.kind == CardKind::Transcribe);
     if state.asking.up().map(|up| up.id) == asked.map(|card| card.id) {
         return;
@@ -125,34 +129,54 @@ fn follow(app: &AppHandle) {
     };
     let id = asked.id;
     state.last = Some(id);
-    // Known before the yes: nothing starts, and it says what is off (6.5).
+    let by_itself = asked.by_itself;
+    // Known before the yes: nothing starts, and it says what is off (6.5), if somebody asked.
     if let Some(card) = microphone_off() {
-        sign::alert(card);
+        if !by_itself {
+            sign::alert(card);
+        }
         let _ = meetings.inbox.give(Input::No(id));
         return;
     }
-    state.serial += 1;
-    let mut up = match card(app, &meetings) {
-        Ok(card) => Up {
-            serial: state.serial,
-            id,
-            card,
-            keys: asked.takes_keys()
-                && may_hold_keys(
-                    runtime::bubble_now(app).busy,
-                    dictating().and_then(|dictating| dictating.ended_ago(now())),
-                ),
-            since: now(),
-        },
+    let config = match runtime::config(app) {
+        Ok(config) => config,
         Err(e) => {
-            sign::say("Nothing can be recorded", &e);
+            if !by_itself {
+                sign::say("Nothing can be recorded", &e.to_string());
+            }
             let _ = meetings.inbox.give(Input::No(id));
             return;
         }
     };
-    // Refused while a dictation is going on.
-    if !runtime::show_meeting_card(app, view(&up), false) {
+    let ask_in = call.filter(|_| by_itself).as_ref().and_then(AskIn::of);
+    // "Don't ask in …" (R-46).
+    if ask_in.is_some_and(|ask| !ask.is_on(&config.meetings)) {
         let _ = meetings.inbox.give(Input::No(id));
+        return;
+    }
+    state.serial += 1;
+    let mut up = Up {
+        serial: state.serial,
+        id,
+        card: card(&meetings, &config, by_itself, ask_in),
+        ask_in,
+        keys: asked.takes_keys()
+            && may_hold_keys(
+                runtime::bubble_now(app).busy,
+                dictating().and_then(|dictating| dictating.ended_ago(now())),
+            ),
+        since: now(),
+    };
+    // Refused while a dictation is going on. One that comes by itself waits for its place too (R-47).
+    let (shows, refused) = match by_itself {
+        true => (runtime::show_call_card(app, view(&up)), Input::NotNow(id)),
+        false => (
+            runtime::show_meeting_card(app, view(&up), false),
+            Input::No(id),
+        ),
+    };
+    if !shows {
+        let _ = meetings.inbox.give(refused);
         return;
     }
     let serial = up.serial;
@@ -162,18 +186,24 @@ fn follow(app: &AppHandle) {
     tauri::async_runtime::spawn(watch(app.clone(), serial));
 }
 
-/// The card for the settings of now. A call that is noticed will say here that it is
-/// `StartedBy::Card`, and name its app.
-fn card(app: &AppHandle, meetings: &Meetings) -> Result<TranscribeCard, String> {
-    let config = runtime::config(app).map_err(|e| e.to_string())?;
+/// The card for the settings of now. One that comes by itself names the app of the call.
+fn card(
+    meetings: &Meetings,
+    config: &Config,
+    by_itself: bool,
+    ask_in: Option<&AskIn>,
+) -> TranscribeCard {
     // With no last meeting to read, the Mac's language is proposed.
     let last = meetings.store.all().ok().and_then(|all| {
         let last = meetings.store.meeting(all.first()?).ok()??;
         Some(last.start.language)
     });
     let language = proposed_language(last.as_deref(), mac_language().as_deref());
-    let by = StartedBy::Hand;
-    Ok(TranscribeCard::new(by, None, language, &config))
+    let by = match by_itself {
+        true => StartedBy::Card,
+        false => StartedBy::Hand,
+    };
+    TranscribeCard::new(by, ask_in.map(|ask| ask.name), language, config)
 }
 
 fn view(up: &Up) -> MeetingView {
@@ -183,6 +213,7 @@ fn view(up: &Up) -> MeetingView {
         language: up.card.language(),
         other_language: up.card.other_language(),
         who_reads: up.card.who_reads(),
+        never: up.ask_in.map(AskIn::stop),
         keys: up.keys,
     }
 }
@@ -239,6 +270,25 @@ pub async fn meetings_transcribe(app: AppHandle, serial: u64) {
 #[specta::specta]
 pub fn meetings_card_language(app: AppHandle, serial: u64) {
     change_language(&app, serial);
+}
+
+/// "Don't ask in …" (R-46): a no, and no card comes by itself for that app until Settings says so.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn meetings_never_ask(app: AppHandle, serial: u64) -> Result<(), String> {
+    let Some((id, ask)) = state().asking.never(serial, now()) else {
+        return Ok(());
+    };
+    runtime::close_meeting_card(&app, serial);
+    if let Some(meetings) = app.try_state::<Meetings>() {
+        let _ = meetings.inbox.give(Input::No(id));
+    }
+    crate::settings::settings_set(
+        app,
+        "meetings".into(),
+        ask.setting.into(),
+        serde_json::Value::Bool(false),
+    )
 }
 
 /// Copy message: what tells the others, in the language of the card (R-20). `false` when that card

@@ -2943,7 +2943,8 @@ test('settings-general-reset-position', async ({ page }) => {
 const meetingChoices = (over = {}) => ({
   too_old: false, keep_sound: '30-days', cleanup: 'cloud', by_itself: true,
   who_reads: 'After the call, the full text goes to Groq, which writes the notes.',
-  after: [{ setting: 'make_notes', title: 'Make the notes when a meeting ends', on: true }], ...over,
+  after: [{ setting: 'make_notes', title: 'Make the notes when a meeting ends', on: true }],
+  ask_in: ['Chrome', 'Brave'].map((app) => ({ setting: `ask_in_${app.toLowerCase()}`, title: `Ask about calls in ${app}`, on: true })), ...over,
 });
 async function openMeetingSettings(page, over = {}, { due = 0, refused = false } = {}) {
   await page.addInitScript(({ view, due, refused }) => {
@@ -2958,7 +2959,8 @@ async function openMeetingSettings(page, over = {}, { due = 0, refused = false }
       },
       settings_set: ({ key, value }) => {
         if (refused) throw 'config.toml could not be written.';
-        if (key === 'make_notes') window.__meetings.after[0].on = value;
+        const row = [...window.__meetings.after, ...window.__meetings.ask_in].find((r) => r.setting === key);
+        if (row) row.on = value;
         else window.__meetings[key] = value;
         if (key === 'cleanup') {
           window.__meetings.by_itself = value !== 'off';
@@ -3005,6 +3007,18 @@ test('settings-meetings', async ({ page }) => {
   await expect(page.locator('#banner')).toHaveCount(0);
 });
 
+// Spec 1293 AC-28 (R-46): "Don't ask in Brave" can be taken back, for that app alone.
+test('settings-meetings-asks-again-in-an-app', async ({ page }) => {
+  await openMeetingSettings(page, { ask_in: [{ setting: 'ask_in_chrome', title: 'Ask about calls in Chrome', on: true }, { setting: 'ask_in_brave', title: 'Ask about calls in Brave', on: false }] });
+  const box = page.locator('#meetings');
+  const brave = box.getByLabel('Ask about calls in Brave');
+  await expect(box.getByLabel('Ask about calls in Chrome')).toBeChecked();
+  await expect(brave).not.toBeChecked();
+  await brave.click();
+  await expect(brave).toBeChecked();
+  expect(await savedKeys(page)).toEqual([{ section: 'meetings', key: 'ask_in_brave', value: true }]);
+});
+
 // AC-2: a limit that would delete sound now says of how many meetings first. Cancel leaves the one
 // there was; only the press on Delete sound saves it.
 test('settings-meetings-asks-before-it-deletes', async ({ page }) => {
@@ -3047,8 +3061,8 @@ test('settings-meetings-on-this-mac', async ({ page }) => {
   await openMeetingSettings(page, { cleanup: 'this-mac', by_itself: false });
   const writes = page.locator('#meetings').getByLabel('Who writes the notes');
   await expect(writes).toHaveValue('this-mac');
-  await expect(page.locator('#meetings input[type=checkbox]')).not.toBeChecked();
-  await expect(page.locator('#meetings input[type=checkbox]')).toBeDisabled();
+  await expect(page.locator('#meetings').getByLabel('Make the notes when a meeting ends')).not.toBeChecked();
+  await expect(page.locator('#meetings').getByLabel('Make the notes when a meeting ends')).toBeDisabled();
   await writes.selectOption('cloud');
   await expect(writes.locator('option')).toHaveText(['Cloud', 'Off']);
 });
@@ -4589,6 +4603,29 @@ test('pill-meeting-card-keys', async ({ page }) => {
   await show(6, 'In English', 'Spanish');
   await expect(hint).toHaveText('Click to confirm');
   await expect(keys).toHaveCount(0);
+});
+
+// Spec 1293 AC-28 (R-46): a "Transcribe?" that came by itself names the call's app, shows no key and
+// has the button that stops asking there; one somebody asked for has no such button.
+test('pill-transcribe-card', async ({ page }) => {
+  // 40 of padding, the title, four lines and the buttons (pill.rs).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 4 * 20 + 42 });
+  const card = (over) => ({
+    kind: 'meeting', serial: 7, title: 'In a call in Chrome. Transcribe?', language: 'Language: Spanish', other_language: 'Change to English',
+    who_reads: 'No service gets the text unless you press Make notes.', never: "Don't ask in Chrome", keys: false, ...over,
+  });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({}));
+  await expect(page.locator('#card h1')).toHaveText('In a call in Chrome. Transcribe?');
+  await expect(page.locator('#card .keys button')).toHaveText(['Transcribe', 'Close', "Don't ask in Chrome"]);
+  await expect(page.locator('#card kbd')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('pill-transcribe-card.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button', { hasText: "Don't ask in Chrome" }).click();
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'meetings_never_ask').map((c) => c.args))).toEqual([{ serial: 7 }]);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ serial: 8, title: 'Transcribe?', never: null }));
+  await expect(page.locator('#card .keys button')).toHaveText(['Transcribe', 'Close']);
+  await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
 });
 
 // Spec 271, AC-1 and AC-2 (page half), as amended by spec 391 R-29 and AC-13: the answer card

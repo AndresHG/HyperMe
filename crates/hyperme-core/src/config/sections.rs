@@ -242,6 +242,9 @@ pub struct Meetings {
     pub keep_sound: KeepSound,
     /// "Make the notes when a meeting ends" (R-55): where the switch of a new meeting starts.
     pub make_notes: bool,
+    /// "Transcribe?" comes by itself for a call in Chrome, and in Brave (R-46).
+    pub ask_in_chrome: bool,
+    pub ask_in_brave: bool,
 }
 
 impl Default for Meetings {
@@ -252,6 +255,8 @@ impl Default for Meetings {
             cleanup: MeetingCleanup::Off,
             keep_sound: KeepSound::default(),
             make_notes: true,
+            ask_in_chrome: true,
+            ask_in_brave: true,
         }
     }
 }

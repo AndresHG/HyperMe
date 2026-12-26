@@ -30,6 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::call_sense::{AppKey, AppUse, At, Reading};
+use crate::meeting_ask::{Calls, Run};
 
 mod start;
 use start::Start;
@@ -52,7 +53,8 @@ pub const TEN_MINUTES: Duration = minutes(10);
 pub const THEM_SILENT: Duration = minutes(15);
 /// Any meeting is asked about after this, and then each hour (R-12).
 pub const LONG: Duration = minutes(120);
-/// Another app's microphone and sound together for this long are another call (R-12).
+/// An app's microphone and sound together for this long are a call (R-46), and another one while a
+/// meeting is recorded (R-12).
 pub const ANOTHER_CALL: Duration = Duration::from_secs(5);
 /// A gap in its sound up to this does not start those seconds again: Firefox's stops for up to
 /// 2.4 s when its microphone changes.
@@ -200,7 +202,7 @@ pub struct Card {
 
 impl Card {
     /// Only a "Transcribe?" somebody asked for may take ↵ and Esc (R-52); R-3 says when. One that
-    /// comes by itself could take an ↵ meant for the call's chat.
+    /// comes by itself (R-46) could take an ↵ meant for the call's chat.
     pub fn takes_keys(&self) -> bool {
         self.kind == CardKind::Transcribe && !self.by_itself
     }
@@ -228,6 +230,9 @@ pub enum Event {
     },
     /// Esc on "Transcribe?".
     No(CardId),
+    /// The "Transcribe?" that came by itself could not be shown: something else is there. It comes
+    /// again when it can (R-47).
+    NotNow(CardId),
     Sense(Arc<Reading>),
     /// Speech, up to the moment it was said, however late its text came. With
     /// [`Hearing::Voices`], a voice.
@@ -298,17 +303,6 @@ struct Hold {
     card: Option<Card>,
 }
 
-/// A listed app that took the microphone after the yes: another call, or the first one of a meeting
-/// bound to none.
-#[derive(Debug)]
-struct Run {
-    first: At,
-    /// The microphone and the sound are both on.
-    on: bool,
-    /// When they stopped being so.
-    off_at: At,
-}
-
 #[derive(Debug)]
 struct Recording {
     meeting: MeetingNo,
@@ -321,6 +315,8 @@ struct Recording {
     /// The apps that have held the microphone since the yes or before: none of them is a new call.
     /// `None` until something could be read.
     older: Option<BTreeSet<AppKey>>,
+    /// The listed apps that took the microphone after the yes: another call, or the first one of a
+    /// meeting bound to none.
     runs: BTreeMap<AppKey, Run>,
     /// Nothing can be read since a moment: the runs stand, and none comes due.
     blind: bool,
@@ -367,6 +363,8 @@ pub struct Meeting {
     now: At,
     reading: Arc<Reading>,
     phase: Phase,
+    /// The calls there are, recorded or not: each brings "Transcribe?" once.
+    calls: Calls,
     cards: u64,
     meetings: u64,
 }
@@ -379,6 +377,7 @@ impl Meeting {
             now: At::ZERO,
             reading: Arc::new(Reading::Unreadable { since: At::ZERO }),
             phase: Phase::Idle,
+            calls: Calls::default(),
             cards: 0,
             meetings: 0,
         }
@@ -394,12 +393,36 @@ impl Meeting {
         }
     }
 
+    /// The app whose call brought the "Transcribe?" that is up.
+    pub fn asked_for(&self) -> Option<&AppKey> {
+        match &self.phase {
+            Phase::Asked { app, .. } => app.as_ref(),
+            _ => None,
+        }
+    }
+
     /// When to send [`Event::Tick`], if nothing comes before.
     pub fn next_at(&self) -> Option<At> {
+        match &self.phase {
+            Phase::Idle | Phase::Closed(_) => self.call_due().map(|(at, _)| at),
+            _ => self.row_at(),
+        }
+    }
+
+    /// When the card or the recording that is there has something due.
+    fn row_at(&self) -> Option<At> {
         match &self.phase {
             Phase::Asked { card, .. } => Some(card.until),
             Phase::Recording(r) => r.next(self.now).map(|(at, _)| at),
             Phase::Idle | Phase::Closed(_) => None,
+        }
+    }
+
+    /// The next call to ask about, and when. None while nobody can tell who is in a call.
+    fn call_due(&self) -> Option<(At, &AppKey)> {
+        match &*self.reading {
+            Reading::Apps(_) => self.calls.due(),
+            Reading::Unreadable { .. } => None,
         }
     }
 
@@ -411,8 +434,41 @@ impl Meeting {
         self.run_due(now, &mut out);
         self.now = now;
         self.take(event, &mut out);
+        self.answered();
         self.run_due(now, &mut out);
+        self.ask_about_a_call(&mut out);
         out
+    }
+
+    /// "Transcribe?" by itself (R-46), when nothing is asked or recorded. Last of all and never at an
+    /// earlier time: a tick that comes late must not use up a card that nobody saw.
+    fn ask_about_a_call(&mut self, out: &mut Vec<Do>) {
+        if !matches!(self.phase, Phase::Idle | Phase::Closed(_)) {
+            return;
+        }
+        let Some((_, app)) = self.call_due().filter(|(at, _)| *at <= self.now) else {
+            return;
+        };
+        let app = Some(app.clone());
+        let mut card = self.card(CardKind::Transcribe, self.now + ASKED);
+        card.by_itself = true;
+        out.push(Do::Show(card));
+        self.phase = Phase::Asked { card, app };
+        self.answered();
+    }
+
+    /// The calls that need no card of their own: those there are while one is up, and the one that
+    /// is recorded. One that began while "Call ended" is up is not that one until "Keep going".
+    fn answered(&mut self) {
+        match &self.phase {
+            Phase::Asked { .. } => self.calls.all_asked(),
+            Phase::Recording(r) if r.hold.is_none() => {
+                if let Some(bound) = &r.bound {
+                    self.calls.asked(&bound.app);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn card(&mut self, kind: CardKind, until: At) -> Card {
@@ -427,7 +483,7 @@ impl Meeting {
 
     /// Everything due by `now`, each thing at its own time, also when this comes late.
     fn run_due(&mut self, now: At, out: &mut Vec<Do>) {
-        while let Some(at) = self.next_at().filter(|at| *at <= now) {
+        while let Some(at) = self.row_at().filter(|at| *at <= now) {
             self.now = self.now.max(at);
             match &self.phase {
                 Phase::Asked { card, .. } => {
@@ -441,6 +497,7 @@ impl Meeting {
                 }
                 Phase::Idle | Phase::Closed(_) => {}
             }
+            self.answered();
         }
     }
 
@@ -465,16 +522,16 @@ impl Meeting {
                 } else {
                     let first = r.runs.get(&app).map(|run| run.first);
                     self.close(Why::AnotherCall, first, out);
-                    self.ask_again(app, out);
+                    self.calls.ask_again(&app);
                 }
             }
+            // A call that still runs is asked about as a new one: the rest of it is not lost with
+            // no sign (#1588).
             Row::HoldEnds => {
-                let bound = r.bound.as_ref().filter(|b| b.since.is_some() && !r.blind);
-                let running = bound.map(|b| b.app.clone());
-                self.close(Why::Unanswered, None, out);
-                if let Some(app) = running {
-                    self.ask_again(app, out);
+                if let Some(bound) = r.bound.as_ref().filter(|b| b.since.is_some()) {
+                    self.calls.ask_again(&bound.app);
                 }
+                self.close(Why::Unanswered, None, out);
             }
             // Counted from when it is known: an end found late leaves the same time to answer.
             Row::Released => self.show(CardKind::CallEnded, now + (HOLD - BACK), out),
@@ -488,18 +545,6 @@ impl Meeting {
             }
             Row::Ask(kind) => self.ask(now, kind, out),
         }
-    }
-
-    /// The recording closed by itself and a call still runs: it is asked about as a new one, so
-    /// that the rest of it is not lost with no sign (#1588).
-    fn ask_again(&mut self, app: AppKey, out: &mut Vec<Do>) {
-        let mut card = self.card(CardKind::Transcribe, self.now + ASKED);
-        card.by_itself = true;
-        out.push(Do::Show(card));
-        self.phase = Phase::Asked {
-            card,
-            app: Some(app),
-        };
     }
 
     /// Opens a hold with its card.
@@ -554,8 +599,19 @@ impl Meeting {
                     self.leave(None, out);
                 }
             }
+            Event::NotNow(id) => {
+                if let Phase::Asked { card, app } = &self.phase
+                    && card.id == id
+                {
+                    if let Some(app) = app {
+                        self.calls.not_now(app, self.now);
+                    }
+                    self.leave(None, out);
+                }
+            }
             Event::Sense(reading) => {
                 self.reading = reading;
+                self.calls.sense(&self.reading, self.now);
                 self.sense(out);
             }
             Event::Heard { side, until } => {
@@ -826,11 +882,8 @@ impl Recording {
                 });
         }
         let bound = self.bound.as_ref().map(|b| &b.app);
-        let calls: BTreeMap<&AppKey, At> = apps
-            .iter()
-            .filter(|a| a.app.is_call_app() && Some(&a.app) != bound && !older.contains(&a.app))
-            .filter_map(|a| Some((&a.app, a.microphone?.at.max(a.sound?.at))))
-            .collect();
+        let mut calls = Run::calls(apps);
+        calls.retain(|app, _| Some(*app) != bound && !older.contains(*app));
         let was_blind = std::mem::take(&mut self.blind);
         if was_blind {
             // One that is over by now may have ended long ago: a new one is not joined to it.
@@ -838,30 +891,17 @@ impl Recording {
                 .retain(|app, run| !run.on || calls.contains_key(app));
         }
         for (app, run) in &mut self.runs {
-            if !calls.contains_key(app) {
-                if run.on {
-                    run.on = false;
-                    run.off_at = now;
-                }
-            } else if was_blind && run.on {
+            let from = calls.remove(app);
+            if was_blind && run.on && from.is_some() {
                 // Nobody saw it stop, so its first moment stands, but for what a click kept, and
                 // for 10 minutes at most: a real meeting may lie in between.
                 let longest = now.saturating_sub(TEN_MINUTES);
                 run.first = run.first.max(self.clicked).max(longest);
             }
+            run.follow(from, now);
         }
         for (app, from) in calls {
-            let run = self.runs.entry(app.clone()).or_insert(Run {
-                first: from,
-                on: true,
-                off_at: from,
-            });
-            if !run.on {
-                if from > run.off_at + SOUND_GAP {
-                    run.first = from;
-                }
-                run.on = true;
-            }
+            self.runs.insert(app.clone(), Run::new(from));
         }
         self.older = Some(older);
     }

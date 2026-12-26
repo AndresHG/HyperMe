@@ -33,6 +33,7 @@ pub mod llm;
 pub mod mail;
 pub mod meeting;
 pub mod meeting_access;
+pub mod meeting_ask;
 pub mod meeting_card;
 pub mod meeting_keep;
 pub mod meeting_notes;

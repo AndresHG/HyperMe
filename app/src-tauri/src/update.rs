@@ -214,6 +214,7 @@ mod tests {
             recording,
             meeting: None,
             card: None,
+            call: None,
         }
     }
 

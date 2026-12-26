@@ -177,6 +177,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::meetings::meetings_delete,
         crate::meetings::ask::meetings_transcribe,
         crate::meetings::ask::meetings_card_language,
+        crate::meetings::ask::meetings_never_ask,
         crate::meetings::ask::meetings_copy_message,
         crate::tasks::home_today,
         crate::tasks::tasks_add,

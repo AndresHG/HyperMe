@@ -1890,25 +1890,29 @@ pub fn say_stopped(app: &AppHandle, card: pill::Card) {
     });
 }
 
+/// Whether the panel is free of what the user has just asked for, is reading or has in their hands:
+/// that comes first, and is over soon. A card that is up is for the caller to look at.
+fn nothing_goes_on(shared: &Shared) -> bool {
+    let view = shared.view.as_ref();
+    let soon = shared.command_pending.is_some()
+        || shared.edited.is_some()
+        || shared.to_come > 0
+        || view.is_some_and(|v| v.kind != "card" && v.hide_after_ms.is_some());
+    !shared.busy
+        && !soon
+        && view.map(|v| v.kind) != Some(crate::sheet_panel::KIND)
+        && !crate::native_bubble::mac::dragging()
+}
+
 /// Shows the notice of [`say_stopped`] if it waits and may show now. Whether it did.
 fn show_stopped(app: &AppHandle) -> bool {
     let may = |shared: &Shared| {
         let Some((_, seen)) = shared.stopped.first() else {
             return false;
         };
-        let kind = shared.view.as_ref().map(|v| v.kind);
-        // What the user has just asked for, or is reading, comes first; it is over soon.
-        let soon = shared.command_pending.is_some()
-            || shared.edited.is_some()
-            || shared.to_come > 0
-            || (shared.view.as_ref())
-                .is_some_and(|v| v.kind != "card" && v.hide_after_ms.is_some());
         // Words dictated into the field count too: the page tells of them a moment later.
         let typing = pill::writes_in_a_field(key_holder(), shared.card_touched.elapsed());
-        !shared.busy
-            && !soon
-            && kind != Some(crate::sheet_panel::KIND)
-            && !crate::native_bubble::mac::dragging()
+        nothing_goes_on(shared)
             && pill::stopped_may_show(
                 shared.card.card(),
                 shared.own.is_some(),
@@ -2196,6 +2200,33 @@ pub(crate) fn show_meeting_card(app: &AppHandle, view: pill::MeetingView, update
     let may = |shared: &Shared| !update || pill::shows_meeting(shared.card.card(), serial);
     let card = pill::Card::Meeting(view);
     show_card_as(app, card, update, false, None, may, |_| {}) == CardFate::Shown
+}
+
+/// "Transcribe?" that comes by itself for a call (spec 1293 R-46, R-47): it takes the place of
+/// nothing but an alert to join a meeting, which it answers. Whether it shows.
+pub(crate) fn show_call_card(app: &AppHandle, view: pill::MeetingView) -> bool {
+    // Spec 1291 R-61: a pause of the alerts is for all that rises on its own.
+    if crate::tasks::alerts_paused(app) {
+        return false;
+    }
+    let mut joins = Vec::new();
+    let may = |shared: &Shared| {
+        let join = alert_up(shared).filter(|up| pill::call_card_may_take(up));
+        joins = join.and_then(|up| up.joins.clone()).unwrap_or_default();
+        nothing_goes_on(shared)
+            && !draft_parked(shared)
+            && shared.gave_way.is_none()
+            && shared.command.current().is_none()
+            && (shared.card.card().is_none() || join.is_some())
+    };
+    let card = pill::Card::Meeting(view);
+    if show_card_as(app, card, false, false, None, may, |_| {}) != CardFate::Shown {
+        return false;
+    }
+    if !joins.is_empty() {
+        crate::tasks::alert_left(app, &joins, hyperme_core::alerts::State::Answered);
+    }
+    true
 }
 
 /// Whether "Transcribe?" with this serial is on the panel.

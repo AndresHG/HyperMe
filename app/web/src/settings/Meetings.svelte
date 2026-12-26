@@ -37,7 +37,7 @@
     await s.refreshMeetings();
     // What is saved, also when the change was refused.
     if (input instanceof HTMLSelectElement) input.value = m.cleanup;
-    else input.checked = !!m.after.find((a) => a.setting === key)?.on;
+    else input.checked = !![...m.after, ...m.ask_in].find((a) => a.setting === key)?.on;
   }
 </script>
 
@@ -79,6 +79,14 @@
         <option value="off">Off</option>
       </select>
     </div>
+    {#each m.ask_in as a (a.setting)}
+      <div class="row" data-words="meetings calls transcribe ask browser google meet">
+        <div class="what">
+          {a.title}<small>When a call starts there, HyperMe asks whether to transcribe it. Nothing is recorded before you press Transcribe.</small>
+        </div>
+        <input type="checkbox" aria-label={a.title} checked={a.on} onchange={(e) => save(a.setting, e.currentTarget)} />
+      </div>
+    {/each}
     {#each m.after as a (a.setting)}
       <div class="row" data-words="meetings notes automatic">
         <div class="what">

@@ -194,6 +194,8 @@ pub enum Input {
         steps: Vec<Step>,
     },
     No(CardId),
+    /// The "Transcribe?" that came by itself could not be shown now (R-47).
+    NotNow(CardId),
     Sense(Arc<Reading>),
     KeepGoing(CardId),
     StopNow(CardId),
@@ -253,6 +255,8 @@ pub struct Shown {
     pub recording: bool,
     pub meeting: Option<Recorded>,
     pub card: Option<Card>,
+    /// The app whose call brought that card, if one did.
+    pub call: Option<AppKey>,
 }
 
 /// The meeting that is being recorded.
@@ -398,6 +402,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                 sides: open.tracks.iter().map(|t| (t.side, t.hears())).collect(),
             }),
             card: self.card,
+            call: self.rules.asked_for().cloned(),
         }
     }
 
@@ -429,6 +434,7 @@ impl<C: MeetingCapture, F: MeetingFiles> Recorder<C, F> {
                 Event::Yes { card, kind }
             }
             Input::No(card) => Event::No(card),
+            Input::NotNow(card) => Event::NotNow(card),
             Input::Sense(reading) => Event::Sense(reading),
             Input::KeepGoing(card) => Event::KeepGoing(card),
             Input::StopNow(card) => Event::StopNow(card),

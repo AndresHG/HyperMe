@@ -32,7 +32,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - The app gives the recorder every reading of the call sensor (`meeting_loop::follow`, #1588): a hang-up has no other way in, so the rig's
   `call` and `hang-up` move the sensor and never the recorder. Google Meet in Brave keeps the microphone at a mute
   ([results](../results/2026-12-26-meet-in-brave.md)).
-- A recording that closes by itself while a call still runs brings "Transcribe?" for that call, once, by clicks only (`Meeting::ask_again`, #1588).
+- "Transcribe?" by itself (R-46, without the calendar): `meeting_ask.rs` follows the calls of the listed apps at all times and says which one still needs its card; `Meeting` shows it last of all, when nothing is asked or recorded. Only Chrome and Brave ask by themselves. A recording that closes unanswered, or for another call, only marks that call as not asked yet, in any listed app: there is no second way to a card. A card with no place answers `NotNow` and tries again each second, for 2 minutes.
 - Dictated words are found by when the device captured each block, not by when it came; with no such moment a second more is left out.
 - A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
 - A reading is whole only when the recognizer took all the sound and ended by itself after it, within a time limit
@@ -101,7 +101,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   `meetings::holds_update` just before: a card "Transcribe?", anything recorded, or a question of Stop and delete that is on a
   screen, or not written down yet, which the next launch would not know of. One left by the last run holds only while its page is open. `meetings::changed` tells the updater, so nothing is polled. Settings' own Restart does not wait.
 - `app/src-tauri/src/meetings/ask.rs`: "Start meeting" in the menu and "Transcribe?" on the pill's panel. It alone gives a yes, once, for the card that was
-  shown and as it was painted (`Asking` in `meeting_sign.rs`), and none in the card's first 500 ms; a card that leaves in any other way is a no. By hand only: a noticed call (#1446) has its place in `card`.
+  shown and as it was painted (`Asking` in `meeting_sign.rs`), and none in the card's first 500 ms; a card that leaves in any other way is a no. One that came by itself takes no key, and takes the place of nothing but an alert to join (`runtime::show_call_card`).
 - Permissions: the microphone's state is asked of macOS before the card and after a start that was refused, and the alert of
   `permission_notice.rs` says so, with a button to its page. For the Mac's sound macOS says nothing, so the sign offers its page until the others are heard.
 - **Not proven yet.** The sign, the card and the icon were written with nothing built or run, and so were their
