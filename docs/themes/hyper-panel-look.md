@@ -145,6 +145,8 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   ([#587](https://github.com/AndresHG/hyperme/issues/587)).
 - The look of Hyper's dictation pill is the owner's pick and holds the first listening frame
   step ([#573](https://github.com/AndresHG/hyperme/issues/573)).
+  He chose to try the old black pill in Hyper's place (#1364, 24 December 2026); not built yet:
+  [draft spec](../../specs/1364-black-pill/spec.md), [note](../research/2026-12-24-black-dictation-pill.md), [prototype](../ux/hyper-black-pill.html).
 - On the [owner's feedback list](README.md#the-owners-feedback-list), started on 17 December 2026; an item gets its issue when its turn comes: tags
   for the kind of to-do, row buttons that move on hover, a stale "Show while idle" sentence,
   the amber mark's defaults.
@@ -153,6 +155,9 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   spec 391 leftovers ([#465](https://github.com/AndresHG/hyperme/issues/465), [#406](https://github.com/AndresHG/hyperme/issues/406), [#503](https://github.com/AndresHG/hyperme/issues/503),
   [#530](https://github.com/AndresHG/hyperme/issues/530)).
 
+- The black dictation pill (spec 1364, a try the owner asked for on 24 December 2026) is in the code
+  and off: `dictationLook` in `PillLook.swift` turns it on and holds its look; its width and place are
+  `geometry::dictation_pill`. It comes on with spec 1364's slice 2, after his word on its three details.
 - A Dictionary tab in the quick panel is only an idea (owner, 17 December 2026; spec 1049,
   section 13). The panel's tabs are To do, Chat and Dictations.
 
