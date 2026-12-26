@@ -129,6 +129,8 @@ live::panel_click_outside_every_way
 # times: each time the window, Rust and Hyper agree on whether the panel is open, and at least twice
 # it opened again; then ⌥Space, a click on Hyper, and a real letter reaches the fixture. The race
 # itself lasts milliseconds: the unit tests of #1271 force it, this shows the app holds together.
+# #1508: a round whose click macOS did not take (press or release) is said and done again, twice in
+# all, and never counted; there too the three agree.
 live::panel_closes_and_opens_again
 # #1559: HyperMe's own key filter goes as Escape, or a typed key, ends it, and a real release or press
 # of the mouse, or another key's release, sent within 0.8 ms behind that key is never lost, up to

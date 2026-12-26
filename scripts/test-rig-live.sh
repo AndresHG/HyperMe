@@ -1420,6 +1420,49 @@ s5_case 1 "#1271: no window while Rust holds the panel for open is red" again pa
 s5_case 1 "#1271: a window Rust holds for closed is red" again panel_again_verdict 'sed -i.bak "3s/rust=true/rust=false/" rounds.txt'
 s5_case 1 "#1271: Hyper told of a panel that is not open is red" again panel_again_verdict 'sed -i.bak "6s/hyper=false/hyper=true/" rounds.txt'
 s5_case 1 "#1271: a round not read is red" again panel_again_verdict 'sed -i.bak 8d rounds.txt'
+# #1508: a round whose click macOS never took. The rounds run here with a gesture that ends as the case
+# says at the nth click, and an app that agrees with itself and closes at Esc, or opens again.
+cat > "$scratch/again-gesture" << 'SH'
+#!/usr/bin/env bash
+[ "$1" = click ] || exit 0
+echo click >> "$AGAIN/clicks"
+case " $LOST " in *" $(grep -c . "$AGAIN/clicks") "*) exit "${STATUS:-3}" ;; esac
+SH
+chmod +x "$scratch/again-gesture"
+# again_case <want> <rounds counted> <clicks> <name> <the clicks lost> [<shell that changes the app>]
+again_case() {
+  local want=$1 counted=$2 clicks=$3 name=$4 d="$scratch/s5-again" got=0
+  good_folder again "$d"
+  rm "$d/rounds.txt"
+  # shellcheck disable=SC2030,SC2034,SC2329 # what again_rounds reads and calls
+  (
+    export AGAIN=$d LOST=$5
+    gesture="$scratch/again-gesture" hyper_at="1 1"
+    sleep() { :; }
+    say() { :; }
+    panel_read() { :; }
+    open_panel() { :; }
+    native_panel_shown() { :; }
+    rig_get() { case "$1" in */panel-selection) echo '{"open":true}' ;; *) echo '[{"what":"hyper_side","open":true}]' ;; esac; }
+    eval "${6:-}"
+    again_rounds "$d"
+  )
+  panel_again_verdict "$d" > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$want" ] && grep -q "^$counted of 8 rounds had a click macOS took$" "$scratch/s5.out" &&
+    [ "$(grep -c . "$d/clicks")" = "$clicks" ]; then
+    pass "$name"
+  else
+    fail "$name (status $got, $(grep -c . "$d/clicks") clicks; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"
+  fi
+}
+again_case 0 8 8 "#1508: eight clicks taken are eight rounds" ""
+again_case 0 8 9 "#1508: a round whose click macOS never took is said and done again" 6
+again_case 1 5 8 "#1508: more clicks lost than the limit is red, and the rounds end" "6 7 8"
+again_case 1 8 8 "#1508: a round whose click was taken and ends wrong is red and not done again" "" \
+  "rig_get() { case \"\$1\" in */panel-selection) echo '{\"open\":false}' ;; *) echo '[{\"what\":\"hyper_side\",\"open\":true}]' ;; esac; }"
+again_case 1 8 9 "#1508: a round whose click was lost and ends wrong is red, though done again" 6 \
+  "native_panel_shown() { [ \"\$(grep -c . \"\$AGAIN/clicks\")\" != 6 ]; }"
+again_case 1 7 8 "#1508: a gesture that fails another way is red and not done again" 6 "export STATUS=1"
 s5_case 1 "#1271: an answer that could not be read is red" again panel_again_verdict 'sed -i.bak "6s/rust=false/rust=/" rounds.txt'
 s5_case 1 "#1271: a panel that does not close at the end is red" again panel_again_verdict 'rm gone'
 s5_case 1 "#1271: a letter that did not reach the fixture at the end is red" again panel_again_verdict "s5_state 1 1 0,0 5 > after.state"

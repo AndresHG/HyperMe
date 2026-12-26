@@ -1292,7 +1292,8 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
 #   again/    eight times, a real click on Hyper and a real Esc at about the same moment, in
 #             either order; a second after, whether the window shows, whether Rust holds the
-#             panel for open and what it last told Hyper (rounds.txt); at the end ⌥Space opens it
+#             panel for open and what it last told Hyper (rounds.txt; not-taken.txt for a round whose
+#             click macOS did not take, done again, #1508); at the end ⌥Space opens it
 #             with the cursor in the box, a click on Hyper closes it, and a real letter (#1271)
 #   paste/    with the panel open over the fixture (not key), a dictation's words are pasted into
 #             the fixture's field, not only copied (issue 561: only a key panel holds a paste)
@@ -1564,31 +1565,11 @@ title = \"Water the plants\""; then
     fi
     close_panel
 
-    # #1271: a click on Hyper as the Esc closes the panel. The gesture's click is let go about
-    # 420 ms after it starts, so it starts first and Esc comes from well before to just after.
+    # #1271: a click on Hyper as the Esc closes the panel (again_rounds).
     d="$ask_box/again"
     front
     if open_panel "$d"; then
-      for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
-        # The round before may have left it closed: open again, by a click of its own.
-        if ! panel_read && ! open_panel "$d"; then
-          # What the app did with the click, for the round the verdict calls not read (.txt: the
-          # evidence leaves out .json, #1340).
-          { date +%s; rig_get /rig/panel-log | jq -c '.[-20:]'; rig_get /rig/panel-selection; } > "$d/round-$n-missed.txt" 2>&1 || true
-          say "#   run 2e: round $n: no panel 10 s after a click on Hyper (ask-box/again/round-$n-missed.txt)"
-          continue
-        fi
-        # shellcheck disable=SC2086 # Hyper's "x y"
-        "$gesture" click $hyper_at &
-        click=$!
-        sleep "$(echo 0.25 0.30 0.34 0.37 0.39 0.41 0.43 0.46 | cut -d ' ' -f "$n")"
-        "$gesture" key escape hid
-        wait "$click"
-        sleep 1
-        window=no
-        native_panel_shown && window=yes
-        echo "$n window=$window rust=$(rig_get /rig/panel-selection | jq -r '.open' 2> /dev/null) hyper=$(rig_get /rig/panel-log | jq -r '[.[] | select(.what == "hyper_side")] | last.open' 2> /dev/null)" >> "$d/rounds.txt"
-      done
+      again_rounds "$d"
       close_panel
       front
       "$gesture" key option_space hid
