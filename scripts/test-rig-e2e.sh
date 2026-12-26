@@ -633,6 +633,41 @@ verdict_is 1 "R-17 (web sheet): a Waiting row of another account is red" web "Go
 verdict_is 1 "R-14 (web sheet): reopening on Today after closing on Chat is red (sheet_closed kept nothing)" web "$ok_row" Today
 verdict_is 1 "R-14 (web sheet): no tab read on reopening is red" web "$ok_row" ""
 
+# Issue 1595, web_sheet_open with the rig stood in: <what each click does, in order> <clicks wanted>.
+# `stays`: the sheet shows and stays. `moved`: it shows, then the app closes it because Hyper moved.
+# `never`: nothing shows and nothing says why. `bubble`: closed by a click on Hyper, another cause.
+# `late`: it shows, then goes with no mark. Another number of clicks is 127, never the wanted red.
+web_open_of() {
+  setup websheet > /dev/null
+  local clicks=0 does=$1 now="" polls=0 rc=0
+  : > "$work/perf.log"
+  rig_post() {
+    clicks=$((clicks + 1))
+    now=$(echo "$does" | cut -d ' ' -f "$clicks")
+    polls=0
+    echo "click 1" >> "$work/perf.log"
+  }
+  web_sheet_shown() {
+    polls=$((polls + 1))
+    case $now in
+      stays) return 0 ;;
+      moved) echo "closed Moved 2" >> "$work/perf.log"; [ "$polls" = 1 ] ;;
+      late) [ "$polls" = 1 ] ;;
+      bubble) echo "closed Bubble 2" >> "$work/perf.log"; return 1 ;;
+      *) return 1 ;;
+    esac
+  }
+  web_sheet_open > /dev/null || rc=1
+  if [ "$clicks" != "$2" ]; then echo "$clicks clicks, not $2"; return 127; fi
+  return "$rc"
+}
+verdict_is 0 "issue 1595: a web sheet that stays takes one click" web_open_of stays 1
+verdict_is 0 "issue 1595: a sheet closed because Hyper moved is clicked again" web_open_of "moved stays" 2
+verdict_is 1 "issue 1595: a sheet that never shows is red at the first click" web_open_of never 1
+verdict_is 1 "issue 1595: a sheet closed for another cause is red, not clicked again" web_open_of "bubble stays" 1
+verdict_is 1 "issue 1595: a sheet that goes again with no such mark is red" web_open_of "late stays" 1
+verdict_is 1 "issue 1595: a sheet closed at every click is red after three" web_open_of "moved moved moved" 3
+
 update() { setup s3 > /dev/null && panel_update_verdict "$@"; }
 verdict_is 0 "AC-16: Hyper kept in all three starts, one panel in each" update "150 590" "150 590" "150 591" "150 590" false true no
 verdict_is 1 "AC-16: Hyper back at the bottom centre after the update is red" update "150 590" "464 590" "150 590" "150 590" false true no

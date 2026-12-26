@@ -91,7 +91,7 @@
               </button>
             {:else if task}
               <!-- Compact: the circle and the title; the day's other task actions are in Day view. -->
-              <div class="todo" data-key="task/{task.id}" data-sel={s.sel} style:grid-column={s.first + 2} style:grid-row={s.row + 1}>
+              <div class="todo" data-key="task/{task.id}" data-sel={s.sel} title={task.title} style:grid-column={s.first + 2} style:grid-row={s.row + 1}>
                 <TaskRow line={task} actions={['done']} selected={selected === s.sel} act={(action, value) => act(task.id, action, value)} />
               </div>
             {/if}
@@ -127,6 +127,10 @@
   .allday .account { flex: none; font-size: var(--text-caption); }
   /* Outlined, as a timed task's chip in the grid (#1363). */
   .todo :global(.task) { box-sizing: border-box; min-width: 0; min-height: 20px; padding: 0 var(--space-1); font-size: var(--text-callout); border: 1px solid var(--color-separator); border-radius: var(--radius-small); }
+  /* In the narrowest days: room for a letter and the whole "…". */
+  @media (max-width: 899px) {
+    .todo :global(.task) { padding-right: 0; }
+  }
   .todo :global(.task.sel) { border-color: var(--color-accent); }
   /* The row's gap and its text's height live on its line and text (#1029); keep the week's 4 and
      its 20-point rows. */
@@ -135,5 +139,5 @@
   /* A cell may be narrower than the few letters a row keeps elsewhere: cut, never into the next day. */
   .todo :global(.task :is(.text, .title)) { min-width: 0; }
   .todo :global(.task .check) { width: 14px; height: 14px; }
-  .more { justify-self: start; align-self: start; border: 0; background: none; padding: 0 var(--space-2); color: var(--color-accent-text); font-size: var(--text-caption); }
+  .more { justify-self: start; align-self: start; border: 0; background: none; padding: 0 var(--space-1); color: var(--color-accent-text); font-size: var(--text-caption); white-space: nowrap; }
 </style>

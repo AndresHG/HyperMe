@@ -520,7 +520,8 @@ speech and cleanup are the app's own clients talking to loopback stand-ins that 
 scenario's words, and whose dictation key is pressed by the scenario. It refuses, with exit 2 and
 `REFUSED`, unless it runs on a GitHub-hosted macOS runner (both variables, a macOS image, the
 login user `runner`), and refuses a scenario folder that is, is inside or holds a real HyperMe's
-(`rig::check_folders`). The workflow `rig-build.yml` lints and tests the feature, runs
+(`rig::check_folders`). The workflow `rig-build.yml` lints the feature, runs all the app's tests
+with it (a filter by name left two out, #1596), runs
 `scripts/test-rig-guards.sh` against the build, and makes one sealed run
 (`scripts/rig-sealed.sh`). Never in a release: `scripts/release-symbols.sh` fails on the rig's
 symbols, and `release_build.rs` on the feature. What differs from the design is in

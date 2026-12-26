@@ -124,7 +124,8 @@ jobs:
         run: |
           cargo test -p hyperme-platform --features rig --locked --lib keychain:: \
             | tee target/rig-reports/rig-build/platform-rig.cargo.txt
-          cargo test -p hyperme-app --features rig --locked --bin hyperme rig:: \
+          # All of them, no filter: a test only the rig build has can be in any module (#1596).
+          cargo test -p hyperme-app --features rig --locked --bin hyperme \
             | tee target/rig-reports/rig-build/app-rig.cargo.txt
           # A filter that matches nothing passes with 0 tests (R-8): each test the ACs cite must
           # be listed as passed, or the job is red.
@@ -139,6 +140,11 @@ jobs:
             the_driver_needs_a_scenario the_sealed_run_compares_every_real_place; do
             grep -q "^test rig::tests::$t ... ok$" target/rig-reports/rig-build/app-rig.cargo.txt \
               || { echo "::error::rig::tests::$t did not run and pass"; missing=1; }
+          done
+          for t in tasks::tests::alerts_rise_from_memory_while_the_store_fails \
+            runtime::tests::the_rig_gets_an_answer_while_it_blocks_its_worker; do
+            grep -q "^test $t ... ok$" target/rig-reports/rig-build/app-rig.cargo.txt \
+              || { echo "::error::$t did not run and pass"; missing=1; }
           done
           exit "$missing"
 

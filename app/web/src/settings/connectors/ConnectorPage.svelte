@@ -290,11 +290,15 @@
 
 <style>
   h2 { margin: var(--space-6) 0 var(--space-2); font: 600 var(--text-headline) var(--font-system); }
-  .note { margin-left: var(--space-2); font-size: var(--text-callout); font-weight: var(--weight-regular); color: var(--color-label-secondary); }
+  .note { margin-left: var(--space-2); font-size: var(--text-callout); font-weight: var(--weight-regular); text-transform: none; letter-spacing: normal; color: var(--color-label-secondary); }
   a.link { color: var(--color-accent-text); font-size: var(--text-callout); }
   .lead a.link { margin-left: var(--space-2); }
-  .usage { margin: 0; font-size: var(--text-callout); color: var(--color-label-secondary); }
-  .tool { align-items: flex-start; }
+  .usage { margin: 0; font-size: var(--text-subheadline); color: var(--color-label-secondary); }
+  /* The menu's words on the name's line, with a warning under it or not. */
+  .tool { align-items: baseline; }
+  .tool .what { min-width: 0; }
+  .tool code { overflow-wrap: anywhere; }
+  .tool select { flex: none; }
   .sync-off { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--space-2) 0 0; font-size: var(--text-callout); color: var(--color-label-secondary); }
   .sync-off.stopped { padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--color-orange-soft); color: var(--color-label); }
   .sync-off svg { flex: none; width: var(--space-4); height: var(--space-4); fill: none; stroke: var(--color-orange-text); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

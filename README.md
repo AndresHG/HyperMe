@@ -5,18 +5,17 @@
   <img alt="HyperMe" src="docs/brand/hyperme-logo-light.png" width="380">
 </picture>
 
-### The open-source voice copilot for your workday
+### Your personal assistant for work: say it, and it's done.
 
-Hold a key, speak, and get it done: clean text in any app, answers, previewed actions, your day
-and your mail. Light, native, and on your own keys.
+Open source, light, and on your own keys. For Mac.
 
 [![CI](https://github.com/AndresHG/hyperme/actions/workflows/ci.yml/badge.svg)](https://github.com/AndresHG/hyperme/actions/workflows/ci.yml)
 [![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-7C5CFF)](#licence)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-111113?logo=apple&logoColor=white)](#install)
-[![Release: 0.3.0](https://img.shields.io/badge/release-0.3.0-F59E0B)](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0)
+[![Release: 0.3.5](https://img.shields.io/badge/release-0.3.5-F59E0B)](https://github.com/AndresHG/hyperme/releases/tag/v0.3.5)
 [![Built with Rust and Tauri 2](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-B7410E?logo=rust&logoColor=white)](docs/SPEC.md)
 
-[Install](#install) · [What it does](#what-it-does-in-030) · [Not yet](#not-there-yet) ·
+[Install](#install) · [What it does](#what-it-does) · [Not yet](#not-there-yet) ·
 [Roadmap](#roadmap) · [Contributing](#contributing) · [Documents](#documents)
 
 <br>
@@ -25,102 +24,108 @@ and your mail. Light, native, and on your own keys.
 
 </div>
 
+HyperMe is a personal assistant that you talk to. Hold a key and speak, and clean text lands at
+your cursor in any app, in English or Spanish. Start with "Hyper" and it acts:
+
+- "Hyper, remind me to call the dentist tomorrow at 10"
+- "Hyper, what's on today?"
+- "Hyper, make this shorter"
+- "Hyper, create a ticket for this in GitHub"
+
+In the morning it shows you your day and the mail that waits for your answer. Nothing is created
+outside the app until you press Enter, and mail is only ever a draft.
+
+**What comes next:** your meetings turned into notes and to-dos (0.4), an agent for what has no
+ready command (0.5), and a memory that learns your work (0.6). None of that is built into a release
+yet.
+
 > [!IMPORTANT]
-> **Early software.** HyperMe 0.3.0 was released on 9 December 2026. It runs on Macs with Apple
-> silicon only, and the build is not notarised by Apple (see [Install](#install)). Expect rough edges, and please
+> **Early software.** This page describes HyperMe 0.3.5. It runs on Macs with Apple silicon only,
+> and the build is not notarised by Apple (see [Install](#install)). Expect rough edges, and please
 > [open an issue](https://github.com/AndresHG/hyperme/issues) when you find one.
 
-## What it is
+## What it does
 
-HyperMe is one small pill at the bottom of your screen for everything you say at work. It starts
-with dictation: hold a key, speak in English or Spanish, and clean text lands at your cursor in
-any app. Start with "Hyper" and the same key runs a command instead: "Hyper, remind me to call
-the dentist tomorrow at 10", "Hyper, what's on today?", "Hyper, make this shorter", "Hyper,
-create a ticket for this in GitHub". Anything that creates something outside the app shows a
-preview first and waits for Enter.
+The full list, by version, is in the [changelog](CHANGELOG.md).
 
-Dictation apps turn voice into text. HyperMe aims to turn voice into an outcome: text, an answer,
-an action or a task.
+**Dictation**
 
-## What it does in 0.3.0
-
-Everything here ships in the [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0);
-the full list is in the [changelog](CHANGELOG.md).
-
-**Dictation** (since 0.1)
-
-- 🎙️ **Hold-to-talk or hands-free dictation in any app.** Speech streams while you talk, a fast
-  language model cleans it up, and the text is pasted at your cursor with your clipboard
-  restored. Esc cancels.
+- 🎙️ **Hold to talk, or hands-free, in any app.** Speech streams while you talk, a fast language
+  model cleans it up, and the text is pasted at your cursor. What you had copied comes back
+  afterwards. Up to 5 minutes at a time; long dictations are pasted in paragraphs. Esc cancels.
 - 🌍 **English and Spanish**, detected per dictation and never translated.
-- 📖 **A personal dictionary** that learns from your fixes, with import from Wispr Flow; cleanup
-  levels, tone per app, and list and paragraph formatting.
-- 🛟 **Nothing lost.** Each dictation's audio is kept on your Mac, so a dropped connection can be
-  retried. History keeps audio and text for 30 days by default, under a size limit you set.
+- 📖 **A personal dictionary** that picks up names and spellings from your corrections, with import
+  from Wispr Flow. Cleanup levels, and a tone per app.
+- 🛟 **Kept on your Mac.** A dictation that fails keeps its audio, so you can retry it. History
+  keeps audio and text for 30 days by default, under a size limit you set.
 
-**Voice commands and the to-do list** (since 0.2)
+**"Hyper, …" on the same key**
 
-- 💬 **"Hyper, …" on the same key.** Short answers in a card; voice edits of the text you select;
-  tasks with due dates and dependencies, a morning card and nudges; **Chat**, **Commands** and
-  **Insights** pages in the Home window.
-- 🎫 **Tickets in GitHub** by voice, after you sign in. The card shows the ticket before
-  anything is created.
-- 🫧 **Hyper**, a small animated companion you can drag anywhere, with a quick sheet of your day,
-  what waits for you, Chat and recent dictations.
+- 💬 **Answers and edits.** Short answers on a card, and edits of the text you select. **Chat** in
+  Home keeps longer threads.
+- ✅ **A to-do list** with due dates and tasks that wait on others, a morning card, and a reminder
+  shortly before a to-do with a time.
+- 🎫 **Tickets in GitHub and Linear**, after you sign in. You see the ticket before it is created.
+  To show similar open issues, HyperMe searches that tracker with the ticket's title while the card
+  is open.
+- 🫧 **Hyper**, a small animated companion you can drag anywhere. Click it, or press ⌥Space, for the
+  quick panel: To do, Chat and Dictations.
 
-**Mail and calendar** (since 0.3)
+**Mail and calendar**, with your Google account
 
-- ✉️ **Mail waiting for your answer**, from your Google account, newest first. **Reply** opens the
-  thread in Gmail; **Draft** writes a reply you read before it is saved as a Gmail draft.
-  **HyperMe never sends mail.** Ask Hyper about one thread in Chat for a summary.
-- 📅 **Calendar** in Home, with week and day views, and new events by voice behind a preview card.
-- 🎫 **Tickets in Linear** as in GitHub, after "Sign in with Linear".
+- ✉️ **Mail that waits for your answer**, newest first. **Reply** opens the thread in Gmail;
+  **Draft** writes a reply you read before it is saved as a Gmail draft. **HyperMe never sends
+  mail.** In Chat, ask about one thread or for its summary.
+- 📅 **Calendar** in Home, by week and day, and new events by voice behind a preview card.
 
-**Under it all**
+**Keys, providers and privacy**
 
-- 🔌 **Connectors through MCP.** Google (Calendar and Gmail), GitHub and Linear, each with its own
-  sign-in, and any MCP server you add yourself. On a server you add, tools that send or post
-  start switched off until you turn them on.
-- 🔑 **Your keys, your providers.** Speechmatics or OpenAI for speech; Groq, OpenAI or Anthropic
-  for cleanup, commands and answers; a local server or any OpenAI-compatible endpoint for cleanup.
-  You pay them per use.
-  Keys live in the macOS keychain, never in files or logs.
-- 🔒 **A privacy boundary you can read.** Audio, the transcript, your dictionary, the app name and
-  the text before the cursor go to the providers you set up. Beyond that, text you
-  select goes to your cleanup provider only when you ask Hyper to edit it. Mail and calendar
-  content goes to your own model provider only when a summary, answer or draft you asked for
-  needs it. Never password fields. **No telemetry**: **Report a problem** builds a bundle you
-  read before you attach it to an issue yourself.
+- 🔑 **Your keys, your providers.** Speechmatics, OpenAI or AssemblyAI for speech; Groq, OpenAI,
+  Anthropic, Google Gemini, OpenRouter, a local server or any OpenAI-compatible endpoint for
+  cleanup. You pay them per use. Keys live in the macOS keychain, never in files or logs.
+- 🔌 **Connectors through MCP**: Google, GitHub, Linear, and any MCP server you add. On a server you
+  add, tools that send or post start switched off.
+- 🔒 **A privacy boundary you can read.** Your audio goes to your speech provider. The transcript,
+  your dictionary and the app name go to your model provider. A command also sends the date,
+  time and time zone, the names of your connected accounts and any text you have selected. A
+  question may first go out as a command does, to tell what you are asking for; its answer uses the
+  earlier messages of that chat and, for your day or week, the titles and times of your to-dos and
+  meetings. An edit sends the text you selected. Mail and calendar content
+  goes to your model provider only when a summary, answer or draft you asked for needs it. If you set
+  a fallback provider, it gets the audio, or the text of a dictation, edit or command, when the first
+  one fails. Mail and Chat answers never go to a fallback. The full
+  list is in Settings > Privacy. Never password fields.
+  **No telemetry**: **Report a problem** builds a bundle you read before you attach it to an issue
+  yourself.
 
 ## Not there yet
 
-- **Meetings**: on-device transcripts, notes and proposed tickets are planned for 0.4.
-- **Deep runs**: handing a reply draft or a question to your own Claude Code or Codex, read-only,
-  is planned for 0.4.
-- **Agents**: Hyper's own agent for what no fixed command covers, and handing a task, coding
-  included, to your own Claude Code or Codex, are planned for 0.5.
-- **Memory** ("Hyper, remember …"), people and contexts come after 1.0.
-- **Linux and Windows**, local speech models, Microsoft 365 and a wake word: later. There is no
-  build for Intel Macs.
+- **Meetings**, and handing a reply draft or a question to your own Claude Code or Codex,
+  read-only: planned for 0.4.
+- **Agents**, Hyper's own and full hand-off of a task to your own Claude Code or Codex: planned for
+  0.5.
+- **Memory** ("Hyper, remember …"), with people, companies and projects: planned for 0.6.
+- **Linux and Windows**, local speech models, Microsoft 365, spoken answers and a wake word: after
+  1.0. There is no build for Intel Macs.
 - **A notarised build**: there is no Apple Developer account for now.
-- **Known issues in 0.3.0**: "Hyper" at the start of a command is sometimes misheard, and the
-  sentence is then pasted as text; the rest are in the
-  [release notes](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0). 0.3.1, a patch of
-  fixes, is being built.
+- **Known issues**: "Hyper" at the start of a command is sometimes misheard, and the sentence is
+  then pasted as text. Opening the quick panel with ⌥Space also types a space into the app in front
+  ([#1493](https://github.com/AndresHG/hyperme/issues/1493)); a click on Hyper does not.
 
 ## How it measures up
 
-Measured on the owner's Mac (MacBook Pro, M1 Pro) and voice, so one machine and one speaker. The
-speed record from daily use does not record the network. Every number links to its record in [docs/results/](docs/results/); claims we have not
-earned yet are tracked in the [claims ledger](docs/PITCH.md#claims-ledger).
+One speaker, the owner, on one Mac (MacBook Pro, M1 Pro), except idle, which ran on a hosted Mac.
+**All of it was measured before 0.3.4**, and the daily-use figures do not record the network. Each
+number links to its record; claims we have not earned yet are in the
+[claims ledger](docs/PITCH.md#claims-ledger).
 
 | | Target | Measured |
 | --- | --- | --- |
-| Quality, edits per 100 characters on the owner's 50 samples | at or below Wispr Flow's | 9.1, against Wispr Flow's 11.6 on the same samples ([record](docs/results/2026-11-27-cleanup-levels.md)) |
-| Key release to cleaned text | under 800 ms | 563 ms median, 867 ms at the 90th percentile, in the owner's daily use over the 30 days to 9 December 2026 ([record](docs/results/2026-12-10-budgets-30-days.md)) |
-| Key-down to recording | under 50 ms | **Not met:** 83 ms median, and a quarter of presses over 150 ms, in the same 30 days |
-| Idle memory | under 100 MB | About 58 MB with its WebKit helpers, a build of 8 December 2026 with mail off; 0.3.0 with its mail sync on is not measured yet ([record](docs/results/2026-12-08-draft-panel-ac18.md)) |
-| Idle CPU | near 0% | 0.0% in the same check |
+| Quality, edits per 100 characters on the owner's 50 samples | at or below Wispr Flow's | 9.1, against Wispr Flow's 11.6 on the same samples, November 2026 ([record](docs/results/2026-11-27-cleanup-levels.md)); in an earlier test Wispr Flow got 4 of 7 internal names right and HyperMe at most 1 ([record](docs/results/2026-11-26-wispr-comparison.md)) |
+| Key release to cleaned text | under 800 ms | 563 ms median, 867 ms at the 90th percentile, from 27 November to 9 December 2026 ([record](docs/results/2026-12-10-budgets-30-days.md)). Over the 7 days to 21 December, 539 ms median, and 21.3% of dictations over 800 ms ([record](docs/results/2026-12-21-perf-fluidity.md)) |
+| Key-down to recording | under 50 ms | **Not met:** 73 ms median, 124 ms at the 90th percentile, over the 7 days to 21 December 2026 ([record](docs/results/2026-12-21-perf-fluidity.md)); 83 ms median, and 24.7% over 150 ms, in the record before it ([record](docs/results/2026-12-10-budgets-30-days.md)) |
+| Idle memory | under 100 MB | About 55 MB with its WebKit helpers and no account connected, 21 December 2026 ([record](docs/results/2026-12-21-whole-app-idle.md)). Not measured with an account connected |
+| Idle CPU | near 0% | About 0.02% for the main process, in the same check |
 
 HyperMe has not yet been measured beside Wispr Flow or other apps for memory, nor timed beside
 Wispr Flow on the same key presses.
@@ -128,20 +133,26 @@ Wispr Flow on the same key presses.
 ## Why HyperMe
 
 - **Open.** A small native app you can read, under MIT OR Apache-2.0.
-- **Yours.** Your keys and your choice of providers, with no subscription in between. Your audio
-  and history stay on your Mac.
+- **Yours.** Your keys and your choice of providers, with no subscription in between. History, with
+  its audio, is kept on your Mac; what you say goes to the providers you chose, and to GitHub,
+  Linear or Google when you ask for a ticket, an event or a draft.
 - **Light.** A Rust core in Tauri 2 with the system's web view, not a browser bundle.
-- **Safe actions.** Anything that creates, sends or posts outside the app shows a preview first.
-  Email is never sent, only drafted.
+- **It asks first.** Anything created outside the app shows a preview and waits for Enter.
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 14.2 or later (the build's minimum; it is used on
-macOS 26), and API keys for the providers you
-choose. The walkthrough suggests [Speechmatics](https://www.speechmatics.com/) for speech and
-[Groq](https://groq.com/) for cleanup; others are in Settings.
+You need:
 
-1. Download the `.dmg` (for example `HyperMe_0.3.0_aarch64.dmg`) from the
+- A Mac with Apple silicon and **macOS 14.2 or later**.
+- **Your own speech key and your own cleanup key.** HyperMe comes with none: you create an account
+  with each provider, and beyond any free allowance you pay it per use. The walkthrough suggests
+  [Speechmatics](https://www.speechmatics.com/) for speech and [Groq](https://groq.com/) for
+  cleanup. Today you can start with both without paying: Speechmatics gives a starting credit and
+  Groq has a free plan with a daily limit. Others are in Settings.
+- For Google mail and calendar only: **your own Google Cloud client**. See
+  [below](#google-mail-and-calendar).
+
+1. Download the `.dmg` (for example `HyperMe_0.3.5_aarch64.dmg`) from the
    [latest release](https://github.com/AndresHG/hyperme/releases/latest) and drag HyperMe to
    Applications.
 2. The build is not notarised by Apple, so macOS blocks its first open. Open it once from
@@ -149,8 +160,22 @@ choose. The walkthrough suggests [Speechmatics](https://www.speechmatics.com/) f
 3. The walkthrough asks for the microphone, Accessibility and Input Monitoring, then for your
    keys, and tests each step.
 
+HyperMe has not been tested on macOS 27.3 yet. There, Apple splits Accessibility in two, and the
+permission for apps that control other apps is called **System & App Protection Override**
+([Apple's release notes](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes)).
+
 Later versions install from **Check for updates…** in the app menu. After an update macOS may ask
 for your login password so HyperMe can read its saved keys: click **Always Allow**.
+
+### Google mail and calendar
+
+HyperMe has no Google client of its own, so nothing passes through us. You create a project in
+Google Cloud, turn on the Gmail and Calendar APIs and their MCP servers, and make an OAuth client
+([Google's guide](https://developers.google.com/workspace/guides/configure-mcp-servers)). Then you
+paste its client ID and secret in Settings → Connectors, which can also copy the `gcloud` steps. If
+your project's status is Testing, Google signs you out every 7 days: set it to In production.
+
+GitHub and Linear need none of this: you sign in from the same page.
 
 ### Build from source
 
@@ -181,12 +206,15 @@ One minor version per phase; each version's list and gate are in
 | **0.1** | Dictation: hold or hands-free, dictionary, cleanup levels, providers, History, Report a problem, updates | ✅ Released 3 December 2026 |
 | **0.2** | Voice commands and the to-do list: answers, voice edits, tasks, GitHub tickets, Chat, Commands, Insights, Hyper | ✅ Released 8 December 2026 |
 | **0.3** | Mail and calendar: mail waiting for you, draft-only replies, the Calendar page, events by voice, Linear | ✅ Released 9 December 2026 |
-| **0.3.1** | Fixes left over from 0.2 and 0.3 | 🟡 Being built |
-| **0.4** | Meetings on device, notes to tickets; deep runs | ⚪ Planned |
-| **0.5** | Agents: Hyper's own agent, and full delegation to your own Claude Code or Codex | ⚪ Planned |
-| **Later** | Memory and contexts (after 1.0), Linux and Windows, local speech models, Microsoft 365, a wake word | ⚪ Ideas |
+| **0.3.1 to 0.3.4** | Fixes, dictations up to 5 minutes, AssemblyAI for speech, a model of their own for commands | ✅ Released, the last on 23 December 2026 |
+| **0.3.5** | The quick panel as a native Mac panel, and fixes to pasting and to a stuck network | ✅ Released 25 December 2026 |
+| **0.4** | Meetings: transcribed on your Mac, with notes and proposed tickets; reply drafts and questions handed to your own Claude Code or Codex, read-only | ⚪ Planned |
+| **0.5** | Agents: Hyper's own, and full hand-off to your own Claude Code or Codex | ⚪ Planned |
+| **0.6** | Memory: facts, decisions, people, companies and projects, in a folder on your Mac | ⚪ Planned |
+| **1.0** | All of the above, stable | ⚪ Planned |
+| **After 1.0** | Linux and Windows, local speech models, Microsoft 365, spoken answers, a wake word | ⚪ Ideas |
 
-HyperMe is a personal copilot for daily work, not a coding assistant. What it will not do is
+HyperMe is a personal assistant for daily work, not a coding assistant. What it will not do is
 listed in [docs/PRD.md](docs/PRD.md#8-non-goals).
 
 ## Contributing
@@ -201,9 +229,7 @@ Contributions are welcome, and the project is young enough that early feedback s
 - Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report security problems privately
   as described in [SECURITY.md](SECURITY.md).
 
-Look for issues labelled
-[`good first issue`](https://github.com/AndresHG/hyperme/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22),
-or open one to say what you would like HyperMe to do.
+[Open an issue](https://github.com/AndresHG/hyperme/issues) to say what you would like HyperMe to do.
 
 ## Documents
 

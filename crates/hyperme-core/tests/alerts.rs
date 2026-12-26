@@ -254,6 +254,25 @@ fn planning_twice_changes_nothing() {
     assert_eq!(plan(&once, &tasks, &meetings, at(9, 26), &Madrid), once);
 }
 
+/// AC-4 (section 5): a moment let go when it was planned goes 30 days later, as an answered one does. Its
+/// key names an account and an event, so it must not stay for good.
+#[test]
+fn one_planned_too_late_goes_after_30_days() {
+    let rows = plan(&[], &[], &[meeting("a", at(10, 0))], at(10, 1), &Madrid);
+    assert_eq!(states(&rows), [(at(9, 58), State::LetGo)]);
+    let later = |days| {
+        plan(
+            &rows,
+            &[],
+            &[],
+            at(10, 1) + SignedDuration::days(days),
+            &Madrid,
+        )
+    };
+    assert_eq!(later(29), rows);
+    assert!(later(30).is_empty());
+}
+
 /// AC-5 (R-16, R-14): a tick undone at 15:52, and a time changed and set back, are silent for
 /// 15:50 and alert at 16:00.
 #[test]
@@ -900,6 +919,20 @@ fn which_join() {
         assert_eq!(enter_joins(&shown), joins, "{order:?}");
         assert_eq!(todo_ids(&shown), [1], "a to-do never takes ↵ from a Join");
     }
+}
+
+/// AC-8 (R-10): with nothing to join, the next meeting to start comes first, not the one that starts at this
+/// very moment nor the last one; the rest by their start.
+#[test]
+fn the_next_to_start_comes_first() {
+    let meetings = [
+        meeting("now", at(11, 50)),
+        meeting("next", at(11, 51)),
+        meeting("last", at(11, 52)),
+    ];
+    let rows = plan(&[], &[], &meetings, at(9, 0), &Madrid);
+    let shown = alert(&rows, &[], &meetings, at(11, 50));
+    assert_eq!(meeting_ids(&shown), ["next", "now", "last"]);
 }
 
 /// R-10 (review of PR 1341): what is named first does not change by itself as a time comes.
