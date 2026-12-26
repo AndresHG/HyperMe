@@ -16,7 +16,7 @@ use hyperme_core::dictation::Event;
 use hyperme_core::traits::Error;
 use hyperme_platform::card_keys::{CardKeyTap, Held, KeyGate, Sink, macos::MacCardKeyTap};
 use hyperme_platform::hotkey::macos::{HeldChord, HotkeyListener};
-use hyperme_platform::hotkey::{ListenPermit, Presses, Reporter};
+use hyperme_platform::hotkey::{HeldPress, ListenPermit, Presses};
 use tokio::sync::mpsc;
 
 use crate::install::{DEV_KEYS_SWITCH, Kind};
@@ -65,10 +65,14 @@ pub fn listen(
     HotkeyListener::start(&permit.0, key, events).map(Listener)
 }
 
-/// Keeps `key` from the app in front (#1493): only with a permit, and beside its listener. When
-/// each press macOS reports was made comes out of the receiver; nothing does where macOS does not
-/// hold the key, which is logged, and the key then also reaches the app, as before.
-pub fn hold_back(permit: &Permit, app: &tauri::AppHandle, key: &Hotkey) -> mpsc::Receiver<Instant> {
+/// Keeps `key` from the app in front (#1493): only with a permit, and beside its listener. Each
+/// press macOS reports comes out of the receiver; nothing does where macOS does not hold the key,
+/// which is logged, and the key then also reaches the app, as before.
+pub fn hold_back(
+    permit: &Permit,
+    app: &tauri::AppHandle,
+    key: &Hotkey,
+) -> mpsc::Receiver<HeldPress> {
     let (held, presses) = mpsc::channel(8);
     let Some(chord) = HeldChord::new(&permit.0, key) else {
         tracing::info!(
@@ -78,8 +82,8 @@ pub fn hold_back(permit: &Permit, app: &tauri::AppHandle, key: &Hotkey) -> mpsc:
     };
     // macOS takes it on the main thread only; never waited for.
     let sent = app.run_on_main_thread(move || {
-        let pressed = move |at| {
-            let _ = held.try_send(at);
+        let pressed = move |press| {
+            let _ = held.try_send(press);
         };
         if let Err(error) = chord.register(pressed) {
             tracing::warn!(
@@ -98,27 +102,25 @@ pub fn hold_back(permit: &Permit, app: &tauri::AppHandle, key: &Hotkey) -> mpsc:
 /// back (`held`, from [`hold_back`]), whichever of the two tells of it (#1493). Ends with both.
 ///
 /// The listener has a thread of its own and tells at once, so its press was made when it arrives
-/// here: `act` must not wait for anything. The event's own time is not used, as nothing shows that
-/// a real keyboard's is on the same clock as the registration's, and two times that differ would
-/// make one press act twice.
+/// here: `act` must not wait for anything. macOS's report comes when the main thread is free, and
+/// [`Presses`] matches it however late. With both waiting here the listener's is taken first, as it
+/// was told first.
 pub async fn each_press(
     mut heard: mpsc::Receiver<Event>,
-    mut held: mpsc::Receiver<Instant>,
+    mut held: mpsc::Receiver<HeldPress>,
     mut act: impl FnMut(),
 ) {
     let mut presses = Presses::default();
     loop {
-        let (by, at) = tokio::select! {
+        let first = tokio::select! {
+            biased;
             Some(event) = heard.recv() => {
-                if event != Event::KeyDown {
-                    continue;
-                }
-                (Reporter::Listener, Instant::now())
+                event == Event::KeyDown && presses.heard(Instant::now())
             }
-            Some(at) = held.recv() => (Reporter::System, at),
+            Some(press) = held.recv() => presses.held(press),
             else => return,
         };
-        if presses.first(by, at) {
+        if first {
             act();
         }
     }
@@ -192,7 +194,7 @@ mod tests {
                 }
             }
             if system {
-                held_tx.send(at).await.unwrap();
+                held_tx.send(HeldPress { at, secure: false }).await.unwrap();
             }
             drop((heard_tx, held_tx));
             let mut acted = 0;
@@ -209,10 +211,8 @@ mod tests {
             let (heard_tx, heard) = mpsc::channel(8);
             let (held_tx, held) = mpsc::channel(8);
             heard_tx.send(Event::KeyDown).await.unwrap();
-            held_tx
-                .send(Instant::now() + Duration::from_millis(late))
-                .await
-                .unwrap();
+            let at = Instant::now() + Duration::from_millis(late);
+            held_tx.send(HeldPress { at, secure: false }).await.unwrap();
             drop((heard_tx, held_tx));
             let mut acted = 0;
             each_press(heard, held, || acted += 1).await;

@@ -8,6 +8,7 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use hyperme_core::config::{Hotkey, Modifier};
@@ -271,56 +272,78 @@ pub fn system_chord(hotkey: &Hotkey) -> Option<(u32, u32)> {
     Some((keycode_named(key)?.into(), mask))
 }
 
-/// The moment `seconds` before `now`: a press the main thread was late for. An age that is negative,
-/// or over a minute, is no age, and the press was made now.
-pub fn pressed_ago(seconds: f64, now: Instant) -> Instant {
-    if !(0.0..60.0).contains(&seconds) {
-        return now;
-    }
-    now.checked_sub(Duration::from_secs_f64(seconds))
-        .unwrap_or(now)
+/// macOS's report of a press of the chord it holds back ([`macos::HeldChord`], #1493).
+#[derive(Debug, Clone, Copy)]
+pub struct HeldPress {
+    /// When the main thread took the report. macOS does not say when the key was pressed: its
+    /// event's own time is this one too, however late the main thread is (measured on 26 December
+    /// 2026, macOS 26.7.3).
+    pub at: Instant,
+    /// Whether secure input was on then, as it is while a password field has the cursor.
+    pub secure: bool,
 }
 
-/// Who reported a press of a chord that is both listened to and held by macOS (#1493).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reporter {
-    /// The listen-only tap: silent in a password field, and without Input Monitoring.
-    Listener,
-    /// macOS's registration: silent where it was refused or another app holds the chord alone.
-    System,
-}
-
-/// How far apart the two reports of one press may be stamped.
-const SAME_PRESS: Duration = Duration::from_millis(200);
-
-/// Makes one press of a held chord count once (#1493). Both reporters tell of every press they
-/// see, so neither being silent makes the shortcut dead, and the second report of a press is
-/// dropped. Reports are matched by when the key was pressed, never by when they arrive (the main
-/// thread can be late), and one to one, so two quick presses stay two.
+/// Makes one press of a held chord count once (#1493). The listener and macOS both tell of every
+/// press they see, so neither being silent makes the shortcut dead, and the second report of a
+/// press is dropped. They are matched one to one, so two quick presses stay two.
+///
+/// The listener has a thread of its own and tells at once; macOS tells on the main thread, which
+/// may be busy. So a press the listener told of waits for macOS's report however late it comes. It
+/// may never come (Fn was held too, or another app holds the chord alone), and must then not take
+/// the report of a later press the listener cannot hear, which is what the two limits are for.
 #[derive(Debug, Default)]
 pub struct Presses {
-    /// The reports the other reporter has not told of, oldest first.
-    alone: Vec<(Reporter, Instant)>,
+    /// Presses the listener told of and macOS has not, oldest first.
+    heard: VecDeque<Instant>,
+    /// Presses macOS told of and the listener has not, oldest first.
+    held: VecDeque<Instant>,
 }
 
 impl Presses {
-    /// How many unmatched reports are kept: with one reporter silent none is ever matched.
+    /// How long after macOS's report the listener may still tell of the same press: two threads
+    /// that were told at the same time.
+    const LISTENER_LATE: Duration = Duration::from_millis(200);
+    /// How long a press waits for macOS's report: longer than any main thread is busy.
+    const MACOS_LATE: Duration = Duration::from_secs(60);
+    /// The same when the report comes with secure input on: the listener hears nothing then, so
+    /// the report is most likely of a press of its own. The one press this counts twice is made in a
+    /// text field and reported over a second late, when a password field has taken the cursor.
+    const MACOS_LATE_SECURE: Duration = Duration::from_secs(1);
+    /// How many presses wait at most: where macOS holds nothing, none is ever matched.
     const KEPT: usize = 16;
 
-    /// Whether this is the first report of the press at `at`.
-    pub fn first(&mut self, by: Reporter, at: Instant) -> bool {
-        let apart = |other: Instant| at.max(other) - at.min(other);
-        let same = (0..self.alone.len())
-            .filter(|&i| self.alone[i].0 != by && apart(self.alone[i].1) <= SAME_PRESS)
-            .min_by_key(|&i| apart(self.alone[i].1));
-        if let Some(same) = same {
-            self.alone.remove(same);
+    /// The listener told of a press now, at `at`. Whether it is the first report of it.
+    pub fn heard(&mut self, at: Instant) -> bool {
+        Self::first(&mut self.held, &mut self.heard, at, Self::LISTENER_LATE)
+    }
+
+    /// macOS told of a press. Whether it is the first report of it.
+    pub fn held(&mut self, press: HeldPress) -> bool {
+        let late = if press.secure {
+            Self::MACOS_LATE_SECURE
+        } else {
+            Self::MACOS_LATE
+        };
+        Self::first(&mut self.heard, &mut self.held, press.at, late)
+    }
+
+    /// Takes the press reported at `at` from those the `other` reporter told of up to `late`
+    /// before, or adds it to `own`. The newest is taken, so one that will never be matched is left
+    /// to grow old.
+    fn first(
+        other: &mut VecDeque<Instant>,
+        own: &mut VecDeque<Instant>,
+        at: Instant,
+        late: Duration,
+    ) -> bool {
+        other.retain(|&told| at.saturating_duration_since(told) <= late);
+        if other.pop_back().is_some() {
             return false;
         }
-        if self.alone.len() == Self::KEPT {
-            self.alone.remove(0);
+        if own.len() == Self::KEPT {
+            own.pop_front();
         }
-        self.alone.push((by, at));
+        own.push_back(at);
         true
     }
 }

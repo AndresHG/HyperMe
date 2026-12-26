@@ -23,7 +23,7 @@ use hyperme_core::traits::{Error, ErrorKind};
 use objc2::MainThreadMarker;
 use tokio::sync::mpsc;
 
-use super::{Kind, Matcher, RawKey};
+use super::{HeldPress, Kind, Matcher, RawKey};
 
 /// Whether a keyboard event tap can be created right now: the real test of Input Monitoring.
 /// `CGPreflightListenEventAccess` can stay false after the user grants access until the app
@@ -179,9 +179,6 @@ mod carbon {
     #[link(name = "Carbon", kind = "framework")]
     unsafe extern "C" {
         pub fn GetApplicationEventTarget() -> *mut c_void;
-        /// When the event happened and what time it is, in seconds on one clock of Carbon's own.
-        pub fn GetEventTime(event: *mut c_void) -> f64;
-        pub fn GetCurrentEventTime() -> f64;
         pub fn InstallEventHandler(
             target: *mut c_void,
             handler: Handler,
@@ -202,16 +199,16 @@ mod carbon {
 }
 
 /// What a press of the held chord does. Set once: the registration lasts until the process ends.
-static PRESSED: OnceLock<Box<dyn Fn(Instant) + Send + Sync>> = OnceLock::new();
+static PRESSED: OnceLock<Box<dyn Fn(HeldPress) + Send + Sync>> = OnceLock::new();
 
 /// macOS calls this on the main thread at each press of the held chord, once however long it is
 /// held. The listener usually tells of the same press; [`Presses`](super::Presses) counts it once.
-extern "C" fn held_chord_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {
-    // SAFETY: Carbon hands its handler the event it is handling; the calls only read two times.
-    #[allow(unsafe_code)]
-    let ago = unsafe { carbon::GetCurrentEventTime() - carbon::GetEventTime(event) };
+extern "C" fn held_chord_pressed(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> i32 {
     if let Some(act) = PRESSED.get() {
-        act(super::pressed_ago(ago, Instant::now()));
+        act(HeldPress {
+            at: Instant::now(),
+            secure: crate::ax::secure_input(),
+        });
     }
     0
 }
@@ -235,8 +232,11 @@ impl HeldChord {
 
     /// Registers it, on the main thread only and once for the life of the process, shared with any
     /// other app that registers the same chord. `pressed` runs at each press, on the main thread,
-    /// with when the key was pressed.
-    pub fn register(self, pressed: impl Fn(Instant) + Send + Sync + 'static) -> Result<(), Error> {
+    /// as soon as that thread is free.
+    pub fn register(
+        self,
+        pressed: impl Fn(HeldPress) + Send + Sync + 'static,
+    ) -> Result<(), Error> {
         let refused = |message: String| Error {
             kind: ErrorKind::Device,
             message,
