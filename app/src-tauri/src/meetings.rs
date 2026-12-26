@@ -514,7 +514,8 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         button = buttons(start, config);
         no_server = button.is_empty();
         // Not again to one that would only say the same.
-        if let Some(line) = line_of(&kept.steps, Step::Notes).filter(|line| too_long(line)) {
+        let notes = line_of(&kept.steps, Step::Notes);
+        if let Some(line) = notes.filter(|line| line.state == StepState::TooLong) {
             button.retain(|b| {
                 (&b.names().provider, &b.names().model) != (&line.service, &line.model)
             });
@@ -573,11 +574,6 @@ fn blocked(start: &NewMeeting, config: &Config) -> &'static str {
     }
 }
 
-/// Whether the service of this line said that the text of now is more than it takes in one request.
-fn too_long(line: &StepLine) -> bool {
-    line.state == StepState::TooLong && !line.from_older_words
-}
-
 fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
     Some(MeetingStep {
         step: match line.step {
@@ -591,8 +587,8 @@ fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
             StepState::Running => "running",
             StepState::Done => "done",
             StepState::Empty => "empty",
-            StepState::TooLong if too_long(line) => "too_long",
-            StepState::Failed | StepState::TooLong | StepState::CutOff => "failed",
+            StepState::TooLong => "too_long",
+            StepState::Failed | StepState::CutOff => "failed",
         },
         by: config
             .provider(&line.service)

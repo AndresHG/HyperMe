@@ -231,11 +231,14 @@ fn raise(tx: &Transaction<'_>, id: &MeetingId) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Marks these steps as made from words that have changed.
+/// Marks these steps as made from words that have changed. One that ended because the text was too
+/// long has only failed now: that was said of the text before.
 fn older_words(tx: &Transaction<'_>, id: &MeetingId, steps: &[Step]) -> rusqlite::Result<()> {
     for step in steps {
         tx.execute(
-            "UPDATE meeting_step SET from_older_words = 1 WHERE meeting = ?1 AND step = ?2",
+            "UPDATE meeting_step SET from_older_words = 1,
+                 state = CASE state WHEN 'too_long' THEN 'failed' ELSE state END
+             WHERE meeting = ?1 AND step = ?2",
             params![id.0, step_text(*step)],
         )?;
     }
