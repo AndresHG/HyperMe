@@ -5088,6 +5088,7 @@ test('pill-alert-later', async ({ page }) => {
   const buttons = page.locator('#card .keys button');
   await expect(buttons).toHaveText(['Open Today↵', 'Later⌘K', 'Closeesc']);
   expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-alert-todo.png');
   await buttons.nth(1).click();
   expect(await invokes(page, 'card_later')).toEqual([{ todos: [7] }]);
 
@@ -5101,6 +5102,7 @@ test('pill-alert-later', async ({ page }) => {
   await expect(rows.nth(2)).toHaveText(/^\s*2\s*In 1 hour\s*16:50\s*$/);
   await expect(buttons).toHaveText(['Backesc']);
   expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-alert-later.png');
   await rows.nth(2).click();
   expect(await invokes(page, 'card_later_pick')).toEqual([{ todos: [7], choice: 2 }]);
   await buttons.nth(0).click();
@@ -5109,6 +5111,15 @@ test('pill-alert-later', async ({ page }) => {
 
   await show(null);
   await expect(buttons).toHaveText(['Open Today↵', 'Closeesc']);
+
+  // R-10: a meeting comes first, with Join; the to-do is on a second line, so Later stays.
+  await page.setViewportSize({ width: 360, height: height + 20 });
+  await page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'alert', title: 'Weekly planning in 2 min', detail: '10:00–10:30\nAlso: Call Ana', action: 'Join', link: null, copy: null, later: { todos: [7], choices: [] },
+  });
+  await expect(buttons).toHaveText(['Join↵', 'Later⌘K', 'Closeesc']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-alert-meeting.png');
 });
 
 // Spec 1291, R-6: the pointer or a key on a card tells Rust it is in use, at most once a second, so
