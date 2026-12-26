@@ -1,6 +1,6 @@
 # HyperMe
 
-HyperMe is a lightweight, open-source copilot for your daily work on the desktop. One
+HyperMe is a lightweight, open-source personal assistant for your daily work on the desktop. One
 always-on-top overlay that takes voice in and gets work done ("voice to done"): dictation, quick
 commands ("create a ticket for this in GitHub"), short answers, a daily task list, email drafts
 and meeting notes. Mac first; Linux and Windows later.
@@ -49,7 +49,7 @@ the gates check them.
 
 ## Current phase
 
-0.3.4 is the last release (23 December 2026). What is in hand, what each version brought and what
+0.3.5 is the last release (25 December 2026). What is in hand, what each version brought and what
 comes next are in `docs/RELEASES.md`; the coordinator keeps it true. The owner's feedback list was
 started by him on 17 December 2026 and goes out in the 0.3.x versions.
 
