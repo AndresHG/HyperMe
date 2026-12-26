@@ -11641,7 +11641,8 @@ Others: live: $MEET_BEFORE" || { echo "said and settled, the page has: '$(meet_l
   if meet_live_has "$MEET_AFTER" || meet_sign_says "$MEET_AFTER"; then echo "what was said after the hang-up shows"; return; fi
   meet_live_has "$MEET_THEM" || { echo "the hang-up took away what was said before it: '$(meet_live)'"; return; }
 
-  until_n 10 meet_press '#recording' Stop && until_n 10 meet_closed || { echo "Stop did not end it: $(rig_get /rig/meeting)"; return; }
+  if ! { until_n 10 meet_press '#recording' Stop && until_n 10 meet_closed; }; then echo "Stop did not end it: $(rig_get /rig/meeting)"; return; fi
+  # shellcheck disable=SC2016 # eval expands it at each look
   until_n 15 eval 'meet_text | grep -qxF -e "Others: $MEET_THEM"' || { echo "the page shows as said: '$(meet_text)'"; return; }
   if [ -n "$(meet_live)" ]; then echo "live text still shows after the end"; return; fi
   if [ -z "$(meet_in_files "$MEET_THEM")" ]; then echo "the words that stay are found in no file, so nothing can be looked for"; return; fi
