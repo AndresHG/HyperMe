@@ -7105,25 +7105,31 @@ a_sign_in_without_compose_reads_drafts_as_off() {
 # (crates/hyperme-standin/src/fake_agent.rs) as the program the config names.
 #
 # deep_folders <start's folder> <build folder>: the stand-in, alone in a folder of its own since it
-# reads what it does beside itself, and an invented project.
+# reads what it does beside itself, an invented project, and a file of the user's own servers with none.
 deep_folders() {
   mkdir -p "$1/agent" "$1/project"
   cp "$2/fake_agent" "$1/agent/claude" && cp "$2/examples/agent_contract" "$1/agent_contract"
   echo "The slides are ready on Friday." > "$1/project/README.md"
+  echo '{"mcpServers":{}}' > "$1/claude.json"
 }
 # deep_place: the start whose folders the helpers use.
 deep_place=deep
 deep_agent() { echo "$work/$deep_place/agent"; }
+# deep_project <name> <folder> [more]: one project of the config. It names its file of servers: without
+# one the app takes the user's own ~/.claude.json, which a hosted Mac does not have.
+deep_project() {
+  printf '{ name = "%s", folders = ["%s"], mcp_config = ["%s"]%s }' "$1" "$2" "$work/$deep_place/claude.json" "${3:+, $3}"
+}
 # deep_on: the switch and one project, in the config the app reads again when it changes.
 deep_on() {
   local file="${data_dir:-$work/data}/config.toml"
   grep -q '^\[deep_runs\]' "$file" || return 1
-  awk -v agent="$(deep_agent)/claude" -v folder="$work/$deep_place/project" '
+  awk -v agent="$(deep_agent)/claude" -v project="$(deep_project Sample "$work/$deep_place/project")" '
     /^\[/ { deep = ($0 == "[deep_runs]") }
     deep && /^enabled = / {
       print "enabled = true"
       print "claude_path = \"" agent "\""
-      print "projects = [{ name = \"Sample\", folders = [\"" folder "\"] }]"
+      print "projects = [" project "]"
       next
     }
     { print }' "$file" > "$file.new" && mv "$file.new" "$file"
@@ -8318,7 +8324,7 @@ red_ready() {
     echo "no [deep_runs] in the config: $file"
     return 0
   fi
-  deep_projects "$file" "{ name = \"Sample\", folders = [\"$work/deepred/project\"], presets = { mail = \"google\" } }"
+  deep_projects "$file" "$(deep_project Sample "$work/deepred/project" 'presets = { mail = "google" }')"
   deep_checked || echo "the contract check of the stand-in failed: $(grep -v '^ok' "$work/deepred/contract.txt" | head -3)"
 }
 # red_shown <id>: every search and page of the mail that left is under More, and no other.
@@ -8398,7 +8404,7 @@ deep_draft_picks_the_second_project() {
   local why="" mark file="${data_dir:-$work/data}/config.toml" dir="$work/deep"
   mark=$(record_count)
   mkdir -p "$dir/second" "$dir/third"
-  deep_projects "$file" "{ name = \"Sample\", folders = [\"$dir/project\"] }, { name = \"Handbook\", folders = [\"$dir/second\"] }, { name = \"Garden\", folders = [\"$dir/third\"] }"
+  deep_projects "$file" "$(deep_project Sample "$dir/project"), $(deep_project Handbook "$dir/second"), $(deep_project Garden "$dir/third")"
   deep_turns "[$deep_reply]"
   why=$(deep_card "Runs in your Claude Code")
   if [ -z "$why" ] && ! { page_has pill "Deep task · Sample" && page_has pill "Handbook" && page_has pill "Garden"; }; then
@@ -8419,7 +8425,7 @@ deep_draft_picks_the_second_project() {
     fi
   fi
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
-  deep_projects "$file" "{ name = \"Sample\", folders = [\"$dir/project\"] }"
+  deep_projects "$file" "$(deep_project Sample "$dir/project")"
   deep_clear
   report deep_draft_picks_the_second_project "$why"
 }
