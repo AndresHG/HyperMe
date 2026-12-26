@@ -71,7 +71,7 @@ jobs:
   scripts:
     name: Rig scripts lint
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10  # 0.4's tests take almost 5 on a slow runner
     steps:
       - uses: actions/checkout@v4
         with:
