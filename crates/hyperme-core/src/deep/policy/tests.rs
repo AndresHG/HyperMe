@@ -44,6 +44,7 @@ fn decide_linked(
         name,
         input,
         real: &real,
+        only_reads: true,
     };
     decide(&call, policy, seen, 0)
 }
@@ -138,6 +139,8 @@ fn any_other_tool_of_the_agent_is_refused() {
         "Task",
         "ReadMcpResource",
         "mcp__x",
+        "mcp____open_item",
+        "mcp__files__",
         "read",
     ] {
         assert_eq!(
@@ -196,6 +199,49 @@ fn an_unlisted_tool_is_refused_on_linear_and_asked_elsewhere() {
             "{server}"
         );
     }
+}
+
+/// AC-81, AC-82, R-70: a tool that did not say it only reads is refused, whatever its server, but
+/// for the reads of a preset. One that writes by its name is refused though it said so.
+#[test]
+fn a_tool_that_did_not_say_it_only_reads_is_refused() {
+    let policy = policy();
+    let decided = |name: &str, only_reads: bool| {
+        let call = ToolCall {
+            name,
+            input: &json!({}),
+            real: &BTreeMap::new(),
+            only_reads,
+        };
+        decide(&call, &policy, &Seen::default(), 0)
+    };
+    for name in [
+        "mcp__notes__get_page",
+        "mcp__project-4821-notes__get_page",
+        "mcp__my-github__get_roadmap",
+    ] {
+        assert_eq!(decided(name, true), UNKNOWN, "{name}");
+        let refused = Decision::Refuse(Refusal::Undeclared);
+        assert_eq!(decided(name, false), refused, "{name}");
+    }
+    for (tool, refusal) in [
+        ("save_page", Refusal::Write),
+        ("delete_page", Refusal::NeedsPreview),
+        ("sendmail", Refusal::Write),
+    ] {
+        let decision = decided(&format!("mcp__notes__{tool}"), true);
+        assert_eq!(decision, Decision::Refuse(refusal), "{tool}");
+    }
+    for name in ["mcp__my-github__list_issues", "Read"] {
+        assert_eq!(decided(name, false), decided(name, true), "{name}");
+    }
+}
+
+/// AC-80, R-63: a project's server called like a preset has none of its reads.
+#[test]
+fn a_projects_server_is_never_a_preset() {
+    let name = "mcp__project-4821-my-github__list_issues";
+    assert_eq!(run(&policy(), name, json!({})), UNKNOWN);
 }
 
 /// AC-13, AC-16, R-17: a tool of any other server never runs unasked, whatever it is called and
@@ -520,6 +566,7 @@ fn a_pattern_that_means_a_secret_file_is_refused() {
         "*.pe?",
         "{a,{b,.e}nv}",
         "*.ts .env",
+        "a,.npmrc b",
     ] {
         for (name, input) in [
             ("Glob", json!({"pattern": pattern})),
@@ -764,6 +811,7 @@ fn a_link_out_of_the_folder_or_to_a_secret_is_refused() {
         name: "Read",
         input: &input,
         real: &BTreeMap::new(),
+        only_reads: true,
     };
     assert_eq!(
         decide(&call, &policy, &Seen::default(), 0),
@@ -803,6 +851,7 @@ fn asks_stop_at_the_cap() {
             name,
             input: &input,
             real: &BTreeMap::new(),
+            only_reads: true,
         };
         assert_eq!(decide(&call, &policy, &Seen::default(), MAX_ASKS - 1), ask);
         assert_eq!(
@@ -835,6 +884,8 @@ fn a_result_from_a_secret_file_is_seen() {
         ("Grep", &content, "Invoices 24:12:2026/.env-2-KEY=1"),
         ("Grep", &content, "notes/12:24:2026/.env:3:KEY=1"),
         ("Grep", &content, "12:24:30:x/.env:3:KEY=1"),
+        ("Grep", &content, "a::b/.env:3:KEY=1"),
+        ("Grep", &files, ".docker//config.json"),
         ("Grep", &files, "Q1:Q2/.env"),
         ("Grep", &files, "Q1:Q2/.env:4"),
     ] {
@@ -927,6 +978,8 @@ fn a_star_does_not_hide_a_secrets_name() {
         ".[!]a]nv",
         ".[^]a]nv",
         "{.[],e]nv,x}",
+        // From `d` to `f` to some that match names.
+        ".{d..f}nv",
         "a[/x",
         "a}b",
     ] {
@@ -1033,6 +1086,7 @@ fn a_file_named_in_a_text_is_looked_up() {
     let decided = |text: &str| {
         let links = [
             ("My Drive", "/work/outside"),
+            ("linked/..", "/work/outside"),
             ("plain.md", "/work/sample/.env"),
         ];
         let input = json!({ "q": text });
@@ -1050,6 +1104,9 @@ fn a_file_named_in_a_text_is_looked_up() {
         ("see a/server.pem, please", Refusal::SecretFile),
         ("open plain.md.", Refusal::SecretFile),
         ("My Drive", Refusal::OutsideFolders),
+        // The dots are the path, not the end of the sentence.
+        ("what is in .. now", Refusal::OutsideFolders),
+        ("list linked/.. please", Refusal::OutsideFolders),
     ] {
         assert_eq!(decided(text), Decision::Refuse(refusal), "{text}");
     }
@@ -1094,6 +1151,7 @@ fn a_file_tool_takes_no_address() {
                 name,
                 input: &input,
                 real: &real,
+                only_reads: true,
             };
             let decision = decide(&call, &policy, &Seen::default(), 0);
             assert!(
@@ -1132,6 +1190,7 @@ fn a_set_does_not_hide_the_start_of_a_secrets_name() {
         "?en*",
         ".?n*",
         "[s]ecr*",
+        "[xs]ecr*",
         "[c]red*",
         "k[u]be*",
         "**/[s]ecret*",

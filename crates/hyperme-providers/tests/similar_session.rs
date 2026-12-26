@@ -249,52 +249,39 @@ async fn an_idle_kept_client_is_dropped_and_its_session_ended() {
     assert!(sent.iter().any(|m| m == "initialize"), "{sent:?}");
 }
 
-/// The stand-in for planning a ticket (stage 3's model and the plan), longer than a cold
-/// session's opening (about 4.3 round trips on the fake).
-const PLAN: Duration = Duration::from_millis(600);
+/// The HTTP requests that open a session: `server/discover`, `initialize`, the note that it is
+/// open, and the client's own stream for what the server says (a GET, which answers no method and
+/// can arrive after the opening has ended).
+const OPENING: usize = 4;
 
-/// #476 (coordinator, after PR 500's live run): a session opened when the router recognizes a
-/// ticket, while the ticket is planned, makes the search after the plan cost one request, so
-/// the cold opening no longer falls on the search. Printed for `docs/results/`.
+/// #476 (coordinator, after PR 500's live run): a session opened before the search, as the app does
+/// when the router recognizes a ticket, makes the search cost one request, so the cold opening no
+/// longer falls on the search. The requests are counted, never timed: on a
+/// slow Mac the stream's own request came after a plan of a fixed length, and was taken for a
+/// second one of the search (#1604).
 #[tokio::test]
 async fn a_warm_up_during_the_plan_leaves_the_search_one_round_trip() {
     let (mcp, _) = github_like().await;
     let kept = Arc::new(KeptServers::new(Duration::from_secs(600)));
-    let started = Instant::now();
     let client = kept.client(&key(), || build(mcp.url())).unwrap();
-    let key = key();
-    let (warmed, ()) = tokio::join!(
-        kept.warm(&key, &client, client.cached_token()),
-        tokio::time::sleep(PLAN)
-    );
-    let planned = started.elapsed();
+    let warmed = kept.warm(&key(), &client, client.cached_token()).await;
     assert!(matches!(warmed, Ok(true)), "{warmed:?}");
+    // The plan lasts until the whole opening has reached the server.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while mcp.requests() < OPENING {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the session was opened");
     assert_eq!(
         methods(&mcp),
         ["server/discover", "initialize", "notifications/initialized"]
     );
 
-    let (requests, before) = (mcp.requests(), methods(&mcp).len());
-    let searched = Instant::now();
     assert!(matches!(kept_search(&kept, &mcp).await, Ok(Some(_))));
-    let search = searched.elapsed();
-    assert_eq!(mcp.requests() - requests, 1);
-    assert_eq!(methods(&mcp).split_off(before), ["tools/call"]);
-    let total = started.elapsed();
-    println!(
-        "round trip {} ms, plan {} ms: warm-up within the plan ({} ms), then the search {} ms \
-         in 1 request; release to answer {} ms (a cold search after the plan: about {} ms)",
-        ROUND_TRIP.as_millis(),
-        PLAN.as_millis(),
-        planned.as_millis(),
-        search.as_millis(),
-        total.as_millis(),
-        (PLAN + ROUND_TRIP * 43 / 10).as_millis(),
-    );
-    // The opening overlapped the plan: the plan's time plus one round trip (a loose bound for
-    // slow CI runners), never the plan plus a cold opening.
-    assert!(search < ROUND_TRIP * 3, "{search:?}");
-    assert!(total < PLAN + ROUND_TRIP * 3, "{total:?}");
+    assert_eq!(mcp.requests(), OPENING + 1);
+    assert_eq!(methods(&mcp).split_off(3), ["tools/call"]);
 }
 
 /// #476: a search that starts while the warm-up is still opening the session waits for that

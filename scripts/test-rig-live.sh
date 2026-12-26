@@ -1252,6 +1252,19 @@ good_folder() {
   mkdir -p "$d"
   printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
   case "$1" in
+    asks)
+      : > "$d/asked"
+      echo yes > "$d/clicked-1"
+      echo yes > "$d/clicked-2"
+      echo yes > "$d/clicked-3"
+      for n in start:4 unclicked:6 answered:6 next:7 left:8 after:9; do s5_state 1 1 0,0 "${n#*:}" > "$d/${n%:*}.state"; done
+      : > "$d/told-unclicked.txt"
+      printf '%s\n' '["AskUserQuestion",true,"Your questions have been answered: {\"Which day suits you?\":\"Monday\"}"]' > "$d/told-answered.txt"
+      cp "$d/told-answered.txt" "$d/told-next.txt"
+      cp "$d/told-answered.txt" "$d/told-left.txt"
+      cp "$d/told-answered.txt" "$d/told-after.txt"
+      echo '["mcp__own__look",true,"ran with {}"]' >> "$d/told-after.txt"
+      ;;
     focus)
       for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
       echo yes > "$d/gone"
@@ -1337,6 +1350,19 @@ s5_case 1 "AC-9: a ↵ that reached the fixture is red" focus panel_focus_stays_
 s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=53' > keys.txt"
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
+
+s5_case 0 "507 AC-75: the card's keys answer only after a click, and the letters reach the fixture" asks ask_keys_verdict
+s5_case 3 "507 AC-75: no question card is not measured" asks ask_keys_verdict 'rm asked'
+s5_case 1 "507 AC-34: keys typed into the fixture that answered are red" asks ask_keys_verdict 'cp told-answered.txt told-unclicked.txt'
+s5_case 1 "507 AC-34: a letter the card kept from the fixture is red" asks ask_keys_verdict 's5_state 1 1 0,0 5 > unclicked.state'
+s5_case 1 "507 AC-34: a digit for the card that reached the fixture is red" asks ask_keys_verdict 's5_state 1 1 0,0 7 > answered.state'
+s5_case 1 "507 AC-33: a second digit at once that counted is red" asks ask_keys_verdict "sed 's/Monday/Monday, Friday/' told-next.txt > told-answered.txt"
+s5_case 1 "507 AC-33: a key that answered the next card is red" asks ask_keys_verdict 'cp told-after.txt told-next.txt'
+s5_case 1 "507 AC-75: a click that gave no keyboard is red" asks ask_keys_verdict 'echo no > clicked-2'
+s5_case 1 "507 AC-75: an A that did not allow is red" asks ask_keys_verdict 'cp told-next.txt told-after.txt'
+s5_case 1 "507 AC-75: a fixture not key after the ask is red" asks ask_keys_verdict 's5_state 1 0 0,0 9 > after.state'
+s5_case 1 "507 AC-34: a card that kept the keyboard after a click elsewhere is red" asks ask_keys_verdict 'cp told-after.txt told-left.txt'
+s5_case 1 "507 AC-34: a letter the card took after a click elsewhere is red" asks ask_keys_verdict 's5_state 1 1 0,0 7 > left.state'
 
 s5_case 0 "5.4: a letter reaches the fixture, the panel says Click to choose, a ↓ after it reaches the fixture" release panel_keys_release_verdict
 s5_case 3 "5.4: no panel opened is not measured" release panel_keys_release_verdict 'rm opened.jsonl'
@@ -1806,6 +1832,7 @@ verdict_for() {
     busy_app_gets_the_dictation) echo busy_app_paste_verdict ;;
     a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
+    ask_card_keys) echo ask_keys_verdict ;;
     ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;
@@ -2327,7 +2354,9 @@ reset_case() { # <want status> <mode>
   rm -rf "$d"
   mkdir -p "$d"
   echo below > "$d/before.txt"
-  case "$2" in early) at=1000100 ;; above) echo above > "$d/before.txt" ;; esac
+  # The glide's last step is seen in frame 11 (183.7 ms); without frames 7 to 10, Hyper is seen on
+  # its way at 100.2 ms and then at rest.
+  case "$2" in early) at=1000100 ;; gapearly) at=1000060 ;; gap) at=1000150 ;; above) echo above > "$d/before.txt" ;; esac
   [ "$2" = nofolder ] && rm -rf "$d"
   if [ -d "$d" ]; then
     awk -v mode="$2" -v at="$at" 'BEGIN {
@@ -2335,6 +2364,7 @@ reset_case() { # <want status> <mode>
       if (mode != "noclock") print "# clock 1000000"
       print "# usable 0 33 1512 884"
       for (i = 0; i < 60; i++) {
+        if (mode ~ /^gap/ && i >= 7 && i <= 10) continue
         t = i * 16.7
         hy = (mode == "still" || i >= 11) ? 800 : 100 + 70 * i
         if (mode == "still") hy = 100
@@ -2357,12 +2387,49 @@ expect 0 "AC-6a: placed once, after the glide, and inside the usable area from t
 expect 0 "AC-6a: no place after the glide (today's app), the panel left past the bottom, is red" reset_case 1 none
 expect 0 "AC-6a: placed twice after one glide is red" reset_case 1 twice
 expect 0 "AC-6a: placed before the glide ended is red" reset_case 1 early
+expect 0 "#1604: placed after the glide, with frames missing before its end, is green" reset_case 0 gapgood
+expect 0 "#1604: placed where frames are missing, so before or after the glide's end, is not measured" reset_case 3 gap
+expect 0 "#1604: placed while a later frame still shows Hyper on its way is red, frames missing or not" reset_case 1 gapearly
 expect 0 "AC-6a: placed once but still outside the usable area is red" reset_case 1 outside
 expect 0 "AC-6a: an unreadable log is red" reset_case 1 unread
 expect 0 "AC-6a: frames without the sampler's clock are not measured" reset_case 3 noclock
 expect 0 "AC-6a: Hyper that never glided is not measured" reset_case 3 still
 expect 0 "AC-6a: a panel that lay above Hyper before it had nothing to hop: not measured" reset_case 3 above
 expect 0 "AC-6a: no folder (no panel opened) is not measured" reset_case 3 nofolder
+# Whether the scene makes another round: only for frames the Mac did not draw as the glide ended. A
+# Reset position that did nothing, or a click that opened no panel, stays not measured.
+reset_round() { # <mode, already made by reset_case>
+  local why got=0
+  why=$(reset_verdict "$scratch/reset-$1") || got=$?
+  reset_again "$got" "$why"
+}
+expect 0 "#1604: no frame as the glide ended makes another round" reset_round gap
+for mode in good early still above noclock nofolder; do
+  expect 1 "#1604: no other round after the case '$mode'" reset_round "$mode"
+done
+# The scene's own lines after a round, run on the cases above: how many rounds it makes.
+# shellcheck disable=SC2016 # the scene's own text, and a line for the file
+sed -n '/d="\$panel6\/reset"$/,/d="\$panel6\/fade"$/p' "$root/scripts/rig-live.sh" > "$scratch/reset-scene.sh"
+{
+  grep -x '    for round in 1 2 3; do' "$scratch/reset-scene.sh"
+  # shellcheck disable=SC2016 # as above
+  echo '      rounds=$round'
+  sed -n '/^      got=0$/,/^    done$/p' "$scratch/reset-scene.sh"
+} > "$scratch/reset-loop.sh"
+reset_rounds() { # <want rounds> <mode, already made by reset_case>
+  # shellcheck disable=SC2034,SC2329 # both used by the lines read from the scene
+  (
+    d="$scratch/reset-$2" rounds=0
+    say() { :; }
+    # shellcheck source=/dev/null
+    . "$scratch/reset-loop.sh"
+    [ "$rounds" = "$1" ]
+  )
+}
+expect 0 "#1604: a green Reset position is made once" reset_rounds 1 good
+expect 0 "#1604: a red one is made once, and stays red" reset_rounds 1 early
+expect 0 "#1604: one that did nothing is made once" reset_rounds 1 still
+expect 0 "#1604: one with no frame as the glide ended is made three times at most" reset_rounds 3 gap
 
 # R-8 (5.2): the idle close waits for the pointer resting on the panel and for a drag, and counts
 # from the drop. <folder>: opened.jsonl (the panel opened), rest-open (still open after the pointer

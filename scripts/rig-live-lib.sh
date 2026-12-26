@@ -676,11 +676,14 @@ fade_verdict() { # <folder>
 # sampler's file (`rig-windows frames`, whose `# clock` is the Unix ms of its 0 ms), from before
 # Reset position to after it; <folder>/log.json the panel's notes from just before it. Green when
 # Rust sent exactly one `place`, no earlier than RESET_EARLY_MS before Hyper's last move (the
-# glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the
-# hop's 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
-# measured (3) with no frames, no clock or usable area in them, a Hyper that did not glide, or a
-# panel that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
+# glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the hop's
+# 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Hyper came
+# to rest after the last frame that shows it on its way: a place before that frame is red, and one
+# between it and the next, on a Mac that drew none there, is not measured (#1604). Not measured (3)
+# either with no frames, no clock or usable area in them, a Hyper that did not glide, or a panel
+# that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
 RESET_EARLY_MS=20
+RESET_CLOCK_MS=4 # the log's times and the frames' clock are whole ms, read one after the other
 RESET_SETTLE_MS=300
 reset_verdict() { # <folder>
   local d=$1 places at clock
@@ -693,13 +696,13 @@ reset_verdict() { # <folder>
   esac
   places=$(jq -er '[.[] | select(.what == "place")] | length' "$d/log.json" 2> /dev/null) || places=""
   at=$(jq -r '[.[] | select(.what == "place")][0].at // empty' "$d/log.json" 2> /dev/null)
-  awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v settle="$RESET_SETTLE_MS" '
+  awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v slack="$RESET_CLOCK_MS" -v settle="$RESET_SETTLE_MS" '
     /^# usable / { split($0, u, " "); ux = u[3]; uy = u[4]; uw = u[5]; uh = u[6]; usable = 1; next }
     /^#/ { next }
     NF < 9 || $2 == "-" { next }
     {
-      if (have && ($2 != lx || $3 != ly)) { moves++; last = $1 }
-      lx = $2; ly = $3; have = 1
+      if (have && ($2 != lx || $3 != ly)) { moves++; last = $1; way = was }
+      lx = $2; ly = $3; have = 1; was = $1
       n++; t[n] = clock + $1; px[n] = $6; py[n] = $7; pw[n] = $8; ph[n] = $9
     }
     END {
@@ -708,7 +711,10 @@ reset_verdict() { # <folder>
       bad = 0; end = clock + last
       if (places == "") { print "the panel log (GET /rig/panel-log) was not read"; bad = 1 }
       else if (places != 1) { print "Rust placed the panel " places " times after Reset position, not once (AC-6a)"; bad = 1 }
-      if (at != "" && at < end - early) { printf "Rust placed the panel %d ms before the glide ended\n", end - at; bad = 1 }
+      if (at != "" && at < end - early) {
+        if (at < clock + way - slack) { printf "Rust placed the panel %d ms before the glide ended\n", end - at; bad = 1 }
+        else unsure = 1
+      }
       from = (at != "" ? at : end) + settle
       for (i = 1; i <= n; i++) {
         if (t[i] < from) continue
@@ -719,9 +725,16 @@ reset_verdict() { # <folder>
       }
       if (seen < 10) { print "only " seen + 0 " frames from " settle " ms after the place, under 10"; bad = 1 }
       if (out) { print "the panel was off screen or outside the usable area in " out " of " seen " frames after the glide, first at " first " ms"; bad = 1 }
+      if (!bad && unsure) { printf "not measured: no frame from %d to %d ms, when the glide ended, and Rust placed the panel at %d\n", way, last, at - clock; exit 3 }
       if (!bad) printf "placed once, %d ms after the glide ended; inside the usable area in the %d frames after\n", at - end, seen
       exit bad
     }' "$d/frames.tsv"
+}
+
+# Whether Reset position is made again (#1604): only when the Mac drew no frame as the glide ended.
+# Any other reason for "not measured" may be the app's own fault, and is kept.
+reset_again() { # <reset_verdict's status> <its words>
+  [ "$1" = 3 ] && [[ "$2" == "not measured: no frame from "* ]]
 }
 
 # R-8, R-26 (5.2): the idle close, with the quiet time <idle ms> a rig build was given
@@ -980,6 +993,37 @@ panel_esc_back_verdict() {
     bad=1
   fi
   if ! got_key "$d/keys.txt" 0; then echo "the fixture did not receive the letter typed after Esc"; bad=1; fi
+  return "$bad"
+}
+
+# ask_keys_verdict <folder>: spec 507 AC-33, AC-34, AC-75: the question card and real keys. The
+# fixture's text counts the letters that reached it; told-<moment>.txt is what the agent had been
+# told by then, a line a call. Says each fault.
+ask_keys_verdict() {
+  local d=$1 bad=0 was now want f
+  [ -e "$d/asked" ] || { echo "not measured: no question card on the pill: $(cat "$d/why.txt" 2> /dev/null)"; return 3; }
+  for f in clicked-1 clicked-2 clicked-3; do
+    if [ "$(cat "$d/$f" 2> /dev/null)" != yes ]; then echo "a real click did not give the card the keyboard ($f)"; bad=1; fi
+  done
+  was=$(state_of "$d/start.state" text)
+  # <moment>:<letters in the fixture by then>
+  for want in unclicked:2 answered:2 next:3 left:4 after:5; do
+    f=${want%:*}
+    now=$(state_of "$d/$f.state" text)
+    if ! [ "${was:-x}" -ge 0 ] 2> /dev/null || [ "${now:-}" != $((was + ${want#*:})) ]; then
+      echo "the fixture's field holds ${now:-unread} letters ($f), not ${want#*:} more than ${was:-unread}"
+      bad=1
+    fi
+    if ! in_front "$d/$f.state"; then echo "the fixture is not key ($f): $(cat "$d/$f.state" 2> /dev/null)"; bad=1; fi
+  done
+  if [ -s "$d/told-unclicked.txt" ]; then echo "keys typed into the fixture answered: $(cat "$d/told-unclicked.txt")"; bad=1; fi
+  if ! grep -qF '\"Which day suits you?\":\"Monday\"' "$d/told-answered.txt" 2> /dev/null; then
+    echo "after the click 1, a 2 at once and ↵ the agent was told: $(cat "$d/told-answered.txt" 2> /dev/null)"
+    bad=1
+  fi
+  if [ "$(grep -c . "$d/told-next.txt" 2> /dev/null)" != 1 ]; then echo "a key answered the next card without a click: $(cat "$d/told-next.txt" 2> /dev/null)"; bad=1; fi
+  if [ "$(grep -c . "$d/told-left.txt" 2> /dev/null)" != 1 ]; then echo "a key answered after a click back into the fixture: $(cat "$d/told-left.txt" 2> /dev/null)"; bad=1; fi
+  if ! grep -qF '["mcp__own__look",true,' "$d/told-after.txt" 2> /dev/null; then echo "A did not allow the call: $(cat "$d/told-after.txt" 2> /dev/null)"; bad=1; fi
   return "$bad"
 }
 

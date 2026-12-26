@@ -241,7 +241,7 @@ fn text(value: Option<&Value>) -> Option<String> {
 }
 
 /// Control characters and the format characters that reorder or hide text.
-fn is_hidden(c: char) -> bool {
+pub(crate) fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{FEFF}')
         || ('\u{200B}'..='\u{200F}').contains(&c)

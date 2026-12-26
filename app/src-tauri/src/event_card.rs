@@ -69,10 +69,13 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     }
 }

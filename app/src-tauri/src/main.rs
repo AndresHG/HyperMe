@@ -102,6 +102,8 @@ mod gate391;
 // Spec 391, slices 1 and 1a: the native Swift bubble's host. Its pure part uses the platform
 // crate, which the app links on macOS only.
 #[cfg(target_os = "macos")]
+mod deep_draft;
+#[cfg(target_os = "macos")]
 mod event_card;
 #[cfg(target_os = "macos")]
 mod mail_draft;
@@ -336,6 +338,8 @@ fn main() {
             }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
+            #[cfg(target_os = "macos")]
+            deep_draft::launch(app.handle());
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
             {
@@ -426,6 +430,8 @@ fn main() {
                 open_links(_app, links.ready());
             }
             tauri::RunEvent::Exit => {
+                deep_draft::quit(&runtime::data_dir(_app));
+                // After the agent has ended: this waits for the clipboard, which another app can hold.
                 hyperme_platform::paste::macos::put_back_now();
                 #[cfg(feature = "rig")]
                 rig::hold_exit();
@@ -1325,6 +1331,9 @@ mod tests {
             runtime
                 .matches("holder.released(pill::KeyHolder::EditForm)")
                 .count()
+                + runtime
+                    .matches("take_keyboard(&app, pill::KeyHolder::EditForm)")
+                    .count()
                 + 1
         );
         let edit = &runtime[runtime
@@ -1336,16 +1345,38 @@ mod tests {
         // Live check of PR 470: typing reached the form only after a click. The key panel makes
         // the page its first responder, through the webview's focus (never the window's, which
         // activates the app), and only while the Edit form holds the keys.
-        let main_thread = &edit[edit.find("run_on_main_thread").expect("main thread")..];
-        let guard = main_thread
-            .find("key_holder() != pill::KeyHolder::EditForm")
-            .expect("guard");
+        assert!(edit.contains("take_keyboard(&app, pill::KeyHolder::EditForm)"));
+        let take = &runtime[runtime.find("fn take_keyboard(").expect("one place")..];
+        let take = &take[..take.find("\n}\n").unwrap()];
+        let main_thread = &take[take.find("run_on_main_thread").expect("main thread")..];
+        let guard = main_thread.find("key_holder() != holder").expect("guard");
         let key = main_thread.find("make_key_window()").expect("key");
         let responder = main_thread
             .find("AsRef::<tauri::Webview>::as_ref(&page).set_focus()")
             .expect("first responder");
         assert!(guard < key && key < responder);
-        assert!(!edit.contains("page.set_focus()"));
+        assert!(!take.contains("page.set_focus()"));
+        // Spec 507 AC-34, AC-75 (R-27a): a question card gets the keyboard in one place too, by a
+        // click on it while it is the one on screen.
+        assert_eq!(runtime.matches("|_| pill::KeyHolder::AskCard)").count(), 1);
+        let hold = &runtime[runtime.find("pub fn deep_ask_hold(").expect("the click")..];
+        let hold = &hold[..hold.find("\n}\n").unwrap()];
+        assert!(hold.contains("if !ask_shown(&shared, id)"));
+        assert!(hold.contains("update_key_holder(|_| pill::KeyHolder::AskCard)"));
+        assert_eq!(runtime.matches("deep_ask_hold(").count(), 1);
+        // R-31a: during a dictation the card takes no key, so an ask that comes or goes then never
+        // gets the Esc that cancels it. Behaviour: deep_ask_during_a_dictation_leaves_its_esc.
+        let draw = &runtime[runtime.find("fn draw_run(").expect("draw_run")..];
+        let draw = &draw[..draw.find("\n}\n").unwrap()];
+        let busy = draw.find("if shared.busy {").expect("not over a dictation");
+        assert!(busy < draw.find("show_card_as(").expect("the card"));
+        assert!(draw.contains("if asks && shown == CardFate::Shown {"));
+        for path in ["fn draw_run(", "fn deep_ask_hold(", "fn deep_ask_blur("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(body.contains("hold_ask_keys(") && !body.contains("hold_card_keys("));
+        }
+        assert!(runtime.contains("hold_card_keys_if(app, |shared| !shared.busy)"));
         assert!(!runtime.contains("resign_key_window"));
         // Issue 1266: every holder is counted as a claim before and after it is stored, in the one
         // place that stores one, and the native box asks before it takes the keyboard.
@@ -1377,6 +1408,8 @@ mod tests {
             !hide[rise..].contains("place("),
             "nothing moves the panel after it"
         );
+        // Spec 507: none of the held cards may apply any more; a waiting run then comes back.
+        assert!(hide[rise..].starts_with("rise_held(app);\n            after_kept_panel(app);"));
         for path in ["fn show_when(", "fn show_card_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
@@ -1487,6 +1520,34 @@ mod tests {
         assert!(body(runtime, "pub fn card_draft_typed(").contains("draft.typed = true"));
     }
 
+    /// Spec 507 AC-62, AC-63 (R-45), its wiring: every path that takes a deep draft's card away
+    /// goes through what gives the quick draft back.
+    #[test]
+    fn ac62_507_every_path_gives_the_quick_draft_back() {
+        let runtime = include_str!("runtime.rs");
+        let arm = body(runtime, "fn arm_command_card(");
+        let busy = arm.find("deep_draft::interrupted(step, view)").unwrap();
+        assert!(arm[busy..].contains("Ok((step, quick)) => park(app, &mut shared, step, quick"));
+        assert!(arm.contains("replaced.and_then(|step| leaves(app, &mut shared, step, parked"));
+        assert!(
+            body(runtime, "fn take_step(").ends_with("leaves(app, shared, step, parked, quietly)")
+        );
+        let closed = body(runtime, "fn dismiss_card_when(");
+        assert!(closed.contains("None => return true"));
+        assert!(closed.contains("deep_draft::gives_back(step)"));
+        assert!(closed.contains("quick.stopped(said)"));
+        let run = body(runtime, "pub fn quick_draft_back(");
+        assert!(run.contains("if wanted {\n        parked_back("));
+        // The mail is read only while drafts are on (AC-64), and the user's own words reach what
+        // decides whether "no reply" is an answer (R-44).
+        let deep = include_str!("deep_draft/app.rs");
+        let read = body(deep, "async fn prepare(");
+        assert!(read.contains("go_on = || mail_draft::may_draft_now(app, &target.account)"));
+        assert!(read.contains("WhileAllowed::new(&caller, &go_on)"));
+        let words = deep.find("let words = target.chat.as_ref().map(");
+        assert!(words.is_some() && deep.contains("drive(spec, words, &project"));
+    }
+
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
     /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
     /// named site: the done card's timer (serial-checked) and a second Draft asked for (the open
@@ -1554,7 +1615,7 @@ mod tests {
         let runtime = include_str!("runtime.rs");
         let dismiss = body(runtime, "fn dismiss_card_when(");
         assert!(dismiss.contains("writing_shown(shared)"));
-        assert!(dismiss.contains("draft_writes.cancel()"));
+        assert!(dismiss.contains("draft_writes.close()"));
         assert!(dismiss.contains("parked_draft.take()"));
     }
 

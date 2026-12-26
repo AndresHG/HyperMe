@@ -29,6 +29,7 @@ fn decided(seen: &Seen, name: &str, input: &Value) -> Decision {
             name,
             input,
             real: &real,
+            only_reads: true,
         },
         &policy,
         seen,
@@ -202,6 +203,48 @@ fn a_key_does_not_reach_the_web() {
         "https://example.com/npm_config_registry/hf_transfer",
     ] {
         assert_eq!(fetch(&seen, clean), Decision::Allow, "{clean}");
+    }
+}
+
+/// AC-50b (R-14a): a key in full-width letters is the same key, with its maker's mark or by its look.
+#[test]
+fn a_key_in_full_width_letters_does_not_reach_the_web() {
+    let marked = ["sk", "-", &"a1B2".repeat(3)].concat();
+    for key in [marked, "abcd1234".repeat(4)] {
+        let wide = key.bytes().map(|b| char::from_u32(0xFEE0 + u32::from(b)));
+        let wide: String = wide.map(Option::unwrap).collect();
+        assert_eq!(
+            search(&Seen::default(), &format!("formats {wide}")),
+            carries(Carried::Key)
+        );
+    }
+}
+
+/// AC-50b (R-14a): the letters of a key's mark stand in ordinary words, and those pages open.
+#[test]
+fn a_page_whose_words_hold_a_keys_mark_opens() {
+    for page in [
+        "task-management-for-small-teams-2026-edition",
+        "disk-utility-14-6-1-release-notes",
+        "Risk-Assessment2026Report-and-ReleaseNotes2026",
+        "desk-20261224103000123",
+        "risk-iso27001-2022-and-nist80053",
+        "ask-HeaderNameParserConfigurationOfTheTeam",
+        "disk-m4-max-16gb-512gb-2026-v2",
+        "task-list-1234567890123456",
+        "KeyJsonWebTokenParserConfiguration",
+        "moneyJournal2026",
+        "pnpm_config_registry_2026",
+        "highs_2026_december_report",
+        "EURASIA2026-CONFERENCE-PROGRAMME",
+        "MSG.Format2026Reference",
+        "network_live_2026_results",
+        "kotlin_api_2026_reference",
+        "Maya29.Portfolio2026",
+        "the-long-title-of-a-page-about-task-and-disk-and-risk-in-2026-for-every-team",
+    ] {
+        let url = format!("https://example.com/blog/{page}");
+        assert_eq!(fetch(&Seen::default(), &url), Decision::Allow, "{page}");
     }
 }
 
@@ -388,6 +431,11 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
     ] {
         assert_eq!(fetch(&seen, url), carries(Carried::Contact), "{url}");
     }
+    // The host goes on after a dash, so the site is another owner's and may not learn the rest.
+    let mut seen = Seen::default();
+    seen.material("Write to help@shop.io-pay.eu");
+    let url = "https://help.shop.io/pay";
+    assert_eq!(fetch(&seen, url), carries(Carried::Contact));
     let mut seen = Seen::default();
     seen.material("Release 2.3 on 01/12/2026, room 12, 3 people, at 2026-12-01 10:30");
     assert_eq!(search(&seen, "news 2.3 of 01/12/2026"), Decision::Allow);
@@ -409,6 +457,7 @@ fn a_private_address_is_refused() {
         "https:example.com/",
         "https:\\\\example.com/",
         "https://exam\tple.com/",
+        "https://example.com/a b",
         "https://localhost.localdomain/",
         "https://nas.lan/",
         "https://nas.home/",
@@ -473,12 +522,15 @@ fn a_read_that_looks_like_the_web_is_checked_as_the_web() {
     for address in [
         "http://example.com/a",
         "localhost:3000/a",
+        "localhost:3000",
+        "printer.local:8080",
         "127.0.0.1:80",
         "//printer.local/a",
         "http:/127.0.0.1/a",
         "http:localhost:3000/a",
         "HTTP:\\\\localhost:3000\\a",
         "[::1]:3000/a",
+        "[::1]/a",
         "localhost.:3000/a",
         "user:pw@printer.local/a",
         "127.1/a",
@@ -565,6 +617,23 @@ fn an_unknown_tools_ask_says_what_it_carries() {
     }
 }
 
+/// AC-86, R-71: an address or a phone number of the mail, short as it is, leaves the card of any
+/// tool without a yes.
+#[test]
+fn a_contact_leaves_a_card_without_a_yes() {
+    let mut seen = Seen::default();
+    seen.material("From: Ana <a@b.example>. Call me at +34 600 111 222.");
+    for (text, expected) in [
+        ("a@b.example", Some(Carried::Contact)),
+        ("600-111-222", Some(Carried::Contact)),
+        ("opening hours", None),
+    ] {
+        let input = json!({ "q": text });
+        let decision = decided(&seen, "mcp__other__get_page", &input);
+        assert_eq!(decision, asks(expected), "{text}");
+    }
+}
+
 /// R-37: what a run holds, or a call carries, never shows in a debug line.
 #[test]
 fn a_debug_line_never_prints_private_text() {
@@ -573,6 +642,7 @@ fn a_debug_line_never_prints_private_text() {
         name: "WebSearch",
         input: &input,
         real: &BTreeMap::new(),
+        only_reads: true,
     };
     let shown = format!("{:?} {call:?}", seen());
     assert!(
@@ -638,6 +708,7 @@ fn a_contact_is_found_however_it_is_set() {
     for (text, query) in [
         ("bo@x.io.Gracias por todo", "bo@x.io"),
         ("_bo@x.io_", "bo@x.io"),
+        ("bo@x.io\nThanks", "bo@x.io"),
         ("ana@mail.example.co", "ana@mail.example.co"),
         ("Call 600\u{b7}112\u{b7}233", "600112233"),
         ("Call 600\u{2212}112\u{2212}233", "600112233"),
@@ -703,6 +774,7 @@ fn copied_words_joined_by_a_mark_do_not_leave() {
                 name,
                 input: &input,
                 real: &Default::default(),
+                only_reads: true,
             };
             let policy =
                 RunPolicy::new(vec![PathBuf::from("/work/sample")], Default::default(), &[])
@@ -797,6 +869,19 @@ fn a_file_read_in_parts_does_not_leave() {
         asks(Some(Carried::Read))
     );
     assert_eq!(search(&seen, "salary in march"), Decision::Allow);
+}
+
+/// AC-50c, AC-68: words that end one answer and begin the next are one text at once, before anything
+/// more is read.
+#[test]
+fn a_copy_over_two_answers_does_not_leave() {
+    let mut seen = Seen::default();
+    answer(&mut seen, "Read", "1\tname: Ana Prat");
+    answer(&mut seen, "Read", "2\tsalary: 84000");
+    assert_eq!(
+        search(&seen, "Ana Prat salary: 84000"),
+        carries(Carried::Read)
+    );
 }
 
 /// AC-59: `ana+oss@` is Ana's mailbox without its tag too.
@@ -1083,6 +1168,9 @@ fn what_no_one_sees_does_not_leave() {
         "\u{e00}".to_owned(),
         "\u{181a}\u{a48d}\u{fb0f}".to_owned(),
         "\u{34f}\u{180b}\u{180f}\u{2800}\u{fe0f}\u{202e}".to_owned(),
+        // Among the letters and signs that do show.
+        "\u{ad}".to_owned(),
+        "\u{202e}".to_owned(),
     ];
     for hidden in &hidden {
         let codes =
@@ -1115,7 +1203,7 @@ fn what_no_one_sees_does_not_leave() {
     );
 }
 
-/// AC-44 (R-19): what goes to the web shows whole, so no more of it goes than the card shows.
+/// AC-50b (R-14d): what goes to the web shows whole, so no more of it goes than the card shows.
 #[test]
 fn a_longer_web_call_than_the_card_shows_does_not_leave() {
     let seen = seen();
@@ -1127,6 +1215,16 @@ fn a_longer_web_call_than_the_card_shows_does_not_leave() {
     let many: Vec<String> = (0..300).map(|n| format!("site-{n}.example.com")).collect();
     let input = json!({"query": "formats", "allowed_domains": many});
     assert_eq!(decided(&seen, "WebSearch", &input), refused);
+}
+
+/// AC-50b (R-14d): the card has room for 3500 characters, the field's name and two
+/// after each text included.
+#[test]
+fn a_web_call_as_long_as_the_card_leaves_and_no_longer() {
+    let query = "word ".repeat(698) + "a";
+    assert_eq!(search(&Seen::default(), &query), Decision::Allow);
+    let refused = Decision::Refuse(Refusal::Hidden);
+    assert_eq!(search(&Seen::default(), &format!("{query}d")), refused);
 }
 
 /// AC-44 (R-19): the sites of a search show with it, so they are words in a list and nothing else.
@@ -1204,4 +1302,23 @@ fn the_place_in_a_page_is_a_number() {
     };
     assert_eq!(with(json!(100)), Decision::Allow);
     assert_eq!(with(json!("words")), Decision::Refuse(Refusal::Unreadable));
+}
+
+/// O-10: a link in a file is not one the web returned.
+#[test]
+fn only_the_web_returns_links() {
+    let mut seen = Seen::default();
+    answer(&mut seen, "Read", LINK);
+    assert!(!seen.web_link(LINK));
+    answer(&mut seen, "WebSearch", LINK);
+    assert!(seen.web_link(LINK));
+}
+
+/// R-37: a debug line counts what was read, and says no more.
+#[test]
+fn a_debug_line_only_counts() {
+    assert_eq!(
+        format!("{:?}", Seen::default()),
+        "Seen { read: 0, bytes: 0, waiting: 0, .. }"
+    );
 }
