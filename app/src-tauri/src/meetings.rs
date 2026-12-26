@@ -2647,13 +2647,13 @@ mod tests {
     }
 
     /// 1618 AC-3, AC-4: the service that said that the text is too long is not offered it again, and
-    /// with no other there is no button. Once the text changed, it is.
+    /// with no other there is no button. Notes of older words that are still there change nothing.
     #[test]
     fn a_service_that_found_it_too_long_is_not_offered_again() {
-        for (more, older, state, offered) in [
-            ("", false, "too_long", &[][..]),
-            (CLAUDE, false, "too_long", &["Anthropic"]),
-            (CLAUDE, true, "failed", &["Groq", "Anthropic"]),
+        for (more, older, offered) in [
+            ("", false, &[][..]),
+            (CLAUDE, false, &["Anthropic"]),
+            (CLAUDE, true, &["Anthropic"]),
         ] {
             let config = config("off", more);
             let groq = config.task(Task::MeetingNotes);
@@ -2668,7 +2668,7 @@ mod tests {
             let shown = page(&call, &config, None);
             let names: Vec<_> = shown.button.iter().map(|b| b.name.as_str()).collect();
             assert_eq!(names, offered);
-            assert_eq!((shown.steps[1].state, shown.no_server), (state, false));
+            assert_eq!((shown.steps[1].state, shown.no_server), ("too_long", false));
         }
     }
 
