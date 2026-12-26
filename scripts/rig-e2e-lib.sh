@@ -170,6 +170,8 @@ tests="$tests history_off_loads_in_pages"
 # #1486, #1539: with history off, nothing of a cancelled dictation is left once Undo is over. The
 # same start, last.
 tests="$tests a_cancelled_dictation_leaves_nothing_with_history_off"
+# #1583: what comes by itself while Undo is offered waits for it. The same start, last: it moves the clock.
+tests="$tests undo_outlasts_what_rises"
 # #1429: neither the app's start nor a dictation waits for the one rebuild of an old file, in a start
 # of its own (`rebuild`) over a seeded store of to-dos, whose rebuild the rig makes 40 s long.
 tests="$tests a_dictation_does_not_wait_for_the_rebuild"
@@ -4702,6 +4704,71 @@ a_cancelled_dictation_leaves_nothing_with_history_off() {
     fi
   fi
   speech_hold off
+  clear_pill
+  report "$t" "$why"
+}
+
+# undo_despite <words of a card> <what brings it, a command>: a dictation cancelled, then that command
+# while Undo is offered. A second later Undo is still there, a click on it pastes the words, and only
+# then the card shows. Leaves the fault in `fault`, empty with none. Not in a subshell: the command may
+# move the clock.
+undo_despite() {
+  local words=$1 nth
+  shift
+  nth=$(($(insert_times | grep -c .) + 1))
+  if ! fault=$(cancel_after_release); then
+    :
+  elif ! until_n 3 undo_shown; then
+    fault="after Esc the pill did not offer '$UNDO_LABEL': $(pill_view_now)"
+  elif ! "$@"; then
+    fault="the rig did not bring '$words'"
+  else
+    sleep 1
+    if ! undo_clicked; then
+      fault="'$words' came, and the pill no longer offers '$UNDO_LABEL': $(pill_view_now)"
+    elif ! speech_hold off; then
+      fault="the rig did not let speech go"
+    elif ! until_n 60 inserts_kept "$nth"; then
+      fault="with '$words' waiting, Undo gave no words back"
+    elif ! fault=$(insert_verdict "$nth"); then
+      :
+    elif ! until_n 15 alert_up "$words"; then
+      fault="'$words' did not show once Undo was over: $(pill_text)"
+    fi
+  fi
+  speech_hold off
+}
+# morning_comes <day>: the user is back, and the app has that day's morning card, which it notes just
+# before the card rises. So a late card is a red, never a green that proves nothing.
+morning_comes() { presence unlocked && until_n 2 morning_noted "$1"; }
+morning_noted() { [ "$(task_db "SELECT count(*) FROM day_log WHERE day = '$1' AND morning_at IS NOT NULL")" = 1 ]; }
+# #1583 AC-1, AC-3, with history off, where the words are gone for good once Undo is: a to-do's alert
+# that falls due in those 3 s, and then the morning card, each wait; Undo gives the words back.
+undo_outlasts_what_rises() {
+  local t=undo_outlasts_what_rises why due day fault=""
+  # Undo pastes only into the app the words were said in; Finder ignores what is pasted.
+  open -a Finder 2> /dev/null
+  sleep 1
+  alert_begin
+  due=$(alert_due 15)
+  why=$(alert_task "Water the fern" "$due")
+  if [ -z "$why" ] && ! alert_go $((due - 660)); then why="the clock did not move"; fi
+  if [ -z "$why" ]; then
+    undo_despite "Water the fern" alert_go $((due - 598))
+    why=$fault
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    # No to-do with a time is left, so the morning card is all that comes.
+    task_act "$(task_id "Water the fern")" drop
+    why=$(remind_add "Sort the post")
+    day=$(next_workday "$(alert_now)" 08:00)
+    if [ -z "$why" ] && ! alert_go "${day:-0}"; then why="the clock did not move to the next workday"; fi
+  fi
+  if [ -z "$why" ]; then
+    undo_despite "Good morning" morning_comes "$(date -r "$day" +%F)"
+    why=$fault
+  fi
   clear_pill
   report "$t" "$why"
 }
@@ -10368,6 +10435,7 @@ start_of() {
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
     history_off_loads_in_pages | a_cancelled_dictation_leaves_nothing_with_history_off) echo historyoff ;;
+    undo_outlasts_what_rises) echo historyoff ;;
     a_dictation_does_not_wait_for_the_rebuild) echo rebuild ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     esc_after_the_release_can_be_undone) echo dictations ;;

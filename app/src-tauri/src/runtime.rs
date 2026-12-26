@@ -1274,9 +1274,10 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 let mut shared = lock(&app);
                 shared.question_card = false;
                 shared.panel.card_message = None;
-                shared.command_pending.take()
+                let waited = shared.command_pending.take();
+                pending_leaves(&app, &mut shared, waited)
             };
-            if let Some((step, _)) = pending {
+            if let Some(step) = pending {
                 crate::voice_commands::dropped(&app, step);
             }
             hyperme_core::traits::FieldWatcher::stop(field_watcher());
@@ -1408,8 +1409,12 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             Change::Hide => settle(&app),
             // Spec 577 R-7c, A5: a Draft that finished during the dictation, parked behind its
             // own "Writing a draft…" state, takes that state's place once the dictation is over.
+            // So does a card that was held when the dictation began (#1583), unless a command's own
+            // card is on its way.
             Change::Keep if status == Status::Idle => {
-                after_kept_panel(&app);
+                if !after_kept_panel(&app) && lock(&app).to_come == 0 {
+                    rise_held_when_free(&app);
+                }
             }
             Change::Keep => {}
             // Spec 391, R-48: Hyper draws the dictation; the panel empties as when the recording
@@ -2078,13 +2083,14 @@ fn rise_held(app: &AppHandle) {
     }
 }
 
-/// Held cards rise ([`rise_held`]) only on a free panel: empty or at rest, with no Draft parked
-/// (spec 577 R-8f), so one never covers the card that parked a Draft and none is lost while it
-/// waits.
+/// Held cards rise ([`rise_held`]) only on a free panel: empty or at rest, with no dictation, which
+/// would refuse them (#1583), and no Draft parked (spec 577 R-8f), so one never covers the card
+/// that parked a Draft and none is lost while it waits.
 fn rise_held_when_free(app: &AppHandle) {
     let free = {
         let shared = lock(app);
-        pill::held_may_rise(shared.view.as_ref().map(|v| v.kind), draft_parked(&shared))
+        let kind = shared.view.as_ref().map(|v| v.kind);
+        !shared.busy && pill::held_may_rise(kind, draft_parked(&shared))
     };
     if free {
         rise_held(app);
@@ -3701,8 +3707,12 @@ pub fn set_command(
     step: crate::voice_commands::Step,
     card: Option<pill::CommandView>,
 ) {
-    let earlier = lock(app).command_pending.replace((step, card));
-    if let Some((earlier, _)) = earlier {
+    let earlier = {
+        let mut shared = lock(app);
+        let earlier = shared.command_pending.replace((step, card));
+        pending_leaves(app, &mut shared, earlier)
+    };
+    if let Some(earlier) = earlier {
         crate::voice_commands::dropped(app, earlier);
     }
 }
@@ -3800,7 +3810,10 @@ fn arm_command_card(
             }
         };
         let own_writing = writing_shown(&shared);
-        let kind = result.and(shared.view.as_ref().map(|v| v.kind));
+        // While Undo is offered, one shown again is parked too, not only a write's result (#1583).
+        let undo = shared.view.as_ref().is_some_and(|v| v.undo.is_some());
+        let kind = shared.view.as_ref().map(|v| v.kind);
+        let kind = kind.filter(|_| result.is_some() || undo);
         view = match pill::on_ready(view, shared.busy, kind, own_writing) {
             pill::Ready::Show(view) => view,
             pill::Ready::Park(parked) => {
@@ -3830,6 +3843,17 @@ fn arm_command_card(
             }
             drop(shared);
             if let Some(step) = ends {
+                crate::voice_commands::dropped(app, step);
+            }
+            return;
+        }
+        if undo {
+            // #1583: nor does an earlier command's card take the place of Undo; it shows once the
+            // notice is over ([`command_after_undo`]). A newer one takes this one's place.
+            let earlier = shared.command_pending.replace((step, Some(view)));
+            let earlier = pending_leaves(app, &mut shared, earlier);
+            drop(shared);
+            if let Some(step) = earlier {
                 crate::voice_commands::dropped(app, step);
             }
             return;
@@ -3864,6 +3888,35 @@ fn arm_command_card(
     if done {
         watch_done_card(app, serial);
     }
+}
+
+/// A command that waited leaves before its card showed: a Draft it holds is parked, as when its
+/// card is replaced (#1583; spec 507 R-45). Returns the step to drop, with the lock let go.
+fn pending_leaves(
+    app: &AppHandle,
+    shared: &mut Shared,
+    waited: Option<(crate::voice_commands::Step, Option<pill::CommandView>)>,
+) -> Option<crate::voice_commands::Step> {
+    let (step, card) = waited?;
+    let draft = card.filter(|view| view.draft.is_some());
+    leaves(app, shared, step, draft, false)
+}
+
+/// Shows the command's card that waited for a cancelled dictation's Undo (#1583), once no
+/// dictation runs; the engine's idle shows it when one does. Returns whether one waited.
+fn command_after_undo(app: &AppHandle) -> bool {
+    let waited = {
+        let mut shared = lock(app);
+        if shared.busy {
+            return false;
+        }
+        shared.command_pending.take()
+    };
+    let Some((step, card)) = waited else {
+        return false;
+    };
+    begin_command(app, step, card);
+    true
 }
 
 /// The time of the done card `serial`, just shown (issue 1361): one wake a second while it is up,
@@ -4435,7 +4488,7 @@ fn settle_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) {
         // At rest on the bead (no native bubble), what waited rises over it (second review of
         // PR 568); emptying the panel lets it rise in `hide_as`.
         Change::Show(view) => {
-            if show_when(app, view, may).is_some() {
+            if show_when(app, view, may).is_some() && !command_after_undo(app) {
                 after_kept_panel(app);
                 rise_held_when_free(app);
             }
@@ -4525,6 +4578,9 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         place(app, geometry::PILL_SIZE.0);
     }
     sync_panel(app);
+    if command_after_undo(app) {
+        return true;
+    }
     // Last, so nothing above hides the card it shows (review of PR 535). Issue 561: what waited
     // for the sheet or a card a dictation left on screen (its message, a parked draft, a
     // fallback notice) rises once the panel is empty for good; a card held while the sheet was
@@ -5626,13 +5682,24 @@ pub fn pill_clicked(app: AppHandle) {
         crate::settings::open(&app, "general");
         return;
     }
+    if let Some(id) = undo {
+        // #1583: the dictation given back runs from here, so what waited for the notice does not
+        // rise before it. The engine always ends an Undo with Idle, which clears `busy`.
+        {
+            let mut shared = lock(&app);
+            if events.is_some_and(|events| events.try_send(Event::Undo(id)).is_ok()) {
+                shared.dictations += u64::from(!shared.busy);
+                shared.busy = true;
+            }
+        }
+        settle_when(&app, |shared| {
+            shared.view.as_ref().is_some_and(|v| v.undo == Some(id))
+        });
+        return;
+    }
     settle(&app);
-    let asked = match undo {
-        Some(id) => Some(Event::Undo(id)),
-        None => retry.then_some(Event::Retry(None)),
-    };
-    if let (Some(event), Some(events)) = (asked, events) {
-        let _ = events.try_send(event);
+    if let Some(events) = events.filter(|_| retry) {
+        let _ = events.try_send(Event::Retry(None));
     }
 }
 

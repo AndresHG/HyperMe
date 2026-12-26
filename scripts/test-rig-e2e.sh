@@ -903,6 +903,43 @@ verdict_is 0 "#1539: a dictation with its row and its sound is seen" left_reads 
 verdict_is 0 "#1539: a sound file left without its row is seen" left_reads 2 "0|1"
 verdict_is 0 "#1539: a dictation wholly gone is seen" left_reads 3 "0|0"
 verdict_is 1 "#1539: a sound file left is not gone" left_reads 2 "0|0"
+# #1583: Undo while a card comes (undo_despite), with a stand-in for the pill and the inserts.
+undo_stays() { # <Undo still there: 0 or 1> <how the insert ended> <the card shows after: 0 or 1>
+  (
+    kept=$1 ended=$2 shows=$3
+    setup "undostays-$1-$2-$3" > /dev/null
+    : > "$work/inserts"
+    cancel_after_release() { :; }
+    speech_hold() { :; }
+    undo_shown() { :; }
+    pill_view_now() { echo '{"ok":{"kind":"card"}}'; }
+    undo_clicked() {
+      [ "$kept" = 1 ] || return 1
+      [ "$ended" = none ] || echo "$ended 40" >> "$work/inserts"
+    }
+    insert_times() { cat "$work/inserts"; }
+    alert_up() { [ "$shows" = 1 ]; }
+    undo_despite "Good morning" touch "$work/came"
+    echo "$fault"
+    [ -z "$fault" ] && [ -e "$work/came" ]
+  )
+}
+verdict_is 0 "#1583: Undo kept, its words pasted and the card after it is ok" undo_stays 1 pasted 1
+verdict_is 1 "#1583: a card in Undo's place is red" undo_stays 0 pasted 1
+verdict_is 1 "#1583: an Undo that gives nothing back is red" undo_stays 1 none 1
+verdict_is 1 "#1583: words only copied are red" undo_stays 1 copied 1
+verdict_is 1 "#1583: a card that never comes after Undo is red" undo_stays 1 pasted 0
+morning_said() { # <morning cards the app noted that day>
+  (
+    setup "morningsaid-$1" > /dev/null
+    noted=$1
+    presence() { :; }
+    task_db() { echo "$noted"; }
+    morning_comes 2026-12-28
+  )
+}
+verdict_is 0 "#1583: a morning card noted that day has come" morning_said 1
+verdict_is 1 "#1583: none noted means it had not come" morning_said 0
 # #1455: a search typed during a slow read, with a stand-in for the page and the rig's hold.
 slow_search() { # <rows while held> <the page reads the search once let go: yes or no>
   (
