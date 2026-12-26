@@ -4841,6 +4841,17 @@ test('pill-alert-later', async ({ page }) => {
   await expect(buttons).toHaveText(['Join↵', 'Later⌘K', 'Closeesc']);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-alert-meeting.png');
+
+  // A long title, of a to-do or a meeting, stays on its line: it never covers the time below it.
+  await page.setViewportSize({ width: 360, height });
+  await page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'alert', title: 'Send the numbers of the second half to the finance team', detail: 'Due at 16:00 · in 10 min', action: 'Open Today', link: null, copy: null, later: { todos: [7], choices: [] },
+  });
+  const title = page.locator('#card h1');
+  await expect(title).toContainText('to the finance team');
+  expect(await title.evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-alert-long-title.png');
 });
 
 // Spec 1291, R-6: the pointer or a key on a card tells Rust it is in use, at most once a second, so

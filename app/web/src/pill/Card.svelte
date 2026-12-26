@@ -105,7 +105,7 @@
       <h1>{card.title}</h1>
       <div class="text">{card.detail}</div>
     {:else}
-      <h1><span class="bad">!</span> {card.title}</h1>
+      <h1 class="one-line"><span class="bad">!</span> {card.title}</h1>
       <!-- Spec 1291, R-10: a second line has the rest, under "Also". -->
       {#each card.detail.split('\n') as line, i (i)}
         <div class="line strong">{line}</div>
@@ -223,7 +223,7 @@
   .bad { color: var(--color-recording); }
   kbd { font: inherit; opacity: 0.7; margin-left: var(--space-1); }
   .hint { margin-left: auto; align-self: center; font-size: var(--text-footnote); color: var(--color-pill-label-tertiary); }
-  h1.question { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  h1.question, h1.one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .answer { height: 80px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
   .answer.thinking, .answer.failed { color: var(--color-pill-label-secondary); }
   .more-row { height: 20px; display: flex; gap: var(--space-3); }
