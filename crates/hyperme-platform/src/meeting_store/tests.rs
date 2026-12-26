@@ -1090,6 +1090,7 @@ impl Place {
             title: Some("Hotel and report".into()),
             lines,
             dropped: 0,
+            unmended: false,
         };
         assert_eq!(self.store.save_notes(&run, &notes).unwrap(), Saved::Yes);
         self.store.items(id).unwrap()
@@ -1391,6 +1392,7 @@ fn notes_of_other_words_are_not_saved() {
             "mando el informe",
         )],
         dropped: 2,
+        unmended: false,
     };
     let run = place.begin(&id, Step::Notes);
     assert!(
@@ -1413,6 +1415,7 @@ fn notes_of_other_words_are_not_saved() {
             title: None,
             lines: lines.to_vec(),
             dropped,
+            unmended: false,
         };
         assert_eq!(place.store.save_notes(&run, &notes).unwrap(), Saved::Yes);
         let step = place.step(&id, Step::Notes);

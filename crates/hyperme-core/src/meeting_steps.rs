@@ -287,7 +287,11 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         let left = self.line(id, step)?.is_some_and(|line| {
             let ended = matches!(
                 line.state,
-                StepState::Done | StepState::Empty | StepState::Failed | StepState::TooLong
+                StepState::Done
+                    | StepState::Empty
+                    | StepState::Unmended
+                    | StepState::Failed
+                    | StepState::TooLong
             );
             line.by_itself && !ended
         });

@@ -278,6 +278,8 @@ tests="$tests a_call_still_running_is_asked_again transcribe_card_by_itself meet
 tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
 # #1618: a text too long for the service of the notes, and the buttons of the others.
 tests="$tests notes_too_long_for_a_service another_service_makes_the_notes"
+# R-33: the service refuses the request that asks for quotes again.
+tests="$tests notes_say_that_the_second_request_failed"
 # AC-17 (R-21): the app is killed and started again in the middle of it.
 tests="$tests a_question_left_open_is_asked_again"
 # AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
@@ -11059,6 +11061,12 @@ MEET_NOTES='{"title":"Boat trip","summary":[],"decisions":[{"what":"'$MEET_DECIS
 MEET_MODEL=rig-meeting_notes
 # Words that make a request more than the service of the notes takes (rig-e2e.sh, `too_long`).
 MEET_LONG="The attic ladder does not fit in the van"
+# Notes with one quote as it was said and one that nobody said.
+MEET_HALF="I will buy a new rope for the sails"
+MEET_HALF_DONE="Get the rope"
+MEET_HALF_LOST="Paint the mast"
+# shellcheck disable=SC2034 # rig-e2e.sh puts it in the scenario
+MEET_HALF_NOTES='{"title":"Repairs","summary":[],"decisions":[],"open":[{"what":"'$MEET_HALF_DONE'","owner":"Me","due":null,"due_said":null,"quote":"'$MEET_HALF'","at":"00:01"},{"what":"'$MEET_HALF_LOST'","owner":"Me","due":null,"due_said":null,"quote":"the mast wants paint","at":"00:01"}]}'
 
 # meet <route> [words]: prints what the route answers. One that did not answer 200 did not happen, and
 # then "nothing came of it" proves nothing: it is written down, and meet_report fails the test.
@@ -11241,6 +11249,7 @@ meet_bytes() { find "$(meet_folder "$1")" -type f -exec cat {} + 2> /dev/null | 
 # What the stand-ins received: requests to any model, sessions of speech, and requests whose body
 # holds these words. Empty when it cannot be read, which no number equals.
 meet_requests() { rig_get /rig/requests | jq -er 'map(.) | add // 0' 2> /dev/null; }
+meet_requests_are() { [ "$(meet_requests)" = "$1" ]; }
 meet_speech() { rig_get /rig/speech-starts | jq -er length 2> /dev/null; }
 meet_sent() { rig_get /rig/said | jq -er --arg w "$1" '[.[][][] | select(contains($w))] | length' 2> /dev/null; }
 # meet_traffic: all of it in one line, to see that nothing went out in between.
@@ -11510,6 +11519,29 @@ another_service_makes_the_notes_fault() {
     return
   fi
   if [ "$(task_db "SELECT service FROM meeting_step WHERE meeting = '$id' AND step = 'notes'")" != rig-other ]; then echo "the store does not say who made them"; fi
+}
+# AC-23 (R-33): the service answers the notes and refuses the request for the quote that nobody said. The
+# page shows what was checked, says that the second request failed, also when it is opened again, and
+# offers to make the notes again, which asks again.
+notes_say_that_the_second_request_failed() { meet_report notes_say_that_the_second_request_failed "$(notes_say_that_the_second_request_failed_fault)"; }
+notes_say_that_the_second_request_failed_fault() {
+  local id asked says="HyperMe could not get Rig cleanup to correct that."
+  asked=$(meet_requests)
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says me "$MEET_HALF"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 meet_text_is "Me: $MEET_HALF" || { echo "it was not read: '$(meet_text)'"; return; }
+  until_n 10 meet_press '.make-notes' "Make notes" || { echo "no Make notes"; return; }
+  until_n 20 page_has home "$says" || { echo "the page does not say that the second request failed"; return; }
+  if ! page_has home "$MEET_HALF_DONE" || page_has home "$MEET_HALF_LOST"; then echo "the notes are not the one line that was checked"; return; fi
+  if page_has home "because the text does not hold them"; then echo "it gives the false reason"; return; fi
+  if [ "$(meet_requests)" != $((asked + 2)) ]; then echo "it was not two requests: $asked, then $(meet_requests)"; return; fi
+  if ! meet_open || ! meet_open "$id" || ! until_n 10 page_has home "$says"; then echo "the words are gone when the page is opened again"; return; fi
+  shot home meeting-notes-unmended > /dev/null
+  until_n 10 meet_press '.make-notes' "Make the notes again" || { echo "the notes cannot be made again: '$(meet_buttons)'"; return; }
+  until_n 20 meet_requests_are $((asked + 4)) || { echo "the press did not ask again: $asked, then $(meet_requests)"; return; }
+  until_n 10 page_has home "$MEET_HALF_DONE" || echo "the line that was checked is gone"
 }
 # meet_in_rows <table> <words>: whether a row of that table of the app's store holds them.
 meet_in_rows() { [ "$(task_db "SELECT * FROM \"$1\"" | grep -aciF -e "$2")" != 0 ]; }
@@ -12380,6 +12412,7 @@ start_of() {
     old_meeting_sound_goes_and_a_failure_is_said | live_text_is_not_stored) echo meetings ;;
     the_meeting_settings_are_followed) echo meetings ;;
     notes_too_long_for_a_service | another_service_makes_the_notes) echo meetings ;;
+    notes_say_that_the_second_request_failed) echo meetings ;;
     a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
     esc_ends_a_stalled_dictation | a_held_loop_keeps_the_sound_at_the_limit) echo stall ;;
     a_held_loop_keeps_the_release) echo countdown ;;

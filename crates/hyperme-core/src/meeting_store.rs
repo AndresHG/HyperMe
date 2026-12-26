@@ -278,6 +278,9 @@ pub enum StepState {
     Done,
     /// It ran and there was nothing to write.
     Empty,
+    /// The notes were saved without the lines whose quotes are not in the text, since the request that
+    /// asks for those quotes again failed or was not sent (R-33): made again they may have them.
+    Unmended,
     Failed,
     /// It failed because the text of now is more than the model takes in one request (issue #1618).
     /// It is [`StepState::Failed`] once the text changes.
@@ -294,8 +297,8 @@ pub struct StepLine {
     pub model: String,
     /// Made from words that have changed since: a correction, or a new reading.
     pub from_older_words: bool,
-    /// Lines of the notes left out because the text does not hold them. While it is not 0, no
-    /// page may say that nothing was found.
+    /// Lines of the notes left out because the text does not hold them, or could not be asked for
+    /// again ([`StepState::Unmended`]). While it is not 0, no page may say that nothing was found.
     pub left_out: u32,
     /// Asked for by the yes or by the meeting's switch (R-55). Only such a step may start by
     /// itself; one that came from a press never does.

@@ -1,7 +1,9 @@
 <script lang="ts">
   // What is said in a meeting while it is recorded (specs/1293-meetings, section 6.2b). Asking for it
   // is what keeps it being read, and its words are only here and in the app's memory: when this goes,
-  // so do they. What people said is drawn as text, never as HTML.
+  // so do they. While the window cannot be seen it does not ask, and keeps what it has: the app stops
+  // reading, and goes on from there when it is seen again. What people said is drawn as text, never as
+  // HTML.
   import { onMount, tick } from 'svelte';
   import { clock } from '../format';
   import { commands, type LiveLine } from '../ipc';
@@ -26,9 +28,12 @@
 
   onMount(() => {
     let left = false;
+    let asking = false;
     let timer: ReturnType<typeof setTimeout>;
     async function ask() {
+      asking = true;
       const live = await commands.meetingsLive(id, epoch, settled.length).catch(() => null);
+      asking = false;
       if (left) return;
       if (live) {
         const follows = !box || box.scrollHeight - box.scrollTop - box.clientHeight < NEAR;
@@ -45,11 +50,19 @@
         changing = [];
         note = '';
       }
-      if (!left) timer = setTimeout(ask, EACH);
+      next(EACH);
     }
-    void ask();
+    // One at a time, also when the window is hidden and seen again during a question.
+    function next(wait: number) {
+      clearTimeout(timer);
+      if (!left && !asking && !document.hidden) timer = setTimeout(ask, wait);
+    }
+    const seen = () => next(0);
+    document.addEventListener('visibilitychange', seen);
+    next(0);
     return () => {
       left = true;
+      document.removeEventListener('visibilitychange', seen);
       clearTimeout(timer);
     };
   });

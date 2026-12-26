@@ -72,7 +72,7 @@ words!(step_text, step_in, Step,
     Step::Read => "read", Step::Clean => "clean", Step::Notes => "notes", Step::Facts => "facts");
 words!(state_text, state_in, StepState,
     StepState::Waiting => "waiting", StepState::Running => "running", StepState::Done => "done",
-    StepState::Empty => "empty", StepState::Failed => "failed", StepState::TooLong => "too_long",
+    StepState::Empty => "empty", StepState::Unmended => "unmended", StepState::Failed => "failed", StepState::TooLong => "too_long",
     StepState::CutOff => "cut_off");
 words!(kind_text, kind_in, Kind,
     Kind::Summary => "summary", Kind::Decision => "decision", Kind::Open => "open");
@@ -1212,6 +1212,8 @@ impl MeetingStore for SqliteMeetingStore {
             older_words(tx, &run.meeting, &[Step::Facts])?;
             let state = if nothing {
                 StepState::Empty
+            } else if notes.unmended {
+                StepState::Unmended
             } else {
                 StepState::Done
             };

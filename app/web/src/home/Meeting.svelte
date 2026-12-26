@@ -241,7 +241,7 @@
     const failed = notes?.state === 'failed' || notes?.state === 'too_long';
     if (notes?.state === 'failed' && notes.service === button.provider) return `Try again with ${button.name}`;
     // After a failure there may be no notes yet, whatever the text was then.
-    const what = notes?.older && !failed ? 'Make the notes again' : 'Make notes';
+    const what = (notes?.older && !failed) || notes?.state === 'unmended' ? 'Make the notes again' : 'Make notes';
     return `${what} with ${button.name}`;
   }
 
@@ -423,7 +423,15 @@
             <p>Nothing decided or left open was found.</p>
           {/if}
           {#if notes?.left_out}
-            <p class="facts">Left out of the notes, because the text does not hold them: {notes.left_out === 1 ? '1 line' : `${notes.left_out} lines`}.</p>
+            {@const lines = notes.left_out === 1 ? '1 line' : `${notes.left_out} lines`}
+            {#if notes.state === 'unmended'}
+              <p>Left out of the notes: {lines}, whose words were not found in the text. HyperMe could not get {notes.by} to correct that.</p>
+            {:else if notes.state === 'done' || notes.state === 'empty'}
+              <p class="facts">Left out of the notes, because the text does not hold them: {lines}.</p>
+            {:else}
+              <!-- Of the notes made before: why is not known any more. -->
+              <p class="facts">Left out of the notes: {lines}.</p>
+            {/if}
           {/if}
           {#if !reading}
             {#if notes?.state === 'too_long'}

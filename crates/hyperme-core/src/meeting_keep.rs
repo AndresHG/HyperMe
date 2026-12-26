@@ -192,6 +192,7 @@ mod tests {
             (Done, Some(Waiting), false),
             (Done, Some(Running), false),
             (Done, Some(Failed), false),
+            (Done, Some(StepState::Unmended), false),
             // They don't run by themselves, and nobody asked for them.
             (Done, None, false),
             // Notes of the reading before: this one can be tried again.

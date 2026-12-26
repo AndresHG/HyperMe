@@ -9887,6 +9887,44 @@ test('meeting-live-text', async ({ page }) => {
   await expect(page.locator('#live')).toHaveCount(0);
 });
 
+// AC-30 (L-1): while its window cannot be seen it asks for nothing, so that nothing is read; what it
+// has stays, and it asks for the rest at once when it is seen again, one question at a time.
+test('meeting-live-text-hidden', async ({ page }) => {
+  await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [] }));
+  await page.evaluate(() => {
+    window.__lines = [{ side: 'me', start_ms: 1000, words: 'Before.' }];
+    window.__mockOverrides.meetings_live = ({ has }) => ({ epoch: 0, lines: window.__lines.slice(has), changing: [], note: '' });
+  });
+  const hide = (hidden) => page.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  const asked = async () => (await sent(page, 'meetings_live')).length;
+  await page.getByRole('button', { name: 'Show live text' }).click();
+  const lines = page.locator('#live li');
+  await expect(lines).toHaveCount(1);
+  await hide(true);
+  const before = await asked();
+  await page.evaluate(() => { window.__lines.push({ side: 'them', start_ms: 5000, words: 'Meanwhile.' }); });
+  await page.waitForTimeout(1000);
+  expect(await asked()).toBe(before);
+  await expect(lines).toHaveCount(1);
+  await hide(false);
+  await expect(lines).toHaveText([/Before\.$/, /Meanwhile\.$/]);
+  expect((await sent(page, 'meetings_live'))[before]).toEqual({ id: 'm1', epoch: 0, has: 1 });
+
+  // Hidden and seen again while a question has no answer: still one question.
+  await page.evaluate(() => {
+    window.__mockOverrides.meetings_live = () => new Promise((done) => (window.__answer = done));
+  });
+  await expect.poll(() => page.evaluate(() => !!window.__answer)).toBe(true);
+  const open = await asked();
+  await hide(true);
+  await hide(false);
+  await page.waitForTimeout(700);
+  expect(await asked()).toBe(open);
+});
+
 // AC-30 (6.2b): it follows the last line, but not away from what the user scrolled up to read.
 test('meeting-live-text-follows', async ({ page }) => {
   await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [] }));
@@ -10411,6 +10449,29 @@ test('meeting-too-long', async ({ page }) => {
   await expect(page.locator('.make-notes button')).toHaveCount(0);
   await refreshMeeting(page, { steps: [read, { ...notes, state: 'done', by: 'Anthropic', service: 'anthropic' }] });
   await expect(steps).not.toContainText(says);
+});
+
+// R-33: when the request for the quotes that were not in the text failed, the page says that, not that the
+// text does not hold them, and offers to make the notes again. After a try that failed there are still the
+// notes of before, and the reason is not made up.
+test('meeting-notes-unmended', async ({ page }) => {
+  const [read, notes] = meeting().steps;
+  const steps = page.locator('#steps');
+  const wrong = 'because the text does not hold them';
+  await openMeetings(page, meeting({ notes_by_themselves: false, button: [groq], steps: [read, { ...notes, state: 'unmended', left_out: 1 }] }));
+  await expect(steps).toContainText('Left out of the notes: 1 line, whose words were not found in the text. HyperMe could not get Groq to correct that.');
+  await expect(steps).not.toContainText(wrong);
+  await expect(page.locator('.make-notes button')).toHaveText(['Make the notes again with Groq']);
+  await expect(page.locator('[data-item]').filter({ hasText: 'Buy the seeds' })).toBeVisible();
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('meeting-notes-unmended.png');
+
+  await refreshMeeting(page, { steps: [read, { ...notes, state: 'failed', left_out: 1 }] });
+  await expect(steps).toContainText('Notes failed.');
+  await expect(steps).toContainText('Left out of the notes: 1 line.');
+  await expect(steps).not.toContainText(wrong);
+  await refreshMeeting(page, { button: [], steps: [read, { ...notes, state: 'done', left_out: 1 }] });
+  await expect(steps).toContainText(wrong);
 });
 
 // AC-21: a press on one meeting's page is that meeting's, also when the user goes to another one

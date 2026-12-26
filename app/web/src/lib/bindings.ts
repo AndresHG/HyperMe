@@ -3071,8 +3071,9 @@ export type MeetingStep = {
 	/**  `read` or `notes`. */
 	step: string,
 	/**
-	 *  `waiting`, `running`, `done`, `empty`, `failed`, or `too_long`: it failed because the text is
-	 *  more than the service takes in one request.
+	 *  `waiting`, `running`, `done`, `empty`, `unmended`, `failed`, or `too_long`: it failed because
+	 *  the text is more than the service takes in one request. `unmended`: there are notes, but the
+	 *  request for the quotes that were not in the text failed or was not sent.
 	 */
 	state: string,
 	/**  Who did it, by name; empty when nobody did yet. */
@@ -3081,7 +3082,10 @@ export type MeetingStep = {
 	service: string,
 	/**  The user corrected the text after it. */
 	older: boolean,
-	/**  Lines left out because the text does not hold them. */
+	/**
+	 *  Lines left out because the text does not hold them, or, when `unmended`, because their quotes
+	 *  could not be asked for again.
+	 */
 	left_out: number,
 };
 

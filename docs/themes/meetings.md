@@ -76,6 +76,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - `crates/hyperme-core/src/meeting_access.rs`: who may read the text for the notes. By itself only the service of the notes; by a press also the
   other services that the user's tasks use, one button each (issue #1618). When the last of them says that the text is more than it takes in one
   request, the notes' step says so (`StepState::TooLong`) and it is not offered that text again. In parts: #1619.
+  Notes whose second request failed (R-33) are `StepState::Unmended`: they show, say so and can be made again.
 - `app/web/src/home/FromMeetings.svelte`: "From your meetings", the user's open items that wait, under the to-dos in Home. Each item is
   `lib/pieces/MeetingItem.svelte`, the same as on the meeting's page. In the quick panel they are one line (`panel_todo.rs`, `FROM_MEETINGS`).
 - `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` gives the real streams, and

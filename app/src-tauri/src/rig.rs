@@ -25,6 +25,7 @@
 //! limited = false                 # issue #1036: model `rig` answers 429, retry-after 60
 //! fallback = "Cleaned elsewhere." # issue #1036: a cleanup fallback, model `rig-spare`
 //! too_long = "the attic ladder"  # issue #1618: a request with these words answers 413
+//! limited_has = "<untrusted_quotes_" # spec 1293 R-33: a request with these words answers 429
 //! [[keys]]                        # presses sent where the hotkey listener sends them
 //! at_ms = 2000
 //! hold_ms = 1600
@@ -302,6 +303,10 @@ pub struct Cleanup {
     /// it says as Groq does. The config then has a second service, [`OTHER`], which takes it.
     #[serde(default)]
     pub too_long: Option<String>,
+    /// Spec 1293 R-33: a request that holds these words answers `429`, with no `retry-after`, so
+    /// that the next request is sent.
+    #[serde(default)]
+    pub limited_has: Option<String>,
 }
 
 /// #971: an answer the cleanup stand-in gives only when the request's system message holds
@@ -2042,8 +2047,17 @@ mod stand_ins {
                 return tcp.shutdown().await;
             }
             let said = request.split_once("\r\n\r\n").map_or("", |(_, b)| b);
-            let too_long = |words: &String| said.contains(words.as_str());
-            if model != super::OTHER && cleanup.too_long.as_ref().is_some_and(too_long) {
+            let holds = |words: &String| said.contains(words.as_str());
+            if cleanup.limited_has.as_ref().is_some_and(holds) {
+                let body = r#"{"error":{"message":"Rate limit reached","type":"tokens","code":"rate_limit_exceeded"}}"#;
+                let response = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(response.as_bytes()).await?;
+                return tcp.shutdown().await;
+            }
+            if model != super::OTHER && cleanup.too_long.as_ref().is_some_and(holds) {
                 let body = r#"{"error":{"message":"Request too large for this model on tokens per minute (TPM): Limit 8000, Requested 17000","type":"tokens","code":"rate_limit_exceeded"}}"#;
                 let response = format!(
                     "HTTP/1.1 413 Payload Too Large\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -2292,6 +2306,7 @@ mod tests {
                 limited: false,
                 fallback: None,
                 too_long: None,
+                limited_has: None,
             },
             keys: vec![Press {
                 at_ms: 2000,
@@ -2673,6 +2688,7 @@ hold_ms = 1600
                         limited: true,
                         fallback: fallback.map(str::to_owned),
                         too_long: None,
+                        limited_has: None,
                     },
                 ));
                 let config =
@@ -3907,6 +3923,7 @@ reasoning = ["off"]
                     limited: false,
                     fallback: None,
                     too_long: None,
+                    limited_has: None,
                 },
             ));
             let send = |request: String| async move {
