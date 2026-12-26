@@ -191,6 +191,18 @@ live::quitting_puts_the_clipboard_back
 # own; a click back into the fixture takes the keyboard off it, a letter lands there, and a third
 # click gives it back; A allows its call, and the letter after it reaches the fixture again.
 live::ask_card_keys
+# Spec 507, a real Esc and a deep task's cards, the fixture in front: in each of the five the fixture
+# receives exactly the one Esc that is its own, so none passes when no Esc comes.
+# AC-46: Esc stops the run and the quick draft is back; a second one leaves that draft.
+live::deep_draft_esc_key_stops
+# R-45: after a dictation the running card holds no keys: Esc leaves the run.
+live::deep_draft_esc_after_a_dictation_leaves_the_run
+# R-45: the same once another card took its place and was closed.
+live::deep_draft_esc_after_another_card_leaves_the_run
+# R-20, R-27a: Esc on a question's card refuses that and leaves the run; a second one too.
+live::deep_ask_esc_key_answers_only_the_ask
+# R-20, R-31a: Esc while the user dictates cancels the dictation, not the question that waits.
+live::deep_ask_during_a_dictation_leaves_its_esc
 # #1498 AC-3, AC-4: a dictation still being written when HyperMe ends is neither pasted nor copied,
 # and the next start has it in History as failed.
 live::ending_pastes_nothing
