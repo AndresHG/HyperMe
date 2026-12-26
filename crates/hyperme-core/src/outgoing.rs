@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use unicode_general_category::{GeneralCategory, get_general_category};
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 mod request;
 
@@ -83,7 +83,7 @@ const WORD_ENDS: &[&str] = &[
     "ya29.",
     "eyJ",
     "npm_",
-    "hf_",
+    "pypi-",
     "lin_api_",
     "lin_oauth_",
     "SG.",
@@ -247,10 +247,9 @@ pub(crate) struct Unreadable;
 pub(crate) struct Outgoing {
     /// Each string, percent-decoded.
     pub(crate) texts: Vec<String>,
-    /// To look for keys: each as written, and in its plain form (`Ａ` as `A`) where that differs, since
-    /// a plain form can also join words to a key. No accent is joined to a letter, which would take one
-    /// from a key.
-    forms: Vec<String>,
+    /// The plain form (`Ａ` as `A`) of each that has another, to look for keys in besides `texts`: not
+    /// instead, since a plain form can also join words to a key. An accent stands after its letter.
+    folded: Vec<String>,
     /// The site a fetch of a deep run opens, or nothing.
     pub(crate) site: String,
     /// All of them joined, so text split over two arguments in this order is still found: without case or
@@ -283,17 +282,16 @@ impl Outgoing {
             .flat_map(plain)
             .filter(|c| !spacing(*c))
             .collect();
-        let forms = texts
+        let folded = texts
             .iter()
-            .flat_map(|text| {
+            .filter_map(|text| {
                 let folded: String = text.nfkd().collect();
-                let differs = (folded != *text).then_some(folded);
-                [text.clone()].into_iter().chain(differs)
+                (folded != *text).then_some(folded)
             })
             .collect();
         Ok(Outgoing {
             texts,
-            forms,
+            folded,
             site: String::new(),
             plain,
             hidden,
@@ -353,11 +351,14 @@ impl Outgoing {
     /// The private keys in it, and the tokens their maker marks.
     pub(crate) fn marked_keys(&self) -> Vec<&str> {
         let mut found = Vec::new();
-        for text in &self.forms {
+        let written = self.texts.iter().map(|text| (text, false));
+        for (text, folded) in written.chain(self.folded.iter().map(|text| (text, true))) {
             found.extend(text.find("-----BEGIN").map(|at| &text[at..]));
             for start in KEY_STARTS {
                 found.extend(text.match_indices(start).filter_map(|(at, _)| {
-                    let before = text[..at].chars().next_back();
+                    let mut before = text[..at].chars().rev();
+                    // In a plain form the accent of a word's last letter stands between them (`Gdańsk-`).
+                    let before = before.find(|c| !(folded && is_combining_mark(*c)));
                     let after = &text[at + start.len()..];
                     let tail = &after[..after.find(|c| !key_letter(c)).unwrap_or(after.len())];
                     let after_a_word = before.is_some_and(char::is_alphanumeric);
@@ -378,8 +379,9 @@ impl Outgoing {
 
     /// The long random strings in them: a key with no mark, or an id.
     pub(crate) fn random(&self) -> Vec<&str> {
-        self.forms
+        self.texts
             .iter()
+            .chain(&self.folded)
             .flat_map(|text| {
                 text.split(|c| !key_letter(c))
                     .chain(text.split(|c| !(key_letter(c) || c == '/')))

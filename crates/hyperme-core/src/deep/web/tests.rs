@@ -225,6 +225,10 @@ fn a_key_in_full_width_letters_does_not_reach_the_web() {
 fn a_page_whose_words_hold_a_keys_mark_opens() {
     for page in [
         "task-management-for-small-teams-2026-edition",
+        "Gdańsk-Warszawa",
+        "Gda%C5%84sk-Wrzeszcz",
+        "påsk-kalender-2026",
+        "testpypi-server-1.2.3",
         "disk-utility-14-6-1-release-notes",
         "Risk-Assessment2026Report-and-ReleaseNotes2026",
         "desk-20261224103000123",

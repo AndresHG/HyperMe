@@ -185,6 +185,10 @@ fn a_marked_key_after_a_word_is_a_key() {
             assert!(sent.marked_keys().contains(&key.as_str()), "{word} {start}");
         }
     }
+    // Letters alone change less, and are a key all the same after a mark no word ends in.
+    let key = ["hf", "_", &"AbcdefGhijkl".repeat(2)].concat();
+    let sent = Outgoing::new(&Value::from(["note", &key].concat())).expect("readable");
+    assert!(sent.marked_keys().contains(&key.as_str()));
     // A mark that no word ends in needs no more than it does by itself.
     let sent = ["note", "glpat-", "a1B2-c3D4"].concat();
     let sent = Outgoing::new(&Value::from(sent)).expect("readable");
