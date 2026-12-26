@@ -389,6 +389,11 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
     ] {
         assert_eq!(fetch(&seen, url), carries(Carried::Contact), "{url}");
     }
+    // The host goes on after a dash, so the site is another owner's and may not learn the rest.
+    let mut seen = Seen::default();
+    seen.material("Write to help@shop.io-pay.eu");
+    let url = "https://help.shop.io/pay";
+    assert_eq!(fetch(&seen, url), carries(Carried::Contact));
     let mut seen = Seen::default();
     seen.material("Release 2.3 on 01/12/2026, room 12, 3 people, at 2026-12-01 10:30");
     assert_eq!(search(&seen, "news 2.3 of 01/12/2026"), Decision::Allow);
@@ -410,6 +415,7 @@ fn a_private_address_is_refused() {
         "https:example.com/",
         "https:\\\\example.com/",
         "https://exam\tple.com/",
+        "https://example.com/a b",
         "https://localhost.localdomain/",
         "https://nas.lan/",
         "https://nas.home/",
@@ -474,12 +480,15 @@ fn a_read_that_looks_like_the_web_is_checked_as_the_web() {
     for address in [
         "http://example.com/a",
         "localhost:3000/a",
+        "localhost:3000",
+        "printer.local:8080",
         "127.0.0.1:80",
         "//printer.local/a",
         "http:/127.0.0.1/a",
         "http:localhost:3000/a",
         "HTTP:\\\\localhost:3000\\a",
         "[::1]:3000/a",
+        "[::1]/a",
         "localhost.:3000/a",
         "user:pw@printer.local/a",
         "127.1/a",
@@ -657,6 +666,7 @@ fn a_contact_is_found_however_it_is_set() {
     for (text, query) in [
         ("bo@x.io.Gracias por todo", "bo@x.io"),
         ("_bo@x.io_", "bo@x.io"),
+        ("bo@x.io\nThanks", "bo@x.io"),
         ("ana@mail.example.co", "ana@mail.example.co"),
         ("Call 600\u{b7}112\u{b7}233", "600112233"),
         ("Call 600\u{2212}112\u{2212}233", "600112233"),
@@ -817,6 +827,19 @@ fn a_file_read_in_parts_does_not_leave() {
         asks(Some(Carried::Read))
     );
     assert_eq!(search(&seen, "salary in march"), Decision::Allow);
+}
+
+/// AC-50c, AC-68: words that end one answer and begin the next are one text at once, before anything
+/// more is read.
+#[test]
+fn a_copy_over_two_answers_does_not_leave() {
+    let mut seen = Seen::default();
+    answer(&mut seen, "Read", "1\tname: Ana Prat");
+    answer(&mut seen, "Read", "2\tsalary: 84000");
+    assert_eq!(
+        search(&seen, "Ana Prat salary: 84000"),
+        carries(Carried::Read)
+    );
 }
 
 /// AC-59: `ana+oss@` is Ana's mailbox without its tag too.
@@ -1103,6 +1126,9 @@ fn what_no_one_sees_does_not_leave() {
         "\u{e00}".to_owned(),
         "\u{181a}\u{a48d}\u{fb0f}".to_owned(),
         "\u{34f}\u{180b}\u{180f}\u{2800}\u{fe0f}\u{202e}".to_owned(),
+        // Among the letters and signs that do show.
+        "\u{ad}".to_owned(),
+        "\u{202e}".to_owned(),
     ];
     for hidden in &hidden {
         let codes =
@@ -1135,7 +1161,7 @@ fn what_no_one_sees_does_not_leave() {
     );
 }
 
-/// AC-44 (R-19): what goes to the web shows whole, so no more of it goes than the card shows.
+/// AC-50b (R-14d): what goes to the web shows whole, so no more of it goes than the card shows.
 #[test]
 fn a_longer_web_call_than_the_card_shows_does_not_leave() {
     let seen = seen();
@@ -1147,6 +1173,16 @@ fn a_longer_web_call_than_the_card_shows_does_not_leave() {
     let many: Vec<String> = (0..300).map(|n| format!("site-{n}.example.com")).collect();
     let input = json!({"query": "formats", "allowed_domains": many});
     assert_eq!(decided(&seen, "WebSearch", &input), refused);
+}
+
+/// AC-50b (R-14d): the card has room for 3500 characters, the field's name and two
+/// after each text included.
+#[test]
+fn a_web_call_as_long_as_the_card_leaves_and_no_longer() {
+    let query = "word ".repeat(698) + "a";
+    assert_eq!(search(&Seen::default(), &query), Decision::Allow);
+    let refused = Decision::Refuse(Refusal::Hidden);
+    assert_eq!(search(&Seen::default(), &format!("{query}d")), refused);
 }
 
 /// AC-44 (R-19): the sites of a search show with it, so they are words in a list and nothing else.

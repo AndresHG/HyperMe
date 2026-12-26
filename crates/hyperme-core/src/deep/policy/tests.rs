@@ -139,6 +139,8 @@ fn any_other_tool_of_the_agent_is_refused() {
         "Task",
         "ReadMcpResource",
         "mcp__x",
+        "mcp____open_item",
+        "mcp__files__",
         "read",
     ] {
         assert_eq!(
@@ -564,6 +566,7 @@ fn a_pattern_that_means_a_secret_file_is_refused() {
         "*.pe?",
         "{a,{b,.e}nv}",
         "*.ts .env",
+        "a,.npmrc b",
     ] {
         for (name, input) in [
             ("Glob", json!({"pattern": pattern})),
@@ -881,6 +884,8 @@ fn a_result_from_a_secret_file_is_seen() {
         ("Grep", &content, "Invoices 24:12:2026/.env-2-KEY=1"),
         ("Grep", &content, "notes/12:24:2026/.env:3:KEY=1"),
         ("Grep", &content, "12:24:30:x/.env:3:KEY=1"),
+        ("Grep", &content, "a::b/.env:3:KEY=1"),
+        ("Grep", &files, ".docker//config.json"),
         ("Grep", &files, "Q1:Q2/.env"),
         ("Grep", &files, "Q1:Q2/.env:4"),
     ] {
@@ -973,6 +978,8 @@ fn a_star_does_not_hide_a_secrets_name() {
         ".[!]a]nv",
         ".[^]a]nv",
         "{.[],e]nv,x}",
+        // From `d` to `f` to some that match names.
+        ".{d..f}nv",
         "a[/x",
         "a}b",
     ] {
@@ -1079,6 +1086,7 @@ fn a_file_named_in_a_text_is_looked_up() {
     let decided = |text: &str| {
         let links = [
             ("My Drive", "/work/outside"),
+            ("linked/..", "/work/outside"),
             ("plain.md", "/work/sample/.env"),
         ];
         let input = json!({ "q": text });
@@ -1096,6 +1104,9 @@ fn a_file_named_in_a_text_is_looked_up() {
         ("see a/server.pem, please", Refusal::SecretFile),
         ("open plain.md.", Refusal::SecretFile),
         ("My Drive", Refusal::OutsideFolders),
+        // The dots are the path, not the end of the sentence.
+        ("what is in .. now", Refusal::OutsideFolders),
+        ("list linked/.. please", Refusal::OutsideFolders),
     ] {
         assert_eq!(decided(text), Decision::Refuse(refusal), "{text}");
     }
@@ -1179,6 +1190,7 @@ fn a_set_does_not_hide_the_start_of_a_secrets_name() {
         "?en*",
         ".?n*",
         "[s]ecr*",
+        "[xs]ecr*",
         "[c]red*",
         "k[u]be*",
         "**/[s]ecret*",

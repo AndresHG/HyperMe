@@ -344,6 +344,8 @@ impl Outgoing {
             .flat_map(|text| {
                 text.split(|c| !key_letter(c))
                     .chain(text.split(|c| !(key_letter(c) || c == '/')))
+                    // Words joined to a key (`release-notes-<key>`) would make it change less.
+                    .chain(text.split(|c: char| !c.is_ascii_alphanumeric()))
             })
             .filter(|piece| is_random(piece))
             .collect()
