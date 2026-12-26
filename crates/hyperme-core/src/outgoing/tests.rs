@@ -191,6 +191,18 @@ fn a_marked_key_after_a_word_is_a_key() {
     assert_eq!(sent.marked_keys().len(), 1);
 }
 
+/// AC-50b (R-14a): the plain forms are looked at besides the text as written, not instead of it: a sign
+/// whose plain form is letters does not join words to a key.
+#[test]
+fn a_plain_form_does_not_hide_a_key() {
+    let key = "abcd1234".repeat(4);
+    let sent = Outgoing::new(&Value::from(["\u{ff41}".repeat(100), key.clone()].concat()));
+    assert!(sent.expect("readable").random().contains(&key.as_str()));
+    let key = ["sk", "-", "a1B2c3D4"].concat();
+    let sent = Outgoing::new(&Value::from(["\u{2122}", &key].concat())).expect("readable");
+    assert!(sent.marked_keys().contains(&key.as_str()));
+}
+
 /// R-14c: 20 MB are kept, and not one byte more.
 #[test]
 fn twenty_megabytes_are_kept() {
