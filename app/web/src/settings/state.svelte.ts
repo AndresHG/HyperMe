@@ -22,7 +22,7 @@ export const tone = (t: string) => (t === 'ok' || t === 'warn' || t === 'bad' ? 
 export class Settings {
   view = $state<SettingsView | null>(null);
   connectors = $state<ConnectorsView | null>(null);
-  /** The meetings' choices (#1502); null while Meetings is off. */
+  /** The meetings' choices (#1502); null until the app has said them. */
   meetings = $state<MeetingSettings | null>(null);
   error = $state('');
   /** A saved setting needs a restart. */

@@ -1446,10 +1446,10 @@ fn the_connectors_share_the_schedulers_store() {
     assert!(Arc::ptr_eq(&shared, &store));
 }
 
-/// Spec 1293: with the switch of Meetings off, nothing of it opens beside the to-dos,
+/// Spec 1293: with Meetings off, nothing of it opens beside the to-dos,
 /// and neither a new day nor the end of the app finds anything to do.
 #[test]
-fn meetings_stay_closed_with_the_switch_off() {
+fn meetings_stay_closed_when_off() {
     use tauri::Manager;
     let app = tauri::test::mock_app();
     let store = store("meetings_off");

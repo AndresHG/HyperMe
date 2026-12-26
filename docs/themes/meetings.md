@@ -86,7 +86,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   sent, its page asks again, and only an answer lets its steps run: leaving that page is none. A press on Make notes answers it for what its button
   named, and the notes no longer make themselves. If the question could not be written down, the meeting waits while HyperMe runs and it is tried again at quit; after a
   crash before that, the next launch treats the meeting as any other that closed.
-- `app/web/src/settings/Meetings.svelte` and `meetings_settings` in `meetings.rs` (#1502): the choices in Settings, only with Meetings on. Who gets
+- `app/web/src/settings/Meetings.svelte` and `meetings_settings` in `meetings.rs` (#1502): the choices in Settings. Before macOS 26, one line that says why there are none. Who gets
   the text is asked of the card and of `who_may_read`, so the page says what a new meeting would do. A limit of the sound that would delete some
   now is saved only after a yes that names how many meetings (`meetings_keep_sound`). "On this Mac" is not offered until a long meeting has been
   measured on a local model; the page shows it only where the file has it. Cleaning the text and the size limit are not mentioned: they are not built.
@@ -106,7 +106,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   shown and as it was painted (`Asking` in `meeting_sign.rs`), and none in the card's first 500 ms; a card that leaves in any other way is a no. One that came by itself takes no key, and takes the place of nothing but an alert to join (`runtime::show_call_card`).
 - Permissions: the microphone's state is asked of macOS before the card and after a start that was refused, and the alert of
   `permission_notice.rs` says so, with a button to its page. For the Mac's sound macOS says nothing, so the sign offers its page until the others are heard.
-- **Not proven yet.** The sign, the card and the icon were written with nothing built or run, and so were their
+- **Not proven yet.** The sign, the card and the icon are built and their unit tests pass, but nothing has run their
   e2e checks (`a_whole_meeting`, `close_on_the_card_is_a_no`, `no_sign_no_recording`, `dictated_words_stay_out`), which need a hosted Mac.
   The sign over full-screen apps and Spaces, the focus and a stray ↵ need a live check on a Mac.
 - `app/src-tauri/src/rig/meeting.rs`: whole meetings without a microphone, in `rig` builds with `meetings = true` in the scenario. Its routes

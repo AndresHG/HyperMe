@@ -31,7 +31,7 @@
     'Everyday',
     { id: 'general', title: 'General' },
     { id: 'shortcuts', title: 'Shortcuts' },
-    // #1502: only while Meetings is on.
+    // #1502: once the app has said its choices.
     ...(s.meetings ? [{ id: 'meetings', title: 'Meetings' }] : []),
     'AI models',
     { id: 'speech', title: 'Speech to text' },

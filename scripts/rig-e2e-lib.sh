@@ -18,7 +18,7 @@
 # the slice that will make it pass, and must report `not ok` once until that slice takes it off
 # (e2e_verdict, below).
 tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dictation_traces_the_microphone_kind a_dictation_traces_the_press_wait a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
-# #1502, AC-5: with Meetings off, as in this start, Settings has nothing of it.
+# Spec 1293: Meetings is there with nothing set.
 tests="$tests a_normal_start_has_meetings"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
@@ -1738,19 +1738,17 @@ a_setting_reaches_the_config() {
   fi
   gone_home
 }
-# Spec 1293 (R-1, R-49): a start with nothing set has Meetings in Home and in Settings, and by itself it makes no meeting and leaves no sound. That a card opens nothing before a yes
-# is meeting_needs_a_yes, whose start sets nothing either.
+# Spec 1293 (R-49): a start with nothing set has Meetings in Home and in Settings. It has no streams of
+# its own: that nothing opens before a yes is meeting_needs_a_yes, and for a build without the rig the
+# check `meetings-idle` of rig-app-start.sh.
 a_normal_start_has_meetings() {
-  local said made why=""
+  local said why=""
   if ! home_is_open; then open_home home; fi
   if ! until_n 10 meetings_listed; then why="Home does not list Meetings"; fi
   until_n 10 settings_place meetings "!!document.querySelector('#meetings select')" || why="${why:-Settings has no Meetings}"
   invoke meet_on meetings_settings '{}'
   said=$(answer meet_on | jq -r '.ok.too_old' 2> /dev/null)
   if [ "$said" != false ]; then why="${why:-the app says that the Mac is too old: '$said'}"; fi
-  made=$(task_db "SELECT count(*) FROM meeting")
-  if [ "$made" != 0 ]; then why="${why:-there are '$made' meetings that nobody asked for}"; fi
-  if [ -n "$(meet_files)" ] && [ "$(meet_files)" != 0 ]; then why="${why:-there is sound on the disk}"; fi
   report a_normal_start_has_meetings "$why"
   gone_home
 }

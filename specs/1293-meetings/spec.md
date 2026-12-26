@@ -536,14 +536,14 @@ the default, its proof is the invented set only, and the release notes and the o
 
 ## 12. Slices
 
-Each stays behind a switch that is off until 0.4 is complete. **No slice that records is given to anyone, the owner included, without the yes, the stop, the notice and the delete.**
+Each stayed behind a switch that was off until 0.4 was complete; since 26 December 2026 Meetings is on for everybody with macOS 26 or later. **No slice that records is given to anyone, the owner included, without the yes, the stop, the notice and the delete.**
 
 | # | What | Criteria | Needs |
 | --- | --- | --- | --- |
 | 0 | **Measure.** T-2 to T-8 and T-10 to T-12, throwaway tool, numbers in `docs/results/`. Decides app or helper, the call rules of R-14, the file format and the hour's budget. Plan in [tasks.md](tasks.md) | AC-1 | His turn at the Mac for prompts and headsets |
 | 1a | **Knowing a call is on:** `CallSense`, the small call app, the witness. Serves 1291 too, and lands with no switch | AC-10 | 0.2 and 0.10 of slice 0, and his Meet call (O-3) |
 | 1b | **Keeping and reading:** the store, the files taken out of history, Apple's reader, all on invented tracks. Nothing opens a stream yet | AC-16, AC-18, AC-20 | 0 |
-| 1c | **Recording:** the yes, the streams, the hold, every way to stop, who hears speech (6.2), the sign, dictation beside it. The switch only opens in tests | AC-2 to AC-9, AC-14, AC-15, AC-35, AC-36 | 1a, 1b |
+| 1c | **Recording:** the yes, the streams, the hold, every way to stop, who hears speech (6.2), the sign, dictation beside it. The switch only opened in tests | AC-2 to AC-9, AC-14, AC-15, AC-35, AC-36 | 1a, 1b |
 | 1d | **By hand, whole:** the page, the language, the message, delete. The first one anybody can use | AC-11 to AC-13, AC-17, AC-19, and AC-38 up to the switch | 1c |
 | 2 | **Notes, to-dos and tickets** | AC-21 to AC-27, AC-31, AC-32, AC-34, AC-38 | 1d; the study for the default |
 | 3 | **"Transcribe?" by itself**, the event and who was invited | AC-28, AC-29 | 1d; 1291's alerts for R-47 |
