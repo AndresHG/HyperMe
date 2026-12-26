@@ -85,6 +85,12 @@ pub enum Event {
     Failed(String),
     /// The answer to whether it can read a language ([`can_read`]).
     Looked(u8),
+    /// All the words of a stretch that may still change; none when they are taken back, or when the
+    /// ones that will not change follow. Only for live text.
+    Changing {
+        at: Option<(i64, i64)>,
+        text: String,
+    },
 }
 
 impl Event {
@@ -100,6 +106,7 @@ impl Event {
             4 => Event::Done { read_ms: end_ms },
             5 => Event::Failed(error_name(&text())),
             6 => Event::Looked(u8::try_from(start_ms).unwrap_or(0)),
+            7 => Event::Changing { at, text: text() },
             _ => return None,
         })
     }
@@ -190,6 +197,17 @@ pub async fn listen(
                     return Err(failed(&format!("the recognizer failed: {why}")));
                 }
                 Some(Event::Looked(_)) => {}
+                // Whole, never split at a pause as a turn is: the next ones take its place (6.2b).
+                Some(Event::Changing { at, text }) => {
+                    if let Some((start_ms, end_ms)) = at {
+                        on_heard(Heard {
+                            start_ms,
+                            end_ms,
+                            words: text.trim().to_owned(),
+                            settled: false,
+                        });
+                    }
+                }
                 None => return Err(failed("the recognizer is gone")),
             },
             piece = sound.recv(), if more && ahead < AHEAD => match piece {
@@ -253,8 +271,8 @@ impl Turn {
 
 #[cfg(target_os = "macos")]
 pub mod macos {
-    //! Apple's `SpeechTranscriber`, with its default option, the most accurate (section 6.2). It
-    //! uses no network and asks for no permission, and never downloads a language's model.
+    //! Apple's `SpeechTranscriber`, with its default option, the most accurate (section 6.2), or the
+    //! fast one for live text. It uses no network and asks for no permission, and never downloads a language's model.
     #![allow(unsafe_code)]
 
     use std::collections::BTreeMap;
@@ -273,7 +291,13 @@ pub mod macos {
 
     unsafe extern "C" {
         fn hm_reader_look(id: u64, language: *const u8, len: usize, event: Option<EventFn>);
-        fn hm_reader_open(id: u64, language: *const u8, len: usize, event: Option<EventFn>);
+        fn hm_reader_open(
+            id: u64,
+            language: *const u8,
+            len: usize,
+            live: bool,
+            event: Option<EventFn>,
+        );
         fn hm_reader_feed(id: u64, samples: *const i16, count: usize);
         fn hm_reader_end(id: u64);
         fn hm_reader_close(id: u64);
@@ -336,11 +360,18 @@ pub mod macos {
         }
     }
 
-    /// Apple's recognizer on this Mac.
+    /// Apple's recognizer on this Mac: by default as the text that stays is read.
     #[derive(Debug, Default, Clone, Copy)]
-    pub struct AppleReader;
+    pub struct AppleReader {
+        live: bool,
+    }
 
     impl AppleReader {
+        /// For live text (6.2b): fast, and with the words that may still change.
+        pub fn live() -> Self {
+            AppleReader { live: true }
+        }
+
         /// Reads a side and says how it ended, for `examples/read_sound.rs` to measure.
         pub async fn hear(
             &self,
@@ -351,7 +382,13 @@ pub mod macos {
             let (opened, mut events) = Opened::new();
             // SAFETY: Swift copies the bytes before it returns; the callback is a plain function.
             unsafe {
-                hm_reader_open(opened.0, language.as_ptr(), language.len(), Some(on_event));
+                hm_reader_open(
+                    opened.0,
+                    language.as_ptr(),
+                    language.len(),
+                    self.live,
+                    Some(on_event),
+                );
             }
             listen(&opened, &mut events, sound, on_heard).await
         }
@@ -404,6 +441,11 @@ mod tests {
     fn words(at: Option<(i64, i64)>, text: &str) -> Event {
         let text = text.into();
         Event::Words { at, text }
+    }
+
+    fn changing(at: Option<(i64, i64)>, text: &str) -> Event {
+        let text = text.into();
+        Event::Changing { at, text }
     }
 
     fn turn(start_ms: i64, end_ms: i64, words: &str) -> Heard {
@@ -504,6 +546,36 @@ mod tests {
         );
     }
 
+    /// AC-30 (6.2b, L-7): words that may still change come whole each time, a pause in them or not, and
+    /// also when they are taken back; and those that stay come as ever.
+    #[tokio::test]
+    async fn words_that_may_change_are_never_split_nor_settled() {
+        let (end, heard) = hear(vec![
+            changing(at(500, 5_000), " We start  on Monday"),
+            changing(at(500, 5_200), ""),
+            changing(None, "with no time"),
+            words(at(500, 900), "We start"),
+            words(at(900 + PAUSE_MS, 5_200), " on Tuesday"),
+            Event::StretchEnd { at: at(500, 5_200) },
+            Event::Done { read_ms: 20_000 },
+        ])
+        .await;
+        assert_eq!(end, Ok(()));
+        let unsettled = |start_ms, end_ms, words| Heard {
+            settled: false,
+            ..turn(start_ms, end_ms, words)
+        };
+        assert_eq!(
+            heard,
+            [
+                unsettled(500, 5_000, "We start  on Monday"),
+                unsettled(500, 5_200, ""),
+                turn(500, 900, "We start"),
+                turn(900 + PAUSE_MS, 5_200, "on Tuesday"),
+            ]
+        );
+    }
+
     /// AC-16: a recognizer that says it read less than it was given, or that breaks, did not read
     /// the side.
     #[tokio::test]
@@ -552,7 +624,8 @@ mod tests {
             assert_eq!(failed, Some(Event::Failed(name.into())));
         }
         assert_eq!(raw(6, 2, -1), Some(Event::Looked(2)));
-        assert_eq!(raw(7, 0, 0), None);
+        assert_eq!(raw(7, 3, 4), Some(changing(at(3, 4), "hi")));
+        assert_eq!(raw(8, 0, 0), None);
     }
 
     struct Folder(PathBuf);
