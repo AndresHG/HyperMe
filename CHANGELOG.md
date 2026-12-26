@@ -93,6 +93,8 @@ All notable changes to HyperMe are recorded here. The format follows
 - A deep task checks each web search and address for keys and refuses the ones it recognises, but it
   can miss some, above all a key that is short, has no known format or is written in an unusual way, so
   a key it comes across could still leave in an address or a search.
+- If you go back to 0.3.5 after opening 0.4.0, your to-dos don't show there. They are not lost: they
+  are back when you open 0.4.0 again.
 - HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
   press Stop, or until it asks "Still in the meeting?", after two hours at most (#1293).
 - HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,
