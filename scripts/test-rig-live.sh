@@ -913,12 +913,94 @@ sense_by_hand() {
   ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 3 ]
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 4 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 # shellcheck disable=SC2016 # a workflow's expression, written as is
 expect 0 "spec 1291: the app's logs of each start of the comparison are kept" \
   grep -qxF '            ${{ runner.temp }}/live/sense-*/logs' "$wf"
+# #1293: a recording of the steady tone, whole or not.
+tone_of() { # <what happens to it>: the line rig-tone.py reads from two seconds of it
+  python3 "$here/scripts/rig-tone.py" make "$scratch/tone.wav" 1 && python3 - "$scratch" "$1" << 'PY' && python3 "$here/scripts/rig-tone.py" read "$scratch/cut.wav" | tr '\t' ' '
+import sys, wave
+folder, what = sys.argv[1:]
+with wave.open(folder + "/tone.wav") as w:
+    pcm = w.readframes(48000 + 24000)[2 * 777:]
+ms = 48  # bytes
+two = pcm[: 2000 * ms]
+def without(at, long): return pcm[: at * ms] + pcm[(at + long) * ms : (2000 + long) * ms]
+cut = {
+    "whole": two,
+    "one piece": without(900, 20),
+    "five pieces": without(900, 100),
+    "eight pieces": without(900, 160),
+    "two places": without(400, 20)[: 1200 * ms] + without(400, 20)[1220 * ms :],
+    "silent start": bytes(300 * ms) + two[300 * ms :],
+    "silent middle": two[: 900 * ms] + bytes(50 * ms) + two[950 * ms :],
+    "silence": bytes(2000 * ms),
+}[what]
+with wave.open(folder + "/cut.wav", "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+    w.writeframes(cut)
+PY
+}
+tone_is() { local want=$1; [ "$(tone_of "$2")" = "$want" ]; }
+expect 0 "#1293: a whole recording has no hole" tone_is "2000 1 0 0 0" whole
+expect 0 "#1293: 20 ms left out are a hole" tone_is "2000 1 0 1 0" "one piece"
+expect 0 "#1293: 100 ms left out are a hole" tone_is "2000 1 0 1 0" "five pieces"
+expect 0 "#1293: 160 ms left out are a hole" tone_is "2000 1 0 1 0" "eight pieces"
+expect 0 "#1293: pieces left out in two places are two holes" tone_is "1980 1 0 2 0" "two places"
+tone_starts_silent() { local ms tone start holes rest; read -r ms tone start holes rest <<< "$(tone_of "silent start")"; [ "$ms $tone $holes" = "2000 1 0" ] && [ "$start" -ge 290 ] && [ "$start" -le 305 ]; }
+expect 0 "#1293: silence at the start is told from a hole" tone_starts_silent
+tone_middle_silent() { local ms tone start holes silent; read -r ms tone start holes silent <<< "$(tone_of "silent middle")"; [ "$tone $start $holes" = "1 0 1" ] && [ "$silent" -ge 30 ] && [ "$silent" -le 55 ]; }
+expect 0 "#1293: silence in the middle is one hole" tone_middle_silent
+expect 0 "#1293: a recording with no tone says so" tone_is "2000 0 0 0 0" silence
+# A dictation's start without and with the busy programs. <launches> <hundredths of a core they used> <first,
+# later and slowest later in ms, without> <the same, with> [one recording beside them: <ms> <tone> <silent start> <holes>]
+busy_starts() {
+  local i k kind ms cores first later slow one
+  for ((i = 1; i <= $1; i++)); do
+    for kind in without with; do
+      if [ "$kind" = with ]; then cores=$2 first=$6 later=$7 slow=$8; else cores=0 first=$3 later=$4 slow=$5; fi
+      for k in 1 2 3 4 5 6; do
+        ms=$later
+        [ "$k" = 1 ] && ms=$first
+        [ "$k" = 6 ] && ms=$slow
+        one="1960 1 0 0"
+        if [ "$i$kind$k" = "${busy_where:-3with4}" ]; then one=${9:-$one}; fi
+        # shellcheck disable=SC2086 # four columns
+        printf '%s\t%d\t%s\t%d000\t2000\t%s\t%s\t%s\t%s\t0\t%d\n' "$kind" "$i" "$([ "$k" = 1 ] && echo first || echo later)" "$ms" $one "$cores"
+      done
+    done
+  done > "$scratch/busy.tsv"
+  busy_starts_verdict "$scratch/busy.tsv"
+}
+busy_not_measured() { local got=0; busy_starts "$@" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "#1293: a dictation as good on a busy Mac is green" busy_starts 8 290 60 40 50 62 45 60
+expect 0 "#1293: exactly at each limit is green" busy_starts 8 200 60 40 50 110 60 100 "1860 1 0 0"
+expect 1 "#1293: a median 21 ms longer is red" busy_starts 8 290 60 40 50 60 61 70
+expect 1 "#1293: a tail 51 ms longer is red" busy_starts 8 290 60 40 50 60 40 101
+expect 1 "#1293: a first dictation 51 ms longer is red" busy_starts 8 290 60 40 50 111 40 50
+busy_red() { local got=0; busy_starts "$@" > "$scratch/busy-said" || got=$?; [ "$got" -eq 1 ]; }
+expect 0 "#1293: one recording with a hole is red" busy_red 8 290 60 40 50 60 40 50 "1960 1 0 1"
+expect 0 "#1293: one recording 101 ms shorter is red" busy_red 8 290 60 40 50 60 40 50 "1859 1 0 0"
+expect 0 "#1293: one recording that begins with 101 ms of silence is red" busy_red 8 290 60 40 50 60 40 50 "1960 1 101 0"
+expect 0 "#1293: a hole is red even when the busy programs hardly ran" busy_red 8 10 60 40 50 60 40 50 "1960 1 0 1"
+expect 0 "#1293: busy programs that did not run are not measured" busy_not_measured 8 0 60 40 50 60 40 50
+expect 0 "#1293: busy programs that used under two cores are not measured" busy_not_measured 8 199 60 40 50 60 40 50
+expect 0 "#1293: a recording without the tone is not measured" busy_not_measured 8 290 60 40 50 60 40 50 "1960 0 0 0"
+expect 0 "#1293: 7 launches are not measured" busy_not_measured 7 290 60 40 50 60 40 50
+busy_no_rows() { local got=0; busy_starts_verdict "$scratch/nothing.tsv" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "#1293: no rows are not measured" busy_no_rows
+busy_rig_holes() { local busy_where=3without4; busy_not_measured 8 290 60 40 50 60 40 50 "1960 1 0 1"; }
+expect 0 "#1293: holes without the busy programs are the rig's" busy_rig_holes
+busy_by_hand() {
+  ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
+    && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts" "$wf" \
+    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 3 ]
+}
+expect 0 "#1293: the comparison on a busy Mac runs by hand only" busy_by_hand
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"

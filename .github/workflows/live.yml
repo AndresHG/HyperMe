@@ -42,6 +42,11 @@ on:
         description: Only compare a dictation's start with and without the microphone sensor (about 20 minutes)
         type: boolean
         default: false
+      busy_starts:
+        # #1293: the same shape, beside three busy programs, for a dictation begun while live text catches up.
+        description: Only compare a dictation with and without a busy Mac beside it (about 25 minutes)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -146,8 +151,17 @@ jobs:
           { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      - name: A dictation on a busy Mac (#1293), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --busy-starts || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
-        if: ${{ !inputs.sense_starts }}
+        if: ${{ !inputs.sense_starts && !inputs.busy_starts }}
         env:
           # A hand start may leave the soak out; a scheduled night never does.
           NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
@@ -197,7 +211,7 @@ jobs:
       # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
       # numbers only.
       - name: Keep the night's verdict
-        if: always() && !inputs.sense_starts
+        if: always() && !inputs.sense_starts && !inputs.busy_starts
         uses: actions/upload-artifact@v4
         with:
           name: live-verdict
@@ -238,6 +252,8 @@ jobs:
             ${{ runner.temp }}/live/run2/logs
             # Each start of a dictation's start beside the sensor (spec 1291): why one was left out.
             ${{ runner.temp }}/live/sense-*/logs
+            # The same of a dictation on a busy Mac (#1293).
+            ${{ runner.temp }}/live/busy-*/logs
             ${{ runner.temp }}/live/tab-click
             ${{ runner.temp }}/live/hover/*.jsonl
             ${{ runner.temp }}/live/menu-keys
@@ -286,7 +302,7 @@ jobs:
 
       # Also on a red run: the ledger reads a failed check as failed, never as missing.
       - name: Keep the report for the ledger
-        if: always() && !inputs.sense_starts
+        if: always() && !inputs.sense_starts && !inputs.busy_starts
         uses: actions/upload-artifact@v4
         with:
           name: rig-reports-live

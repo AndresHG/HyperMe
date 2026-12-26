@@ -710,6 +710,13 @@ live job runs the app's own one by itself (`crates/hyperme-platform/examples/cal
 runs by hand only (`sense_starts` in `live.yml`, about 20 minutes): it starts the rig build 16 times, by turns with
 that sensor (`real_call_sense` in the scenario), and says at how many starts the sensor read.
 
+**A dictation on a busy Mac** (#1293): `live::busy_mac_loses_no_dictation` runs by hand only (`busy_starts` in
+`live.yml`, about 25 minutes, by estimate). It has the shape of the sensor's comparison, with and without three programs
+that keep the processor busy, as live text does while it catches up. It says how late each recording begins and
+whether it is whole: a steady tone plays into the virtual microphone, and `scripts/rig-tone.py` finds a piece
+left out by the jump in the wave. The programs stand in for Apple's recognizer, which no hosted Mac has, and
+touch no sound. The app's sounds and its muting are off in this run, since both would be in the tone.
+
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
 to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it

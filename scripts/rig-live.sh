@@ -3,7 +3,7 @@
 # rig build dictates into a fixture app in front while a helper posts real gestures at the
 # bubble, and the fixture's own log says whether it kept the front and its selection.
 #
-#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts]
+#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts | --busy-starts]
 #
 # The rig build is e2e.yml's (`--features rig,custom-protocol` with app/src-tauri/rig/
 # tauri.rig.json as TAURI_CONFIG): the end-to-end driver is used only to read the pill's page
@@ -34,7 +34,8 @@
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
 #      one retry of a red night (design 9), whose soak, idle and budgets say "not measured".
 # With --sense-starts, none of these: only live::call_sense_delays_no_dictation (spec 1291), which is on no
-# list and runs when somebody asks for it.
+# list and runs when somebody asks for it. With --busy-starts, only live::busy_mac_loses_no_dictation
+# (#1293), likewise.
 # Windows captured on the way (AC-31): the bubble at rest, the pill saying "Not available in
 # password fields", the answer card; each compared with its approved image in rig/look/.
 # Writes <work>/live.tap for scripts/rig-ledger.sh (`# live`, one line per check of
@@ -54,14 +55,16 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-live.sh
 
-if [ $# -ne 4 ] && { [ $# -ne 5 ] || { [ "$5" != --no-soak ] && [ "$5" != --sense-starts ]; }; }; then
-  echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts]" >&2
+if [ $# -ne 4 ] && { [ $# -ne 5 ] || { [ "$5" != --no-soak ] && [ "$5" != --sense-starts ] && [ "$5" != --busy-starts ]; }; }; then
+  echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts | --busy-starts]" >&2
   exit 2
 fi
 soak=1
 [ "${5:-}" = --no-soak ] && soak=0
 sense_only=0
 [ "${5:-}" = --sense-starts ] && sense_only=1
+busy_only=0
+[ "${5:-}" = --busy-starts ] && busy_only=1
 binary="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 fixture=$2
 gesture=$3
@@ -191,6 +194,8 @@ tone_pid=""
 watch_pid=""
 sense_clients=""
 sampler_pid=""
+# The busy programs of a dictation on a busy Mac (#1293).
+busy_pids=""
 fx() { echo "$*" >> "$ctl"; }
 # The selection of a state line already written, `loc,len`.
 sel_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* sel=\([^ ]*\).*/\1/p'; }
@@ -291,7 +296,7 @@ finish() {
 stop_all() {
   local p
   stop
-  for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients; do kill "$p" 2> /dev/null; done
+  for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients $busy_pids; do kill "$p" 2> /dev/null; done
 }
 trap stop_all EXIT
 
@@ -376,6 +381,8 @@ with wave.open(sys.argv[1], "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
     w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 48000))) for i in range(48000 * 10)))
 PY
+# #1293: a tone with no seam for the whole run, since a seam would look like a hole.
+[ "$busy_only" = 1 ] && python3 "$root/scripts/rig-tone.py" make "$work/tone.wav" 60
 (while :; do afplay "$work/tone.wav" || exit; done) &
 tone_pid=$!
 input=$(SwitchAudioSource -c -t input 2> /dev/null)
@@ -412,6 +419,7 @@ sense_traced() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'mic_start'")"
 # sense_launches <with|without>: how many starts of that kind gave their rows.
 sense_launches() { grep -c "^$1$(printf '\t')[0-9]*$(printf '\t')first" "$sense_starts"; }
 # sense_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
+# shellcheck disable=SC2329 # called through by_turns
 sense_start() {
   local n=$1 sense=$2 real=false thread=--main samples="$work/sense-$1-thread.tsv" starts="$work/sense-$1-starts.tsv"
   if [ "$sense" = with ]; then real=true thread=call-sense; fi
@@ -448,6 +456,23 @@ $sense_keys"; then
   sampler_pid=""
   stop
 }
+# by_turns <function>: calls it with <n> <with|without> for 16 starts of the app, by turns, and for up to 4
+# more when some gave no row.
+by_turns() {
+  local n=0 kind
+  for kind in without with with without without with with without without with with without without with with without; do
+    n=$((n + 1))
+    "$1" "$n" "$kind"
+  done
+  for n in 17 18 19 20; do
+    for kind in without with; do
+      if [ "$(sense_launches "$kind")" -lt "$SENSE_LAUNCHES" ]; then
+        "$1" "$n" "$kind"
+        break
+      fi
+    done
+  done
+}
 if [ "$sense_only" = 1 ]; then
   sense_starts="$work/sense-starts.tsv"
   : > "$sense_starts"
@@ -470,25 +495,113 @@ hold_ms = 1000"
     done
     sleep 10
     sense_listed=$(cat "$work"/sound-client.* | sed -n 's/^processes \([0-9]*\).*/\1/p' | sort -n | tail -1)
-    n=0
-    for sense in without with with without without with with without without with with without without with with without; do
-      n=$((n + 1))
-      sense_start "$n" "$sense"
-    done
-    for n in 17 18 19 20; do
-      for sense in without with; do
-        if [ "$(sense_launches "$sense")" -lt "$SENSE_LAUNCHES" ]; then
-          sense_start "$n" "$sense"
-          break
-        fi
-      done
-    done
+    by_turns sense_start
   else
     say "#   no call app or no fixture; the app is not started"
   fi
   report_check call_sense_delays_no_dictation sense_starts_verdict "$sense_starts" "$sense_listed"
   # Only a plain `ok`: not measured is not green here either.
   grep -qx "ok call_sense_delays_no_dictation" "$tap"
+  exit
+fi
+
+# --- A dictation begun on a busy Mac (#1293), a run by hand --------------------------------------
+
+# With --busy-starts, this and nothing else. Live text, opened late in a call, uses almost three cores
+# until it has caught up. A hosted Mac has no Apple recognizer, so three programs that only count stand in
+# for it, on a Mac with three cores: harder than the owner's, with more, and not the same, since they
+# touch no sound. The app is started 16 times, by turns with and without them, each time with the same 6
+# dictations. Its own sounds and its muting are off: both would be in the tone that says whether a
+# recording is whole.
+# busy_used: the hundredths of a second of processor the busy programs have used.
+# shellcheck disable=SC2329 # called by busy_start
+busy_used() {
+  # shellcheck disable=SC2086 # one argument per pid
+  ps -o time= -p "$(echo $busy_pids | tr ' ' ',')" 2> /dev/null \
+    | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; t += s } END { printf "%d\n", t * 100 }'
+}
+# shellcheck disable=SC2329 # called through until_n
+busy_done() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done'")" = "$SENSE_DICTATIONS" ]; }
+# busy_scenario <n>: the scenario's folders and words.
+busy_scenario() {
+  echo "data_dir = \"$work/busy-$1/data\"
+logs_dir = \"$work/busy-$1/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""
+}
+# busy_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
+# shellcheck disable=SC2329 # called through by_turns
+busy_start() {
+  local n=$1 kind=$2 p from=0 used=0 cores=0 id held start rows="$work/busy-$1.tsv" heard="$work/busy-$1-heard.tsv"
+  front
+  data_dir="$work/busy-$n/data"
+  mkdir -p "$data_dir"
+  cp "$work/busy-config.toml" "$data_dir/config.toml"
+  if ! start_app "busy-$n" "$(busy_scenario "$n")$busy_keys"; then
+    say "#   start $n, $kind the busy programs: the rig build's driver did not answer in 60 s"
+    stop
+    return
+  fi
+  if [ "$kind" = with ]; then
+    for p in 1 2 3; do
+      yes > /dev/null &
+      busy_pids="$busy_pids $!"
+    done
+    from=$(now_ms)
+  fi
+  until_n 90 sense_traced
+  until_n 20 busy_done || say "#   start $n, $kind the busy programs: not $SENSE_DICTATIONS dictations done"
+  if [ "$kind" = with ]; then
+    used=$(busy_used)
+    cores=$((${used:-0} * 1000 / ($(now_ms) - from)))
+    for p in $busy_pids; do kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; done
+    busy_pids=""
+  fi
+  sql "SELECT m.duration_us || char(9) || c.duration_us / 1000 FROM trace t JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start' JOIN span c ON c.trace_id = t.id AND c.name = 'capture' WHERE t.kind = 'dictation' AND coalesce(json_extract(m.fields, '\$.no_audio'), 0) = 0 ORDER BY t.started_ms" > "$rows"
+  : > "$heard"
+  for id in $(sql "SELECT id FROM dictations WHERE state = 'done' ORDER BY started_ms"); do
+    python3 "$root/scripts/rig-tone.py" read "$data_dir/history/audio/$id.wav" >> "$heard" 2>> "$work/busy-tone.txt"
+  done
+  stop
+  if [ "$(grep -c . "$rows")" != "$SENSE_DICTATIONS" ] || [ "$(grep -c . "$heard")" != "$SENSE_DICTATIONS" ]; then
+    say "#   start $n, $kind the busy programs: not $SENSE_DICTATIONS dictations with sound; left out"
+    return
+  fi
+  paste "$rows" "$heard" | awk -v s="$kind" -v n="$n" -v c="$cores" '{ print s "\t" n "\t" (NR == 1 ? "first" : "later") "\t" $0 "\t" c }' >> "$sense_starts"
+}
+if [ "$busy_only" = 1 ]; then
+  sense_starts="$work/busy-starts.tsv"
+  : > "$sense_starts"
+  busy_keys=""
+  for i in $(seq 0 $((SENSE_DICTATIONS - 1))); do
+    busy_keys="$busy_keys
+[[keys]]
+at_ms = $((20000 + 5000 * i))
+hold_ms = 2000"
+  done
+  # The rig writes its first config with its stand-ins, and keeps one that is there: made once, then changed.
+  data_dir="$work/busy-0/data"
+  if start_fixture && start_app busy-0 "$(busy_scenario 0)
+[[keys]]
+at_ms = 3600000
+hold_ms = 1000"; then
+    stop
+    sed -e 's/^sounds = true$/sounds = false/' -e 's/^mute_while_dictating = true$/mute_while_dictating = false/' \
+      "$data_dir/config.toml" > "$work/busy-config.toml"
+    if grep -qx 'sounds = false' "$work/busy-config.toml" && grep -qx 'mute_while_dictating = false' "$work/busy-config.toml"; then
+      by_turns busy_start
+    else
+      say "#   the app's sounds or its muting could not be turned off; nothing was measured"
+    fi
+  else
+    stop
+    say "#   no fixture or no first start of the app; nothing was measured"
+  fi
+  report_check busy_mac_loses_no_dictation busy_starts_verdict "$sense_starts"
+  grep -qx "ok busy_mac_loses_no_dictation" "$tap"
   exit
 fi
 
