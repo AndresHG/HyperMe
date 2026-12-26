@@ -263,6 +263,8 @@ fn only_a_plain_chord_is_held_by_the_system() {
 /// two presses stay two. `L` is the listener, `M` macOS, `S` macOS with secure input on.
 #[test]
 fn a_held_chords_press_counts_once() {
+    /// What it is, who told of a press and at which millisecond, and how many presses they were.
+    type Case = (&'static str, &'static [(char, u64)], usize);
     let start = std::time::Instant::now();
     let counted = |reports: &[(char, u64)]| {
         let mut presses = Presses::default();
@@ -280,7 +282,7 @@ fn a_held_chords_press_counts_once() {
             })
             .count()
     };
-    let cases: [(&str, &[(char, u64)], usize); 9] = [
+    let cases: [Case; 9] = [
         ("both at once", &[('L', 0), ('M', 1)], 1),
         ("macOS a moment first", &[('M', 0), ('L', 1)], 1),
         ("the main thread late", &[('L', 0), ('M', 5_000)], 1),

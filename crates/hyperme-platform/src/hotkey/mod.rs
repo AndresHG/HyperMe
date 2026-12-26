@@ -288,9 +288,10 @@ pub struct HeldPress {
 /// press is dropped. They are matched one to one, so two quick presses stay two.
 ///
 /// The listener has a thread of its own and tells at once; macOS tells on the main thread, which
-/// may be busy. So a press the listener told of waits for macOS's report however late it comes. It
-/// may never come (Fn was held too, or another app holds the chord alone), and must then not take
-/// the report of a later press the listener cannot hear, which is what the two limits are for.
+/// may be busy. So a press the listener told of waits a long time for macOS's report. It may never
+/// come (Fn was held too, or another app holds the chord alone). The two limits keep such a press
+/// from taking the report of a later one the listener cannot hear, except within them: that later
+/// press is then lost once, and the next one counts.
 #[derive(Debug, Default)]
 pub struct Presses {
     /// Presses the listener told of and macOS has not, oldest first.
@@ -303,7 +304,8 @@ impl Presses {
     /// How long after macOS's report the listener may still tell of the same press: two threads
     /// that were told at the same time.
     const LISTENER_LATE: Duration = Duration::from_millis(200);
-    /// How long a press waits for macOS's report: longer than any main thread is busy.
+    /// How long a press waits for macOS's report: longer than a main thread is normally
+    /// busy.
     const MACOS_LATE: Duration = Duration::from_secs(60);
     /// The same when the report comes with secure input on: the listener hears nothing then, so
     /// the report is most likely of a press of its own. The one press this counts twice is made in a
