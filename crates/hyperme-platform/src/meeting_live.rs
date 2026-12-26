@@ -509,11 +509,12 @@ impl<R: MeetingReader> LiveText<R> {
                 () = self.hangs(&path, side) => "it hangs",
             };
             tracing::warn!("live text: a side is not read: {why}");
-            let mut state = self.state();
-            if !state.fails.contains(&side) {
-                state.fails.push(side);
+            {
+                let mut state = self.state();
+                if !state.fails.contains(&side) {
+                    state.fails.push(side);
+                }
             }
-            drop(state);
             self.changed.send_replace(());
             if settled {
                 wait = first;
