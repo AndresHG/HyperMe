@@ -179,16 +179,20 @@ async fn a_stop_ends_the_whole_group() {
     assert!(!folder.0.join("run.json").exists());
 }
 
-/// Ended. macOS tells nothing more of a process then; Linux does until it is waited for, with a `Z`
-/// after the name in brackets.
 fn gone(pid: libc::pid_t) -> bool {
+    Leftover::of(pid).is_none()
+}
+
+/// Gone, or on Linux ended and not waited for yet: the system still tells of it then, with a `Z`
+/// after the name in brackets.
+fn ended(pid: libc::pid_t) -> bool {
     #[cfg(target_os = "linux")]
     if std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .is_ok_and(|stat| stat.rsplit(") ").next().is_some_and(|s| s.starts_with('Z')))
     {
         return true;
     }
-    Leftover::of(pid).is_none()
+    gone(pid)
 }
 
 /// AC-47: so does the time limit, and one that ends when asked is not waited for.
@@ -238,7 +242,7 @@ async fn a_stop_is_heard_while_a_call_is_decided() {
     stop.send(Say::Stop).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     // `sleep 1` may hold the shell's end back, but it is of the group too.
-    assert!(gone(group), "ended before the call is decided");
+    assert!(ended(group), "ended before the call is decided");
     assert_eq!(run.await.unwrap(), Some(Action::Stopped));
 }
 
