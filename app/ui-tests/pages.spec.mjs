@@ -10371,6 +10371,8 @@ test('meeting-too-long', async ({ page }) => {
   await refreshMeeting(page, { button: [groq, { ...claude, name: 'Anthropic (api.other.example)' }] });
   await expect(page.locator('.make-notes button')).toHaveText(['Make notes with Groq', 'Try again with Anthropic (api.other.example)']);
 
+  await refreshMeeting(page, { button: [claude], steps: [read, { ...notes, state: 'too_long', older: true }] });
+  await expect(page.locator('.make-notes button')).toHaveText(['Make notes with Anthropic']);
   await refreshMeeting(page, { button: [], steps: [read, { ...notes, state: 'too_long' }] });
   await expect(steps).toContainText('To use another service here, choose it in Settings');
   await refreshMeeting(page, { only_here: true });
