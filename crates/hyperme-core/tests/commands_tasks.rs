@@ -421,6 +421,30 @@ async fn undo_reverses_an_update_and_a_finish() {
     assert_eq!(task(&store, insurer).await.status, Status::Open);
 }
 
+/// AC-7a (R-15): undoing an update that added its blocker removes that new task and no other.
+#[tokio::test]
+async fn undo_of_an_update_removes_only_the_blocker_it_added() {
+    let store = MemoryTaskStore::default();
+    let report = add(&store, "Write the report").await;
+    add(&store, "Book the room").await;
+    let update = Plan {
+        change: Change::Update {
+            task: Pick::Task(report),
+            update: TaskUpdate::default(),
+            after: Some(Pick::New("Ask for the budget".to_owned())),
+        },
+        questions: vec![],
+    };
+
+    let applied = apply(&store, update).await;
+    assert_eq!(titles(&store).await.len(), 3);
+    assert_eq!(task(&store, report).await.blocked_by.len(), 1);
+
+    task_actions::undo(applied.undo, &store).await.unwrap();
+    assert_eq!(titles(&store).await, ["Write the report", "Book the room"]);
+    assert!(task(&store, report).await.blocked_by.is_empty());
+}
+
 /// AC-10a (spec 27 AC-10, R-22): offline, the spoken words become the title, marked to check the
 /// date.
 #[tokio::test]

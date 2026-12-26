@@ -4,9 +4,8 @@ The documents a session or a contributor may need, with what each is for. Paths 
 repository root. `CLAUDE.md` names the few to read first; add a new document here, not there.
 Numbers from measurements are in `docs/results/`.
 
-- `docs/VISION.md`: where HyperMe is going: a personal assistant for the workday, its three
-  pillars (proactive, voice first, learning over time), the knowledge base as 0.6 before 1.0, and
-  the direction past it (owner's interview, 22 December 2026)
+- `docs/VISION.md`: where HyperMe is going: a personal assistant for the workday, the
+  knowledge base as 0.6 before 1.0, and the direction past it (owner's interview, 22 December 2026)
 - `docs/PRD.md`: what HyperMe is, why and for whom; users, features and priority, non-goals,
   success, and the single list of open questions. The source of truth for scope
 - `docs/SPEC.md`: requirements, architecture, budgets and safety rules

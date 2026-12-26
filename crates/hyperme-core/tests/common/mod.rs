@@ -385,6 +385,8 @@ pub struct FakeHistory {
     /// How long the first append of a dictation holds its thread, and each one after it (#1485):
     /// a disk that does not answer, and one slower than the sound.
     pub append_blocks: (Duration, Duration),
+    /// The samples appended to all dictations, the discarded ones too.
+    pub appended: Arc<Mutex<usize>>,
 }
 
 impl FakeHistory {
@@ -398,6 +400,7 @@ impl FakeHistory {
             broken: false,
             cancel_fails: false,
             append_blocks: Default::default(),
+            appended: Arc::default(),
         }
     }
 
@@ -447,6 +450,7 @@ impl History for FakeHistory {
             .get_mut(&id)
             .unwrap()
             .extend_from_slice(pcm);
+        *self.appended.lock().unwrap() += pcm.len();
         Ok(())
     }
 

@@ -105,6 +105,8 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
   second account's in blue). A selected event has a ring inside its edge; Join is the block's
   colours in reverse. A task with a due time is a chip at
   its time: the task circle and title, no fill, `--color-separator` outline, 24 pt high.
+  An item cut at the window's lower edge with less than one line showing has its colour or outline
+  and no words. With the window at 24:00, where no scroll shows more, its words stay, cut at the edge.
 - Now line: 2 pt `--color-red` across today's column, a 8 pt dot at its left end (Google uses red;
   red is the system's, `--color-red`). Only in today's column.
 - The hour window (R-3a to R-3e, D-10): nothing scrolls. A thin row above the hours holds **↑**

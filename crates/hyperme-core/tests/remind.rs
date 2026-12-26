@@ -165,6 +165,8 @@ fn a_night_or_morning_hour_that_could_be_two_is_not_guessed() {
             ("tonight at 11", "26 23:00"),
             ("a las 9 y media de la noche", "26 21:30"),
             ("this evening at 6", "26 18:00"),
+            // The first hour a night has.
+            ("this evening at 5", "26 17:00"),
             ("tonight at 20:30", "26 20:30"),
             ("a la 1 de la tarde", "26 13:00"),
             ("a las 12 de la tarde", "26 12:00"),
@@ -251,7 +253,8 @@ fn a_day_with_no_hour_is_at_the_hour_of_settings() {
 /// guessed.
 #[test]
 fn a_past_time_and_other_words_are_refused() {
-    for words in ["today", "hoy a las 9", "today at 1"] {
+    // "today at 14:00" is this very moment, too late to come back at.
+    for words in ["today", "hoy a las 9", "today at 1", "today at 14:00"] {
         assert_eq!(read_at(TWO, words), Err(NoReminder::Past), "{words}");
     }
     for words in [

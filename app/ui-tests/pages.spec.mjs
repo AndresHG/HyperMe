@@ -4860,28 +4860,29 @@ test('pill-voice-rate', async ({ page }) => {
     window.cancelAnimationFrame = (n) => { waiting.delete(n); };
   });
   await open(page, 'pill.html', { width: 120, height: 32 });
-  // Every redraw clears the canvas first: count the clears against the frames the page got in the
-  // same time. Once a frame means a redraw in at least 90% of them.
-  const draws = (ms) => page.evaluate((ms) => new Promise((r) => {
+  // Every redraw clears the canvas first: count the clears in the next `count` frames, however long
+  // the machine takes for them. Once a frame means a redraw in at least 90% of them.
+  const draws = (count) => page.evaluate((count) => new Promise((r) => {
     const ctx = document.querySelector('#pill canvas').getContext('2d');
-    let n = 0, frames = 0, on = true;
+    let n = 0, frames = 0;
     const clear = ctx.clearRect;
     ctx.clearRect = function (...a) { n++; return clear.apply(this, a); };
-    const tick = () => { if (on) { frames++; requestAnimationFrame(tick); } };
+    const tick = () => {
+      if (++frames < count) return requestAnimationFrame(tick);
+      ctx.clearRect = clear;
+      r(n);
+    };
     requestAnimationFrame(tick);
-    setTimeout(() => { on = false; ctx.clearRect = clear; r({ n, frames }); }, ms);
-  }), ms);
-  const onceAFrame = ({ n, frames }) => { expect(frames).toBeGreaterThan(5); expect(n).toBeGreaterThanOrEqual(Math.floor(0.9 * frames)); };
+  }), count);
+  const onceAFrame = async (count) => expect(await draws(count)).toBeGreaterThanOrEqual(Math.floor(0.9 * count));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
   await page.evaluate(() => { for (let i = 0; i < 20; i++) setTimeout(() => window.__mockEmit('level', (i % 5) / 5), i * 50); });
-  onceAFrame(await draws(1000));
+  await onceAFrame(60);
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'working', label: '', hide_after_ms: null, retry: false }));
-  onceAFrame(await draws(500));
+  await onceAFrame(30);
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted', hide_after_ms: null, retry: false }));
-  await page.waitForTimeout(100);
-  const still = await draws(500);
-  expect(still.frames).toBeGreaterThan(5);
-  expect(still.n).toBe(0);
+  await draws(12);
+  expect(await draws(30)).toBe(0);
   // A screen of another resolution: the next recording sizes the canvas for it.
   await page.evaluate(() => Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true }));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
@@ -7734,7 +7735,7 @@ for (const view of ['week', 'day']) {
         for (const el of parts) {
           const r = el.getBoundingClientRect();
           let c = { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 };
-          for (let a = el.parentElement; !a.matches('.column, .cells'); a = a.parentElement) {
+          for (let a = el.parentElement; !a.matches('.frame'); a = a.parentElement) {
             if (getComputedStyle(a).overflow === 'visible') continue;
             const b = a.getBoundingClientRect();
             c = { left: Math.max(c.left, b.left), top: Math.max(c.top, b.top), right: Math.min(c.right, b.right), bottom: Math.min(c.bottom, b.bottom) };
@@ -7747,6 +7748,40 @@ for (const view of ['week', 'day']) {
       });
       expect(cut, `at ${width}`).toEqual([]);
       expect(whole, `at ${width}`).toBeGreaterThan(0);
+      expect((await wordFaults(page)).sliced, `at ${width}`).toEqual([]);
+    }
+  });
+}
+
+// #1363 AC-4: the window ends at 24:00 and no scroll goes past it, so what is late in the evening
+// keeps its words and a task its circle there, even where the edge cuts them.
+for (const view of ['week', 'day']) {
+  test(`calendar-look-late-${view}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        const like = window.__fixtureCalendar({ from: '2026-11-23', to: '2026-11-30' }).days.flatMap((d) => d.timed).find((t) => t.event);
+        // An event and a task at each time: side by side in Day, each on a day of its own in Week.
+        const day = range.days.length === 1;
+        for (const d of range.days) d.timed = [];
+        [1410, 1425].forEach((start, i) => {
+          const add = (n, item) => range.days[day ? 0 : 2 * i + n].timed.push({ ...item, start, column: day ? 2 * i + n : 0, columns: day ? 4 : 1, past: false });
+          add(0, { ...like, event: { ...like.event, key: `google:work/late-${start}`, title: 'Call' }, end: 1440 });
+          add(1, { event: null, task: { id: start, title: 'Send', marks: [], reply: false }, end: start + 30 });
+        });
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    for (const [width, height] of [[1100, 800], [900, 600], [720, 480]]) {
+      await open(page, 'home.html#calendar', { width, height });
+      await page.locator('.edge.later .note button').first().click();
+      const later = page.getByRole('button', { name: 'Later hours' });
+      while (await later.isEnabled()) await later.click();
+      const titles = page.locator(':is(.block, .chip) .title');
+      await expect(titles).toHaveCount(4);
+      for (const title of await titles.all()) await expect(title).toBeVisible();
+      for (const check of await page.locator('.chip .check').all()) await expect(check).toBeVisible();
     }
   });
 }
@@ -7766,6 +7801,9 @@ test('calendar-look-header', async ({ page }) => {
     await expect(page.locator('#calendar-status')).toContainText('Calendar may be out of date');
     const row = await middle('#page-calendar h1');
     for (const s of ['#calendar-today', '#calendar-view']) expect(Math.abs((await middle(s)) - row), `${s} at ${width}`).toBeLessThan(4);
+    // The title keeps the place it has on the other pages.
+    const top = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top);
+    expect(await top('#page-calendar h1'), `title at ${width}`).toBe(await top('#page-calendar'));
     const lead = await middle('#page-calendar .lead');
     if (one) expect(Math.abs(lead - row), `range at ${width}`).toBeLessThan(6);
     else expect(lead).toBeGreaterThan(row + 16);
@@ -7794,6 +7832,41 @@ test('calendar-look-hours-start-higher', async ({ page }) => {
   expect(dot).toBeGreaterThanOrEqual(column);
 });
 
+// #1363 AC-4: what is drawn of the words, on whatever page is open. `sliced`: a title cut through its
+// letters by the hours' edge. `missing`: one left out where it fits. `dots`: a title too narrow for its first letter and the whole "…".
+// `broken`: a title of one line that ends at a word with room left. `more`: a "+N more" of two lines.
+const wordFaults = (page) =>
+  page.evaluate(() => {
+    const faults = { missing: [], sliced: [], dots: [], broken: [], more: [] };
+    const grid = document.querySelector('.frame .grid').getBoundingClientRect();
+    const width = (el, text) => {
+      const probe = document.createElement('span');
+      probe.textContent = text;
+      probe.style.cssText = 'position:absolute;white-space:pre';
+      probe.style.font = getComputedStyle(el).font;
+      document.body.append(probe);
+      const w = probe.getBoundingClientRect().width;
+      probe.remove();
+      return w;
+    };
+    for (const el of document.querySelectorAll('#page-calendar :is(.block, .chip, .allday, .todo) .title')) {
+      const [r, style, text] = [el.getBoundingClientRect(), getComputedStyle(el), el.textContent];
+      if (style.visibility === 'hidden') {
+        // Left out only where less than its line shows.
+        if (el.closest('.block, .chip').getBoundingClientRect().height >= parseFloat(style.lineHeight) + 2) faults.missing.push(text);
+        continue;
+      }
+      if (el.closest('.grid') && (r.top < grid.top - 0.5 || r.bottom > grid.bottom + 0.5)) faults.sliced.push(text);
+      if (r.width + 0.5 < Math.min(width(el, text), width(el, `${text[0]}…`))) faults.dots.push(`${text}: ${r.width}`);
+      // Only `nowrap` cuts a single line at the letter; a clamped one goes back to the word.
+      const lines = Math.round(r.height / parseFloat(style.lineHeight));
+      if (lines === 1 && style.whiteSpace !== 'nowrap' && width(el, text) > r.width) faults.broken.push(text);
+    }
+    for (const el of document.querySelectorAll('.week .more')) if (el.getBoundingClientRect().height > 20) faults.more.push(el.textContent);
+    return faults;
+  });
+const NO_FAULTS = { missing: [], sliced: [], dots: [], broken: [], more: [] };
+
 // #1363: the images for the design pass that no other test takes: a selected event, one account,
 // and the other two window sizes.
 for (const [name, size, view, act] of [
@@ -7810,6 +7883,9 @@ for (const [name, size, view, act] of [
     await open(page, 'home.html#calendar', { width: size[0], height: size[1] });
     await expect(page.locator('.block')).not.toHaveCount(0);
     await act?.(page);
+    expect(await wordFaults(page)).toEqual(NO_FAULTS);
+    // A task's title can always be read, however narrow its chip.
+    for (const chip of await page.locator('.chip, .week .todo').all()) expect(await chip.getAttribute('title')).toContain((await chip.locator('.title').textContent()) || '?');
     await expect(page).toHaveScreenshot(`calendar-look-${name}.png`);
     expect(await layoutProblems(page)).toEqual([]);
   });
@@ -8666,6 +8742,17 @@ test('connector-google-sync-off-smallest', async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 480 });
   await account.getByRole('link', { name: 'See Tools' }).click();
   await expect(toolRow(account, 'search_threads').locator('.sync-off')).toBeInViewport({ ratio: 1 });
+  // Each menu shows its whole choice: none is narrower than it would be with room to spare.
+  for (const menu of await account.locator('.tool select').all()) {
+    const [now, whole] = await menu.evaluate((el) => {
+      const now = el.offsetWidth;
+      el.style.flexShrink = '0';
+      const whole = el.offsetWidth;
+      el.style.flexShrink = '';
+      return [now, whole];
+    });
+    expect(now, await menu.getAttribute('aria-label')).toBe(whole);
+  }
   await expect(page).toHaveScreenshot('connector-google-sync-off-smallest.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });

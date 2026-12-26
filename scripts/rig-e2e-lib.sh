@@ -4326,6 +4326,29 @@ web_tab_shown() {
 }
 web_sheet_shown() { [ "$(sheet_drawn)" = true ]; }
 web_sheet_gone() { [ "$(sheet_drawn)" = false ]; }
+# web_sheet_moved <marks before>: since then the app closed the web sheet because Hyper moved: the
+# screen's usable area changed (R-9), and `native_bubble::place` closes the web sheet then, not the
+# native panel.
+web_sheet_moved() { tail -n +$(($1 + 1)) "$work/perf.log" 2> /dev/null | grep '^closed Moved' > /dev/null; }
+web_sheet_shown_or_moved() { web_sheet_shown || web_sheet_moved "$1"; }
+# web_sheet_open: a click on Hyper opens the web sheet and it stays. The usable area changes in the
+# first seconds of a start, and closed the sheet about 0.5 s after the click (issue 1595), so a
+# sheet the app says it closed for that is clicked again, twice at most. One that never came, with
+# no such mark, fails at the first click.
+web_sheet_open() {
+  local from _
+  for _ in 1 2 3; do
+    from=$(perf_lines)
+    rig_post /rig/bubble-click > /dev/null
+    until_n 10 web_sheet_shown_or_moved "$from" || return 1
+    if ! until_n 2 web_sheet_moved "$from"; then
+      web_sheet_shown
+      return
+    fi
+    say "#   the screen changed after the click and closed the web sheet (R-9): clicked again"
+  done
+  return 1
+}
 # Spec 391 R-14, R-17 (start `websheet`: the panel seed with the web sheet, the way back): a click on
 # Hyper opens the web sheet, and no native panel (spec 1049 R-17a); Today shown (its new items seen), then
 # Waiting shown again lists `work`'s calendar OK (home_waiting; read 1.5 s after the click, past
@@ -4336,9 +4359,11 @@ web_sheet_keeps_its_tab_and_waiting() {
   local t=web_sheet_keeps_its_tab_and_waiting why rows="" shown=""
   mkdir -p "$work/panel"
   if why=$(panel_seed_ready); then
-    rig_post /rig/bubble-click > /dev/null
-    if ! until_n 10 web_sheet_shown; then
-      why="no web sheet 10 s after a click on Hyper"
+    if ! web_sheet_open; then
+      why="no web sheet after a click on Hyper"
+      pill_view_now > "$work/panel/$t-view.json"
+      shot pill "$t-failed"
+      cp "$work/perf.log" "$work/panel/$t-perf.log" 2> /dev/null
     elif [ -z "${RIG_READER:-}" ]; then
       why="no accessibility reader (RIG_READER is not set), so a second panel would not be seen"
     elif panel_read; then
@@ -6052,8 +6077,7 @@ panel_after_an_update_from_0_3_4() {
         else
           until_n 30 hyper_is_at "$saved"
           back=$(hyper_at)
-          rig_post /rig/bubble-click > /dev/null
-          until_n 10 web_sheet_shown
+          web_sheet_open
           web=$(sheet_drawn)
           sleep 1
           if panel_read; then native=yes; fi

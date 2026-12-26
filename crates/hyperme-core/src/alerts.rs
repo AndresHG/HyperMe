@@ -172,6 +172,19 @@ pub fn is_about(meeting: &Meeting, key: &str) -> bool {
     key == join_key(meeting) || minutes().is_some_and(|m| key == calendar_key(meeting, m))
 }
 
+/// Whether `key` is a moment of a meeting of `account`, whatever its state.
+pub fn is_of_account(account: &str, key: &str) -> bool {
+    let Some((_, moment)) = key.strip_prefix("meeting:").and_then(|k| k.split_once(':')) else {
+        return false;
+    };
+    let of = match moment.strip_prefix("calendar:") {
+        Some(rest) => rest.split_once(':').map(|(_, of)| of),
+        None => moment.strip_prefix("join:"),
+    };
+    of.and_then(|of| of.strip_prefix(account))
+        .is_some_and(|event| event.starts_with(':'))
+}
+
 /// When a to-do is due, at its local hour in `zone` (R-15).
 pub fn due_at(task: &Task, zone: &dyn Zone) -> Option<UtcDateTime> {
     let due = task.due?;
