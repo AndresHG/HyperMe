@@ -9,6 +9,7 @@ use hyperme_core::geometry::{self, Edge, Place, Point, Rect};
 use serde::{Deserialize, Serialize};
 
 /// The file in the app's data folder that holds the saved places.
+#[cfg(target_os = "macos")]
 pub const FILE: &str = "bubble-place.json";
 
 /// A screen arrangement: the screens' full frames, in order, rounded to the point. Two

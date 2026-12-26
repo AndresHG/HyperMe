@@ -1246,7 +1246,8 @@ test('history-new-dictation-in-a-scroll', async ({ page }) => {
 for (const [rows, words, sign] of [['shorter', NARROW, -1], ['taller', WIDE, 1]]) test(`history-end-of-the-list-keeps-place, ${rows} rows`, async ({ page }) => {
   await historyScroller(page, words);
   await page.setViewportSize({ width: 1500, height: 600 });
-  // The rows in view in each frame, from the jump until the scroll has stopped.
+  // The rows in view in each frame, from the jump until the scroll has stopped and is corrected,
+  // however long that takes: on a slow Mac it was over 700 ms (#1604).
   const frames = await page.evaluate(async () => {
     const main = document.querySelector('main');
     const view = main.getBoundingClientRect();
@@ -1254,7 +1255,7 @@ for (const [rows, words, sign] of [['shorter', NARROW, -1], ['taller', WIDE, 1]]
     window.__writes.length = 0;
     main.scrollBy(0, main.scrollHeight);
     const frames = [];
-    for (const end = performance.now() + 700; performance.now() < end; ) {
+    for (const end = performance.now() + 15000; performance.now() < end && frames.at(-1)?.to === undefined; ) {
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
       const rows = [...document.querySelectorAll('#list .row')].map((r) => [r.dataset.id, r.getBoundingClientRect()]);
       const last = rows.find(([id]) => id === '1')?.[1];
@@ -8768,8 +8769,10 @@ test('pill-deep-ask', async ({ page }) => {
   await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
   await expect(panel.locator('.option').first()).toBeFocused();
   // WebKit gives a clicked button no keyboard: after the redraw what is typed goes to the field again.
+  // Only on the Mac, where the app runs: on Linux the click does, so it is taken away there.
   await panel.locator('.option').first().evaluate((o) => o.blur());
   await panel.locator('.option').first().click();
+  if (process.platform === 'linux') await panel.locator('.option').first().evaluate((o) => o.blur());
   await emit(asks(5, { held: true, question: several }));
   await page.keyboard.type('also');
   await expect(panel.getByLabel('Your answer')).toHaveValue('also');
