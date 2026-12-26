@@ -96,7 +96,12 @@
       // The one that lost it is where the user is: nothing scrolls (a text area given its focus back
       // would scroll to the end of its selection). `last` is brought into view, as before.
       for (const [el, preventScroll] of [[lost, true], [last, false]] as const) {
-        if (el instanceof HTMLElement && el.isConnected && box.contains(el)) el.focus({ preventScroll });
+        if (!(el instanceof HTMLElement) || !el.isConnected || !box.contains(el)) continue;
+        // A control turned off under the user, as Play when a meeting is recorded: the sheet itself has
+        // the focus, since the key meant for that control would press any other one (#1293).
+        const to: HTMLElement = el.matches(':disabled') ? box : el;
+        if (to === box) box.tabIndex = -1;
+        to.focus({ preventScroll });
         if (box.contains(document.activeElement)) return;
       }
       controls()[0]?.focus();
@@ -127,7 +132,11 @@
 
 <svelte:document
   onfocusin={(e) => {
-    if (box && e.target instanceof HTMLElement && box.contains(e.target)) last = e.target;
+    if (!box || !(e.target instanceof HTMLElement) || e.target === box) return;
+    // The sheet can have the focus only until something else does, or a click on its text would give it
+    // the focus. Not on `blur`: another app in front is one too, and WebKit would drop the focus.
+    box.removeAttribute('tabindex');
+    if (box.contains(e.target)) last = e.target;
   }}
   onfocusout={fell}
 />
@@ -154,6 +163,7 @@
     height: clamp(420px, calc(100vh - var(--title-bar-height) - 2 * var(--space-8)), 760px);
     border-radius: var(--radius-sheet); overflow: hidden; box-shadow: var(--shadow-sheet); background: var(--color-content-bg);
   }
+  .sheet:focus { outline: none; }
   .sheet.medium { width: min(600px, calc(100vw - 2 * var(--space-8))); height: auto; max-height: calc(100vh - var(--title-bar-height) - 2 * var(--space-8)); overflow-y: auto; padding: var(--space-5); }
   .sheet.alert { width: min(420px, calc(100vw - 2 * var(--space-8))); height: auto; padding: var(--space-5); }
 </style>

@@ -9780,10 +9780,32 @@ test('meetings-hold-the-player', async ({ page }) => {
   // The key that has just played it: the focus was on the button when the recording began.
   await meetingIs('recording');
   await expect(play).toHaveAttribute('aria-label', 'Play');
+  // The focus leaves Play, which is off, and no other button takes it: the first one is Delete, and
+  // the same key would press it and close the details.
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent.trim());
+  await expect.poll(focused).toBe('Dictation details');
+  // Another app comes to the front and leaves again: the window tells the element that has the focus.
+  await page.evaluate(() => document.activeElement.dispatchEvent(new FocusEvent('blur')));
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50))));
+  expect(await focused()).toBe('Dictation details');
   await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
+  await expect(details).toBeVisible();
+  // Settings opens over the details and closes: the keys press nothing then either.
+  await page.keyboard.press('Meta+,');
+  await expect(page.locator('.settings')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.settings')).toHaveCount(0);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50))));
+  expect(await focused()).not.toBe('Delete');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(details.locator('.clock')).toHaveText('0:00 / 0:12');
   await expect(play).toHaveAttribute('aria-label', 'Play');
+  // From there Tab goes on in the sheet.
+  await page.keyboard.press('Tab');
+  await expect(details.getByRole('button', { name: 'Delete' })).toBeFocused();
 });
 
 // R-22: with Meetings off, as before macOS 26, Home asks nothing about meetings and plays.
