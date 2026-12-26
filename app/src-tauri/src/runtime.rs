@@ -1274,9 +1274,10 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 let mut shared = lock(&app);
                 shared.question_card = false;
                 shared.panel.card_message = None;
-                shared.command_pending.take()
+                let waited = shared.command_pending.take();
+                pending_leaves(&app, &mut shared, waited)
             };
-            if let Some((step, _)) = pending {
+            if let Some(step) = pending {
                 crate::voice_commands::dropped(&app, step);
             }
             hyperme_core::traits::FieldWatcher::stop(field_watcher());
@@ -3706,8 +3707,12 @@ pub fn set_command(
     step: crate::voice_commands::Step,
     card: Option<pill::CommandView>,
 ) {
-    let earlier = lock(app).command_pending.replace((step, card));
-    if let Some((earlier, _)) = earlier {
+    let earlier = {
+        let mut shared = lock(app);
+        let earlier = shared.command_pending.replace((step, card));
+        pending_leaves(app, &mut shared, earlier)
+    };
+    if let Some(earlier) = earlier {
         crate::voice_commands::dropped(app, earlier);
     }
 }
@@ -3805,7 +3810,10 @@ fn arm_command_card(
             }
         };
         let own_writing = writing_shown(&shared);
-        let kind = result.and(shared.view.as_ref().map(|v| v.kind));
+        // While Undo is offered, one shown again is parked too, not only a write's result (#1583).
+        let undo = shared.view.as_ref().is_some_and(|v| v.undo.is_some());
+        let kind = shared.view.as_ref().map(|v| v.kind);
+        let kind = kind.filter(|_| result.is_some() || undo);
         view = match pill::on_ready(view, shared.busy, kind, own_writing) {
             pill::Ready::Show(view) => view,
             pill::Ready::Park(parked) => {
@@ -3839,12 +3847,13 @@ fn arm_command_card(
             }
             return;
         }
-        if shared.view.as_ref().is_some_and(|v| v.undo.is_some()) {
+        if undo {
             // #1583: nor does an earlier command's card take the place of Undo; it shows once the
             // notice is over ([`command_after_undo`]). A newer one takes this one's place.
             let earlier = shared.command_pending.replace((step, Some(view)));
+            let earlier = pending_leaves(app, &mut shared, earlier);
             drop(shared);
-            if let Some((step, _)) = earlier {
+            if let Some(step) = earlier {
                 crate::voice_commands::dropped(app, step);
             }
             return;
@@ -3879,6 +3888,18 @@ fn arm_command_card(
     if done {
         watch_done_card(app, serial);
     }
+}
+
+/// A command that waited leaves before its card showed: a Draft it holds is parked, as when its
+/// card is replaced (#1583; spec 507 R-45). Returns the step to drop, with the lock let go.
+fn pending_leaves(
+    app: &AppHandle,
+    shared: &mut Shared,
+    waited: Option<(crate::voice_commands::Step, Option<pill::CommandView>)>,
+) -> Option<crate::voice_commands::Step> {
+    let (step, card) = waited?;
+    let draft = card.filter(|view| view.draft.is_some());
+    leaves(app, shared, step, draft, false)
 }
 
 /// Shows the command's card that waited for a cancelled dictation's Undo (#1583), once no

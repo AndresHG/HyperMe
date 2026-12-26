@@ -1632,16 +1632,27 @@ mod tests {
     fn a_commands_card_waits_until_undo_is_over() {
         let runtime = include_str!("runtime.rs");
         let arm = body(runtime, "fn arm_command_card(");
-        let waits = arm.find("|v| v.undo.is_some()").expect("Undo is asked");
+        // A Draft is parked, whether a write's result or shown again; any other card waits.
+        assert!(arm.contains("filter(|_| result.is_some() || undo)"));
+        let waits = arm.find("if undo {").expect("Undo is asked");
         assert!(arm.find("if shared.busy").unwrap() < waits);
         assert!(waits < arm.find("command.arm(step)").unwrap());
         assert!(arm[waits..].contains("command_pending.replace((step, Some(view)))"));
+        // Dropped by a new dictation or a newer command, it leaves its Draft parked.
+        assert!(arm[waits..].contains("pending_leaves(app, &mut shared, earlier)"));
+        assert!(body(runtime, "pub fn set_command(").contains("pending_leaves("));
+        let recording = &runtime[runtime
+            .find("if status == Status::Recording {")
+            .expect("a new dictation")..];
+        let recording = &recording[..recording.find("FieldWatcher::stop").unwrap()];
+        assert!(recording.contains("pending_leaves(&app, &mut shared, waited)"));
+        assert!(body(runtime, "fn pending_leaves(").contains("leaves(app, shared, step, "));
         let after = body(runtime, "fn command_after_undo(");
         let dictating = after.find("if shared.busy").expect("a dictation");
         assert!(dictating < after.find("command_pending.take()").unwrap());
         for (closes, then) in [
             ("fn hide_as(", "pill::panel_freed("),
-            ("fn settle_when(", "rise_held_when_free(app)"),
+            ("fn settle_when(app: &AppHandle", "rise_held_when_free(app)"),
         ] {
             let closes = body(runtime, closes);
             let first = closes.find("command_after_undo(app)").expect("it shows");

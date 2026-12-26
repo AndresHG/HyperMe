@@ -34,7 +34,8 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   3.5 s after the cancel, half a second after the pill, for a click on its last moment. While the pill
   offers it, what comes by itself waits ([#1583](https://github.com/AndresHG/HyperMe/issues/1583)): the
   alerts of to-dos and meetings in `alert_conditions`, the other cards that rise in `holds_rising`, a
-  finished draft in `on_ready`, an earlier command's card in `arm_command_card`; after a click on Undo, until the dictation given back has ended.
+  finished draft in `on_ready`, an earlier command's card in `arm_command_card`; after a click
+  on Undo, until the dictation given back has ended.
 - When the network is stuck for more than 10 s during a dictation, the recording goes on until the
   key is released, and then the pill says "Connection lost" with Retry, all the sound kept, even if
   the network came back meanwhile: he is never cut off in the middle of a sentence. Default and
