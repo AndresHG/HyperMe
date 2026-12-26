@@ -142,6 +142,37 @@ fn figures_are_a_phone_or_a_date() {
     }
 }
 
+/// AC-50b (R-14a): a long string is a key by how often its letters and digits change, also after
+/// a long path; a long name in capitals and small letters is none.
+#[test]
+fn a_key_is_told_by_its_look() {
+    let few_changes = "abcd1234".repeat(4);
+    let in_a_path = "docs/guides/signing/".repeat(6) + "1f8a2c4e-77b0-4d1e-9c3a-5b6d7e8f9a0b";
+    for (text, key) in [
+        (few_changes.as_str(), true),
+        (in_a_path.as_str(), true),
+        ("aBcDeFgHiJkLmNabcdefghijklmnopqr", true),
+        ("HeaderNameParserConfigurationFor", false),
+    ] {
+        let sent = Outgoing::new(&Value::from(text)).expect("readable");
+        assert_eq!(!sent.random().is_empty(), key, "{text}");
+    }
+}
+
+/// AC-50b (R-14a): words joined to a key by dashes or lines do not hide it.
+#[test]
+fn a_key_joined_to_words_is_a_key() {
+    let key = "abcd1234".repeat(4);
+    for mark in ["-", "_", "=", "+"] {
+        let words = [
+            "docs", "guides", "signing", "release", "notes", "of", "march",
+        ];
+        let sent = format!("https://example.com/{}{mark}{key}", words.join(mark));
+        let sent = Outgoing::new(&Value::from(sent)).expect("readable");
+        assert_eq!(sent.random(), [&key], "{mark}");
+    }
+}
+
 /// R-14c: 20 MB are kept, and not one byte more.
 #[test]
 fn twenty_megabytes_are_kept() {
