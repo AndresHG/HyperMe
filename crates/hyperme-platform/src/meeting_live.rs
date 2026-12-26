@@ -499,6 +499,8 @@ impl<R: MeetingReader> LiveText<R> {
                 let mut state = self.state();
                 let from = state.from(side, self.reach(side).sure.load(Ordering::Relaxed));
                 state.changing.retain(|line| line.side != side);
+                // Those words are remembered nowhere else until this reading says them.
+                self.reach(side).sure.fetch_min(from, Ordering::Relaxed);
                 from
             };
             let mut settled = false;

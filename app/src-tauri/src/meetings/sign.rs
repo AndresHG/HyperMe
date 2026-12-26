@@ -129,6 +129,9 @@ pub(super) fn words() {
         let words = live.words();
         let words = {
             let mut state = state();
+            if !state.held.is_open() {
+                return;
+            }
             state.held.words = words.clone();
             // Only where there are words now: a question or an explanation stays.
             let drawn = state.drawn.as_mut().filter(|sign| !sign.words().is_empty());

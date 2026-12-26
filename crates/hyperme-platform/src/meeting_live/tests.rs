@@ -55,7 +55,7 @@ fn shown(state: Meeting) -> Shown {
 
 impl<R: MeetingReader + 'static> Call<R> {
     /// A meeting that is recorded, and nobody looks.
-    fn new(name: &str, reader: R) -> Call<R> {
+    async fn new(name: &str, reader: R) -> Call<R> {
         let name = format!("hyperme-live-{name}-{}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);
@@ -69,6 +69,8 @@ impl<R: MeetingReader + 'static> Call<R> {
         live.recorded(Some(&shown(Meeting::Recording)));
         let running = live.clone();
         let task = tokio::spawn(async move { running.run().await });
+        // It sees that a meeting is recorded, as long before anybody clicks.
+        tokio::task::yield_now().await;
         Call {
             dir,
             files,
@@ -122,7 +124,7 @@ const SOON: Duration = Duration::from_secs(2);
 #[tokio::test(start_paused = true)]
 async fn it_has_the_whole_call_also_when_it_is_opened_late() {
     let reader = FakeReader::default();
-    let mut call = Call::new("whole", reader.live());
+    let mut call = Call::new("whole", reader.live()).await;
     let first = reader.learn("We start on Monday").unwrap();
     let yes = reader.learn("That works").unwrap();
     call.records(QUIET, first, 1_000);
@@ -162,7 +164,7 @@ async fn it_has_the_whole_call_also_when_it_is_opened_late() {
 #[tokio::test(start_paused = true)]
 async fn it_reads_only_while_somebody_looks() {
     let reader = FakeReader::default();
-    let mut call = Call::new("looks", reader.live());
+    let mut call = Call::new("looks", reader.live()).await;
     let first = reader.learn("Hello").unwrap();
     call.records(first, QUIET, 1_000);
     call.records(QUIET, QUIET, 1_000);
@@ -202,7 +204,7 @@ async fn it_reads_only_while_somebody_looks() {
 /// somebody who holds the text.
 #[tokio::test(start_paused = true)]
 async fn the_recorder_never_waits_for_it() {
-    let mut call = Call::new("waits", Stuck::default());
+    let mut call = Call::new("waits", Stuck::default()).await;
     call.live.sign(true);
     call.records(QUIET, QUIET, 20_000);
     sleep(SOON).await;
@@ -224,7 +226,7 @@ async fn the_recorder_never_waits_for_it() {
 #[tokio::test(start_paused = true)]
 async fn nothing_said_after_the_hang_up_shows() {
     let reader = FakeReader::default();
-    let mut call = Call::new("hold", reader.live());
+    let mut call = Call::new("hold", reader.live()).await;
     let kept = reader.learn("Goodbye").unwrap();
     let after = reader.learn("At last").unwrap();
     call.records(kept, QUIET, 1_000);
@@ -270,7 +272,7 @@ async fn nothing_said_after_the_hang_up_shows() {
 #[tokio::test(start_paused = true)]
 async fn a_long_sentence_is_whole_after_a_hold() {
     let reader = FakeReader::default();
-    let mut call = Call::new("long", reader.live());
+    let mut call = Call::new("long", reader.live()).await;
     let long = reader.learn("And one more thing").unwrap();
     call.records(long, QUIET, 3_000);
     let whole = [line(Side::Me, 0, "hearing: And one more thing")];
@@ -284,6 +286,15 @@ async fn a_long_sentence_is_whole_after_a_hold() {
     call.files.join_hold().unwrap();
     call.live.recorded(Some(&shown(Meeting::Recording)));
     assert_eq!(call.page(SOON).await, whole);
+
+    // Opened again, two readings fail before one goes well.
+    call.page(KEPT_UP * 2 + SOON).await;
+    assert_eq!(sure(), 48_000);
+    sleep(LEASE * 2).await;
+    reader.reads(Reads::Fails);
+    assert_eq!(call.page(AGAIN.0 + SOON).await, []);
+    reader.reads(Reads::Well);
+    assert_eq!(call.page(AGAIN.0 * 2 + SOON).await, whole);
 }
 
 /// L-7: words that may change give their place to the next ones of their side, and to a settled
@@ -320,7 +331,7 @@ fn the_next_words_take_the_place_of_those_they_overlap() {
 #[tokio::test(start_paused = true)]
 async fn a_side_that_fails_is_opened_again() {
     let reader = FakeReader::default();
-    let mut call = Call::new("fails", reader.live());
+    let mut call = Call::new("fails", reader.live()).await;
     let first = reader.learn("Hello").unwrap();
     call.records(first, QUIET, 1_000);
     call.records(QUIET, QUIET, 1_000);
@@ -372,7 +383,7 @@ impl MeetingReader for Busy {
 async fn a_recognizer_that_does_not_answer_is_asked_again() {
     let reader = FakeReader::default();
     let first = reader.learn("Hello").unwrap();
-    let mut call = Call::new("busy", Busy(reader.live(), AtomicUsize::new(0)));
+    let mut call = Call::new("busy", Busy(reader.live(), AtomicUsize::new(0))).await;
     call.records(first, QUIET, 1_000);
     call.records(QUIET, QUIET, 1_000);
     assert_eq!(call.page(SOON).await, []);
@@ -416,7 +427,7 @@ impl MeetingReader for Stuck {
 #[tokio::test(start_paused = true)]
 async fn a_note_takes_the_place_of_a_line_on_the_sign() {
     let reader = FakeReader::default();
-    let mut call = Call::new("room", reader.live());
+    let mut call = Call::new("room", reader.live()).await;
     let first = reader.learn("Hello").unwrap();
     let second = reader.learn("Good morning").unwrap();
     call.records(first, QUIET, 1_000);
@@ -436,7 +447,7 @@ async fn a_note_takes_the_place_of_a_line_on_the_sign() {
 async fn a_recognizer_that_hangs_has_failed() {
     let reader = Stuck::default();
     let opened = reader.opened.clone();
-    let mut call = Call::new("hangs", reader);
+    let mut call = Call::new("hangs", reader).await;
     call.records(QUIET, QUIET, 20_000);
     call.page(Duration::from_secs(5)).await;
     assert_eq!(call.note(), CATCHING_UP);

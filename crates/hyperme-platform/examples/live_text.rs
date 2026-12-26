@@ -5,7 +5,7 @@
 //!   cargo run --release -p hyperme-platform --example live_text -- es-ES me.wav them.wav 10 5
 //!
 //! The first 10 minutes are there when it is opened, and 5 more are then recorded as the clock goes.
-//! A WAV that is shorter begins again. Add `third` to read one more file at the same time, as when
+//! A WAV that is shorter begins again. Use speech: with music it never counts as caught up. Add `third` to read one more file at the same time, as when
 //! the last meeting is still being read. The CPU and the memory are this program's own and, apart,
 //! those of Apple's service, which other apps may use too.
 
