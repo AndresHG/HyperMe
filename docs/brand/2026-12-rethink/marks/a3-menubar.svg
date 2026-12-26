@@ -1,0 +1,2 @@
+<!-- Peek: Hyper rising from the bottom edge of the tile. One-colour template, 16-unit grid. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><defs><mask id="m-a3" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="#fff"/><ellipse cx="5.8" cy="12" rx="1" ry="1.5" fill="#000"/><ellipse cx="10.2" cy="12" rx="1" ry="1.5" fill="#000"/></mask></defs><g fill="currentColor" mask="url(#m-a3)"><circle cx="8" cy="3" r="1.5"/><path d="M2 16V12.5a6 6 0 0 1 12 0V16Z"/></g></svg>

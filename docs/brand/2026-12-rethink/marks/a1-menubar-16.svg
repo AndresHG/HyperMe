@@ -1,0 +1,2 @@
+<!-- A1 · Hyper: the drawing for 16 px. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><defs><mask id="m-a1s" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="#fff"/><ellipse cx="6" cy="9.5" rx="1" ry="1.5" fill="#000"/><ellipse cx="10" cy="9.5" rx="1" ry="1.5" fill="#000"/></mask></defs><g fill="currentColor" mask="url(#m-a1s)"><circle cx="8" cy="1.5" r="1"/><path d="M8 4C11 4 13.5 7.2 13.5 10.6C13.5 14 11.2 16 8 16C4.8 16 2.5 14 2.5 10.6C2.5 7.2 5 4 8 4Z"/></g></svg>
