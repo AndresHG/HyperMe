@@ -5,8 +5,9 @@
 //!   cargo run --release -p hyperme-platform --example live_text -- es-ES me.wav them.wav 10 5
 //!
 //! The first 10 minutes are there when it is opened, and 5 more are then recorded as the clock goes.
-//! A WAV that is shorter begins again. Use speech: with music it never counts as caught up. Add `third` to read one more file at the same time, as when
-//! the last meeting is still being read. The CPU and the memory are this program's own and, apart,
+//! A WAV that is shorter begins again. Use speech: with music it never counts as caught up. Add
+//! `third` to read one more file at the same time, as when the last meeting is still being read, or
+//! `closed` to never open live text, which is what a meeting costs without it. The CPU and the memory are this program's own and, apart,
 //! those of Apple's service, which other apps may use too.
 
 #[cfg(target_os = "macos")]
@@ -37,7 +38,7 @@ mod mac {
     pub async fn run() -> Result<(), Fault> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let [language, me, them, there, more, rest @ ..] = args.as_slice() else {
-            return Err("usage: live_text <language> <me.wav> <them.wav> <minutes there> <minutes more> [third]".into());
+            return Err("usage: live_text <language> <me.wav> <them.wav> <minutes there> <minutes more> [third|closed]".into());
         };
         let there = there.parse::<usize>()? * 60 * RATE;
         let more = more.parse::<usize>()? * 60 * RATE;
@@ -48,7 +49,8 @@ mod mac {
 
         let dir = std::env::temp_dir().join(format!("hyperme-live-text-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("meetings"))?;
-        let done = measure(&dir, language, &sides, there, more, them, !rest.is_empty()).await;
+        let rest = rest.first().map_or("", String::as_str);
+        let done = measure(&dir, language, &sides, there, more, them, rest).await;
         std::fs::remove_dir_all(&dir)?;
         done
     }
@@ -60,7 +62,7 @@ mod mac {
         there: usize,
         more: usize,
         third: &str,
-        with_third: bool,
+        rest: &str,
     ) -> Result<(), Fault> {
         let root = dir.join("meetings");
         let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3"))?;
@@ -97,7 +99,7 @@ mod mac {
         }));
         let running = live.clone();
         tokio::spawn(async move { running.run().await });
-        if with_third {
+        if rest == "third" {
             let (language, path) = (language.to_owned(), third.to_owned());
             tokio::spawn(async move {
                 let began = Instant::now();
@@ -120,7 +122,8 @@ mod mac {
         // Where the words of each side end, and how late each new one was.
         let mut last = [0; 2];
         let mut delays: [Vec<i64>; 2] = [vec![], vec![]];
-        let mut caught_up = false;
+        let closed = rest == "closed";
+        let mut caught_up = closed;
         let mut note = "";
         let mut wrote_ms = 0;
         while at < there + more || !caught_up {
@@ -135,6 +138,9 @@ mod mac {
                 return Err("it did not catch up in an hour".into());
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
+            if closed {
+                continue;
+            }
             // Nothing until it has seen that a meeting is recorded.
             let Some(page) = live.page(&id, epoch, has) else {
                 continue;
