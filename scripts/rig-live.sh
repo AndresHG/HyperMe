@@ -385,6 +385,11 @@ PY
 [ "$busy_only" = 1 ] && python3 "$root/scripts/rig-tone.py" make "$work/tone.wav" 60
 (while :; do afplay "$work/tone.wav" || exit; done) &
 tone_pid=$!
+if [ "$busy_only" = 1 ]; then
+  # The player goes before the busy programs, or a hole could be the tone's own.
+  sleep 1
+  sudo -n renice -n -20 -p "$(pgrep -P "$tone_pid" afplay)" > /dev/null 2>&1 || say "#   the tone's player keeps its ordinary priority"
+fi
 input=$(SwitchAudioSource -c -t input 2> /dev/null)
 output=$(SwitchAudioSource -c -t output 2> /dev/null)
 playing=0
@@ -535,7 +540,10 @@ text = \"$cleaned\""
 # busy_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
 # shellcheck disable=SC2329 # called through by_turns
 busy_start() {
-  local n=$1 kind=$2 p from=0 used=0 cores=0 id held start rows="$work/busy-$1.tsv" heard="$work/busy-$1-heard.tsv"
+  local n=$1 kind=$2 p from=0 used=0 cores=0 id held start whole rows="$work/busy-$1.tsv" heard="$work/busy-$1-heard.tsv"
+  # What is lost or cannot be read once ends the run: 16 starts more would say nothing else.
+  if busy_over "$sense_starts"; then return; fi
+  : > "$heard"
   front
   data_dir="$work/busy-$n/data"
   mkdir -p "$data_dir"
@@ -560,17 +568,15 @@ busy_start() {
     for p in $busy_pids; do kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; done
     busy_pids=""
   fi
-  sql "SELECT m.duration_us || char(9) || c.duration_us / 1000 FROM trace t JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start' JOIN span c ON c.trace_id = t.id AND c.name = 'capture' WHERE t.kind = 'dictation' AND coalesce(json_extract(m.fields, '\$.no_audio'), 0) = 0 ORDER BY t.started_ms" > "$rows"
-  : > "$heard"
-  for id in $(sql "SELECT id FROM dictations WHERE state = 'done' ORDER BY started_ms"); do
-    python3 "$root/scripts/rig-tone.py" read "$data_dir/history/audio/$id.wav" >> "$heard" 2>> "$work/busy-tone.txt"
-  done
+  busy_rows > "$rows"
+  while read -r id start held; do
+    whole=$(python3 "$root/scripts/rig-tone.py" read "$data_dir/history/audio/$id.wav" 2>> "$work/busy-tone.txt") || continue
+    printf '%s\t%s\t%s\n' "$start" "$held" "$whole" >> "$heard"
+    # A recording with a hole or no tone is kept, to hear whether the tone itself had stopped. It holds only that.
+    case "$(cut -f2,4 <<< "$whole" | tr '\t' ' ')" in "1 0") ;; *) cp "$data_dir/history/audio/$id.wav" "$work/busy-$n-$id.wav" ;; esac
+  done < "$rows"
   stop
-  if [ "$(grep -c . "$rows")" != "$SENSE_DICTATIONS" ] || [ "$(grep -c . "$heard")" != "$SENSE_DICTATIONS" ]; then
-    say "#   start $n, $kind the busy programs: not $SENSE_DICTATIONS dictations with sound; left out"
-    return
-  fi
-  paste "$rows" "$heard" | awk -v s="$kind" -v n="$n" -v c="$cores" '{ print s "\t" n "\t" (NR == 1 ? "first" : "later") "\t" $0 "\t" c }' >> "$sense_starts"
+  busy_join "$kind" "$n" "$cores" "$SENSE_DICTATIONS" < "$heard" >> "$sense_starts"
 }
 if [ "$busy_only" = 1 ]; then
   sense_starts="$work/busy-starts.tsv"

@@ -715,7 +715,8 @@ that sensor (`real_call_sense` in the scenario), and says at how many starts the
 that keep the processor busy, as live text does while it catches up. It says how late each recording begins and
 whether it is whole: a steady tone plays into the virtual microphone, and `scripts/rig-tone.py` finds a piece
 left out by the jump in the wave. The programs stand in for Apple's recognizer, which no hosted Mac has, and
-touch no sound. The app's sounds and its muting are off in this run, since both would be in the tone.
+touch no sound. The app's sounds and its muting are off in this run, since both would be in the tone. The start
+counts the press's wait for the engine, but not a scripted press that is itself sent late, nor the real key listener.
 
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up

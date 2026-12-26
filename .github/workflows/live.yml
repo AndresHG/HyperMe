@@ -254,6 +254,7 @@ jobs:
             ${{ runner.temp }}/live/sense-*/logs
             # The same of a dictation on a busy Mac (#1293).
             ${{ runner.temp }}/live/busy-*/logs
+            ${{ runner.temp }}/live/busy-*.wav
             ${{ runner.temp }}/live/tab-click
             ${{ runner.temp }}/live/hover/*.jsonl
             ${{ runner.temp }}/live/menu-keys

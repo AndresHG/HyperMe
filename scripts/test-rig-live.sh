@@ -934,6 +934,7 @@ cut = {
     "one piece": without(900, 20),
     "five pieces": without(900, 100),
     "eight pieces": without(900, 160),
+    "five buffers": two[: 900 * ms] + pcm[900 * ms + 2560 : 2000 * ms + 2560],
     "two places": without(400, 20)[: 1200 * ms] + without(400, 20)[1220 * ms :],
     "silent start": bytes(300 * ms) + two[300 * ms :],
     "silent middle": two[: 900 * ms] + bytes(50 * ms) + two[950 * ms :],
@@ -949,6 +950,7 @@ expect 0 "#1293: a whole recording has no hole" tone_is "2000 1 0 0 0" whole
 expect 0 "#1293: 20 ms left out are a hole" tone_is "2000 1 0 1 0" "one piece"
 expect 0 "#1293: 100 ms left out are a hole" tone_is "2000 1 0 1 0" "five pieces"
 expect 0 "#1293: 160 ms left out are a hole" tone_is "2000 1 0 1 0" "eight pieces"
+expect 0 "#1293: five buffers of the sound system left out are a hole" tone_is "2000 1 0 1 0" "five buffers"
 expect 0 "#1293: pieces left out in two places are two holes" tone_is "1980 1 0 2 0" "two places"
 tone_starts_silent() { local ms tone start holes rest; read -r ms tone start holes rest <<< "$(tone_of "silent start")"; [ "$ms $tone $holes" = "2000 1 0" ] && [ "$start" -ge 290 ] && [ "$start" -le 305 ]; }
 expect 0 "#1293: silence at the start is told from a hole" tone_starts_silent
@@ -976,6 +978,44 @@ busy_starts() {
   busy_starts_verdict "$scratch/busy.tsv"
 }
 busy_not_measured() { local got=0; busy_starts "$@" || got=$?; [ "$got" -eq 3 ]; }
+# One start's own database, through the script's own query and join to the verdict's columns.
+busy_history() { # <what is wrong with the third dictation>
+  local i wait sound state data_dir="$scratch/busy-data"
+  rm -rf "$data_dir" && mkdir -p "$data_dir/history"
+  {
+    echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER, state TEXT);
+      CREATE TABLE trace (id INTEGER PRIMARY KEY, history_id INTEGER, kind TEXT, started_ms INTEGER);
+      CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER, fields TEXT);"
+    for i in 1 2 3 4 5 6; do
+      wait='{"press_wait_us":1500}' sound='{}' state='done'
+      if [ "$i" = 3 ]; then
+        case "$1" in no-wait) wait='{}' ;; no-sound) sound='{"no_audio":true}' ;; failed) state=failed ;; late) wait='{"press_wait_us":151500}' ;; esac
+      fi
+      echo "INSERT INTO dictations VALUES ($i, $i, '$state'); INSERT INTO trace VALUES (10$i, $i, 'dictation', $i);
+        INSERT INTO span VALUES (10$i, 'dictation', 9000000, '$wait'), (10$i, 'mic_start', 45678, '$sound'), (10$i, 'capture', 2001234, '{}');"
+    done
+  } | sqlite3 "$data_dir/history/history.sqlite3"
+  busy_rows | while read -r _ start held; do printf '%s\t%s\t1960\t1\t0\t0\t0\n' "$start" "$held"; done | busy_join with 3 290 6
+}
+busy_history_is() { [ "$(busy_history "$1" | sed -n "$2p")" = "$(printf %b "$3")" ]; }
+expect 0 "#1293: a start's rows have the press's wait in both times" busy_history_is good 3 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t290'
+expect 0 "#1293: a press the engine took 150 ms late is a late start" busy_history_is late 3 'with\t3\tlater\t197178\t2152\t1960\t1\t0\t0\t0\t290'
+expect 0 "#1293: a dictation with no sound is lost, not left out" busy_history_is no-sound 1 'with\t3\tlost\t1'
+expect 0 "#1293: a dictation that failed is lost, not left out" busy_history_is failed 1 'with\t3\tlost\t1'
+expect 0 "#1293: a dictation without its press's wait is not counted as good" busy_history_is no-wait 1 'with\t3\tlost\t1'
+busy_with_row() { # <status> <row added to a good run>
+  local got=0
+  busy_starts 8 290 60 40 50 60 40 50 > /dev/null
+  printf %b "$2" >> "$scratch/busy.tsv"
+  busy_starts_verdict "$scratch/busy.tsv" || got=$?
+  [ "$got" -eq "$1" ]
+}
+expect 0 "#1293: one dictation lost beside 8 good launches is red" busy_with_row 1 'with\t17\tlost\t1\n'
+expect 0 "#1293: one dictation lost without the busy programs is not measured" busy_with_row 3 'without\t17\tlost\t1\n'
+busy_ends() { printf %b "$1" > "$scratch/over.tsv"; busy_over "$scratch/over.tsv"; }
+expect 0 "#1293: a lost dictation ends the run" busy_ends 'with\t2\tlost\t1\n'
+expect 0 "#1293: a recording without the tone ends the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t0\t0\t0\t0\t290\n'
+expect 1 "#1293: a good start does not end the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t1\t0\t0\t0\t290\n'
 expect 0 "#1293: a dictation as good on a busy Mac is green" busy_starts 8 290 60 40 50 62 45 60
 expect 0 "#1293: exactly at each limit is green" busy_starts 8 200 60 40 50 110 60 100 "1860 1 0 0"
 expect 1 "#1293: a median 21 ms longer is red" busy_starts 8 290 60 40 50 60 61 70

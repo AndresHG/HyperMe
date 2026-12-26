@@ -8,14 +8,15 @@
 prints, tab separated: its length in ms, 1 when the tone is in it (0 when not), the silence it begins
 with in ms, how many holes it has after that, and the ms of silence in them. A hole is silence, or a
 place where the wave jumps: a piece left out makes it jump. The tone is chosen so that leaving out up to
-eight of the app's 20 ms pieces always shows; more than that also shows in the length.
+eight of the app's 20 ms pieces, or ten of the sound system's 512 frames at 48 kHz, always shows; more than
+that also shows in the length.
 """
 import math
 import struct
 import sys
 import wave
 
-TONE_HZ = 430.9
+TONE_HZ = 409.1
 RATE = 24000
 LEVEL = 8000
 HOP_MS = 5
