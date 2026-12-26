@@ -130,8 +130,14 @@ async fn a_disk_slower_than_the_sound_does_not_hold_the_microphone_open() {
         talk(&h, said, said + 1).await;
         said += 1;
     }
+    let taken = *history.appended.lock().unwrap() / 480;
     let stopped = log.at("mic stop").expect("the microphone is still open");
-    assert!((600..1000).contains(&stopped), "stopped at {stopped} ms");
+    assert!(stopped >= 600, "stopped at {stopped} ms");
+    // On time, counted in sound, as a hosted Mac's 40 ms can be 150: closed before 600 ms of sound
+    // (30 blocks) were taken, while more waited, long before the 200 blocks this test would say.
+    assert!(taken < 30, "{taken} blocks were taken first");
+    assert!(taken < said as usize, "no sound waited: {taken} of {said}");
+    assert!(said < 100, "{said} blocks were said first");
     h.until(&done()).await;
     assert_eq!(kept(&history), (0..said).collect::<Vec<_>>());
     assert_eq!(sent(&log), said as usize * 480);
