@@ -278,6 +278,45 @@ Three points wait for him. Until he answers, what is approved stands and slice 1
 
 If the system refuses a second recognizer, on another Mac, the live window shows the other side only. The reading after the call does one side at a time.
 
+### 6.2b Live text, as 0.4 has it (step 7)
+
+**Proposed, 26 December 2026; waits for its two reviews and for one answer of the owner (below).** The owner asked for it in 0.4: he wants to read what is said while the call goes on.
+
+**The costly failures:** recorded sound that is lost or late because somebody reads; a dictation that starts later; words of a call kept or sent anywhere.
+
+What he sees:
+
+- A click on the sign opens it, as today, and now the last words of both sides show under the time, as **You** and **Them** ("Room" with one side). The part has a fixed height, so no button moves under the pointer. A question on the sign goes above it. A second click closes it.
+- On the meeting's page, while it records, a button **Show live text** opens the same words, with room for more of them, and **Hide live text** closes it.
+- Words that may still change are drawn as they come and replaced; both places say "Listening…" until the first ones, "Live text has stopped. The recording goes on." after a failure, and "Only their words show." when just the microphone's side failed ("Only your words show." the other way round).
+
+Rules:
+
+- L-1. **It listens only while it shows somewhere**: the sign open or the page's part open. It starts from that click on: what was said earlier is in the text after the call and not here. Nothing runs before, so a call whose live text nobody opens costs what it costs today. *(This replaces "two recognizers run during the call", which was for the silence rules of R-12, R-19 and R-53. Those are not in this step.)* **For the owner: is it right that it shows from the click on, and not from the start of the call?**
+- L-2. **The files come first.** The recorder writes a piece to its file and then offers a copy with a call that never waits (`try_send` on a queue of 5 s for each side). A full queue or a closed one drops the copy and nothing else. No lock is taken there that a reader or a window holds while it works.
+- L-3. It hears what the file gets: the user's own dictation is silence there already (R-22, R-23), and so it is here.
+- L-4. **It stops when the hold starts** (R-13), and no word shows after that, also one that was on its way. "Keep going" and the return of R-14 start it again if it still shows somewhere. It ends with the meeting, before the reading after the call begins.
+- L-5. **It is kept nowhere**: in memory only, at most the last 200 lines, forgotten when the meeting closes. No row, file, log or trace has them, nor the text of an error.
+- L-6. A recognizer that fails is opened again 5 s later while it still shows. The other side goes on.
+- L-7. The language is the meeting's. A model that is not on the Mac is not downloaded: it says that live text has stopped.
+
+How it is built, with what there is:
+
+| Piece | Where | What changes |
+| --- | --- | --- |
+| The fast option | `SpeechReader.swift`, `meeting_reader.rs` | `hm_reader_open` takes one flag, live or not. Live asks for `volatileResults` and `fastResults`; a result that is not final ends its stretch with an event of its own, and `listen` gives it as `Heard { settled: false }`, which exists for this. The reading after the call is as it was |
+| `MeetingReader::listen` | `hyperme-core`, the trait | A reader for live text; by default it is `read`. Apple's passes the flag |
+| `Live` | new, `hyperme-platform/src/meeting_live.rs` | Who shows it, the two readings, the lines. Portable; tests with a made-up reader |
+| The copy of the sound | same file, `Listening<F: MeetingFiles>` | Goes around the recorder's files: `write` after the file's own, `hold`, `join_hold` and `close` before it. The recorder and its rules do not change |
+| The sign | `meeting_sign.rs` (core), `sign.rs`, `MeetingSign.swift` | One more field of text, drawn only when the sign is open, at most 4 times a second |
+| The page | `Meeting.svelte`, two commands | `meetings_live_show(id, on)` and `meetings_live(id)`; `home://refresh` with `live`, which reloads nothing else. Closing Home or leaving the page closes it |
+
+Prior art and reuse: the reader (1b), the made-up reader and streams of the rig, `Heard.settled`, the sign's window. No new library.
+
+Cost: Slice 0 measured the two recognizers with this option at 5.4 to 6.8% of one core, 8.9% at the worst 5 minutes, and 59 MB of footprint at minute 60, Apple's service included. The limit is 15% and 400 MB (section 8). What is added here, the copy and the drawing, is measured on a hosted Mac before it is released, or said to be missing if that Mac has no model.
+
+Checks: `e2e::live_text_is_not_stored` (both places, both sides, within 2 s; nothing before the click; none after the hold begins; the made-up reader says its live words in another way than the final ones, so that one of them in the store, a file or a trace is seen); unit tests for L-1, L-2 (a reader that takes nothing, with the file whole), L-4, L-6; page images of the three states; `live::live_text_window` for the focus and real words stays to be written, with the other live checks (#1605).
+
 ### 6.3 The bar of the language question
 
 In T-1 the right language had the higher confidence 16 times of 16 at 30 seconds, on clean synthetic voices reading two texts per language. The gap was 0.31 to 0.92 for Spanish speech and only 0.08 to 0.17 for English speech, **the case where a wrong choice is hard to see**.
