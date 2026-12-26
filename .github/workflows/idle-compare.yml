@@ -32,6 +32,8 @@ on:
       label: { type: string, required: true }
       seconds: { type: string, default: "600" }
       rounds: { type: string, default: "3" }
+      # Seconds between a copy's start and its count.
+      settle: { type: string, default: "30" }
       typing: { type: string, default: "0" }
       keys: { type: boolean, default: false }
       red_fails: { type: boolean, default: false }
@@ -47,6 +49,7 @@ env:
   BASE: ${{ inputs.base }}
   SECONDS_PER_ROUND: ${{ inputs.seconds }}
   ROUNDS: ${{ inputs.rounds }}
+  SETTLE: ${{ inputs.settle }}
   TYPING: ${{ inputs.typing }}
   RED_FAILS: ${{ inputs.red_fails }}
 
@@ -164,7 +167,7 @@ jobs:
           fi
           set +e
           # shellcheck disable=SC2086 # one word per option
-          sh tools/scripts/idle-compare.sh --runner $extra --seconds "$SECONDS_PER_ROUND" --rounds "$ROUNDS" \
+          sh tools/scripts/idle-compare.sh --runner $extra --seconds "$SECONDS_PER_ROUND" --rounds "$ROUNDS" --settle "$SETTLE" \
             --stacks "$RUNNER_TEMP/evidence/stacks" --out "$RUNNER_TEMP/evidence/report.md" \
             "$RUNNER_TEMP/apps/base/HyperMe Dev.app" "$RUNNER_TEMP/apps/point/HyperMe Dev.app"
           code=$?

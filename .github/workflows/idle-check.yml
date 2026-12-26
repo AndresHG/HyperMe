@@ -26,6 +26,9 @@ on:
       point:
         description: The commit measured (empty for this run's commit)
         default: ""
+      settle:
+        description: Seconds between a copy's start and its count, on both sides (120 with meetings, whose look for a call tries again for about a minute on a Mac that cannot list what makes sound)
+        default: "30"
 
 permissions:
   contents: read
@@ -45,6 +48,7 @@ jobs:
       point: ${{ github.event.pull_request.head.sha || inputs.point || github.sha }}
       label: pull-request
       seconds: "180"
+      settle: ${{ inputs.settle || '30' }}
       rounds: "3"
       red_fails: true
       # #1193: the whole app, helpers included, after Home was opened once and closed; red over
