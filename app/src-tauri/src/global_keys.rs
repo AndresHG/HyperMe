@@ -201,6 +201,25 @@ mod tests {
         }
     }
 
+    /// #1493 AC-1: one press acts once however late the main thread, and so macOS's report, is.
+    /// Measured on 26 December 2026: 406 to 477 ms late behind a thread busy for 400 ms.
+    #[tokio::test]
+    async fn a_press_the_main_thread_is_late_for_acts_once() {
+        for late in [0, 400, 5_000] {
+            let (heard_tx, heard) = mpsc::channel(8);
+            let (held_tx, held) = mpsc::channel(8);
+            heard_tx.send(Event::KeyDown).await.unwrap();
+            held_tx
+                .send(Instant::now() + Duration::from_millis(late))
+                .await
+                .unwrap();
+            drop((heard_tx, held_tx));
+            let mut acted = 0;
+            each_press(heard, held, || acted += 1).await;
+            assert_eq!(acted, 1, "{late} ms late");
+        }
+    }
+
     /// #841 AC-7, #842, T-1: the switch decides for every test copy, the dev app and a build
     /// alike: a permit with `HYPERME_DEV_KEYS=1` and with nothing else. The installed app
     /// always gets one, whatever the environment.
