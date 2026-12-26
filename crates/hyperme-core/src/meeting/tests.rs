@@ -982,6 +982,105 @@ fn a_second_call_in_the_same_browser() {
     rig.assert_closed(Why::Unanswered, s(300));
 }
 
+/// Google Meet in Brave, as recorded with the owner (docs/results/2026-12-26-meet-in-brave.md): when,
+/// microphone, sound. Up to 45.1 s it is the page before the call; between 131 and 140 s he was
+/// muted, and nothing changed.
+const MEET: &[(u64, bool, bool)] = &[
+    (40_200, false, true),
+    (43_700, true, true),
+    (44_600, false, true),
+    (44_800, true, true),
+    (44_900, false, true),
+    (45_100, true, true),
+    // He hangs up, and joins again.
+    (144_200, false, true),
+    (145_200, false, false),
+    (145_300, false, true),
+    (145_400, false, false),
+    (150_600, false, true),
+    (151_200, true, true),
+    // He hangs up for good.
+    (163_100, false, true),
+    (164_100, false, false),
+];
+const HUNG_UP: At = Duration::from_millis(144_200);
+const HUNG_UP_AGAIN: At = Duration::from_millis(163_100);
+
+impl Rig {
+    /// What Brave did after now and up to `until`, with the readings every 2 seconds between.
+    fn meet(&mut self, until: At) {
+        let from = self.now;
+        for (at, microphone, sound) in MEET.iter().map(|m| (ms(m.0), m.1, m.2)) {
+            if at > from && at <= until {
+                self.checks(at);
+                self.app(at, "com.brave.Browser.helper", microphone, sound);
+            }
+        }
+        self.checks(until);
+    }
+
+    fn checks(&mut self, until: At) {
+        while self.now + s(2) < until {
+            self.read(self.now + s(2), Cause::Check);
+        }
+    }
+}
+
+/// #1588 AC-1, R-12 to R-15: that call, with the yes before the page opened, while its microphone
+/// comes and goes, and once in the call. The page and the mute bring no card, end nothing and make
+/// no second meeting; the hang-up brings "Call ended", also after he joined again.
+#[test]
+fn a_real_meet_call_ends_when_he_hangs_up() {
+    for yes in [30_000, 44_000, 44_700, 44_850, 45_000, 60_000] {
+        let begun = || {
+            let mut rig = Rig::with(Meeting::new(Hearing::Nothing));
+            rig.meet(ms(yes) - s(1));
+            rig.at(ms(yes) - s(1), Event::Ask { app: None });
+            let card = rig.id();
+            // What the page did while the card was up.
+            rig.meet(ms(yes));
+            rig.at(
+                ms(yes),
+                Event::Yes {
+                    card,
+                    kind: Kind::Call,
+                },
+            );
+            rig.meet(HUNG_UP - ms(100));
+            assert_eq!(rig.meeting.state(), State::Recording, "{yes}");
+            assert_eq!(
+                (rig.card, rig.held_from, rig.opened),
+                (None, None, 1),
+                "{yes}"
+            );
+            rig.meet(HUNG_UP + s(3));
+            assert_eq!(rig.kind(), Some(CardKind::CallEnded), "{yes}");
+            assert_eq!(rig.held_from, Some(HUNG_UP), "{yes}");
+            rig
+        };
+        // Joining again 7 s later is not a yes: with no click it still ends.
+        let mut rig = begun();
+        rig.meet(HUNG_UP_AGAIN - ms(100));
+        assert_eq!(rig.kind(), Some(CardKind::CallEnded), "{yes}");
+        rig.meet(HUNG_UP + s(31));
+        rig.assert_closed(Why::Unanswered, HUNG_UP);
+
+        let mut rig = begun();
+        rig.meet(s(155));
+        rig.keep_going(s(155));
+        rig.meet(HUNG_UP_AGAIN - ms(100));
+        assert_eq!(
+            (rig.card, rig.held_from, rig.opened),
+            (None, None, 1),
+            "{yes}"
+        );
+        rig.meet(HUNG_UP_AGAIN + s(3));
+        assert_eq!(rig.kind(), Some(CardKind::CallEnded), "{yes}");
+        rig.meet(HUNG_UP_AGAIN + s(31));
+        rig.assert_closed(Why::Unanswered, HUNG_UP_AGAIN);
+    }
+}
+
 // --- Silence (R-12, 6.2) --------------------------------------------------------------------
 
 /// AC-7: a lobby or a tab that keeps the microphone brings the card by silence, and again 10

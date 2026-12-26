@@ -29,6 +29,9 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - Sound is marked gone first and deleted after, so nobody reads half of it. If its files stay, the page says so and the daily look tries again (1356).
 - macOS does not say that system sound was refused (zeros, the same as silence), and not always that a side died: watch the frames that arrive.
   A refused microphone it does say, also after a No to its question: `What::Refused`, and the meeting ends with `Fault::StreamsRefused`.
+- The app gives the recorder every reading of the call sensor (`meeting_loop::follow`, #1588): a hang-up has no other way in, so the rig's
+  `call` and `hang-up` move the sensor and never the recorder. Google Meet in Brave keeps the microphone at a mute
+  ([results](../results/2026-12-26-meet-in-brave.md)).
 - Dictated words are found by when the device captured each block, not by when it came; with no such moment a second more is left out.
 - A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
 - A reading is whole only when the recognizer took all the sound and ended by itself after it, within a time limit
@@ -42,8 +45,8 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 
 ## Open questions
 
-- What slice 0 has left for the owner's Mac: key-down with a meeting open, the level of the echo, Meet in Chrome and Safari, and his
-  steps O-1 to O-4 ([results](../results/2026-12-24-meetings-slice-0.md), "What is left").
+- What slice 0 has left for the owner's Mac: key-down with a meeting open, the level of the echo, Meet in Safari, and his
+  steps O-1, O-2 and O-4 ([results](../results/2026-12-24-meetings-slice-0.md), "What is left").
 - Where no recognizer can run, HyperMe asks "Still in the meeting?" every 15 minutes: recommended, and it needs the owner's answer before slice 1c (spec 6.2).
 - With cleanup on this Mac there may be no notes: the model tried cannot write them, and R-27 promises them. The owner's, after the paid part.
 - Memory in the hour: at real speed the recognizers' part grows 7 MB from minute 5 to minute 60, and 22 in three hours. The recognizer is not started again during a meeting (night of 25 December 2026, [results](../results/2026-12-24-meetings-slice-0.md)); the rule itself is judged in slice 1, with capture and the window.

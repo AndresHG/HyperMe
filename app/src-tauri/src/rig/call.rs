@@ -64,15 +64,14 @@ fn send(app: AppKey, since: Option<At>, sound: Option<At>) {
 }
 
 /// The call app of a scripted meeting ([`super::meeting`]) takes the microphone and plays sound from
-/// now on, or lets both go; one that already does goes on. Answers with the reading there is then.
-pub(super) fn talk(app: &str, on: bool) -> Arc<Reading> {
+/// now on, or lets both go; one that already does goes on.
+pub(super) fn talk(app: &str, on: bool) {
     let app = AppKey::Bundle(app.to_owned());
     let uses = READINGS.borrow().app(&app).and_then(|a| a.microphone);
     if uses.is_some() != on {
         let since = on.then(now);
         send(app, since, since);
     }
-    READINGS.borrow().clone()
 }
 
 fn not_yet() -> (&'static str, String) {

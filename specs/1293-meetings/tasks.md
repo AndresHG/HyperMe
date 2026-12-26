@@ -12,7 +12,7 @@ The owner approved the spec on 24 December 2026. The T numbers are the [research
 | --- | --- | --- | --- |
 | O-1 | Allows the microphone and system sound to the test tool, when macOS asks; and the microphone to Chrome, if it does not have it | A first permission, on his own Mac | 2 |
 | O-2 | With a scripted recording on, connects his Bluetooth headset, changes to the speakers and back, and turns it off | Real Bluetooth (P1) | 4 |
-| O-3 | One short Google Meet call, in Chrome, which is where he opens it, with a second device of his: joins, talks, says nothing for 10 seconds, mutes for 10 seconds, hangs up, and joins again at once. `watch.py` shows each step. **The tool notes only which app uses the microphone or plays sound, and when. It records no sound** | His accounts (P7) | 3 |
+| O-3 | **Done on 26 December 2026, in Brave ([results](../../docs/results/2026-12-26-meet-in-brave.md)).** One short Google Meet call, in Chrome, which is where he opens it, with a second device of his: joins, talks, says nothing for 10 seconds, mutes for 10 seconds, hangs up, and joins again at once. `watch.py` shows each step. **The tool notes only which app uses the microphone or plays sound, and when. It records no sound** | His accounts (P7) | 3 |
 | O-4 | Closes the lid for a minute and opens it | A real lid | 2 |
 | O-5 | Unplugs the Mac, leaves it alone for the hour on battery, and plugs it back when he returns | A real battery | 1 |
 
@@ -99,7 +99,7 @@ Written on 24 December 2026, after 0.1 to 0.7. It cuts the four rows above into 
 
 | What is not known yet | What the code does until then |
 | --- | --- |
-| Whether an app shows a mute apart from a hang-up (R-14; 0.10, O-3) | No app does: the card always asks |
+| Whether an app shows a mute apart from a hang-up (R-14; 0.10, O-3) | No app does: the card always asks. Meet in Brave keeps the microphone at a mute, so nothing asks (O-3) |
 | Where nothing can hear speech (6.2, R-53, 6.5) | Today's rules know neither the first 5 minutes nor a recognizer that fails: 1c-1b adds both before any app code uses them |
 | Whether a held stretch is long enough after a headset change (O-2) | 2 seconds, as R-14 says |
 

@@ -25,15 +25,20 @@ const CALL_APPS: &[&str] = &[
     "net.whatsapp.WhatsApp",
     "com.apple.Safari",
     "com.google.Chrome",
+    "com.brave.Browser",
     "com.microsoft.edgemac",
     "org.mozilla.firefox",
     "company.thebrowser.Browser",
 ];
 
 /// Processes that use the microphone for their app, as measured
-/// (docs/results/2026-12-24-meetings-slice-0.md, 0.2; Firefox uses its own id). A helper that
-/// nobody has measured stays an app apart: it is never guessed from its name.
-const HELPERS: &[(&str, &str)] = &[("com.google.Chrome.helper", "com.google.Chrome")];
+/// (docs/results/2026-12-24-meetings-slice-0.md, 0.2, and 2026-12-26-meet-in-brave.md; Firefox uses
+/// its own id). A helper that nobody has measured stays an app apart: it is never guessed from its
+/// name.
+const HELPERS: &[(&str, &str)] = &[
+    ("com.google.Chrome.helper", "com.google.Chrome"),
+    ("com.brave.Browser.helper", "com.brave.Browser"),
+];
 
 /// What the platform read for one process.
 #[derive(Debug, Clone, PartialEq, Eq)]

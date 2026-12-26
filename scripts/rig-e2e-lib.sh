@@ -11394,7 +11394,7 @@ words_after_hang_up_are_gone_fault() {
   meet_says them "$MEET_THEM"
   meet hang-up > /dev/null
   end=$SECONDS
-  meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
+  until_n 3 meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
   until_n 5 meet_is '.card == "CallEnded"' || { echo "no card says that the call ended"; return; }
   meet_says them "$MEET_AFTER"
   meet_says me "$MEET_AFTER_ME"

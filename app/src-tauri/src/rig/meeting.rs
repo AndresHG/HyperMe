@@ -181,13 +181,6 @@ fn icon(app: Option<&AppHandle>, shows: bool) -> Result<(), Error> {
 }
 
 impl Run {
-    /// The call app takes the microphone, or lets it go: the app's one sensor says so, and the
-    /// recorder has had the same reading when this returns.
-    fn microphone(&self, in_use: bool) -> Result<(), Error> {
-        let reading = super::call::talk(APP, in_use);
-        self.inbox.give_and_wait(Input::Sense(reading))
-    }
-
     /// What the app shows, and what the streams and the recognizer say of themselves.
     fn state(&self) -> Value {
         let shown = self.inbox.shown();
@@ -215,8 +208,8 @@ impl Run {
                 let app = app.ok_or_else(|| failed("no app yet"))?;
                 crate::runtime::menu_action(app, "start-meeting");
             }
-            "call" => self.microphone(true)?,
-            "hang-up" => self.microphone(false)?,
+            "call" => super::call::talk(APP, true),
+            "hang-up" => super::call::talk(APP, false),
             "say/me" => self.say(Side::Me, body)?,
             "say/them" => self.say(Side::Them, body)?,
             "lose/me" => self.streams.act(Act::Lose(Side::Me)),
@@ -257,7 +250,8 @@ impl Run {
 ///   microphone is on. Each `POST` answers the same, 200, once it was carried out.
 /// - `POST /rig/meeting/start`: "Start meeting", as the menu's event gives it. Its card comes later.
 /// - `POST /rig/meeting/call`: a call app takes the microphone, on the app's one sensor
-///   (`rig/call.rs`), so the alerts hear of it too.
+///   (`rig/call.rs`), so the alerts hear of it too. Only the sensor is moved: the app itself tells
+///   the recorder, a moment after the answer.
 /// - `POST /rig/meeting/say/<me|them>`, the words in the body: that side makes for a second the
 ///   sound that stands for them, whether anybody records or not.
 /// - `POST /rig/meeting/lose/<me|them>`: that side's stream ends by itself.
@@ -308,7 +302,7 @@ mod tests {
     use hyperme_core::meeting_recorder::{Recorder, SignSeen};
     use hyperme_core::meeting_store::{MeetingId, StartedBy};
     use hyperme_platform::meeting_files::SoundFiles;
-    use hyperme_platform::meeting_loop::inbox;
+    use hyperme_platform::meeting_loop::{follow, inbox};
     use hyperme_platform::meeting_store::SqliteMeetingStore;
     use hyperme_platform::task_store::SqliteTaskStore;
 
@@ -390,6 +384,8 @@ mod tests {
             let uses = readings.borrow().app(&app).and_then(|a| a.microphone);
             uses.is_some()
         };
+        // As the app does it (`meetings::wiring`).
+        tauri::async_runtime::spawn(follow(sense.subscribe(), news.clone()));
         let recorder = Recorder::new(Hearing::Nothing, streams, files, store, sense);
         waiting.start(recorder, dictating, now, |_, _| {}).unwrap();
 
@@ -423,9 +419,14 @@ mod tests {
             (&json!(true), &json!("Recording"))
         );
         done("say/them", "We start on Monday");
-        // Its card comes after 2 seconds.
-        assert_eq!(done("hang-up", "")["state"], "Closing");
+        done("hang-up", "");
         assert!(!in_a_call());
+        // The sensor alone tells the recorder (#1588). Its card comes after 2 seconds.
+        let closing = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            ask("GET /rig/meeting", "").1["state"] == "Closing"
+        });
+        assert!(closing, "the hang-up did not reach the recorder");
         let id = MeetingId(begun["meeting"].as_str().unwrap().to_owned());
         news.give_and_wait(Input::Stop(id)).unwrap();
         let (_, closed) = ask("GET /rig/meeting", "");

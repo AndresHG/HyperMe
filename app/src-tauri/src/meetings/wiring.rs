@@ -16,7 +16,7 @@ use hyperme_core::meeting_store::{MeetingId, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::meeting_capture::Dictating;
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
-use hyperme_platform::meeting_loop::{self, Awake, Waiting};
+use hyperme_platform::meeting_loop::{self, Awake, Inbox, Waiting};
 use hyperme_platform::meeting_reader;
 #[cfg(not(feature = "rig"))]
 use hyperme_platform::meeting_reader::macos::AppleReader;
@@ -38,7 +38,7 @@ type Capture = Box<dyn MeetingCapture + Send>;
 /// The real streams, which say what they hear to `news`; none before macOS 26, nor in a test, which
 /// never opens the microphone. This opens nothing: a yes does.
 #[cfg(not(feature = "rig"))]
-fn capture(dictating: Dictating, news: &meeting_loop::Inbox) -> Option<Capture> {
+fn capture(dictating: Dictating, news: &Inbox) -> Option<Capture> {
     if cfg!(test) {
         return None;
     }
@@ -145,7 +145,7 @@ fn open<R: Runtime>(
     // With nothing that records, the inbox has no other end from here on.
     let recording = dictating().and_then(|dictating| {
         let capture = capture(dictating.clone(), &inbox)?;
-        Some((waiting, capture, dictating))
+        Some((inbox.clone(), waiting, capture, dictating))
     });
     if recording.is_some() {
         let inbox = inbox.clone();
@@ -166,8 +166,9 @@ fn open<R: Runtime>(
                 &*store,
                 &steps,
                 |files| match recording {
-                    Some((waiting, capture, dictating)) => {
-                        record(&app, waiting, capture, dictating, files, store.clone());
+                    Some((inbox, waiting, capture, dictating)) => {
+                        let ends = (inbox, waiting);
+                        record(&app, ends, capture, dictating, files, store.clone());
                     }
                     None => tracing::info!("meetings: nothing can record yet"),
                 },
@@ -183,7 +184,7 @@ fn open<R: Runtime>(
 /// Starts the recorder. It gets its files here, so the meetings of the last run are closed by now.
 fn record<R: Runtime>(
     app: &AppHandle<R>,
-    waiting: Waiting,
+    (inbox, waiting): (Inbox, Waiting),
     capture: Capture,
     dictating: Dictating,
     files: SoundFiles,
@@ -192,6 +193,8 @@ fn record<R: Runtime>(
     // No recognizer listens during the call yet, so no rule about silence runs (spec, 12.1).
     // The app's one sensor, which `setup` made before this.
     let sense = app.state::<Arc<dyn CallSense>>().inner().clone();
+    // From here on a hang-up reaches the recorder (R-12): nothing else tells it.
+    tauri::async_runtime::spawn(meeting_loop::follow(sense.subscribe(), inbox));
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();
     let mut awake = Awake::new(KeepAwake::take);

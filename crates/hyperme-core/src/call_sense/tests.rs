@@ -41,20 +41,25 @@ const fn seen(at: At) -> Option<Since> {
 /// AC-10: a measured helper counts as its app, and an app is the sum of its processes.
 #[test]
 fn a_helper_counts_as_its_app() {
-    let mut senses = quiet();
-    let tabs = [
-        process(10, "com.google.Chrome.helper", true, false),
-        process(11, "com.google.Chrome.helper", false, true),
-        process(12, "com.google.Chrome", false, false),
-    ];
-    assert!(senses.read(s(3), Cause::Notice { pid: 10 }, Some(&tabs)));
-    let Reading::Apps(apps) = senses.reading() else {
-        panic!("it can read")
-    };
-    assert_eq!(apps.len(), 1);
-    assert_eq!(line(&senses, CHROME).microphone, seen(s(3)));
-    assert_eq!(line(&senses, CHROME).sound, seen(s(3)));
-    assert!(bundle(CHROME).is_call_app());
+    for (app, helper) in [
+        (CHROME, "com.google.Chrome.helper"),
+        ("com.brave.Browser", "com.brave.Browser.helper"),
+    ] {
+        let mut senses = quiet();
+        let tabs = [
+            process(10, helper, true, false),
+            process(11, helper, false, true),
+            process(12, app, false, false),
+        ];
+        assert!(senses.read(s(3), Cause::Notice { pid: 10 }, Some(&tabs)));
+        let Reading::Apps(apps) = senses.reading() else {
+            panic!("it can read")
+        };
+        assert_eq!(apps.len(), 1);
+        assert_eq!(line(&senses, app).microphone, seen(s(3)));
+        assert_eq!(line(&senses, app).sound, seen(s(3)));
+        assert!(bundle(app).is_call_app());
+    }
 }
 
 /// AC-10: a helper nobody measured is not joined to the app its name suggests.
