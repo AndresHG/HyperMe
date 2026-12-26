@@ -32,8 +32,8 @@ use crate::meeting_access::{Button, MayRead, who_may_read};
 use crate::meeting_notes::{self, Ask, Notes};
 use crate::meeting_reader;
 use crate::meeting_store::{
-    Had, Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, ReadSide, Run, Saved, Sound, Step,
-    StepLine, StepState, Turn, TurnSide,
+    Had, Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, ReadSide, Run, Saved, Service,
+    Sound, Step, StepLine, StepState, TooLongFor, Turn, TurnSide,
 };
 use crate::traits::{Error, ErrorKind};
 
@@ -513,6 +513,20 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             self.host.changed(id);
             return Ok(Pressed::Ran);
         }
+        if matches!(&made, Err(e) if e.kind == ErrorKind::TooLong) {
+            // Not an error of the press: the page says it for as long as it is so.
+            let who = TooLongFor {
+                service: Service {
+                    provider: task.provider,
+                    endpoint: task.endpoint,
+                },
+                model: task.model,
+            };
+            let ended = self.store.end_too_long(&run, &who);
+            self.host.changed(id);
+            ended?;
+            return Ok(Pressed::Ran);
+        }
         let saved = made
             .and_then(|notes| notes.ok_or_else(|| failed("the user is asked whether to delete it")))
             .and_then(|notes| self.store.save_notes(&run, &notes));
@@ -541,7 +555,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             day: day(&meeting.start)?,
             me: &self.host.me(),
             guests: &guests,
-            reasoning: &config.task_wire(Task::MeetingNotes),
+            reasoning: &config.wire_of(task),
             form: config
                 .listed_model(&task.provider, &task.model)
                 .is_some_and(|m| m.json_schema),

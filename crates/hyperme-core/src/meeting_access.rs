@@ -1,5 +1,6 @@
 //! Who may read the text of a meeting to write its notes (specs/1293-meetings, R-27 to R-29): one
-//! service, or nobody. It holds other people's words, so nothing sends it without asking here.
+//! service by itself, the user's other services by a press that names them (issue #1618), or nobody.
+//! It holds other people's words, so nothing sends it without asking here.
 //!
 //! **The costly failure is text that reaches a service the user did not choose or did not see
 //! named.** So where two answers fit, the one that sends less is taken.
@@ -30,11 +31,56 @@ impl Button {
     /// The user pressed it on the meeting that began as `start`: who reads, or nobody when the
     /// settings have changed since the page showed it. The page then shows the button of now.
     pub fn pressed(&self, start: &NewMeeting, config: &Config) -> Option<ResolvedTask> {
-        match who_may_read(start, config, false) {
-            MayRead::IfPressed(Button(task)) if task == self.0 => Some(task),
-            _ => None,
-        }
+        buttons(start, config)
+            .into_iter()
+            .find(|button| button == self)
+            .map(|Button(task)| task)
     }
+}
+
+/// Every button for the notes of the meeting that began as `start`, with the settings of now: the
+/// service of the notes, and then the other services that the user's tasks use, each once (issue
+/// #1618). None of the others ever reads by itself, and whether it has its key is not looked at.
+pub fn buttons(start: &NewMeeting, config: &Config) -> Vec<Button> {
+    let MayRead::IfPressed(first) = who_may_read(start, config, false) else {
+        // Nobody may: the page says so, and asks for a server on this Mac.
+        return vec![];
+    };
+    let mut buttons = vec![first];
+    let mut seen = vec![config.task(Task::MeetingNotes)];
+    // Chat has no model of its own here, so this is the default of every task.
+    let default = config.without_its_own(Task::Chat);
+    let others = [Task::Commands, Task::Chat, Task::Email].map(|task| config.task(task));
+    for task in std::iter::once(default).chain(others) {
+        if seen.iter().any(|s| same_service(s, &task)) {
+            continue;
+        }
+        if !only_here(start, config) || on_this_mac(&task.endpoint) {
+            buttons.push(Button(task.clone()));
+        }
+        seen.push(task);
+    }
+    buttons
+}
+
+fn same_address(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+fn same_service(a: &ResolvedTask, b: &ResolvedTask) -> bool {
+    a.provider == b.provider && same_address(&a.endpoint, &b.endpoint)
+}
+
+/// Whether the card that began the meeting named this service (R-20).
+pub fn was_named(start: &NewMeeting, task: &ResolvedTask) -> bool {
+    start.named.as_ref().is_some_and(|service| {
+        service.provider == task.provider && same_address(&service.endpoint, &task.endpoint)
+    })
+}
+
+/// Whether only a server on this Mac may read it: the setting then, or the one now, says so.
+fn only_here(start: &NewMeeting, config: &Config) -> bool {
+    [start.cleanup, config.meetings.cleanup].contains(&MeetingCleanup::ThisMac)
 }
 
 /// Who may read the text of the meeting that began as `start`, with the settings of now.
@@ -44,16 +90,12 @@ impl Button {
 pub fn who_may_read(start: &NewMeeting, config: &Config, by_itself: bool) -> MayRead {
     let task = config.task(Task::MeetingNotes);
     let (then, now) = (start.cleanup, config.meetings.cleanup);
-    if [then, now].contains(&MeetingCleanup::ThisMac) && !on_this_mac(&task.endpoint) {
+    if only_here(start, config) && !on_this_mac(&task.endpoint) {
         return MayRead::NoServerHere;
     }
-    let address = |endpoint: &str| endpoint.trim_end_matches('/').to_owned();
-    let named = start.named.as_ref().is_some_and(|service| {
-        service.provider == task.provider && address(&service.endpoint) == address(&task.endpoint)
-    });
     // Off, then or now, waits for the press; and so does a service the card did not name, one on
     // this Mac too, since it may send the text on.
-    if by_itself && named && then.min(now) != MeetingCleanup::Off {
+    if by_itself && was_named(start, &task) && then.min(now) != MeetingCleanup::Off {
         MayRead::ByItself(task)
     } else {
         MayRead::IfPressed(Button(task))
@@ -167,6 +209,85 @@ mod tests {
         assert_eq!(pressed(Off, LOCAL), None);
         let other_model = "[models.meeting_notes]\nprovider = \"groq\"\nmodel = \"another\"\n";
         assert_eq!(pressed(Off, other_model), None);
+    }
+
+    const CLAUDE: &str = "provider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n";
+    const OPENAI: &str = "provider = \"openai\"\nmodel = \"gpt-6-luna\"\n";
+
+    fn offered(start: &NewMeeting, config: &Config) -> Vec<(String, String)> {
+        let of = |b: &Button| (b.names().provider.clone(), b.names().model.clone());
+        buttons(start, config).iter().map(of).collect()
+    }
+
+    /// 1618 AC-1: the service of the notes first, then each other one that a task uses, once, with
+    /// the model of the first task that uses it. The service of the notes with another model is no
+    /// other service.
+    #[test]
+    fn the_services_of_the_other_tasks_are_offered_once() {
+        let groq = start(Off, "groq", "https://api.groq.com/openai/v1");
+        let first = |c: &Config| {
+            let notes = c.task(Task::MeetingNotes);
+            (notes.provider, notes.model)
+        };
+        let none = config(Off, "");
+        assert_eq!(offered(&groq, &none), [first(&none)]);
+
+        let same = "[models.chat]\nprovider = \"groq\"\nmodel = \"another\"\n";
+        let same = config(Off, same);
+        assert_eq!(offered(&groq, &same), [first(&same)]);
+
+        let haiku = ("anthropic".to_owned(), "claude-haiku-5-5".to_owned());
+        let luna = ("openai".to_owned(), "gpt-6-luna".to_owned());
+        let sonnet = CLAUDE.replace("haiku", "sonnet");
+        let more =
+            format!("[models.commands]\n{CLAUDE}[models.chat]\n{OPENAI}[models.email]\n{sonnet}");
+        let tasks = config(Off, &more);
+        assert_eq!(offered(&groq, &tasks), [first(&tasks), haiku.clone(), luna]);
+
+        let text = DEFAULT_CONFIG.replacen(
+            "[models.default]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"",
+            &format!("[models.default]\n{}", CLAUDE.trim_end()),
+            1,
+        );
+        let default = Config::parse(&text, Path::new("config.toml")).unwrap();
+        assert_eq!(offered(&groq, &default), [first(&default), haiku]);
+    }
+
+    /// 1618 AC-2: another service gets the text only by its own button, never by itself, and not
+    /// after its model or the setting changed.
+    #[test]
+    fn another_service_reads_only_by_its_own_button() {
+        let groq = start(Cloud, "groq", "https://api.groq.com/openai/v1");
+        let claude = format!("[models.commands]\n{CLAUDE}");
+        let now = config(Cloud, &claude);
+        assert_eq!(told(&groq, &now), ("by itself", "groq".to_owned()));
+        let all = buttons(&groq, &now);
+        assert_eq!(all.len(), 2);
+        for button in &all {
+            assert_eq!(button.pressed(&groq, &now).as_ref(), Some(button.names()));
+        }
+        let sonnet = claude.replace("haiku", "sonnet");
+        for changed in [
+            config(Cloud, ""),
+            config(Cloud, &sonnet),
+            config(ThisMac, &claude),
+        ] {
+            assert_eq!(all[1].pressed(&groq, &changed), None);
+        }
+    }
+
+    /// 1618 AC-2: when only a server on this Mac may read it, then or now, the others offered are
+    /// servers on this Mac too, and with none for the notes there is no button.
+    #[test]
+    fn on_this_mac_offers_nothing_outside() {
+        let more = format!("{LOCAL}[models.commands]\n{CLAUDE}");
+        for (then, now) in [(ThisMac, Cloud), (Off, ThisMac)] {
+            let groq = start(then, "groq", "https://api.groq.com/openai/v1");
+            let local = ("local".to_owned(), "tiny".to_owned());
+            assert_eq!(offered(&groq, &config(now, &more)), [local], "{then:?}");
+            let none = LOCAL.replace("meeting_notes", "chat");
+            assert_eq!(offered(&groq, &config(now, &none)), [], "{then:?}");
+        }
     }
 
     /// AC-38: with the switch off nothing is sent by itself, whatever the settings say, and the

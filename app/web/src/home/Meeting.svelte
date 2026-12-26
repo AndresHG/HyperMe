@@ -24,6 +24,7 @@
   };
   const LANGUAGES: Record<string, string> = { es: 'Spanish', en: 'English' };
   const NO_SERVER = 'Only a server on this Mac may read this meeting, and none is chosen for the notes. Choose one in Settings.';
+  const NO_OTHER = 'To use another service here, choose it in Settings, for Voice commands or as the Language model.';
   const CHANGED = 'The notes changed since this page showed them, so nothing was done.';
 
   let view = $state.raw<MeetingPage | null>(null);
@@ -236,7 +237,7 @@
   const makeNotes = (named: NotesButton) => run('notes', () => commands.meetingsMakeNotes(id, named));
 
   function pressLabel(button: NotesButton): string {
-    const what = notes?.state === 'failed' ? 'Try again' : notes?.older ? 'Make the notes again' : 'Make notes';
+    const what = notes?.state === 'failed' && notes.by === button.name ? 'Try again' : notes?.older ? 'Make the notes again' : 'Make notes';
     return `${what} with ${button.name}`;
   }
 
@@ -421,15 +422,24 @@
             <p class="facts">Left out of the notes, because the text does not hold them: {notes.left_out === 1 ? '1 line' : `${notes.left_out} lines`}.</p>
           {/if}
           {#if !reading}
-            {#each view.button as button (button.endpoint + button.model)}
+            {#if notes?.state === 'too_long' || notes?.state === 'failed'}
+              {#each view.too_long as name (name)}
+                <p class="too-long">This call is more than {name} takes in one request. Its text is kept.</p>
+              {/each}
+              {#if view.too_long.length && !view.button.length && !view.no_server}
+                <p class="facts">{NO_OTHER}</p>
+              {/if}
+            {/if}
+            {#each view.button as button, n (button.provider + button.endpoint + button.model)}
               <Card>
-                <div class="block" id="make-notes">
+                <div class="block make-notes">
                   <p>
                     {button.on_this_mac
                       ? `${button.name} (${button.model}), a server on this Mac, reads the text of this meeting.`
                       : `The text of this meeting, other people's words included, goes to ${button.name} (${button.model}).`}
+                    {#if button.card_named}If you sent the others the message about transcribing, it named {button.card_named}.{/if}
                   </p>
-                  <div><Button variant="primary" disabled={busy !== ''} onclick={() => makeNotes(button)}>{pressLabel(button)}</Button></div>
+                  <div><Button variant={n === 0 ? 'primary' : undefined} disabled={busy !== ''} onclick={() => makeNotes(button)}>{pressLabel(button)}</Button></div>
                 </div>
               </Card>
             {/each}

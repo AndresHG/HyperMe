@@ -9657,7 +9657,7 @@ test('pill-event-card', async ({ page }) => {
 // macOS 26 or later (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
   id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false, not_deleted: false, asks_again: false,
-  notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
+  notes_by_themselves: true, switch_blocked: '', button: [], too_long: [], no_server: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
   steps: [
     { step: 'read', state: 'done', by: 'Apple', older: false, left_out: 0 },
     { step: 'notes', state: 'done', by: 'Groq', older: false, left_out: 0 },
@@ -9672,7 +9672,8 @@ const meeting = (over = {}) => ({
   turns: [{ id: 11, side: 'me', at: 5000, words: 'I will buy the seeds.' }, { id: 12, side: 'them', at: 65000, words: 'Yes, we plant tomatoes.' }],
   ...over,
 });
-const groq = { provider: 'groq', model: 'example-model', endpoint: 'https://api.example/v1', name: 'Groq', on_this_mac: false };
+const groq = { provider: 'groq', model: 'example-model', endpoint: 'https://api.example/v1', name: 'Groq', on_this_mac: false, card_named: '' };
+const claude = { ...groq, provider: 'anthropic', endpoint: 'https://api.other.example/v1', name: 'Anthropic', card_named: 'Groq' };
 const unmade = { state: 'text', lines: [], notes_by_themselves: false, steps: [meeting().steps[0]], button: [groq] };
 
 async function openMeetings(page, view = meeting(), hash = 'meetings/m1', list = []) {
@@ -10318,7 +10319,7 @@ test('home-from-meetings-edits-one', async ({ page }) => {
 // reads; a double press sends once, this meeting and what the button named, and nothing before.
 test('meeting-make-notes', async ({ page }) => {
   await openMeetings(page, meeting(unmade));
-  const offer = page.locator('#make-notes');
+  const offer = page.locator('.make-notes');
   await expect(offer).toContainText("other people's words included, goes to Groq (example-model)");
   expect((await offer.boundingBox()).y).toBeLessThan((await page.locator('#turns').boundingBox()).y);
   expect(await sent(page, 'meetings_make_notes')).toEqual([]);
@@ -10331,6 +10332,47 @@ test('meeting-make-notes', async ({ page }) => {
   expect(await sent(page, 'meetings_make_notes')).toEqual([{ id: 'm1', named: groq }]);
   await page.evaluate(() => window.__finish('ran'));
   await expect(page.locator('#steps')).not.toContainText('Making the notes…');
+});
+
+// 1618 AC-1, AC-2: one button for each service, each says who gets the text and sends what it names;
+// that of another service says when the message to the others had named the first.
+test('meeting-two-services', async ({ page }) => {
+  await openMeetings(page, meeting({ ...unmade, button: [groq, claude] }));
+  const offers = page.locator('.make-notes');
+  await expect(offers.getByRole('button')).toHaveText(['Make notes with Groq', 'Make notes with Anthropic']);
+  await expect(offers.nth(0)).not.toContainText('it named');
+  await expect(offers.nth(1)).toContainText('goes to Anthropic (example-model). If you sent the others the message about transcribing, it named Groq.');
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('meeting-two-services.png');
+  await offers.nth(1).getByRole('button').click();
+  expect(await sent(page, 'meetings_make_notes')).toEqual([{ id: 'm1', named: claude }]);
+});
+
+// 1618 AC-3, AC-4: a text too long for a service is said in plain words, with no Try again for it, for
+// as long as there are no notes; with no other service the page says how to have one. After another
+// service failed for something else both are said, and Try again is only that one's.
+test('meeting-too-long', async ({ page }) => {
+  const [read, notes] = meeting().steps;
+  const says = 'This call is more than Groq takes in one request. Its text is kept.';
+  const steps = page.locator('#steps');
+  await openMeetings(page, meeting({ ...unmade, state: 'notes_failed', button: [claude], too_long: ['Groq'], steps: [read, { ...notes, state: 'too_long' }] }));
+  await expect(steps).toContainText(says);
+  await expect(steps).not.toContainText('Notes failed.');
+  await expect(page.locator('.make-notes button')).toHaveText(['Make notes with Anthropic']);
+  await expect(page.locator('#turns li')).toHaveCount(2);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('meeting-too-long.png');
+
+  await refreshMeeting(page, { steps: [read, { ...notes, state: 'failed', by: 'Anthropic' }] });
+  await expect(steps).toContainText('Notes failed.');
+  await expect(steps).toContainText(says);
+  await expect(page.locator('.make-notes button')).toHaveText(['Try again with Anthropic']);
+
+  await refreshMeeting(page, { button: [], steps: [read, { ...notes, state: 'too_long' }] });
+  await expect(steps).toContainText('To use another service here, choose it in Settings');
+  await expect(page.locator('.make-notes button')).toHaveCount(0);
+  await refreshMeeting(page, { steps: [read, { ...notes, state: 'done', by: 'Anthropic' }] });
+  await expect(steps).not.toContainText(says);
 });
 
 // AC-21: a press on one meeting's page is that meeting's, also when the user goes to another one
@@ -10364,7 +10406,7 @@ test('meeting-button-changed', async ({ page }) => {
 test('meeting-no-server', async ({ page }) => {
   await openMeetings(page, meeting({ ...unmade, button: [], no_server: true }));
   await expect(page.locator('#no-server')).toContainText('Only a server on this Mac may read this meeting');
-  await expect(page.locator('#make-notes')).toHaveCount(0);
+  await expect(page.locator('.make-notes')).toHaveCount(0);
 });
 
 // AC-21: a step that failed runs again alone. A reading that never worked says the sound is kept.

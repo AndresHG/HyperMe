@@ -14,9 +14,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use hyperme_core::config::{Config, on_this_mac};
+use hyperme_core::config::{Config, ResolvedTask, Task, on_this_mac};
 use hyperme_core::lang::Lang;
-use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
+use hyperme_core::meeting_access::{Button, MayRead, buttons, was_named, who_may_read};
 use hyperme_core::meeting_ask::ASK_IN;
 use hyperme_core::meeting_card::{TranscribeCard, name_of, proposed_language};
 use hyperme_core::meeting_keep::KeepSound;
@@ -25,7 +25,7 @@ use hyperme_core::meeting_recorder::Told;
 use hyperme_core::meeting_steps::{AFTER, MeetingReader, Pressed, Steps, StepsHost};
 use hyperme_core::meeting_store::{
     Gap, Had, Item, ItemState, Meeting, MeetingCleanup, MeetingId, MeetingStore, NewMeeting,
-    ReadSide, Sound, StartedBy, Step, StepLine, StepState, Turn, TurnSide,
+    ReadSide, Sound, StartedBy, Step, StepLine, StepState, TooLongFor, Turn, TurnSide,
 };
 use hyperme_core::tasks::{Due, NewTask, Source};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -91,8 +91,11 @@ pub struct MeetingPage {
     /// Why that switch cannot be turned on: `press`, `no_server`, or empty when it can.
     pub switch_blocked: &'static str,
     pub steps: Vec<MeetingStep>,
-    /// What Make notes, or its Try again, would send to; empty when there is nothing to press.
+    /// What Make notes, or its Try again, would send to, one for each service; empty when there is
+    /// nothing to press.
     pub button: Vec<NotesButton>,
+    /// The services, by name, that said that this text is more than they take in one request.
+    pub too_long: Vec<String>,
     /// The notes could be made, but only a server on this Mac may read and none is chosen.
     pub no_server: bool,
     /// It was deleted, or is to be: nobody reads it any more.
@@ -127,7 +130,8 @@ pub struct MeetingPage {
 pub struct MeetingStep {
     /// `read` or `notes`.
     pub step: &'static str,
-    /// `waiting`, `running`, `done`, `empty` or `failed`.
+    /// `waiting`, `running`, `done`, `empty`, `failed`, or `too_long`: it failed because the text is
+    /// more than the service takes in one request.
     pub state: &'static str,
     /// Who did it, by name; empty when nobody did yet.
     pub by: String,
@@ -146,6 +150,9 @@ pub struct NotesButton {
     /// The service as the button calls it.
     pub name: String,
     pub on_this_mac: bool,
+    /// The service that the card of the meeting named, and so the message for the others, when it is
+    /// not this one; else empty.
+    pub card_named: String,
 }
 
 /// What Settings shows of the meetings (R-27, R-40, R-50, R-55).
@@ -255,9 +262,17 @@ pub struct MeetingTurn {
 }
 
 impl NotesButton {
-    fn of(button: &Button, config: &Config) -> Self {
+    fn of(button: &Button, start: &NewMeeting, config: &Config) -> Self {
         let task = button.names();
+        let other = start.named.as_ref().filter(|_| !was_named(start, task));
         NotesButton {
+            card_named: other.map_or_else(String::new, |service| {
+                if on_this_mac(&service.endpoint) {
+                    "a server on this Mac".to_owned()
+                } else {
+                    name_of(&service.provider, &service.endpoint, config)
+                }
+            }),
             name: name_of(&task.provider, &task.endpoint, config),
             on_this_mac: on_this_mac(&task.endpoint),
             provider: task.provider.clone(),
@@ -269,13 +284,31 @@ impl NotesButton {
 
 /// The settings as they would be followed: who reads is asked of the card and the rule that a meeting
 /// started now goes by, so Settings cannot say something else.
-fn settings(config: &Config, too_old: bool) -> MeetingSettings {
+/// `ready` says whether a service has its key, or needs none.
+fn settings(config: &Config, too_old: bool, ready: &dyn Fn(&str) -> bool) -> MeetingSettings {
     let card = TranscribeCard::new(StartedBy::Hand, None, Lang::En, config);
-    let may = who_may_read(&card.starts(0, 0), config, true);
+    let start = card.starts(0, 0);
+    let may = who_may_read(&start, config, true);
+    let mut others = buttons(&start, config);
+    others.retain(|button| {
+        let task = button.names();
+        !matches!(&may, MayRead::IfPressed(first) if first == button) && ready(&task.provider)
+    });
     let who_reads = card.who_reads()
         + &match &may {
             MayRead::ByItself(task) if on_this_mac(&task.endpoint) => {
                 " That server may send it on.".to_owned()
+            }
+            MayRead::IfPressed(button) if !others.is_empty() => {
+                let name = |b: &Button| {
+                    let task = b.names();
+                    match on_this_mac(&task.endpoint) {
+                        true => "a server on this Mac, which may send it on".to_owned(),
+                        false => name_of(&task.provider, &task.endpoint, config),
+                    }
+                };
+                let names: Vec<_> = std::iter::once(button).chain(&others).map(name).collect();
+                format!(" Then the one you press does: {}.", names.join(", or "))
             }
             MayRead::IfPressed(button) if on_this_mac(&button.names().endpoint) => {
                 " Then a server on this Mac does, and may send it on.".to_owned()
@@ -320,13 +353,21 @@ fn settings(config: &Config, too_old: bool) -> MeetingSettings {
     }
 }
 
+/// Keeps the buttons of the services that can be used now. That of the notes stays without its key,
+/// which the press then says; another one is offered only when it is `ready`: it has its key, or
+/// needs none.
+fn with_a_key(page: &mut MeetingPage, config: &Config, ready: &dyn Fn(&str) -> bool) {
+    let notes = config.task(Task::MeetingNotes).provider;
+    page.button
+        .retain(|b| b.provider == notes || ready(&b.provider));
+}
+
 /// The button of the meeting that began as `start`, with the settings of now, if it still names
 /// what the page showed. Anything else is `None`, and nothing is sent (R-28, AC-21).
 pub fn same_button(start: &NewMeeting, named: &NotesButton, config: &Config) -> Option<Button> {
-    match who_may_read(start, config, false) {
-        MayRead::IfPressed(button) if NotesButton::of(&button, config) == *named => Some(button),
-        _ => None,
-    }
+    buttons(start, config)
+        .into_iter()
+        .find(|button| NotesButton::of(button, start, config) == *named)
 }
 
 /// Its title, or its time in the zone it was held in until something gives one (R-48).
@@ -392,6 +433,8 @@ pub struct Kept {
     pub turns: Vec<Turn>,
     pub items: Vec<Item>,
     pub guests: Vec<Guest>,
+    /// Who said that its text is more than they take in one request.
+    pub too_long: Vec<TooLongFor>,
     /// Some side has a file with sound in it.
     pub has_sound: bool,
     /// The folder of its sound is there, or cannot be looked at.
@@ -453,13 +496,19 @@ fn may_press(kept: &Kept, config: &Config) -> bool {
 pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
     let meeting = &kept.meeting;
     let listed = listed(meeting, &kept.steps, sign.is_some());
+    let start = &meeting.start;
     let (mut button, mut no_server) = (vec![], false);
     if may_press(kept, config) {
-        match who_may_read(&meeting.start, config, false) {
-            MayRead::IfPressed(may) => button.push(NotesButton::of(&may, config)),
-            MayRead::NoServerHere => no_server = true,
-            // Never the answer without `by_itself`.
-            MayRead::ByItself(_) => {}
+        button = buttons(start, config);
+        no_server = button.is_empty();
+        // Not again to one that would only say the same.
+        button.retain(|b| !kept.too_long.iter().any(|who| refused(who, b.names())));
+    }
+    let mut too_long: Vec<String> = vec![];
+    for TooLongFor { service, .. } in &kept.too_long {
+        let name = name_of(&service.provider, &service.endpoint, config);
+        if !too_long.contains(&name) {
+            too_long.push(name);
         }
     }
     let silent = line_of(&kept.steps, Step::Read).is_some_and(|l| l.state == StepState::Empty);
@@ -471,8 +520,16 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         asks_again: false,
         notes_by_themselves: line_of(&kept.steps, Step::Notes).is_some_and(|line| line.by_itself),
         switch_blocked: blocked(&meeting.start, config),
-        steps: kept.steps.iter().filter_map(|l| step(l, config)).collect(),
-        button,
+        steps: kept
+            .steps
+            .iter()
+            .filter_map(|l| step(l, kept, config))
+            .collect(),
+        button: button
+            .iter()
+            .map(|b| NotesButton::of(b, start, config))
+            .collect(),
+        too_long,
         no_server,
         sound_gone: meeting.sound == Sound::Gone,
         sound_left: meeting.sound == Sound::Gone && kept.sound_left,
@@ -511,7 +568,16 @@ fn blocked(start: &NewMeeting, config: &Config) -> &'static str {
     }
 }
 
-fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
+/// Whether it is this service and model that said that the text is too long.
+fn refused(who: &TooLongFor, task: &ResolvedTask) -> bool {
+    who.model == task.model
+        && who.service.provider == task.provider
+        && who.service.endpoint == task.endpoint
+}
+
+fn step(line: &StepLine, kept: &Kept, config: &Config) -> Option<MeetingStep> {
+    let too_long =
+        |who: &TooLongFor| who.service.provider == line.service && who.model == line.model;
     Some(MeetingStep {
         step: match line.step {
             Step::Read => "read",
@@ -524,6 +590,9 @@ fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
             StepState::Running => "running",
             StepState::Done => "done",
             StepState::Empty => "empty",
+            StepState::Failed if line.step == Step::Notes && kept.too_long.iter().any(too_long) => {
+                "too_long"
+            }
             StepState::Failed | StepState::CutOff => "failed",
         },
         by: config
@@ -1074,6 +1143,7 @@ fn why(error: &Error) -> String {
         ErrorKind::Busy | ErrorKind::Limited => {
             "The service takes no more requests for now. Try again later."
         }
+        ErrorKind::TooLong => "The text is more than the service takes in one request.",
         ErrorKind::Device | ErrorKind::Other => "It did not work. Try again.",
     }
     .to_owned()
@@ -1146,7 +1216,7 @@ mod mac {
     use super::{
         Asked, Kept, LiveLine, LivePage, MeetingListed, MeetingPage, MeetingSettings,
         MeetingWaiting, NotesButton, Place, Runner, as_begun, blocked, listed, page, said,
-        same_button, settings, side_key, to_do, waiting, why,
+        same_button, settings, side_key, to_do, waiting, why, with_a_key,
     };
 
     pub(super) struct Meetings {
@@ -1420,7 +1490,11 @@ mod mac {
     #[specta::specta]
     pub fn meetings_settings(app: AppHandle) -> Result<MeetingSettings, String> {
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-        Ok(settings(&config, !on()))
+        let ready = |provider: &str| {
+            let keys = crate::settings::provider_keychain();
+            hyperme_providers::any::key_ready(&config, provider, &keys)
+        };
+        Ok(settings(&config, !on(), &ready))
     }
 
     /// Saves how long the sound of meetings is kept (R-40). When that would delete the sound of more
@@ -1501,6 +1575,7 @@ mod mac {
             turns: store.turns(&id).map_err(words)?,
             items: store.items(&id).map_err(words)?,
             guests: store.guests(&id).map_err(words)?,
+            too_long: store.too_long_for(&id).map_err(words)?,
             has_sound: store.has_sound(&id),
             sound_left: store.sound_left(&id),
         };
@@ -1511,11 +1586,16 @@ mod mac {
             // The page says when it is left, `meetings_go_on`.
             meetings.asked.shown_again(&id);
         }
+        let mut page = page(&kept, &config, sign.as_deref());
+        with_a_key(&mut page, &config, &|provider| {
+            let keys = crate::settings::provider_keychain();
+            hyperme_providers::any::key_ready(&config, provider, &keys)
+        });
         Ok(MeetingPage {
             to_delete: meetings.asked.to_delete(&id),
             not_deleted: meetings.asked.not_deleted(&id, sign.is_some()),
             asks_again,
-            ..page(&kept, &config, sign.as_deref())
+            ..page
         })
     }
 
@@ -1837,7 +1917,7 @@ mod tests {
                 true,
             ),
         ] {
-            let shown = settings(&config(cleanup, more), false);
+            let shown = settings(&config(cleanup, more), false, &|_| true);
             assert_eq!(shown.who_reads, says, "{cleanup}, {more}");
             assert_eq!(shown.by_itself, by_itself, "{cleanup}, {more}");
         }
@@ -1847,7 +1927,7 @@ mod tests {
     /// can be taken back.
     #[test]
     fn settings_show_each_app_that_asks() {
-        let shown = settings(&config("cloud", "ask_in_brave = false"), false).ask_in;
+        let shown = settings(&config("cloud", "ask_in_brave = false"), false, &|_| true).ask_in;
         let rows: Vec<_> = shown.iter().map(|row| (row.setting, row.on)).collect();
         assert_eq!(rows, [("ask_in_chrome", true), ("ask_in_brave", false)]);
         assert_eq!(shown[1].title, "Ask about calls in Brave");
@@ -1857,7 +1937,7 @@ mod tests {
     #[test]
     fn settings_show_every_step_after() {
         for (more, on) in [("", true), ("make_notes = false", false)] {
-            let shown = settings(&config("cloud", more), false).after;
+            let shown = settings(&config("cloud", more), false, &|_| true).after;
             let rows: Vec<_> = shown.iter().map(|row| row.setting).collect();
             let steps: Vec<_> = AFTER.iter().map(|after| after.setting).collect();
             assert_eq!(rows, steps);
@@ -2427,6 +2507,7 @@ mod tests {
             turns: vec![],
             items: vec![],
             guests: vec![],
+            too_long: vec![],
             has_sound: true,
             sound_left: true,
         }
@@ -2513,7 +2594,7 @@ mod tests {
         let MayRead::IfPressed(button) = who_may_read(&outside, &off, false) else {
             panic!("it waits for the press")
         };
-        let named = NotesButton::of(&button, &off);
+        let named = NotesButton::of(&button, &outside, &off);
         assert_eq!(
             (named.provider.as_str(), named.on_this_mac),
             ("groq", false)
@@ -2529,6 +2610,75 @@ mod tests {
         let moved = config("off", &notes(&named.model, proxy));
         for now in [model, moved, config("this-mac", "")] {
             assert_eq!(same_button(&outside, &named, &now), None);
+        }
+    }
+
+    const CLAUDE: &str =
+        "[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n";
+
+    /// 1618 AC-1, AC-2: the page offers the other service when it has its key, and says when the card
+    /// had named another one. A press that names it is for it alone.
+    #[test]
+    fn the_other_service_has_a_button_with_its_key() {
+        let config = config("off", CLAUDE);
+        let read = vec![step_line(Step::Read, StepState::Done, true)];
+        let call = kept(meeting(MeetingCleanup::Cloud), read);
+        let mut shown = page(&call, &config, None);
+        let names = |p: &MeetingPage| p.button.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&shown), ["Groq", "Anthropic"]);
+        assert_eq!(shown.button[0].card_named, "");
+        assert_eq!(shown.button[1].card_named, "Groq");
+        let pressed = same_button(&call.meeting.start, &shown.button[1], &config).unwrap();
+        assert_eq!(pressed.names().provider, "anthropic");
+        with_a_key(&mut shown, &config, &|provider| provider == "anthropic");
+        assert_eq!(names(&shown), ["Groq", "Anthropic"]);
+        with_a_key(&mut shown, &config, &|_| false);
+        assert_eq!(names(&shown), ["Groq"]);
+    }
+
+    /// 1618 AC-3, AC-4: a service that said that the text is too long is named and not offered again,
+    /// also after another one failed for something else; with no other there is no button.
+    #[test]
+    fn a_service_that_found_it_too_long_is_not_offered_again() {
+        for (more, last, state, offered) in [
+            ("", "groq", "too_long", &[][..]),
+            (CLAUDE, "groq", "too_long", &["Anthropic"]),
+            (CLAUDE, "anthropic", "failed", &["Anthropic"]),
+        ] {
+            let config = config("off", more);
+            let groq = config.task(Task::MeetingNotes);
+            let mut notes = step_line(Step::Notes, StepState::Failed, false);
+            notes.service = last.to_owned();
+            if last == "groq" {
+                notes.model = groq.model.clone();
+            }
+            let read = step_line(Step::Read, StepState::Done, true);
+            let mut call = kept(meeting(MeetingCleanup::Off), vec![read, notes]);
+            call.too_long = vec![TooLongFor {
+                service: Service {
+                    provider: groq.provider,
+                    endpoint: groq.endpoint,
+                },
+                model: groq.model,
+            }];
+            let shown = page(&call, &config, None);
+            let names: Vec<_> = shown.button.iter().map(|b| b.name.as_str()).collect();
+            assert_eq!(names, offered, "{last}");
+            assert_eq!((shown.steps[1].state, shown.no_server), (state, false));
+            assert_eq!(shown.too_long, ["Groq"]);
+        }
+    }
+
+    /// 1618 AC-6: with more than one service to press, Settings names those that can be used.
+    #[test]
+    fn settings_name_every_service_to_press() {
+        let off = config("off", CLAUDE);
+        for (ready, says) in [
+            (true, "Then the one you press does: Groq, or Anthropic."),
+            (false, "Then Groq does."),
+        ] {
+            let shown = settings(&off, false, &|_| ready).who_reads;
+            assert!(shown.ends_with(says), "{shown}");
         }
     }
 
@@ -2756,6 +2906,7 @@ mod tests {
             (ErrorKind::Network, "Check the connection."),
             (ErrorKind::Busy, "Try again later."),
             (ErrorKind::Limited, "Try again later."),
+            (ErrorKind::TooLong, "takes in one request."),
             (ErrorKind::Other, "It did not work. Try again."),
         ] {
             let message = "the orange boat".into();
@@ -2815,6 +2966,7 @@ mod tests {
             turns: store.turns(&id).unwrap(),
             items: vec![],
             guests: vec![],
+            too_long: vec![],
             has_sound: store.has_sound(&id),
             sound_left: store.sound_left(&id),
         };

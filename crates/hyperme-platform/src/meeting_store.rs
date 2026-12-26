@@ -17,7 +17,7 @@ use hyperme_core::meeting_notes::{Guest, Kind, Line, Notes, Owner, Quote, not_an
 use hyperme_core::meeting_store::{
     Gap, Had, Item, ItemId, ItemState, Meeting, MeetingCleanup, MeetingId, MeetingStore,
     NewMeeting, NewTurn, PersonId, ReadSide, Run, Saved, Service, Sound, StartedBy, Step, StepLine,
-    StepState, Turn, TurnId, TurnSide, WordsFrom,
+    StepState, TooLongFor, Turn, TurnId, TurnSide, WordsFrom,
 };
 use hyperme_core::tasks::{NewTask, TaskId};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -237,6 +237,10 @@ fn older_words(tx: &Transaction<'_>, id: &MeetingId, steps: &[Step]) -> rusqlite
             "UPDATE meeting_step SET from_older_words = 1 WHERE meeting = ?1 AND step = ?2",
             params![id.0, step_text(*step)],
         )?;
+    }
+    if steps.contains(&Step::Notes) {
+        // The text it was too long with is no longer the text.
+        tx.execute("DELETE FROM meeting_too_long WHERE meeting = ?1", [&id.0])?;
     }
     Ok(())
 }
@@ -1014,6 +1018,48 @@ impl MeetingStore for SqliteMeetingStore {
             }
             Ok(saved)
         })
+    }
+
+    fn end_too_long(&self, run: &Run, who: &TooLongFor) -> Result<Saved, Error> {
+        self.write(|tx| {
+            let saved = may_save(tx, run)?;
+            if saved == Saved::Yes {
+                set_state(tx, run, StepState::Failed)?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO meeting_too_long (meeting, provider, endpoint, model)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        run.meeting.0,
+                        who.service.provider,
+                        who.service.endpoint,
+                        who.model
+                    ],
+                )?;
+            }
+            Ok(saved)
+        })
+    }
+
+    fn too_long_for(&self, id: &MeetingId) -> Result<Vec<TooLongFor>, Error> {
+        self.tasks
+            .db()
+            .prepare(&format!(
+                "SELECT l.provider, l.endpoint, l.model FROM meeting_too_long l
+                 JOIN {HERE} m ON m.id = l.meeting WHERE m.id = ?1 ORDER BY l.id"
+            ))
+            .and_then(|mut found| {
+                let who = |r: &Row<'_>| {
+                    Ok(TooLongFor {
+                        service: Service {
+                            provider: r.get(0)?,
+                            endpoint: r.get(1)?,
+                        },
+                        model: r.get(2)?,
+                    })
+                };
+                found.query_map([&id.0], who)?.collect()
+            })
+            .map_err(failed)
     }
 
     fn turns(&self, id: &MeetingId) -> Result<Vec<Turn>, Error> {

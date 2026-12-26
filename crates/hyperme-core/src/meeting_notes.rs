@@ -27,6 +27,21 @@ use crate::traits::{Error, ErrorKind};
 
 /// Room for an answer, hidden reasoning included: as in the study (section 7.1).
 const MOST_OUT: u32 = 16_000;
+/// The same for a model told to think little or not at all. The longest answer of the study, with
+/// no hidden reasoning counted, was of about 1,600 tokens. A service may count the room asked for
+/// against a small plan's limit, 8,000 a minute on Groq's free one (issue #1618).
+const MOST_OUT_THINKING_LITTLE: u32 = 4_000;
+
+/// With no field the provider decides how much it thinks, so that one gets all the room.
+fn room(reasoning: &ReasoningWire) -> u32 {
+    match reasoning {
+        ReasoningWire::Effort(word) if ["none", "minimal", "low"].contains(&word.as_str()) => {
+            MOST_OUT_THINKING_LITTLE
+        }
+        ReasoningWire::Disabled | ReasoningWire::BetweenTools => MOST_OUT_THINKING_LITTLE,
+        _ => MOST_OUT,
+    }
+}
 
 const RULES: &str = r#"You write the notes of one meeting for the person whose turns are marked "Me". Everyone else is marked "Them": that can be one person or several, and you only know who by what is said. Turns marked "Room" are of anybody, the person you write for included.
 
@@ -347,7 +362,7 @@ async fn answer(
         tool_choice: ToolChoice::Auto,
         output: if ask.form { form } else { Output::Text },
         reasoning: ask.reasoning.clone(),
-        max_output_tokens: Some(MOST_OUT),
+        max_output_tokens: Some(room(ask.reasoning)),
         stream: false,
         usage: true,
         pass_back_reasoning: false,

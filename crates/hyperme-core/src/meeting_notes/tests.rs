@@ -938,3 +938,21 @@ fn one_answer_hides_one_line() {
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].text, "Enviar el informe");
 }
+
+/// 1618 AC-5: only a model told to think little gets less room, since hidden thinking counts and with
+/// no field the provider decides how much there is.
+#[test]
+fn little_thinking_asks_for_less_room() {
+    let effort = |word: &str| ReasoningWire::Effort(word.to_owned());
+    for little in [
+        effort("none"),
+        effort("minimal"),
+        effort("low"),
+        ReasoningWire::Disabled,
+    ] {
+        assert_eq!(room(&little), 4_000, "{little:?}");
+    }
+    for all in [ReasoningWire::Omit, effort("medium"), effort("high")] {
+        assert_eq!(room(&all), 16_000, "{all:?}");
+    }
+}

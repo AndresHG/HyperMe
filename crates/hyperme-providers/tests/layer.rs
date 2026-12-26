@@ -818,6 +818,71 @@ async fn a_failed_form_never_says_what_the_model_wrote() {
     }
 }
 
+/// 1618 AC-3: each provider's own words for a request over the limit are told apart from a rate
+/// limit, on every client, with a form or without, and nothing else of the body is repeated. A limit
+/// that waiting solves, and those words elsewhere in the body, are not it.
+#[tokio::test]
+async fn a_request_too_long_is_told_apart() {
+    let error = |message: &str| json!({"error": {"message": message}}).to_string();
+    let too_long = [
+        ("413 Payload Too Large", "the orange boat".to_owned()),
+        (
+            "400 Bad Request",
+            json!({"error": {"message": "the orange boat", "code": "context_length_exceeded"}})
+                .to_string(),
+        ),
+        (
+            "400 Bad Request",
+            error("prompt is too long: 210000 tokens > 200000 maximum"),
+        ),
+        (
+            "400 Bad Request",
+            error("This model's maximum context length is 8192 tokens"),
+        ),
+        (
+            "400 Bad Request",
+            json!([{"error": {"message": "The input token count (2000000) exceeds the maximum"}}])
+                .to_string(),
+        ),
+        (
+            "429 Too Many Requests",
+            error("Request too large for the orange boat: Limit 8000"),
+        ),
+    ];
+    let others = [
+        (
+            "429 Too Many Requests",
+            error("Rate limit reached: Limit 8000, Used 7000, Requested 3000"),
+            ErrorKind::Limited,
+        ),
+        (
+            "400 Bad Request",
+            json!({"error": {"message": "Try again", "output": "the prompt is too long"}})
+                .to_string(),
+            ErrorKind::Other,
+        ),
+    ];
+    let all = too_long
+        .into_iter()
+        .map(|(status, body)| (status, body, ErrorKind::TooLong))
+        .chain(others);
+    for (status, body, says) in all {
+        for kind in KINDS {
+            for request in [request(), form_request(ReasoningWire::Omit)] {
+                let (base, _) = serve(models(), failed(status, &body)).await;
+                let error = client(kind, &base)
+                    .stream(&request, &mut |_| {})
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.kind, says, "{kind:?} {status} {body}: {error:?}");
+                if says == ErrorKind::TooLong {
+                    assert!(!error.message.contains("orange"), "{error:?}");
+                }
+            }
+        }
+    }
+}
+
 /// Spec 1293, 2-1b: a service that does not take the form's schema is an error that says why.
 #[tokio::test]
 async fn a_schema_the_service_does_not_take_is_an_error() {

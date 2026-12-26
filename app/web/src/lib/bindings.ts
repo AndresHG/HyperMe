@@ -2958,8 +2958,13 @@ export type MeetingPage = {
 	/**  Why that switch cannot be turned on: `press`, `no_server`, or empty when it can. */
 	switch_blocked: string,
 	steps: MeetingStep[],
-	/**  What Make notes, or its Try again, would send to; empty when there is nothing to press. */
+	/**
+	 *  What Make notes, or its Try again, would send to, one for each service; empty when there is
+	 *  nothing to press.
+	 */
 	button: NotesButton[],
+	/**  The services, by name, that said that this text is more than they take in one request. */
+	too_long: string[],
 	/**  The notes could be made, but only a server on this Mac may read and none is chosen. */
 	no_server: boolean,
 	/**  It was deleted, or is to be: nobody reads it any more. */
@@ -3065,7 +3070,10 @@ export type MeetingSide = {
 export type MeetingStep = {
 	/**  `read` or `notes`. */
 	step: string,
-	/**  `waiting`, `running`, `done`, `empty` or `failed`. */
+	/**
+	 *  `waiting`, `running`, `done`, `empty`, `failed`, or `too_long`: it failed because the text is
+	 *  more than the service takes in one request.
+	 */
 	state: string,
 	/**  Who did it, by name; empty when nobody did yet. */
 	by: string,
@@ -3188,6 +3196,11 @@ export type NotesButton = {
 	/**  The service as the button calls it. */
 	name: string,
 	on_this_mac: boolean,
+	/**
+	 *  The service that the card of the meeting named, and so the message for the others, when it is
+	 *  not this one; else empty.
+	 */
+	card_named: string,
 };
 
 /**  The walkthrough's microphone level, and whether a voice was heard. */

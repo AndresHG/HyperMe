@@ -274,6 +274,8 @@ tests="$tests meeting_needs_a_yes meeting_is_read_after meeting_sound_never_leav
 tests="$tests meeting_words_not_in_traces a_late_start_is_closed words_after_hang_up_are_gone"
 tests="$tests a_call_still_running_is_asked_again transcribe_card_by_itself meeting_todos_wait_apart"
 tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
+# #1618: a text too long for the service of the notes, and the buttons of the others.
+tests="$tests notes_too_long_for_a_service another_service_makes_the_notes"
 # AC-17 (R-21): the app is killed and started again in the middle of it.
 tests="$tests a_question_left_open_is_asked_again"
 # AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
@@ -10988,6 +10990,8 @@ MEET_OPEN="Carry the maps on board"
 # shellcheck disable=SC2034 # rig-e2e.sh puts it in the scenario
 MEET_NOTES='{"title":"Boat trip","summary":[],"decisions":[{"what":"'$MEET_DECISION'","quote":"'$MEET_THEM'","at":"00:01"}],"open":[{"what":"'$MEET_OPEN'","owner":"Me","due":null,"due_said":null,"quote":"'$MEET_ME'","at":"00:03"}]}'
 MEET_MODEL=rig-meeting_notes
+# Words that make a request more than the service of the notes takes (rig-e2e.sh, `too_long`).
+MEET_LONG="The attic ladder does not fit in the van"
 
 # meet <route> [words]: prints what the route answers. One that did not answer 200 did not happen, and
 # then "nothing came of it" proves nothing: it is written down, and meet_report fails the test.
@@ -11323,7 +11327,7 @@ meeting_sound_never_leaves_fault() {
   sleep 3
   meet_quiet "$traffic" || { echo "reading sent something: $traffic, then $(meet_traffic)"; return; }
 
-  until_n 10 meet_press '#make-notes' "Make notes" || { echo "no Make notes"; return; }
+  until_n 10 meet_press '.make-notes' "Make notes" || { echo "no Make notes"; return; }
   for words in "$MEET_DECISION" "$MEET_OPEN"; do
     until_n 20 page_has home "$words" || { echo "the notes on the page do not say '$words'"; return; }
   done
@@ -11341,6 +11345,83 @@ meeting_sound_never_leaves_fault() {
   if [ "${#body}" -gt 30000 ] || printf '%s' "$body" | grep -qE '[A-Za-z0-9+/]{200}|wav'; then
     echo "the request holds more than text (${#body} characters)"
   fi
+}
+
+# #1618: another service that a task uses has its own button beside that of the notes, and each press
+# sends only to the one it names. rig-other is there from the first config; the tests choose it for
+# Voice commands, as Settings does.
+meet_commands_on() { # <provider> <model>
+  invoke meet_commands commands_model_set "{\"provider\":\"$1\",\"model\":\"$2\",\"level\":null}"
+  [ "$(answer meet_commands)" = '{"ok":null}' ]
+}
+# meet_got <provider> <words>: how many requests with these words that stand-in received, by its port.
+meet_got() {
+  local port
+  port=$(sed -n "/^\[providers\.$1\]\$/,/^\[\[/s|^endpoint = \"http://127.0.0.1:\([0-9]*\)/v1\"\$|\1|p" "${data_dir:-$work/data}/config.toml")
+  is_number "$port" || return 1
+  rig_get /rig/said | jq -er --arg p "$port" --arg w "$2" '[.[$p] // {} | .[][] | select(contains($w))] | length' 2> /dev/null
+}
+meet_buttons() { js home "return [...document.querySelectorAll('.make-notes button')].map(b => b.textContent.trim()).join(', ')"; }
+meet_buttons_are() { [ "$(meet_buttons)" = "$1" ]; }
+meet_two_services() { # <test>
+  local why
+  if meet_commands_on rig-other rig-other; then why=$("$1_fault"); else why="the second service was not chosen: $(answer meet_commands)"; fi
+  meet_commands_on rig-cleanup rig-commands || why="${why:-the voice commands could not be put back}"
+  meet_report "$1" "$why"
+}
+# AC-3, AC-4: the first service says that the text is too long. The page says it in plain words, also
+# after it is left and opened again, keeps the text and does not offer that service again; the other
+# one makes the notes.
+notes_too_long_for_a_service() { meet_two_services notes_too_long_for_a_service; }
+notes_too_long_for_a_service_fault() {
+  local id text first other says="This call is more than Rig cleanup takes in one request. Its text is kept."
+  first=$(meet_got rig-cleanup "$MEET_LONG")
+  other=$(meet_got rig-other "$MEET_LONG")
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_says them "$MEET_LONG"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  text="Others: $MEET_THEM"$'\n'"Me: $MEET_ME"$'\n'"Others: $MEET_LONG"
+  until_n 15 meet_text_is "$text" || { echo "it was not read: '$(meet_text)'"; return; }
+  until_n 10 meet_buttons_are "Make notes with Rig cleanup, Make notes with Rig other" || { echo "the buttons are '$(meet_buttons)'"; return; }
+
+  until_n 10 meet_press '.make-notes' "Make notes with Rig cleanup" || { echo "no button for the first service"; return; }
+  until_n 20 page_has home "$says" || { echo "the page does not say that it is too long"; return; }
+  if page_has home "Notes failed." || page_has home "Try again"; then echo "it reads as any other failure, or offers the same again"; return; fi
+  if ! meet_open || ! meet_open "$id" || ! until_n 10 page_has home "$says"; then echo "the words are gone when the page is opened again"; return; fi
+  if ! meet_text_is "$text"; then echo "the text changed: '$(meet_text)'"; return; fi
+  if ! meet_buttons_are "Make notes with Rig other"; then echo "after it the buttons are '$(meet_buttons)'"; return; fi
+  if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 1)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != "$other" ]; then
+    echo "after one press the first has $(meet_got rig-cleanup "$MEET_LONG") requests ($first before) and the other $(meet_got rig-other "$MEET_LONG") ($other before)"
+    return
+  fi
+  shot home meeting-too-long > /dev/null
+
+  until_n 10 meet_press '.make-notes' "Make notes with Rig other" || { echo "no button for the other service"; return; }
+  until_n 20 page_has home "$MEET_DECISION" || { echo "the other service's notes are not on the page"; return; }
+  if page_has home "$says"; then echo "with the notes made it still says that it is too long"; return; fi
+  if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 1)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != $((other + 1)) ]; then
+    echo "at the end the first has $(meet_got rig-cleanup "$MEET_LONG") requests ($first before) and the other $(meet_got rig-other "$MEET_LONG") ($other before)"
+  fi
+}
+# AC-1, AC-2: the other service, pressed first, makes the notes and the service of the notes gets nothing.
+another_service_makes_the_notes() { meet_two_services another_service_makes_the_notes; }
+another_service_makes_the_notes_fault() {
+  local id first other
+  first=$(meet_got rig-cleanup "$MEET_THEM")
+  other=$(meet_got rig-other "$MEET_THEM")
+  id=$(meet_whole) || { echo "no whole meeting: $(rig_get /rig/meeting)"; return; }
+  sleep 3
+  if [ "$(meet_got rig-cleanup "$MEET_THEM")" != "$first" ] || [ "$(meet_got rig-other "$MEET_THEM")" != "$other" ]; then echo "its text was sent before any press"; return; fi
+  until_n 10 meet_press '.make-notes' "Make notes with Rig other" || { echo "the buttons are '$(meet_buttons)'"; return; }
+  until_n 20 page_has home "$MEET_DECISION" || { echo "its notes are not on the page"; return; }
+  if [ "$(meet_got rig-cleanup "$MEET_THEM")" != "$first" ] || [ "$(meet_got rig-other "$MEET_THEM")" != $((other + 1)) ]; then
+    echo "the first has $(meet_got rig-cleanup "$MEET_THEM") requests ($first before) and the other $(meet_got rig-other "$MEET_THEM") ($other before)"
+    return
+  fi
+  if [ "$(task_db "SELECT service FROM meeting_step WHERE meeting = '$id' AND step = 'notes'")" != rig-other ]; then echo "the store does not say who made them"; fi
 }
 # meet_in_rows <table> <words>: whether a row of that table of the app's store holds them.
 meet_in_rows() { [ "$(task_db "SELECT * FROM \"$1\"" | grep -aciF -e "$2")" != 0 ]; }
@@ -11618,7 +11699,7 @@ meeting_todos_wait_apart_fault() {
   until_n 10 page_has home "to go" || { echo "Home shows no to-dos"; return; }
   to_go=$(meet_to_go)
   id=$(meet_whole) || { echo "no whole meeting: $(rig_get /rig/meeting)"; return; }
-  until_n 10 meet_press '#make-notes' "Make notes" || { echo "no Make notes"; return; }
+  until_n 10 meet_press '.make-notes' "Make notes" || { echo "no Make notes"; return; }
   until_n 20 page_has home "$MEET_OPEN" || { echo "the notes do not hold '$MEET_OPEN'"; return; }
   item=$(task_db "SELECT max(id) FROM meeting_item WHERE meeting = '$id' AND kind = 'open'")
   is_number "$item" || { echo "the item is not in the store"; return; }
@@ -12208,6 +12289,7 @@ start_of() {
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
     old_meeting_sound_goes_and_a_failure_is_said | live_text_is_not_stored) echo meetings ;;
     the_meeting_settings_are_followed) echo meetings ;;
+    notes_too_long_for_a_service | another_service_makes_the_notes) echo meetings ;;
     a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
     esc_ends_a_stalled_dictation | a_held_loop_keeps_the_sound_at_the_limit) echo stall ;;
     a_held_loop_keeps_the_release) echo countdown ;;

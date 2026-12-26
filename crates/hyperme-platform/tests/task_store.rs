@@ -118,7 +118,7 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // a put-off task comes back (spec 1291), 18 what Google says of an event's reminders
     // (spec 1291), 19 meetings (spec 1293), 20 the open question of Stop and delete (#1490),
     // 21 the end of a pause of the alerts (spec 1291).
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0, 0).await.unwrap();
