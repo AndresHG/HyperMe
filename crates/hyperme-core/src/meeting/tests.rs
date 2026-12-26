@@ -781,7 +781,8 @@ fn bound_to_the_only_app_that_fits() {
                 .unwrap();
             rig.apps.insert(id, (*microphone, *sound));
         }
-        rig.read(s(1), Cause::ListChanged);
+        // Asked by hand before Chrome's own card is due.
+        rig.read(s(6), Cause::ListChanged);
         rig.yes(s(10), None, Kind::Call);
         // Each app hangs up in turn: only the bound one starts the hold.
         let mut now = s(20);
@@ -1619,6 +1620,9 @@ fn an_older_tab_after_a_failed_reading() {
     let mut rig = Rig::new();
     rig.app(s(1), CHROME, true, true);
     rig.app(s(5), ZOOM, true, true);
+    // A no to its own card.
+    rig.at(s(6), Event::Tick);
+    rig.at(s(7), Event::No(rig.id()));
     rig.yes(s(10), Some(ZOOM), Kind::Call);
     rig.read(s(79), Cause::Check);
     rig.cannot_read(s(80));
@@ -1807,6 +1811,9 @@ fn a_long_blind_time_deletes_ten_minutes_at_most() {
         );
     }
     rig.read(s(3_700), Cause::Check);
+    assert_eq!(rig.meeting.state(), State::Closed(Why::AnotherCall));
+    // Nobody saw that call for an hour, so its card counts 5 s from now.
+    rig.at(s(3_705), Event::Tick);
     rig.assert_closed_and_asks(Why::AnotherCall, s(3_100));
 }
 
