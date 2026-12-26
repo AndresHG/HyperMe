@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use time::{Date, OffsetDateTime, UtcOffset};
 use tokio::sync::mpsc;
 
-use crate::config::{Config, ResolvedTask, Task};
+use crate::config::{Config, ResolvedTask};
 use crate::llm::{Event, LanguageModel, Request};
 use crate::meeting_access::{Button, MayRead, who_may_read};
 use crate::meeting_notes::{self, Ask, Notes};
@@ -517,7 +517,8 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             // Not an error of the press: the page says it for as long as it is so.
             let ended = self.store.end_step(&run, StepState::TooLong);
             self.host.changed(id);
-            ended?;
+            // When the meeting changed under it, the store has said what comes next.
+            let _ = ended?;
             return Ok(Pressed::Ran);
         }
         let saved = made
