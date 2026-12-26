@@ -75,6 +75,8 @@ All notable changes to HyperMe are recorded here. The format follows
 
 - With History off, a dictation cancelled while a card or the quick panel is open cannot be undone
   (#1616).
+- A deep task that searches the web may, in rare cases, not recognise a key with no known format, and
+  include it in an address.
 
 ## [0.3.5] - 2026-12-25
 
