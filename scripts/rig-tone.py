@@ -69,10 +69,12 @@ def read(path):
     # A place is bad when it is silent, or when the phase differs between the windows on its two sides.
     bad = [False] * len(windows)
     apart = WINDOW_HOPS + 1
+    # After silence at the start the first windows hold only part of the tone, and their phase is wrong.
+    steady = first + WINDOW_HOPS if first else 0
     for h in range(first, len(windows)):
         if faint[h]:
             bad[h] = True
-        elif h - apart >= first and not faint[h - apart]:
+        elif h - apart >= steady and not faint[h - apart]:
             moved = math.remainder(windows[h][1] - windows[h - apart][1], 2 * math.pi)
             if abs(moved) > JUMP_RADIANS:
                 bad[h] = True
