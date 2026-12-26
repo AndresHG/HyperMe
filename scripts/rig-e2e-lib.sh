@@ -128,21 +128,22 @@ tests="$tests deep_draft_off_shows_nothing deep_draft_unchecked_version_refuses"
 tests="$tests deep_draft_esc_on_start_runs_nothing deep_draft_lands_and_saves_once"
 tests="$tests deep_draft_second_run_refused deep_draft_refuses_a_send deep_draft_web_line_shows"
 tests="$tests deep_draft_stop_saves_nothing deep_draft_no_object_offers_retry"
-# Slice 6: its other endings.
-tests="$tests deep_draft_stop_gives_the_quick_draft_back deep_draft_esc_key_stops"
+# Slice 6: its other endings. Those with a real Esc are live checks (rig/live-checks.txt), as slice 7's
+# are: this run's copy of the app holds no keys (HYPERME_DEV_KEYS, #845).
+tests="$tests deep_draft_stop_gives_the_quick_draft_back"
 tests="$tests deep_draft_says_why_it_failed deep_draft_no_reply_needed deep_draft_no_words_offers_retry"
 tests="$tests deep_draft_survives_a_dictation deep_draft_failure_during_a_dictation"
-tests="$tests deep_draft_reply_during_a_dictation deep_draft_esc_after_a_dictation_leaves_the_run"
+tests="$tests deep_draft_reply_during_a_dictation"
 tests="$tests drafts_off_ends_a_deep_draft drafts_off_before_the_start_card deep_draft_closed_before_the_start_card"
-tests="$tests deep_draft_dictation_before_the_start_card deep_draft_esc_after_another_card_leaves_the_run"
+tests="$tests deep_draft_dictation_before_the_start_card"
 tests="$tests deep_draft_picks_the_second_project deep_draft_another_draft_shows_the_run"
 # Slice 7: the question card.
 tests="$tests deep_ask_question_reaches_the_agent deep_ask_three_questions_together deep_ask_several_choices"
 tests="$tests deep_ask_typed_answer deep_ask_unknown_tool_enter_refuses deep_ask_a_allows_once"
 tests="$tests deep_ask_undeclared_tool_is_refused"
 tests="$tests deep_ask_cut_arguments_need_more deep_ask_with_mail_words_offers_no_a deep_ask_sixth_is_refused"
-tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card deep_ask_esc_key_answers_only_the_ask"
-tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_answered_by_voice_copies_the_words"
+tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card"
+tests="$tests deep_ask_over_while_answered_by_voice_copies_the_words"
 tests="$tests deep_ask_answered_by_voice deep_ask_lets_go_of_the_keyboard"
 # Slice 7b: the project's own tool servers.
 tests="$tests deep_servers_start_only_on_a deep_servers_changed_ask_again"
@@ -9441,25 +9442,34 @@ a_sign_in_without_compose_reads_drafts_as_off() {
 # (crates/hyperme-standin/src/fake_agent.rs) as the program the config names.
 #
 # deep_folders <start's folder> <build folder>: the stand-in, alone in a folder of its own since it
-# reads what it does beside itself, and an invented project.
+# reads what it does beside itself, an invented project, and a file of the user's own servers with none.
+# A start on a folder that has the stand-in leaves it: the record of the contract check holds its
+# modified time, so a new copy is a program not checked yet.
 deep_folders() {
   mkdir -p "$1/agent" "$1/project"
-  cp "$2/fake_agent" "$1/agent/claude" && cp "$2/examples/agent_contract" "$1/agent_contract"
+  cmp -s "$2/fake_agent" "$1/agent/claude" || cp "$2/fake_agent" "$1/agent/claude" || return 1
+  cp "$2/examples/agent_contract" "$1/agent_contract" || return 1
   echo "The slides are ready on Friday." > "$1/project/README.md"
+  echo '{"mcpServers":{}}' > "$1/claude.json"
 }
 # deep_place: the start whose folders the helpers use.
 deep_place=deep
 deep_agent() { echo "$work/$deep_place/agent"; }
+# deep_project <name> <folder> [more]: one project of the config. It names its file of servers: without
+# one the app takes the user's own ~/.claude.json, which a hosted Mac does not have.
+deep_project() {
+  printf '{ name = "%s", folders = ["%s"], mcp_config = ["%s"]%s }' "$1" "$2" "$work/$deep_place/claude.json" "${3:+, $3}"
+}
 # deep_on: the switch and one project, in the config the app reads again when it changes.
 deep_on() {
   local file="${data_dir:-$work/data}/config.toml"
   grep -q '^\[deep_runs\]' "$file" || return 1
-  awk -v agent="$(deep_agent)/claude" -v folder="$work/$deep_place/project" '
+  awk -v agent="$(deep_agent)/claude" -v project="$(deep_project Sample "$work/$deep_place/project")" '
     /^\[/ { deep = ($0 == "[deep_runs]") }
     deep && /^enabled = / {
       print "enabled = true"
       print "claude_path = \"" agent "\""
-      print "projects = [{ name = \"Sample\", folders = [\"" folder "\"] }]"
+      print "projects = [" project "]"
       next
     }
     { print }' "$file" > "$file.new" && mv "$file.new" "$file"
@@ -9703,27 +9713,6 @@ deep_draft_stop_gives_the_quick_draft_back() {
   report deep_draft_stop_gives_the_quick_draft_back "$why"
 }
 
-# AC-46: a real Esc stops the run; a second one leaves the quick draft that came back.
-deep_draft_esc_key_stops() {
-  local why mark
-  mark=$(record_count)
-  why=$(deep_running)
-  if [ -z "$why" ]; then
-    if ! real_gesture key escape hid; then
-      why="the gesture helper pressed no Esc"
-    elif ! until_n 5 deep_back; then
-      why="the quick draft is not back after Esc: $(pill_text)"
-    else
-      real_gesture key escape hid
-      sleep 1
-      deep_back || why="a second Esc took the quick draft: $(pill_text)"
-    fi
-  fi
-  [ -n "$why" ] || why=$(deep_unsaved "$mark")
-  deep_clear
-  report deep_draft_esc_key_stops "$why"
-}
-
 # AC-49, AC-62: each way a run can fail says its own line; closing it brings the quick draft back.
 deep_draft_says_why_it_failed() {
   local why="" mark each turns words
@@ -9864,58 +9853,6 @@ deep_draft_reply_during_a_dictation() {
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
   deep_clear
   report deep_draft_reply_during_a_dictation "$why"
-}
-
-# R-45: after a dictation the running card, which stayed on the pill, holds no keys: a real Esc, meant
-# for the app he is in, does not stop the run. (One that left the pill and came back is held by
-# deep_draft_esc_after_another_card_leaves_the_run.)
-deep_draft_esc_after_a_dictation_leaves_the_run() {
-  local why mark was
-  mark=$(record_count)
-  why=$(deep_running)
-  if [ -z "$why" ]; then
-    was=$(newest_done)
-    if ! press || ! until_n 60 newer_done "${was:-0}" || ! until_n 20 not_dictating || ! until_n 20 pill_button "Stop"; then
-      why="no running card after a dictation: $(pill_text)"
-    elif ! real_gesture key escape hid; then
-      why="the gesture helper pressed no Esc"
-    else
-      sleep 2
-      if deep_quiet || ! pill_button "Stop"; then why="Esc stopped the run: $(pill_text)"; fi
-    fi
-    press_pill "Stop"
-  fi
-  [ -n "$why" ] || why=$(deep_unsaved "$mark")
-  deep_clear
-  report deep_draft_esc_after_a_dictation_leaves_the_run "$why"
-}
-
-# R-45: another card takes the running card's place, and closing it brings the running card back,
-# which holds no keys: a real Esc does not stop the run.
-deep_draft_esc_after_another_card_leaves_the_run() {
-  local why mark
-  mark=$(record_count)
-  why=$(deep_running)
-  if [ -z "$why" ]; then
-    invoke park sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
-    answer park > /dev/null
-    until_n 10 pill_no_stop || why="the question's card did not take the running card's place: $(pill_text)"
-  fi
-  if [ -z "$why" ]; then
-    clear_pill
-    if ! until_n 10 pill_button "Stop"; then
-      why="the running card did not come back: $(pill_text)"
-    elif ! real_gesture key escape hid; then
-      why="the gesture helper pressed no Esc"
-    else
-      sleep 2
-      if deep_quiet || ! pill_button "Stop"; then why="Esc stopped the run: $(pill_text)"; fi
-    fi
-    press_pill "Stop"
-  fi
-  [ -n "$why" ] || why=$(deep_unsaved "$mark")
-  deep_clear
-  report deep_draft_esc_after_another_card_leaves_the_run "$why"
 }
 
 # AC-63: a dictation is running when Claude Code has been looked at. The card that offered Deep task
@@ -10445,63 +10382,6 @@ deep_ask_comes_back_after_another_card() {
   report deep_ask_comes_back_after_another_card "$why"
 }
 
-# R-20, R-27a: a real Esc, before any click, refuses the ask and leaves the run going; a second
-# one is meant for the app in front.
-deep_ask_esc_key_answers_only_the_ask() {
-  local why mark
-  mark=$(record_count)
-  rm -f "$(deep_agent)/told"
-  why=$(deep_run "$(jq -cn --argjson calls "$(looks '{"query":"slide sizes"}')" --argjson late "$deep_late" '[{calls: $calls}, $late]')")
-  why="${why:-$(ask_up "slide sizes")}"
-  if [ -z "$why" ]; then
-    sleep 1
-    if ! real_gesture key escape hid; then
-      why="the gesture helper pressed no Esc"
-    elif ! until_n 5 deep_told_has 1 '["mcp__own__look",false,'; then
-      why="Esc did not refuse the ask: $(deep_told 1)"
-    else
-      real_gesture key escape hid
-      sleep 1
-      if deep_quiet || ! pill_button "Stop"; then why="Esc stopped the run: $(pill_text)"; fi
-    fi
-  fi
-  why=$(ask_ends "$why" "$mark")
-  deep_clear
-  report deep_ask_esc_key_answers_only_the_ask "$why"
-}
-
-# R-20, R-31a: the agent asks while the user dictates into another app. The Esc is the dictation's: it
-# cancels that and nothing else, and the ask shows once it is over.
-deep_ask_during_a_dictation_leaves_its_esc() {
-  local why mark was
-  mark=$(record_count)
-  was=$(newest_done)
-  rm -f "$(deep_agent)/told"
-  why=$(deep_run_begins "$(jq -cn --argjson calls "$(looks '{"query":"slide sizes"}')" --argjson reply "$deep_reply" '[{wait_ms: 4000, calls: $calls}, $reply]')")
-  if [ -z "$why" ]; then
-    why=$(deep_hold)
-    if [ -z "$why" ] && ! until_fast 30 dictating; then why="no dictation 3 s after the press"; fi
-    # Past the four seconds, and some of the card's own, so the ask is there and not on the screen.
-    sleep 6
-    if [ -z "$why" ] && ! dictating; then why="not measured: the dictation ended before the Esc"; fi
-    if ! ask_gone; then why="${why:-the ask came over the dictation}"; fi
-    if [ -z "$why" ] && ! real_gesture key escape hid; then why="the gesture helper pressed no Esc"; fi
-    if [ -z "$why" ] && ! until_n 6 not_dictating; then why="Esc did not cancel the dictation"; fi
-    if deep_quiet; then why="${why:-Esc stopped the run}"; fi
-    if [ -n "$(deep_told 1)" ]; then why="${why:-Esc answered the ask: $(deep_told 1)}"; fi
-  fi
-  why="${why:-$(ask_up "slide sizes")}"
-  if [ -z "$why" ]; then
-    if newer_done "${was:-0}"; then why="the cancelled dictation was written"; fi
-    sleep 1
-    press_pill "Refuse"
-    until_n 10 deep_told_has 1 '["mcp__own__look",false,' || why="${why:-Refuse did not answer it: $(deep_told 1)}"
-  fi
-  why=$(ask_ends "$why" "$mark")
-  deep_clear
-  report deep_ask_during_a_dictation_leaves_its_esc "$why"
-}
-
 # AC-34, AC-70: the user answers a question by voice, and Claude Code takes it back while they speak: the
 # words are on the clipboard, not lost in a field that is gone.
 deep_ask_over_while_answered_by_voice_copies_the_words() {
@@ -10654,7 +10534,7 @@ red_ready() {
     echo "no [deep_runs] in the config: $file"
     return 0
   fi
-  deep_projects "$file" "{ name = \"Sample\", folders = [\"$work/deepred/project\"], presets = { mail = \"google\" } }"
+  deep_projects "$file" "$(deep_project Sample "$work/deepred/project" 'presets = { mail = "google" }')"
   deep_checked || echo "the contract check of the stand-in failed: $(grep -v '^ok' "$work/deepred/contract.txt" | head -3)"
 }
 # red_shown <id>: every search and page of the mail that left is under More, and no other.
@@ -10734,7 +10614,7 @@ deep_draft_picks_the_second_project() {
   local why="" mark file="${data_dir:-$work/data}/config.toml" dir="$work/deep"
   mark=$(record_count)
   mkdir -p "$dir/second" "$dir/third"
-  deep_projects "$file" "{ name = \"Sample\", folders = [\"$dir/project\"] }, { name = \"Handbook\", folders = [\"$dir/second\"] }, { name = \"Garden\", folders = [\"$dir/third\"] }"
+  deep_projects "$file" "$(deep_project Sample "$dir/project"), $(deep_project Handbook "$dir/second"), $(deep_project Garden "$dir/third")"
   deep_turns "[$deep_reply]"
   why=$(deep_card "Runs in your Claude Code")
   if [ -z "$why" ] && ! { page_has pill "Deep task · Sample" && page_has pill "Handbook" && page_has pill "Garden"; }; then
@@ -10755,7 +10635,7 @@ deep_draft_picks_the_second_project() {
     fi
   fi
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
-  deep_projects "$file" "{ name = \"Sample\", folders = [\"$dir/project\"] }"
+  deep_projects "$file" "$(deep_project Sample "$dir/project")"
   deep_clear
   report deep_draft_picks_the_second_project "$why"
 }
