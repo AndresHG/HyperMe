@@ -1900,6 +1900,12 @@ mod tests {
             let first = closes.find("command_after_undo(app)").expect("it shows");
             assert!(first < closes.find(then).unwrap());
         }
+        // After a meeting's card too, and never over what was opened since.
+        let rises = body(runtime, "fn rises_after_a_double_click(");
+        let first = rises
+            .find("empty && command_after_undo(&app)")
+            .expect("it shows");
+        assert!(first < rises.find("after_kept_panel(&app)").unwrap());
     }
 
     /// Spec 577 AC-14 (R-15c): closing "Writing a draft…" cancels its write and drops a result

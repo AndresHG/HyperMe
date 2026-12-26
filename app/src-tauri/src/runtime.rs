@@ -2020,14 +2020,17 @@ fn rises_after_a_double_click(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(pill::DOUBLE_CLICK).await;
-        // A dictation that came meanwhile, or its last word still being read, brings them back itself
-        // when it goes.
-        let taken = {
+        // What came meanwhile (a dictation, its last word still being read, the sheet, a card) brings
+        // them back itself when it goes.
+        let (taken, empty) = {
             let shared = lock(&app);
-            let leaves = |view: &View| view.hide_after_ms.is_some();
-            shared.busy || shared.view.as_ref().is_some_and(leaves)
+            let view = shared.view.as_ref();
+            let leaves = view.is_some_and(|view| view.hide_after_ms.is_some());
+            let empty = view.is_none_or(|view| view.kind == "idle");
+            (shared.busy || leaves, empty)
         };
-        if !taken && !command_after_undo(&app) && !after_kept_panel(&app) {
+        let command = !taken && empty && command_after_undo(&app);
+        if !taken && !command && !after_kept_panel(&app) {
             rise_held_when_free(&app);
         }
     });
