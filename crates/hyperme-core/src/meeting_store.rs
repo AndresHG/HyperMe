@@ -278,6 +278,9 @@ pub enum StepState {
     Done,
     /// It ran and there was nothing to write.
     Empty,
+    /// The notes were saved without the lines whose quotes are not in the text, since the request that
+    /// asks for those quotes again failed or was not sent (R-33): made again they may have them.
+    Unmended,
     Failed,
     /// It failed because the text of now is more than the model takes in one request (issue #1618).
     /// It is [`StepState::Failed`] once the text changes.
@@ -294,8 +297,8 @@ pub struct StepLine {
     pub model: String,
     /// Made from words that have changed since: a correction, or a new reading.
     pub from_older_words: bool,
-    /// Lines of the notes left out because the text does not hold them. While it is not 0, no
-    /// page may say that nothing was found.
+    /// Lines of the notes left out because the text does not hold them, or could not be asked for
+    /// again ([`StepState::Unmended`]). While it is not 0, no page may say that nothing was found.
     pub left_out: u32,
     /// Asked for by the yes or by the meeting's switch (R-55). Only such a step may start by
     /// itself; one that came from a press never does.
@@ -314,6 +317,8 @@ pub struct Run {
     pub revision: u32,
     /// The reading whose words it uses; for [`Step::Read`], the one shown until now.
     pub reading: Option<u32>,
+    /// The service and model of the run before this one.
+    pub before: Option<(String, String)>,
 }
 
 /// What came of saving a step.
@@ -326,6 +331,9 @@ pub enum Saved {
     /// The meeting was deleted, or the step was begun again after this run, or the meeting
     /// changed under a step that came from a press, which has failed. Nothing was written.
     No,
+    /// Only of notes: there are some of the same text, and these left out more lines, or as many
+    /// and are [`Notes::unmended`]. Those stay, as they were.
+    Kept,
 }
 
 /// The meetings in the to-dos' database, and their sound beside it.
@@ -410,7 +418,8 @@ pub trait MeetingStore: Send + Sync {
     fn guests(&self, id: &MeetingId) -> Result<Vec<Guest>, Error>;
     /// Ends a [`Step::Notes`]. The lines nobody answered give way to the new ones; those the user
     /// accepted, removed or made his stay, and a new line that is the same as one of them is not
-    /// added (R-37). The words must have been read after the step began. The title counts while the user or the calendar gave none.
+    /// added (R-37). They do not take the place of better ones of the same text ([`Saved::Kept`],
+    /// R-33). The words must have been read after the step began. The title counts while the user or the calendar gave none.
     fn save_notes(&self, run: &Run, notes: &Notes) -> Result<Saved, Error>;
     /// Every line of the notes, whatever its state, in the order they were made. Notes made again
     /// give a line that nobody answered a new id.

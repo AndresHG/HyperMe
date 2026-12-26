@@ -100,10 +100,14 @@ All notable changes to HyperMe are recorded here. The format follows
 - HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,
   the sound is kept but not turned into text (#1293).
 - Without headphones, what the others say may also appear as said by you (#1611).
-- Notes of a long call do not fit in Groq's free plan: by its published limits, that is a call of
-  about an hour. HyperMe then says so and keeps the text. If you have set up another service, for
+- Notes of a long call do not fit in Groq's free plan, of 8,000 tokens a minute. Count on them for
+  calls of up to about 10 minutes. From there to about 50 it depends on how much is said, and on
+  whether Groq also counts the room kept for the answer, which it does not publish. A longer call
+  does not fit. HyperMe then says so and keeps the text. If you have set up another service, for
   voice commands or as the language model, for example, you can make the notes with that one; with
-  only Groq's free plan, there are no notes of a call that long yet (#1619).
+  only Groq's free plan, there are no notes of a call that long yet (#1619). On that plan the notes
+  of a short call may also lack a line, when Groq refuses the request that corrects its quote. The
+  page says so, and you can make them again.
 
 ## [0.3.5] - 2026-12-25
 

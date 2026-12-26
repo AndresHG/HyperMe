@@ -243,7 +243,8 @@ scenario() {
       limit) printf 'limited = true\nfallback = "Sent by the fallback: the numbers, to the team."\n' ;;
       limitraw) echo "limited = true" ;;
       # #1618: a text more than the notes' service takes in one request, and a second service.
-      meetings) echo "too_long = \"$MEET_LONG\"" ;;
+      # And the request that asks for quotes again is refused (spec 1293, R-33).
+      meetings) printf 'too_long = "%s"\nlimited_has = "<untrusted_quotes_"\n' "$MEET_LONG" ;;
     esac
     if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ] || [ "$1" = assemblyai ] || [ "$1" = paragraphs ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
@@ -264,6 +265,7 @@ scenario() {
     fi
     if [ "$1" = meetings ]; then
       printf "[[cleanup.replies]]\nsaid_has = \"%s\"\ntext = '%s'\n" "$MEET_THEM" "$MEET_NOTES"
+      printf "[[cleanup.replies]]\nsaid_has = \"%s\"\ntext = '%s'\n" "$MEET_HALF" "$MEET_HALF_NOTES"
     fi
     if [ "$1" = lang ]; then
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"

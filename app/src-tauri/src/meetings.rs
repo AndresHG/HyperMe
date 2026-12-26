@@ -130,8 +130,9 @@ pub struct MeetingPage {
 pub struct MeetingStep {
     /// `read` or `notes`.
     pub step: &'static str,
-    /// `waiting`, `running`, `done`, `empty`, `failed`, or `too_long`: it failed because the text is
-    /// more than the service takes in one request.
+    /// `waiting`, `running`, `done`, `empty`, `unmended`, `failed`, or `too_long`: it failed because
+    /// the text is more than the service takes in one request. `unmended`: there are notes, but the
+    /// request for the quotes that were not in the text failed or was not sent.
     pub state: &'static str,
     /// Who did it, by name; empty when nobody did yet.
     pub by: String,
@@ -139,7 +140,8 @@ pub struct MeetingStep {
     pub service: String,
     /// The user corrected the text after it.
     pub older: bool,
-    /// Lines left out because the text does not hold them.
+    /// Lines left out because the text does not hold them, or, when `unmended`, because their quotes
+    /// could not be asked for again.
     pub left_out: u32,
 }
 
@@ -416,12 +418,15 @@ fn state_of(meeting: &Meeting, steps: &[StepLine], recorded: bool) -> &'static s
         Some(StepState::Done) => {}
         // The text of a reading before is still there.
         _ if meeting.reading.is_some() => {}
-        Some(StepState::Failed | StepState::TooLong | StepState::CutOff) => return "read_failed",
+        // Only notes are too long or not mended.
+        Some(StepState::Failed | StepState::TooLong | StepState::Unmended | StepState::CutOff) => {
+            return "read_failed";
+        }
         Some(StepState::Waiting) | None => return "to_read",
     }
     match line_of(steps, Step::Notes).map(|line| line.state) {
         Some(StepState::Running) => "making_notes",
-        Some(StepState::Done) => "notes",
+        Some(StepState::Done | StepState::Unmended) => "notes",
         Some(StepState::Empty) => "nothing_found",
         Some(StepState::Failed | StepState::TooLong | StepState::CutOff) => "notes_failed",
         Some(StepState::Waiting) | None => "text",
@@ -496,7 +501,7 @@ fn may_press(kept: &Kept, config: &Config) -> bool {
     match notes.state {
         StepState::Running => false,
         StepState::Done | StepState::Empty => notes.from_older_words,
-        StepState::Failed | StepState::TooLong => true,
+        StepState::Unmended | StepState::Failed | StepState::TooLong => true,
         StepState::Waiting | StepState::CutOff => !matches!(
             who_may_read(&meeting.start, config, notes.by_itself),
             MayRead::ByItself(_)
@@ -587,6 +592,7 @@ fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
             StepState::Running => "running",
             StepState::Done => "done",
             StepState::Empty => "empty",
+            StepState::Unmended => "unmended",
             StepState::TooLong => "too_long",
             StepState::Failed | StepState::CutOff => "failed",
         },
@@ -1128,6 +1134,7 @@ fn said(pressed: Pressed) -> &'static str {
         Pressed::OtherButton => "other_button",
         Pressed::NothingToRead => "nothing_to_read",
         Pressed::NoRecognizer => "no_recognizer",
+        Pressed::KeptNotes => "kept_notes",
     }
 }
 
@@ -1699,7 +1706,8 @@ mod mac {
 
     /// Make notes, pressed on the page of meeting `id` whose button named `named`. Answers when it
     /// ended, with what came of the press: `other_button` when that meeting's button names
-    /// something else by now, and then nothing was sent.
+    /// something else by now, and then nothing was sent; `kept_notes` when the new notes were no
+    /// better, so those of before stay.
     #[tauri::command]
     #[specta::specta]
     pub async fn meetings_make_notes(
@@ -2563,6 +2571,7 @@ mod tests {
             (Empty, "nothing_found"),
             (Failed, "notes_failed"),
             (StepState::TooLong, "notes_failed"),
+            (StepState::Unmended, "notes"),
         ] {
             let steps = [
                 step_line(Step::Read, Done, true),
@@ -2666,6 +2675,26 @@ mod tests {
             assert_eq!(names, offered);
             assert_eq!((shown.steps[1].state, shown.no_server), ("too_long", false));
         }
+    }
+
+    /// R-33: notes whose second request failed say so, and can be made again, by the same service too.
+    #[test]
+    fn notes_not_mended_can_be_made_again() {
+        let config = config("off", CLAUDE);
+        let groq = config.task(Task::MeetingNotes);
+        let read = step_line(Step::Read, StepState::Done, true);
+        let notes = StepLine {
+            service: groq.provider,
+            model: groq.model,
+            left_out: 1,
+            ..step_line(Step::Notes, StepState::Unmended, false)
+        };
+        let call = kept(meeting(MeetingCleanup::Off), vec![read, notes]);
+        let shown = page(&call, &config, None);
+        let names: Vec<_> = shown.button.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["Groq", "Anthropic"]);
+        let notes = &shown.steps[1];
+        assert_eq!((notes.state, notes.left_out), ("unmended", 1));
     }
 
     /// 1618 AC-6: with more than one service to press, Settings names those that can be used.
@@ -2910,6 +2939,7 @@ mod tests {
             (Pressed::OtherButton, "other_button"),
             (Pressed::NothingToRead, "nothing_to_read"),
             (Pressed::NoRecognizer, "no_recognizer"),
+            (Pressed::KeptNotes, "kept_notes"),
         ] {
             assert_eq!(said(pressed), key);
         }

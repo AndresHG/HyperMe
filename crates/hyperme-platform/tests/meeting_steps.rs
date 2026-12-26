@@ -173,6 +173,8 @@ struct App {
     config: Mutex<Arc<Config>>,
     sound: Mutex<HashMap<TurnSide, Vec<&'static str>>>,
     answer: Mutex<Result<&'static str, Error>>,
+    /// Answers the request that asks for quotes again, in place of `answer`.
+    again: Mutex<Option<Error>>,
     /// The provider of each request, and all it was sent.
     asked: Mutex<Vec<(String, String)>>,
     /// Whether each request asked for a form.
@@ -276,6 +278,11 @@ impl LanguageModel for Model {
         if let Some(meanwhile) = meanwhile {
             meanwhile();
         }
+        if request.messages.len() > 1
+            && let Some(refused) = self.0.again.lock().unwrap().clone()
+        {
+            return Err(refused);
+        }
         let answer = self.0.answer.lock().unwrap().clone()?;
         on_event(Event::Text(answer.into()));
         on_event(Event::End(End::Stop));
@@ -332,6 +339,7 @@ impl Place {
                 (TurnSide::Them, vec!["Good, thank you", "See you"]),
             ])),
             answer: Mutex::new(Ok(GOOD)),
+            again: Mutex::default(),
             asked: Mutex::default(),
             forms: Mutex::default(),
             thinking: Mutex::default(),
@@ -1055,7 +1063,8 @@ async fn a_setting_put_back_sends_nothing_old() {
     assert!(place.asked().is_empty());
 }
 
-/// AC-21: the rule is asked before the second request too. What was checked of the first stays.
+/// AC-21: the rule is asked before the second request too. What was checked of the first stays,
+/// and the page knows that the rest was not asked for.
 #[tokio::test]
 async fn cleanup_turned_off_between_the_two_requests() {
     let place = Place::new("between");
@@ -1065,7 +1074,7 @@ async fn cleanup_turned_off_between_the_two_requests() {
     let id = place.whole();
     place.steps.after(&id).await.unwrap();
     assert_eq!(place.asked().len(), 1);
-    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+    assert_eq!(place.state(&id, Step::Notes), Some(StepState::Unmended));
     assert_eq!(place.store.items(&id).unwrap().len(), 1);
 }
 
@@ -1088,7 +1097,8 @@ async fn another_service_between_the_two_requests() {
             assert_eq!(pressed, Ok(Pressed::Ran));
         }
         assert_eq!(place.asked(), ["groq"], "{name}");
-        assert_eq!(place.state(&id, Step::Notes), Some(Done), "{name}");
+        let state = place.state(&id, Step::Notes);
+        assert_eq!(state, Some(StepState::Unmended), "{name}");
         assert_eq!(place.store.items(&id).unwrap().len(), 1, "{name}");
         place.steps.left().await.unwrap();
         assert_eq!(place.asked(), ["groq"], "{name}");
@@ -1243,6 +1253,72 @@ async fn a_text_too_long_is_of_the_text_of_now() {
     let pressed = place.steps.make_notes(&id, &button).await;
     assert_eq!(pressed, Ok(Pressed::Ran));
     assert_eq!(place.state(&id, Step::Notes), Some(StepState::TooLong));
+}
+
+/// R-33: when the service refuses the second request, as at a limit by the minute, the notes that were
+/// checked are kept, it is known after a restart that the rest was not asked for again, nothing runs by
+/// itself, and a press makes them whole.
+#[tokio::test]
+async fn a_refused_second_request_is_known_and_made_again() {
+    let mut place = Place::new("unmended");
+    let id = place.whole();
+    *place.app.answer.lock().unwrap() = Ok(LOST);
+    *place.app.again.lock().unwrap() = Some(Error {
+        kind: ErrorKind::Limited,
+        message: "too many".into(),
+    });
+    place.steps.after(&id).await.unwrap();
+    place.relaunch();
+    place.steps.left().await.unwrap();
+    assert_eq!(place.asked().len(), 2);
+    let steps = place.store.steps(&id).unwrap();
+    let notes = steps.iter().find(|l| l.step == Step::Notes).unwrap();
+    assert_eq!((notes.state, notes.left_out), (StepState::Unmended, 1));
+    assert_eq!(place.store.items(&id).unwrap().len(), 1);
+
+    *place.app.answer.lock().unwrap() = Ok(GOOD);
+    let button = place.button(&id);
+    let pressed = place.steps.make_notes(&id, &button).await;
+    assert_eq!(pressed, Ok(Pressed::Ran));
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+    assert_eq!(place.store.items(&id).unwrap().len(), 1);
+}
+
+/// Open items: so many with a quote that was said, and so many with one that was not.
+fn items(said: usize, lost: usize) -> &'static str {
+    let item = |what: String, quote: &str| {
+        format!(r#"{{"what": "{what}", "owner": "me", "quote": "{quote}", "at": "00:00"}}"#)
+    };
+    let said = (0..said).map(|n| item(format!("Said {n}"), "I will send the report"));
+    let lost = (0..lost).map(|n| item(format!("Lost {n}"), "I will paint the wall"));
+    let all: Vec<_> = said.chain(lost).collect();
+    let all = all.join(",");
+    format!(r#"{{"title": "The report", "summary": [], "decisions": [], "open": [{all}]}}"#).leak()
+}
+
+/// R-33: a press to get one line back, answered with worse notes whose second request is refused too,
+/// takes no to-do away and says that the notes of before stay.
+#[tokio::test]
+async fn worse_notes_do_not_take_the_place_of_better_ones() {
+    let place = Place::new("worse");
+    let id = place.whole();
+    *place.app.answer.lock().unwrap() = Ok(items(6, 1));
+    *place.app.again.lock().unwrap() = Some(Error {
+        kind: ErrorKind::Limited,
+        message: "too many".into(),
+    });
+    place.steps.after(&id).await.unwrap();
+    let before = place.store.items(&id).unwrap();
+    assert_eq!(before.len(), 6);
+
+    *place.app.answer.lock().unwrap() = Ok(items(4, 3));
+    let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+    assert_eq!(pressed, Ok(Pressed::KeptNotes));
+    assert_eq!(place.asked().len(), 4);
+    assert_eq!(place.store.items(&id).unwrap(), before);
+    let steps = place.store.steps(&id).unwrap();
+    let notes = steps.iter().find(|l| l.step == Step::Notes).unwrap();
+    assert_eq!((notes.state, notes.left_out), (StepState::Unmended, 1));
 }
 
 /// AC-21: the notes of one meeting are never written twice at once, by itself or by a press.

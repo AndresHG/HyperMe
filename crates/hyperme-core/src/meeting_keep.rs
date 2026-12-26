@@ -54,9 +54,13 @@ pub fn is_due(meeting: &Meeting, steps: &[StepLine], keep: KeepSound, now_ms: i6
     // An empty reading ends the notes as empty too, but it may have been in the wrong language.
     // So may a side that had sound and gave no words: the page says that its sound is kept.
     let no_words = meeting.sides.iter().any(|s| s.had == Had::SoundNoWords);
+    // Notes that were not mended are ready too: made again they need the text alone.
     let notes_ready = reading == Some(StepState::Done)
         && !no_words
-        && matches!(state(Step::Notes), Some(StepState::Done | StepState::Empty));
+        && matches!(
+            state(Step::Notes),
+            Some(StepState::Done | StepState::Empty | StepState::Unmended)
+        );
     let days = match keep {
         KeepSound::UntilNotes if notes_ready => return true,
         KeepSound::SevenDays => 7,
@@ -192,6 +196,7 @@ mod tests {
             (Done, Some(Waiting), false),
             (Done, Some(Running), false),
             (Done, Some(Failed), false),
+            (Done, Some(StepState::Unmended), true),
             // They don't run by themselves, and nobody asked for them.
             (Done, None, false),
             // Notes of the reading before: this one can be tried again.

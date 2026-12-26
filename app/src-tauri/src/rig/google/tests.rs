@@ -86,6 +86,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
             limited: false,
             fallback: None,
             too_long: None,
+            limited_has: None,
         },
         keys: Vec::new(),
         google: Some(google),
