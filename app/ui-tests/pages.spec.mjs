@@ -8606,6 +8606,7 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(panel.locator('.notes h2')).toHaveText(['Open questions', 'Sources', 'On the web', 'Refused']);
   await expect(panel.locator('.notes .marked')).toHaveText(['src/export.md', 'https://docs.example.test/a']);
   await expect(panel.locator('.notes .listed').nth(1)).toHaveText('src/export.md · the formats · a path');
+  await expect(panel.getByText('More below')).toHaveCount(0);
   await expect(panel.locator('a')).toHaveCount(0);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
@@ -8619,6 +8620,9 @@ test('pill-deep-draft', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(88);
   expect(await panel.locator('.notes').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  // Whole lines of the lists, never a part of one.
+  const partOfALine = () => panel.locator('.notes').evaluate((el) => el.getBoundingClientRect().height % parseFloat(getComputedStyle(el).lineHeight));
+  expect(await partOfALine()).toBe(0);
   expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   // Each says that it goes on, until its end is in view.
   const below = panel.getByText('More below');
@@ -8639,11 +8643,14 @@ test('pill-deep-draft', async ({ page }) => {
   const six = [...marks, ...['e', 'f'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }))];
   await emit(draftPanel({ serial: 18, title: 'Deep task · Sample', note: 'No draft from the deep task. Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved.' }, { notes: full, more: true, text: long, blanks: [], marks: six }));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await panel.locator('.notes').evaluate((el) => el.scrollTo(0, 0)); // the step before left it at its end
   await expect(below).toHaveCount(3);
   await expect(below.last()).toBeInViewport({ ratio: 1 });
   expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await partOfALine()).toBe(0);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-full-marks.png');
   await panel.locator('.marks').evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await expect(panel.locator('.mark').last()).toBeInViewport({ ratio: 0.9 });
   await expect(below.last()).toBeHidden();
@@ -8968,8 +8975,18 @@ test('pill-deep-servers', async ({ page }) => {
     ],
     seen: false, may_allow: true,
   };
+  // The page alone tells that the end was in view; the card is then drawn again as read, as Rust does.
+  const toldSeen = async (serial) => (await presses()).some((p) => p.id === serial * 10 && p.kind === 'seen');
+  const read = async (serial, held, servers) => {
+    await expect.poll(() => toldSeen(serial)).toBe(true);
+    await emit(card(serial, held, { ...servers, seen: true }));
+  };
+  // All of this one shows, so it is read as it stands. Until the page has told it, no hint offers A.
   await emit(card(5, false, two));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then scroll down for A · esc Cancel');
+  await read(5, false, two);
+  expect(await panel.locator('.ask').evaluate((el) => el.scrollTop)).toBe(0);
   await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows · esc Cancel');
   await expect(panel.locator('.server').first().locator('.part')).toHaveText(['npx', '-y', 'notes-server', 'an-argument-of-some-length\\u{a}wiki connects to: https://wiki.example', 'MODE=x']);
   // AC-86: one box for each part, however many lines it takes: a second box would read as a line of ours.
@@ -8993,11 +9010,23 @@ test('pill-deep-servers', async ({ page }) => {
   await expect(panel.locator('.hint')).toHaveText('Scroll down for A · ↵ Without them · esc Cancel');
   await settled(page);
   expect(await presses()).toEqual([]);
+  // One point short of its last line is not its end.
+  const last = await panel.locator('.ask').evaluate((el) => {
+    const line = el.querySelector('.end').previousElementSibling.getBoundingClientRect().bottom;
+    el.scrollTo(0, Math.floor(line - el.getBoundingClientRect().bottom) - 1);
+    return el.scrollTop;
+  });
+  expect(last).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await toldSeen(6)).toBe(false);
   await page.keyboard.press('End');
   await expect.poll(async () => (await presses()).map((p) => p.kind).sort()).toEqual(['other', 'seen']);
+  await read(6, true, many);
+  await expect(panel.locator('.hint')).toHaveText('A Allow and start · ↵ Without them · esc Cancel');
 
+  await emit(card(7, true, two));
+  await read(7, true, two);
   await page.evaluate(() => { window.__mockInvokes.length = 0; });
-  await emit(card(7, true, { ...two, seen: true }));
   await expect(panel.locator('.hint')).toHaveText('A Allow and start · ↵ Without them · esc Cancel');
   await page.keyboard.press('a');
   await page.keyboard.press('Enter');

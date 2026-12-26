@@ -37,7 +37,7 @@
     // Spec 507 R-65: before anything of the project's starts, Esc starts nothing.
     if (ask.servers) {
       const { may_allow: may, seen } = ask.servers;
-      if (!ask.held) return [`Click to answer${may ? ', then A allows' : ''}`, keys === 'held' && 'esc Cancel'].filter(Boolean).join(' · ');
+      if (!ask.held) return [`Click to answer${!may ? '' : seen ? ', then A allows' : ', then scroll down for A'}`, keys === 'held' && 'esc Cancel'].filter(Boolean).join(' · ');
       return [may && (seen ? 'A Allow and start' : 'Scroll down for A'), '↵ Without them', 'esc Cancel'].filter(Boolean).join(' · ');
     }
     const no = ask.call ? 'Refuse' : noAnswer;
@@ -248,13 +248,15 @@
         </div>
         {#if draft.notes.length}
           <!-- Spec 507 R-32: a deep draft's lists, as plain text: never a link. -->
-          <div class="notes" use:moreBelow={(below) => (notesBelow = below)}>
-            {#each draft.notes as list, i (i)}
-              <h2>{list.title}</h2>
-              {#each list.lines as line, j (j)}
-                <div class="listed"><Marked {line} /></div>
+          <div class="notes-room">
+            <div class="notes" use:moreBelow={(below) => (notesBelow = below)}>
+              {#each draft.notes as list, i (i)}
+                <h2>{list.title}</h2>
+                {#each list.lines as line, j (j)}
+                  <div class="listed"><Marked {line} /></div>
+                {/each}
               {/each}
-            {/each}
+            </div>
           </div>
           {@render more(notesBelow)}
         {/if}
@@ -347,7 +349,11 @@
   /* Spec 507 R-32: the lists take at most ten lines, then scroll by themselves. The reply, which is
      what is saved, keeps four lines whatever they hold. */
   .draft-text { min-height: calc(4 * var(--leading-line) + var(--space-2)); padding-bottom: 0; margin-bottom: var(--space-2); }
-  .notes { flex: 0 1 auto; min-height: calc(2 * var(--leading-line)); max-height: calc(10 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
+  .notes-room { flex: 0 1 auto; display: flex; flex-direction: column; min-height: calc(2 * var(--leading-line)); max-height: calc(10 * var(--leading-line)); }
+  /* Nothing under the lists: the space a sign would leave. */
+  .notes-room:last-child { margin-bottom: var(--space-2); }
+  /* Whole lines of the room there is: half a line reads as a fault, not as more. */
+  .notes { flex: 0 0 round(down, 100%, var(--leading-line)); min-height: 0; overflow-y: auto; padding: 0 var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
   .below { flex: none; padding: 0 var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label); }
   /* In the reply's own space under it, so it stands clear of the button below. */
   .draft-text + .below { margin: calc(-1 * var(--space-2)) 0 var(--space-2); }

@@ -168,6 +168,8 @@
   .arguments { padding: var(--space-1) var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-fill); user-select: text; }
   .argument { white-space: pre-wrap; padding-left: var(--space-4); text-indent: calc(-1 * var(--space-4)); }
   .end { height: var(--border-width); }
+  /* The last point of the last line: that line whole in view is the end. The gap above it is not more to read. */
+  .ask > .end { margin-top: calc(-1 * (var(--space-1) + var(--border-width))); }
   .server { padding-bottom: var(--space-1); user-select: text; }
   /* One box however many lines it takes: a line of it in a box of its own would read as another part
      (R-65, AC-86). Its first line stands on the line of the words before it. */
