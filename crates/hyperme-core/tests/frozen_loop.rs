@@ -206,7 +206,7 @@ async fn a_tap_ends_on_a_disk_slower_than_the_sound() {
     settings.double_tap = ms(310);
     let mut history = FakeHistory::new(&log);
     history.append_blocks = (ms(30), ms(30));
-    let (mut h, _) = start(&log, FakeSpeech::new(&log, WORDS), settings, history);
+    let (mut h, history) = start(&log, FakeSpeech::new(&log, WORDS), settings, history);
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
     h.send(Event::KeyUp).await;
@@ -214,8 +214,10 @@ async fn a_tap_ends_on_a_disk_slower_than_the_sound() {
     h.frames(0, 200).await;
     let seen = h.until(&Status::Idle).await;
     assert_eq!(seen, [Status::Cancelled, Status::Idle]);
-    let stopped = log.at("mic stop").expect("the microphone is still open");
-    assert!(stopped < 3000, "stopped at {stopped} ms");
+    assert_eq!(mic_stops(&log), 1);
+    // Its window and the slack are 26 blocks. Counted in sound: a hosted Mac's 30 ms can be 130.
+    let taken = *history.appended.lock().unwrap() / 480;
+    assert!((26..40).contains(&taken), "{taken} of the 200 blocks taken");
     assert!(log.pasted().is_empty());
 }
 
