@@ -38,16 +38,18 @@
 //! and no change to the provider code. With the feature on and no `HYPERME_RIG`, nothing here
 //! runs and the build is a test copy like any other.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::Deserialize;
 
 pub mod browser;
+pub(crate) mod call;
 pub(crate) mod clock;
 pub mod github;
 pub mod google;
+pub mod meeting;
 
 /// The variable that names the scenario file.
 pub const ENV: &str = "HYPERME_RIG";
@@ -102,10 +104,18 @@ pub struct Scenario {
     /// #1233 AC-7: the first config has the length limit as HyperMe wrote it up to 0.3.2.
     #[serde(default)]
     pub old_max_length: bool,
+    /// Spec 1293: calls are recorded from made-up streams and read by a made-up recognizer
+    /// (`rig/meeting.rs`). Without it a yes is answered that recording is not ready.
+    #[serde(default)]
+    pub meetings: bool,
     /// #1498 AC-4: how long the app's end takes, as when it has traces to send or a meeting to
     /// close ([`hold_exit`]).
     #[serde(default)]
     pub exit_ms: u64,
+    /// Spec 1291: the app has the Mac's own sensor of who uses the microphone, not the scripted one
+    /// (`rig/call.rs`), so the live job can time a dictation's start beside it.
+    #[serde(default)]
+    pub real_call_sense: bool,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -728,17 +738,22 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 ///   many milliseconds ahead of the real one, as a Mac that slept sees it on waking, while the
 ///   timers' own clock does not move; 0 sets it back. 200, `{"ahead": <ms>}`; 400 when `<ms>` is
 ///   not a whole number of milliseconds up to a day.
-/// - `POST /rig/clock/<ms>` and the other routes of spec 1291: [`clock::request`].
+/// - `POST /rig/clock/<ms>` and the other routes of spec 1291: [`clock::request`]; its calls:
+///   [`call::request`].
 /// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row
 ///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
 ///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id
 ///   or null>}`; 409, `{"open": false}`, when no native panel shows.
 /// - `GET /rig/panel-log` (spec 1049 slice 6): every [`PanelNote`] kept so far, oldest first, each
 ///   with its `what` and `at` (Unix ms): 200, a JSON array, empty before the first.
+/// - `/rig/meeting…` (spec 1293): a scripted call ([`meeting::request`]).
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
+    if let Some(answer) = meeting::request(request, app) {
+        return Some(answer);
+    }
     let line = request.lines().next().unwrap_or("");
-    if let Some(answer) = clock::request(line, app) {
+    if let Some(answer) = clock::request(line, app).or_else(|| call::request(line, app)) {
         return Some(answer);
     }
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
@@ -996,6 +1011,25 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             json!({"thread": thread, "accounts": accounts}).to_string(),
         ));
     }
+    // Spec 1291 AC-27: a seeded event moved to a time, in seconds since 1970, while the app
+    // runs (`google::move_event`), seen at the app's next sync. 202 with how many accounts' seeds
+    // took it; 404 when none did.
+    if let Some((event, start)) = line
+        .strip_prefix("POST /rig/google/event/")
+        .and_then(|rest| rest.split(' ').next()?.split_once('/'))
+        .and_then(|(event, start)| Some((event, start.parse().ok()?)))
+    {
+        let accounts = google::move_event(event, start);
+        let status = if accounts > 0 {
+            "202 Accepted"
+        } else {
+            "404 Not Found"
+        };
+        return Some((
+            status,
+            json!({"event": event, "start": start, "accounts": accounts}).to_string(),
+        ));
+    }
     // Issue #1138: someone at GitHub opens a closed issue again (`github::reopen`), seen at the
     // app's next pull. 202 when the stand-in's seed held it closed; 404 otherwise.
     if let Some(issue) = line
@@ -1200,23 +1234,6 @@ fn login_user() -> String {
         .unwrap_or_default()
 }
 
-/// `path` with its deepest existing part resolved (links followed), and the rest as written.
-/// `None` for a relative path or one with `..`, which a scenario may not use.
-fn resolved(path: &Path) -> Option<PathBuf> {
-    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
-        return None;
-    }
-    let mut existing = path;
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(real) = std::fs::canonicalize(existing) {
-            return Some(rest.iter().rev().fold(real, |p, part| p.join(part)));
-        }
-        rest.push(existing.file_name()?.to_owned());
-        existing = existing.parent()?;
-    }
-}
-
 /// Refuses a scenario folder that is, is inside, or holds one of `real` (AC-26): the installed
 /// app's and the dev app's data and log folders (`install::real_folders`).
 pub fn check_folders(scenario: &Scenario, real: &[PathBuf]) -> Result<(), String> {
@@ -1224,26 +1241,7 @@ pub fn check_folders(scenario: &Scenario, real: &[PathBuf]) -> Result<(), String
         ("data_dir", &scenario.data_dir),
         ("logs_dir", &scenario.logs_dir),
     ] {
-        let Some(mine) = resolved(folder) else {
-            return Err(format!(
-                "{what} must be an absolute path without `..`: {}",
-                folder.display()
-            ));
-        };
-        // APFS ignores case, so `hyperme dev` is `HyperMe Dev` (review 2 of PR 932).
-        let folded = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
-        let mine_folded = folded(&mine);
-        for theirs in real {
-            let theirs = resolved(theirs).unwrap_or_else(|| theirs.clone());
-            let theirs_folded = folded(&theirs);
-            if mine_folded.starts_with(&theirs_folded) || theirs_folded.starts_with(&mine_folded) {
-                return Err(format!(
-                    "{what} {} is, is inside or holds {}, a folder of a real HyperMe",
-                    folder.display(),
-                    theirs.display()
-                ));
-            }
-        }
+        crate::install::apart_from(folder, real).map_err(|why| format!("{what} {why}"))?;
     }
     Ok(())
 }
@@ -2266,7 +2264,9 @@ mod tests {
             day_start: None,
             max_length_s: None,
             old_max_length: false,
+            meetings: false,
             exit_ms: 0,
+            real_call_sense: false,
         }
     }
 

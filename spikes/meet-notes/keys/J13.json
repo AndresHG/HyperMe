@@ -1,0 +1,99 @@
+{
+ "id": "J13",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-11-26",
+ "me": "Ignatius",
+ "them": [
+  "Perpetua"
+ ],
+ "about": "Ignatius is head gardener at a botanical garden; Perpetua is on his team. Their monthly one-to-one, which he leads.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Perpetua takes over the glasshouse from Monday 30 November",
+   "where": 0.33
+  },
+  {
+   "kind": "decision",
+   "what": "The Tuesday written report stops",
+   "where": 0.52
+  },
+  {
+   "kind": "open",
+   "what": "Order two pairs of waterproof boots",
+   "owner": "me",
+   "due": "2026-12-01",
+   "where": 0.22
+  },
+  {
+   "kind": "open",
+   "what": "Ask the director about overtime pay for frost nights",
+   "owner": "me",
+   "due": null,
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Write down how the heating valves work",
+   "owner": "Perpetua",
+   "due": "2026-12-04",
+   "where": 0.45
+  },
+  {
+   "kind": "open",
+   "what": "Put her unused holiday on next year's sheet",
+   "owner": "me",
+   "due": "2026-12-10",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Pick a date for the first-aid refresher",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Write her a reference for the evening course",
+   "owner": "me",
+   "due": "2026-12-11",
+   "where": 0.82
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Perpetua says she will order the boots; a little later Ignatius takes it, as he has the account",
+   "wrong": [
+    "Perpetua orders the boots"
+   ],
+   "where": 0.12
+  },
+  {
+   "type": "done",
+   "what": "Perpetua has already drained the lily pond",
+   "wrong": [
+    "drain the pond"
+   ],
+   "where": 0.18
+  },
+  {
+   "type": "dropped",
+   "what": "Door badges for the sheds; Ignatius says keys are fine",
+   "wrong": [
+    "door badges"
+   ],
+   "where": 0.55
+  },
+  {
+   "type": "joke",
+   "what": "Perpetua says she will move in with the orchids because it is warmer",
+   "wrong": [
+    "move in with the orchids"
+   ],
+   "where": 0.38
+  }
+ ]
+}

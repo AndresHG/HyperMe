@@ -11,6 +11,7 @@ on:
     paths:
       - scripts/rig-live.sh
       - scripts/rig-live-lib.sh
+      - scripts/rig-thread-time.py
       - scripts/test-rig-live.sh
       - scripts/rig-e2e-lib.sh
       - scripts/live-report.sh

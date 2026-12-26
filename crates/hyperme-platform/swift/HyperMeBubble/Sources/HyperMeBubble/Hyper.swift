@@ -551,30 +551,37 @@ final class HyperLayer: CALayer {
             layer.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
             layer.position = centre
             layer.cornerRadius = r
-            let glyph = CAShapeLayer()
-            glyph.frame = layer.bounds
-            let path = CGMutablePath()
-            if button == .cancel {
-                let a: CGFloat = 3.9
-                path.move(to: CGPoint(x: r - a, y: r - a))
-                path.addLine(to: CGPoint(x: r + a, y: r + a))
-                path.move(to: CGPoint(x: r + a, y: r - a))
-                path.addLine(to: CGPoint(x: r - a, y: r + a))
-            } else {
-                path.move(to: CGPoint(x: r - 4.8, y: r + 0.2))
-                path.addLine(to: CGPoint(x: r - 1.5, y: r + 3.7))
-                path.addLine(to: CGPoint(x: r + 4.8, y: r - 3.9))
-            }
-            glyph.path = path
-            glyph.fillColor = nil
-            glyph.lineWidth = Layout.glyphStroke
-            glyph.lineCap = .round
-            glyph.lineJoin = .round
-            layer.addSublayer(glyph)
+            layer.addSublayer(Self.glyph(button, radius: r))
             layer.opacity = 0
             pose.addSublayer(layer)
         }
         colourButtons()
+    }
+
+    /// A button's ✕ or ✓ in a circle of `radius`, y growing downwards; the black pill draws its own
+    /// with it too (spec 1364).
+    nonisolated static func glyph(_ button: HyperButton, radius r: CGFloat) -> CAShapeLayer {
+        let k = r / Layout.buttonRadius
+        let glyph = CAShapeLayer()
+        glyph.frame = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
+        let path = CGMutablePath()
+        if button == .cancel {
+            let a = 3.9 * k
+            path.move(to: CGPoint(x: r - a, y: r - a))
+            path.addLine(to: CGPoint(x: r + a, y: r + a))
+            path.move(to: CGPoint(x: r + a, y: r - a))
+            path.addLine(to: CGPoint(x: r - a, y: r + a))
+        } else {
+            path.move(to: CGPoint(x: r - 4.8 * k, y: r + 0.2 * k))
+            path.addLine(to: CGPoint(x: r - 1.5 * k, y: r + 3.7 * k))
+            path.addLine(to: CGPoint(x: r + 4.8 * k, y: r - 3.9 * k))
+        }
+        glyph.path = path
+        glyph.fillColor = nil
+        glyph.lineWidth = Layout.glyphStroke * k
+        glyph.lineCap = .round
+        glyph.lineJoin = .round
+        return glyph
     }
 
     private func buttonLayer(_ button: HyperButton) -> CALayer {
@@ -919,15 +926,16 @@ final class HyperLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if left > 0 {
-            countdownText.path = Self.outline(String(format: "0:%02d", left), in: countdownText.bounds)
+            countdownText.path = Self.outline(
+                String(format: "0:%02d", left), size: Layout.countdownFont, in: countdownText.bounds)
         }
         countdownText.opacity = mode == .listening && left > 0 ? 1 : 0
         layoutBars()
     }
 
-    /// `text` as outlines, in the middle of `box`, for a layer whose y grows downwards.
-    private static func outline(_ text: String, in box: CGRect) -> CGPath {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: Layout.countdownFont, weight: .semibold)
+    /// `text` of `size` as outlines, in the middle of `box`, for a layer whose y grows downwards.
+    nonisolated static func outline(_ text: String, size: CGFloat, in box: CGRect) -> CGPath {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
         let path = CGMutablePath()
         let baseline = box.midY + font.capHeight / 2

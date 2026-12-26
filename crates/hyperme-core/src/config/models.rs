@@ -5,57 +5,71 @@
 use super::*;
 
 impl Config {
-    /// Whether `task` resolves to the default model whole: its provider, model, level and
-    /// endpoint (R-51).
+    /// Whether `task` resolves whole to what it would use with no model of its own: that provider,
+    /// model, level and endpoint (R-51).
     pub fn uses_default_model(&self, task: Task) -> bool {
-        let default = self.default_model();
-        let provider = default.provider.clone().unwrap_or_default();
-        let own = self.task(task);
-        own.provider == provider
-            && own.model == default.model.clone().unwrap_or_default()
-            && own.reasoning == default.reasoning
-            && own.endpoint == self.endpoint_of(&provider, default.endpoint.as_deref())
+        let (own, without) = (self.task(task), self.without_its_own(task));
+        own.provider == without.provider
+            && own.model == without.model
+            && own.reasoning == without.reasoning
+            && own.endpoint == without.endpoint
     }
 
     /// The provider, model, endpoint and reasoning level `task` uses (R-20 to R-21c): its
-    /// override when it names a provider and model, else `[models.default]`, else the default
-    /// file's.
+    /// override when it names a provider and model, else what it takes without one.
     pub fn task(&self, task: Task) -> ResolvedTask {
-        let default = self.default_model();
-        let d_provider = default.provider.clone().unwrap_or_default();
-        let d_model = default.model.clone().unwrap_or_default();
-        let over = self.models.get(task.key());
-        match over {
+        let without = self.without_its_own(task);
+        match self.models.get(task.key()) {
             Some(o) if o.provider.is_some() || o.model.is_some() => {
                 // R-21a refuses one without the other; a hand-built config takes the default's.
-                let provider = o.provider.clone().unwrap_or(d_provider);
-                let model = o.model.clone().unwrap_or(d_model);
-                // R-21b: no level of its own sends none, so the provider decides (R-11c).
-                let reasoning = o.reasoning.clone();
+                let provider = o.provider.clone().unwrap_or(without.provider);
                 ResolvedTask {
                     // R-21c: never the default's endpoint.
                     endpoint: self.endpoint_of(&provider, o.endpoint.as_deref()),
                     provider,
-                    model,
-                    reasoning,
+                    model: o.model.clone().unwrap_or(without.model),
+                    // R-21b: no level of its own sends none, so the provider decides (R-11c).
+                    reasoning: o.reasoning.clone(),
                     section: task.section(),
                 }
             }
             // An override with only a level sets the level of the default model.
-            _ => {
-                let own = over.and_then(|o| o.reasoning.clone());
-                ResolvedTask {
-                    endpoint: self.endpoint_of(&d_provider, default.endpoint.as_deref()),
-                    section: if own.is_some() {
-                        task.section()
-                    } else {
-                        format!("{MODELS}.{DEFAULT_MODEL}")
-                    },
-                    reasoning: own.or_else(|| default.reasoning.clone()),
-                    provider: d_provider,
-                    model: d_model,
-                }
-            }
+            Some(o) if o.reasoning.is_some() => ResolvedTask {
+                reasoning: o.reasoning.clone(),
+                section: task.section(),
+                ..without
+            },
+            _ => without,
+        }
+    }
+
+    /// What `task` uses when it has no override: `[models.default]`, else the default file's; for
+    /// the notes of a meeting, cleanup's (spec 1293, R-27).
+    fn without_its_own(&self, task: Task) -> ResolvedTask {
+        if task == Task::MeetingNotes {
+            let c = &self.cleanup;
+            // Cleanup's word for no level is `off`, and a model may not take it as a level.
+            let level = Some(c.reasoning_effort.clone());
+            let taken = |l: &String| match self.listed_model(&c.provider, &c.model) {
+                Some(model) => model.takes(l),
+                None => l != "off" && REASONING_LEVELS.contains(&l.as_str()),
+            };
+            return ResolvedTask {
+                provider: c.provider.clone(),
+                model: c.model.clone(),
+                endpoint: self.endpoint_of(&c.provider, Some(&c.endpoint)),
+                reasoning: level.filter(taken),
+                section: "cleanup".to_owned(),
+            };
+        }
+        let default = self.default_model();
+        let provider = default.provider.clone().unwrap_or_default();
+        ResolvedTask {
+            endpoint: self.endpoint_of(&provider, default.endpoint.as_deref()),
+            provider,
+            model: default.model.clone().unwrap_or_default(),
+            reasoning: default.reasoning.clone(),
+            section: format!("{MODELS}.{DEFAULT_MODEL}"),
         }
     }
 

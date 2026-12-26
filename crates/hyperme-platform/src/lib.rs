@@ -7,10 +7,17 @@ pub mod agent;
 mod ax;
 #[cfg(target_os = "macos")]
 pub mod bubble;
+pub mod call_sense;
 pub mod card_keys;
 pub mod crash;
 pub mod deleted_words;
 pub mod dictionary_store;
+// Spec 1293: the made-up streams and recognizer of a meeting, for tests and the rig. Never in a
+// release.
+#[cfg(any(test, feature = "replay", feature = "rig"))]
+pub mod fake_capture;
+#[cfg(any(test, feature = "replay", feature = "rig"))]
+pub mod fake_reader;
 #[cfg(target_os = "macos")]
 pub mod field_watcher;
 pub mod history;
@@ -18,6 +25,13 @@ pub mod hotkey;
 #[cfg(target_os = "macos")]
 pub mod keychain;
 pub mod log_file;
+pub mod meeting_capture;
+pub mod meeting_files;
+pub mod meeting_loop;
+pub mod meeting_reader;
+#[cfg(target_os = "macos")]
+pub mod meeting_sign;
+pub mod meeting_store;
 pub mod microphone;
 pub mod native_bubble;
 #[cfg(target_os = "macos")]
@@ -40,4 +54,5 @@ pub mod sounds;
 pub mod task_store;
 pub mod timing;
 pub mod trace_store;
+mod wav_file;
 pub mod whole_file;

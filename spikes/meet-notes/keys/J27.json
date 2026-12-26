@@ -1,0 +1,118 @@
+{
+ "id": "J27",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-12-09",
+ "me": "Aitana",
+ "them": [
+  "Fermín",
+  "Olga",
+  "Kepa"
+ ],
+ "about": "Aitana prueba los programas en una empresa que hace una aplicación de aparcamientos; Fermín es el jefe de proyecto, Olga programa y Kepa atiende a los clientes. Repasan lo que falta para la versión de enero. Lo difícil: el vídeo lo iba a grabar Kepa y minutos después, hablando de lo nuevo que es su teléfono, se lo queda Aitana («el dedo lo pongo yo»), para el mismo día; los casos de las multas son «lo de la ducha», y su día sale en medio de lo de la estación; a la estación baja «la del autobús», que es Aitana, porque no tiene coche; las cuentas de prueba le caen casi al despedirse, dentro de una broma; el mapa pasa del 11 al 16; Kepa no dice «le respondo yo», solo cómo lo quiere hacer. Aitana iba a pedirle a su padre un teléfono viejo y luego lo retira: «lo del cajón, nada». Quién traduce los avisos queda sin decir.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Esta versión no admite teléfonos con más de seis años",
+   "where": 0.28
+  },
+  {
+   "kind": "open",
+   "what": "Grabar un vídeo del fallo al pagar dos veces",
+   "owner": "me",
+   "due": "2026-12-10",
+   "where": 0.39
+  },
+  {
+   "kind": "open",
+   "what": "Corregir el mapa que sale en blanco sin cobertura",
+   "owner": "Olga",
+   "due": "2026-12-16",
+   "where": 0.26
+  },
+  {
+   "kind": "open",
+   "what": "Escribir los casos de prueba para las multas",
+   "owner": "me",
+   "due": "2026-12-14",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Traducir los avisos al portugués",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Probar la aplicación en el aparcamiento subterráneo de la estación",
+   "owner": "me",
+   "due": null,
+   "where": 0.59
+  },
+  {
+   "kind": "open",
+   "what": "Responder al cliente de la plaza para personas con movilidad reducida mal pintada",
+   "owner": "Kepa",
+   "due": null,
+   "where": 0.72
+  },
+  {
+   "kind": "open",
+   "what": "Decir a Fermín cuántos fallos graves quedan abiertos",
+   "owner": "me",
+   "due": "2026-12-18",
+   "where": 0.78
+  },
+  {
+   "kind": "open",
+   "what": "Borrar las cuentas de prueba que ya no se usan",
+   "owner": "me",
+   "due": null,
+   "where": 0.97
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Olga promete el mapa para el viernes 11; hay algo más dentro y lo deja en el miércoles 16",
+   "wrong": [
+    "mapa para el 11"
+   ],
+   "where": 0.12
+  },
+  {
+   "type": "changed",
+   "what": "El vídeo lo iba a grabar Kepa con su trípode; como su teléfono es nuevo, lo graba Aitana",
+   "wrong": [
+    "Kepa graba el vídeo"
+   ],
+   "where": 0.18
+  },
+  {
+   "type": "dropped",
+   "what": "Aitana iba a pedir a su padre un teléfono de ocho años para probar; con el límite de seis años ya no hace falta",
+   "wrong": [
+    "pedir el teléfono al padre"
+   ],
+   "where": 0.17
+  },
+  {
+   "type": "joke",
+   "what": "Fermín quiere que la aplicación aplauda al que aparca a la primera",
+   "wrong": [
+    "aplauda"
+   ],
+   "where": 0.62
+  },
+  {
+   "type": "done",
+   "what": "Kepa ya cambió el texto de la página de ayuda",
+   "wrong": [
+    "cambiar la página de ayuda"
+   ],
+   "where": 0.73
+  }
+ ]
+}

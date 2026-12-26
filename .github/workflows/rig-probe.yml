@@ -8,14 +8,15 @@ name: Rig probe
 # and by the machine (user `runner`, ImageOS macos*; rig/probe/guard.sh), so none of this can run
 # on a person's Mac. Answers go to docs/results/<date>-rig-probe.md.
 
+# `meetings` (spec 1293, slice 0) is its own question and runs alone.
 on:
   workflow_dispatch:
     inputs:
-      only:
-        description: "Which probe: all of slice 5's, or let-go.yml's check and a downloaded program (issue 507)"
+      part:
+        description: "Which probe to run: slice 5's, the meetings', or let-go.yml's check and a downloaded program (issue 507)"
         type: choice
-        options: [slice-5, let-go]
-        default: slice-5
+        options: [app, meetings, let-go]
+        default: app
 
 permissions:
   contents: read
@@ -32,10 +33,39 @@ env:
   DRIVER_BRANCH: rig/756-wdio-plugins
 
 jobs:
+  meetings:
+    name: Probe meetings (macos-26)
+    if: inputs.part == 'meetings'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: System sound, two devices, who uses the microphone, Apple's recognizer
+        run: bash rig/probe/meet/run-meet.sh "$RUNNER_TEMP/meet"
+      - name: The permission after an update
+        if: always()
+        run: bash rig/probe/meet/run-updates.sh "$RUNNER_TEMP/meet"
+      - name: Safari, Chrome and Firefox in a call
+        if: always()
+        run: bash rig/probe/meet/run-browsers.sh "$RUNNER_TEMP/meet"
+      - name: Recordings that break
+        if: always()
+        run: bash rig/probe/meet/run-breaks.sh "$RUNNER_TEMP/meet"
+      - if: always()
+        run: cat "$RUNNER_TEMP/meet/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-meetings
+          path: |
+            ${{ runner.temp }}/meet
+            !${{ runner.temp }}/meet/bin
+          retention-days: 7
+
   # Issue 507: the nightly check of let-go.yml, and what macOS asks about a downloaded program.
   let-go:
     name: Probe let go and a downloaded program (macos-26)
-    if: inputs.only == 'let-go'
+    if: inputs.part == 'let-go'
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -56,7 +86,7 @@ jobs:
 
   permissions:
     name: Probe permissions (macos-26)
-    if: inputs.only != 'let-go'
+    if: inputs.part == 'app'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -75,7 +105,7 @@ jobs:
 
   driver:
     name: Probe driver and footprint (macos-26)
-    if: inputs.only != 'let-go'
+    if: inputs.part == 'app'
     runs-on: macos-26
     timeout-minutes: 75
     steps:
@@ -118,7 +148,7 @@ jobs:
 
   licences:
     name: Driver's plugins under cargo deny
-    if: inputs.only != 'let-go'
+    if: inputs.part == 'app'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

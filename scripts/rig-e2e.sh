@@ -150,10 +150,17 @@ finish() {
 # timed press: its second launch is over old stores (start_app). `idle` is `chat`
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
-# app again on the same folder. Spec 507's `deep`, no press: the small stand-in for Claude Code
+# app again on the same folder. `pause` (spec 1291 slice 7), the same: its test pauses the alerts and
+# starts the app again; no morning card comes (no_morning_card). `calendar` (AC-27), no press: one account
+# with only a calendar, whose events have reminders (rig/google/reminders.toml).
+# Spec 507's `deep`, no press: the small stand-in for Claude Code
 # (fake_agent, built beside the app) in deep/agent, an invented project in deep/project, and Gmail
-# saving without asking. `deepred`, no press: the same with the invented mails, project and agent of
-# the red team (rig/deep/attacks.json). Every start scripts the two add_tasks calls of #1027.
+# saving without asking; meetings are scripted as in `meetings` (#1587). `deepred`, no press: the same with the invented mails, project and agent of
+# the red team (rig/deep/attacks.json).
+# Spec 1293's `meetings`, one press and no Google account: its
+# streams and recognizer are made up, and the cleanup stand-in answers with notes a request that
+# holds what was said.
+# Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
   if [ "$1" != main ]; then
@@ -201,6 +208,7 @@ scenario() {
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
+    if [ "$1" = meetings ] || [ "$1" = deep ]; then echo 'meetings = true'; fi
     if [ "$1" = stall ]; then printf 'hide_hyper = true\nmax_length_s = 18\n'; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
@@ -252,6 +260,9 @@ scenario() {
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q2" "$CHAT_A2"
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q1" "$CHAT_A1"
     fi
+    if [ "$1" = meetings ]; then
+      printf "[[cleanup.replies]]\nsaid_has = \"%s\"\ntext = '%s'\n" "$MEET_THEM" "$MEET_NOTES"
+    fi
     if [ "$1" = lang ]; then
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
@@ -292,6 +303,26 @@ scenario() {
       done
       printf "[[commands]]\nwhen = \"the garden tools\"\ntool = \"update_task\"\narguments = '%s'\n" \
         '{"task":"the garden tools","due":"in two weeks at 17:00"}'
+      # Spec 1291 AC-23 to AC-25: reminders by voice. As a model may answer: one hour under `due`,
+      # with the wrong half of the day, and one time and one "later" left out.
+      while IFS='|' read -r words tool arguments; do
+        printf "[[commands]]\nwhen = \"%s\"\ntool = \"%s\"\narguments = '%s'\n" "$words" "$tool" "$arguments"
+      done << 'CALLS'
+remind me to ring Ana on Thursday|add_tasks|{"tasks":[{"title":"ring Ana","remind":"on Thursday"}]}
+recuérdame a las 5 regar la menta|add_tasks|{"tasks":[{"title":"regar la menta","due":"a las 5","due_iso":"2026-11-27T05:00"}]}
+remind me at 5 to fold the maps|add_tasks|{"tasks":[{"title":"fold the maps"}]}
+remind me at 5 to sort the stamps|add_tasks|{"tasks":[{"title":"sort the stamps","remind":"at 5"}]}
+recuérdame lo del informe el lunes|update_task|{"task":"lo del informe","remind":"el lunes"}
+remind me of the budget in half an hour|update_task|{"task":"the budget","remind":"in half an hour"}
+recuérdamelo el jueves|update_task|{"task":"it","remind":"el jueves"}
+remind me of it tomorrow|update_task|{"task":"it","remind":"tomorrow"}
+add a task to wash the car|add_tasks|{"tasks":[{"title":"wash the car"}]}
+add a task to ring the baker|add_tasks|{"tasks":[{"title":"ring the baker"}]}
+remind me of it in an hour|update_task|{"task":"it","remind":"in an hour"}
+remind me of it on Friday|update_task|{"task":"it","remind":"on Friday"}
+recuérdame pintar la valla luego|add_tasks|{"tasks":[{"title":"pintar la valla"}]}
+remind me of the fence this afternoon|update_task|{"task":"the fence","remind":"this afternoon"}
+CALLS
     fi
     # #1567: what the commands stand-in answers to the four commands; the lost one it takes for
     # dictation, which is the "Didn't understand" card.
@@ -333,23 +364,26 @@ scenario() {
       printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
-    # `cards`', `historyoff`'s, `rebuild`'s (a mail would add to-dos to its store), `size`'s or
-    # `update`'s.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != size ] && [ "$1" != update ]; then
+    # waiting; no task either. Nor `pause`'s, `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
+    # `cards`', `historyoff`'s, `rebuild`'s (a mail would add to-dos to its store), `size`'s, `update`'s
+    # or `meetings`'.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != pause ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
       deepred) echo "seed = \"$dir/seed.toml\"" ;;
+      calendar) echo "seed = \"$root/rig/google/reminders.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
-    # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own.
+    # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own. AC-27
+    # (`calendar`): no mail, which would bring to-dos.
     case "$1" in
       giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
+      calendar) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["calendar"]\n' ;;
       *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
     esac
     if [ "$1" != main ] && [ "$1" != deep ] && [ "$1" != deepred ]; then
@@ -411,6 +445,13 @@ start_app() {
     old_stores_seeded "$data_dir" || { say "#   the old stores were not seeded in $data_dir"; return 1; }
     launch "$file" || return 1
   fi
+  # Spec 1291 slice 7: `pause` runs at any hour, so its days never have a morning card.
+  if [ "$1" = pause ]; then
+    keep_keychain "$1"
+    stop
+    no_morning_card "$data_dir/config.toml" || { say "#   no workdays in $data_dir/config.toml"; return 1; }
+    launch "$file" || return 1
+  fi
   # #1333: `historyoff` starts again with history off, over a store of failed dictations.
   if [ "$1" = historyoff ]; then
     until_n 30 history_store_open || { say "#   no empty history store in $data_dir"; return 1; }
@@ -438,6 +479,8 @@ launch() {
   if [ -n "$hold_ms" ]; then idle_env+=("HYPERME_RIG_REBUILD_HOLD_MS=$hold_ms"); fi
   # #1301: stand-ins for the tools the app starts, none of which may run.
   other_tools "$work/other-tools" "$work/other-tools.txt"
+  # A new app counts from none (meet_closed).
+  rm -f "$work/meet.expired"
   env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   driver_up || return 1

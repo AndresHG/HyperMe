@@ -5,15 +5,21 @@
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
-    Conditions, Input, Now, Place, Row, Speaker, State, about, close, joins, reconcile,
-    waiting_todos, wanted, words,
+    self, Calls, Conditions, Input, Now, Place, Row, Rules, Speaker, State, about, joins,
+    reconcile, waiting_todos, words,
 };
+use hyperme_core::call_sense::{Cause, ProcessUse, Senses};
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::Meeting;
 use hyperme_core::tasks::{DayRules, Due, Reminder, Source, Status, Task, TaskId};
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset};
 
 struct Utc;
+
+/// [`alerts::close`] with Settings as they come (R-62).
+fn close(rows: &[Row], key: &str, state: State, now: UtcDateTime) -> Vec<Row> {
+    alerts::close(rows, key, state, now, Rules::default().lead())
+}
 
 impl Zone for Utc {
     fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
@@ -55,7 +61,7 @@ fn todo(id: TaskId, title: &str, due: Option<(u8, u8)>) -> Task {
 fn put_off(id: TaskId, title: &str, h: u8, m: u8) -> Task {
     let mut task = todo(id, title, None);
     let hour = Time::from_hms(h, m, 0).unwrap();
-    let reminder = Reminder::on(day(), Some(hour), &Utc);
+    let reminder = Reminder::on(day(), hour, &Utc);
     let change = task.put_off(reminder, at(8, 0), &Utc, &DayRules::default());
     task.remind = change.expect("still ahead").remind.unwrap();
     task
@@ -83,6 +89,10 @@ struct Mac {
     now: UtcDateTime,
     instant: Instant,
     input: Input,
+    /// Who uses the microphone, on a clock of the sensor's own.
+    senses: Senses,
+    calls: Calls,
+    sense_clock: Duration,
     /// When the card or the Draft in the alert's place was last touched.
     touched: Option<Instant>,
     /// The morning card's moments while it is up, and while it waits under an alert.
@@ -113,6 +123,9 @@ impl Mac {
             now: from,
             instant: Instant::now(),
             input: Input::default(),
+            senses: Senses::new(Duration::ZERO),
+            calls: Calls::default(),
+            sense_clock: Duration::ZERO,
             touched: None,
             card: None,
             under: None,
@@ -130,7 +143,8 @@ impl Mac {
     }
 
     fn ask(&mut self) {
-        let wanted = wanted(&self.tasks, &self.meetings, &self.rows, &Utc);
+        let rules = Rules::default();
+        let wanted = alerts::wanted(&self.tasks, &self.meetings, &self.rows, &Utc, &rules);
         self.rows = reconcile(&self.rows, &wanted, self.now);
         let open =
             |key: &String| (self.rows.iter()).any(|r| r.key == *key && r.state == State::Open);
@@ -138,6 +152,7 @@ impl Mac {
         // Again until nothing changes, as the app does after each show.
         for _ in 0..6 {
             let mut conditions = self.conditions;
+            conditions.call = self.calls.at(self.sense_clock);
             if let Some(touched) = self.touched {
                 let left = self.instant - touched;
                 // The alert took its place.
@@ -208,6 +223,7 @@ impl Mac {
         for _ in 0..seconds {
             self.now += SignedDuration::SECOND;
             self.instant += Duration::from_secs(1);
+            self.sense_clock += Duration::from_secs(1);
             let came = self.rows.iter().any(|r| r.at == self.now);
             self.again = (self.again).map(|left| left.saturating_sub(Duration::from_secs(1)));
             if came || self.again == Some(Duration::ZERO) {
@@ -244,6 +260,23 @@ impl Mac {
             self.marks.retain(|mark| *mark != about(&key));
         }
         self.ask();
+    }
+
+    /// Another app takes the microphone now, or lets it go; `None`: it cannot be read. Asked only
+    /// when that is news, as the app is.
+    fn microphone(&mut self, taken: Option<bool>) {
+        let other = ProcessUse {
+            pid: 7,
+            bundle_id: Some("com.example.Talk".into()),
+            ours: false,
+            microphone: taken == Some(true),
+            sound: true,
+        };
+        let read = taken.map(|_| std::slice::from_ref(&other));
+        (self.senses).read(self.sense_clock, Cause::ListChanged, read);
+        if (self.calls).hear(self.senses.reading(), self.sense_clock) {
+            self.ask();
+        }
     }
 
     /// `place` is on screen, touched just now.
@@ -886,4 +919,156 @@ fn nothing_due_asks_for_no_time() {
     let mut mac = Mac::new(tasks, Vec::new(), at(9, 0));
     mac.set(|c| c.away = false);
     assert_eq!((mac.up.len(), mac.again), (0, None));
+}
+
+/// AC-32 (R-60), costly failure: in a call a to-do shows only its mark, a meeting rises at once, and
+/// when one has waited an hour all of them rise. One that comes later waits its own hour.
+#[test]
+fn a_call_holds_the_to_dos_for_an_hour() {
+    let tasks = vec![
+        put_off(1, "Call Ana", 9, 0),
+        put_off(2, "Send the budget", 9, 30),
+        put_off(3, "Book the ferry", 10, 5),
+    ];
+    let planning = meeting("e1", "Weekly planning", at(9, 40));
+    let mut mac = Mac::new(tasks, vec![planning], at(8, 50));
+    mac.microphone(Some(false));
+    mac.microphone(Some(true));
+    mac.wait(600);
+    assert!(mac.up.is_empty());
+    assert_eq!(mac.marks, ["task:1"]);
+    assert_eq!(mac.again, Some(Duration::from_secs(3600)));
+    mac.wait(38 * 60);
+    assert_eq!(mac.names(), ["Weekly planning"]);
+    mac.answer(mac.up.clone());
+    mac.wait(22 * 60 - 1);
+    assert!(mac.up.is_empty());
+    mac.wait(1);
+    assert_eq!(mac.names(), ["Call Ana", "Send the budget"]);
+    mac.wait(59);
+    assert_eq!(mac.up.len(), 2);
+    mac.wait(1);
+    assert!(mac.up.is_empty());
+    mac.wait(64 * 60 - 1);
+    assert!(mac.up.is_empty());
+    mac.wait(1);
+    assert_eq!(mac.names(), ["Book the ferry"], "at 11:05");
+}
+
+/// AC-32 (R-60): the to-dos an hour brought up have their minute, also once the one that waited it
+/// is done.
+#[test]
+fn what_an_hour_brought_up_stays() {
+    let mut mac = Mac::new(three(), Vec::new(), at(8, 50));
+    mac.microphone(Some(false));
+    mac.microphone(Some(true));
+    mac.wait(4200);
+    assert_eq!(mac.up.len(), 3);
+    mac.wait(20);
+    mac.tasks[0].status = Status::Done;
+    mac.ask();
+    assert_eq!(mac.names(), ["Send the budget", "Book the ferry"]);
+    mac.wait(39);
+    assert_eq!(mac.up.len(), 2);
+    mac.wait(1);
+    assert!(mac.up.is_empty());
+}
+
+/// AC-32 (R-60): the hour of a to-do that already waited counts from the start of the call, and
+/// goes on through a time when nothing can be read, which holds nothing.
+#[test]
+fn the_hour_counts_from_the_call_and_outlives_the_unreadable() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 50));
+    mac.set(|c| c.away = true);
+    mac.microphone(Some(false));
+    mac.wait(1800);
+    mac.microphone(Some(true));
+    mac.wait(600);
+    mac.set(|c| c.away = false);
+    assert!(mac.up.is_empty(), "9:30, ten minutes into the call");
+    assert_eq!(mac.again, Some(Duration::from_secs(3000)));
+    mac.microphone(None);
+    assert_eq!(mac.names(), ["Call Ana"]);
+    mac.wait(5);
+    mac.microphone(Some(true));
+    mac.wait(29);
+    assert_eq!(mac.names(), ["Call Ana"]);
+    mac.wait(1);
+    assert!(mac.up.is_empty(), "a call again");
+    mac.wait(3000 - 36);
+    assert!(mac.up.is_empty());
+    mac.wait(1);
+    assert_eq!(mac.names(), ["Call Ana"], "at 10:20");
+}
+
+/// AC-32 (R-60), costly failure: an alert of to-dos that is up goes when the microphone has been in
+/// use for 30 seconds, with no reading to say so, and has the rest of its minute after the call. The
+/// meeting beside it stays.
+#[test]
+fn an_alert_that_is_up_goes_when_a_call_starts() {
+    let planning = meeting("e1", "Weekly planning", at(9, 2));
+    let tasks = vec![put_off(1, "Call Ana", 9, 0)];
+    let mut mac = Mac::new(tasks.clone(), vec![planning], at(8, 59));
+    mac.microphone(Some(false));
+    mac.wait(70);
+    assert_eq!(mac.names(), ["Weekly planning", "Call Ana"]);
+    mac.microphone(Some(true));
+    mac.wait(29);
+    assert_eq!(mac.up.len(), 2);
+    mac.wait(1);
+    assert_eq!(mac.names(), ["Weekly planning"]);
+    assert_eq!(mac.marks, ["task:1"]);
+    mac.answer(mac.up.clone());
+    mac.microphone(Some(false));
+    assert_eq!(mac.names(), ["Call Ana"]);
+    mac.wait(19);
+    assert_eq!(mac.names(), ["Call Ana"]);
+    mac.wait(1);
+    assert!(mac.up.is_empty());
+
+    // With the choices of Later open, or dictating, once that ends.
+    let holds: [fn(&mut Conditions, bool); 2] = [|c, on| c.choosing = on, |c, on| c.busy = on];
+    for hold in holds {
+        let mut mac = Mac::new(tasks.clone(), Vec::new(), at(8, 59));
+        mac.microphone(Some(false));
+        mac.wait(60);
+        mac.set(|c| hold(c, true));
+        mac.microphone(Some(true));
+        mac.wait(120);
+        assert_eq!(mac.names(), ["Call Ana"]);
+        mac.set(|c| hold(c, false));
+        assert!(mac.up.is_empty());
+        assert_eq!(mac.open(), 1);
+    }
+}
+
+/// AC-32 (R-60): a call that ends with the Mac locked leaves the to-do for the return.
+#[test]
+fn a_call_that_ends_locked_leaves_the_to_dos_for_the_return() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 50));
+    mac.microphone(Some(false));
+    mac.microphone(Some(true));
+    mac.wait(900);
+    mac.set(|c| c.away = true);
+    mac.microphone(Some(false));
+    mac.wait(3600);
+    assert_eq!((mac.up.len(), mac.open()), (0, 1));
+    mac.set(|c| c.away = false);
+    assert_eq!(mac.names(), ["Call Ana"]);
+}
+
+/// AC-32 (R-9): Today opened while only a call holds the to-dos lets them go; not while something
+/// else holds them too.
+#[test]
+fn today_lets_go_what_only_a_call_holds() {
+    let mut mac = Mac::new(vec![put_off(1, "Call Ana", 9, 0)], Vec::new(), at(8, 50));
+    mac.microphone(Some(false));
+    mac.microphone(Some(true));
+    mac.wait(900);
+    mac.set(|c| c.busy = true);
+    assert!(mac.speaker.looked().is_empty());
+    mac.set(|c| c.busy = false);
+    // The quick panel's To do is Today too: it takes the place first.
+    mac.set(|c| c.panel_open = true);
+    assert_eq!(mac.speaker.looked().len(), 1);
 }

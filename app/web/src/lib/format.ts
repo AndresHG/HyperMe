@@ -39,6 +39,14 @@ export function duration(seconds: number): string {
   return Math.floor(minutes / 60) + ' h ' + (minutes % 60) + ' min';
 }
 
+/** 4:05, 1:04:05: the time since something began. */
+export function clock(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60] as const;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+
 /** Morning, afternoon or evening. */
 export function greeting(hour = new Date().getHours()): string {
   return hour < 5 ? 'Good evening' : hour < 12 ? 'Good morning' : hour < 19 ? 'Good afternoon' : 'Good evening';

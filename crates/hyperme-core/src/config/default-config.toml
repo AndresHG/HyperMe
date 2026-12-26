@@ -119,6 +119,19 @@ morning_from = "06:00"
 # or at this time if you are already there. Later than morning_from.
 morning_latest = "09:30"
 
+# When Hyper speaks up on its own (Settings, General, Alerts). A value HyperMe cannot read here counts
+# as the one below, so a slip never silences it.
+[alerts]
+# Minutes before the time of a to-do that has one: 5, 10, 15 or 30; 0 for only at its time; or "off".
+# A reminder you asked for ("Remind me later") comes even when this is off.
+todos = 10
+# Meetings: "calendar" for each reminder the event has in Google Calendar and 2 minutes before it,
+# "join" for only 2 minutes before, or "off".
+meetings = "calendar"
+# What a day with no hour means, as "HH:MM": a to-do put off to a day you pick, type or say without an
+# hour comes back then.
+no_hour = "09:00"
+
 # Voice commands ("Hyper, …"). Stage 1 matches the words after the name against these rows; when
 # exactly one row matches, its tools go straight to the model that fills the fields. Case and
 # punctuation never matter. A keyword written without accents matches with or without them; one
@@ -145,7 +158,8 @@ words = [
   "remind", "set a reminder", "create a reminder", "don't let me forget", "add", "task",
   "todo list", "add a todo", "to my todo", "on my list", "done with", "finished", "mark", "move",
   "rename", "drop", "from my list", "off my list",
-  "recuérdame", "recuerdame", "pon un recordatorio", "ponme un recordatorio",
+  "recuérdame", "recuerdame", "recuérdamelo", "recuerdamelo", "recuérdamela", "recuerdamela",
+  "recuérdamelos", "recuerdamelos", "recuérdamelas", "recuerdamelas", "pon un recordatorio", "ponme un recordatorio",
   "crea un recordatorio", "que no se me olvide", "apunta", "añade", "anota", "en mi lista",
   "tarea", "pendiente", "terminé", "termine", "he terminado", "como hecha", "como hecho",
   "como terminada", "como terminado", "como completada", "como completado",

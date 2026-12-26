@@ -17,6 +17,11 @@ pub(super) static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// How far ahead of the Mac's clock [`RigClock`] runs, in milliseconds.
 static AHEAD: AtomicU64 = AtomicU64::new(0);
 
+/// How far ahead of the Mac's clock a test has moved the app's.
+pub(super) fn ahead() -> std::time::Duration {
+    std::time::Duration::from_millis(AHEAD.load(Ordering::SeqCst))
+}
+
 /// When the pretend user left the Mac and when they last touched a key ([`input`]).
 static HANDS: std::sync::Mutex<Hands> = std::sync::Mutex::new(Hands {
     left: None,

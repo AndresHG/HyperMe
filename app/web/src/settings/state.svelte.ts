@@ -4,7 +4,7 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { closeSettings, sheet } from '../home/settings.svelte';
-import { commands, type ConnectorsView, type Role, type SettingsView } from '../lib/ipc';
+import { commands, type ConnectorsView, type MeetingSettings, type Role, type SettingsView } from '../lib/ipc';
 
 /** A state line: its words and its colour class (`ok`, `bad`, `warn`, or none). */
 export interface Mark {
@@ -22,6 +22,8 @@ export const tone = (t: string) => (t === 'ok' || t === 'warn' || t === 'bad' ? 
 export class Settings {
   view = $state<SettingsView | null>(null);
   connectors = $state<ConnectorsView | null>(null);
+  /** The meetings' choices (#1502); null until the app has said them. */
+  meetings = $state<MeetingSettings | null>(null);
   error = $state('');
   /** A saved setting needs a restart. */
   banner = $state(false);
@@ -63,6 +65,17 @@ export class Settings {
     } catch (e) {
       this.fail(e);
     }
+    // After the view, whose answer clears the error line; a new model changes who reads.
+    await this.refreshMeetings();
+  }
+
+  /** Leaves the error line of a save that was refused. */
+  async refreshMeetings() {
+    try {
+      this.meetings = await commands.meetingsSettings();
+    } catch (e) {
+      this.fail(e);
+    }
   }
 
   async refreshConnectors() {
@@ -75,11 +88,14 @@ export class Settings {
       await commands.settingsSet(section, key, value);
       this.error = '';
       // Provider settings reach the next dictation at once (R-8); the rest need a restart.
-      // So do muting while dictating (#221) and the Bluetooth switch (#645).
+      // So do muting while dictating (#221) and the Bluetooth switch (#645). The alerts follow at
+      // once too (specs/1291-alerts, R-62).
       const live =
         section === 'speech' ||
         section === 'cleanup' ||
         section === 'commands' ||
+        section === 'meetings' ||
+        section === 'alerts' ||
         key === 'mute_while_dictating' ||
         key === 'built_in_mic_with_bluetooth';
       if (!live) this.banner = true;

@@ -5,10 +5,12 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hyperme_core::alerts::{self, Conditions, Enter, Input, PlanTime, Speaker, State};
+use hyperme_core::alerts::{self, Call, Calls, Conditions, Enter, Input, PlanTime, Speaker, State};
+use hyperme_core::call_sense::{At, Reading};
 use hyperme_core::scheduler::Nudge;
 use hyperme_platform::task_store::AlertPlan;
 
+use super::it::It;
 use super::*;
 use crate::pill::{AlertUp, AlertView, LaterView};
 
@@ -24,6 +26,11 @@ pub struct Alerts {
     /// One plan or answer at a time, so an older plan never lands on a newer one or an answer.
     planning: Mutex<()>,
     kept: Mutex<Kept>,
+    /// When the pause of the alerts ends, or ended with nobody told yet (R-61). No other lock is
+    /// taken while it is held.
+    paused_until: Mutex<Option<UtcDateTime>>,
+    /// Who uses the microphone, as last heard (R-60). No other lock is taken while it is held.
+    calls: Mutex<Calls>,
 }
 
 #[derive(Default)]
@@ -38,6 +45,7 @@ struct Kept {
     asks_when: Option<Instant>,
     /// When [`Alerts::came_back`] was last asked, Unix ms.
     asked_ms: Option<i64>,
+    it: It,
 }
 
 /// What the app does now about the alert ([`Alerts::say`]).
@@ -59,11 +67,85 @@ pub struct Said {
 
 impl Alerts {
     pub fn new(store: Arc<SqliteTaskStore>) -> Self {
+        // A restart does not end a pause (R-61); one that cannot be read never silences.
+        let paused_until = store.pause_until().unwrap_or_else(|e| {
+            tracing::warn!("alerts: no pause, the task store failed: {e}");
+            None
+        });
         Alerts {
             store,
             planning: Mutex::default(),
             kept: Mutex::default(),
+            paused_until: Mutex::new(paused_until),
+            calls: Mutex::default(),
         }
+    }
+
+    fn until(&self) -> MutexGuard<'_, Option<UtcDateTime>> {
+        (self.paused_until.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Pauses every alert until `until`, after a restart too; a time already reached ends a pause.
+    pub fn pause(&self, until: UtcDateTime) {
+        *self.until() = Some(until);
+        self.keep_pause(Some(until));
+    }
+
+    /// The menu's line was pressed as "Resume alerts" (`resume`), which only ever ends a pause, or
+    /// as "Pause alerts for 1 hour": when the pause it started ends. By what the line said, not by
+    /// the time of the click, which may come just after the pause ended.
+    pub fn pressed(&self, resume: bool, now: UtcDateTime) -> Option<UtcDateTime> {
+        if resume {
+            if self.paused(now).is_some() {
+                self.pause(now);
+            }
+            return None;
+        }
+        let until = now + alerts::PAUSE;
+        self.pause(until);
+        Some(until)
+    }
+
+    /// When the pause that runs at `now` ends; `None` with none running.
+    pub fn paused(&self, now: UtcDateTime) -> Option<UtcDateTime> {
+        self.until().filter(|until| alerts::paused(*until, now))
+    }
+
+    /// Whether a pause ended since this was last asked, at its hour or by Resume.
+    pub fn pause_over(&self, now: UtcDateTime) -> bool {
+        let over = (self.until())
+            .take_if(|until| !alerts::paused(*until, now))
+            .is_some();
+        if over {
+            self.keep_pause(None);
+        }
+        over
+    }
+
+    /// Kept or not, the pause of this run is what it is; a restart then reads the one before.
+    fn keep_pause(&self, until: Option<UtcDateTime>) {
+        if let Err(e) = self.store.set_pause(until) {
+            tracing::warn!("alerts: a restart will not know of the pause: {e}");
+        }
+    }
+
+    fn calls(&self) -> MutexGuard<'_, Calls> {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The sensor's `reading`, at `now` on its clock. True when it says something new of a call.
+    pub fn hear(&self, reading: &Reading, now: At) -> bool {
+        self.calls().hear(reading, now)
+    }
+
+    /// HyperMe records a meeting since then, or none any more. True when that is news.
+    pub fn record(&self, since: Option<At>, now: At) -> bool {
+        self.calls().record(since, now)
+    }
+
+    /// Whether the user is in a call at `now`, on the sensor's clock.
+    pub fn call(&self, now: At) -> Call {
+        self.calls().at(now)
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept> {
@@ -88,7 +170,8 @@ impl Alerts {
                 }
                 alerts::follow_zone(&mut kept.plan.tasks, now, time);
                 let plan = &kept.plan;
-                let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &plan.rows, time);
+                let rules = self.store.alert_rules();
+                let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &plan.rows, time, &rules);
                 kept.plan.rows = alerts::reconcile(&plan.rows, &wanted, now);
             }
         }
@@ -117,19 +200,27 @@ impl Alerts {
         reminders.any(|r| r.is_ahead(since) && !r.is_ahead(now_ms))
     }
 
-    /// What the alert should be now, with `up` the moments of the one on screen. `rules`: what the
-    /// choices of Later, while they are open ([`Conditions::choosing`]), count days by.
+    /// What the alert should be now, with `up` the moments of the one on screen. `own_card`: that is
+    /// an alert's own card, and not the morning card, which draws more to-dos than have a moment, so
+    /// it is not what "it" means (R-42). `rules`: what the choices of Later, while they are open
+    /// ([`Conditions::choosing`]), count days by.
     pub fn say(
         &self,
         up: &[String],
+        own_card: bool,
         conditions: Conditions,
         input: Input,
         time: &dyn PlanTime,
         rules: &DayRules,
     ) -> Said {
         let mut kept = self.kept();
-        let Kept { plan, speaker, .. } = &mut *kept;
+        let Kept {
+            plan, speaker, it, ..
+        } = &mut *kept;
         let at = time.plan_now();
+        let own = if own_card { up } else { &[] };
+        let todos = own.iter().filter_map(|key| alerts::task_of(key)).collect();
+        it.alert(todos, ms(at));
         let now = alerts::Now {
             conditions,
             at,
@@ -183,6 +274,16 @@ impl Alerts {
         }
     }
 
+    /// What "it" may mean among the `open` to-dos, in a reminder said at `now` (R-42).
+    pub fn it(&self, now: UtcDateTime, open: &[TaskId]) -> Vec<TaskId> {
+        self.kept().it.means(ms(now), open)
+    }
+
+    /// A voice command added or changed `ids` (R-42).
+    pub fn wrote_by_voice(&self, ids: &[TaskId], now: UtcDateTime) {
+        self.kept().it.wrote(ids, ms(now));
+    }
+
     /// The to-dos' moments that wait now, for the morning card (R-12).
     pub fn waiting_todos(&self, now: UtcDateTime) -> Vec<String> {
         alerts::waiting_todos(&self.kept().plan.rows, now)
@@ -191,10 +292,11 @@ impl Alerts {
     /// The moments `keys` were answered or let go: written down now.
     pub fn left(&self, keys: &[String], state: State, now: UtcDateTime) {
         let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let lead = self.store.alert_rules().lead();
         {
             let mut kept = self.kept();
             for key in keys {
-                kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now);
+                kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now, lead);
             }
         }
         for key in keys {

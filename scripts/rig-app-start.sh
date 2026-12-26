@@ -38,7 +38,7 @@ REPORT_SECONDS=60
 # request for #848).
 PAGE_COLOURS=200
 
-CHECKS="first-start alive walkthrough-window bubble-window page-drawn no-prompt quit helpers-gone reports-work no-crash own-folder installed-names capture-works no-packets"
+CHECKS="first-start alive walkthrough-window bubble-window page-drawn no-prompt quit helpers-gone reports-work no-crash own-folder meetings-idle installed-names capture-works no-packets"
 
 mkdir -p "$ev"
 results="$ev/checks.tsv"
@@ -209,6 +209,15 @@ if [ -d "$support/HyperMe Dev" ]; then
   pass own-folder "created $support/HyperMe Dev"
 else
   fail own-folder "no $support/HyperMe Dev after the run"
+fi
+# Spec 1293 (R-1): Meetings is on with nothing set, so its folder is there; nobody said yes, so no
+# sound is in it.
+if [ ! -d "$support/HyperMe Dev/meetings" ]; then
+  fail meetings-idle "no meetings folder: Meetings did not start"
+elif [ -n "$(find "$support/HyperMe Dev/meetings" -type f)" ]; then
+  fail meetings-idle "files with no yes: $(find "$support/HyperMe Dev/meetings" -type f | tr '\n' ' ')"
+else
+  pass meetings-idle "Meetings is on, and left no sound"
 fi
 find "$HOME/Library/Application Support" "$HOME/Library/Caches" "$HOME/Library/WebKit" \
   "$HOME/Library/HTTPStorages" "$HOME/Library/Preferences" "$HOME/Library/Saved Application State" \

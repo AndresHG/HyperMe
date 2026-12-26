@@ -89,10 +89,12 @@
   function showCard(view: Card) {
     // Spec 382 R-29 (review of PR 437): the similar issues filling in update the same command
     // card, whose keys Rust still holds and sends no new event for, so they stay shown. So with an
-    // alert whose words change (spec 1291); a new one's event comes right after it.
+    // alert whose words change (spec 1291); a new one's event comes right after it. So with a
+    // meeting's card in its other language (spec 1293): ↵ is still its yes, and it must say so.
     const same =
       (card?.kind === 'command' && view.kind === 'command' && card.serial === view.serial) ||
-      (card?.kind === 'alert' && view.kind === 'alert');
+      (card?.kind === 'alert' && view.kind === 'alert') ||
+      (card?.kind === 'meeting' && view.kind === 'meeting' && card.serial === view.serial);
     const wasDraft = card?.kind === 'command' && card.sheet_frame;
     const held = keys;
     hide();

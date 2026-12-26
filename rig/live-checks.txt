@@ -156,6 +156,13 @@ live::panel_closes_and_opens_again
 # 12 times each; Escape taken by the filter never reaches another app, one 5 ms later does, and a
 # filter made at once behind another takes its own.
 live::closing_keys_lose_no_click
+# Spec 1291 AC-33: the app's own sensor of who uses the microphone, by itself (the rig build's is
+# scripted), sees another program take it, says it is a call at 30 s, and sees it let go.
+live::call_is_noticed
+# AC-33: that sensor's processor time over 30 s with nothing going on but the job's tone, and over 30 s
+# with a program that starts and stops sound five times a second, said and not judged; and the memory it
+# adds, 2 MB at most.
+live::call_sense_at_rest
 # #1251: a Draft picked while Hyper glides home, before the panel followed, opens beside Hyper.
 live::panel_draft_follows_hyper
 # Spec 1049 AC-12: the open panel and a grown mail row match their approved images in rig/look/.

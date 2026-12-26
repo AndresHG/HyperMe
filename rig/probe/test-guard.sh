@@ -67,4 +67,26 @@ else
 fi
 rm -rf "$scratch"
 
+# A script that cannot load the guard must stop there: bash goes on after a missing file (spec 1293,
+# slice 0). Read, not run: a script that failed this would change this very machine.
+for script in "$here"/*.sh "$here"/meet/*.sh; do
+  line=$(grep -E '^\. ".*guard\.sh"' "$script" || true)
+  case "${script#"$here"/}:$line" in
+    guard.sh: | start-lib.sh: | verdict.sh: | test-guard.sh: | test-verdict.sh:) ;; # these change nothing by themselves
+    meet/lib.sh:)
+      if grep -q '^rig_hosted_guard .*|| exit 2$' "$script"; then echo "ok meet/lib.sh asks the guard itself"
+      else echo "not ok meet/lib.sh does not ask the guard"; failures=$((failures + 1)); fi ;;
+    grant.sh:) # sourced: one function and nothing outside it, whose first line asks, word for word
+      # shellcheck disable=SC2016 # the text of the script, not this shell's
+      if [ "$(grep -v '^#' "$script" | sed -n 2p)" = '  rig_hosted_check "$(id -un)" || { echo "grant runs only on a GitHub-hosted macOS runner" >&2; return 1; }' ] &&
+        [ "$(grep '^[^ #]' "$script")" = "$(printf 'grant() { # bundle-identifier\n}')" ] &&
+        [ "$(grep -v '^#' "$script" | sed -n '1p;$p')" = "$(printf 'grant() { # bundle-identifier\n}')" ]; then echo "ok grant.sh asks the guard before it gives anything"
+      else echo "not ok grant.sh does not ask the guard first"; failures=$((failures + 1)); fi ;;
+    *"|| exit 2") # loading the guard is not asking it: the next line must
+      if grep -A1 '^\. ".*guard\.sh" || exit 2$' "$script" | grep -q '^rig_hosted_guard [^|&;]*$'; then echo "ok ${script#"$here"/} stops when the guard cannot be loaded, and asks it next"
+      else echo "not ok ${script#"$here"/} loads the guard and does not ask it next"; failures=$((failures + 1)); fi ;;
+    *) echo "not ok ${script#"$here"/} goes on when the guard cannot be loaded"; failures=$((failures + 1)) ;;
+  esac
+done
+
 [ "$failures" -eq 0 ]

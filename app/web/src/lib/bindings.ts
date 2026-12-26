@@ -313,7 +313,10 @@ export const commands = {
 	cardCommandSecond: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_second", { serial }, options),
 	/**  A command card's third button, or ⇧↵: Include the selected text (#1567). */
 	cardCommandThird: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_third", { serial }, options),
-	/**  A pick on a command's choice card, 1 to 3, by click or key (R-24). */
+	/**
+	 *  A click on a choice of a command's card (R-24). The second of a double click may land on the
+	 *  next question's card, where it answers nothing (specs/1291-alerts, R-41).
+	 */
 	cardCommandPick: (serial: number, n: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_pick", { serial, n }, options),
 	settingsView: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("settings_view", undefined, options),
 	/**
@@ -539,6 +542,77 @@ export const commands = {
 	 *  at once, not kept until Home's window goes (R-14, R-22).
 	 */
 	calendarLeave: (options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_leave", undefined, options),
+	/**  The meetings' part of Settings. */
+	meetingsSettings: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingSettings>("meetings_settings", undefined, options),
+	/**
+	 *  Saves how long the sound of meetings is kept (R-40). When that would delete the sound of more
+	 *  meetings now than the `agreed` ones, it saves nothing and answers how many; 0 is saved.
+	 */
+	meetingsKeepSound: (keep: KeepSound, agreed: number, options?: InvokeOptions) => __TAURI_INVOKE<number>("meetings_keep_sound", { keep, agreed }, options),
+	/**  Every meeting, the newest first. */
+	meetingsList: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingListed[]>("meetings_list", undefined, options),
+	/**  The page of one meeting. */
+	meetingsPage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<MeetingPage>("meetings_page", { id }, options),
+	/**
+	 *  Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
+	 *  until the user answers, `meetings_delete` or `meetings_keep`, or leaves, `meetings_go_on`.
+	 */
+	meetingsStop: (id: string, asks: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_stop", { id, asks }, options),
+	/**
+	 *  Keep was pressed: a question, or a Delete that is not done, is taken back, and the steps that
+	 *  waited run.
+	 */
+	meetingsKeep: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_keep", { id }, options),
+	/**  The page was left with the question of Stop and delete open: the steps run as after any Stop. */
+	meetingsGoOn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_go_on", { id }, options),
+	/**  The switch "Make the notes" of this meeting (R-55). `false` when nothing changed. */
+	meetingsSwitchNotes: (id: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_switch_notes", { id, on }, options),
+	/**  Reads the sound again. Answers when it ended, with what came of the press. */
+	meetingsReadAgain: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("meetings_read_again", { id }, options),
+	/**
+	 *  Reads the sound again in another language, `es` or `en` (R-19); the notes follow if they run
+	 *  by themselves. `not_changed`, and nothing is read, while it is read or with no sound.
+	 */
+	meetingsChangeLanguage: (id: string, language: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("meetings_change_language", { id, language }, options),
+	/**
+	 *  Make notes, pressed on the page of meeting `id` whose button named `named`. Answers when it
+	 *  ended, with what came of the press: `other_button` when that meeting's button names
+	 *  something else by now, and then nothing was sent.
+	 */
+	meetingsMakeNotes: (id: string, named: NotesButton, options?: InvokeOptions) => __TAURI_INVOKE<string>("meetings_make_notes", { id, named }, options),
+	/**
+	 *  Makes an open item of this meeting a to-do, with `title` as the user left it. `false`, and
+	 *  no to-do, when it no longer waits.
+	 */
+	meetingsAccept: (id: string, item: number, title: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_accept", { id, item, title }, options),
+	/**
+	 *  The user's own open items that wait, of the newest meeting first (R-36). None while Meetings is
+	 *  off.
+	 */
+	meetingsWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingWaiting[]>("meetings_waiting", undefined, options),
+	/**  Takes a line away; `meetings_put_back` undoes it. `false` when it no longer waits. */
+	meetingsRemove: (item: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_remove", { item }, options),
+	/**  Undoes `meetings_remove`. `false` when the line was not removed. */
+	meetingsPutBack: (item: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_put_back", { item }, options),
+	/**  Makes somebody else's item the user's own (R-38). `false` when it no longer waits. */
+	meetingsMakeMine: (item: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_make_mine", { item }, options),
+	/**
+	 *  Deletes a meeting with everything of it but the accepted to-dos (R-42); the page asks once
+	 *  before calling. `false` while it is still recorded: it is deleted when the recording stops,
+	 *  and nothing is done with it until then.
+	 */
+	meetingsDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_delete", { id }, options),
+	/**  Transcribe on the card with this serial (spec 1293, R-1). */
+	meetingsTranscribe: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_transcribe", { serial }, options),
+	/**  The button that changes the language of the card (R-18). */
+	meetingsCardLanguage: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("meetings_card_language", { serial }, options),
+	/**  "Don't ask in …" (R-46): a no, and no card comes by itself for that app until Settings says so. */
+	meetingsNeverAsk: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("meetings_never_ask", { serial }, options),
+	/**
+	 *  Copy message: what tells the others, in the language of the card (R-20). `false` when that card
+	 *  has gone.
+	 */
+	meetingsCopyMessage: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_copy_message", { serial }, options),
 	/**  The Today block for Home. */
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */
@@ -713,6 +787,14 @@ export type Action = {
 	id: string,
 	label: string,
 	key: string,
+};
+
+/**  The setting that says if a step runs by itself when a meeting ends (R-55). */
+export type AfterSetting = {
+	/**  Its key under `[meetings]`. */
+	setting: string,
+	title: string,
+	on: boolean,
 };
 
 /**
@@ -965,6 +1047,14 @@ export type AskServers = {
 	/**  The end has been in view: until then `A` does nothing. */
 	seen: boolean,
 	may_allow: boolean,
+};
+
+/**  Whether HyperMe asks by itself about the calls of one app (R-46). */
+export type AskSetting = {
+	/**  Its key under `[meetings]`. */
+	setting: string,
+	title: string,
+	on: boolean,
 };
 
 /**
@@ -1552,6 +1642,12 @@ export type ConfigView_Deserialize = {
 	chats_retention_days?: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
+	/**  The rows of the Alerts group (specs/1291-alerts, R-62), as in use: "10", "0" or "off". */
+	alert_todos: string,
+	/**  "calendar", "join" or "off". */
+	alert_meetings: string,
+	/**  "09:00". */
+	alert_no_hour: string,
 };
 
 export type ConfigView_Serialize = {
@@ -1594,6 +1690,12 @@ export type ConfigView_Serialize = {
 	chats_retention_days: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
+	/**  The rows of the Alerts group (specs/1291-alerts, R-62), as in use: "10", "0" or "off". */
+	alert_todos: string,
+	/**  "calendar", "join" or "off". */
+	alert_meetings: string,
+	/**  "09:00". */
+	alert_no_hour: string,
 };
 
 /**  A connector server asks something (specs/166). */
@@ -2506,6 +2608,14 @@ export type ItemView_Serialize = {
 	instruction: string | null,
 };
 
+/**  `[meetings] keep_sound`: when the sound of a meeting is deleted. */
+export type KeepSound = 
+/**
+ *  When its notes are ready. A meeting that gets no notes, or where no words were found in the
+ *  sound of a side, keeps its sound for 30 days.
+ */
+"until-notes" | "7-days" | "30-days";
+
 /**
  *  What the keys screen shows about the recommended setup: the provider names, the cost for
  *  each choice and the free-credit line, all worked out from the config (docs/UX.md, "Models
@@ -2707,6 +2817,167 @@ export type MailRow_Serialize = {
 	link: string | null,
 };
 
+/**
+ *  "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
+ *  `hyperme_core::meeting_card`, and so is what is started.
+ */
+export type MeetingCard = MeetingCard_Serialize | MeetingCard_Deserialize;
+
+/**
+ *  "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
+ *  `hyperme_core::meeting_card`, and so is what is started.
+ */
+export type MeetingCard_Deserialize = {
+	/**  Which card this is: a click and a key answer only this one. */
+	serial: number,
+	title: string,
+	language: string,
+	/**  The button that changes it. */
+	other_language: string,
+	who_reads: string,
+	/**  The button that stops asking for the app of the call, on a card that came by itself (R-46). */
+	never?: string | null,
+	/**  Whether it may hold its keys: not beside a dictation nor right after one (R-3). */
+	keys: boolean,
+};
+
+/**
+ *  "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
+ *  `hyperme_core::meeting_card`, and so is what is started.
+ */
+export type MeetingCard_Serialize = {
+	/**  Which card this is: a click and a key answer only this one. */
+	serial: number,
+	title: string,
+	language: string,
+	/**  The button that changes it. */
+	other_language: string,
+	who_reads: string,
+	/**  The button that stops asking for the app of the call, on a card that came by itself (R-46). */
+	never: string | null,
+	/**  Whether it may hold its keys: not beside a dictation nor right after one (R-3). */
+	keys: boolean,
+};
+
+/**  Who cleans the text of a meeting and writes its notes (R-27), the strictest first. */
+export type MeetingCleanup = 
+/**  Nobody, until the user asks for the notes of one meeting (R-28). */
+"off" | 
+/**  A server on this Mac. */
+"this-mac" | 
+/**  The user's cleanup provider. */
+"cloud";
+
+/**  A stretch with no sound of one side, from the start of the meeting. */
+export type MeetingGap = {
+	/**  `me`, `them` or `room`. */
+	side: string,
+	from_ms: number,
+	to_ms: number,
+};
+
+/**  One line of the notes. */
+export type MeetingLine = {
+	id: number,
+	/**  `summary`, `decision` or `open`. */
+	kind: string,
+	text: string,
+	/**  Whose it is: a name, or empty when it is not clear. */
+	owner: string,
+	/**  It is the user's own. */
+	mine: boolean,
+	/**  `YYYY-MM-DD`, or empty. */
+	due: string,
+	/**  The day as it was said, or empty. */
+	due_said: string,
+	/**  It became a to-do. */
+	accepted: boolean,
+	quotes: MeetingQuote[],
+};
+
+/**  One meeting in the list (R-49). */
+export type MeetingListed = {
+	id: string,
+	title: string,
+	started_ms: number,
+	/**  In seconds; 0 until it ends. */
+	lasted: number,
+	/**  A key the page has words for. */
+	state: string,
+};
+
+/**  Everything the page of one meeting shows. Its text is what people said: plain text, always. */
+export type MeetingPage = {
+	id: string,
+	title: string,
+	started_ms: number,
+	/**  In seconds; 0 until it ends. */
+	lasted: number,
+	/**  As in the list. */
+	state: string,
+	/**  While it records, what the red sign says, if anything. */
+	sign: string,
+	/**
+	 *  Delete was pressed and it is still here: it is deleted when the recording stops, or see
+	 *  `not_deleted`.
+	 */
+	to_delete: boolean,
+	/**  That could not be done yet: nothing records it any more, or it could not be written down. */
+	not_deleted: boolean,
+	/**
+	 *  The question of Stop and delete has no answer and is on no screen, as after a quit: the page
+	 *  asks it again, and until then nothing is read or sent.
+	 */
+	asks_again: boolean,
+	/**  The switch "Make the notes" of this meeting (R-55). */
+	notes_by_themselves: boolean,
+	/**  Why that switch cannot be turned on: `press`, `no_server`, or empty when it can. */
+	switch_blocked: string,
+	steps: MeetingStep[],
+	/**  What Make notes, or its Try again, would send to; empty when there is nothing to press. */
+	button: NotesButton[],
+	/**  The notes could be made, but only a server on this Mac may read and none is chosen. */
+	no_server: boolean,
+	/**  It was deleted, or is to be: nobody reads it any more. */
+	sound_gone: boolean,
+	/**  `sound_gone`, but its files could not be deleted yet (issue 1356). */
+	sound_left: boolean,
+	/**  Some side has a file with sound in it now, so the page may say that it is kept. */
+	has_sound: boolean,
+	/**  Offered for deletion (R-42): `short`, `no_words`, or empty. */
+	worthless: string,
+	/**  The summary, the decisions and the open items, without the removed ones. */
+	lines: MeetingLine[],
+	/**  What the reading shown found on each side. */
+	sides: MeetingSide[],
+	/**  When a side was lost while it was recorded, in order of time. */
+	gaps: MeetingGap[],
+	/**  The last try to read its sound gave no reading. */
+	not_read: boolean,
+	/**  What that try found on each side, if it got to know. `sides` are of the text shown. */
+	tried: MeetingSide[],
+	/**  The language of that try, `es` or `en`; empty when it did not hear the sound to its end. */
+	tried_in: string,
+	/**  Its sound is the only copy of what was said, so only the user deletes it. */
+	never_read: boolean,
+	/**  The language it is read in: `es` or `en`. */
+	language: string,
+	turns: MeetingTurn[],
+};
+
+/**  Where a line comes from. */
+export type MeetingQuote = {
+	turn: number,
+	/**  Empty when the line only rests on the turn. */
+	words: string,
+	/**  `me`, `them` or `room`. */
+	side: string,
+	/**  Milliseconds from the start of the meeting. */
+	at: number,
+	/**  The turn as it was heard, when a number or a "no" differs from what was read (R-33). */
+	heard: string,
+};
+
 /**  One of today's meetings as Home lists it. */
 export type MeetingRow = MeetingRow_Serialize | MeetingRow_Deserialize;
 
@@ -2740,6 +3011,61 @@ export type MeetingRow_Serialize = {
 	now: boolean,
 	/**  Over already. */
 	past: boolean,
+};
+
+/**  What Settings shows of the meetings (R-27, R-40, R-50, R-55). */
+export type MeetingSettings = {
+	/**  This macOS has no meetings: the page says why, and shows nothing else. */
+	too_old: boolean,
+	keep_sound: KeepSound,
+	cleanup: MeetingCleanup,
+	/**  Who would get the text of a meeting that starts now, in the words of its card. */
+	who_reads: string,
+	/**  Somebody may read it with no press. Without it nothing of `after` runs by itself. */
+	by_itself: boolean,
+	/**  What can be done after a meeting, in order. */
+	after: AfterSetting[],
+	/**  The apps whose calls bring "Transcribe?" by themselves (R-46). */
+	ask_in: AskSetting[],
+};
+
+/**  What a reading found on one side. */
+export type MeetingSide = {
+	/**  `me`, `them` or `room`. */
+	side: string,
+	/**  `words`, `silence`, `sound_no_words` or `no_file`. The page warns of the last two. */
+	had: string,
+};
+
+/**  How a step went. */
+export type MeetingStep = {
+	/**  `read` or `notes`. */
+	step: string,
+	/**  `waiting`, `running`, `done`, `empty` or `failed`. */
+	state: string,
+	/**  Who did it, by name; empty when nobody did yet. */
+	by: string,
+	/**  The user corrected the text after it. */
+	older: boolean,
+	/**  Lines left out because the text does not hold them. */
+	left_out: number,
+};
+
+/**  What somebody said. */
+export type MeetingTurn = {
+	id: number,
+	/**  `me`, `them` or `room`. */
+	side: string,
+	/**  Milliseconds from the start of the meeting. */
+	at: number,
+	words: string,
+};
+
+/**  One of the user's own open items that waits for an answer, in "From your meetings" (R-36). */
+export type MeetingWaiting = {
+	/**  Its meeting. */
+	meeting: string,
+	line: MeetingLine,
 };
 
 /**  One microphone in Settings: connected now or only remembered from the user's order. */
@@ -2830,6 +3156,16 @@ export type MorningCard_Serialize = {
 	mail_part: MailPart_Serialize | null,
 };
 
+/**  What a press on Make notes says yes to: this service, this address and this model. */
+export type NotesButton = {
+	provider: string,
+	model: string,
+	endpoint: string,
+	/**  The service as the button calls it. */
+	name: string,
+	on_this_mac: boolean,
+};
+
 /**  The walkthrough's microphone level, and whether a voice was heard. */
 export type OnboardingLevel = [number | null, boolean];
 
@@ -2901,7 +3237,9 @@ export type PillCard_Deserialize = {
 	kind: "answer",
 } & AnswerCard_Deserialize | {
 	kind: "command",
-} & CommandCard_Deserialize;
+} & CommandCard_Deserialize | {
+	kind: "meeting",
+} & MeetingCard_Deserialize;
 
 /**  A card the pill grows into: the morning card, an alert or an answer. */
 export type PillCard_Serialize = {
@@ -2912,7 +3250,9 @@ export type PillCard_Serialize = {
 	kind: "answer",
 } & AnswerCard_Serialize | {
 	kind: "command",
-} & CommandCard_Serialize;
+} & CommandCard_Serialize | {
+	kind: "meeting",
+} & MeetingCard_Serialize;
 
 /**  The pill has shrunk away. */
 export type PillHidden = null;
