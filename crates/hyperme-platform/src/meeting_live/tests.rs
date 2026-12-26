@@ -166,7 +166,9 @@ async fn it_reads_only_while_somebody_looks() {
     let first = reader.learn("Hello").unwrap();
     call.records(first, QUIET, 1_000);
     call.records(QUIET, QUIET, 1_000);
+    let catching_up = Words::new(CATCHING_UP, String::new());
     call.live.sign(true);
+    assert_eq!(call.live.words(), catching_up);
     sleep(Duration::from_millis(500)).await;
     assert_eq!(call.open(), 0);
     sleep(SOON).await;
@@ -184,6 +186,10 @@ async fn it_reads_only_while_somebody_looks() {
         line(Side::Me, 0, "live: Hello"),
         line(Side::Them, 2_000, "live: Good morning"),
     ];
+    call.live.sign(true);
+    // Not the last words of before, as if they were just said.
+    assert_eq!(call.live.words(), catching_up);
+    call.live.sign(false);
     assert_eq!(call.page(SOON).await, both);
     assert_eq!(call.open(), 2);
     // The page is gone, and nobody said so.
@@ -340,6 +346,25 @@ impl MeetingReader for Stuck {
             message: String::new(),
         })
     }
+}
+
+/// L-10: with a note the sign has one line of words, since its box has no room for two.
+#[tokio::test(start_paused = true)]
+async fn a_note_takes_the_place_of_a_line_on_the_sign() {
+    let reader = FakeReader::default();
+    let mut call = Call::new("room", reader.live());
+    let first = reader.learn("Hello").unwrap();
+    let second = reader.learn("Good morning").unwrap();
+    call.records(first, QUIET, 1_000);
+    call.records(QUIET, second, 1_000);
+    call.records(QUIET, QUIET, 1_000);
+    call.live.sign(true);
+    sleep(SOON).await;
+    let two = Words::new("", "Me: live: Hello\nOthers: live: Good morning".into());
+    assert_eq!(call.live.words(), two);
+    call.live.state().fails.push(Side::Me);
+    let one = Words::new(NOT_ME, "Others: live: Good morning".into());
+    assert_eq!(call.live.words(), one);
 }
 
 /// L-8: a recognizer that hangs with sound to read counts as one that failed.

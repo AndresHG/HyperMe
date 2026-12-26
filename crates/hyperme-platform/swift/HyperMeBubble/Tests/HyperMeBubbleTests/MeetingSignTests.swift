@@ -114,6 +114,27 @@ final class MeetingSignTests: XCTestCase {
         XCTAssertTrue(fields(sign.view).contains { $0.stringValue == open.text })
     }
 
+    /// L-10: what the sign may hold at most (`words` in meeting_live.rs) fits in the box, so the newest
+    /// words, which come last, are never the ones cut off.
+    func testTheLongestWordsFit() throws {
+        let sign = makeSign()
+        var open = model("0:07", ["Stop", "Stop and delete", "Open the page"], 2)
+        open.boxed = true
+        let words = String("we will talk about the garden and the maps tomorrow morning at the office ".prefix(70))
+        let line = "Others: …" + words
+        let note = "The recognizer for this language is not on this Mac. The recording goes on."
+        for live in [line + "\n" + line, note + "\n" + line] {
+            open.live = live
+            sign.view.frame = NSRect(origin: .zero, size: sign.draw(open))
+            sign.view.layoutSubtreeIfNeeded()
+            let field = try XCTUnwrap(fields(sign.view).first { $0.stringValue == live })
+            let whole = NSTextField(wrappingLabelWithString: live)
+            whole.font = field.font
+            whole.preferredMaxLayoutWidth = field.frame.width
+            XCTAssertLessThanOrEqual(whole.intrinsicContentSize.height, field.frame.height, live)
+        }
+    }
+
     private func fields(_ view: NSView) -> [NSTextField] {
         view.subviews.filter { !($0 is NSButton) }.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields($0) }
     }

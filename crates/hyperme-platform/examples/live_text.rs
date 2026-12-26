@@ -115,13 +115,15 @@ mod mac {
         let began = Instant::now();
         let cpu = cpu_seconds();
         let mut at = there;
-        let mut caught_up = None;
-        let mut epoch = 0;
-        let mut has = 0;
-        let mut last = 0;
-        let mut delays: Vec<i64> = vec![];
+        let (mut epoch, mut has) = (0, 0);
+        let mut settled = [0; 2];
+        // Where the words of each side end, and how late each new one was.
+        let mut last = [0; 2];
+        let mut delays: [Vec<i64>; 2] = [vec![], vec![]];
+        let mut caught_up = false;
+        let mut note = "";
         let mut wrote_ms = 0;
-        while at < there + more || caught_up.is_none() {
+        while at < there + more || !caught_up {
             let due = there + began.elapsed().as_millis() as usize * RATE / 1_000;
             while at + RATE / 10 <= due {
                 let from = Instant::now();
@@ -129,57 +131,86 @@ mod mac {
                 wrote_ms = wrote_ms.max(from.elapsed().as_millis());
                 at += RATE / 10;
             }
-            let page = live.page(&id, epoch, has).ok_or("the meeting is gone")?;
-            has = if page.epoch == epoch { has } else { 0 } + page.lines.len();
-            epoch = page.epoch;
-            let end = page
-                .lines
-                .iter()
-                .chain(&page.changing)
-                .map(|line| line.end_ms);
-            let end = end.max().unwrap_or(0);
-            let now = (at * 1_000 / RATE) as i64;
-            if caught_up.is_none()
-                && began.elapsed().as_secs() > 2
-                && !page.note.starts_with("Catching")
-            {
-                caught_up = Some(began.elapsed());
-                println!(
-                    "caught up:        {:.1} s, note '{}'",
-                    began.elapsed().as_secs_f64(),
-                    page.note
-                );
-                println!("CPU to there:     {}", spent(cpu, cpu_seconds()));
-            }
-            if end > last && caught_up.is_some() {
-                delays.push(now - end);
-                last = end;
-            }
             if began.elapsed() > Duration::from_secs(3_600) {
                 return Err("it did not catch up in an hour".into());
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
+            // Nothing until it has seen that a meeting is recorded.
+            let Some(page) = live.page(&id, epoch, has) else {
+                continue;
+            };
+            has = if page.epoch == epoch { has } else { 0 } + page.lines.len();
+            epoch = page.epoch;
+            let seconds = began.elapsed().as_secs_f64();
+            if page.note != note {
+                note = page.note;
+                println!("at {seconds:.1} s it says: '{note}'");
+            }
+            let now = (at * 1_000 / RATE) as i64;
+            for (n, (side, _)) in sides.iter().enumerate() {
+                settled[n] += page.lines.iter().filter(|line| line.side == *side).count();
+                let lines = page.lines.iter().chain(&page.changing);
+                let end = lines
+                    .filter(|line| line.side == *side)
+                    .map(|line| line.end_ms);
+                let end = end.max().unwrap_or(0);
+                if end > last[n] {
+                    if caught_up {
+                        delays[n].push(now - end);
+                    }
+                    last[n] = end;
+                }
+            }
+            // Its words are out, not only its sound given.
+            let near = |n: usize| last[n] + 5_000 >= spoken_until(&sides[n].1, at);
+            if !caught_up && note.is_empty() && near(0) && near(1) {
+                caught_up = true;
+                println!(
+                    "caught up:        {seconds:.1} s, {}",
+                    spent(cpu, cpu_seconds())
+                );
+            }
         }
-        delays.sort_unstable();
-        let part = |n: usize| delays.get(delays.len().saturating_sub(1) * n / 100);
-        println!(
-            "sound to words:   {:?} ms at half, {:?} ms at 95 in 100, of {}",
-            part(50),
-            part(95),
-            delays.len()
-        );
-        println!("lines settled:    {has}");
+        for (n, (side, _)) in sides.iter().enumerate() {
+            let delays = &mut delays[n];
+            delays.sort_unstable();
+            let part = |part: usize| delays.get(delays.len().saturating_sub(1) * part / 100);
+            println!(
+                "{side:?}: {} settled lines; sound to words {:?} ms at half and {:?} ms at 95 in 100, of {}",
+                settled[n],
+                part(50),
+                part(95),
+                delays.len()
+            );
+        }
         println!("slowest write:    {wrote_ms} ms");
+        let all = began.elapsed().as_secs_f64();
         println!(
-            "CPU in all:       {} in {:.0} s",
-            spent(cpu, cpu_seconds()),
-            began.elapsed().as_secs_f64()
+            "CPU in all:       {} in {all:.0} s",
+            spent(cpu, cpu_seconds())
         );
-        println!("memory now:       {}", footprint(std::process::id()));
+        let held: usize = sides.iter().map(|(_, sound)| sound.len() * 2).sum();
+        println!(
+            "memory now:       {}, of which {} MB are the sound to record",
+            footprint(std::process::id()),
+            held / 1_000_000
+        );
         for pid in service() {
             println!("Apple's service:  {}", footprint(pid));
         }
+        println!("Key-down was not measured: that needs the microphone.");
         Ok(())
+    }
+
+    /// Where the last tenth of a second that is loud enough for a voice ends, in ms, up to `at`.
+    fn spoken_until(sound: &[i16], at: usize) -> i64 {
+        let tenth = RATE / 10;
+        let loud = |from: usize| {
+            let all = (from..from + tenth).map(|n| i64::from(sound[n % sound.len()]).abs());
+            all.sum::<i64>() / tenth as i64 > 300
+        };
+        let last = (0..at / tenth).rev().take(600).find(|n| loud(n * tenth));
+        last.map_or(0, |n| (n as i64 + 1) * 100)
     }
 
     async fn samples(path: &Path) -> Result<Vec<i16>, Fault> {

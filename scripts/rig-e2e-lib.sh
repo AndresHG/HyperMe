@@ -11445,7 +11445,13 @@ words_after_hang_up_are_gone_fault() {
 # within 2 s of its end, on the page and on the open sign, each under who said it, and the sign's Stop
 # stays where it is. Nothing said after the hang-up shows. The live words differ from the final ones
 # (fake_reader.rs), so any that was kept would be found: in no file, row, trace or request.
-live_text_is_not_stored() { meet_report live_text_is_not_stored "$(live_text_is_not_stored_fault)"; }
+live_text_is_not_stored() {
+  local why
+  why=$(live_text_is_not_stored_fault)
+  # Off the sign, which the next test looks for.
+  real_gesture move 5 5
+  meet_report live_text_is_not_stored "$why"
+}
 live_text_is_not_stored_fault() {
   local id both stop words form
   id=$(meet_begin)
@@ -11480,6 +11486,7 @@ Others: live: $MEET_BEFORE" || { echo "said and settled, the page has: '$(meet_l
   meet hang-up > /dev/null
   until_n 3 meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
   meet_says them "$MEET_AFTER"
+  meet_sign_counts || { echo "the sign cannot be read after the hang-up: $(head -c 300 "$work/panel/sign.jsonl")"; return; }
   if meet_live_has "$MEET_AFTER" || meet_sign_says "$MEET_AFTER"; then echo "what was said after the hang-up shows"; return; fi
   meet_live_has "$MEET_THEM" || { echo "the hang-up took away what was said before it: '$(meet_live)'"; return; }
 

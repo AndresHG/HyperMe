@@ -186,7 +186,6 @@ fn show(app: &AppHandle) -> Option<SignSeen> {
     let meetings = app.try_state::<Meetings>()?;
     let shown = meetings.inbox.shown();
     let live = app.try_state::<Arc<Live>>();
-    let words = live.as_ref().map(|live| live.words());
     let (sign, serial, icon_is_red) = {
         let mut state = state();
         let recorded = |id: &MeetingId| {
@@ -196,9 +195,9 @@ fn show(app: &AppHandle) -> Option<SignSeen> {
         let asks = |id: &MeetingId| meetings.asked.asks(id, recorded(id));
         state.held.seen(shown.as_ref(), now(), asks);
         state.held.asking = macos_asks();
-        state.held.words = words.unwrap_or_default();
         if let Some(live) = live {
             live.sign(state.held.is_open());
+            state.held.words = live.words();
         }
         let sign = sign(shown.as_ref(), &state.held, now());
         let acts = |sign: &Option<Sign>| sign.as_ref().map(|sign| sign.acts.clone());

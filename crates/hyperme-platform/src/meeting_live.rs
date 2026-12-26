@@ -266,9 +266,24 @@ impl<R: MeetingReader> LiveText<R> {
 
     /// Whether the sign is open.
     pub fn sign(&self, open: bool) {
-        let was = std::mem::replace(&mut self.state().sign, open);
+        let mut state = self.state();
+        if open {
+            self.opens(&state);
+        }
+        let was = std::mem::replace(&mut state.sign, open);
+        drop(state);
         if was != open {
             self.looks.notify_one();
+        }
+    }
+
+    /// Somebody looks. If nobody did, what there is may be old: it catches up until its files say that
+    /// it has, so the last words of ten minutes ago are not shown as if they were just said.
+    fn opens(&self, state: &State) {
+        if left(state).is_zero() {
+            for reach in &self.reach {
+                reach.behind.store(true, Ordering::Relaxed);
+            }
         }
     }
 
@@ -279,6 +294,7 @@ impl<R: MeetingReader> LiveText<R> {
         if state.recording.as_ref().is_none_or(|now| now.id != *id) {
             return None;
         }
+        self.opens(&state);
         let until = state.page_until.replace(Instant::now() + LEASE);
         if until.is_none_or(|until| until <= Instant::now()) {
             self.looks.notify_one();
@@ -301,7 +317,9 @@ impl<R: MeetingReader> LiveText<R> {
         }
         let mut last: Vec<&Line> = state.lines.iter().chain(&state.changing).collect();
         last.sort_by_key(|line| line.start_ms);
-        let last = last.split_off(last.len().saturating_sub(2));
+        // The box has room for two that wrap, and a note takes the place of one.
+        let room = if note.is_empty() { 2 } else { 1 };
+        let last = last.split_off(last.len().saturating_sub(room));
         let line = |line: &&Line| {
             let who = match line.side {
                 Side::Me => "Me",

@@ -246,6 +246,8 @@ pub struct Held {
     pub words: Words,
     /// The user opened it with a click.
     open: bool,
+    /// Open System Settings was among its buttons since it was opened, so it stays (L-10).
+    allow: bool,
     /// Stop and delete was pressed on the sign, and nobody answered its question yet; the newest
     /// last. Each keeps its question until it has its own answer.
     asks: Vec<MeetingId>,
@@ -275,7 +277,9 @@ impl Held {
             self.meeting = meeting.cloned();
             self.last = meeting.or(self.last.as_ref()).cloned();
             self.open = false;
+            self.allow = false;
         }
+        self.allow = self.open && (self.allow || shown.is_some_and(no_sound_yet));
         let over = shown.is_some_and(|shown| shown.recording && shown.meeting.is_none());
         self.over = over.then(|| self.over.unwrap_or(now));
         // Answered on the page, or left there: one question, whichever place answers it.
@@ -324,6 +328,14 @@ impl Held {
         self.asks.retain(|other| *other != id);
         self.asks.push(id);
     }
+}
+
+/// The others gave no sound yet, so it may be that macOS does not allow it.
+fn no_sound_yet(shown: &Shown) -> bool {
+    let sides = shown.meeting.iter().flat_map(|meeting| &meeting.sides);
+    sides
+        .into_iter()
+        .any(|side| *side == (Side::Them, Hears::NothingYet))
 }
 
 /// What shows now, and since when: `before` keeps its time while it is the same.
@@ -404,11 +416,13 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
             Act::StopAndDelete(id()),
             Act::OpenPage(id()),
         ]);
-        if meeting.sides.contains(&(Side::Them, Hears::NothingYet)) {
-            // A question goes before it, and so do words: his own may be there already.
-            if sign.text.is_empty() && held.words.said.is_empty() {
-                sign.text = NO_SOUND_YET.to_owned();
-            }
+        // A question goes before it, and so do words: his own may be there already.
+        let explains = no_sound_yet(shown);
+        if explains && sign.text.is_empty() && held.words.said.is_empty() {
+            sign.text = NO_SOUND_YET.to_owned();
+        }
+        // It stays when they are heard, or Stop would move as they say hello.
+        if explains || held.allow {
             sign.acts.push(Act::AllowSound);
         }
     }
@@ -684,6 +698,27 @@ mod tests {
         });
         let (boxed, question, words) = drawn(&shown, &held);
         assert!(boxed && question.starts_with("Call ended.") && words.is_empty());
+    }
+
+    /// AC-30 (6.2b, L-10): the others' first sound changes no button of the open sign, or another would
+    /// come under the pointer; opened again it has only those it needs.
+    #[test]
+    fn the_first_words_of_the_others_change_no_button() {
+        let shown = recorded(Hears::NothingYet);
+        let mut held = held(&shown, s(10));
+        held.clicked(s(11));
+        held.seen(Some(&shown), s(11), |_| true);
+        let acts = |shown: &Shown, held: &Held| sign(Some(shown), held, s(12)).unwrap().acts;
+        let before = acts(&shown, &held);
+        assert_eq!(before.last(), Some(&Act::AllowSound));
+        let heard = recorded(Hears::Sound);
+        held.seen(Some(&heard), s(12), |_| true);
+        assert_eq!(acts(&heard, &held), before);
+        for _ in 0..2 {
+            held.clicked(s(13));
+            held.seen(Some(&heard), s(13), |_| true);
+        }
+        assert_eq!(acts(&heard, &held), before[..3]);
     }
 
     /// AC-38, R-21: Stop and delete of a second meeting, with the first still not answered. Each
