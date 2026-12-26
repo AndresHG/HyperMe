@@ -983,8 +983,8 @@ fn a_second_call_in_the_same_browser() {
 }
 
 /// Google Meet in Brave, as recorded with the owner (docs/results/2026-12-26-meet-in-brave.md): when,
-/// microphone, sound. Up to 45.1 s it is the page before the call; between 131 and 140 s he was
-/// muted, and nothing changed.
+/// microphone, sound. Up to 45.1 s it is the page before the call; between 115 and 140 s he was
+/// muted for 10 seconds, and nothing changed.
 const MEET: &[(u64, bool, bool)] = &[
     (40_200, false, true),
     (43_700, true, true),
@@ -1017,6 +1017,7 @@ impl Rig {
             }
         }
         self.checks(until);
+        self.at(until, Event::Tick);
     }
 
     fn checks(&mut self, until: At) {

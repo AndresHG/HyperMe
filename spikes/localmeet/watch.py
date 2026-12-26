@@ -4,7 +4,7 @@ Opens no stream, records nothing, needs no permission. Of any app not in KNOWN i
 With no steps, those of a call in Google Meet. Ends by itself after 30 minutes."""
 import json, pathlib, signal, subprocess, sys, tempfile, time
 
-KNOWN = ("com.google.Chrome", "com.google.Chrome.helper", "com.apple.Safari", "com.apple.WebKit.GPU", "org.mozilla.firefox")
+KNOWN = ("com.google.Chrome", "com.google.Chrome.helper", "com.brave.Browser", "com.brave.Browser.helper", "com.apple.Safari", "com.apple.WebKit.GPU", "org.mozilla.firefox")
 CALL = ["Open the Meet link and stay for 5 seconds on the page before the call", "Join, and let the second device in", "Talk for 10 seconds",
         "Say nothing on either side for 10 seconds", "Mute yourself", "Wait 10 seconds and unmute",
         "Hang up and join again as fast as you can, before you come back here", "Hang up"]

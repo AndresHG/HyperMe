@@ -26,7 +26,7 @@
 
 What follows for HyperMe (`meeting::tests::a_real_meet_call_ends_when_he_hangs_up` runs this call through the rules):
 
-- The page before the call takes and lets go of the microphone three times in 1.4 s. Each gap is under R-14's 2 seconds, so it is one call and brings no card.
+- The page before the call takes the microphone three times in 1.4 s, and lets go of it twice. Each gap is under R-14's 2 seconds, so it is one call and brings no card.
 - He was back 7 s after the hang-up. That is longer than 2 s, so "Call ended" is up and stays, and only **Keep going** goes on (R-14). With no answer the recording ends 30 s after the hang-up, though he is in the call again.
 - The end is the microphone, never the sound, as in slice 0.
 
