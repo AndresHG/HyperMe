@@ -113,6 +113,25 @@ async fn a_key_that_waits_keeps_its_place_in_the_sound() {
     }
 }
 
+/// #1486 AC-1: an Esc that waited until after the longest length keeps the dictation for Undo, also
+/// when the loop finds the sound and Esc in its queue before the runtime says that time is over. On
+/// one thread, where the held loop holds the runtime's timers too, that is every time.
+#[tokio::test]
+async fn an_esc_after_the_longest_length_is_kept_though_no_timer_fired() {
+    let log = Log::new();
+    let mut settings = settings();
+    settings.max_length = ms(300);
+    let (mut h, history) = frozen(&log, FakeSpeech::new(&log, WORDS), settings);
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    h.frames(0, 20).await;
+    h.send(Event::Esc).await;
+    let seen = h.until(&Status::Idle).await;
+    assert!(seen.contains(&Status::CancelledKept { id: 1 }), "{seen:?}");
+    assert_eq!(kept(&history), (0..20).collect::<Vec<_>>());
+    assert_eq!(mic_stops(&log), 1);
+}
+
 /// AC-2: on a disk slower than the sound the queue never empties while the microphone is open; the
 /// longest length still closes it on time, and everything said by then is kept.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
