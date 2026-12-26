@@ -71,6 +71,11 @@ All notable changes to HyperMe are recorded here. The format follows
 - A password you copied is no longer offered to your iPhone and your other Macs after a dictation, if
   the app you copied it from marks it as private. Some password managers mark all you copy (#1473).
 
+### Known limits
+
+- With History off, a dictation cancelled while a card or the quick panel is open cannot be undone
+  (#1616).
+
 ## [0.3.5] - 2026-12-25
 
 The quick panel is a native Mac panel: it moves with Hyper, changes size and keeps it. A busy app now
