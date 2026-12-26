@@ -112,9 +112,11 @@ func hold(_ how: String, tap: Bool) -> Never {
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         let installed = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             let kind = GetEventKind(event) == UInt32(kEventHotKeyPressed) ? "pressed" : "released"
-            let age = GetCurrentEventTime() - GetEventTime(event)
+            // As HyperMe (`pressed_ago`, hotkey/mod.rs): an age below 0 or of a minute and more is "now".
+            let raw = GetCurrentEventTime() - GetEventTime(event)
+            let age = raw >= 0 && raw < 60 ? raw : 0
             let stamp = Int(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000) - Int(age * 1e6)
-            write("\(kind) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(stamp) age_ms=\(Int(age * 1000))")
+            write("\(kind) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(stamp) age_ms=\(Int(age * 1000)) raw_age_ms=\(Int(raw * 1000))")
             return noErr
         }, 2, &kinds, nil, nil)
         var held: EventHotKeyRef?
@@ -130,7 +132,10 @@ func hold(_ how: String, tap: Bool) -> Never {
                 // As HyperMe does: on again.
                 if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
             } else if event.getIntegerValueField(.keyboardEventKeycode) == Int64(space) {
-                write("tap-\(type == .keyDown ? "down" : "up") repeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000)")
+                // HyperMe's matcher acts on exactly Option of the four, whatever Caps Lock and Fn say.
+                let four: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
+                let chord = event.flags.intersection(four) == .maskAlternate ? 1 : 0
+                write("tap-\(type == .keyDown ? "down" : "up") repeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)) chord=\(chord) secure=\(IsSecureEventInputEnabled() ? 1 : 0) stamp=\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000)")
                 if slow && type == .keyDown { usleep(400_000) }
             }
             return Unmanaged.passUnretained(event)

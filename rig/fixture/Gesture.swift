@@ -424,6 +424,8 @@ case "key":
             FileHandle.standardError.write("gesture: the \(args[1]) event could not be made\n".data(using: .utf8)!)
             exit(1)
         }
+        // As a keyboard's event carries it; one made in code has none (#1224 AC-10, #1493).
+        event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         if down && args[1] == "shift_return" {
             event.flags = .maskShift
             event.post(tap: at)

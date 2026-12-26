@@ -5,7 +5,8 @@
 #
 # Each line of OUT/table.tsv is one press: who held ⌥Space, the press, and what each side saw. It
 # is red when a control did not behave (without a hotkey the space must reach the fixture), a reading is
-# missing, or one press would act twice or not at all in HyperMe; the rest is for a person to read.
+# missing, one press would act twice or not at all in HyperMe, or the space reached the fixture while
+# HyperMe held the key; the rest is for a person to read.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=rig/probe/guard.sh
@@ -47,13 +48,13 @@ lines() { wc -l < "$1" | tr -d ' '; }
 # against the nth first press the tap saw; `-` where only one of them saw it.
 apart() {
   tail -n +$(($2 + 1)) "$1" | awk '{ s = $0; sub(/.*stamp=/, "", s); sub(/ .*/, "", s) }
-    / pressed / { p[++np] = s } / tap-down repeat=0/ { t[++nt] = s }
+    / pressed / { p[++np] = s } / tap-down repeat=0 chord=1/ { t[++nt] = s }
     END { n = np < nt ? np : nt; if (!n) { print "-"; exit }
       for (i = 1; i <= n; i++) { d = p[i] - t[i]; if (d < 0) d = -d; if (d > m) m = d }; print m + 0 }'
 }
 new() { tail -n +$(($2 + 1)) "$1" | grep -c "$3"; }
 
-printf 'case\tpress\tfield\tround\tfixture_downs\tlength_before\tlength_after\tours_pressed\tours_released\ttap_downs\ttap_repeats\tother_pressed\tpressed_secure\ttap_ups\tus_apart\n' > "$table"
+printf 'case\tpress\tfield\tround\tfixture_downs\tlength_before\tlength_after\tours_pressed\tours_released\ttap_downs\ttap_repeats\tother_pressed\tpressed_secure\ttap_ups\tus_apart\ttap_chord\n' > "$table"
 # press <case> <variant> <text|secure> <rounds>: `ours` is HyperMe's stand-in, `other` another app.
 press() {
   local n f o t before after tag ours="$out/logs/$1-ours.log" other="$out/logs/$1-other.log"
@@ -73,8 +74,8 @@ press() {
     before=$(sed -n "s/^state $tag-before .* $3=\\([0-9]*\\).*/\\1/p" "$flog" | head -1)
     after=$(sed -n "s/^state $tag-after .* $3=\\([0-9]*\\).*/\\1/p" "$flog" | head -1)
     if ! grep -q "^state $tag-after active=1 key=1 .* responder=$3 " "$flog"; then echo "$tag: the fixture was not key with the $3 field"; bad=1; fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$n" "$(new "$flog" "$f" '^keydown code=49$')" "${before:-?}" "${after:-?}" \
-      "$(new "$ours" "$o" ' pressed ')" "$(new "$ours" "$o" ' released ')" "$(new "$ours" "$o" ' tap-down ')" "$(new "$ours" "$o" ' tap-down repeat=1')" "$(new "$other" "$t" ' pressed ')" "$(new "$ours" "$o" ' pressed secure=1 ')" "$(new "$ours" "$o" ' tap-up ')" "$(apart "$ours" "$o")" >> "$table"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$n" "$(new "$flog" "$f" '^keydown code=49$')" "${before:-?}" "${after:-?}" \
+      "$(new "$ours" "$o" ' pressed ')" "$(new "$ours" "$o" ' released ')" "$(new "$ours" "$o" ' tap-down ')" "$(new "$ours" "$o" ' tap-down repeat=1')" "$(new "$other" "$t" ' pressed ')" "$(new "$ours" "$o" ' pressed secure=1 ')" "$(new "$ours" "$o" ' tap-up ')" "$(apart "$ours" "$o")" "$(new "$ours" "$o" ' tap-down repeat=0 chord=1 ')" >> "$table"
   done
 }
 
@@ -121,16 +122,22 @@ awk -F '\t' 'NR == 1 { next }
   { want = $2 == "early" ? 26 : ($2 == "repeat" ? 21 : 1) }
   $6 == "?" || $7 == "?" { print "not read: " $0; n++; next }
   $6 < 3 { print "the field was not prepared: " $0; n++ }
+  $2 == "fn" && $1 == "today" && ($5 < want || $7 <= $6) { print "to read, fn alone types nothing here: " $0; next }
   ($1 == "today" || $1 == "ended") && ($5 < want || $7 <= $6) { print "control, fixture: " $0; n++ }
   ($1 == "today" || $1 == "ended") && $3 == "text" && $10 < want { print "control, tap: " $0; n++ }
   $1 == "shared" && $2 == "plain" && $3 == "text" && ($10 < 1 || $5 < 1) { print "control, after the password field: " $0; n++ }
-  # `shared` and `late` are HyperMe as designed. A press is told of once by the hotkey at most, by one of the
-  # two at least, and by both at the same time (HyperMe allows 200 ms; 100 here).
-  $1 == "shared" || $1 == "late" {
-    own = $2 == "gesture" || $2 == "flag" || $2 == "option" || $2 == "repeat" || $2 == "early"
+  # All but `today` and `ended` are HyperMe as designed, alone or with another app on the chord. A press is told
+  # of once by the hotkey at most, by one of the two at least, and by both at the same time (HyperMe allows
+  # 200 ms; from 100 it is only said). ⇧⌥Space and a plain space are not the chord.
+  $1 != "today" && $1 != "ended" {
+    own = $2 == "gesture" || $2 == "flag" || $2 == "option" || $2 == "repeat" || $2 == "early" || $2 == "caps"
+    if (($2 == "shift" || $2 == "plain") && $8 + $16 > 0) { print "another key was taken for the chord: " $0; n++ }
+    # Where our registration is alone, macOS keeps the space from the app in front.
+    if (own && ($1 == "shared" || $1 == "late") && ($5 > 0 || $7 != $6)) { print "the space reached the fixture: " $0; n++ }
     if ($8 > 1) { print "the hotkey told of one press more than once: " $0; n++ }
-    if (own && $8 + $10 - $11 < 1) { print "nobody heard the press: " $0; n++ }
-    if ($15 != "-" && $15 > 100000) { print "the two times of one press differ: " $0; n++ }
+    if (own && $8 + $16 < 1) { print "nobody heard the press: " $0; n++ }
+    if ($15 != "-" && $15 >= 200000) { print "the two times of one press differ: " $0; n++ }
+    else if ($15 != "-" && $15 > 100000) print "to read, over 100 ms apart: " $0
   }
   END { exit (n > 0) }' "$table" || bad=1
 column -t -s "$(printf '\t')" "$table"
