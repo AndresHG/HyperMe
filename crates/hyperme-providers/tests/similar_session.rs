@@ -254,9 +254,9 @@ async fn an_idle_kept_client_is_dropped_and_its_session_ended() {
 /// can arrive after the opening has ended).
 const OPENING: usize = 4;
 
-/// #476 (coordinator, after PR 500's live run): a session opened when the router recognizes a
-/// ticket, while the ticket is planned, makes the search after the plan cost one request, so
-/// the cold opening no longer falls on the search. The requests are counted, never timed: on a
+/// #476 (coordinator, after PR 500's live run): a session opened before the search, as the app does
+/// when the router recognizes a ticket, makes the search cost one request, so the cold opening no
+/// longer falls on the search. The requests are counted, never timed: on a
 /// slow Mac the stream's own request came after a plan of a fixed length, and was taken for a
 /// second one of the search (#1604).
 #[tokio::test]

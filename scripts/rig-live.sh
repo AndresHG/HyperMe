@@ -2454,7 +2454,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
       fi
       got=0
       why=$(reset_verdict "$d") || got=$?
-      [ "$got" = 3 ] || break
+      reset_again "$got" "$why" || break
       say "#   run 2h: Reset position, round $round: $why"
     done
     d="$panel6/fade"

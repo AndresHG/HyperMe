@@ -1018,13 +1018,6 @@ letter_before_outside() { # <rig-live.sh>
   sed -n '/d="\$ask_box\/outside"$/,/click_outside "\$d"/p' "$1" | grep -qx '    "$gesture" key a hid'
 }
 expect 0 "#1493: the click outside is made in a field that holds a letter" letter_before_outside "$root/scripts/rig-live.sh"
-# shellcheck disable=SC2016 # the script's own words, written as is
-reset_asked_again() { # <rig-live.sh>
-  sed -n '/d="\$panel6\/reset"$/,/d="\$panel6\/fade"$/p' "$1" > "$scratch/reset-scene.sh"
-  grep -qx '    for round in 1 2 3; do' "$scratch/reset-scene.sh" &&
-    grep -qx '      \[ "$got" = 3 \] || break' "$scratch/reset-scene.sh"
-}
-expect 0 "#1604: Reset position is tried again, three times at most, only when it was not measured" reset_asked_again "$root/scripts/rig-live.sh"
 expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
 # <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
 click_ended() { # <reads> <want word> <want status> <want in the reason>
@@ -2498,6 +2491,38 @@ expect 0 "AC-6a: frames without the sampler's clock are not measured" reset_case
 expect 0 "AC-6a: Hyper that never glided is not measured" reset_case 3 still
 expect 0 "AC-6a: a panel that lay above Hyper before it had nothing to hop: not measured" reset_case 3 above
 expect 0 "AC-6a: no folder (no panel opened) is not measured" reset_case 3 nofolder
+# Whether the scene makes another round: only for frames the Mac did not draw as the glide ended. A
+# Reset position that did nothing, or a click that opened no panel, stays not measured.
+reset_round() { # <mode, already made by reset_case>
+  local why got=0
+  why=$(reset_verdict "$scratch/reset-$1") || got=$?
+  reset_again "$got" "$why"
+}
+expect 0 "#1604: no frame as the glide ended makes another round" reset_round gap
+for mode in good early still above noclock nofolder; do
+  expect 1 "#1604: no other round after the case '$mode'" reset_round "$mode"
+done
+# The scene's own lines after a round, run on the cases above: how many rounds it makes.
+sed -n '/d="\$panel6\/reset"$/,/d="\$panel6\/fade"$/p' "$root/scripts/rig-live.sh" > "$scratch/reset-scene.sh"
+{
+  grep -x '    for round in 1 2 3; do' "$scratch/reset-scene.sh"
+  echo '      rounds=$round'
+  sed -n '/^      got=0$/,/^    done$/p' "$scratch/reset-scene.sh"
+} > "$scratch/reset-loop.sh"
+reset_rounds() { # <want rounds> <mode, already made by reset_case>
+  # shellcheck disable=SC2034,SC2329 # both used by the lines read from the scene
+  (
+    d="$scratch/reset-$2" rounds=0
+    say() { :; }
+    # shellcheck source=/dev/null
+    . "$scratch/reset-loop.sh"
+    [ "$rounds" = "$1" ]
+  )
+}
+expect 0 "#1604: a green Reset position is made once" reset_rounds 1 good
+expect 0 "#1604: a red one is made once, and stays red" reset_rounds 1 early
+expect 0 "#1604: one that did nothing is made once" reset_rounds 1 still
+expect 0 "#1604: one with no frame as the glide ended is made three times at most" reset_rounds 3 gap
 
 # R-8 (5.2): the idle close waits for the pointer resting on the panel and for a drag, and counts
 # from the drop. <folder>: opened.jsonl (the panel opened), rest-open (still open after the pointer

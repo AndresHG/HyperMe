@@ -731,6 +731,12 @@ reset_verdict() { # <folder>
     }' "$d/frames.tsv"
 }
 
+# Whether Reset position is made again (#1604): only when the Mac drew no frame as the glide ended.
+# Any other reason for "not measured" may be the app's own fault, and is kept.
+reset_again() { # <reset_verdict's status> <its words>
+  [ "$1" = 3 ] && [[ "$2" == "not measured: no frame from "* ]]
+}
+
 # R-8, R-26 (5.2): the idle close, with the quiet time <idle ms> a rig build was given
 # (HYPERME_RIG_SHEET_IDLE_MS). <folder>: opened.jsonl (a real click on Hyper opened the panel);
 # rest-open (still open after the real pointer rested on it for twice the quiet time and one look);
