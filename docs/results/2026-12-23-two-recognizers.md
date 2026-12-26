@@ -8,21 +8,21 @@ accuracy as one alone and the same delay. We did not find the limit: 24 at once 
 they are said, but only with Apple's "fast results" option; without it they come in blocks, up to 11 s late in Spanish and 4 s in English. **Final text is slow in Spanish**: a middle value of
 6 s when people take turns, and up to a minute when someone talks without a pause. In English it is about 3 s, and 6 to 8 s at the 95th percentile, with the same option.
 
-The night runs were Spanish only. The owner allowed Apple's English model in the morning, and the English half is in
-["English, and both languages"](#english-and-both-languages-the-morning-run). There, reading 30 seconds of sound in both languages told Spanish from English
+The first runs were Spanish only. The owner allowed Apple's English model later, and the English half is in
+["English, and both languages"](#english-and-both-languages-the-second-runs). There, reading 30 seconds of sound in both languages told Spanish from English
 16 times out of 16, on clean voices reading two texts per language, sometimes by a small margin.
 
 ## Setup
 
 | Item | Value |
 | --- | --- |
-| Date | 2026-12-23, 02:15 to 04:07, Madrid (Spanish); 09:31 to 10:43 (English and both). The figures up to "After the call" are from the night |
+| Date | 2026-12-23: Spanish first, then English and both. The figures up to "After the call" are from the first runs |
 | Machine | MacBook Pro M1 Pro (10 CPU cores, 16 GB), macOS 26.6.2, on mains power |
 | Network | Not used by the test. The recognizer runs on the Mac, and the tool refuses to start if a model is missing |
 | Other load | Shared with compiles. Mean load per run 2.1 to 8.3 for the live cases, up to 17.6 for the 12, 24 and after-the-call cases |
 | Speech | Four short invented texts, about 290 words each, read by macOS voices. "Clear voice" is Mónica, "harder voice" is Eddy, a more robotic one. 16 kHz, mono |
 | Feeding | 0.1 s of sound at a time, each piece handed over once it would have been spoken. Pieces were at most 0.1 s late |
-| Order | The cases with one, two, three and 16: three rounds between 02:15 and 03:17, shuffled each time. The 12, 24 and after-the-call cases came next, together (03:18 to 03:23), then two programs, the 24-minute live run (once), and the forced final text (03:55 to 04:07). So the last ones are compared with runs from an hour or more before |
+| Order | The cases with one, two, three and 16: three rounds, shuffled each time. The 12, 24 and after-the-call cases came next, together, then two programs, the 24-minute live run (once), and the forced final text. So the last ones are compared with runs from an hour or more before |
 | Repeats | The three runs replay the same sound. They show that the result repeats; they are not three samples. Accuracy rests on two texts and two voices |
 | Tool | `apple/live.swift` and `live_bench.py` in `spikes/localmeet/`, on the branch `spike/t1-live-recognizers`. Files only: no microphone, no system audio, no permission prompt appeared, no key |
 
@@ -108,12 +108,12 @@ two people take turns; more talk over each other would take longer. The 24 minut
 On the harder voice this reading had 10% of words wrong, against 15% for the live fast text. The likely reason is the option, not the second
 reading: live, the default option was already better than the fast one (8% against 14%).
 
-## English, and both languages: the morning run
+## English, and both languages: the second runs
 
 **The model.** It was on the disk already. Turning it on took 1 second and the files on the disk did not change, so nothing was downloaded.
 
 **Load.** The Mac was compiling: mean load per run from 4.6 to 203, most of the first round above 60. So three Spanish cases were run again in the same rounds:
-their error rates are the same as at night. Grey text with the fast option kept its 0.4 to 0.7 s even at a load of 203. The rest slowed a little in the most loaded runs:
+their error rates are the same as in the first runs. Grey text with the fast option kept its 0.4 to 0.7 s even at a load of 203. The rest slowed a little in the most loaded runs:
 grey text by default 6.1 s against 5.4, final text 0.4 to 1.5 s later, and the end up to 1.3 s after the sound against 0.7 s. No recognizer in any of the 48 runs gave an error, and all ran to the end of their sound.
 "Clear voice" is Mónica as before; the English voices are Samantha (first) and Daniel (second).
 
@@ -159,9 +159,9 @@ tell until the first final words.
 
 A reviewer in a clean context recomputed the results from the raw logs with separate code. Confirmed: the recognizers advance together with the clock and are
 not queued (three at once, and 24); the feed runs at real speed; no error in 58 logs; the error rates, delays and times. It corrected the limit, the CPU remark, the
-order of the runs and the reason for the better text after the call; this page has those corrections. It did not run the tool again or listen to the clips. This was the night half.
+order of the runs and the reason for the better text after the call; this page has those corrections. It did not run the tool again or listen to the clips. This was the first half.
 
-It then checked the morning half the same way: the main result is sound (two languages advance together with the clock, 48 runs without an error, tables and language test
+It then checked the second half the same way: the main result is sound (two languages advance together with the clock, 48 runs without an error, tables and language test
 reproduced). It corrected the claim that the wrong language always gives nonsense, the effect of the load, the cost of two languages in one recognizer, and the limits of the
 language test. The time to turn the model on was seen on screen and has no log.
 

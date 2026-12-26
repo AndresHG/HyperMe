@@ -183,11 +183,11 @@ We had counted what each process has in RAM. That includes the model files of Ap
 - **Against the approved rule: not settled.** The recognizers' part alone grows about 9 MB from minute 5 to minute 60, at 8 times real speed, just under the rule's 10, before capture, the window and a second language. The rule and the 400 MB stand as approved. If the full hour breaks them, it goes to the owner.
 - `aned`, a service of the system, gives no footprint and is not in these totals: 3 to 8 MB in RAM.
 - By footprint 400 MB is a much looser limit than it looked when it was set, from T-1's RAM figures. The owner should know when he is next asked about it.
-- **Left then, done the next night:** the same at real speed, below.
+- **Left then, done the next day:** the same at real speed, below.
 
 ### Three hours at real speed, with and without starting again
 
-Night of 24 to 25 December 2026, on the owner's Mac, from files: 68 minutes of Spanish repeated until three hours were full, both sides at once, the fast option. No microphone, window or battery in it. The second run started the recognizer again at the first pause after every 30 minutes, five times on each side.
+25 December 2026, on the owner's Mac, from files: 68 minutes of Spanish repeated until three hours were full, both sides at once, the fast option. No microphone, window or battery in it. The second run started the recognizer again at the first pause after every 30 minutes, five times on each side.
 
 | Measure | Left running | Started again every 30 minutes |
 | --- | --- | --- |
