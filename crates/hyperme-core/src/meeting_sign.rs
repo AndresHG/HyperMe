@@ -5,6 +5,7 @@
 //! what the recorder shows and never a flag that says "recording": the only thing held beside it
 //! that makes the sign red is the start that has not been answered yet.
 
+use std::fmt;
 use std::time::Duration;
 
 use crate::call_sense::At;
@@ -177,6 +178,34 @@ impl Act {
     }
 }
 
+/// What live text says on the open sign (6.2b).
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Words {
+    /// Of the live text itself: that it catches up, or stopped.
+    note: &'static str,
+    /// The last lines, with who said them.
+    said: String,
+}
+
+impl Words {
+    pub fn new(note: &'static str, said: String) -> Self {
+        Words { note, said }
+    }
+
+    fn text(&self) -> String {
+        let both = [self.note, &self.said];
+        let there = both.into_iter().filter(|part| !part.is_empty());
+        there.collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// Never what people said: what is printed may be kept.
+impl fmt::Debug for Words {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Words({:?}, {} bytes)", self.note, self.said.len())
+    }
+}
+
 /// What the sign shows now.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Sign {
@@ -189,7 +218,21 @@ pub struct Sign {
     pub line: String,
     /// A question or an explanation under it; empty when there is none.
     pub text: String,
+    /// It has a box of one size, whatever is in it, so that new words never move a button (L-10).
+    pub boxed: bool,
+    /// What is in the box when there is no `text`.
+    pub live: Words,
     pub acts: Vec<Act>,
+}
+
+impl Sign {
+    /// The live words to draw; none when something else is in the box.
+    pub fn words(&self) -> String {
+        match self.boxed && self.text.is_empty() {
+            true => self.live.text(),
+            false => String::new(),
+        }
+    }
 }
 
 /// What the sign needs to know that the recorder does not show.
@@ -199,6 +242,8 @@ pub struct Held {
     pub starting: bool,
     /// macOS's question about the microphone has no answer yet.
     pub asking: bool,
+    /// What live text says now.
+    pub words: Words,
     /// The user opened it with a click.
     open: bool,
     /// Stop and delete was pressed on the sign, and nobody answered its question yet; the newest
@@ -238,6 +283,11 @@ impl Held {
         self.asked = since(self.asked.take(), self.question(shown).cloned(), now);
         let card = shown.and_then(|shown| shown.card).map(|card| card.id);
         self.card = since(self.card.take(), card, now);
+    }
+
+    /// Whether the user opened the sign of a meeting that is recorded.
+    pub fn is_open(&self) -> bool {
+        self.open && self.meeting.is_some()
     }
 
     /// The meeting whose Stop and delete the sign asks about: none while it is red.
@@ -346,6 +396,8 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
         }
     }
     if held.open {
+        sign.boxed = true;
+        sign.live = held.words.clone();
         let id = || meeting.id.clone();
         sign.acts.extend([
             Act::Stop(id()),
@@ -353,8 +405,8 @@ pub fn sign(shown: Option<&Shown>, held: &Held, now: At) -> Option<Sign> {
             Act::OpenPage(id()),
         ]);
         if meeting.sides.contains(&(Side::Them, Hears::NothingYet)) {
-            // A question goes before it.
-            if sign.text.is_empty() {
+            // A question goes before it, and so do words: his own may be there already.
+            if sign.text.is_empty() && held.words.said.is_empty() {
                 sign.text = NO_SOUND_YET.to_owned();
             }
             sign.acts.push(Act::AllowSound);
@@ -602,6 +654,36 @@ mod tests {
         assert_eq!(starting.clicked(s(45)), None);
         assert_eq!(counts(&starting, "a", s(45)), [false, false]);
         assert_eq!(now.clicked(settled), Some(id("a")));
+    }
+
+    /// AC-30 (6.2b, L-10): the open sign has one box for a question, for the last words and for why the
+    /// others are not heard, in that order; closed it has no words; and they are never printed.
+    #[test]
+    fn the_open_sign_has_one_box() {
+        let mut shown = recorded(Hears::NothingYet);
+        let mut held = held(&shown, s(10));
+        held.words = Words::new("Listening…", String::new());
+        let drawn = |shown: &Shown, held: &Held| {
+            let sign = sign(Some(shown), held, s(12)).unwrap();
+            (sign.boxed, sign.text.clone(), sign.words())
+        };
+        let nothing = String::new;
+        assert_eq!(drawn(&shown, &held), (false, nothing(), nothing()));
+        assert!(!held.is_open());
+        held.clicked(s(11));
+        assert!(held.is_open());
+        assert_eq!(drawn(&shown, &held), (true, NO_SOUND_YET.into(), nothing()));
+        held.words = Words::new("", "Me: hello".into());
+        assert_eq!(drawn(&shown, &held), (true, nothing(), "Me: hello".into()));
+        assert!(!format!("{:?}", sign(Some(&shown), &held, s(12))).contains("hello"));
+        shown.card = Some(Card {
+            id: CardId::for_tests(3),
+            kind: CardKind::CallEnded,
+            until: s(40),
+            by_itself: true,
+        });
+        let (boxed, question, words) = drawn(&shown, &held);
+        assert!(boxed && question.starts_with("Call ended.") && words.is_empty());
     }
 
     /// AC-38, R-21: Stop and delete of a second meeting, with the first still not answered. Each

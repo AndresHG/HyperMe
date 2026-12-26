@@ -35,11 +35,23 @@ struct Script {
 
 /// Clones share the same script: one goes to the steps, the other is told what to do.
 #[derive(Debug, Clone, Default)]
-pub struct FakeReader(Arc<Mutex<Script>>);
+pub struct FakeReader {
+    script: Arc<Mutex<Script>>,
+    live: bool,
+}
 
 impl FakeReader {
     fn script(&self) -> MutexGuard<'_, Script> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.script.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The same for live text (6.2b): a phrase is `hearing: …` while its sound goes on and `live: …`
+    /// after it, so any of its words that were kept are known from those of the text that stays.
+    pub fn live(&self) -> Self {
+        FakeReader {
+            live: true,
+            ..self.clone()
+        }
     }
 
     /// The value that stands for these words from now on; `None` when there are too many phrases.
@@ -57,7 +69,7 @@ impl FakeReader {
         self.script().reads = reads;
     }
 
-    /// How many times a side was given to it.
+    /// How many times a side was given to it, but for live text.
     pub fn readings(&self) -> usize {
         self.script().readings
     }
@@ -95,7 +107,7 @@ impl MeetingReader for FakeReader {
     ) -> Result<(), Error> {
         let fails = {
             let mut script = self.script();
-            script.readings += 1;
+            script.readings += usize::from(!self.live);
             script.reads == Reads::Fails
         };
         if fails {
@@ -106,26 +118,34 @@ impl MeetingReader for FakeReader {
         }
         // The value of the samples just read, and where they began.
         let (mut now, mut since, mut at) = (0_i16, 0_i64, 0_i64);
-        let mut say = |value: i16, from: i64, to: i64| {
+        let mut say = |value: i16, from: i64, to: i64, settled: bool| {
             if let Some(words) = self.words(value) {
+                let words = match (self.live, settled) {
+                    (false, _) => words,
+                    (true, false) => format!("hearing: {words}"),
+                    (true, true) => format!("live: {words}"),
+                };
                 on_heard(Heard {
                     start_ms: ms(from),
                     end_ms: ms(to),
                     words,
-                    settled: true,
+                    settled,
                 });
             }
         };
         while let Some(piece) = sound.recv().await {
             for sample in piece? {
                 if sample != now {
-                    say(now, since, at);
+                    say(now, since, at, true);
                     (now, since) = (sample, at);
                 }
                 at += 1;
             }
+            if self.live {
+                say(now, since, at, false);
+            }
         }
-        say(now, since, at);
+        say(now, since, at, true);
         Ok(())
     }
 }
