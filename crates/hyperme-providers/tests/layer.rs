@@ -837,6 +837,10 @@ async fn a_request_too_long_is_told_apart() {
         ),
         (
             "400 Bad Request",
+            error("the request exceeds the available context size"),
+        ),
+        (
+            "400 Bad Request",
             error("This model's maximum context length is 8192 tokens"),
         ),
         (
@@ -877,6 +881,8 @@ async fn a_request_too_long_is_told_apart() {
                 assert_eq!(error.kind, says, "{kind:?} {status} {body}: {error:?}");
                 if says == ErrorKind::TooLong {
                     assert!(!error.message.contains("orange"), "{error:?}");
+                    let named = format!("HTTP {}", &status[..3]);
+                    assert!(error.message.contains(&named), "{error:?}");
                 }
             }
         }

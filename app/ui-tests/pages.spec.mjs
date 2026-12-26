@@ -9657,10 +9657,10 @@ test('pill-event-card', async ({ page }) => {
 // macOS 26 or later (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
   id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false, not_deleted: false, asks_again: false,
-  notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
+  notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, only_here: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
   steps: [
-    { step: 'read', state: 'done', by: 'Apple', older: false, left_out: 0 },
-    { step: 'notes', state: 'done', by: 'Groq', older: false, left_out: 0 },
+    { step: 'read', state: 'done', by: 'Apple', service: 'apple', older: false, left_out: 0 },
+    { step: 'notes', state: 'done', by: 'Groq', service: 'groq', older: false, left_out: 0 },
   ],
   lines: [
     { id: 1, kind: 'summary', text: 'The garden opens in spring.', owner: '', mine: false, due: '', due_said: '', accepted: false, quotes: [{ turn: 12, words: '', side: 'them', at: 65000, heard: '' }] },
@@ -10363,15 +10363,21 @@ test('meeting-too-long', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('meeting-too-long.png');
 
-  await refreshMeeting(page, { button: [groq, claude], steps: [read, { ...notes, state: 'failed', by: 'Anthropic' }] });
+  await refreshMeeting(page, { button: [groq, claude], steps: [read, { ...notes, state: 'failed', by: 'Anthropic', service: 'anthropic' }] });
   await expect(steps).toContainText('Notes failed.');
   await expect(steps).not.toContainText(says);
   await expect(page.locator('.make-notes button')).toHaveText(['Make notes with Groq', 'Try again with Anthropic']);
+  // At an address of its own the button's name has the host, and it is the same service.
+  await refreshMeeting(page, { button: [groq, { ...claude, name: 'Anthropic (api.other.example)' }] });
+  await expect(page.locator('.make-notes button')).toHaveText(['Make notes with Groq', 'Try again with Anthropic (api.other.example)']);
 
   await refreshMeeting(page, { button: [], steps: [read, { ...notes, state: 'too_long' }] });
   await expect(steps).toContainText('To use another service here, choose it in Settings');
+  await refreshMeeting(page, { only_here: true });
+  await expect(steps).toContainText('no other one is chosen');
+  await expect(steps).not.toContainText('To use another service here');
   await expect(page.locator('.make-notes button')).toHaveCount(0);
-  await refreshMeeting(page, { steps: [read, { ...notes, state: 'done', by: 'Anthropic' }] });
+  await refreshMeeting(page, { steps: [read, { ...notes, state: 'done', by: 'Anthropic', service: 'anthropic' }] });
   await expect(steps).not.toContainText(says);
 });
 

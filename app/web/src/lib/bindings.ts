@@ -2965,6 +2965,8 @@ export type MeetingPage = {
 	button: NotesButton[],
 	/**  The notes could be made, but only a server on this Mac may read and none is chosen. */
 	no_server: boolean,
+	/**  Only a server on this Mac may read it, so choosing another service would offer nothing. */
+	only_here: boolean,
 	/**  It was deleted, or is to be: nobody reads it any more. */
 	sound_gone: boolean,
 	/**  `sound_gone`, but its files could not be deleted yet (issue 1356). */
@@ -3075,6 +3077,8 @@ export type MeetingStep = {
 	state: string,
 	/**  Who did it, by name; empty when nobody did yet. */
 	by: string,
+	/**  The same, as the `provider` of a button. */
+	service: string,
 	/**  The user corrected the text after it. */
 	older: boolean,
 	/**  Lines left out because the text does not hold them. */

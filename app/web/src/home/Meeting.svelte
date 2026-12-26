@@ -25,6 +25,7 @@
   const LANGUAGES: Record<string, string> = { es: 'Spanish', en: 'English' };
   const NO_SERVER = 'Only a server on this Mac may read this meeting, and none is chosen for the notes. Choose one in Settings.';
   const NO_OTHER = 'To use another service here, choose it in Settings, for Voice commands or as the Language model.';
+  const NO_OTHER_HERE = 'Only a server on this Mac may read this meeting, and no other one is chosen.';
   const CHANGED = 'The notes changed since this page showed them, so nothing was done.';
 
   let view = $state.raw<MeetingPage | null>(null);
@@ -237,7 +238,7 @@
   const makeNotes = (named: NotesButton) => run('notes', () => commands.meetingsMakeNotes(id, named));
 
   function pressLabel(button: NotesButton): string {
-    const what = notes?.state === 'failed' && notes.by === button.name ? 'Try again' : notes?.older ? 'Make the notes again' : 'Make notes';
+    const what = notes?.state === 'failed' && notes.service === button.provider ? 'Try again' : notes?.older ? 'Make the notes again' : 'Make notes';
     return `${what} with ${button.name}`;
   }
 
@@ -424,7 +425,7 @@
           {#if !reading}
             {#if notes?.state === 'too_long'}
               <p>This call is more than {notes.by} takes in one request. Its text is kept.</p>
-              {#if !view.button.length && !view.no_server}<p class="facts">{NO_OTHER}</p>{/if}
+              {#if !view.button.length && !view.no_server}<p class="facts">{view.only_here ? NO_OTHER_HERE : NO_OTHER}</p>{/if}
             {/if}
             {#each view.button as button, n (button.provider + button.endpoint + button.model)}
               <Card>

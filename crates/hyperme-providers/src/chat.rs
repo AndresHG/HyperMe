@@ -250,7 +250,7 @@ impl ChatHost {
         }
         // Before the rate limit: some say it with a 429, and waiting would not help.
         if too_long(status, body) {
-            return self.too_long(model);
+            return self.too_long(Some(status), model);
         }
         // Spec 560, AC-4: a failure names its status, here after the words.
         if status == StatusCode::TOO_MANY_REQUESTS {
@@ -274,7 +274,7 @@ impl ChatHost {
 /// Whether an error says that the request is more than the provider takes in one, by the model's
 /// size or the plan's limit (issue #1618). Only the error's own code and message are read: the rest
 /// of a body can hold the user's words. Groq answers 413; the other words are OpenAI's, Anthropic's,
-/// Gemini's and OpenRouter's, for a 400 or a 429.
+/// Gemini's, OpenRouter's and llama.cpp's, for a 400 or a 429.
 pub(crate) fn too_long(status: StatusCode, body: &str) -> bool {
     if status == StatusCode::PAYLOAD_TOO_LARGE {
         return true;
@@ -301,16 +301,20 @@ pub(crate) fn says_too_long(message: &str) -> bool {
         "maximum context length",
         "exceeds the context window",
         "input token count",
+        "exceed context limit",
+        "exceeds the available context size",
     ]
     .iter()
     .any(|words| message.contains(words))
 }
 
 impl ChatHost {
-    pub(crate) fn too_long(&self, model: &str) -> Error {
+    /// `status`, when there is one: in a stream the error comes after a good one.
+    pub(crate) fn too_long(&self, status: Option<StatusCode>, model: &str) -> Error {
+        let status = status.map_or(String::new(), |s| format!(" (HTTP {})", s.as_u16()));
         self.error(
             ErrorKind::TooLong,
-            format!("the request is more than {model} takes in one"),
+            format!("the request is more than {model} takes in one{status}"),
         )
     }
 

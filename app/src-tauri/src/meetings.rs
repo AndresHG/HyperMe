@@ -14,9 +14,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use hyperme_core::config::{Config, Task, on_this_mac};
+use hyperme_core::config::{Config, ResolvedTask, Task, on_this_mac};
 use hyperme_core::lang::Lang;
-use hyperme_core::meeting_access::{Button, MayRead, buttons, was_named, who_may_read};
+use hyperme_core::meeting_access::{Button, MayRead, buttons, only_here, was_named, who_may_read};
 use hyperme_core::meeting_ask::ASK_IN;
 use hyperme_core::meeting_card::{TranscribeCard, name_of, proposed_language};
 use hyperme_core::meeting_keep::KeepSound;
@@ -96,6 +96,8 @@ pub struct MeetingPage {
     pub button: Vec<NotesButton>,
     /// The notes could be made, but only a server on this Mac may read and none is chosen.
     pub no_server: bool,
+    /// Only a server on this Mac may read it, so choosing another service would offer nothing.
+    pub only_here: bool,
     /// It was deleted, or is to be: nobody reads it any more.
     pub sound_gone: bool,
     /// `sound_gone`, but its files could not be deleted yet (issue 1356).
@@ -133,6 +135,8 @@ pub struct MeetingStep {
     pub state: &'static str,
     /// Who did it, by name; empty when nobody did yet.
     pub by: String,
+    /// The same, as the `provider` of a button.
+    pub service: String,
     /// The user corrected the text after it.
     pub older: bool,
     /// Lines left out because the text does not hold them.
@@ -287,36 +291,48 @@ fn settings(config: &Config, too_old: bool, ready: &dyn Fn(&str) -> bool) -> Mee
     let card = TranscribeCard::new(StartedBy::Hand, None, Lang::En, config);
     let start = card.starts(0, 0);
     let may = who_may_read(&start, config, true);
-    let mut others = buttons(&start, config);
-    others.retain(|button| {
-        let task = button.names();
-        !matches!(&may, MayRead::IfPressed(first) if first == button) && ready(&task.provider)
-    });
+    let name = |task: &ResolvedTask| match on_this_mac(&task.endpoint) {
+        true => "a server on this Mac, which may send it on".to_owned(),
+        false => name_of(&task.provider, &task.endpoint, config),
+    };
+    // After the service of the notes, which is the first. Asks for keys, so only where it is said.
+    let others = || -> Vec<String> {
+        let others = buttons(&start, config).into_iter().skip(1);
+        let others = others.filter(|button| ready(&button.names().provider));
+        others.map(|button| name(button.names())).collect()
+    };
     let who_reads = card.who_reads()
         + &match &may {
-            MayRead::ByItself(task) if on_this_mac(&task.endpoint) => {
-                " That server may send it on.".to_owned()
-            }
-            MayRead::IfPressed(button) if !others.is_empty() => {
-                let name = |b: &Button| {
-                    let task = b.names();
-                    match on_this_mac(&task.endpoint) {
-                        true => "a server on this Mac, which may send it on".to_owned(),
-                        false => name_of(&task.provider, &task.endpoint, config),
-                    }
+            MayRead::ByItself(task) => {
+                let mut more = String::new();
+                if on_this_mac(&task.endpoint) {
+                    more += " That server may send it on.";
+                }
+                let others = match config.meetings.make_notes {
+                    true => vec![],
+                    false => others(),
                 };
-                let names: Vec<_> = std::iter::once(button).chain(&others).map(name).collect();
-                format!(" Then the one you press does: {}.", names.join(", or "))
-            }
-            MayRead::IfPressed(button) if on_this_mac(&button.names().endpoint) => {
-                " Then a server on this Mac does, and may send it on.".to_owned()
+                if !others.is_empty() {
+                    more += &format!(
+                        " You can press another one instead: {}.",
+                        others.join(", or ")
+                    );
+                }
+                more
             }
             MayRead::IfPressed(button) => {
                 let task = button.names();
-                let name = name_of(&task.provider, &task.endpoint, config);
-                format!(" Then {name} does.")
+                let others = others();
+                if !others.is_empty() {
+                    let all = [vec![name(task)], others].concat();
+                    format!(" Then the one you press does: {}.", all.join(", or "))
+                } else if on_this_mac(&task.endpoint) {
+                    " Then a server on this Mac does, and may send it on.".to_owned()
+                } else {
+                    format!(" Then {} does.", name(task))
+                }
             }
-            MayRead::ByItself(_) | MayRead::NoServerHere => String::new(),
+            MayRead::NoServerHere => String::new(),
         };
     let after = AFTER.iter().filter_map(|after| {
         let (title, on) = match after.step {
@@ -519,6 +535,7 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
             .map(|b| NotesButton::of(b, start, config))
             .collect(),
         no_server,
+        only_here: only_here(start, config),
         sound_gone: meeting.sound == Sound::Gone,
         sound_left: meeting.sound == Sound::Gone && kept.sound_left,
         has_sound: meeting.sound == Sound::Kept && kept.has_sound,
@@ -580,6 +597,7 @@ fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
         by: config
             .provider(&line.service)
             .map_or_else(|| line.service.clone(), |p| p.name.clone()),
+        service: line.service.clone(),
         older: line.from_older_words,
         left_out: line.left_out,
     })
@@ -2646,13 +2664,32 @@ mod tests {
     #[test]
     fn settings_name_every_service_to_press() {
         let off = config("off", CLAUDE);
-        for (ready, says) in [
-            (true, "Then the one you press does: Groq, or Anthropic."),
-            (false, "Then Groq does."),
+        // The notes are not made by themselves, so there is a button here too.
+        let cloud = config("cloud", &format!("make_notes = false\n{CLAUDE}"));
+        for (config, ready, says) in [
+            (
+                &off,
+                true,
+                "Then the one you press does: Groq, or Anthropic.",
+            ),
+            (&off, false, "Then Groq does."),
+            (
+                &cloud,
+                true,
+                "You can press another one instead: Anthropic.",
+            ),
+            (
+                &cloud,
+                false,
+                "The full text goes to Groq only if you ask for the notes.",
+            ),
         ] {
-            let shown = settings(&off, false, &|_| ready).who_reads;
+            let shown = settings(config, false, &|_| ready).who_reads;
             assert!(shown.ends_with(says), "{shown}");
         }
+        let by_itself = config("cloud", CLAUDE);
+        let shown = settings(&by_itself, false, &|_| panic!("no key is asked for")).who_reads;
+        assert!(!shown.contains("Anthropic"), "{shown}");
     }
 
     /// AC-38: the button is there when the notes did not run by themselves or failed, and not while

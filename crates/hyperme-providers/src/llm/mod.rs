@@ -74,7 +74,7 @@ async fn checked(
 /// the body, which can hold what the model wrote, the user's own matters.
 fn form_failure(host: &ChatHost, status: StatusCode, body: &str, model: &str) -> Error {
     if too_long(status, body) {
-        return host.too_long(model);
+        return host.too_long(Some(status), model);
     }
     let body: Value = serde_json::from_str(body).unwrap_or_default();
     let why = body["error"]["message"]
@@ -205,7 +205,7 @@ fn stopped(host: &ChatHost, model: &str, what: &str) -> Error {
 /// The error for a provider's own error event after the answer started (R-1d).
 fn reported(host: &ChatHost, model: &str, what: &str) -> Error {
     if says_too_long(what) {
-        return host.too_long(model);
+        return host.too_long(None, model);
     }
     stopped(
         host,

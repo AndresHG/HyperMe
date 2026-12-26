@@ -79,7 +79,7 @@ pub fn was_named(start: &NewMeeting, task: &ResolvedTask) -> bool {
 }
 
 /// Whether only a server on this Mac may read it: the setting then, or the one now, says so.
-fn only_here(start: &NewMeeting, config: &Config) -> bool {
+pub fn only_here(start: &NewMeeting, config: &Config) -> bool {
     [start.cleanup, config.meetings.cleanup].contains(&MeetingCleanup::ThisMac)
 }
 

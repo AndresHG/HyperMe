@@ -11350,6 +11350,9 @@ meeting_sound_never_leaves_fault() {
 # #1618: another service that a task uses has its own button beside that of the notes, and each press
 # sends only to the one it names. rig-other is there from the first config; the tests choose it for
 # Voice commands, as Settings does.
+# Their names on the buttons, with the host, since neither is in the catalogue HyperMe ships.
+MEET_FIRST="Rig cleanup (127.0.0.1)"
+MEET_OTHER="Rig other (127.0.0.1)"
 meet_commands_on() { # <provider> <model>
   invoke meet_commands commands_model_set "{\"provider\":\"$1\",\"model\":\"$2\",\"level\":null}"
   [ "$(answer meet_commands)" = '{"ok":null}' ]
@@ -11385,21 +11388,21 @@ notes_too_long_for_a_service_fault() {
   meet_stop "$id" || { echo "Stop did not close the streams"; return; }
   text="Others: $MEET_THEM"$'\n'"Me: $MEET_ME"$'\n'"Others: $MEET_LONG"
   until_n 15 meet_text_is "$text" || { echo "it was not read: '$(meet_text)'"; return; }
-  until_n 10 meet_buttons_are "Make notes with Rig cleanup, Make notes with Rig other" || { echo "the buttons are '$(meet_buttons)'"; return; }
+  until_n 10 meet_buttons_are "Make notes with $MEET_FIRST, Make notes with $MEET_OTHER" || { echo "the buttons are '$(meet_buttons)'"; return; }
 
-  until_n 10 meet_press '.make-notes' "Make notes with Rig cleanup" || { echo "no button for the first service"; return; }
+  until_n 10 meet_press '.make-notes' "Make notes with $MEET_FIRST" || { echo "no button for the first service"; return; }
   until_n 20 page_has home "$says" || { echo "the page does not say that it is too long"; return; }
   if page_has home "Notes failed." || page_has home "Try again"; then echo "it reads as any other failure, or offers the same again"; return; fi
   if ! meet_open || ! meet_open "$id" || ! until_n 10 page_has home "$says"; then echo "the words are gone when the page is opened again"; return; fi
   if ! meet_text_is "$text"; then echo "the text changed: '$(meet_text)'"; return; fi
-  if ! meet_buttons_are "Make notes with Rig other"; then echo "after it the buttons are '$(meet_buttons)'"; return; fi
+  if ! meet_buttons_are "Make notes with $MEET_OTHER"; then echo "after it the buttons are '$(meet_buttons)'"; return; fi
   if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 1)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != "$other" ]; then
     echo "after one press the first has $(meet_got rig-cleanup "$MEET_LONG") requests ($first before) and the other $(meet_got rig-other "$MEET_LONG") ($other before)"
     return
   fi
   shot home meeting-too-long > /dev/null
 
-  until_n 10 meet_press '.make-notes' "Make notes with Rig other" || { echo "no button for the other service"; return; }
+  until_n 10 meet_press '.make-notes' "Make notes with $MEET_OTHER" || { echo "no button for the other service"; return; }
   until_n 20 page_has home "$MEET_DECISION" || { echo "the other service's notes are not on the page"; return; }
   if page_has home "$says"; then echo "with the notes made it still says that it is too long"; return; fi
   if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 1)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != $((other + 1)) ]; then
@@ -11415,7 +11418,7 @@ another_service_makes_the_notes_fault() {
   id=$(meet_whole) || { echo "no whole meeting: $(rig_get /rig/meeting)"; return; }
   sleep 3
   if [ "$(meet_got rig-cleanup "$MEET_THEM")" != "$first" ] || [ "$(meet_got rig-other "$MEET_THEM")" != "$other" ]; then echo "its text was sent before any press"; return; fi
-  until_n 10 meet_press '.make-notes' "Make notes with Rig other" || { echo "the buttons are '$(meet_buttons)'"; return; }
+  until_n 10 meet_press '.make-notes' "Make notes with $MEET_OTHER" || { echo "the buttons are '$(meet_buttons)'"; return; }
   until_n 20 page_has home "$MEET_DECISION" || { echo "its notes are not on the page"; return; }
   if [ "$(meet_got rig-cleanup "$MEET_THEM")" != "$first" ] || [ "$(meet_got rig-other "$MEET_THEM")" != $((other + 1)) ]; then
     echo "the first has $(meet_got rig-cleanup "$MEET_THEM") requests ($first before) and the other $(meet_got rig-other "$MEET_THEM") ($other before)"
