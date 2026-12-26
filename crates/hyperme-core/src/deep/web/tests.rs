@@ -206,6 +206,48 @@ fn a_key_does_not_reach_the_web() {
     }
 }
 
+/// AC-50b (R-14a): a key in full-width letters is the same key, with its maker's mark or by its look.
+#[test]
+fn a_key_in_full_width_letters_does_not_reach_the_web() {
+    let marked = ["sk", "-", &"a1B2".repeat(3)].concat();
+    for key in [marked, "abcd1234".repeat(4)] {
+        let wide = key.bytes().map(|b| char::from_u32(0xFEE0 + u32::from(b)));
+        let wide: String = wide.map(Option::unwrap).collect();
+        assert_eq!(
+            search(&Seen::default(), &format!("formats {wide}")),
+            carries(Carried::Key)
+        );
+    }
+}
+
+/// AC-50b (R-14a): the letters of a key's mark stand in ordinary words, and those pages open.
+#[test]
+fn a_page_whose_words_hold_a_keys_mark_opens() {
+    for page in [
+        "task-management-for-small-teams-2026-edition",
+        "disk-utility-14-6-1-release-notes",
+        "Risk-Assessment2026Report-and-ReleaseNotes2026",
+        "desk-20261224103000123",
+        "risk-iso27001-2022-and-nist80053",
+        "ask-HeaderNameParserConfigurationOfTheTeam",
+        "disk-m4-max-16gb-512gb-2026-v2",
+        "task-list-1234567890123456",
+        "KeyJsonWebTokenParserConfiguration",
+        "moneyJournal2026",
+        "pnpm_config_registry_2026",
+        "highs_2026_december_report",
+        "EURASIA2026-CONFERENCE-PROGRAMME",
+        "MSG.Format2026Reference",
+        "network_live_2026_results",
+        "kotlin_api_2026_reference",
+        "Maya29.Portfolio2026",
+        "the-long-title-of-a-page-about-task-and-disk-and-risk-in-2026-for-every-team",
+    ] {
+        let url = format!("https://example.com/blog/{page}");
+        assert_eq!(fetch(&Seen::default(), &url), Decision::Allow, "{page}");
+    }
+}
+
 /// AC-50c, AC-68: nothing the run was given or has read, a failed tool's words included.
 #[test]
 fn what_the_run_holds_does_not_reach_the_web() {

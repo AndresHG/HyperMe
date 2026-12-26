@@ -173,6 +173,24 @@ fn a_key_joined_to_words_is_a_key() {
     }
 }
 
+/// AC-50b (R-14a): a word straight before a marked key does not hide it.
+#[test]
+fn a_marked_key_after_a_word_is_a_key() {
+    let mixed = "a1B2c3D4".repeat(3);
+    let capitals = "QR7S".repeat(4);
+    for start in KEY_STARTS {
+        for (word, body) in [("note", &mixed), ("9", &mixed), ("note", &capitals)] {
+            let key = [*start, body].concat();
+            let sent = Outgoing::new(&Value::from([word, &key].concat())).expect("readable");
+            assert!(sent.marked_keys().contains(&key.as_str()), "{word} {start}");
+        }
+    }
+    // A mark that no word ends in needs no more than it does by itself.
+    let sent = ["note", "glpat-", "a1B2-c3D4"].concat();
+    let sent = Outgoing::new(&Value::from(sent)).expect("readable");
+    assert_eq!(sent.marked_keys().len(), 1);
+}
+
 /// R-14c: 20 MB are kept, and not one byte more.
 #[test]
 fn twenty_megabytes_are_kept() {
