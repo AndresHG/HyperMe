@@ -1412,7 +1412,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             // So does a card that was held when the dictation began (#1583), unless a command's own
             // card is on its way.
             Change::Keep if status == Status::Idle => {
-                if !after_kept_panel(&app) && lock(&app).to_come == 0 {
+                let rose = after_kept_panel(&app);
+                if !rose && lock(&app).to_come == 0 {
                     rise_held_when_free(&app);
                 }
             }
