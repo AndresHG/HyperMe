@@ -15,12 +15,15 @@
   "held": true,
   "info": "Copied",
   "menu": null,
+  "remind": null,
+  "pick": null,
   "more": null,
   "note": null,
   "offer": null,
   "retry": false,
   "rows": [
     {
+      "back": null,
       "actions": [],
       "done": false,
       "icon": "dictation",
@@ -33,6 +36,7 @@
       "warn": false
     },
     {
+      "back": null,
       "actions": [],
       "done": false,
       "icon": "dictation",
@@ -45,6 +49,7 @@
       "warn": false
     },
     {
+      "back": null,
       "actions": [
         "retry"
       ],

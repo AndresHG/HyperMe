@@ -29,24 +29,29 @@ impl Clock for FixedClock {
 #[derive(Default)]
 struct FakeUi {
     refreshes: Mutex<usize>,
+    /// How often a put-off to-do was back.
+    came_back: Mutex<usize>,
     cards: Mutex<Vec<(MorningCard, bool)>>,
-    nudges: Mutex<Vec<crate::pill::AlertView>>,
+    /// The moments that waited at each card.
+    moments: Mutex<Vec<Vec<String>>>,
+    /// How often it was told that the alert may have changed.
+    alerts: Mutex<usize>,
     ended: Mutex<Vec<String>>,
-    gone: Mutex<Vec<String>>,
 }
 
 impl Ui for Arc<FakeUi> {
     fn refresh(&self) {
         *self.refreshes.lock().unwrap() += 1;
     }
-    fn morning(&self, card: &MorningCard, update: bool) {
+    fn came_back(&self) {
+        *self.came_back.lock().unwrap() += 1;
+    }
+    fn morning(&self, card: &MorningCard, update: bool, moments: Vec<String>) {
+        self.moments.lock().unwrap().push(moments);
         self.cards.lock().unwrap().push((card.clone(), update));
     }
-    fn nudge(&self, _id: &str, card: &crate::pill::AlertView) {
-        self.nudges.lock().unwrap().push(card.clone());
-    }
-    fn gone(&self, id: &str) {
-        self.gone.lock().unwrap().push(id.to_owned());
+    fn alerts(&self) {
+        *self.alerts.lock().unwrap() += 1;
     }
     fn sync_ended(&self, job: &str) {
         self.ended.lock().unwrap().push(job.to_owned());
@@ -288,6 +293,25 @@ fn the_morning_card_shows_before_the_syncs_with_updating_parts() {
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
 }
 
+/// Spec 1291 AC-9 (R-12): the to-dos whose moment waits when the card rises come first on it, and
+/// their moments are handed over with it; one whose time is still to come is not among them.
+#[test]
+fn the_morning_card_is_the_alert_of_what_waits() {
+    let store = store("morning_alert");
+    block_on(store.add(due_task("Send the report", 12, 0))).unwrap();
+    let missed = block_on(store.add(due_task("Call Ana", 9, 5))).unwrap();
+    let mut s = setup(store, local(FRI, 9, 0), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    s.runner.clock = FixedClock(local(FRI, 9, 20));
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    assert_eq!(s.ui.cards.lock().unwrap()[0].0.top[0].title, "Call Ana");
+    let moments = s.ui.moments.lock().unwrap();
+    let ids: Vec<_> = (moments[0].iter())
+        .filter_map(|key| hyperme_core::alerts::task_of(key))
+        .collect();
+    assert_eq!(ids, [missed]);
+}
+
 /// R-17: with no calendar or mail connected, those parts are simply empty, never
 /// "Updating…"; a day with nothing in the log has no "Yesterday".
 #[test]
@@ -511,7 +535,7 @@ fn the_today_block_marks_new_unblocked_and_waiting() {
 }
 
 /// R-4, R-29: Home's field adds a task for today, counted as captured; done, drop and
-/// tomorrow count in the day log; rename changes the title; an empty title or a past day
+/// a later day count in the day log; rename changes the title; an empty title or a past day
 /// is refused.
 #[test]
 fn row_actions_change_the_task_and_count_in_the_day_log() {
@@ -525,7 +549,7 @@ fn row_actions_change_the_task_and_count_in_the_day_log() {
 
     block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
     block_on(act(&store, b, Act::Drop, day(FRI), now_ms)).unwrap();
-    block_on(act(&store, c, Act::Tomorrow, day(FRI), now_ms)).unwrap();
+    block_on(act(&store, c, Act::Move(day(28)), day(FRI), now_ms)).unwrap();
     block_on(act(
         &store,
         d,
@@ -1051,71 +1075,125 @@ fn due_task(title: &str, h: u8, m: u8) -> NewTask {
     }
 }
 
-/// AC-10, R-22: the nudge card says what and when, with Join for a meeting's web link and
-/// Open Today for a task; a task finished meanwhile shows nothing. Spec 1291, AC-1: at its time it
-/// says so, and one missed says when it was due.
-#[test]
-fn a_nudge_card_says_what_and_when() {
-    use hyperme_core::alerts::{ahead_key, join_key, on_time_key};
-    let store = store("nudge_card");
-    let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
-    let open = store.open_now().unwrap();
-    let (ahead, on_time) = (ahead_key(&open[0]).unwrap(), on_time_key(&open[0]).unwrap());
-    let meetings = [meeting("Weekly planning", local(FRI, 10, 30), 30)];
-    let card = |key: &str, tasks: &[hyperme_core::tasks::Task], at| {
-        nudge_card(key, &meetings, tasks, at, &FixedClock(at))
-    };
-    let join = card(&join_key(&meetings[0]), &open, local(FRI, 10, 28)).unwrap();
-    assert_eq!(join.title, "Weekly planning in 2 min");
-    assert_eq!(join.detail, "10:30–11:00");
-    assert_eq!(
-        (join.action.as_str(), join.link.as_deref()),
-        ("Join", Some("https://meet.example/x"))
-    );
-    let late = card(&join_key(&meetings[0]), &open, local(FRI, 10, 40)).unwrap();
-    assert_eq!(late.title, "Weekly planning started at 10:30");
-
-    for (key, at, detail) in [
-        (&ahead, local(FRI, 15, 50), "Due at 16:00 · in 10 min"),
-        (&on_time, local(FRI, 16, 0), "Due at 16:00 · now"),
-        (&on_time, local(FRI, 17, 5), "Due at 16:00"),
-        (&on_time, local(28, 9, 0), "Due Fri 27, 16:00"),
-    ] {
-        let card = card(key, &open, at).unwrap();
-        assert_eq!(
-            (card.title.as_str(), card.detail.as_str()),
-            ("Send the numbers", detail)
-        );
-        assert_eq!(card.link.as_deref(), Some(TODAY_LINK));
-    }
-
-    block_on(store.finish(id, Finish::Done, 0)).unwrap();
-    assert_eq!(
-        card(&ahead, &store.open_now().unwrap(), local(FRI, 15, 50)),
-        None
-    );
+/// What the app is told to do at `at`, somebody at the Mac and nothing in the way, with `up` on
+/// screen.
+fn said(s: &Setup, up: &[String], at: UtcDateTime) -> Said {
+    said_with(s, up, at, false)
 }
 
-/// AC-10, R-22: the Nudge job shows the card through the UI, with no sound or refresh. Spec 1291,
-/// section 5: it is up from then on, so neither another job nor a plan asks for it again.
+/// [`said`], with the choices of Later open or not.
+fn said_with(s: &Setup, up: &[String], at: UtcDateTime, choosing: bool) -> Said {
+    use hyperme_core::alerts::{Conditions, Input};
+    let conditions = Conditions {
+        choosing,
+        ..Conditions::default()
+    };
+    let (input, rules) = (Input::default(), DayRules::default());
+    (s.runner.alerts).say(up, conditions, input, &FixedClock(at), &rules)
+}
+
+/// The keys of the alert there should be at `at`, with none on screen; empty for none.
+fn alert_keys(s: &Setup, at: UtcDateTime) -> Vec<String> {
+    said(s, &[], at)
+        .alert
+        .map(|(_, up)| up.keys)
+        .unwrap_or_default()
+}
+
+/// AC-10, R-22: the card says what and when, with Join for a meeting's web link, which answers that
+/// meeting, and Open Today for a task. (Its words: `alert_speaker.rs` in hyperme-core.)
 #[test]
-fn the_nudge_job_shows_its_card() {
-    let store = store("nudge_job");
+fn an_alert_card_says_what_and_when() {
+    let store = store("alert_card");
     block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    let mut s = setup(store, local(FRI, 9, 0), Feeds::default(), false);
+    block_on((s.runner.syncer).sync("sync:google-calendar", &[], local(FRI, 9, 0))).unwrap();
+    block_on(s.runner.plan_alerts());
+
+    let (card, up) = said(&s, &[], local(FRI, 9, 58)).alert.unwrap();
+    assert_eq!(card.title, "Standup in 2 min");
+    assert_eq!(card.detail, "10:00–10:15");
+    assert_eq!(
+        (card.action.as_str(), card.link.as_deref()),
+        ("Join", Some("https://meet.example/abc"))
+    );
+    assert_eq!(up.joins.as_ref(), Some(&up.keys));
+    // Spec 1291 R-7: with no to-do there is no Later.
+    assert_eq!((card.later, up.todos), (None, vec![]));
+
+    let (card, up) = said(&s, &[], local(FRI, 15, 50)).alert.unwrap();
+    assert_eq!(card.title, "Send the numbers");
+    assert_eq!(card.detail, "Due at 16:00 · in 10 min");
+    assert_eq!(
+        (card.action.as_str(), card.link.as_deref()),
+        ("Open Today", Some(TODAY_LINK))
+    );
+    assert_eq!(up.joins, None);
+}
+
+/// Spec 1291 AC-20, AC-21 (R-7, R-20, R-24): Later names the to-do of its card; while its choices
+/// are open the card has them, with "At 16:00" as 0 on the alert ahead, which lets that moment go,
+/// and without it at the time itself.
+#[test]
+fn later_on_an_alert_has_its_choices_while_open() {
+    let store = store("alert_later");
+    let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
     store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
     let mut s = setup(store, local(FRI, 15, 50), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    let shown = |s: &Setup, at, open| {
+        let up = alert_keys(s, at);
+        let (card, up) = said_with(s, &up, at, open).alert.unwrap();
+        let later = card.later.unwrap();
+        assert_eq!((later.todos, up.todos), (vec![id], vec![id]));
+        let keys: Vec<u8> = later.choices.iter().map(|c| c.key).collect();
+        (keys, later.choices, up.ahead)
+    };
+    let ahead = local(FRI, 15, 50);
+    assert!(shown(&s, ahead, false).0.is_empty());
+    let (keys, choices, key) = shown(&s, ahead, true);
+    assert_eq!(keys, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(choices[0].label, "At 16:00");
+    assert_eq!(choices[2].at, "16:50");
+    let key = key.unwrap();
+    assert!(key.contains("ahead"), "{key}");
+    let on_time = local(FRI, 16, 0);
+    s.runner.clock = FixedClock(on_time);
+    block_on(s.runner.plan_alerts());
+    let (keys, _, key) = shown(&s, on_time, true);
+    assert_eq!((keys, key), (vec![1, 2, 3, 4, 5, 6], None));
+}
+
+/// Spec 1291, section 5 and AC-34: every plan and every moment that comes asks for the alert, with
+/// no sound or refresh, and the scheduler wakes for what is to come only.
+#[test]
+fn a_plan_and_a_moment_ask_for_the_alert() {
+    let store = store("alert_asks");
+    block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    let mut s = setup(store, local(FRI, 9, 0), Feeds::default(), false);
+    block_on((s.runner.syncer).sync("sync:google-calendar", &[], local(FRI, 9, 0))).unwrap();
     let nudges = block_on(s.runner.plan_alerts());
-    let at: Vec<_> = nudges.iter().map(|n| n.at).collect();
-    assert_eq!(at, [local(FRI, 15, 50), local(FRI, 16, 0)]);
-    for _ in 0..2 {
-        block_on(s.runner.run(&job(&nudges[0].id, JobKind::Nudge))).unwrap();
-        assert_eq!(s.ui.nudges.lock().unwrap().len(), 1);
-    }
-    assert_eq!(s.ui.nudges.lock().unwrap()[0].title, "Send the numbers");
-    assert_eq!(block_on(s.runner.plan_alerts()), nudges[1..]);
+    let mut at: Vec<_> = nudges.iter().map(|n| n.at).collect();
+    at.sort();
+    at.dedup();
+    assert_eq!(
+        at,
+        [
+            local(FRI, 9, 58),
+            // The meeting ends: its alert goes.
+            local(FRI, 10, 15),
+            local(FRI, 15, 50),
+            local(FRI, 16, 0)
+        ]
+    );
+    assert_eq!(*s.ui.alerts.lock().unwrap(), 1);
+    block_on(s.runner.run(&job(&nudges[0].id, JobKind::Nudge))).unwrap();
+    assert_eq!(*s.ui.alerts.lock().unwrap(), 2);
+    s.runner.clock = FixedClock(local(FRI, 16, 0));
+    assert!(block_on(s.runner.plan_alerts()).is_empty());
+    assert_eq!(alert_keys(&s, local(FRI, 16, 0)).len(), 1, "it still waits");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
     assert!(s.ui.cards.lock().unwrap().is_empty());
-    assert!(s.ui.gone.lock().unwrap().is_empty());
 }
 
 /// Spec 1291, AC-1 (R-2), and "costly failure": answered at the first, a to-do is silent at its
@@ -1128,21 +1206,20 @@ fn how_an_alert_left_decides_the_next() {
         block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
         store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
         let mut s = setup(store.clone(), local(FRI, 15, 51), Feeds::default(), false);
-        let first = block_on(s.runner.plan_alerts()).remove(0).id;
-        block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
+        block_on(s.runner.plan_alerts());
+        let first = alert_keys(&s, local(FRI, 15, 51));
+        assert_eq!(first.len(), 1);
         s.runner.alerts.left(&first, state, local(FRI, 15, 51));
-        // The scheduler's own list is still the older one.
-        block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
-        assert_eq!(
-            s.ui.nudges.lock().unwrap().len(),
-            1,
+        assert!(
+            alert_keys(&s, local(FRI, 15, 52)).is_empty(),
             "it never speaks again"
         );
         assert_eq!(block_on(s.runner.plan_alerts()).len(), left, "{state:?}");
         // After a restart too: it is written down.
         let mut again = setup(store, local(FRI, 15, 52), Feeds::default(), false);
+        block_on(again.runner.plan_alerts());
         assert_eq!(
-            block_on(again.runner.plan_alerts()).len(),
+            alert_keys(&again, local(FRI, 16, 0)).len(),
             left,
             "{state:?}"
         );
@@ -1159,8 +1236,9 @@ fn an_answer_survives_a_write_before_the_next_plan() {
         let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
         store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
         let mut s = setup(store.clone(), local(FRI, 15, 50), Feeds::default(), false);
-        let first = block_on(s.runner.plan_alerts()).remove(0).id;
-        block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
+        block_on(s.runner.plan_alerts());
+        let first = alert_keys(&s, local(FRI, 15, 50));
+        assert_eq!(first.len(), 1);
         s.runner
             .alerts
             .left(&first, State::Answered, local(FRI, 15, 51));
@@ -1188,51 +1266,53 @@ fn an_answer_survives_a_write_before_the_next_plan() {
             !open.iter().any(|n| n.id.starts_with(&task)),
             "{case}: {open:?}"
         );
+        assert!(alert_keys(&s, local(FRI, 16, 1)).is_empty(), "{case}");
     }
 }
 
-/// Spec 1291, slice 1 (review of PR 1326): a card held past its hour says when it was due as it
-/// rises, not "now"; one whose to-do was done has nothing to say.
+/// Spec 1291, AC-5 (R-16): a to-do done with its alert up takes the alert away, and nothing is left
+/// to come; undone, only its time is.
 #[test]
-fn a_held_alert_is_worded_as_it_rises() {
-    let store = store("alert_held");
-    let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
-    store.plan_alerts(&FixedClock(local(FRI, 15, 55))).unwrap();
-    let mut s = setup(store.clone(), local(FRI, 16, 0), Feeds::default(), false);
-    let key = block_on(s.runner.plan_alerts()).remove(0).id;
-    block_on(s.runner.run(&job(&key, JobKind::Nudge))).unwrap();
-    assert_eq!(s.ui.nudges.lock().unwrap()[0].detail, "Due at 16:00 · now");
-    let late = FixedClock(local(FRI, 17, 5));
-    assert_eq!(
-        s.runner.alerts.card(&key, &late).unwrap().detail,
-        "Due at 16:00"
-    );
-    block_on(store.finish(id, Finish::Done, 0)).unwrap();
-    block_on(s.runner.plan_alerts());
-    assert_eq!(s.runner.alerts.card(&key, &late), None);
-}
-
-/// Spec 1291, AC-5 (R-16): a to-do done with its card up takes the card away, once, and nothing
-/// is left to come; undone, only its time is.
-#[test]
-fn a_closed_todo_takes_its_card() {
+fn a_closed_todo_takes_its_alert() {
     let store = store("alert_gone");
     let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
     store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
     let mut s = setup(store.clone(), local(FRI, 15, 51), Feeds::default(), false);
-    let first = block_on(s.runner.plan_alerts()).remove(0).id;
-    block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
+    block_on(s.runner.plan_alerts());
+    let up = alert_keys(&s, local(FRI, 15, 51));
+    assert_eq!(up.len(), 1);
     block_on(store.finish(id, Finish::Done, 0)).unwrap();
-    for _ in 0..2 {
-        assert!(block_on(s.runner.plan_alerts()).is_empty());
-        assert_eq!(s.ui.gone.lock().unwrap().join(","), first);
-    }
+    assert!(block_on(s.runner.plan_alerts()).is_empty());
+    let now = said(&s, &up, local(FRI, 15, 51));
+    assert!(now.alert.is_none() && now.let_go.is_empty(), "{now:?}");
     block_on(store.reopen(id)).unwrap();
     let back = block_on(s.runner.plan_alerts());
     assert_eq!(
         back.iter().map(|n| n.at).collect::<Vec<_>>(),
         [local(FRI, 16, 0)]
     );
+}
+
+/// Spec 1291, AC-11 (R-9): opening Today writes down what the alert showed, once.
+#[test]
+fn a_look_at_today_is_written_down() {
+    let store = store("alert_looked");
+    block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+    let mut s = setup(store, local(FRI, 15, 51), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    assert!(
+        !s.runner.alerts.looked(local(FRI, 15, 51)),
+        "nothing was up"
+    );
+    let up = alert_keys(&s, local(FRI, 15, 51));
+    said(&s, &up, local(FRI, 15, 51));
+    // R-25: opened to ask when the to-do comes back, it lets nothing go; the next look does.
+    s.runner.alerts.asks_when();
+    assert!(!s.runner.alerts.looked(local(FRI, 15, 52)));
+    assert!(s.runner.alerts.looked(local(FRI, 15, 52)));
+    assert!(!s.runner.alerts.looked(local(FRI, 15, 52)));
+    assert!(alert_keys(&s, local(FRI, 15, 52)).is_empty());
 }
 
 /// Spec 1291, AC-5, "When something fails": with the store failing, an alert planned before still
@@ -1245,21 +1325,20 @@ fn alerts_rise_from_memory_while_the_store_fails() {
     let store = store("alert_memory");
     block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
     let mut s = setup(store.clone(), local(FRI, 9, 0), Feeds::default(), false);
-    assert_eq!(block_on(s.runner.plan_alerts()).len(), 2);
+    assert!(!block_on(s.runner.plan_alerts()).is_empty());
 
     store.rig_fail_calls(true);
     s.runner.clock = FixedClock(local(FRI, 15, 50));
-    let nudges = block_on(s.runner.plan_alerts());
-    assert_eq!(nudges.len(), 2, "planned from memory");
-    block_on(s.runner.run(&job(&nudges[0].id, JobKind::Nudge))).unwrap();
-    {
-        let shown = s.ui.nudges.lock().unwrap();
-        assert_eq!(shown[0].title, "Send the numbers");
-        assert_eq!(shown[0].detail, "Due at 16:00 · in 10 min");
-    }
+    assert!(
+        !block_on(s.runner.plan_alerts()).is_empty(),
+        "planned from memory"
+    );
+    let (card, up) = said(&s, &[], local(FRI, 15, 50)).alert.unwrap();
+    assert_eq!(card.title, "Send the numbers");
+    assert_eq!(card.detail, "Due at 16:00 · in 10 min");
     s.runner
         .alerts
-        .left(&nudges[0].id, State::Answered, local(FRI, 15, 51));
+        .left(&up.keys, State::Answered, local(FRI, 15, 51));
     assert!(block_on(s.runner.plan_alerts()).is_empty());
 
     // The store works again after the hour, and a write is the first to reach it (review of PR
@@ -2197,7 +2276,6 @@ fn every_row_carries_its_source() {
     .unwrap();
     let ship = later
         .iter()
-        .flat_map(|d| &d.lines)
         .find(|l| l.title == "Ship the release")
         .unwrap();
     assert_eq!(ship.source.label, "Linear", "Later's rows too");
@@ -2258,7 +2336,6 @@ fn an_issue_row_carries_its_page() {
     .unwrap();
     let row = later
         .iter()
-        .flat_map(|d| &d.lines)
         .find(|l| l.title == "Ship the release")
         .unwrap();
     assert_eq!(row.link.as_deref(), Some(ship), "Later's rows too");
@@ -2309,10 +2386,11 @@ fn dec(d: u8) -> Date {
     Date::from_calendar_date(2026, Month::December, d).unwrap()
 }
 
-/// #531 AC-3: Later's days from Friday 27 November: "Tomorrow", then weekday names for the rest
-/// of the coming week, then short dates; each day's rows are Home's task rows, a due time marked.
+/// #531 AC-3, and specs/1291-alerts AC-15 (R-30, R-31): below the line from Friday 27 November, the
+/// next to come back first, each with when at its end: "Tomorrow", then weekday names for the rest
+/// of the coming week, then short dates; one due that day at a time says so.
 #[test]
-fn later_days_are_labelled_tomorrow_weekdays_then_dates() {
+fn rows_below_the_line_say_when_they_come_back() {
     let store = store("later_labels");
     for (title, planned) in [
         ("A week on", dec(4)),
@@ -2339,29 +2417,21 @@ fn later_days_are_labelled_tomorrow_weekdays_then_dates() {
         &RowLabels::default(),
     ))
     .unwrap();
-    let days: Vec<(&str, &str)> = later
+    let rows: Vec<(&str, &str, String)> = later
         .iter()
-        .map(|d| (d.label.as_str(), d.day.as_str()))
+        .map(|l| {
+            let back = l.back.as_deref().unwrap();
+            (l.title.as_str(), back, l.marks.join(", "))
+        })
         .collect();
     assert_eq!(
-        days,
+        rows,
         [
-            ("Tomorrow", "2026-11-28"),
-            ("Sunday", "2026-11-29"),
-            ("Thursday", "2026-12-03"),
-            ("Fri 4 Dec", "2026-12-04"),
-        ]
-    );
-    let tomorrow: Vec<(&str, &[String])> = later[0]
-        .lines
-        .iter()
-        .map(|l| (l.title.as_str(), l.marks.as_slice()))
-        .collect();
-    assert_eq!(
-        tomorrow,
-        [
-            ("Dentist", &["by 10:00".to_owned()][..]),
-            ("Saturday's", &[][..])
+            ("Dentist", "Tomorrow", "by 10:00".to_owned()),
+            ("Saturday's", "Tomorrow", String::new()),
+            ("Sunday's", "Sunday", String::new()),
+            ("Six days on", "Thursday", String::new()),
+            ("A week on", "Fri 4 Dec", String::new()),
         ]
     );
 }
@@ -2390,9 +2460,9 @@ fn later_marks_deadlines_and_years() {
         &RowLabels::default(),
     ))
     .unwrap();
-    assert_eq!(later[0].lines[0].marks, ["by Fri 4 Dec"]);
-    assert_eq!(later[1].lines[0].marks, ["deadline"]);
-    assert_eq!(later[2].label, "Fri 8 Jan 2027");
+    assert_eq!(later[0].marks, ["by Fri 4 Dec"]);
+    assert_eq!(later[1].marks, ["deadline"]);
+    assert_eq!(later[2].back.as_deref(), Some("Fri 8 Jan 2027"));
 }
 
 /// #531 AC-2, the owner's case: at 00:25 on Saturday 28 the logical day is still Friday (Day
@@ -2414,8 +2484,8 @@ fn later_counts_today_from_day_start() {
     ))
     .unwrap();
     assert_eq!(later.len(), 1);
-    assert_eq!(later[0].label, "Tomorrow");
-    assert_eq!(later[0].lines[0].title, "Call the bank");
+    assert_eq!(later[0].back.as_deref(), Some("Tomorrow"));
+    assert_eq!(later[0].title, "Call the bank");
     let view = block_on(load_today(&store, &FixedClock(night), &rules, night)).unwrap();
     assert!(view.lines.is_empty());
 
@@ -2451,7 +2521,7 @@ fn a_waiting_later_task_is_marked_after_its_blocker() {
         &RowLabels::default(),
     ))
     .unwrap();
-    assert_eq!(later[0].lines[0].marks, ["after Call the insurance"]);
+    assert_eq!(later[0].marks, ["after Call the insurance"]);
 }
 
 /// Spec 1291, AC-16 to AC-18 (R-23, R-33, R-34): put off to 15:30, a to-do leaves Today for Later
@@ -2475,22 +2545,276 @@ fn a_put_off_todo_leaves_today_until_its_time() {
         let later = block_on(load_later(&store, &clock, &rules, now, &labels)).unwrap();
         (
             today.lines.into_iter().map(|l| l.title).collect::<Vec<_>>(),
-            later.into_iter().map(|d| d.day).collect::<Vec<_>>(),
+            later.into_iter().filter_map(|l| l.back).collect::<Vec<_>>(),
         )
     };
     let today = |titles: &[&str]| titles.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
     assert_eq!(
         lists(local(FRI, 15, 29)),
-        (today(&["Pay the bill"]), today(&["2026-11-27"]))
+        (today(&["Pay the bill"]), today(&["15:30"]))
     );
     assert_eq!(
         lists(local(FRI, 15, 30)),
         (today(&["Call the insurance", "Pay the bill"]), vec![])
     );
 
-    block_on(act(&store, id, Act::Tomorrow, day(FRI), ms(morning.0))).unwrap();
+    block_on(act(&store, id, Act::Move(day(28)), day(FRI), ms(morning.0))).unwrap();
     assert_eq!(block_on(store.task(id)).unwrap().unwrap().remind, None);
-    assert_eq!(lists(local(FRI, 15, 30)).1, ["2026-11-28"]);
+    assert_eq!(lists(local(FRI, 15, 30)).1, ["Tomorrow"]);
+}
+
+/// Specs/1291-alerts AC-12 (R-20, R-23, R-26): each choice shows its time and sets that one; ⌘Z puts
+/// the to-do back as it was, with the reminder, the day and the roll-overs it had, and takes the
+/// "moved" count back.
+#[test]
+fn each_choice_puts_off_and_undoes() {
+    let store = store("choices");
+    let rules = DayRules::default();
+    let now = local(THU, 15, 0);
+    let clock = FixedClock(now);
+    let mut rolled = task("Send the numbers", day(25), day(25));
+    rolled.due = Some(hyperme_core::tasks::Due {
+        date: day(THU),
+        time: Some(Time::from_hms(16, 0, 0).unwrap()),
+    });
+    let id = block_on(store.add(rolled)).unwrap();
+    block_on(store.roll_over(day(THU))).unwrap();
+    let read = || block_on(store.task(id)).unwrap().unwrap();
+    let before = read();
+    assert_eq!(before.rolled, 1);
+
+    let choices = remind_choices(now, &clock, &rules);
+    let shown: Vec<(u8, &str, &str)> = choices
+        .iter()
+        .map(|c| (c.key, c.label.as_str(), c.at.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (1, "In 30 minutes", "15:30"),
+            (2, "In 1 hour", "16:00"),
+            (3, "In 3 hours", "18:00"),
+            (4, "Tomorrow", "Fri 27, 09:00"),
+            (5, "Monday", "Mon 30, 09:00"),
+        ]
+    );
+    for (choice, (at, planned, moved)) in choices.iter().zip([
+        (local(THU, 15, 30), THU, 0),
+        (local(THU, 16, 0), THU, 0),
+        (local(THU, 18, 0), THU, 0),
+        (local(FRI, 9, 0), FRI, 1),
+        (local(30, 9, 0), 30, 1),
+    ]) {
+        let when = When::Choice(choice.key);
+        let back = block_on(put_off(&store, &[id], when, now, &clock, &rules)).unwrap();
+        let task = read();
+        assert_eq!(task.remind.unwrap().at, ms(at), "{}", choice.label);
+        assert_eq!((task.day, task.rolled), (Some(day(planned)), 0));
+        assert_eq!(task.due, before.due, "the due time never moves");
+        assert_eq!(store.day_log(day(THU)).unwrap().moved, moved);
+        block_on(put_back(&store, back)).unwrap();
+        assert_eq!(read(), before, "{}", choice.label);
+        assert_eq!(store.day_log(day(THU)).unwrap().moved, 0);
+    }
+    let six = When::Choice(PICK_A_TIME);
+    assert!(block_on(put_off(&store, &[id], six, now, &clock, &rules)).is_err());
+    assert_eq!(read(), before);
+}
+
+/// Specs/1291-alerts AC-21 (R-20): on an alert, "At 16:00" comes first as 0 when its one to-do is
+/// ahead of its time, 6 comes last, and the numbers between them never change.
+#[test]
+fn an_alerts_choices_keep_their_numbers() {
+    let now = local(THU, 15, 50);
+    let (clock, rules) = (FixedClock(now), DayRules::default());
+    let shown = |ahead: Option<&str>| {
+        alert_choices(ahead.map(str::to_owned), now, &clock, &rules)
+            .into_iter()
+            .map(|c| (c.key, c.label, c.at))
+            .collect::<Vec<_>>()
+    };
+    let plain = shown(None);
+    let keys: Vec<u8> = plain.iter().map(|(key, ..)| *key).collect();
+    assert_eq!(keys, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(plain[1], (2, "In 1 hour".to_owned(), "16:50".to_owned()));
+    assert_eq!(plain[5].1, "Pick a day and time");
+    let ahead = shown(Some("16:00"));
+    assert_eq!(ahead[0], (0, "At 16:00".to_owned(), String::new()));
+    assert_eq!(ahead[1..], plain[..]);
+}
+
+/// Specs/1291-alerts AC-22 (R-7, R-23): several are put off together, each with its own day kept or
+/// not, and one undo brings all of them back; with one changed since, none. One finished meanwhile
+/// is left out and the rest are put off.
+#[test]
+fn several_are_put_off_and_back_together() {
+    let store = store("several");
+    let rules = DayRules::default();
+    let now = local(THU, 15, 0);
+    let clock = FixedClock(now);
+    let mut undated = task("Call Ana", day(THU), day(THU));
+    undated.day = None;
+    let ids = [
+        block_on(store.add(undated)).unwrap(),
+        block_on(store.add(task("Send the budget", day(THU), day(THU)))).unwrap(),
+        block_on(store.add(task("Book the ferry", day(THU), day(THU)))).unwrap(),
+    ];
+    let read = || ids.map(|id| block_on(store.task(id)).unwrap().unwrap());
+    let off = |when| block_on(put_off(&store, &ids, when, now, &clock, &rules)).unwrap();
+    let moved = || store.day_log(day(THU)).unwrap().moved;
+    let before = read();
+
+    let back = off(When::Choice(4));
+    assert_eq!(
+        back.titles,
+        ["Call Ana", "Send the budget", "Book the ferry"]
+    );
+    assert!(back.to.as_deref().is_some_and(|to| to.ends_with("09:00")));
+    let put = read();
+    let friday = ms(local(FRI, 9, 0));
+    assert_eq!(put.each_ref().map(|t| t.remind.unwrap().at), [friday; 3]);
+    let days = put.each_ref().map(|t| t.day);
+    assert_eq!(days, [None, Some(day(FRI)), Some(day(FRI))]);
+    assert_eq!(moved(), 3);
+    block_on(put_back(&store, back)).unwrap();
+    assert_eq!((read(), moved()), (before, 0));
+
+    let back = off(When::Choice(2));
+    let rename = Act::Rename("Book the late ferry".into());
+    block_on(act(&store, ids[2], rename, day(THU), ms(now))).unwrap();
+    let edited = read();
+    assert_eq!(
+        block_on(put_back(&store, back)),
+        Err(hyperme_core::commands::task_actions::UndoError::EditedSince)
+    );
+    assert_eq!(read(), edited, "none of them");
+
+    block_on(act(&store, ids[0], Act::Done, day(THU), ms(now))).unwrap();
+    let back = off(When::Choice(3));
+    assert_eq!(back.titles, ["Send the budget", "Book the late ferry"]);
+
+    // The Done card an alert shows then: what and to when, with ⌘Z.
+    use crate::voice_commands::{Step, put_off_card};
+    let (step, card) = put_off_card(Ok(back));
+    assert_eq!(card.title, "Put off to 18:00");
+    assert_eq!(card.lines, ["Send the budget, Book the late f…"]);
+    assert_eq!(card.step, crate::pill::CommandStep::Done);
+    assert!(step.said().is_none() && matches!(step, Step::PutOff(_)));
+    let (step, card) = put_off_card(Err("The store is busy".to_owned()));
+    assert_eq!((card.title.as_str(), card.main), ("Not put off", None));
+    assert!(matches!(step, Step::Notice(None)));
+}
+
+/// Specs/1291-alerts AC-13 (R-21, R-22): the field takes words in English and Spanish and a day of
+/// the calendar; a time already past, and words with no time, are refused with their words and
+/// change nothing.
+#[test]
+fn typed_words_and_a_day_put_off() {
+    let store = store("typed_words");
+    let rules = DayRules::default();
+    let now = local(25, 10, 0);
+    let clock = FixedClock(now);
+    let id = block_on(store.add(task("Send the numbers", day(25), day(25)))).unwrap();
+    let read = || block_on(store.task(id)).unwrap().unwrap();
+    let words = |text: &str| When::Words(text.to_owned());
+    for (when, at) in [
+        (words("thursday"), local(THU, 9, 0)),
+        (words("jueves a las 5"), local(THU, 17, 0)),
+        (When::Day(day(FRI)), local(FRI, 9, 0)),
+    ] {
+        block_on(put_off(&store, &[id], when.clone(), now, &clock, &rules)).unwrap();
+        assert_eq!(read().remind.unwrap().at, ms(at), "{when:?}");
+    }
+    let kept = read();
+    for (when, why) in [
+        (words("today at 9"), PAST),
+        (When::Day(day(25)), PAST),
+        (words("the blue one"), NOT_A_TIME),
+        (words(""), NOT_A_TIME),
+    ] {
+        let refused = block_on(put_off(&store, &[id], when.clone(), now, &clock, &rules));
+        assert_eq!(refused, Err(why.to_owned()), "{when:?}");
+    }
+    assert_eq!(read(), kept);
+}
+
+/// Specs/1291-alerts AC-16 (R-31, R-33): Bring back now puts one planned for a later day first in
+/// today's list, with no alert; and it has an undo too, which a later edit refuses.
+#[test]
+fn bring_back_now_puts_it_first_in_today() {
+    let store = store("bring_back");
+    let rules = DayRules::default();
+    let now = local(THU, 15, 0);
+    let clock = FixedClock(now);
+    block_on(store.add(task("Pay the bill", day(THU), day(THU)))).unwrap();
+    let id = block_on(store.add(task("Book the room", day(FRI), day(THU)))).unwrap();
+    let read = || block_on(store.task(id)).unwrap().unwrap();
+    let before = read();
+    let bring = || block_on(put_off(&store, &[id], When::Now, now, &clock, &rules)).unwrap();
+
+    let back = bring();
+    let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+    let page = today_page(&view, &[], now, &clock, &RowLabels::default());
+    let lines: Vec<(&str, bool)> = page
+        .lines
+        .iter()
+        .map(|l| (l.title.as_str(), l.returned))
+        .collect();
+    assert_eq!(lines, [("Book the room", true), ("Pay the bill", false)]);
+    let rows = store.plan_alerts(&clock).unwrap().rows;
+    assert!(hyperme_core::alerts::next(&rows).is_empty(), "{rows:?}");
+    block_on(put_back(&store, back)).unwrap();
+    assert_eq!(read(), before);
+
+    let back = bring();
+    block_on(act(
+        &store,
+        id,
+        Act::Rename("Book the big room".into()),
+        day(THU),
+        ms(now),
+    ))
+    .unwrap();
+    let edited = read();
+    assert_eq!(
+        block_on(put_back(&store, back)),
+        Err(hyperme_core::commands::task_actions::UndoError::EditedSince)
+    );
+    assert_eq!(read(), edited);
+}
+
+/// Specs/1291-alerts AC-16 (R-33): both lists are read again when a reminder comes, once, also when
+/// its time passed with the Mac asleep and the plan on waking is the first to see it. Home is never
+/// told to start afresh for it: that would lose what is typed there and let the alert go.
+#[test]
+fn the_lists_are_read_again_when_a_todo_comes_back() {
+    for asleep in [false, true] {
+        let store = store(&format!("read_again_{asleep}"));
+        let at = local(FRI, 9, 0);
+        let id = block_on(store.add(task("Send the numbers", day(FRI), day(FRI)))).unwrap();
+        let mut s = setup(store.clone(), at, Feeds::default(), false);
+        let when = When::Choice(2);
+        block_on(put_off(
+            &store,
+            &[id],
+            when,
+            at,
+            &FixedClock(at),
+            &DayRules::default(),
+        ))
+        .unwrap();
+        block_on(s.runner.plan_alerts());
+        assert_eq!(*s.ui.came_back.lock().unwrap(), 0, "nothing came back yet");
+        s.runner.clock = FixedClock(local(FRI, 10, 0));
+        if asleep {
+            block_on(s.runner.plan_alerts());
+        } else {
+            block_on(s.runner.run(&job("nudge", JobKind::Nudge))).unwrap();
+        }
+        block_on(s.runner.plan_alerts());
+        assert_eq!(*s.ui.came_back.lock().unwrap(), 1, "asleep: {asleep}");
+        assert_eq!(*s.ui.refreshes.lock().unwrap(), 0, "asleep: {asleep}");
+    }
 }
 
 /// #531 AC-6: a Later row's actions are Today's: done counts in today's log and leaves Later,
@@ -2524,10 +2848,7 @@ fn later_rows_act_like_todays() {
         &RowLabels::default(),
     ))
     .unwrap();
-    let titles: Vec<&str> = later
-        .iter()
-        .flat_map(|d| d.lines.iter().map(|l| l.title.as_str()))
-        .collect();
+    let titles: Vec<&str> = later.iter().map(|l| l.title.as_str()).collect();
     assert_eq!(titles, ["Book the offsite room"]);
     let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
     assert_eq!(view.done_today, 1);
@@ -2884,4 +3205,22 @@ fn today_ends_at_the_next_day_start_in_the_offset_then() {
         next_day_start(&FixedClock(early), &DayRules::default(), early),
         Ok(ms(ends))
     );
+}
+
+/// Specs/1291-alerts AC-6 (R-9): only going to Today is a look that lets go of an alert; Home redrawn
+/// by a sync is not. The words are the page's (`TodayPage.svelte`).
+#[test]
+fn a_redraw_of_home_is_not_a_look_at_today() {
+    assert_eq!(page_look("today"), Some(PageLook::Opened));
+    assert_eq!(page_look("today-redrawn"), Some(PageLook::Redrawn));
+    assert_eq!(page_look("brief"), None);
+    let page = include_str!("../../../web/src/home/TodayPage.svelte");
+    assert!(page.contains("redrawn ? 'today-redrawn' : 'today'"));
+}
+
+/// Specs/1291-alerts AC-12: Home knows the undo that can never work by these words.
+#[test]
+fn home_knows_the_undo_that_can_never_work() {
+    let page = include_str!("../../../web/src/lib/remind.ts");
+    assert!(page.contains(&format!("'{CHANGED_SINCE}'")));
 }

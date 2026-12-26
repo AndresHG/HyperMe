@@ -680,6 +680,17 @@ pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
     view
 }
 
+/// Those of the to-dos' moments `keys` that the card drawn as `view` shows (spec 1291 R-12): on a
+/// short screen it drops the last ones, which keep their own alert, as one it only counts does.
+pub fn moments_shown(card: &MorningCard, view: &CardView, mut keys: Vec<String>) -> Vec<String> {
+    let shown = &card.top[..view.tasks.len().min(card.top.len())];
+    keys.retain(|key| {
+        let task = hyperme_core::alerts::task_of(key);
+        shown.iter().any(|line| Some(line.id) == task)
+    });
+    keys
+}
+
 /// The morning card's and the day answer's line while the mail pull is off because a tool is
 /// switched Off (issue #745, AC-3; words on card #794).
 pub const MAIL_OFF: &str = "Mail is not updating: check its tools in Settings";
@@ -713,8 +724,12 @@ fn base_view(card: &MorningCard) -> CardView {
         .iter()
         .map(|line| {
             let (mark, tone) = match (line.group, line.due) {
-                (Group::Due, Some(due)) if due.date < card.date => ("overdue".to_owned(), "due"),
-                (Group::Due, Some(due)) => (
+                // One that is back after it was put off keeps its due mark (specs/1291-alerts,
+                // R-23): as Home's row, nothing for a day still to come.
+                (Group::Due | Group::Back, Some(due)) if due.date < card.date => {
+                    ("overdue".to_owned(), "due")
+                }
+                (Group::Due | Group::Back, Some(due)) if due.date == card.date => (
                     due.time.map_or("due today".to_owned(), |t| {
                         format!("due {:02}:{:02}", t.hour(), t.minute())
                     }),
@@ -851,6 +866,34 @@ pub struct AlertView {
     /// Text the main button copies instead, for an edit that could not be pasted (spec 151,
     /// R-18, R-19).
     pub copy: Option<String>,
+    /// Later, on an alert with to-dos (specs/1291-alerts, R-24).
+    pub later: Option<LaterView>,
+}
+
+/// Later on an alert: the to-dos it puts off, and its choices while they are open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct LaterView {
+    /// The to-dos this card names: a click sends them back, so it never puts off another's.
+    pub todos: Vec<i64>,
+    /// Empty while closed.
+    pub choices: Vec<RemindChoice>,
+}
+
+/// One choice of "Remind me later" as a menu or an alert shows it (specs/1291-alerts, R-20).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct RemindChoice {
+    /// The digit that picks it: 1 to 5, and on an alert 0 and 6 too.
+    pub key: u8,
+    pub label: String,
+    /// When that is: "15:30", "Thu 24, 09:00". Empty for the two only an alert has.
+    pub at: String,
+}
+
+impl AlertView {
+    /// The choices of Later, while they are open.
+    pub fn choices(&self) -> &[RemindChoice] {
+        (self.later.as_ref()).map_or(&[], |later| later.choices.as_slice())
+    }
 }
 
 /// Lines a card's text takes at the callout size, at most [`EDIT_LINES`]: about 46 characters
@@ -877,6 +920,7 @@ pub fn edited_card(text: &str) -> Card {
         action: "Copy".to_owned(),
         link: None,
         copy: Some(text.to_owned()),
+        later: None,
     })
 }
 
@@ -898,7 +942,7 @@ fn thousands(n: u64) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum CommandStep {
-    /// Saved: Undo (⌘Z) for 5 seconds (R-13, R-15).
+    /// Saved: Undo (⌘Z) for 10 seconds (R-13, R-15).
     Done,
     /// Undone: Paste as text (↵) (R-15).
     Undone,
@@ -1395,7 +1439,7 @@ pub fn parked_draft(
 
 /// Whether `card`, taking a Draft's place, parks it quietly (spec 577 R-8e): he called it (an
 /// edit's text, a question's answer, the morning card); an alert he did not call plays the
-/// moment. Cards that rise on their own wait while a Draft shows, so they never park one.
+/// moment. Of the cards that rise on their own only the alert parks one (spec 1291 R-6).
 #[cfg(target_os = "macos")]
 pub fn parks_quietly(card: &Card) -> bool {
     !matches!(card, Card::Alert(alert) if alert.copy.is_none())
@@ -1504,6 +1548,8 @@ pub enum Kept {
     Message,
     /// The parked Draft.
     Draft,
+    /// An edit's text that gave its place to an alert (spec 1291 R-6).
+    Text,
     /// The running line of a deep draft (spec 507 R-45).
     Run,
     /// A waiting fallback notice.
@@ -1513,16 +1559,18 @@ pub enum Kept {
 /// The pick of `after_kept_panel`: nothing during a dictation; with the parked Draft's own
 /// "Writing a draft…" state on the panel (`parked_writing_shown`), only that Draft, in its place
 /// (spec 577 R-7c, A5); otherwise, with neither the sheet nor a card on the panel, a kept
-/// message, then the parked Draft, or the deep draft that runs (`run`), then a fallback notice
-/// ([`notice_waits`]). An empty panel
+/// message, then the parked Draft, then an edit's text an alert took the place of (`text`), then
+/// the deep draft that runs (`run`), then a fallback notice ([`notice_waits`]). An empty panel
 /// counts, so a Draft whose writing state a dictation's message replaced still rises (W1).
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 pub fn kept_pick(
     busy: bool,
     kind: Option<&str>,
     parked_writing_shown: bool,
     message: bool,
     parked: bool,
+    text: bool,
     run: bool,
     notice: bool,
 ) -> Option<Kept> {
@@ -1536,6 +1584,8 @@ pub fn kept_pick(
         Some(Kept::Message)
     } else if parked {
         Some(Kept::Draft)
+    } else if text {
+        Some(Kept::Text)
     } else if run {
         Some(Kept::Run)
     } else {
@@ -1556,7 +1606,8 @@ pub enum Freed {
 
 /// See [`Freed`]: with the sheet just ended and a card held, that card first, unless a Draft is
 /// parked; then, only when the panel was closed (`closed`, not a dictation's pill in its place),
-/// what a card kept, and failing that the held card. `None`: the panel rests.
+/// what a card kept, and failing that the held card. `None`: the panel rests. `message`: a
+/// dictation's, or an edit's text (spec 1291 R-6), which rises the same way.
 #[cfg(target_os = "macos")]
 #[allow(clippy::too_many_arguments)]
 pub fn panel_freed(
@@ -1576,7 +1627,7 @@ pub fn panel_freed(
     if !closed {
         return None;
     }
-    if kept_pick(busy, None, false, message, parked, run, notice).is_some() {
+    if kept_pick(busy, None, false, message, parked, false, run, notice).is_some() {
         Some(Freed::Kept)
     } else {
         rises.then_some(Freed::Held)
@@ -1602,6 +1653,46 @@ pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bo
             Some("card") => card.is_some_and(Card::sheet_frame),
             _ => false,
         }
+}
+
+/// What holds the alert's place (spec 1291 R-6), last touched `untouched` ago. `parked`: a Draft is
+/// parked already. `own`: how the card rose on its own, if it did; a morning card that did not is
+/// the answer to a question. A card that goes back into the dot by itself has not to give way: the
+/// alert rises when it goes. So does a done card, by its own clock (issue 1361): a dictation of two
+/// minutes over it must not cost its Undo. `text_waits`: an edit's text gave way already.
+#[cfg(target_os = "macos")]
+pub fn alert_place(
+    card: Option<&Card>,
+    own: Option<&OwnCard>,
+    parked: bool,
+    text_waits: bool,
+    untouched: std::time::Duration,
+) -> hyperme_core::alerts::Place {
+    use hyperme_core::alerts::Place;
+    let done = matches!(card, Some(Card::Command(view)) if view.step == CommandStep::Done);
+    match card {
+        None => Place::Free,
+        Some(_) if own.is_some_and(OwnCard::is_alert) => Place::Free,
+        Some(Card::Morning(_)) if own.is_some() => Place::Morning,
+        Some(Card::Command(view)) if view.sheet_frame => Place::Draft {
+            untouched,
+            // Nor does one of a Draft's other states, or a second Draft: only one is parked. A deep
+            // draft's run is a Draft that comes back by itself (spec 507 R-45), unless its question
+            // has the keyboard.
+            editing: match (&view.draft, view.working) {
+                (_, Some(Working::Deep)) => view.ask.as_ref().is_some_and(|ask| ask.held),
+                (draft, _) => parked || draft.as_ref().is_none_or(|draft| draft.editing),
+            },
+        },
+        Some(card) => Place::Card {
+            // Nor a second text: only one is kept.
+            untouched: if card.lingers() || done || (text_waits && card.is_text()) {
+                std::time::Duration::ZERO
+            } else {
+                untouched
+            },
+        },
+    }
 }
 
 /// The panel's frame for `card` with the native bubble at `place` (`None`: no bubble, so the
@@ -1742,7 +1833,7 @@ pub fn command_card_left(card: Option<&Card>, held: Option<u64>) -> bool {
     matches!(card, Some(Card::Command(_))) && held.is_none()
 }
 
-/// The command "Later" or Esc drops: the one held, but none when the key's card (`serial`) is no
+/// The command "Close" or Esc drops: the one held, but none when the key's card (`serial`) is no
 /// longer on screen, so a newer command card keeps its command (#545). `None`: a click, which
 /// answers the card on screen.
 #[cfg(target_os = "macos")]
@@ -1784,6 +1875,33 @@ pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
     matches!(card, Some(Card::Command(view)) if view.serial == serial)
 }
 
+/// Where the done card `serial` is (issue 1361). Its clock follows the card and not the command, so
+/// no way of ending the command leaves the card up for ever.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoneCard {
+    /// On the panel, with its Undo.
+    Up,
+    /// On the panel, its command over: an Undo under way, or a next card that could not show.
+    LeftBehind,
+    /// Not on the panel, whatever is.
+    Gone,
+}
+
+#[cfg(target_os = "macos")]
+impl DoneCard {
+    /// `card` is what the panel shows, `current` the command that waits for an answer.
+    pub fn of(card: Option<&Card>, current: Option<u64>, serial: u64) -> Self {
+        if !shows_command(card, serial) {
+            Self::Gone
+        } else if current == Some(serial) {
+            Self::Up
+        } else {
+            Self::LeftBehind
+        }
+    }
+}
+
 /// What a key on a card does.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1814,6 +1932,12 @@ pub enum CardAnswer {
     Pick(u8),
     /// ⌘K on a draft's card: its actions (spec 381 R-18).
     CommandMore,
+    /// ⌘K on an alert with to-dos: the choices of Later (spec 1291 R-24).
+    Later,
+    /// A digit of those choices.
+    PutOff(u8),
+    /// Esc from them: back to the alert.
+    LaterBack,
     /// Esc on the question card of this number (spec 507 R-27a).
     AskEsc(u64),
 }
@@ -1949,44 +2073,144 @@ pub struct OwnCard {
     /// elsewhere (a connector's OK is a waiting item) or it has no place in the sheet (a failed
     /// job, which Settings shows).
     pub missed: Option<hyperme_core::waiting_mark::WaitingKind>,
-    /// Unix ms after which a held card no longer rises: a meeting nudge once the meeting began.
-    pub until_ms: Option<i64>,
-    /// The key of the alert this card is (`hyperme_core::alerts`, spec 1291): how it leaves is
-    /// written down under it. `None` for the other cards that rise on their own.
-    pub alert: Option<String>,
+    /// What the alert is about (spec 1291), and the to-dos the morning card is the alert of
+    /// (R-12). `None` for the other cards that rise on their own.
+    pub alert: Option<AlertUp>,
+    /// It is back after an alert took its place: it holds no keys (spec 1291 R-6).
+    pub back: bool,
 }
 
+/// The alert on screen (`hyperme_core::alerts`, spec 1291). It is never held, and leaves no mark
+/// of its own: its moments stay open until they are answered or let go.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AlertUp {
+    /// The moments it shows. Esc, Close and Open Today answer them all (R-7).
+    pub keys: Vec<String>,
+    /// The moments Join answers; `None` when the main button is Open Today, and empty once it was
+    /// pressed, so a second press joins nothing.
+    pub joins: Option<Vec<String>>,
+    /// It holds no keys (R-13).
+    pub clicks: bool,
+    /// The to-dos Later puts off; empty once it did, so a second press puts off nothing.
+    pub todos: Vec<i64>,
+    /// The moment "At 16:00" lets go, when Later offers it (R-20).
+    pub ahead: Option<String>,
+    /// Since when the choices of Later are open (R-24).
+    pub choosing: Option<std::time::Instant>,
+}
+
+/// The choices of Later close by themselves after this long (spec 1291 R-24).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const CHOOSING_FOR: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The longest between the two presses of a double click, as macOS has it by default.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl AlertUp {
+    /// The to-dos a press of Later is about: those it shows now and, for a click, only those the
+    /// card that was clicked `named` (R-7).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn later(&self, named: Option<&[i64]>) -> Vec<i64> {
+        let mut todos = self.todos.clone();
+        todos.retain(|id| named.is_none_or(|named| named.contains(id)));
+        todos
+    }
+
+    /// The choices of Later opened so short ago that a click on one is the second of a double click
+    /// on Later. A key means what it says at once.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn just_opened(&self, now: std::time::Instant) -> bool {
+        self.choosing
+            .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_CLICK)
+    }
+
+    /// How much longer the choices of Later stay open; `None` when they are closed.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn choosing_left(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        CHOOSING_FOR
+            .checked_sub(now.saturating_duration_since(self.choosing?))
+            .filter(|left| !left.is_zero())
+    }
+}
+
+/// Whether the alert on screen, `on`, keeps the keys it has when it is drawn again as `new`;
+/// `holding`: it has them now. They are held anew when ↵ would do something else, so a press meant
+/// for what was there does not act (spec 1291 R-9), and when the choices of Later open. When they
+/// close, or Later comes or goes, only if the user has typed nothing since (R-24).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn alert_keeps_keys(on: &AlertView, new: &AlertView, holding: bool) -> bool {
+    let (was, is) = (!on.choices().is_empty(), !new.choices().is_empty());
+    let same = was == is && on.later.is_some() == new.later.is_some();
+    let opens = is && !was;
+    (&on.action, &on.link) == (&new.action, &new.link) && !opens && (same || !holding)
+}
+
+/// The mark a moment leaves when it waits unseen or was let go: a to-do or a meeting has one,
+/// whichever of its moments it is.
+pub fn alert_mark(key: &str) -> (String, hyperme_core::waiting_mark::WaitingKind) {
+    use hyperme_core::waiting_mark::WaitingKind;
+    let kind = match hyperme_core::alerts::task_of(key) {
+        Some(_) => WaitingKind::Task,
+        None => WaitingKind::Meeting,
+    };
+    (format!("card:{}", hyperme_core::alerts::about(key)), kind)
+}
+
+/// The key of the alert of a to-do or a meeting ([`OwnCard::moments`]).
+const MOMENTS: &str = "card:moments";
+
 impl OwnCard {
-    /// The morning card: its items are in Today.
-    pub fn morning() -> Self {
+    /// The morning card: its items are in Today. `moments`: the to-dos' moments it is the alert of
+    /// (spec 1291 R-12). It takes clicks until `runtime::say_alert` has looked who is there.
+    pub fn morning(moments: Vec<String>) -> Self {
         OwnCard {
             key: "card:morning".to_owned(),
             missed: Some(hyperme_core::waiting_mark::WaitingKind::Task),
-            until_ms: None,
-            alert: None,
+            alert: (!moments.is_empty()).then(|| AlertUp {
+                keys: moments,
+                clicks: true,
+                ..AlertUp::default()
+            }),
+            back: false,
         }
     }
 
-    /// A nudge by its alert's key (`hyperme_core::alerts`): `meeting:<start ms>:…` until the
-    /// meeting begins, `task:<id>:…` a due task, whose two alerts leave one mark.
-    pub fn nudge(id: &str) -> Self {
-        use hyperme_core::waiting_mark::WaitingKind;
-        let start = id
-            .strip_prefix("meeting:")
-            .map(|rest| rest.split(':').next()?.parse::<i64>().ok());
-        OwnCard {
-            key: match hyperme_core::alerts::task_of(id) {
-                Some(task) => format!("card:task:{task}"),
-                None => format!("card:{id}"),
-            },
-            missed: Some(if start.is_some() {
-                WaitingKind::Meeting
-            } else {
-                WaitingKind::Task
-            }),
-            until_ms: start.flatten(),
-            alert: Some(id.to_owned()),
+    /// The morning card on screen, or held, is drawn again as `new`: it stays the alert only of the
+    /// to-dos that one is about, and the others' moments, still open, wait (spec 1291 R-12). By the
+    /// to-do, whose moment may have become its next.
+    pub fn redrawn(&mut self, new: &OwnCard) {
+        use hyperme_core::alerts::task_of;
+        let still = |key: &String| {
+            let mut keys = new.alert.iter().flat_map(|up| &up.keys);
+            keys.any(|k| task_of(k) == task_of(key))
+        };
+        if let Some(up) = &mut self.alert {
+            up.keys.retain(still);
         }
+        self.alert.take_if(|up| up.keys.is_empty());
+    }
+
+    /// The alert of a to-do or a meeting.
+    pub fn moments(up: AlertUp) -> Self {
+        OwnCard {
+            key: MOMENTS.to_owned(),
+            missed: None,
+            alert: Some(up),
+            back: false,
+        }
+    }
+
+    /// Whether it is the alert of a to-do or a meeting, and not a card that stands for one.
+    pub fn is_alert(&self) -> bool {
+        self.key == MOMENTS
+    }
+
+    /// Whether it is an alert that names a meeting: the morning card waits for it (spec 1291 R-12).
+    pub fn names_a_meeting(&self) -> bool {
+        use hyperme_core::alerts::task_of;
+        let mut keys = self.alert.iter().flat_map(|up| &up.keys);
+        self.is_alert() && keys.any(|key| task_of(key).is_none())
     }
 
     /// The alert that a job failed twice (spec 92, R-36), or that a connector needs an OK
@@ -1995,15 +2219,9 @@ impl OwnCard {
         OwnCard {
             key: format!("card:{key}"),
             missed: None,
-            until_ms: None,
             alert: None,
+            back: false,
         }
-    }
-
-    /// Whether a held card's moment has not passed at `now_ms` (a meeting nudge before the
-    /// meeting begins).
-    pub fn applies(&self, now_ms: i64) -> bool {
-        self.until_ms.is_none_or(|until| now_ms < until)
     }
 
     /// The connector's account and server a "Needs your OK" alert is about.
@@ -2013,23 +2231,21 @@ impl OwnCard {
 }
 
 /// R-53 (review of PR 535): which held card rises when the sheet closes: the newest that still
-/// applies. Its moment has not passed, its mark still waits (`missed`: a look at Today ends it,
+/// applies. Its mark still waits (`missed`: a look at Today ends it,
 /// its item then shown), and a connector's alert only while `needs_ok` still lists its account
 /// and server. The others stay as their marks.
 pub fn held_rises<C>(
     held: Vec<(C, OwnCard)>,
-    now_ms: i64,
     missed: impl Fn(&str) -> bool,
     needs_ok: impl Fn(&str) -> bool,
 ) -> Option<(C, OwnCard)> {
-    held.into_iter().rev().find(|(_, own)| {
-        own.applies(now_ms)
-            && match (own.missed, own.needs_ok()) {
-                (Some(_), _) => missed(&own.key),
-                (None, Some(server)) => needs_ok(server),
-                (None, None) => true,
-            }
-    })
+    held.into_iter()
+        .rev()
+        .find(|(_, own)| match (own.missed, own.needs_ok()) {
+            (Some(_), _) => missed(&own.key),
+            (None, Some(server)) => needs_ok(server),
+            (None, None) => true,
+        })
 }
 
 /// Whether a card may show now: an update only over a card of its kind still on screen, and
@@ -2062,6 +2278,15 @@ impl Card {
     pub fn keys(&self, now_ms: u64) -> Vec<hyperme_platform::card_keys::CardKey> {
         use hyperme_platform::card_keys::CardKey;
         match self {
+            // Spec 1291 R-24: the digits only while the choices are open, and a click then closes
+            // them. ⌘K stays the card's, so one held down is not typing.
+            Card::Alert(alert) if !alert.choices().is_empty() => (alert.choices().iter())
+                .map(|choice| CardKey::Digit(choice.key))
+                .chain([CardKey::Escape, CardKey::CmdK, CardKey::Click])
+                .collect(),
+            Card::Alert(alert) if alert.later.is_some() => {
+                vec![CardKey::Return, CardKey::CmdK, CardKey::Escape]
+            }
             Card::Morning(_) | Card::Alert(_) => vec![CardKey::Return, CardKey::Escape],
             Card::Answer(_) => vec![
                 CardKey::Return,
@@ -2132,16 +2357,23 @@ impl Card {
         matches!(self, Card::Command(view) if view.sheet_frame)
     }
 
+    /// Whether the card holds an edit's text ([`edited_card`]).
+    #[cfg(target_os = "macos")]
+    pub fn is_text(&self) -> bool {
+        matches!(self, Card::Alert(alert) if alert.copy.is_some())
+    }
+
     /// Whether the card goes back into the dot after [`Card::linger_ms`] unanswered: not an
     /// edit's text (spec 151, review of PR 324), a draft's Edit form (spec 381), nor a Draft's
     /// preview or its writing and saving states, which hold text he would lose (spec 577 R-14).
     /// The other draft panel states (read first, saved, failed, drafts off, nothing saved) keep
-    /// the linger.
+    /// the linger. A done card has its own time (issue 1361).
     #[cfg(target_os = "macos")]
     pub fn lingers(&self) -> bool {
         match self {
             Card::Alert(alert) => alert.copy.is_none(),
             Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing) => false,
+            Card::Command(view) if view.step == CommandStep::Done => false,
             Card::Command(view) => {
                 !(view.sheet_frame && (view.draft.is_some() || view.working.is_some()))
             }
@@ -2177,6 +2409,12 @@ impl Card {
             (Card::Answer(_), CardKey::CmdReturn) => Some(CardAnswer::PasteAnswer),
             (Card::Answer(_), CardKey::CmdO) => Some(CardAnswer::OpenChat),
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
+            (Card::Alert(alert), key) if !alert.choices().is_empty() => match key {
+                CardKey::Digit(n) => Some(CardAnswer::PutOff(n)),
+                CardKey::Escape => Some(CardAnswer::LaterBack),
+                _ => None,
+            },
+            (Card::Alert(_), CardKey::CmdK) => Some(CardAnswer::Later),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
             (Card::Command(CommandView { ask: Some(ask), .. }), _) => {
@@ -2222,9 +2460,14 @@ impl Card {
                     + text_lines(&alert.detail) as f64 * CARD_LINE
                     + CARD_KEYS,
             ),
-            Card::Alert(_) => (
+            // Spec 1291 R-10: a meeting's times, and the rest under "Also".
+            Card::Alert(alert) => (
                 CARD_WIDTH,
-                2.0 * CARD_PAD + CARD_TITLE + CARD_LINE + CARD_KEYS,
+                2.0 * CARD_PAD
+                    + CARD_TITLE
+                    + alert.detail.lines().count().max(1) as f64 * CARD_LINE
+                    + alert.choices().len() as f64 * CARD_ROW
+                    + CARD_KEYS,
             ),
             // One size while it streams, so the panel never jumps (R-2): four lines and "More".
             Card::Answer(_) => (
@@ -2327,6 +2570,7 @@ pub fn fallback_notice(config: &Config, role: Role, commands: &ResolvedTask) -> 
         action: "Open".to_owned(),
         link: Some(format!("hyperme://settings/providers/{}", role.section())),
         copy: None,
+        later: None,
     })
 }
 
@@ -2368,6 +2612,7 @@ pub fn limit_notice(config: &Config, notice: hyperme_core::fallback::LimitNotice
             Role::Cleanup.section()
         )),
         copy: None,
+        later: None,
     })
 }
 
@@ -2901,6 +3146,7 @@ mod tests {
             action: "Fix".into(),
             link: None,
             copy: None,
+            later: None,
         });
         assert_eq!(answer_leaves(Some(&alert), true), None);
     }
@@ -2916,6 +3162,7 @@ mod tests {
             action: "Fix".into(),
             link: None,
             copy: None,
+            later: None,
         });
         assert_eq!(
             answer_replaced(Some(&answer(7, false)), &alert),
@@ -3403,6 +3650,36 @@ mod level_tests {
         );
     }
 
+    /// Specs/1291-alerts AC-17 (R-23): a to-do that is back after its due time says so on the
+    /// card, as in Home; one due another day says nothing.
+    #[test]
+    fn a_todo_that_is_back_keeps_its_due_mark() {
+        let due = |date| {
+            Some(Due {
+                date,
+                time: Some(Time::from_hms(10, 0, 0).unwrap()),
+            })
+        };
+        let mut c = card();
+        c.top = vec![
+            line("Send the report", Group::Back, due(c.date), 0),
+            line(
+                "Pay the rent",
+                Group::Back,
+                due(c.date.previous_day().unwrap()),
+                0,
+            ),
+            line(
+                "Book the room",
+                Group::Back,
+                due(c.date.next_day().unwrap()),
+                0,
+            ),
+        ];
+        let marks: Vec<String> = morning_view(&c).tasks.into_iter().map(|t| t.mark).collect();
+        assert_eq!(marks, ["due 10:00", "overdue", ""]);
+    }
+
     /// Spec 271, AC-4 (R-6; spec 92, R-20): "what's on today?" shows the same content as the
     /// morning card, titled for any hour, and the thread keeps it as plain lines.
     #[test]
@@ -3833,6 +4110,7 @@ mod level_tests {
             action: "Fix".into(),
             link: Some("hyperme://settings/connectors/google:personal".into()),
             copy: None,
+            later: None,
         });
         assert_eq!(
             alert.size(),
@@ -4026,6 +4304,11 @@ mod mail_card_tests {
 
         let tiny = morning_view_in(&card(), Some(100.0));
         assert_eq!(tiny.tasks.len(), 3);
+        // Spec 1291 R-12: it is the alert of the to-dos it shows, not of the fourth, nor of one it
+        // only counts.
+        let key = |id| format!("task:{id}:on-time:2026-12-02T09:00");
+        let waiting = [3, 4, 9].map(key).to_vec();
+        assert_eq!(super::moments_shown(&card(), &tiny, waiting), [key(3)]);
         assert_eq!(tiny.todos_more.as_deref(), Some("6 more"));
         let part = tiny.mail_part.as_ref().unwrap();
         assert_eq!(part.rows.len(), 3);
@@ -4363,6 +4646,7 @@ mod draft_card_tests {
             action: "Open".into(),
             link: None,
             copy: None,
+            later: None,
         });
         assert!(!focus_after(Some(&card_view), Some(&morning)));
         assert!(!focus_after(Some(&card_view), None));
@@ -4613,6 +4897,7 @@ mod draft_card_tests {
             action: "Fix".into(),
             link: None,
             copy: None,
+            later: None,
         });
         assert!(!parks_quietly(&alert));
     }
@@ -4796,6 +5081,37 @@ mod draft_card_tests {
         assert!(ticket().lingers());
     }
 
+    /// Issue 1361 AC-6 and AC-1: a done card's clock never takes another card for its own, one that
+    /// rose at that moment included, and still knows its card once the command is over.
+    #[test]
+    fn ac6_1361_a_done_cards_clock_follows_only_its_own_card() {
+        let mut view = view_of(ticket());
+        view.step = CommandStep::Done;
+        view.serial = 7;
+        let done = Card::Command(view.clone());
+        assert!(!done.lingers(), "its own time, not the linger's");
+        assert_eq!(DoneCard::of(Some(&done), Some(7), 7), DoneCard::Up);
+        for over in [None, Some(8)] {
+            assert_eq!(DoneCard::of(Some(&done), over, 7), DoneCard::LeftBehind);
+        }
+
+        view.serial = 8;
+        let next = Card::Command(view);
+        let alert = Card::Alert(AlertView {
+            title: "Due now".to_owned(),
+            detail: "Call Ana".to_owned(),
+            action: "Open Today".to_owned(),
+            link: None,
+            copy: None,
+            later: None,
+        });
+        for other in [Some(&next), Some(&alert), None] {
+            for current in [None, Some(7), Some(8)] {
+                assert_eq!(DoneCard::of(other, current, 7), DoneCard::Gone);
+            }
+        }
+    }
+
     /// Spec 577 AC-6 (R-7c, R-7d, R-7e): a Draft that finishes during a dictation, or with
     /// another card or the sheet on the panel, is parked and marked restored; over its own
     /// writing state with no dictation it shows.
@@ -4836,41 +5152,31 @@ mod draft_card_tests {
     /// panel the usual order holds, the Draft included.
     #[test]
     fn ac6_577_the_parked_draft_replaces_its_own_writing_state() {
+        let all = |busy, kind, writing, message, parked| {
+            kept_pick(busy, kind, writing, message, parked, true, true, true)
+        };
+        let card = Some("card");
+        assert_eq!(all(false, card, true, true, true), Some(Kept::Draft));
+        assert_eq!(all(true, card, true, true, true), None);
+        assert_eq!(all(false, card, false, true, true), None);
+        assert_eq!(all(false, Some("sheet"), false, true, true), None);
+        assert_eq!(all(false, None, false, true, true), Some(Kept::Message));
+        assert_eq!(all(false, None, false, false, true), Some(Kept::Draft));
+        // Spec 1291 R-6: an edit's text, before a deep draft's run.
+        assert_eq!(all(false, None, false, false, false), Some(Kept::Text));
         assert_eq!(
-            kept_pick(false, Some("card"), true, true, true, false, true),
-            Some(Kept::Draft)
-        );
-        assert_eq!(
-            kept_pick(true, Some("card"), true, true, true, false, true),
-            None
-        );
-        assert_eq!(
-            kept_pick(false, Some("card"), false, true, true, false, true),
-            None
-        );
-        assert_eq!(
-            kept_pick(false, Some("sheet"), false, true, true, false, true),
-            None
-        );
-        assert_eq!(
-            kept_pick(false, None, false, true, true, false, true),
-            Some(Kept::Message)
-        );
-        assert_eq!(
-            kept_pick(false, None, false, false, true, false, true),
-            Some(Kept::Draft)
-        );
-        assert_eq!(
-            kept_pick(false, None, false, false, false, false, true),
+            kept_pick(false, None, false, false, false, false, false, true),
             Some(Kept::Notice)
         );
         assert_eq!(
-            kept_pick(false, None, false, false, false, false, false),
+            kept_pick(false, None, false, false, false, false, false, false),
             None
         );
         // Spec 507 AC-63 (R-45): a deep draft's running line comes back once the panel is free, after
         // a message, and never over the sheet, a card or a dictation.
-        let run = |busy, kind, message| kept_pick(busy, kind, false, message, false, true, true);
+        let run = |busy, kind, message| {
+            kept_pick(busy, kind, false, message, false, false, true, true)
+        };
         assert_eq!(run(false, None, false), Some(Kept::Run));
         assert_eq!(run(false, None, true), Some(Kept::Message));
         assert_eq!(run(false, Some("card"), false), None);
@@ -4919,6 +5225,64 @@ mod draft_card_tests {
         assert!(!holds_rising(None, None, false));
     }
 
+    /// Spec 1291 AC-11 (R-6), costly failure: what gives way to an alert is an edit's text and a
+    /// Draft's preview, by how long they were left alone; an Edit form, a Draft's other states and
+    /// a second Draft never, and a card that goes by itself waits its time.
+    #[test]
+    fn what_gives_way_to_an_alert() {
+        use hyperme_core::alerts::Place;
+        let untouched = std::time::Duration::from_secs(150);
+        let place = |card: &Card, parked| alert_place(Some(card), None, parked, false, untouched);
+        let draft = |editing| Place::Draft { untouched, editing };
+        assert_eq!(alert_place(None, None, true, true, untouched), Place::Free);
+        let text = edited_card("Dear all");
+        assert_eq!(place(&text, false), Place::Card { untouched });
+        let own = OwnCard::moments(AlertUp {
+            keys: vec!["task:7:on-time:2026-11-27T16:00".to_owned()],
+            ..AlertUp::default()
+        });
+        assert_eq!(
+            alert_place(Some(&text), Some(&own), false, true, untouched),
+            Place::Free
+        );
+        assert_eq!(place(&card(true, "Hi"), false), draft(false));
+        assert_eq!(place(&card(true, "Hi"), true), draft(true));
+        let mut form = view_of(card(true, "Hi"));
+        draft_edit(&mut form);
+        assert_eq!(place(&Card::Command(form), false), draft(true));
+        for state in [crate::mail_draft::writing(), crate::mail_draft::saving()] {
+            assert_eq!(place(&Card::Command(state), false), draft(true));
+        }
+        // A deep draft's run can last 20 minutes: a meeting to join passes it (spec 507 R-45).
+        let mut run = crate::mail_draft::writing();
+        run.working = Some(Working::Deep);
+        assert_eq!(place(&Card::Command(run.clone()), false), draft(false));
+        for held in [false, true] {
+            run.ask = Some(Box::new(AskView {
+                id: 1,
+                held,
+                question: None,
+                call: None,
+                servers: None,
+            }));
+            assert_eq!(place(&Card::Command(run.clone()), false), draft(held));
+        }
+        let lingers = Place::Card {
+            untouched: std::time::Duration::ZERO,
+        };
+        assert_eq!(place(&ticket(), false), lingers);
+        let mut done = view_of(ticket());
+        done.step = CommandStep::Done;
+        assert_eq!(place(&Card::Command(done), false), lingers);
+        // A second text while the first waits under the alert: it would take its place there.
+        assert_eq!(
+            alert_place(Some(&text), None, false, true, untouched),
+            lingers
+        );
+        let answer = answer_card(1, "When?", AnswerState::Streaming("On".into()));
+        assert_eq!(place(&answer, false), lingers);
+    }
+
     /// Spec 577 AC-6 (R-7c): the writing state is told from the saving state by the view, never
     /// by its words.
     #[test]
@@ -4938,61 +5302,208 @@ mod own_card_tests {
 
     use super::OwnCard;
 
-    /// Spec 391, AC-14, R-31, R-53: a meeting nudge leaves a meeting mark and rises after the
-    /// sheet closes only before the meeting begins; a task nudge and the morning card leave a
-    /// task mark and always apply; an alert leaves none.
+    /// Spec 391, AC-14, R-31, R-53: the morning card leaves a task mark, an alert that something
+    /// failed none. Spec 1291: a moment leaves one for its to-do, or for its meeting.
     #[test]
     fn cards_that_rise_on_their_own_and_what_they_leave() {
-        let meeting = OwnCard::nudge("meeting:1000:join:google:work:e1");
-        assert_eq!(meeting.key, "card:meeting:1000:join:google:work:e1");
-        assert_eq!(meeting.missed, Some(WaitingKind::Meeting));
-        assert!(meeting.applies(999));
-        assert!(!meeting.applies(1000), "the meeting has begun");
-        let task = OwnCard::nudge("task:7:on-time:2026-11-27T16:00");
-        let ahead = OwnCard::nudge("task:7:ahead:2026-11-27T16:00");
-        assert_eq!(task.key, "card:task:7");
-        assert_eq!(ahead.key, task.key, "a to-do leaves one mark (spec 1291)");
-        assert_ne!(ahead.alert, task.alert);
-        assert_eq!(task.missed, Some(WaitingKind::Task));
-        assert!(task.applies(i64::MAX));
-        let morning = OwnCard::morning();
-        assert_eq!(morning.missed, Some(WaitingKind::Task));
-        assert!(morning.applies(i64::MAX));
-        let failed = OwnCard::alert("job:sync");
-        assert_eq!(failed.missed, None);
-        assert!(failed.applies(0));
-        assert_eq!((failed.alert, morning.alert), (None, None));
+        use super::alert_mark;
+        assert_eq!(OwnCard::morning(Vec::new()).missed, Some(WaitingKind::Task));
+        assert_eq!(OwnCard::alert("job:sync").missed, None);
+        let up = super::AlertUp {
+            keys: vec!["meeting:1000:join:google:work:e1".to_owned()],
+            ..super::AlertUp::default()
+        };
+        let own = OwnCard::moments(up.clone());
+        assert!(own.is_alert() && own.names_a_meeting());
+        assert_eq!((own.missed, own.alert), (None, Some(up)));
+        // R-12: the morning card is an alert only of the to-dos that wait, and never names a
+        // meeting.
+        assert_eq!(OwnCard::morning(Vec::new()).alert, None);
+        let to_do = "task:7:on-time:2026-11-27T16:00".to_owned();
+        let own = OwnCard::morning(vec![to_do.clone()]);
+        assert!(!own.is_alert() && !own.names_a_meeting());
+        assert_eq!(
+            own.alert.map(|up| (up.keys, up.clicks)),
+            Some((vec![to_do], true))
+        );
+        // Drawn again without a to-do, it is no longer its alert; with none left, an ordinary card.
+        let key = |id, moment| format!("task:{id}:{moment}:2026-11-27T16:00");
+        let mut own = OwnCard::morning(vec![key(7, "ahead"), key(8, "on-time")]);
+        own.redrawn(&OwnCard::morning(vec![
+            key(7, "on-time"),
+            key(9, "on-time"),
+        ]));
+        assert_eq!(own.alert.as_ref().unwrap().keys, [key(7, "ahead")]);
+        own.redrawn(&OwnCard::morning(Vec::new()));
+        assert_eq!(own.alert, None);
+        for moment in ["join", "calendar:30"] {
+            assert_eq!(
+                alert_mark(&format!("meeting:1000:{moment}:google:work:e1")),
+                (
+                    "card:meeting:1000:google:work:e1".to_owned(),
+                    WaitingKind::Meeting
+                )
+            );
+        }
+        for moment in ["ahead", "on-time", "reminder"] {
+            let key = format!("task:7:{moment}:2026-11-27T16:00");
+            assert_eq!(
+                alert_mark(&key),
+                ("card:task:7".to_owned(), WaitingKind::Task)
+            );
+        }
     }
 
-    /// Spec 391, R-53 (review of PR 535): the newest held card that still applies rises; a
-    /// meeting whose start has passed, a card whose mark a look at Today ended, and a
-    /// connector's alert once the connector no longer needs its OK do not.
+    /// Spec 391, R-53 (review of PR 535): the newest held card that still applies rises; a card
+    /// whose mark a look at Today ended, and a connector's alert once the connector no longer needs
+    /// its OK, do not.
     #[test]
     fn the_newest_held_card_that_still_applies_rises() {
         use super::held_rises;
         let held = |cards: &[OwnCard]| -> Vec<(usize, OwnCard)> {
             cards.iter().cloned().enumerate().collect()
         };
-        let morning = OwnCard::morning();
-        let meeting = OwnCard::nudge("meeting:1000:join:google:work:e1");
-        let ok = OwnCard::alert("needs-ok:google:work:gmail");
+        let cards = [
+            OwnCard::morning(Vec::new()),
+            OwnCard::alert("needs-ok:google:work:gmail"),
+        ];
         let all = |_: &str| true;
-        let cards = [morning.clone(), meeting.clone(), ok.clone()];
-        let rises = held_rises(held(&cards), 0, all, all).map(|(i, _)| i);
-        assert_eq!(rises, Some(2), "the newest");
+        let rises = held_rises(held(&cards), all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(1), "the newest");
         let answered = |s: &str| s != "google:work:gmail";
-        let rises = held_rises(held(&cards), 0, all, answered).map(|(i, _)| i);
-        assert_eq!(rises, Some(1), "the OK was given in the sheet");
-        let rises = held_rises(held(&cards[..2]), 1000, all, all).map(|(i, _)| i);
-        assert_eq!(rises, Some(0), "the meeting has begun");
+        let rises = held_rises(held(&cards), all, answered).map(|(i, _)| i);
+        assert_eq!(rises, Some(0), "the OK was given in the sheet");
         let seen = |_: &str| false;
-        assert_eq!(
-            held_rises(held(&cards[..2]), 0, seen, all),
-            None,
-            "Today was seen"
-        );
-        assert!(held_rises::<usize>(Vec::new(), 0, all, all).is_none());
+        assert_eq!(held_rises(held(&cards[..1]), seen, all), None, "seen");
+        assert!(held_rises::<usize>(Vec::new(), all, all).is_none());
     }
+
+    /// Spec 1291 R-10: an alert with an "Also" line is one line taller.
+    #[test]
+    fn an_alert_is_as_tall_as_its_lines() {
+        let card = |detail: &str| {
+            super::Card::Alert(super::AlertView {
+                title: "Weekly planning in 2 min".into(),
+                detail: detail.into(),
+                action: "Join".into(),
+                link: None,
+                copy: None,
+                later: None,
+            })
+            .size()
+            .1
+        };
+        let one = card("10:00–10:30");
+        assert_eq!(card("10:00–10:30\nAlso: Call Ana") - one, super::CARD_LINE);
+    }
+
+    fn alert(todos: &[i64], choices: &[u8]) -> super::AlertView {
+        let choices = (choices.iter())
+            .map(|key| super::RemindChoice {
+                key: *key,
+                label: "In 1 hour".into(),
+                at: "16:50".into(),
+            })
+            .collect();
+        super::AlertView {
+            title: "Send the numbers".into(),
+            detail: "Due at 16:00 · in 10 min".into(),
+            action: "Open Today".into(),
+            link: None,
+            copy: None,
+            later: (!todos.is_empty()).then(|| super::LaterView {
+                todos: todos.to_vec(),
+                choices,
+            }),
+        }
+    }
+
+    /// Spec 1291 AC-20 (R-7, R-24): ⌘K opens Later, only on an alert with to-dos; the digits are the
+    /// card's only while the choices are open, those it offers and no other, and then ↵ does nothing
+    /// and Esc goes back; each choice is a row.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn later_takes_its_digits_only_while_open() {
+        use super::{CARD_ROW, Card, CardAnswer};
+        use hyperme_platform::card_keys::CardKey;
+        let card = |todos: &[i64], choices: &[u8]| Card::Alert(alert(todos, choices));
+        let meeting = card(&[], &[]);
+        assert_eq!(meeting.keys(0), [CardKey::Return, CardKey::Escape]);
+        let closed = card(&[7], &[]);
+        assert_eq!(
+            closed.keys(0),
+            [CardKey::Return, CardKey::CmdK, CardKey::Escape]
+        );
+        assert_eq!(closed.answer(CardKey::CmdK, 0), Some(CardAnswer::Later));
+        assert_eq!(closed.answer(CardKey::Escape, 0), Some(CardAnswer::Dismiss));
+        assert_eq!(closed.answer(CardKey::Digit(2), 0), None);
+
+        let open = card(&[7], &[0, 2]);
+        assert_eq!(
+            open.keys(0),
+            [
+                CardKey::Digit(0),
+                CardKey::Digit(2),
+                CardKey::Escape,
+                CardKey::CmdK,
+                CardKey::Click
+            ]
+        );
+        for (key, answer) in [
+            (CardKey::Digit(0), Some(CardAnswer::PutOff(0))),
+            (CardKey::Digit(2), Some(CardAnswer::PutOff(2))),
+            (CardKey::Escape, Some(CardAnswer::LaterBack)),
+            (CardKey::Return, None),
+            (CardKey::CmdK, None),
+            (CardKey::Click, None),
+        ] {
+            assert_eq!(open.answer(key, 0), answer, "{key:?}");
+        }
+        assert_eq!(open.size().1 - closed.size().1, 2.0 * CARD_ROW);
+    }
+
+    /// Spec 1291 AC-20, AC-22 (R-7, R-24), and "costly failure": a click puts off only to-dos its own
+    /// card named and the alert still has; the choices are open for 15 seconds.
+    #[test]
+    fn a_press_of_later_is_about_the_card_that_was_pressed() {
+        let now = std::time::Instant::now();
+        let up = super::AlertUp {
+            todos: vec![7, 8],
+            choosing: Some(now),
+            ..super::AlertUp::default()
+        };
+        assert_eq!(up.later(None), [7, 8], "a key of this very card");
+        assert_eq!(up.later(Some(&[8, 9])), [8]);
+        assert!(up.later(Some(&[9])).is_empty());
+        let left = |ms| up.choosing_left(now + std::time::Duration::from_millis(ms));
+        assert_eq!(left(5_000), Some(std::time::Duration::from_secs(10)));
+        assert_eq!((left(15_000), left(60_000)), (None, None));
+        assert_eq!(super::AlertUp::default().choosing_left(now), None);
+        let just = |ms| up.just_opened(now + std::time::Duration::from_millis(ms));
+        assert!(just(0) && just(499) && !just(500), "a double click");
+        assert!(!super::AlertUp::default().just_opened(now), "closed");
+    }
+
+    /// Spec 1291 AC-20 (R-9, R-24): the keys are held anew when ↵ would do something else and when
+    /// the choices open; when they close, only if the user typed nothing since.
+    #[test]
+    fn when_an_alert_holds_its_keys_anew() {
+        use super::alert_keeps_keys as keeps;
+        let (closed, open) = (alert(&[7], &[]), alert(&[7], &[1, 2]));
+        for holding in [true, false] {
+            assert!(keeps(&closed, &closed, holding) && keeps(&open, &open, holding));
+            assert!(!keeps(&closed, &open, holding), "opened");
+            let join = super::AlertView {
+                action: "Join".into(),
+                ..closed.clone()
+            };
+            assert!(!keeps(&closed, &join, holding), "↵ joins now");
+        }
+        assert!(!keeps(&open, &closed, true), "Esc, or 15 seconds");
+        assert!(keeps(&open, &closed, false), "a letter: it takes clicks");
+        assert!(!keeps(&closed, &alert(&[], &[]), true), "no Later any more");
+    }
+
     /// #707, AC-2 and AC-3: a stream closes, and its note lands on, only the card it showed last
     /// (the panel's generation then), and closes it only while it still waits for its answer:
     /// never a newer answer's card, nor a finished one.

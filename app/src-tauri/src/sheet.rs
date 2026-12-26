@@ -337,7 +337,8 @@ pub fn sheet_close(app: AppHandle) {
     crate::runtime::close_sheet(&app, crate::sheet_panel::Close::Page);
 }
 
-/// The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26).
+/// The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). The same
+/// for a card, a key in it too, which gives way to an alert after them (spec 1291 R-6).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_touched(app: AppHandle) {

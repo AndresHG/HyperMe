@@ -427,7 +427,9 @@ Settings) and does not rewrite it.
   **[23 Dec, slice 6]** A card of a deep task that leaves by itself, or that another card replaces, leaves the quick draft parked, never
   lost; after a failure or "no reply needed" the draft then carries the reason in a line, since the card may have gone unread. A dictation
   that is running when the start card is due ends that start: a card then says that it did not start, and closing it gives the quick draft back. Cards that
-  rise on their own wait while the run's line is on screen, as they do for a parked Draft. With drafts turned off (R-46) nothing comes back.
+  rise on their own wait while the run's line is on screen, as they do for a parked Draft. **[25 Dec, default he may veto]** So, as for a parked
+  Draft, a meeting's time to join passes it once it was left alone for two minutes (spec 1291 R-6), and it is back after it: the run goes on, and a
+  question keeps what was typed. With drafts turned off (R-46) nothing comes back.
   While HyperMe looks at Claude Code for the start card, or again after Retry, the quick draft counts as the one open Draft too. The line
   with the reason is read whole: it wraps, and the key hints go below it (amends spec 577, answer 9, "one line").
 - **R-46 [22 Dec].** Turning email drafts off, or removing the account, during a run stops it as Esc does

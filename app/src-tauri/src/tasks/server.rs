@@ -27,6 +27,7 @@ pub fn failed_alert(
             action: "Fix".to_owned(),
             link: None,
             copy: None,
+            later: None,
         };
     };
     let what = server
@@ -51,6 +52,7 @@ pub fn failed_alert(
         action: "Fix".to_owned(),
         link: Some(link),
         copy: None,
+        later: None,
     }
 }
 
@@ -596,6 +598,7 @@ pub fn needs_ok_alert(
         action: "Review".to_owned(),
         link: Some(hyperme_core::connector_settings::link_for(account)),
         copy: None,
+        later: None,
     }
 }
 

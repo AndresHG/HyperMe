@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // What is typed for the question on the card, kept while an alert or another card has its place:
+  // text the user typed is never lost (spec 1291 R-6).
+  let typed = { to: '', text: '' };
+</script>
+
 <script lang="ts">
   // The question card (spec 507, R-23 to R-27a): what a deep task's agent asks while it waits, or
   // HyperMe itself before a project's tool servers start (R-65), in the middle of the draft panel. The page only tells which key or button it got; what that does is
@@ -23,14 +29,14 @@
 
   const press = (press: AskPress) => commands.deepAskPress(ask.id, press);
 
-  // Another question begins with an empty field, and at its top.
+  // Another question begins with an empty field, and at its top; the same one, back, with its words.
   let textFor = '';
   let focused = false;
   $effect(() => {
     const now = `${ask.id} ${question?.at ?? 0}`;
     if (textFor !== now) {
       textFor = now;
-      text = '';
+      text = typed.to === now ? typed.text : '';
       box?.scrollTo(0, 0);
       focused = false;
     }
@@ -38,6 +44,10 @@
     // leaves the keyboard nowhere in WebKit: then it comes back here.
     if (ask.held && !(focused && document.activeElement instanceof HTMLButtonElement)) focus();
     focused = ask.held;
+  });
+  // After the one above, which says whose words these are.
+  $effect(() => {
+    typed = { to: textFor, text };
   });
   // A question's field, or a tool's card itself, so the arrow keys scroll it.
   const focus = () => (field ?? box)?.focus({ preventScroll: true });

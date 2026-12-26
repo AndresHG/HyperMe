@@ -238,8 +238,8 @@ pub fn discards_words(step: &Step) -> bool {
     matches!(step, Step::Done { .. })
 }
 
-/// A step the runtime let go of (Esc, the card went, a new dictation, the done card's five
-/// seconds ran out): a done step ends as done or confirmed, with its Undo value, and its words'
+/// A step the runtime let go of (Esc, the card went, a new dictation, the done card's time
+/// ran out): a done step ends as done or confirmed, with its Undo value, and its words'
 /// History row goes; an undone one ends undone and keeps the row; any other ends dropped and
 /// keeps it.
 pub fn dropped(app: &AppHandle, step: Step) {
@@ -315,7 +315,8 @@ fn let_go(ends: &impl Ends, step: Step) {
         Step::Notice(_)
         | Step::Fix { .. }
         | Step::Mail { said: None, .. }
-        | Step::Event { said: None, .. } => {}
+        | Step::Event { said: None, .. }
+        | Step::PutOff(_) => {}
     }
 }
 
@@ -340,7 +341,7 @@ pub enum Step {
     Confirm { plan: Plan, said: Said },
     /// A ticket's preview: ↵ makes it, Esc drops it (R-13, R-16).
     Ticket { plan: TicketPlan, said: Said },
-    /// Saved: ⌘Z undoes it for 5 seconds (R-13, R-15). `confirmed`: after ↵ or a pick.
+    /// Saved: ⌘Z undoes it for 10 seconds (R-13, R-15). `confirmed`: after ↵ or a pick.
     Done {
         undo: Option<Undo>,
         said: Said,
@@ -372,6 +373,9 @@ pub enum Step {
         step: crate::event_card::Step,
         said: Option<Said>,
     },
+    /// Later on an alert put its to-dos off: ⌘Z brings them back for 10 seconds. No command, so
+    /// nothing was said and nothing ends (specs/1291-alerts, R-23).
+    PutOff(crate::tasks::PutBack),
 }
 
 impl Step {
@@ -400,6 +404,7 @@ impl Step {
             | Step::Fix { words: said, .. }
             | Step::Mail { said, .. }
             | Step::Event { said, .. } => said.as_ref(),
+            Step::PutOff(_) => None,
         }
     }
 }
@@ -418,9 +423,6 @@ pub(crate) fn unkept(said: Option<&Said>) -> Option<Said> {
 pub(crate) fn words_unkept(said: &Said) -> bool {
     unkept(Some(said)).is_some()
 }
-
-/// How long the done card offers ⌘Z (spec 92, T-3).
-pub const UNDO_FOR: Duration = Duration::from_secs(5);
 
 /// A command being worked out: if the engine drops it before it is decided (Esc on the pill,
 /// or the engine's backstop), it still ends, dropped, in one command log row (review of PR
@@ -1720,6 +1722,13 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         } => Some(undo_done(app, undo, said, confirmed).await),
         Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
         Step::Event { step, said } => crate::event_card::main(app, step, said).await,
+        Step::PutOff(back) => match crate::tasks::put_back_now(app, back).await {
+            Ok(()) => {
+                crate::tasks::today_moved(app);
+                None
+            }
+            Err(why) => Some(notice_for(None, "Not undone", &why)),
+        },
         Step::Unclear { command, said } => {
             try_again(app, command, said, "Trying again\u{2026}", "Tried again").await
         }
@@ -2423,6 +2432,19 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         write: None,
     };
     (Step::Unclear { command, said }, view)
+}
+
+/// The card after a choice of Later on an alert: what was put off and to when, with ⌘Z, or why not
+/// (specs/1291-alerts, R-23).
+pub(crate) fn put_off_card(put: Result<crate::tasks::PutBack, String>) -> (Step, CommandView) {
+    match put {
+        Ok(back) => {
+            let title = format!("Put off to {}", back.to.as_deref().unwrap_or_default());
+            let card = done_card(&title, vec![hyperme_core::alerts::names(&back.titles)]);
+            (Step::PutOff(back), card)
+        }
+        Err(why) => notice_for(None, "Not put off", &why),
+    }
 }
 
 fn done_card(title: &str, lines: Vec<String>) -> CommandView {
@@ -3630,7 +3652,7 @@ mod tests {
     }
 
     /// Review of PR 365 (AC-13): every way the runtime lets go of a card (Esc, a new dictation
-    /// taking its place, the busy card parked, the done card's five seconds) goes through
+    /// taking its place, the busy card parked, the end of the done card's time) goes through
     /// `dropped`, and each step ends in exactly one row with its outcome; a notice's command
     /// had already ended, so it adds none, nor does a parked card dropped later.
     #[test]
