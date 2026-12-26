@@ -1120,8 +1120,9 @@ mod mac {
     use time::UtcDateTime;
 
     use super::{
-        Asked, Kept, MeetingListed, MeetingPage, MeetingSettings, NotesButton, Place, Runner,
-        as_begun, blocked, listed, page, said, same_button, settings, to_do, why,
+        Asked, Kept, MeetingListed, MeetingPage, MeetingSettings, MeetingWaiting, NotesButton,
+        Place, Runner, as_begun, blocked, listed, page, said, same_button, settings, to_do,
+        waiting, why,
     };
 
     pub(super) struct Meetings {

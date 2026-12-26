@@ -1325,6 +1325,7 @@ mod tests {
                 line(15, &["due 16:00"]),
             ],
             later: Vec::new(),
+            from_meetings: 0,
             done_today: 3,
         };
         let list = build(&src, &HashSet::new());
@@ -1369,6 +1370,7 @@ mod tests {
             ],
             lines: vec![line(12, &["new", "overdue"]), gh, linear, gone, mail(14)],
             later: Vec::new(),
+            from_meetings: 0,
             done_today: 0,
         };
         let list = build(&src, &HashSet::new());
@@ -1431,6 +1433,7 @@ mod tests {
             waiting: vec![wait("waiting:dictionary", WaitFrom::Dictionary)],
             lines: (1..=11).map(|i| line(i, &[])).collect(),
             later: Vec::new(),
+            from_meetings: 0,
             done_today: 0,
         };
         let list = build(&src, &HashSet::new());
@@ -1519,6 +1522,7 @@ mod tests {
             waiting: vec![wait("waiting:dictionary", WaitFrom::Dictionary)],
             lines: vec![line(12, &[]), mail(14)],
             later: Vec::new(),
+            from_meetings: 0,
             done_today: 0,
         };
         let mut todo = Todo::default();
@@ -1660,6 +1664,7 @@ mod tests {
             waiting: vec![wait("waiting:dictionary", WaitFrom::Dictionary)],
             lines: vec![line(12, &[]), mail(14)],
             later: Vec::new(),
+            from_meetings: 0,
             done_today: 0,
         };
         let mut todo = Todo::default();
