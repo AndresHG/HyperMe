@@ -902,6 +902,20 @@ fn which_join() {
     }
 }
 
+/// R-10: with nothing to join, the next meeting to start comes first, not the one that starts at this
+/// very moment nor the last one; the rest by their start.
+#[test]
+fn the_next_to_start_comes_first() {
+    let meetings = [
+        meeting("now", at(11, 50)),
+        meeting("next", at(11, 51)),
+        meeting("last", at(11, 52)),
+    ];
+    let rows = plan(&[], &[], &meetings, at(9, 0), &Madrid);
+    let shown = alert(&rows, &[], &meetings, at(11, 50));
+    assert_eq!(meeting_ids(&shown), ["next", "now", "last"]);
+}
+
 /// R-10 (review of PR 1341): what is named first does not change by itself as a time comes.
 #[test]
 fn the_names_keep_their_order() {
