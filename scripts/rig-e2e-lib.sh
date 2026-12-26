@@ -4738,6 +4738,10 @@ undo_despite() {
   fi
   speech_hold off
 }
+# morning_comes <day>: the user is back, and the app has that day's morning card, which it notes just
+# before the card rises. So a late card is a red, never a green that proves nothing.
+morning_comes() { presence unlocked && until_n 2 morning_noted "$1"; }
+morning_noted() { [ "$(task_db "SELECT count(*) FROM day_log WHERE day = '$1' AND morning_at IS NOT NULL")" = 1 ]; }
 # #1583 AC-1, AC-3, with history off, where the words are gone for good once Undo is: a to-do's alert
 # that falls due in those 3 s, and then the morning card, each wait; Undo gives the words back.
 undo_outlasts_what_rises() {
@@ -4762,7 +4766,7 @@ undo_outlasts_what_rises() {
     if [ -z "$why" ] && ! alert_go "${day:-0}"; then why="the clock did not move to the next workday"; fi
   fi
   if [ -z "$why" ]; then
-    undo_despite "Good morning" presence unlocked
+    undo_despite "Good morning" morning_comes "$(date -r "$day" +%F)"
     why=$fault
   fi
   clear_pill

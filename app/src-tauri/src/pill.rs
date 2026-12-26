@@ -5236,6 +5236,8 @@ mod draft_card_tests {
         let Change::Show(notice) = change_for(&Status::CancelledKept { id: 7 }) else {
             panic!("the notice shows");
         };
+        // What holds the alerts of to-dos and meetings (`runtime::alert_conditions`).
+        assert!(notice.kind != "card" && notice.hide_after_ms.is_some());
         let kind = Some(notice.kind);
         assert!(holds_rising(kind, None, false));
         let draft = view_of(card(true, "Hi"));

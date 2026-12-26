@@ -42,7 +42,7 @@ EARS form. "The app" is HyperMe running on macOS.
   audio, say "Cancelled · Undo" in the pill for 3 s, and on a click there give the dictation back
   as Retry does (R-31); not used, it stays in History as cancelled, with Retry
   ([#1486](https://github.com/AndresHG/hyperme/issues/1486), owner, 25 December 2026). Until that
-  notice is over, no alert, card that rises by itself or finished draft takes its place: it waits, and
+  notice is over, no alert, card that rises by itself, command's card or finished draft takes its place: it waits, and
   shows after ([#1583](https://github.com/AndresHG/HyperMe/issues/1583)). While
   recording, on a short hold, and with the command key, the dictation is deleted.
 - R-7. If a dictation reaches the maximum length (default 300 s), the app shall stop recording

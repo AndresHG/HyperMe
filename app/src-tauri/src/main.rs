@@ -1626,6 +1626,29 @@ mod tests {
         assert!(idle.contains("rise_held_when_free(&app)"));
     }
 
+    /// #1583, its wiring: a command's card that comes while Undo is offered, one that waited for
+    /// the cancelled dictation included, waits too, and shows before what else the notice held.
+    #[test]
+    fn a_commands_card_waits_until_undo_is_over() {
+        let runtime = include_str!("runtime.rs");
+        let arm = body(runtime, "fn arm_command_card(");
+        let waits = arm.find("|v| v.undo.is_some()").expect("Undo is asked");
+        assert!(arm.find("if shared.busy").unwrap() < waits);
+        assert!(waits < arm.find("command.arm(step)").unwrap());
+        assert!(arm[waits..].contains("command_pending.replace((step, Some(view)))"));
+        let after = body(runtime, "fn command_after_undo(");
+        let dictating = after.find("if shared.busy").expect("a dictation");
+        assert!(dictating < after.find("command_pending.take()").unwrap());
+        for (closes, then) in [
+            ("fn hide_as(", "pill::panel_freed("),
+            ("fn settle_when(", "rise_held_when_free(app)"),
+        ] {
+            let closes = body(runtime, closes);
+            let first = closes.find("command_after_undo(app)").expect("it shows");
+            assert!(first < closes.find(then).unwrap());
+        }
+    }
+
     /// Spec 577 AC-14 (R-15c): closing "Writing a draft…" cancels its write and drops a result
     /// already parked behind it.
     #[test]

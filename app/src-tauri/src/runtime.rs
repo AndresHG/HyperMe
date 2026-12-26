@@ -3839,6 +3839,16 @@ fn arm_command_card(
             }
             return;
         }
+        if shared.view.as_ref().is_some_and(|v| v.undo.is_some()) {
+            // #1583: nor does an earlier command's card take the place of Undo; it shows once the
+            // notice is over ([`command_after_undo`]). A newer one takes this one's place.
+            let earlier = shared.command_pending.replace((step, Some(view)));
+            drop(shared);
+            if let Some((step, _)) = earlier {
+                crate::voice_commands::dropped(app, step);
+            }
+            return;
+        }
         // A draft being edited is parked, not dropped (issue 561, Q-3), and so is one armed to
         // come back but not shown yet (spec 577 R-8a); read before `arm` changes the current
         // command.
@@ -3869,6 +3879,23 @@ fn arm_command_card(
     if done {
         watch_done_card(app, serial);
     }
+}
+
+/// Shows the command's card that waited for a cancelled dictation's Undo (#1583), once no
+/// dictation runs; the engine's idle shows it when one does. Returns whether one waited.
+fn command_after_undo(app: &AppHandle) -> bool {
+    let waited = {
+        let mut shared = lock(app);
+        if shared.busy {
+            return false;
+        }
+        shared.command_pending.take()
+    };
+    let Some((step, card)) = waited else {
+        return false;
+    };
+    begin_command(app, step, card);
+    true
 }
 
 /// The time of the done card `serial`, just shown (issue 1361): one wake a second while it is up,
@@ -4440,7 +4467,7 @@ fn settle_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) {
         // At rest on the bead (no native bubble), what waited rises over it (second review of
         // PR 568); emptying the panel lets it rise in `hide_as`.
         Change::Show(view) => {
-            if show_when(app, view, may).is_some() {
+            if show_when(app, view, may).is_some() && !command_after_undo(app) {
                 after_kept_panel(app);
                 rise_held_when_free(app);
             }
@@ -4530,6 +4557,9 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         place(app, geometry::PILL_SIZE.0);
     }
     sync_panel(app);
+    if command_after_undo(app) {
+        return true;
+    }
     // Last, so nothing above hides the card it shows (review of PR 535). Issue 561: what waited
     // for the sheet or a card a dictation left on screen (its message, a parked draft, a
     // fallback notice) rises once the panel is empty for good; a card held while the sheet was
@@ -5641,7 +5671,9 @@ pub fn pill_clicked(app: AppHandle) {
                 shared.busy = true;
             }
         }
-        settle_when(&app, |shared| shared.view.as_ref().is_some_and(|v| v.undo == Some(id)));
+        settle_when(&app, |shared| {
+            shared.view.as_ref().is_some_and(|v| v.undo == Some(id))
+        });
         return;
     }
     settle(&app);
