@@ -589,7 +589,7 @@ export const commands = {
 	 *  The user's own open items that wait, of the newest meeting first (R-36). None while Meetings is
 	 *  off.
 	 */
-	meetingsWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingWaiting[]>("meetings_waiting", {}, options),
+	meetingsWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingWaiting[]>("meetings_waiting", undefined, options),
 	/**  Takes a line away; `meetings_put_back` undoes it. `false` when it no longer waits. */
 	meetingsRemove: (item: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_remove", { item }, options),
 	/**  Undoes `meetings_remove`. `false` when the line was not removed. */
