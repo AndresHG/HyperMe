@@ -622,6 +622,7 @@ only_red "AC-1 R-3 is red for a nightly with no run" R-3
 real_list() {
   fresh
   cp "$root/scripts/nightly-jobs.txt" "$R/scripts/nightly-jobs.txt"
+  run_at 10 success > "$FIX/runs-let-go.yml.json"
 }
 real_list
 echo "[]" > "$FIX/runs-live.yml.json"

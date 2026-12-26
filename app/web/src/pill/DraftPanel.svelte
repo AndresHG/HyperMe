@@ -8,6 +8,9 @@
   import { onMount } from 'svelte';
   import { commands, on, type Card } from '../lib/ipc';
   import Button from '../lib/ui/Button.svelte';
+  import AskCard from './AskCard.svelte';
+  import Marked from './Marked.svelte';
+  import { pieces } from './pieces';
 
   type Command = Extract<Card, { kind: 'command' }>;
   // `keys`: `held` while the panel answers to its keys (R-10, R-12a), else click-only.
@@ -15,6 +18,29 @@
   const draft = $derived(card.draft ?? null);
   const editing = $derived(Boolean(draft?.editing));
   const working = $derived(card.working != null);
+  // Spec 507: a deep draft's run. Its lines change while it lives, and its button stops it.
+  const deep = $derived(card.working === 'deep');
+  // Its agent asks something (R-23, R-24): the question card in the middle, with its own keys.
+  const ask = $derived(card.ask ?? null);
+  let answer = $state('');
+  // Without one, none of the questions of this ask gets an answer.
+  const noAnswer = $derived((ask?.question?.of ?? 1) > 1 ? 'Answer none' : 'No answer');
+  const askHint = $derived.by(() => {
+    if (!ask) return '';
+    // Spec 507 R-65: before anything of the project's starts, Esc starts nothing.
+    if (ask.servers) {
+      const { may_allow: may, seen } = ask.servers;
+      if (!ask.held) return [`Click to answer${may ? ', then A allows' : ''}`, keys === 'held' && 'esc Cancel'].filter(Boolean).join(' · ');
+      return [may && (seen ? 'A Allow and start' : 'Scroll down for A'), '↵ Without them', 'esc Cancel'].filter(Boolean).join(' · ');
+    }
+    const no = ask.call ? 'Refuse' : noAnswer;
+    // What the user does next to allow a call, before and after the click that gives the card the keyboard.
+    const [then, now] = !ask.call?.may_allow ? ['', ''] : ask.call.cut ? [', then ⌘K shows all', '⌘K Show all'] : ask.call.seen ? [', then A allows once', 'Press A to allow once'] : [', then scroll to the end', 'Scroll to the end, then A allows once'];
+    if (!ask.held) return [`Click to answer${then}`, keys === 'held' && `esc ${no}`].filter(Boolean).join(' · ');
+    if (ask.call) return [now, '↵ or esc Refuse'].filter(Boolean).join(' · ');
+    const options = ask.question?.options.length;
+    return [options && `1–${options} ${ask.question?.several ? 'Choose' : 'Answer'}`, '↵ Send', `esc ${no}`].filter(Boolean).join(' · ');
+  });
 
   // Spec 381 R-17, R-18 (owner, 4 December 2026): the Edit form. The panel takes focus only
   // while it is open; ⌘↵ applies and the Draft is built again, Esc leaves it as it was.
@@ -115,36 +141,22 @@
       commands.cardDraftEditCancel(serial);
     }
   }
-  // Spec 381 R-12: a Draft's square-bracket blanks, highlighted; the text stays plain (R-27).
-  const pieces = (text: string, blanks: string[]) => {
-    if (!blanks.length) return [{ text, blank: false }];
-    const out: { text: string; blank: boolean }[] = [];
-    let rest = text;
-    for (const blank of blanks) {
-      const at = rest.indexOf(blank);
-      if (at < 0) continue;
-      if (at > 0) out.push({ text: rest.slice(0, at), blank: false });
-      out.push({ text: blank, blank: true });
-      rest = rest.slice(at + blank.length);
-    }
-    if (rest) out.push({ text: rest, blank: false });
-    return out;
-  };
-
   // Answer 2: the keys' hint sits in the note line, never in a button, and fades by opacity only
   // when the keys go, so nothing moves. Answer 3: the form's hint shows while it holds the
   // keyboard. Without Accessibility the keys cannot be held, and the line says so (as Card.svelte).
   const unavailable = $derived(!editing && keys === 'unavailable');
   const hint = $derived(
-    editing
+    ask
+      ? askHint
+      : editing
       ? '⌘↵ Apply · esc Cancel'
       : unavailable
         ? 'Keys need Accessibility · click'
         : draft
-        ? [draft.ready && '↵ Save', '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
-        : [card.main && `↵ ${card.main}`, 'esc Close'].filter(Boolean).join(' · '),
+        ? [draft.ready && '↵ Save', card.second && `⌘↵ ${card.second}`, '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
+        : [card.chosen && `1–${card.options.length} Project`, card.main && `↵ ${card.main}`, card.more && `⌘K ${card.more}`, deep ? 'esc Stop' : 'esc Close'].filter(Boolean).join(' · '),
   );
-  const hintShown = $derived(editing ? formFocused && pageFocused : keys === 'held' || unavailable);
+  const hintShown = $derived(ask ? true : editing ? formFocused && pageFocused : keys === 'held' || unavailable);
   // Once the hint has shown for this card, its line keeps its height after it fades.
   let hintSeen = $state(false);
   let seenFor = -1;
@@ -174,13 +186,15 @@
   }}
 />
 
-<div id="draft-panel" class="sheet-frame scheme-dark" role="dialog" aria-label="Draft">
+<div id="draft-panel" class="sheet-frame scheme-dark" role="dialog" aria-label={ask ? card.title : 'Draft'}>
   <!-- Answer 1: the title where the sheet has its date, the account under it; no close button. -->
   <header>
-    <h1 class="title" class:quiet={working}>{card.title}</h1>
+    <h1 class="title" class:quiet={working && !ask} title={card.title}>{card.title}</h1>
     {#if draft}<div class="account">{draft.account}</div>{/if}
   </header>
-  {#if editing && draft}
+  {#if ask}
+    <AskCard {ask} lines={card.lines} bind:text={answer} />
+  {:else if editing && draft}
     {@const serial = card.serial}
     <!-- Answer 3: To and Subject at 28 pt, the text takes the rest and scrolls inside itself, one
          error line always reserved, so the form never jumps. -->
@@ -213,12 +227,23 @@
         <div class="field-line"><span class="label">To</span>{#if draft.to}<span class="value">{draft.to}</span>{:else}<span class="value empty">empty</span>{/if}</div>
         <div class="field-line"><span class="label">Subject</span><span class="value">{draft.subject}</span></div>
       </div>
-      <div class="draft-text">{#each pieces(draft.text, draft.blanks) as piece, i (i)}{#if piece.blank}<mark>{piece.text}</mark>{:else}{piece.text}{/if}{/each}</div>
+      <div class="draft-text">{#each pieces(draft.text, draft.blanks) as piece, i (i)}{#if piece.found}<mark>{piece.text}</mark>{:else}{piece.text}{/if}{/each}</div>
       {#if draft.more}
         <!-- ⌘K's action (R-18): Open the thread in Gmail. -->
         <div class="more-actions">
           <Button onclick={() => commands.cardDraftOpenThread(card.serial)}>Open in Gmail</Button>
         </div>
+        {#if draft.notes.length}
+          <!-- Spec 507 R-32: a deep draft's lists, as plain text: never a link. -->
+          <div class="notes">
+            {#each draft.notes as list, i (i)}
+              <h2>{list.title}</h2>
+              {#each list.lines as line, j (j)}
+                <div class="listed"><Marked {line} /></div>
+              {/each}
+            {/each}
+          </div>
+        {/if}
       {/if}
     </div>
     {#if marked}
@@ -231,27 +256,50 @@
     {/if}
   {:else}
     <!-- Answer 4: a state's words at the top of the middle, on the 16 pt edge, in its tone. -->
-    <div class="middle state {card.tone}" class:quiet={working}>
+    <div class="middle state {card.tone}" class:quiet={working} class:run={deep}>
       {#each card.lines as line, i (i)}<div class="state-line">{line}</div>{/each}
+      {#if card.chosen}
+        <!-- Spec 507 R-4a: the project a deep draft runs in. A click or its digit only chooses. -->
+        <div class="choices" role="radiogroup" aria-label="Project">
+          {#each card.options as option, i (i)}
+            <button class="choice" role="radio" title={option} aria-checked={i + 1 === card.chosen} onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
+              <span class="digit">{i + 1}</span><span class="name">{option}</span><span class="check" aria-hidden="true">{i + 1 === card.chosen ? '✓' : ''}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
   {/if}
   <!-- Answer 9: the note line (spec 577 R-5's line, read out) left, the keys' hint right. -->
   <footer class:silent={!speaking}>
     <span class="note" role="status">{card.note ?? ''}</span>
-    <span class="hint" class:shown={hintShown} aria-hidden={!hintShown}>{hint}</span>
+    <span class="hint" class:shown={hintShown} class:away={card.note && !hintShown && !hintSeen} aria-hidden={!hintShown}>{hint}</span>
   </footer>
   <!-- Answer 2: Save first, Edit and More, Drop alone at the right edge. -->
   <div class="bar">
-    {#if editing}
+    {#if ask}
+      <!-- Spec 507 R-24: no button allows a call, only `A`. Stop is the run's. -->
+      {#if ask.servers}
+        <Button variant="primary" onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>Start without them</Button>
+      {:else if ask.call}
+        <Button variant="primary" onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>Refuse</Button>
+        {#if ask.call.cut}<Button onclick={() => commands.deepAskPress(ask.id, { kind: 'more' })}>{ask.call.may_allow ? 'Show all' : 'Show more'}</Button>{/if}
+      {:else}
+        <Button variant="primary" disabled={!answer.trim() && !ask.question?.options.some((option) => option.picked)} onclick={() => commands.deepAskPress(ask.id, { kind: 'send', text: answer })}>Send</Button>
+        <Button onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>{noAnswer}</Button>
+      {/if}
+      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>{ask.servers ? 'Cancel' : 'Stop'}</Button></span>
+    {:else if editing}
       <Button variant="primary" onclick={() => applyEdit(card.serial)}>Apply</Button>
       <Button onclick={() => commands.cardDraftEditCancel(card.serial)}>Cancel</Button>
     {:else if draft}
       <Button variant="primary" disabled={!draft.ready} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}</Button>
       <Button onclick={() => commands.cardDraftEdit(card.serial)}>Edit</Button>
+      {#if card.second}<Button onclick={() => commands.cardCommandSecond(card.serial)}>{card.second}</Button>{/if}
       <Button onclick={() => commands.cardCommandMore(card.serial)}>More</Button>
       <span class="end"><Button onclick={() => commands.cardDraftDrop(card.serial)}>Drop</Button></span>
     {:else}
-      {#if working}
+      {#if working && !deep}
         <!-- Answer 4: while writing or saving, the bar is there, disabled. -->
         <Button variant="primary" disabled>Save</Button>
         <Button disabled>Edit</Button>
@@ -259,7 +307,8 @@
       {:else if card.main}
         <Button variant={card.tone === 'quiet' ? 'default' : 'primary'} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}</Button>
       {/if}
-      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>Close</Button></span>
+      {#if card.more}<Button onclick={() => commands.cardCommandMore(card.serial)}>{card.more}</Button>{/if}
+      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>{deep ? 'Stop' : 'Close'}</Button></span>
     {/if}
   </div>
 </div>
@@ -280,6 +329,11 @@
   .draft-text { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--space-4); line-height: var(--leading-line); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .draft-text mark { background: var(--color-accent-soft); color: var(--color-accent-text); border-radius: var(--radius-small); padding: 0 var(--space-1); }
   .more-actions { display: flex; gap: var(--space-2); padding: 0 var(--space-4) var(--space-2); }
+  /* Spec 507 R-32: the lists take at most ten lines, then scroll by themselves. The reply, which is
+     what is saved, keeps four lines whatever they hold. */
+  .draft-text { min-height: calc(4 * var(--leading-line) + var(--space-2)); padding-bottom: 0; margin-bottom: var(--space-2); }
+  .notes { flex: 0 1 auto; min-height: calc(2 * var(--leading-line)); max-height: calc(10 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
+  .notes h2 { margin: 0; font: var(--weight-semibold) var(--text-subheadline) var(--font-system); line-height: var(--leading-line); color: var(--color-label); }
   /* Answer 8: at most four 20 pt lines, then the block scrolls by itself. */
   .marks { flex: none; max-height: calc(4 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4); border-top: var(--border-width) solid var(--color-separator); font-size: var(--text-subheadline); }
   .mark { line-height: var(--leading-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-label-secondary); }
@@ -294,16 +348,31 @@
   .field:focus { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
   .error { flex: none; height: var(--leading-line); line-height: var(--leading-line); color: var(--color-red-text); font-size: var(--text-subheadline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Answer 4: the words at the top, never centred, in their tone. */
-  .state { padding: var(--space-2) var(--space-4); color: var(--color-label); }
+  .state { padding: var(--space-2) var(--space-4); overflow-y: auto; color: var(--color-label); }
   .state-line { line-height: var(--leading-line); overflow-wrap: anywhere; }
   .state.quiet, .state.quiet .state-line { color: var(--color-label-secondary); }
   .state.failed .state-line { color: var(--color-red-text); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  /* Answer 9: one left-aligned line, the hint at its right; no height when it has nothing. */
-  footer { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: var(--leading-line); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); }
+  /* Spec 507 R-19: the run's lines, the time and the last step first. */
+  .state.run .state-line { padding-left: var(--space-4); text-indent: calc(-1 * var(--space-4)); }
+  .state.quiet.run .state-line:first-child { color: var(--color-label); }
+  /* Spec 507 R-4a: one 28 pt row for each project, on the edge of the words above. */
+  .choices { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-3); }
+  .choice { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height-large); padding: 0 var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: transparent; color: var(--color-label); font: var(--text-body) var(--font-system); text-align: left; cursor: default; }
+  .choice:hover { background: var(--color-hover); }
+  .choice[aria-checked='true'] { background: var(--color-accent-soft); border-color: var(--color-accent); }
+  .choice:active { background: var(--color-pressed); }
+  .digit { flex: none; font-variant-numeric: tabular-nums; color: var(--color-label-secondary); }
+  .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .check { flex: none; width: var(--space-4); text-align: center; color: var(--color-accent-text); }
+  /* Answer 9: the note at the left, the hint at its right; no height when it has nothing. */
+  footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--leading-line); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); }
   footer.silent { min-height: 0; height: 0; padding-block: 0; overflow: hidden; }
-  .note { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .hint { flex: none; opacity: 0; transition: opacity var(--duration) var(--easing); }
+  /* Spec 507 R-45: a line that says why there is no deep draft is read whole. When the hint does not
+     fit beside it, the hint goes below; one that never showed for this card takes no room. */
+  .note { flex: 1 1 auto; max-width: 100%; overflow-wrap: anywhere; }
+  .hint { flex: none; margin-left: auto; opacity: 0; transition: opacity var(--duration) var(--easing); }
   .hint.shown { opacity: 1; }
+  .hint.away { display: none; }
   /* Answer 2: the bottom bar. */
   .bar { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-top: var(--border-width) solid var(--color-separator); }
   .end { margin-left: auto; display: flex; }

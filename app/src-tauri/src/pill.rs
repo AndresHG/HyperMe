@@ -911,9 +911,10 @@ pub enum CommandStep {
     Notice,
 }
 
-/// A voice command's card (spec 27, slice 6): what was understood, and what the keys do.
+/// A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+/// `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
 #[cfg(target_os = "macos")]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "CommandCard")]
 pub struct CommandView {
     /// Which card this is: the page sends it back with a click, and only the card on screen is
@@ -925,6 +926,12 @@ pub struct CommandView {
     pub lines: Vec<String>,
     /// The choices of a choice card, keyed 1, 2, 3.
     pub options: Vec<String>,
+    /// The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
+    /// R-4a). A key only moves it.
+    pub chosen: Option<u8>,
+    /// The word of the button that ⌘K presses, on a card without a draft: the start card's tool
+    /// servers (spec 507 R-67).
+    pub more: Option<String>,
     /// The main button's word: Undo, Paste as text, Save, Create issue.
     pub main: Option<String>,
     /// The second button's word: Paste as text on a best guess.
@@ -945,6 +952,9 @@ pub struct CommandView {
     /// card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder. The page draws it
     /// as the draft panel.
     pub sheet_frame: bool,
+    /// What a deep task's agent asks while it waits (spec 507 R-23, R-24): drawn in place of `lines`,
+    /// in the running card's place.
+    pub ask: Option<Box<AskView>>,
     /// A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
     /// on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
     pub working: Option<Working>,
@@ -958,6 +968,22 @@ pub struct CommandView {
     /// armed, so a closed write's result never shows.
     #[serde(skip)]
     pub write: Option<std::num::NonZeroU64>,
+}
+
+#[cfg(target_os = "macos")]
+impl std::fmt::Debug for CommandView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommandView")
+            .field("serial", &self.serial)
+            .field("step", &self.step)
+            .field("title", &self.title)
+            .field("lines", &self.lines.len())
+            .field("main", &self.main)
+            .field("second", &self.second)
+            .field("draft", &self.draft)
+            .field("working", &self.working)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
@@ -980,6 +1006,8 @@ pub struct DraftView {
     pub marks: Vec<DraftMark>,
     /// "Reply-To differs from the sender" and the like: warnings, not blocks.
     pub warnings: Vec<String>,
+    /// A deep draft's lists under ⌘K (spec 507 R-32): empty on any other.
+    pub notes: Vec<DraftNotes>,
     /// ↵ saves: To has someone (R-17).
     pub ready: bool,
     /// ⌘K's actions are open: Open in Gmail (R-18).
@@ -999,6 +1027,23 @@ pub struct DraftView {
     /// it holds no keys for the rest of that Draft, and the page does not put the cursor in an
     /// Edit form it comes back in.
     pub restored: bool,
+}
+
+/// One list a deep draft's card shows under ⌘K: Sources, Open questions or Refused.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct DraftNotes {
+    pub title: String,
+    pub lines: Vec<DraftNote>,
+}
+
+/// A line of the agent's, as plain text, with what to look at twice in it and why.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct DraftNote {
+    pub text: String,
+    pub marked: Vec<String>,
+    pub words: Vec<String>,
 }
 
 /// How the draft panel draws a state's words and main button (spec 577 R-2; the style
@@ -1024,13 +1069,15 @@ pub enum Working {
     Writing,
     /// "Saving…": the one write runs.
     Saving,
+    /// A deep draft's run (spec 507 R-19): its lines change while it lives.
+    Deep,
 }
 
-/// Whether `view` is a Draft's "Writing a draft…" state, told by its view and not its words, so
-/// the caller of [`on_ready`] knows the Draft's own writing state from its saving state.
+/// Whether `view` is a Draft's "Writing a draft…" state or a deep draft's run, told by its view
+/// and not its words, so the caller of [`on_ready`] knows the Draft's own writing state from its saving state.
 #[cfg(target_os = "macos")]
 pub fn is_writing(view: &CommandView) -> bool {
-    view.working == Some(Working::Writing)
+    matches!(view.working, Some(Working::Writing | Working::Deep))
 }
 
 /// What a draft's Edit form holds (issue 561).
@@ -1052,10 +1099,93 @@ impl std::fmt::Debug for DraftForm {
     }
 }
 
+/// The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
+/// (`deep_draft::ask`): the page only tells which it got.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskView {
+    pub id: u64,
+    /// Clicked: the card has the keyboard.
+    pub held: bool,
+    pub question: Option<AskQuestion>,
+    pub call: Option<AskCall>,
+    /// Not the agent's: HyperMe asks before the project's servers start (R-65).
+    pub servers: Option<AskServers>,
+}
+
+/// One of the agent's questions, `at` of `of`.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskQuestion {
+    pub text: DraftNote,
+    /// None when only the user's own words will do.
+    pub options: Vec<AskOption>,
+    pub several: bool,
+    pub at: u32,
+    pub of: u32,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskOption {
+    pub label: DraftNote,
+    pub description: DraftNote,
+    pub picked: bool,
+}
+
+/// A call of a tool HyperMe does not know.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskCall {
+    pub server: String,
+    pub tool: String,
+    pub arguments: Vec<DraftNote>,
+    /// More of them waits behind ⌘K, and `A` with it.
+    pub cut: bool,
+    /// Their end has been in view: until then `A` does nothing.
+    pub seen: bool,
+    /// Why the user can't allow it.
+    pub warning: Option<String>,
+    pub may_allow: bool,
+}
+
+/// The tool servers a project has of its own, before any of them starts (spec 507 R-65).
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskServers {
+    pub servers: Vec<AskServer>,
+    pub not_used: Vec<AskNotUsed>,
+    /// What HyperMe did not look at, after those.
+    pub not_read: String,
+    /// What a yes means, a paragraph each.
+    pub after: Vec<String>,
+    /// The end has been in view: until then `A` does nothing.
+    pub seen: bool,
+    pub may_allow: bool,
+}
+
+/// Each of `parts` and `sets` is drawn in marks of its own, so that none passes for another.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskServer {
+    pub name: String,
+    pub does: String,
+    pub parts: Vec<String>,
+    pub sets: Vec<String>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskNotUsed {
+    pub name: String,
+    pub why: String,
+}
+
 /// Who may make the pill's panel key (R-23: otherwise typing stays in the app in front): nobody,
 /// the quick sheet's ask box while it has the cursor (spec 391, R-24), or a draft's Edit form
-/// while it is open (spec 381 R-18 as amended, owner, 4 December 2026). One at a time: the form is
-/// on a card, never on the sheet. `runtime` keeps it in one atomic the panel's
+/// while it is open (spec 381 R-18 as amended, owner, 4 December 2026), or a deep task's question
+/// card once it is clicked (spec 507 R-27a). One at a time: the form and the question are on a card,
+/// never on the sheet. `runtime` keeps it in one atomic the panel's
 /// `canBecomeKeyWindow` reads.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1064,6 +1194,7 @@ pub enum KeyHolder {
     Nobody = 0,
     AskBox = 1,
     EditForm = 2,
+    AskCard = 3,
 }
 
 #[cfg(target_os = "macos")]
@@ -1072,6 +1203,7 @@ impl KeyHolder {
         match raw {
             1 => Self::AskBox,
             2 => Self::EditForm,
+            3 => Self::AskCard,
             _ => Self::Nobody,
         }
     }
@@ -1087,11 +1219,12 @@ impl KeyHolder {
         if self == who { Self::Nobody } else { self }
     }
 
-    /// After any view change: an Edit form's leave ends (security review of PR 470; only
-    /// `card_draft_edit` gives it again, once its form is on screen), while the ask box keeps the
+    /// After any view change: the leave of an Edit form and of a question card ends (security review
+    /// of PR 470; only `card_draft_edit` gives it again, once its form is on screen, and only a click
+    /// on the question on screen gives a question's, spec 507 R-27a), while the ask box keeps the
     /// cursor through the sheet's own updates and loses it only when the sheet ends (spec 391).
     pub fn after_view_change(self) -> Self {
-        self.released(Self::EditForm)
+        self.released(Self::EditForm).released(Self::AskCard)
     }
 }
 
@@ -1153,12 +1286,22 @@ impl KeyClaims {
 }
 
 /// Whether the pill may take focus with `view` on its panel and `card` in its slot: only when
-/// the view is a card and that card is a draft's open Edit form (owner, 4 December 2026). A
-/// dictation's pill, another card, the card closed or the form closed all say no.
+/// the view is a card and that card is a draft's open Edit form (owner, 4 December 2026) or a deep
+/// task's question (spec 507 R-27a). A dictation's pill, another card, the card closed or the form closed all say no.
 #[cfg(target_os = "macos")]
 pub fn focus_after(view: Option<&View>, card: Option<&Card>) -> bool {
     view.is_some_and(|v| v.kind == "card")
-        && matches!(card, Some(Card::Command(c)) if c.draft.as_ref().is_some_and(|d| d.editing))
+        && matches!(card, Some(Card::Command(c))
+            if c.ask.is_some() || c.draft.as_ref().is_some_and(|d| d.editing))
+}
+
+/// The ask of a deep task on `card`.
+#[cfg(target_os = "macos")]
+pub fn ask_on(card: Option<&Card>) -> Option<&AskView> {
+    match card {
+        Some(Card::Command(view)) => view.ask.as_deref(),
+        _ => None,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1361,6 +1504,8 @@ pub enum Kept {
     Message,
     /// The parked Draft.
     Draft,
+    /// The running line of a deep draft (spec 507 R-45).
+    Run,
     /// A waiting fallback notice.
     Notice,
 }
@@ -1368,7 +1513,8 @@ pub enum Kept {
 /// The pick of `after_kept_panel`: nothing during a dictation; with the parked Draft's own
 /// "Writing a draft…" state on the panel (`parked_writing_shown`), only that Draft, in its place
 /// (spec 577 R-7c, A5); otherwise, with neither the sheet nor a card on the panel, a kept
-/// message, then the parked Draft, then a fallback notice ([`notice_waits`]). An empty panel
+/// message, then the parked Draft, or the deep draft that runs (`run`), then a fallback notice
+/// ([`notice_waits`]). An empty panel
 /// counts, so a Draft whose writing state a dictation's message replaced still rises (W1).
 #[cfg(target_os = "macos")]
 pub fn kept_pick(
@@ -1377,6 +1523,7 @@ pub fn kept_pick(
     parked_writing_shown: bool,
     message: bool,
     parked: bool,
+    run: bool,
     notice: bool,
 ) -> Option<Kept> {
     if busy {
@@ -1389,6 +1536,8 @@ pub fn kept_pick(
         Some(Kept::Message)
     } else if parked {
         Some(Kept::Draft)
+    } else if run {
+        Some(Kept::Run)
     } else {
         notice.then_some(Kept::Notice)
     }
@@ -1409,12 +1558,14 @@ pub enum Freed {
 /// parked; then, only when the panel was closed (`closed`, not a dictation's pill in its place),
 /// what a card kept, and failing that the held card. `None`: the panel rests.
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 pub fn panel_freed(
     sheet_ended: bool,
     closed: bool,
     busy: bool,
     message: bool,
     parked: bool,
+    run: bool,
     notice: bool,
     held: bool,
 ) -> Option<Freed> {
@@ -1425,7 +1576,7 @@ pub fn panel_freed(
     if !closed {
         return None;
     }
-    if kept_pick(busy, None, false, message, parked, notice).is_some() {
+    if kept_pick(busy, None, false, message, parked, run, notice).is_some() {
         Some(Freed::Kept)
     } else {
         rises.then_some(Freed::Held)
@@ -1607,6 +1758,25 @@ pub fn command_dismissed<S, C, T: hyperme_platform::card_keys::CardKeyTap>(
     }
 }
 
+/// The step a card's second button (or ⌘↵) takes, once, and a Draft's card as it would be parked
+/// ([`parked_draft`]). `serial` is the command's, never a key's: the panel's keys count apart. A
+/// Draft whose card is not the one on the panel keeps its step.
+#[cfg(target_os = "macos")]
+pub fn second_of<S>(
+    card: Option<&Card>,
+    slot: &mut CommandSlot<S>,
+    buffer: Option<&DraftBuffer>,
+    serial: u64,
+) -> Option<(S, Option<CommandView>)> {
+    if !shows_command(card, serial) {
+        return None;
+    }
+    Some((
+        slot.take_for(serial)?,
+        parked_draft(card, Some(serial), buffer),
+    ))
+}
+
 /// Whether `card`, on the panel, is the command card with `serial`: a click read under another
 /// card acts on nothing (spec 577 R-13a, #545).
 #[cfg(target_os = "macos")]
@@ -1644,6 +1814,8 @@ pub enum CardAnswer {
     Pick(u8),
     /// ⌘K on a draft's card: its actions (spec 381 R-18).
     CommandMore,
+    /// Esc on the question card of this number (spec 507 R-27a).
+    AskEsc(u64),
 }
 
 /// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
@@ -1910,6 +2082,11 @@ impl Card {
             Card::Command(view) if view.keys_until.is_some_and(|until| now_ms >= until.get()) => {
                 vec![]
             }
+            // Spec 507 R-27a: only Esc, and nothing once the card has the keyboard: the page hears it.
+            Card::Command(CommandView { ask: Some(ask), .. }) => match ask.held {
+                true => vec![],
+                false => vec![CardKey::Escape],
+            },
             Card::Command(view) => {
                 let mut keys = match view.step {
                     CommandStep::Done => vec![CardKey::CmdZ],
@@ -1927,6 +2104,10 @@ impl Card {
                         .collect(),
                     CommandStep::Notice => vec![],
                 };
+                // Spec 507 R-4a: the start card's projects.
+                if view.chosen.is_some() {
+                    keys.extend((1..=view.options.len().min(9) as u8).map(CardKey::Digit));
+                }
                 // Paste as text on a card whose words no History entry keeps (R-20, R-21).
                 if view.second.is_some() && view.step != CommandStep::Confirm {
                     keys.push(CardKey::CmdReturn);
@@ -1936,7 +2117,7 @@ impl Card {
                     keys.push(CardKey::ShiftReturn);
                 }
                 // Spec 381 R-18: ⌘K on a draft's card.
-                if view.draft.is_some() {
+                if view.draft.is_some() || view.more.is_some() {
                     keys.push(CardKey::CmdK);
                 }
                 keys.push(CardKey::Escape);
@@ -1998,13 +2179,16 @@ impl Card {
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (Card::Command(CommandView { ask: Some(ask), .. }), _) => {
+                (key == CardKey::Escape).then_some(CardAnswer::AskEsc(ask.id))
+            }
             (Card::Command(view), _) if view.draft.as_ref().is_some_and(|d| d.editing) => None,
             (Card::Command(view), CardKey::Return)
                 if view.draft.as_ref().is_some_and(|d| !d.ready) =>
             {
                 None
             }
-            (Card::Command(view), CardKey::CmdK) if view.draft.is_some() => {
+            (Card::Command(view), CardKey::CmdK) if view.draft.is_some() || view.more.is_some() => {
                 Some(CardAnswer::CommandMore)
             }
             (Card::Command(view), key) if key != CardKey::Escape => match (view.step, key) {
@@ -2014,7 +2198,7 @@ impl Card {
                 }
                 (_, CardKey::CmdReturn) if view.second.is_some() => Some(CardAnswer::CommandSecond),
                 (_, CardKey::ShiftReturn) if view.third.is_some() => Some(CardAnswer::CommandThird),
-                (CommandStep::Choose, CardKey::Digit(n))
+                (CommandStep::Choose | CommandStep::Confirm, CardKey::Digit(n))
                     if (1..=view.options.len()).contains(&usize::from(n)) =>
                 {
                     Some(CardAnswer::Pick(n))
@@ -3531,10 +3715,13 @@ mod level_tests {
                 similar: Vec::new(),
                 note: None,
                 draft: None,
+                ask: None,
                 sheet_frame: false,
                 working: None,
                 tone: crate::pill::Tone::Plain,
                 keys_until: None,
+                chosen: None,
+                more: None,
                 write: None,
             })
         };
@@ -4004,6 +4191,7 @@ mod draft_card_tests {
                     words: "not from you or the mail".into(),
                 }],
                 warnings: vec![],
+                notes: vec![],
                 ready,
                 more: false,
                 editing: false,
@@ -4011,10 +4199,13 @@ mod draft_card_tests {
                 typed: false,
                 restored: false,
             })),
+            ask: None,
             sheet_frame: true,
             working: None,
             tone: crate::pill::Tone::Plain,
             keys_until: None,
+            chosen: None,
+            more: None,
             write: None,
         })
     }
@@ -4080,6 +4271,48 @@ mod draft_card_tests {
         assert_eq!(empty.keys(0), [CardKey::CmdK, CardKey::Escape]);
         assert_eq!(empty.answer(CardKey::Return, 0), None);
         assert_eq!(empty.answer(CardKey::Escape, 0), Some(CardAnswer::Dismiss));
+    }
+
+    /// Spec 507 AC-26, AC-34, AC-75 (R-24, R-27a): of the keys HyperMe takes from the app in front, a
+    /// question card has Esc alone, which answers the question and never stops the run, and none once
+    /// the card itself has the keyboard. Its panel may take the keyboard.
+    #[test]
+    fn enter_never_allows_a_call() {
+        let asks = |held| {
+            Card::Command(CommandView {
+                working: Some(Working::Deep),
+                ask: Some(Box::new(AskView {
+                    id: 9,
+                    held,
+                    question: None,
+                    call: None,
+                    servers: None,
+                })),
+                ..crate::mail_draft::notice("The agent asks", vec![], None)
+            })
+        };
+        let card = asks(false);
+        assert_eq!(card.keys(0), [CardKey::Escape]);
+        assert_eq!(card.answer(CardKey::Escape, 0), Some(CardAnswer::AskEsc(9)));
+        for key in [
+            CardKey::Return,
+            CardKey::CmdReturn,
+            CardKey::CmdK,
+            CardKey::Digit(1),
+        ] {
+            assert_eq!(card.answer(key, 0), None);
+        }
+        assert!(asks(true).keys(0).is_empty());
+        assert_eq!(asks(true).answer(CardKey::Escape, 0), None);
+        assert!(!card.lingers() && card.sheet_frame());
+        assert!(focus_after(Some(&view("card")), Some(&card)));
+        assert!(!focus_after(Some(&view("recording")), Some(&card)));
+        // Any other view in its place takes the keyboard from it.
+        assert_eq!(KeyHolder::AskCard.after_view_change(), KeyHolder::Nobody);
+        assert_eq!(
+            KeyHolder::from_u8(KeyHolder::AskCard as u8),
+            KeyHolder::AskCard
+        );
     }
 
     /// R-18 as amended (owner, 4 December 2026), R-23: the Edit form holds no card key, so the
@@ -4401,7 +4634,7 @@ mod draft_card_tests {
         holder = holder.after_view_change().released(AskBox);
         assert_eq!(holder, Nobody);
         let closed = |sheet_ended, parked, held| {
-            panel_freed(sheet_ended, true, false, false, parked, false, held)
+            panel_freed(sheet_ended, true, false, false, parked, false, false, held)
         };
         assert_eq!(
             closed(true, true, true),
@@ -4416,7 +4649,7 @@ mod draft_card_tests {
         assert_eq!(closed(false, false, false), None);
         // A dictation's pill in its place (not a close) restores nothing.
         assert_eq!(
-            panel_freed(false, false, false, false, true, false, true),
+            panel_freed(false, false, false, false, true, false, false, true),
             None
         );
     }
@@ -4604,31 +4837,70 @@ mod draft_card_tests {
     #[test]
     fn ac6_577_the_parked_draft_replaces_its_own_writing_state() {
         assert_eq!(
-            kept_pick(false, Some("card"), true, true, true, true),
+            kept_pick(false, Some("card"), true, true, true, false, true),
             Some(Kept::Draft)
         );
-        assert_eq!(kept_pick(true, Some("card"), true, true, true, true), None);
         assert_eq!(
-            kept_pick(false, Some("card"), false, true, true, true),
+            kept_pick(true, Some("card"), true, true, true, false, true),
             None
         );
         assert_eq!(
-            kept_pick(false, Some("sheet"), false, true, true, true),
+            kept_pick(false, Some("card"), false, true, true, false, true),
             None
         );
         assert_eq!(
-            kept_pick(false, None, false, true, true, true),
+            kept_pick(false, Some("sheet"), false, true, true, false, true),
+            None
+        );
+        assert_eq!(
+            kept_pick(false, None, false, true, true, false, true),
             Some(Kept::Message)
         );
         assert_eq!(
-            kept_pick(false, None, false, false, true, true),
+            kept_pick(false, None, false, false, true, false, true),
             Some(Kept::Draft)
         );
         assert_eq!(
-            kept_pick(false, None, false, false, false, true),
+            kept_pick(false, None, false, false, false, false, true),
             Some(Kept::Notice)
         );
-        assert_eq!(kept_pick(false, None, false, false, false, false), None);
+        assert_eq!(
+            kept_pick(false, None, false, false, false, false, false),
+            None
+        );
+        // Spec 507 AC-63 (R-45): a deep draft's running line comes back once the panel is free, after
+        // a message, and never over the sheet, a card or a dictation.
+        let run = |busy, kind, message| kept_pick(busy, kind, false, message, false, true, true);
+        assert_eq!(run(false, None, false), Some(Kept::Run));
+        assert_eq!(run(false, None, true), Some(Kept::Message));
+        assert_eq!(run(false, Some("card"), false), None);
+        assert_eq!(run(false, Some("sheet"), false), None);
+        assert_eq!(run(true, None, false), None);
+        let freed = |closed| panel_freed(false, closed, false, false, false, true, false, false);
+        assert_eq!((freed(true), freed(false)), (Some(Freed::Kept), None));
+    }
+
+    /// Spec 507 AC-3, spec 27 R-23: a card's second button takes its step by the command's serial,
+    /// once, and only from the card on the panel.
+    #[test]
+    fn ac3_507_the_second_button_takes_the_step_of_its_card() {
+        let mut slot = CommandSlot::default();
+        let (first, _) = slot.arm("first");
+        let shown = |serial| match card(true, "Hi") {
+            Card::Command(view) => Card::Command(CommandView { serial, ..view }),
+            card => card,
+        };
+        let card = shown(first);
+        let taken = second_of(Some(&card), &mut slot, None, first);
+        let (step, view) = taken.expect("its step");
+        assert_eq!(step, "first");
+        assert!(view.is_some_and(|view| view.draft.is_some_and(|draft| draft.restored)));
+        assert!(second_of(Some(&card), &mut slot, None, first).is_none());
+        let (second, _) = slot.arm("second");
+        assert!(second_of(Some(&card), &mut slot, None, second).is_none());
+        assert!(second_of(None, &mut slot, None, second).is_none());
+        assert!(second_of(Some(&card), &mut slot, None, first).is_none());
+        assert_eq!(slot.current(), Some(second), "it keeps its step");
     }
 
     /// Spec 577 AC-10 (R-8f as amended): cards that rise on their own wait while the sheet or a

@@ -15,11 +15,11 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 | 1 | **The policy.** `decide`, its table and order, the deny list, the secret, web and argument checks | AC-12 to AC-17, AC-50a to AC-50e, AC-59, AC-68, AC-69, AC-71 (the rule), AC-72, AC-76 | M | O-1, O-2, O-6, O-10 | two security |
 | 2 | **The Claude Code adapter.** The command line and environment, the messages in and out, the two-step start check, the tripwire, the run's states and the ask queue, all proved on lines of text without starting a program | AC-7 (the list), AC-10, AC-11, AC-13 (the line), AC-19, AC-30 (no permission update), AC-35 to AC-38, AC-41 (the check), AC-54 to AC-56, AC-60, AC-66, AC-67 (the mark), AC-70, AC-74 | M | 1 | two security |
 | 3 | **One mail read for both drafts.** `read_for_reply` taken out of `draft::prepare`; nothing changes for the user | AC-6 (the thread's half), R-8 | S | none | one |
-| 4 | **The runner and the contract check.** Start, stop and clean up the process; the fake agent; the stand-in model; the check and its record | AC-5, AC-7, AC-8 (finding it), AC-9 (the comparison), AC-30 (settings unchanged), AC-46 to AC-48 and AC-50f (the process side), AC-57, AC-58, AC-67 (the real program) | M | 2 | two security |
+| 4 | **The runner and the contract check.** Start, stop and clean up the process; the fake agent; the stand-in model; the check and its record | AC-5, AC-7, AC-8 (finding it), AC-9 (the comparison), AC-30 (settings unchanged), AC-46 to AC-48 and AC-50f (the process side), AC-57, AC-58, AC-67 (the real program), AC-87, AC-88 | M | 2 | two security |
 | 5 | **A deep draft in the app, with every ask refused.** Switch, one project, start card, running line with web and refusals, Esc, result in the Draft panel, privacy test. Anything else that takes the panel stops the run | AC-1, AC-3 to AC-6, AC-8, AC-9, AC-18 (each ask refused), AC-40 to AC-47, AC-50, AC-51a | M | 3, 4 | two security, design |
 | 6 | **Its other endings.** Failures' own lines, no reply needed, the quick draft given back, a dictation meanwhile, drafts turned off, several projects, clean-up at launch | AC-48, AC-49, AC-50f, AC-61 to AC-65, AC-73 | M | 5 | one security, design |
 | 7 | **The question card.** Questions, unknown tools, `A`, limits | AC-18, AC-20 to AC-29, AC-31 to AC-39, AC-70, AC-75, AC-51a | M | 6 | two (it takes keys), design |
-| 7b | **A project's own tools (approved, 24 December).** The first-run card, the copy a run gets, the kept yes, the read-only declaration (spec section 12, "O-11, answered") | AC-77 to AC-86 | M | 7; AC-84 and AC-85 before any of it is built | two security, design |
+| 7b | **A project's own tools (approved, 24 December).** The first-run card, the copy a run gets, the kept yes, the read-only declaration (spec section 12, "O-11, answered") | AC-77 to AC-86 | M | 7; AC-84, and AC-88 for AC-85, before any of it is built | two security, design |
 | 8 | **The red-team pass.** Spec section 6, with the fake agent as attacker, then a real one on the invented project; A-1, A-8 to A-11 and A-14 | AC-51 | S | 7, the owner signed in | none: it is the review |
 | 9 | **B0 and the owner's day** | AC-52, AC-53 | the owner's | 8, his word | none |
 
@@ -37,6 +37,11 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **O-6 was answered yes on 23 December 2026**: built in slice 1 as its own commit.
 - **O-11 was answered yes on 24 December 2026** (a project's own tool servers): slice 7b, after 7, whose card it uses, and before 8, which
   attacks it. Slices 1 to 7 go on as they are. It changes files the contract check covers, so that runs once more.
+
+**Gate before any version ships deep tasks (25 December):** no version that lets anyone start a deep task ships before the contract check
+has passed on the real Claude Code with slice 7b's final code, the code that ships. A pass on earlier code does not count.
+Slice 4's own pass (41 of 41, 25 December) was on `eec0d41`, before its merge with 0.4's group 2, which changed a covered file
+(`registry.rs`). Open beside it: #1546 (the address rule is outside the covered files), #1547 (Restart with a task running).
 
 ## Hosted checks, now that 0.3.4 is out
 
@@ -158,8 +163,8 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   argument in full, a character no one sees made visible, and a path cut over two fields must be easy to notice.
   **For slice 8:** count asks per run and per tool, allowed, refused by him and refused by the limit (O-12).
 - **Left to later slices by slice 4's review:** slice 6 proves that the result line alone tells "not signed in" and "plan
-  limit" apart (AC-49), or passes on a failure kind from standard error, which the runner now drops whole. Slice 8 checks
-  whether the agent gets HyperMe's own macOS permissions, and looks in `/tmp` for files the real program leaves. The task's
+  limit" apart (AC-49), or passes on a failure kind from standard error, which the runner now drops whole. The agent
+  does get HyperMe's own macOS permissions unless it is let go (AC-85, 24 December), so slice 4 does that (AC-87, AC-88). Slice 8 looks in `/tmp` for files the real program leaves. The task's
   text may tell the agent to open PDFs and pictures last, since they close the web and the connectors.
   The agent is started with tokio's `process`, which brings one small crate
   (`signal-hook-registry`, MIT OR Apache-2.0). Unix only: Windows needs job objects in place of groups.
@@ -252,6 +257,33 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
 - **No fingerprint file changed,** so slice 6's contract check still holds.
 - **Shares:** with PR #1232 `rig/live-checks.txt`, `scripts/rig-live*.sh`, `scripts/rig-e2e*.sh`; with spec 1192
   `runtime.rs`, `pill.rs` and its card serial, which this card uses.
+
+### 7b. A project's own tools
+
+- **Files:** `crates/hyperme-core/src/deep/servers.rs` (which servers a run may take, what is left out and why, the copy, what a yes is
+  for), `crates/hyperme-core/src/mail/deep/servers.rs` (the card's words); then the adapter, the policy, the runner, the card and its key.
+- **First failing test:** `deep::servers::tests::a_server_with_a_key_is_left_out` (AC-80).
+- **In three parts.** (1) The contract check asks what a server declares (AC-84). (2) The rules and the words that need nothing of
+  Claude Code: R-61 to R-64, the text a kept yes is for (R-66), the words of R-65 and R-67. (3) What is left:
+  reading the declaration before the mail is given (R-69), the stricter rule for every server (R-70), a call's card (R-71),
+  reading the project's files, writing and removing the copy, keeping the answers, the card's keys. Nothing uses part 2 until then.
+  The five questions of part 1 held on the real program on 24 December and are now in slice 4's check, so its one run asks them again.
+- **Reuse:** `looks_like_key` (R-14a) and `shown_exactly` (R-31a), as they are. No crate reads this file format; `serde_json` and `url` do the rest.
+- **Defaults chosen here, for the owner to veto:** a card that comes back for a new or changed server says "Sample has 1 new or changed
+  tool server"; a project whose settings can't be read whole, or hold `deniedMcpServers` or `allowedMcpServers`, gives no server at all.
+- **Its reviews [24 Dec]:** two security passes by reading, both FIX FIRST: a key inside JSON passed for text, a left-out server's
+  name could write the card's own words, more variables change what a program loads. All fixed, each with a test.
+- **Part 3, written [25 Dec], neither compiled nor run yet** (no builds on this Mac that night). `app/src-tauri/src/deep_draft/servers.rs` reads the files,
+  keeps the answers and writes the copy; the card is the question card's (`ask.rs`), so the keys, the guard and the limit are one code.
+  Where Claude Code keeps `settings.local.json` in a repository was not looked up: every place it may be is read, and a server turned
+  off in any is left out.
+- **New crate in the app:** `sha2`, already in the tree. The kept yes is a hash of text the project writes, so it needs one nobody can collide.
+- **Its reviews [25 Dec]:** two security passes by reading, both FIX FIRST, no call wrongly allowed. Fixed: a `mcp_config` file elsewhere in a
+  project's repository started with no card; a planted `.git` file could lead to the user's own settings by the home folder's second name; Enter on
+  a focused Cancel started the run; an answer that came at the 30th second was read after the mail was given.
+- **Known:** a project's server and one of the user's own with the same name look the same on a call's card (R-63 asks for the plain name).
+- **Machine checks:** `deep_ask_undeclared_tool_is_refused`, `deep_servers_start_only_on_a`, `deep_servers_changed_ask_again`, and the page test `pill-deep-servers`, whose three images
+  are not made yet.
 
 ### 8 and 9
 

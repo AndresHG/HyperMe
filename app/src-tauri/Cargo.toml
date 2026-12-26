@@ -70,6 +70,9 @@ tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 hyperme-core = { workspace = true, features = ["specta"] }
 hyperme-platform = { path = "../../crates/hyperme-platform" }
+# The hash of a project's tool servers as the user allowed them (spec 507 R-66). Already in the tree
+# through hyperme-providers.
+sha2 = "0.11.0"
 hyperme-providers = { path = "../../crates/hyperme-providers" }
 serde.workspace = true
 tauri-nspanel = "2.1.1"

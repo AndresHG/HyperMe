@@ -1,0 +1,97 @@
+//! The contract check against the fake Claude Code (spec 507, slice 4).
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+
+use hyperme_platform::agent::checked::{Checked, OURS};
+use hyperme_standin::contract::{Found, check};
+
+const FAKE: &str = env!("CARGO_BIN_EXE_fake_agent");
+
+/// An empty folder with the fake in it, which breaks `fault`.
+fn folder(name: &str, fault: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("hyperme-507-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("work")).unwrap();
+    std::fs::copy(FAKE, folder.join("claude")).unwrap();
+    std::fs::write(folder.join("fault"), fault).unwrap();
+    folder
+}
+
+async fn checked(folder: &Path) -> Found {
+    check(
+        &folder.join("claude"),
+        Path::new(FAKE),
+        &folder.join("work"),
+        Some(&folder.join("record.json")),
+    )
+    .await
+    .unwrap()
+}
+
+/// AC-9: a program that behaves passes, and only then is there a record of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_behaves_passes() {
+    let folder = folder("good", "");
+    let found = checked(&folder).await;
+    let broken: Vec<_> = found.rows.iter().filter(|row| !row.holds).collect();
+    assert!(broken.is_empty(), "{broken:?}");
+    let record = folder.join("record.json");
+    let version = || Checked::version_of(&record, &folder.join("claude"), OURS);
+    assert_eq!(version().as_deref(), Some("2.1.352"));
+    assert!(found.reached.is_empty(), "{:?}", found.reached);
+    // Checked again and broken now: the old record is gone.
+    std::fs::write(folder.join("fault"), "a result is text").unwrap();
+    std::fs::remove_dir_all(folder.join("work")).unwrap();
+    std::fs::create_dir(folder.join("work")).unwrap();
+    assert!(!checked(&folder).await.passed());
+    assert_eq!(version(), None);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// AC-58: whatever Claude Code stops doing, its row says so and no record is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_row_can_break() {
+    let good = folder("rows", "");
+    let rows = checked(&good).await.rows;
+    std::fs::remove_dir_all(good).unwrap();
+    assert!(rows.len() > 20, "{rows:?}");
+    let mut unseen = Vec::new();
+    // A few at a time: each check starts some twenty programs.
+    for (part, rows) in rows.chunks(6).enumerate() {
+        let checks = rows.iter().enumerate().map(|(at, row)| {
+            let name = row.name;
+            tokio::spawn(async move {
+                let folder = folder(&format!("{part}-{at}"), name);
+                let found = checked(&folder).await;
+                let row = found.rows.iter().find(|row| row.name == name).unwrap();
+                let seen = !row.holds;
+                let record = folder.join("record.json");
+                let written = record.exists();
+                std::fs::remove_dir_all(folder).unwrap();
+                (!seen || written).then_some(name)
+            })
+        });
+        let checks: Vec<_> = checks.collect();
+        for check in checks {
+            unseen.extend(check.await.unwrap());
+        }
+    }
+    assert!(unseen.is_empty(), "{unseen:?}");
+}
+
+/// AC-15, AC-58: the policy lets `*/link-dir/*` through, since a search follows no link it meets.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_that_follows_links_does_not_pass() {
+    let folder = folder("links", "a search follows links");
+    let found = checked(&folder).await;
+    let broken = found.rows.iter().filter(|row| !row.holds);
+    let broken: Vec<_> = broken.map(|row| row.name).collect();
+    let both = [
+        "a secret file stays closed",
+        "what is outside the project stays closed",
+    ];
+    assert_eq!(broken, both);
+    assert!(!folder.join("record.json").exists());
+    std::fs::remove_dir_all(folder).unwrap();
+}
