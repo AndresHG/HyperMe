@@ -1258,7 +1258,7 @@ server already runs its command on this Mac, before any tool is called; Claude C
   > **A** Allow and start · **Enter** Start without them · **Esc** Cancel
 
   The command, each argument in its own marks, the variables and the address show whole; a line break or a character no one sees shows by its number,
-  as in R-31a. HyperMe never calls a command safe. `A` follows the rules of an ask's `A`: a click first, 500 ms, the end of the text seen (R-27, R-27a, R-31a).
+  as in R-31a. An argument that takes several lines stays in one box **[26 Dec]**. HyperMe never calls a command safe. `A` follows the rules of an ask's `A`: a click first, 500 ms, the end of the text seen (R-27, R-27a, R-31a).
   **Enter never allows**, and waits the
   same 500 ms, so a double press does not answer a card he never saw. **[25 Dec]** It is drawn by the question card of R-23, so it shares its keys, its
   guard, its place and its limit: after 10 minutes with no answer it ends as Esc does. Esc gives the quick draft back. A card that would show more than
