@@ -682,6 +682,20 @@ body_unreported_fails() {
   grep -qx -- '- live::two: failed' "$scratch/body2.out" && ! grep -q awaiting "$scratch/body2.out"
 }
 expect 0 "the tracking issue names an awaiting check that never reported as failed" body_unreported_fails
+# Issue 1285: the same with the line as `not_ok` writes it, not as a test imagines it: each reader of
+# "reported 0 times, not once" must know it.
+unreported_by_not_ok() { # <reader> <want its status>
+  local got=0
+  (tap="$scratch/real.tap" failures=0; printf '# live\nok one\n' > "$tap"; not_ok two "reported 0 times, not once" > /dev/null)
+  case $1 in
+    tracking_body) AWAITING="$scratch/awaiting-two.txt" tracking_body "$scratch/real.tap" | grep -qx -- '- live::two: failed' || got=1 ;;
+    *) "$1" "$scratch/real.tap" two || got=1 ;;
+  esac
+  [ "$got" = "$2" ]
+}
+expect 0 "issue 1285: a check that never reported is not its own not ok" unreported_by_not_ok awaited 1
+expect 0 "issue 1285: a check that never reported is read as such in the merge" unreported_by_not_ok not_reported 0
+expect 0 "issue 1285: a check that never reported is failed in the tracking issue" unreported_by_not_ok tracking_body 0
 real_live_list() { # the repository's own list reads, and each live name on it is a listed check
   local names t
   names=$(AWAITING="$root/rig/awaiting-checks.txt" awaiting_names live) || return 1

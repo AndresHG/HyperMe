@@ -24,6 +24,8 @@ tests="$tests todays_rows_show_sender_subject_and_source"
 # inside Home, open under their button, are never seen at its corner and draw no lone separator
 # (#1093, #1099, #1116, #1098). After the dictation, the chat and Today's rows the tests above made.
 tests="$tests a_correction_box_fits_its_text a_menu_opens_inside_home a_one_item_menu_has_no_separator"
+# #1455: a search typed while History's first page is still being read (/rig/hold-history).
+tests="$tests a_search_typed_during_a_slow_read_is_listed"
 # #1167: Open on a GitHub or Linear row opens its issue's page (the rig records it).
 tests="$tests todays_issue_rows_open_their_page"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
@@ -33,6 +35,8 @@ tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_wit
 tests="$tests the_commands_page_undoes_a_first_due_time"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
+# #1378: the seed's all-day event of several days, as one bar in the Calendar's Week view.
+tests="$tests an_event_of_several_days_is_one_bar"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
 # signing_in_without_drafts_closes_the_draft (AC-26), save_asks_gmail_and_saves_once (AC-28) and
 # drafts_off_before_approval_saves_nothing (AC-29) fail without the fixes of #968 and #978 (seen
@@ -40,6 +44,8 @@ tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 tests="$tests create_draft_off_ends_a_parked_draft signing_in_without_drafts_closes_the_draft"
 tests="$tests draft_with_drafts_off_asks_to_turn_them_on"
 tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves_once"
+# Spec 1291 AC-6 (slice 2): last in the same start (`slow`), since it moves the app's clock.
+tests="$tests a_slow_sync_does_not_hold_alerts"
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
 # Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
 tests="$tests a_near_form_of_the_name_routes"
@@ -125,6 +131,9 @@ tests="$tests panel_chat_empty"
 # #1333: History with history off lists the failed dictations a page at a time, in a start of its
 # own (`historyoff`) whose config the run turns history off in, over a seeded store.
 tests="$tests history_off_loads_in_pages"
+# #1429: neither the app's start nor a dictation waits for the one rebuild of an old file, in a start
+# of its own (`rebuild`) over a seeded store of to-dos, whose rebuild the rig makes 40 s long.
+tests="$tests a_dictation_does_not_wait_for_the_rebuild"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
@@ -161,6 +170,13 @@ tests="$tests panel_after_an_update_from_0_3_4"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
+# Spec 1291 slice 1a: the clock a test moves and the task store that fails, which slice 1b's tests
+# need; the same start, last in it.
+tests="$tests the_rig_moves_the_clock the_rig_fails_the_task_store"
+# Spec 1291 slice 1b, AC-1, AC-2 and AC-5: a to-do speaks ahead and at its time. Last in the same
+# start, in this order: each moves the app's clock on from where the one before left it.
+tests="$tests todo_alerts_ahead_and_on_time todo_set_late_alerts_on_time closed_todo_takes_its_alert"
+tests="$tests alert_without_the_store"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -195,9 +211,10 @@ tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_cop
 every_test=$tests
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
 # kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
-reopen_tests="relaunch_opens_hyperme_again a_settings_restart_opens_hyperme_again"
-reopen_tests="$reopen_tests the_old_panel_opens_on_the_installed_app"
+# The settings' restart is last: it gives the installed app its permissions (#1465).
+reopen_tests="relaunch_opens_hyperme_again the_old_panel_opens_on_the_installed_app"
 reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
+reopen_tests="$reopen_tests a_settings_restart_opens_hyperme_again"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
 account="google:rig"
@@ -213,7 +230,8 @@ ok() { say "ok $1"; }
 # not_ok <test> [why]: the why goes on a comment line of its own, so the test keeps its name.
 not_ok() {
   say "not ok $1"
-  if [ -n "${2:-}" ]; then say "#   $(echo "$2" | tr '\n' ' ')"; fi
+  # No space at the end: awaited, not_reported and tracking_body match a whole line (issue 1285).
+  if [ -n "${2:-}" ]; then say "#   $(printf '%s' "$2" | tr '\n' ' ')"; fi
   failures=$((failures + 1))
 }
 
@@ -1273,6 +1291,51 @@ home_opens_once() {
   if home_is_open; then gone_home; fi
 }
 
+# #1455: History opens and its first page is kept back once read (/rig/hold-history, rig.rs); a
+# search typed meanwhile is listed once that page is let go. Without the fix nothing reads the
+# search and the list stays blank. history_held says that a page is held; that no row shows yet
+# says it is History's.
+history_held() { [ "$(rig_get /rig/hold-history | jq -r '.held // empty' 2> /dev/null)" = true ]; }
+history_rows() { js home "return document.querySelectorAll('#page-history .row').length"; }
+history_search() { # <words>: typed in History's search box; fails when it is not there
+  [ "$(js home "const s = document.querySelector('#search'); if (!s) return false;
+    s.value = $(jq -n --arg w "$1" '$w'); s.dispatchEvent(new Event('input', {bubbles: true})); return true")" = true ]
+}
+history_found() { # <words>: the search box holds them and every row listed, one at least, has them
+  [ "$(js home "const w = $(jq -n --arg w "$1" '$w'), rows = [...document.querySelectorAll('#page-history .row')];
+    return document.querySelector('#search')?.value === w && rows.length > 0 && rows.every((r) => r.innerText.includes(w))")" = true ]
+}
+a_search_typed_during_a_slow_read_is_listed() {
+  local t=a_search_typed_during_a_slow_read_is_listed why="" rows
+  if ! until_n 90 in_history_db; then
+    why="no done dictation with the cleaned text in the history store"
+  elif [ "$(rig_post /rig/hold-history/on | jq -r '.hold_history // empty' 2> /dev/null)" != true ]; then
+    why="the rig did not take the hold"
+  else
+    open_home history
+    if ! until_n 15 history_held; then
+      why="History's first page was not held: $(js home 'return location.hash')"
+    elif rows=$(history_rows) && [ "$rows" != 0 ]; then
+      why="the page held is not History's: $rows rows show already"
+    elif ! until_n 10 history_search "$cleaned"; then
+      why="no search box on History"
+    else
+      # Longer than the page waits after the last key (120 ms).
+      sleep 1
+      if ! history_held; then
+        why="the page was let go before the search was typed"
+      else
+        rig_post /rig/hold-history/off > /dev/null
+        until_n 10 history_found "$cleaned" || why="the search is not listed: $(history_rows) rows, under the list '$(js home "return document.querySelector('#more')?.textContent ?? null" | jq -r '. // "nothing"')'"
+        shot home "$t"
+      fi
+    fi
+  fi
+  rig_post /rig/hold-history/off > /dev/null
+  gone_home
+  report "$t" "$why"
+}
+
 # #1028 (feedback item 45): a Dock click, the reopen Apple Event scripts/rig-reopen.swift sends,
 # brings Home back as it was left: History, with the correction open and its edited text; with
 # Home closed, the same event opens Home. The second half proves the event reaches the app, so
@@ -1657,13 +1720,57 @@ relaunch_opens_hyperme_again() {
   start_installed || { not_ok relaunch_opens_hyperme_again "the installed app did not start"; return; }
   again relaunch_opens_hyperme_again press_relaunch
 }
+# runs: each copy's `start <pid>` and `exit <pid>` in the order they came (rig.rs, note_run).
+runs() { cat "$work/logs/runs.txt" 2> /dev/null; }
+# ended_first <old pid> <new pid>: the old copy's Exit ran once, then exactly one copy started, the
+# new one. A copy that was replaced without its Exit wrote no `exit` line.
+ended_first() {
+  runs | awk -v old="$1" -v new="$2" '
+    $1 == "exit" && $2 == old { exits++ }
+    $1 == "start" && exits { starts++; last = $2 }
+    $1 == "start" && $2 == new && !exits { early = 1 }
+    END { exit !(exits == 1 && starts == 1 && last == new && !early) }'
+}
+key_pressed() { [ "$(rig_post /rig/press | jq -r '.sent // empty' 2> /dev/null)" = press ]; }
+in_progress() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'recording'")" = 1 ]; }
+kept_with_its_sound() { # <dictation id>
+  [ -s "$data_dir/history/audio/$1.wav" ] && [ "$(sql "SELECT count(*) FROM dictations WHERE id = $1
+    AND audio_bytes > 44 AND (state = 'failed' OR (state = 'done' AND text <> ''))")" = 1 ]
+}
+# #1465: Restart, pressed while a dictation waits for its transcript, runs the old copy's Exit and
+# then opens one copy (AC-1, AC-2), and History has that dictation, with its sound (AC-3). Its text
+# was not there yet, so today it is a failed dictation with Retry, as after Quit; done with its
+# text is right too. The store is read, not the page: History lists every row that is not
+# `recording`, and the new copy's driver may not have got the old one's port.
 a_settings_restart_opens_hyperme_again() {
-  start_installed || { not_ok a_settings_restart_opens_hyperme_again "the installed app did not start"; return; }
+  local t=a_settings_restart_opens_hyperme_again why="" id="" old
+  allow_installed
+  start_installed || { not_ok "$t" "the installed app did not start"; return; }
+  old=$pid
   if ! restart_offered; then
-    not_ok a_settings_restart_opens_hyperme_again "no Restart HyperMe after a setting was saved"
+    not_ok "$t" "no Restart HyperMe after a setting was saved"
     return
   fi
-  again a_settings_restart_opens_hyperme_again press_restart
+  # Without a dictation the test is red, but the restart is still judged.
+  if ! until_n 30 key_pressed; then
+    why="the app takes no dictation key"
+  elif ! until_n 10 in_progress; then
+    why="no dictation in progress after the key"
+  else
+    id=$(sql "SELECT max(id) FROM dictations WHERE state = 'recording'")
+    # The key is held 1.6 s; the stand-in answers 10 s after it is let go.
+    sleep 3
+    in_progress || why="the dictation was over before Restart"
+  fi
+  if ! opens_again press_restart; then
+    why="${why:+$why; }$again_why"
+  elif ! ended_first "$old" "$pid"; then
+    why="${why:+$why; }pid $old did not run its Exit once before pid $pid, alone, started: $(runs | xargs)"
+  fi
+  if [ -n "$id" ] && ! until_n 10 kept_with_its_sound "$id"; then
+    why="${why:+$why; }dictation $id after the restart: $(sql "SELECT state || ', ' || audio_bytes || ' bytes, ' || coalesce(text, 'no text') FROM dictations WHERE id = $id")"
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
 }
 # one_panel <native|web>: a click on Hyper opens that quick panel and not the other; closed after.
 # Prints why and fails otherwise.
@@ -1816,16 +1923,23 @@ set_tool() {
     s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
   until_n 10 tool_is "$1" "$2"
 }
-# line_gone <line> <tool>: the page is read (its tool's select is there) and shows no <line>, so
-# a page that cannot be read never passes for one without the line (review of PR 998).
-line_gone() { tool_select "$2" && ! page_has home "$1"; }
+# tool_says <tool>: what the tool's own row says of the sync it stops or narrows (#1362).
+tool_says() { js home "const s = document.querySelector('select[aria-label=\"$1\"]'); return ((s && s.closest('.row').querySelector('.sync-off')) || {}).textContent || ''"; }
+tool_says_line() { [[ "$(tool_says "$1")" == *"$2"* ]]; }
+# account_state: the account's state at the top of its page.
+account_state() { js home "return (document.querySelector('#connectors .lead .state') || {}).textContent || ''"; }
+account_state_is() { [[ "$(account_state)" == *"$1"* ]]; }
+# line_gone <line> <tool>: the page is read (its tool's select is there), shows no <line>, and says
+# "Works" at the top, so a page that cannot be read never passes for one without the line (review
+# of PR 998).
+line_gone() { tool_select "$2" && ! page_has home "$1" && account_state_is "Works"; }
 
-# switched <test> <tool> <access> <line> [while]: sets <tool> to <access> on the account page;
-# the page must show <line> and "Set it to Read under Tools."; then runs <while>, a check of its
-# own, which prints why it failed; then sets the tool back to Read, and the line must go. Every
-# test also asserts the record holds no forbidden line.
+# switched <test> <tool> <access> <state> <line> [while]: sets <tool> to <access> on the account
+# page; the tool's own row must show <line> and the top of the page <state> (#1362); then runs
+# <while>, a check of its own, which prints why it failed; then sets the tool back to Read, and
+# both must go. Every test also asserts the record holds no forbidden line.
 switched() {
-  local t=$1 tool=$2 access=$3 line=$4 check=${5:-} why=""
+  local t=$1 tool=$2 access=$3 state=$4 line=$5 check=${6:-} why=""
   if ! open_account; then
     not_ok "$t" "the account page showed no Tools: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
     gone_home
@@ -1833,10 +1947,10 @@ switched() {
   fi
   if ! set_tool "$tool" "$access"; then
     why="the select of $tool did not take $access"
-  elif ! until_n 10 page_has home "$line"; then
-    why="no \"$line\" with $tool set to $access: $(js home 'return document.body.innerText.slice(0, 400)')"
-  elif ! page_has home "Set it to Read under Tools."; then
-    why="no \"Set it to Read under Tools.\" under the line"
+  elif ! until_n 10 tool_says_line "$tool" "$line"; then
+    why="no \"$line\" beside $tool set to $access, but: $(tool_says "$tool")"
+  elif ! account_state_is "$state"; then
+    why="the top of the page does not say \"$state\" with $tool set to $access, but: $(account_state)"
   elif [ -n "$check" ]; then
     why=$("$check")
   fi
@@ -1844,7 +1958,7 @@ switched() {
   if ! set_tool "$tool" read; then
     [ -n "$why" ] || why="the select of $tool did not go back to read"
   elif [ -z "$why" ] && ! until_n 10 line_gone "$line" "$tool"; then
-    why="\"$line\" still shows with $tool back to Read"
+    why="\"$line\" still shows with $tool back to Read, or the top is not Works: $(account_state)"
   fi
   if [ -z "$why" ] && [ -n "$(forbidden_lines)" ]; then
     why="the stand-in recorded a forbidden call: $(forbidden_lines | head -1)"
@@ -1880,7 +1994,7 @@ calendar_reviewed_without_events() { reviewed calendar gmail list_events search_
 # AC-18, M-2: search_threads Off.
 mail_tool_off_shows_its_line() {
   switched mail_tool_off_shows_its_line search_threads off \
-    "Mail is not updating: search_threads is Off." mail_reviewed_without_search
+    "Mail is not updating" "Mail is not updating while this is Off." mail_reviewed_without_search
 }
 
 # AC-19, M-3 (#953): with search_threads Off, the day answer says mail is not updating.
@@ -1896,25 +2010,81 @@ day_says_mail_off() {
 }
 the_day_answer_says_mail_is_not_updating() {
   switched the_day_answer_says_mail_is_not_updating search_threads off \
-    "Mail is not updating: search_threads is Off." day_says_mail_off
+    "Mail is not updating" "Mail is not updating while this is Off." day_says_mail_off
 }
 
 # AC-20, M-4: search_threads set to Ask before.
 mail_tool_ask_before_shows_its_line() {
   switched mail_tool_ask_before_shows_its_line search_threads ask \
-    "Mail is not updating: search_threads is set to Ask before."
+    "Mail is not updating" "Mail is not updating while this is set to Ask before."
 }
 
 # AC-21, M-5: get_thread Off.
 thread_read_off_shows_its_line() {
   switched thread_read_off_shows_its_line get_thread off \
-    "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."
+    "Works" "On a busy inbox, archived mail may stay in HyperMe while this is Off."
 }
 
 # AC-22, M-6: list_events Off.
 calendar_tool_off_shows_its_line() {
   switched calendar_tool_off_shows_its_line list_events off \
-    "Calendar is not updating: list_events is Off." calendar_reviewed_without_events
+    "Calendar is not updating" "Calendar is not updating while this is Off." calendar_reviewed_without_events
+}
+
+# #1378 AC-1 to AC-3, AC-9: the all-day event of four days around today comes through the stand-in's
+# list_events; Week draws it as one bar, from its first to its last day in this week as the app's
+# store has them, cut where it goes on, and its tooltip has its own days. The bar is measured on
+# screen against the day columns.
+trip_days() { # its own first and last day, from the store
+  task_db "SELECT date(starts_at, 'unixepoch', 'localtime'), date(ends_at - 1, 'unixepoch', 'localtime') FROM events WHERE id = 'event-trip' AND all_day = 1 LIMIT 1"
+}
+trip_bars() { # [first day, last day, cut before, cut after, tooltip] of each of its bars
+  js home "const columns = [...document.querySelectorAll('.week .grid .column')].map(c => [c.dataset.day, c.getBoundingClientRect()]);
+    return [...document.querySelectorAll('.cells .allday[data-key\$=\"/event-trip\"]')].map(el => {
+      const r = el.getBoundingClientRect();
+      const on = columns.filter(([, c]) => r.left < c.right - 2 && r.right > c.left + 2).map(([day]) => day);
+      return [on[0], on[on.length - 1], el.matches('.before'), el.matches('.after'), el.title];
+    })"
+}
+trip_drawn() { [ "$(trip_bars | jq 'length' 2> /dev/null)" -ge 1 ] 2> /dev/null; }
+an_event_of_several_days_is_one_bar() {
+  local why="" own first last monday sunday want got view words
+  invoke refresh calendar_refresh '{}'
+  answer refresh > /dev/null
+  invoke view calendar_view_get '{}'
+  view=$(answer view | jq -r '.ok // "week"')
+  invoke week calendar_view_set '{"view":"week"}'
+  answer week > /dev/null
+  open_home home
+  js home "location.hash = '#calendar'; return true" > /dev/null
+  if ! until_n 15 trip_drawn; then
+    why="no bar of the event in Week (in the store: $(trip_days)): $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
+  else
+    own=$(trip_days)
+    first=${own%%|*}
+    last=${own##*|}
+    monday=$(js home "return document.querySelector('.week .column').dataset.day" | jq -r .)
+    sunday=$(js home "return [...document.querySelectorAll('.week .column')].pop().dataset.day" | jq -r .)
+    want=$(jq -cn --arg f "$first" --arg l "$last" --arg m "$monday" --arg s "$sunday" \
+      '[[([$f, $m] | max), ([$l, $s] | min), ($f < $m), ($l > $s)]]')
+    got=$(trip_bars)
+    # "Wed 9 Dec": its own ends, also one outside the week.
+    words=$(jq -rn --arg f "$first" --arg l "$last" \
+      '[$f, $l] | map(strptime("%Y-%m-%d") | mktime | gmtime | (strftime("%a ") + (.[2] | tostring) + strftime(" %b"))) | join(" – ")')
+    # The seed's four days, 9 to 12 December, moved together (rig/google/two-threads.toml).
+    if ! jq -en --arg f "$first" --arg l "$last" '[$f, $l] | map(strptime("%Y-%m-%d") | mktime) | .[1] - .[0] == 3 * 86400' > /dev/null 2>&1; then
+      why="the store has the event on \"$own\", not over four days"
+    elif [ "$(echo "$got" | jq -c 'map(.[:4])')" != "$want" ]; then
+      why="the bars [first day, last day, cut before, cut after] are $got, not $want"
+    elif ! echo "$got" | jq -e --arg w "Rig trip · $words, All day" '.[0][4] | startswith($w)' > /dev/null; then
+      why="the bar's tooltip is $(echo "$got" | jq '.[0][4]'), not \"Rig trip · $words, All day\""
+    fi
+  fi
+  shot home calendar-week-bar
+  invoke back calendar_view_set "{\"view\":\"$view\"}"
+  answer back > /dev/null
+  gone_home
+  report an_event_of_several_days_is_one_bar "$why"
 }
 
 # --- Spec 1049: the native quick panel ----------------------------------------------------------
@@ -3666,6 +3836,29 @@ web_tab_shown() {
 }
 web_sheet_shown() { [ "$(sheet_drawn)" = true ]; }
 web_sheet_gone() { [ "$(sheet_drawn)" = false ]; }
+# web_sheet_moved <marks before>: since then the app closed the web sheet because Hyper moved: the
+# screen's usable area changed (R-9), and `native_bubble::place` closes the web sheet then, not the
+# native panel.
+web_sheet_moved() { tail -n +$(($1 + 1)) "$work/perf.log" 2> /dev/null | grep '^closed Moved' > /dev/null; }
+web_sheet_shown_or_moved() { web_sheet_shown || web_sheet_moved "$1"; }
+# web_sheet_open: a click on Hyper opens the web sheet and it stays. The usable area changes in the
+# first seconds of a start, and closed the sheet about 0.5 s after the click (issue 1595), so a
+# sheet the app says it closed for that is clicked again, twice at most. One that never came, with
+# no such mark, fails at the first click.
+web_sheet_open() {
+  local from _
+  for _ in 1 2 3; do
+    from=$(perf_lines)
+    rig_post /rig/bubble-click > /dev/null
+    until_n 10 web_sheet_shown_or_moved "$from" || return 1
+    if ! until_n 2 web_sheet_moved "$from"; then
+      web_sheet_shown
+      return
+    fi
+    say "#   the screen changed after the click and closed the web sheet (R-9): clicked again"
+  done
+  return 1
+}
 # Spec 391 R-14, R-17 (start `websheet`: the panel seed with the web sheet, the way back): a click on
 # Hyper opens the web sheet, and no native panel (spec 1049 R-17a); Today shown (its new items seen), then
 # Waiting shown again lists `work`'s calendar OK (home_waiting; read 1.5 s after the click, past
@@ -3676,9 +3869,11 @@ web_sheet_keeps_its_tab_and_waiting() {
   local t=web_sheet_keeps_its_tab_and_waiting why rows="" shown=""
   mkdir -p "$work/panel"
   if why=$(panel_seed_ready); then
-    rig_post /rig/bubble-click > /dev/null
-    if ! until_n 10 web_sheet_shown; then
-      why="no web sheet 10 s after a click on Hyper"
+    if ! web_sheet_open; then
+      why="no web sheet after a click on Hyper"
+      pill_view_now > "$work/panel/$t-view.json"
+      shot pill "$t-failed"
+      cp "$work/perf.log" "$work/panel/$t-perf.log" 2> /dev/null
     elif [ -z "${RIG_READER:-}" ]; then
       why="no accessibility reader (RIG_READER is not set), so a second panel would not be seen"
     elif panel_read; then
@@ -5256,8 +5451,7 @@ panel_after_an_update_from_0_3_4() {
         else
           until_n 30 hyper_is_at "$saved"
           back=$(hyper_at)
-          rig_post /rig/bubble-click > /dev/null
-          until_n 10 web_sheet_shown
+          web_sheet_open
           web=$(sheet_drawn)
           sleep 1
           if panel_read; then native=yes; fi
@@ -5333,6 +5527,281 @@ panel_holds_cards() {
   fi
   clear_panel
   panel_close
+  report "$t" "$why"
+}
+
+# Spec 1291 slice 1a: the task the rig's two routes are checked with.
+CLOCK_TASK="Water the plants"
+# rig_clock_verdict <moved> <early> <rose> <real s when read> <the nudge's real s>: the clock moved
+# past a nudge raises its card, and not before; read before the real time came, else it proves
+# nothing. Says each fault.
+rig_clock_verdict() {
+  local bad=0
+  if [ "$1" != yes ]; then echo "the rig did not move the clock"; bad=1; fi
+  if [ "$2" != no ]; then echo "the nudge's card showed before the clock moved"; bad=1; fi
+  if [ "$3" != yes ]; then echo "no card of '$CLOCK_TASK' within 10 s of the clock passing its nudge"; bad=1; fi
+  if [ "$4" -ge "$5" ]; then echo "the nudge's real time came before the check ended, so the card proves nothing"; bad=1; fi
+  return "$bad"
+}
+clock_card() { card_view && page_has pill "$CLOCK_TASK"; }
+# `cards`, after panel_holds_cards: a task due on a whole minute 14 to 15 minutes from now, whose
+# nudge is ten minutes before; a task added by the app's own command plans it. The clock moved 5 s
+# past the nudge raises the card within 10 s, 4 to 5 minutes early.
+the_rig_moves_the_clock() {
+  local t=the_rig_moves_the_clock why due nudge moved=no early=no rose=no checked
+  panel_close
+  clear_pill
+  due=$((($(date +%s) + 900) / 60 * 60))
+  nudge=$((due - 600))
+  why=$(sqlite3 "$data_dir/hyperme.sqlite3" ".timeout 5000" "INSERT INTO task (title, due_date, due_time, created_at, arrived_day)
+    VALUES ('$CLOCK_TASK', '$(date -r "$due" +%F)', '$(date -r "$due" +%H:%M)', $(($(date +%s) * 1000)), '$(date +%F)')" 2>&1)
+  if [ -z "$why" ]; then
+    invoke plan tasks_add '{"title":"Buy oat milk"}'
+    why=$(answer plan | jq -r 'if has("ok") then empty else "tasks_add: \(.)" end' 2>&1)
+  fi
+  if [ -z "$why" ]; then
+    sleep 5
+    clock_card && early=yes
+    rig_post "/rig/clock/$(((nudge + 5) * 1000 - $(now_ms)))" | jq -e '.clock_ahead > 0' > /dev/null 2>&1 && moved=yes
+    until_n 10 clock_card && rose=yes
+    checked=$(date +%s)
+    why=$(rig_clock_verdict "$moved" "$early" "$rose" "$checked" "$nudge")
+  fi
+  rig_post /rig/clock/0 > /dev/null
+  clear_pill
+  report "$t" "$why"
+}
+# rig_store_verdict <read while on> <write while on> <refused task stored> <read once off>: the
+# task store fails for reads and writes, keeps nothing it refused, and works again. Says each fault.
+rig_store_verdict() {
+  local bad=0
+  if [ "$1" != failed ]; then echo "Home read Today with the store failing (${1:-unread})"; bad=1; fi
+  if [ "$2" != failed ]; then echo "a task was added with the store failing (${2:-unread})"; bad=1; fi
+  if [ "$3" != no ]; then echo "the task refused is in the store"; bad=1; fi
+  if [ "$4" != yes ]; then echo "Today did not come back with '$CLOCK_TASK' once the store worked again"; bad=1; fi
+  return "$bad"
+}
+# how_it_ended <slot>: `worked` or `failed`, once that command answered.
+how_it_ended() { answer "$1" | jq -r 'if has("ok") then "worked" elif has("err") then "failed" else empty end' 2> /dev/null; }
+# `cards`, after the test above, whose task it reads.
+the_rig_fails_the_task_store() {
+  local t=the_rig_fails_the_task_store why="" read_on write_on stored=no back=no
+  if ! rig_post /rig/task-store-fault/on | jq -e '.task_store_fails == true' > /dev/null 2>&1; then
+    why="the rig did not make the task store fail"
+  else
+    invoke read_on home_today '{}'
+    read_on=$(how_it_ended read_on)
+    invoke write_on tasks_add '{"title":"Never stored"}'
+    write_on=$(how_it_ended write_on)
+    rig_post /rig/task-store-fault/off > /dev/null
+    task_titled "Never stored" && stored=yes
+    invoke read_off home_today '{}'
+    answer read_off | jq -e --arg t "$CLOCK_TASK" '.ok | tostring | contains($t)' > /dev/null 2>&1 && back=yes
+    why=$(rig_store_verdict "$read_on" "$write_on" "$stored" "$back")
+  fi
+  rig_post /rig/task-store-fault/off > /dev/null
+  report "$t" "$why"
+}
+
+# --- Spec 1291 slice 1b: a to-do speaks ten minutes ahead, and at its time ----------------------
+# The app's clock, in real seconds ahead of the Mac's; only ever forward (rig/clock.rs).
+alert_ahead=0
+# alert_now: the app's time, in whole seconds.
+alert_now() { echo $((($(now_ms) + alert_ahead) / 1000)); }
+# alert_go <s>: the app's clock reads that time; fails when the rig did not take it.
+alert_go() {
+  local to=$(($1 * 1000 - $(now_ms)))
+  if [ "$to" -lt "$alert_ahead" ]; then to=$alert_ahead; fi
+  rig_post "/rig/clock/$to" | jq -e --argjson to "$to" '.clock_ahead == $to' > /dev/null 2>&1 || return 1
+  alert_ahead=$to
+}
+# alert_begin: nothing on the screen, and the day's turn (4:00, with its morning card) not inside
+# the hour and a half these tests move the clock: the clock passes it first when it would be.
+alert_begin() {
+  local now left hour minute
+  panel_close
+  now=$(alert_now)
+  # Seconds until the next 4:00, from the local hour and minute. Read apart: the self-tests also
+  # run on Linux, whose date reads -r as a file and prints nothing.
+  hour=$(date -r "$now" +%H 2> /dev/null)
+  minute=$(date -r "$now" +%M 2> /dev/null)
+  left=$((((240 - 10#${hour:-0} * 60 - 10#${minute:-0} + 1440) % 1440) * 60))
+  if [ "$left" -lt 6000 ]; then
+    alert_go $((now + left + 60))
+    until_n 10 card_view
+  fi
+  clear_pill
+}
+# alert_due <minutes>: the app's time that many minutes from now, on the next whole minute.
+alert_due() { echo $((($(alert_now) / 60 + $1 + 1) * 60)); }
+# alert_task <title> <due s>: a to-do due then, put in the store and planned by the app's own
+# rename of it. Prints why not.
+alert_task() {
+  sqlite3 "$data_dir/hyperme.sqlite3" ".timeout 5000" "INSERT INTO task (title, due_date, due_time, created_at, arrived_day)
+    VALUES ('$1', '$(date -r "$2" +%F)', '$(date -r "$2" +%H:%M)', $(now_ms), '$(date -r "$(alert_now)" +%F)')" 2>&1
+  invoke plan tasks_act "{\"id\":$(task_id "$1"),\"action\":\"rename\",\"value\":\"$1\"}"
+  answer plan | jq -r 'if has("ok") then empty else "tasks_act: \(.)" end' 2>&1
+}
+alert_up() { card_view && page_has pill "$1"; }
+# alert_down <title>: what the pill shows was read, and it is not that card.
+alert_down() {
+  pill_view_now | jq -e 'has("ok")' > /dev/null 2>&1 || return 1
+  ! card_view || [ "$(js pill "return document.body.innerText.includes($(jq -n --arg t "$1" '$t'))")" = false ]
+}
+# alert_at <s> <title>: moves the clock there and leaves in `saw` the words of that to-do's card,
+# up within 10 s, or `nothing`.
+alert_at() {
+  if ! alert_go "$1"; then
+    saw="the clock did not move"
+  elif until_n 10 alert_up "$2"; then
+    saw=$(pill_text | tr '\n' ' ')
+  else
+    saw=nothing
+  fi
+}
+# alert_verdict (<when> <words, or nothing> <what showed>)...: each moment showed its card with
+# those words, or nothing. Says each fault.
+alert_verdict() {
+  local bad=0
+  while [ $# -ge 3 ]; do
+    if [ "$2" = nothing ]; then
+      if [ "$3" != nothing ]; then echo "$1: '$3', not nothing"; bad=1; fi
+    else
+      case "$3" in *"$2"*) ;; *) echo "$1: '${3:-unread}', not a card saying '$2'"; bad=1 ;; esac
+    fi
+    shift 3
+  done
+  return "$bad"
+}
+# AC-1 (R-1, R-2), on one line of time: three to-dos due two minutes apart, so each has its own
+# answer to the first card. One is left alone until its minute on screen ends, and speaks again at
+# its time; one gets its button and one Later, the commands ↵ and Esc run, and are silent then.
+todo_alerts_ahead_and_on_time() {
+  local t=todo_alerts_ahead_and_on_time why a b c early ahead gone=no pressed later again b_then c_then after saw
+  alert_begin
+  a=$(alert_due 20)
+  b=$((a + 120))
+  c=$((a + 240))
+  why=$(alert_task "Send the numbers" "$a" && alert_task "Order the cake" "$b" && alert_task "Return the keys" "$c")
+  if [ -z "$why" ]; then
+    alert_at $((a - 660)) "Send the numbers"; early=$saw
+    alert_at $((a - 598)) "Send the numbers"; ahead=$saw
+    until_n 75 alert_down "Send the numbers" && gone=yes
+    alert_at $((b - 598)) "Order the cake"; pressed=$saw
+    invoke act_card card_action '{}'
+    answer act_card > /dev/null
+    alert_at $((c - 598)) "Return the keys"; later=$saw
+    clear_pill
+    alert_at $((a + 2)) "Send the numbers"; again=$saw
+    clear_pill
+    alert_at $((b + 2)) "Order the cake"; b_then=$saw
+    alert_at $((c + 2)) "Return the keys"; c_then=$saw
+    alert_at $((a + 1200)) "Send the numbers"; after=$saw
+    why=$(alert_verdict \
+      "11 minutes before" nothing "$early" \
+      "10 minutes before" "Due at $(date -r "$a" +%H:%M) · in 10 min" "$ahead" \
+      "left alone for its minute" yes "$gone" \
+      "the second to-do, 10 minutes before" "Order the cake" "$pressed" \
+      "the third to-do, 10 minutes before" "Return the keys" "$later" \
+      "at its time, left alone before" "Due at $(date -r "$a" +%H:%M) · now" "$again" \
+      "at its time, its button pressed before" nothing "$b_then" \
+      "at its time, put away with Later before" nothing "$c_then" \
+      "20 minutes after" nothing "$after")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-2 (R-14): a to-do set when less than ten minutes are left says nothing at once, and speaks
+# at its time.
+todo_set_late_alerts_on_time() {
+  local t=todo_set_late_alerts_on_time why due at_once at_time saw
+  alert_begin
+  due=$(alert_due 5)
+  why=$(alert_task "Call the garage" "$due")
+  if [ -z "$why" ]; then
+    alert_at "$(alert_now)" "Call the garage"; at_once=$saw
+    alert_at $((due + 2)) "Call the garage"; at_time=$saw
+    why=$(alert_verdict \
+      "just set, 5 minutes before" nothing "$at_once" \
+      "at its time" "Due at $(date -r "$due" +%H:%M) · now" "$at_time")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-5 (R-16): a to-do ticked with its card up takes the card with it, and is silent at its time.
+closed_todo_takes_its_alert() {
+  local t=closed_todo_takes_its_alert why due up gone=no at_time saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Print the tickets" "$due")
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Print the tickets"; up=$saw
+    task_act "$(task_id "Print the tickets")" "done"
+    until_n 5 alert_down "Print the tickets" && gone=yes
+    alert_at $((due + 2)) "Print the tickets"; at_time=$saw
+    why=$(alert_verdict \
+      "10 minutes before" "Print the tickets" "$up" \
+      "ticked: its card gone within 5 s" yes "$gone" \
+      "at its time" nothing "$at_time")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-5 (section 5): planned, and then the task store fails: the card still rises with the to-do's
+# title and time, and Diagnostics has the line.
+alert_without_the_store() {
+  local t=alert_without_the_store why due up line=no saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Book the ferry" "$due")
+  if [ -z "$why" ]; then
+    # The app has read the plan, not only the store: it keeps the title in memory.
+    alert_at $((due - 660)) "Book the ferry"
+    if ! rig_post /rig/task-store-fault/on | jq -e '.task_store_fails == true' > /dev/null 2>&1; then
+      why="the rig did not make the task store fail"
+    else
+      alert_at $((due - 598)) "Book the ferry"; up=$saw
+      invoke diagnostics diagnostics_view '{}'
+      answer diagnostics | jq -e '.ok.warnings | any(contains("alerts: planned from memory"))' > /dev/null 2>&1 && line=yes
+      why=$(alert_verdict \
+        "10 minutes before, its title" "Book the ferry" "$up" \
+        "10 minutes before, its time" "Due at $(date -r "$due" +%H:%M) · in 10 min" "$up" \
+        "the line in Diagnostics" yes "$line")
+    fi
+  fi
+  rig_post /rig/task-store-fault/off > /dev/null
+  clear_pill
+  report "$t" "$why"
+}
+# refresh_says <true|false>: the calendar's ⌘R starts a sync, or says the one it asked for runs.
+refresh_says() {
+  invoke refresh calendar_refresh '{}'
+  [ "$(answer refresh | jq -r '.ok' 2> /dev/null)" = "$1" ]
+}
+# AC-6 (section 5, "Alerts before syncs"; `slow`, whose calendar answers after 25 s): a to-do's
+# card rises within 10 s of its time while the calendar's sync still waits for its server.
+a_slow_sync_does_not_hold_alerts() {
+  local t=a_slow_sync_does_not_hold_alerts why due up still=no saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Water the garden" "$due")
+  if [ -z "$why" ]; then
+    # The app has the plan, before the sync asks for the server.
+    alert_at $((due - 660)) "Water the garden"
+    # The second start says a calendar sync ran and ended, so there is one, and that the one now
+    # asked for has not ended: an older one's end also says "ended" (calendar.rs, Refresh). It must come
+    # before 120 s, when the app forgets the first.
+    if ! until_n 90 refresh_says true || ! until_n 40 refresh_says true; then
+      why="the calendar's sync did not start: $(answer refresh)"
+    else
+      alert_at $((due - 598)) "Water the garden"; up=$saw
+      refresh_says false && still=yes
+      why=$(alert_verdict \
+        "10 minutes before, with a sync running" "Due at $(date -r "$due" +%H:%M) · in 10 min" "$up" \
+        "the sync still running then" yes "$still")
+    fi
+  fi
+  clear_pill
   report "$t" "$why"
 }
 
@@ -6223,6 +6692,98 @@ a_sign_in_without_compose_reads_drafts_as_off() {
   report a_sign_in_without_compose_reads_drafts_as_off "$why"
 }
 
+# --- #1429: the one rebuild of an old file, which nothing waits for ------------------------------
+#
+# The `rebuild` start: its first launch makes the stores; the run then makes them old ones, the to-dos'
+# of real size, with removed to-dos and dictionary words still in their files (old_stores_seeded,
+# start_app), and starts the app again. The rebuild comes a minute after the start and holds both
+# stores for REBUILD_HOLD_S more (hyperme-platform, `hold_for_the_rig`). A dictation is pressed in that
+# time, and then the removed words must go from both files.
+REBUILD_HOLD_S=40
+# How long before the stores were free the dictation must have been done: less, and it may have waited.
+REBUILD_MARGIN_S=5
+# rebuild_hold_ms_of <start>: how long that start's app holds the rebuild; empty for no hold.
+rebuild_hold_ms_of() { if [ "$1" = rebuild ]; then echo $((REBUILD_HOLD_S * 1000)); fi; }
+to_dos_store_open() { [ "$(sqlite3 "$data_dir/hyperme.sqlite3" "SELECT count(*) FROM task" 2> /dev/null)" = 0 ]; }
+# old_stores_seeded <the rig's data folder>, with the app stopped: 10,000 invented finished to-dos
+# stay and 10,000 are removed as HyperMe did before #1429, and so are 2,000 words of the dictionary:
+# many, since the app may write over a free page or two by itself. Fails when either file has none of
+# the removed words.
+old_stores_seeded() {
+  sqlite3 "$1/hyperme.sqlite3" ".timeout 5000" "
+    PRAGMA application_id = 0;
+    PRAGMA secure_delete = OFF;
+    BEGIN;
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+    INSERT INTO task (title, notes, status, created_at, finished_at, arrived_day)
+    SELECT iif(i % 2, 'kept', 'deleted') || ' errand ' || i, printf('%.*c', 300, 'x'), 'done', i, i,
+           '2026-11-25' FROM n;
+    COMMIT;
+    DELETE FROM task WHERE title LIKE 'deleted errand %';" > /dev/null || return 1
+  sqlite3 "$1/dictionary.sqlite" ".timeout 5000" "
+    PRAGMA application_id = 0;
+    PRAGMA secure_delete = OFF;
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+    INSERT INTO entry (written, position, source, created_ms) SELECT 'deleted errand ' || i, i, 'manual', i FROM n;
+    DELETE FROM entry;" > /dev/null || return 1
+  [ "$(words_left "$1")" = "$OLD_STORES" ]
+}
+OLD_STORES="hyperme.sqlite3 dictionary.sqlite"
+# words_left <data folder>: which of the two stores still have a removed word in their files. Read as
+# bytes, never through SQLite: a reader would put the rebuild off. Counted, not `grep -q`, which would
+# end `cat` early and fail the pipe under pipefail.
+words_left() {
+  local store left=""
+  for store in $OLD_STORES; do
+    if [ "$(cat "$1/$store"* 2> /dev/null | LC_ALL=C grep -ac 'deleted errand')" -gt 0 ]; then left="$left $store"; fi
+  done
+  echo "${left# }"
+}
+a_store_is_rebuilt() { [ "$(words_left "${data_dir:-$work/data}")" != "$OLD_STORES" ]; }
+both_stores_are_rebuilt() { [ -z "$(words_left "${data_dir:-$work/data}")" ]; }
+rebuild_dictated() { [ "$(newest_done_text)" = "$reply" ]; }
+# rebuild_verdict <s: pressed> <s: dictated> <s: the words gone from the first store> <to-dos left>:
+# the dictation was pressed while the stores were held, and done well before either was free.
+rebuild_verdict() {
+  if [ $(($3 - $1)) -ge "$REBUILD_HOLD_S" ]; then
+    echo "the press came before the rebuild ($1, the words gone at $3): it proves nothing"
+  elif [ $(($3 - $2)) -lt "$REBUILD_MARGIN_S" ]; then
+    echo "the dictation was done at $2, not well before the rebuild's end at $3"
+  elif [ "$4" != 10000 ]; then
+    echo "$4 to-dos after the rebuild, not 10000"
+  fi
+}
+a_dictation_does_not_wait_for_the_rebuild() {
+  local why="" pressed done_at=0 gone
+  if a_store_is_rebuilt; then
+    why="the app answered only after a rebuild: its start waited"
+  else
+    # The store was opened before the driver answered, so its minute is over 60 s from now.
+    sleep 65
+    pressed=$(date +%s)
+    if ! press; then
+      why="the rig sent no press"
+    else
+      if until_n 30 rebuild_dictated; then done_at=$(date +%s); fi
+      if [ "$done_at" = 0 ]; then
+        why="no dictation in 30 s: '$(newest_done_text)'"
+      elif ! until_n 60 a_store_is_rebuilt; then
+        why="the deleted words are still in both files"
+      else
+        gone=$(date +%s)
+        say "#   dictated $((done_at - pressed)) s after the press, the words gone after $((gone - pressed)) s"
+        if until_n 30 both_stores_are_rebuilt; then
+          why=$(rebuild_verdict "$pressed" "$done_at" "$gone" \
+            "$(sqlite3 "${data_dir:-$work/data}/hyperme.sqlite3" "SELECT count(*) FROM task WHERE title LIKE 'kept%'")")
+        else
+          why="the deleted words are still in $(words_left "${data_dir:-$work/data}")"
+        fi
+      fi
+    fi
+  fi
+  report a_dictation_does_not_wait_for_the_rebuild "$why"
+}
+
 # --- #1333: History with history off, a page at a time -------------------------------------------
 #
 # The `historyoff` start: its first launch writes the config and makes the store; the run then
@@ -6314,6 +6875,7 @@ history_off_loads_in_pages() {
 start_of() {
   case "$1" in
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
+    a_slow_sync_does_not_hold_alerts) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
@@ -6341,6 +6903,7 @@ start_of() {
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
     history_off_loads_in_pages) echo historyoff ;;
+    a_dictation_does_not_wait_for_the_rebuild) echo rebuild ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out | panel_microphone_dictates) echo chat ;;
@@ -6351,6 +6914,9 @@ start_of() {
     panel_opens_at_the_remembered_size | panel_keeps_the_size_short_of_room) echo size ;;
     panel_after_an_update_from_0_3_4) echo update ;;
     panel_holds_cards) echo cards ;;
+    the_rig_moves_the_clock | the_rig_fails_the_task_store) echo cards ;;
+    todo_alerts_ahead_and_on_time | todo_set_late_alerts_on_time) echo cards ;;
+    closed_todo_takes_its_alert | alert_without_the_store) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
     the_ask_box_waits_out_a_paste) echo hidden ;;

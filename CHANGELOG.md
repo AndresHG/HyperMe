@@ -6,6 +6,50 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A to-do with a time now alerts twice: ten minutes before, as until now, and again at its time if you
+  did not answer the first alert. Any button on it counts as an answer, **Later** too. A to-do you set
+  with less than ten minutes left alerts at its time; it used to say nothing. If the Mac was asleep or
+  HyperMe was closed at that time, the alert comes when it is back. An alert stays for a minute; if you
+  are not there to see it, only the mark on Hyper stays. A to-do you finish, drop or move takes its
+  alert with it (#1291).
+- If the Mac was asleep when a meeting was about to start, its alert now comes when the Mac wakes,
+  until the meeting ends, and says when it started. It used to be lost once the meeting had begun
+  (#1291).
+- HyperMe no longer alerts you before an event you declined, nor before focus time, out of office,
+  working locations and birthdays (#1291).
+- The calendar is easier to read: each event is solid, in one of two colours by account, with white
+  text; titles wrap where there is room, today's past events are pale, and in a wide window the hours
+  start higher up. Events of earlier days keep their colour (#1363).
+- In the calendar's Week view, an all-day event of several days is one bar across its days, not a block
+  repeated in each (#1378).
+- An account's page in Settings → Connectors is in groups: Account, Permissions, Calendar or Tickets,
+  and Tools (#1362).
+- Green, red and orange status text in Settings has more contrast, so it is easier to read (#1362).
+- Hyper stops moving while the Mac sleeps, is locked or has its display off (#1276).
+
+### Fixed
+
+- Words that HyperMe removes from its files are now overwritten; they could still be read there. This
+  covers a dictionary word you remove, a to-do you take back with Undo, the old title of one you
+  rename, and the copies of your calendar and mail that HyperMe replaces or that go when you disconnect
+  an account. What was removed before goes too, usually about a minute after the first start. Some
+  words stay: a to-do you finish or drop keeps its words in the file; a word HyperMe learned by itself
+  and you removed, or a suggestion you dismissed, stays in the list of words not to learn again; and in
+  rare cases a copy stays until its space is used again (#1429, #1438, #1442).
+- With a proxy set in the environment (`HTTP_PROXY`), text for a model or a connector on this Mac went
+  to the proxy first. It now goes straight to the server on this Mac; signing in to such a connector
+  still uses the proxy (#1407, #1452).
+- A server that is slow to answer no longer holds back your alerts and the morning card. After five
+  minutes HyperMe gives up on that update and goes on (#1291).
+- A connected account said "Works" in green when one of its tools, set to Off or Ask before, had
+  stopped its mail, calendar or issues. It now says so in orange, such as "Mail is not updating", with
+  the reason beside that tool (#1362).
+- With History open and empty, a new dictation shows at once (#1347).
+- A search typed in History while the list was still loading could leave it blank; it is now always
+  done (#1455).
+
 ## [0.3.5] - 2026-12-25
 
 The quick panel is a native Mac panel: it moves with Hyper, changes size and keeps it. A busy app now

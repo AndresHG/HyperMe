@@ -1166,21 +1166,40 @@ where
     result
 }
 
-async fn read_and_write<C, M>(
+/// A thread read for a reply: what the app sets by itself, and what the writer is given. Its
+/// `Debug` holds no mail text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReadForReply {
+    pub fields: ReplyFields,
+    pub thread: Vec<ThreadMessage>,
+    /// The name the account sends with, when known.
+    pub account_name: Option<String>,
+}
+
+impl std::fmt::Debug for ReadForReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadForReply")
+            .field("to", &self.fields.to.len())
+            .field("thread", &self.thread.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The read half of [`prepare`], shared with a deep draft (spec 507, R-8): reads the thread once
+/// with `pull`'s thread read through `caller` and sets the recipients, subject and thread
+/// (R-11, R-17). `cached` is the account's cached threads, for its own addresses and name.
+/// Records the read as a span. Asks no model and writes nothing.
+pub async fn read_for_reply<C: crate::sync::ToolCaller>(
     caller: &C,
-    model: &M,
     pull: &crate::registry::Pull,
-    inputs: Inputs<'_>,
-) -> Result<Prepared, PrepareError>
-where
-    C: crate::sync::ToolCaller,
-    M: crate::chat::AnswerModel + Sync,
-{
+    thread: &str,
+    fallback_subject: &str,
+    cached: &[MailMeta],
+) -> Result<ReadForReply, PrepareError> {
     use crate::sync::SyncError;
-    use crate::trace::{ANSWER, MAIL_READ};
     use tracing::Instrument;
-    let read = tracing::info_span!(MAIL_READ, messages = tracing::field::Empty);
-    let thread = crate::sync::read_thread(caller, pull, inputs.thread)
+    let read = tracing::info_span!(crate::trace::MAIL_READ, messages = tracing::field::Empty);
+    let thread = crate::sync::read_thread(caller, pull, thread)
         .instrument(read.clone())
         .await
         .map_err(|e| match e {
@@ -1194,8 +1213,39 @@ where
     read.record("messages", thread.len() as u64);
     drop(read);
     let done = pull.done_label.as_deref();
-    let mut own = OwnAddresses::from_cache(inputs.cached, done);
+    let mut own = OwnAddresses::from_cache(cached, done);
     own.add_thread(&thread, done);
+    Ok(ReadForReply {
+        fields: reply_fields(&thread, &own, done, fallback_subject),
+        account_name: own.name().map(str::to_owned),
+        thread,
+    })
+}
+
+async fn read_and_write<C, M>(
+    caller: &C,
+    model: &M,
+    pull: &crate::registry::Pull,
+    inputs: Inputs<'_>,
+) -> Result<Prepared, PrepareError>
+where
+    C: crate::sync::ToolCaller,
+    M: crate::chat::AnswerModel + Sync,
+{
+    use crate::trace::ANSWER;
+    use tracing::Instrument;
+    let ReadForReply {
+        fields,
+        thread,
+        account_name,
+    } = read_for_reply(
+        caller,
+        pull,
+        inputs.thread,
+        inputs.fallback_subject,
+        inputs.cached,
+    )
+    .await?;
     let ask = DraftAsk {
         parts: MailParts {
             messages: &thread,
@@ -1203,7 +1253,7 @@ where
             earlier: inputs.earlier,
             last_draft: inputs.last_draft,
         },
-        account_name: own.name(),
+        account_name: account_name.as_deref(),
         today: inputs.today,
         about: inputs.about,
     };
@@ -1218,7 +1268,6 @@ where
         .map_err(|e| PrepareError::Model(e.kind, e.message))?;
     let answer = self::answer(&answer, may_need_no_reply(&ask.parts))
         .map_err(|e| PrepareError::Model(e.kind, e.message))?;
-    let fields = reply_fields(&thread, &own, done, inputs.fallback_subject);
     Ok(Prepared {
         fields,
         answer,

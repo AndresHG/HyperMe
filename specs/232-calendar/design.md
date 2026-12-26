@@ -71,24 +71,42 @@ per day: all-day events; tasks with no time; timed items (events, and tasks with
 30-minute item for layout) with their start and end in minutes from midnight, and for overlapping
 items a column index and a column count (greedy: sort by start, then by longer first; place each in the first free column of its
 cluster). Events that cross midnight are cut at the day's edge on each day. Cancelled events are
-dropped. A daylight-saving day has 23 or 25 hours; positions use the local wall clock. Pure and
+dropped. For Week, `bars` gives each all-day event of those days once (#1378): its first day in the
+range, how many days, its row (by first day shown, then the longer, then title, account and id; the
+first row free on all its days) and whether it goes on before or after the range. A daylight-saving day has 23 or 25 hours; positions use the local wall clock. Pure and
 portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
 
 ## Week view
 
-- Header: title "Calendar" (`--text-large-title`); below it the range ("1 – 7 December 2026") and
-  the freshness line ("Updated 9:41" / "Updating…" / "Loading…" / "Calendar as of 8:45"). Right:
-  **Today**, ‹ ›, the Day | Week segmented control, the account filter when more than one account.
-- Day heads: weekday in `--text-subheadline`, date in `--text-title3`; today's date in a filled
-  `--color-accent` circle with `--color-on-accent` text, as Google marks it.
-- Strip: per day, all-day events as small bars, then the day's tasks without a due time as compact
-  `TaskRow`s (circle and title). The strip grows to its tallest day, up to four rows, then "+3 more" opens Day view.
+- Header, one line (#1363): title "Calendar" (`--text-large-title`), **Today**, ‹ ›, the range ("1 –
+  7 December 2026", across two years "28 Dec 2026 – 3 Jan 2027", `--text-title2`) over the freshness line ("Updated 9:41" / "Updating…" /
+  "Loading…" / "Calendar as of 8:45", `--text-subheadline`), and at the right the Day | Week
+  segmented control. Under 900 pt of window the range and the freshness take a second line. (The
+  account filter is #1376.)
+- Day heads: weekday in `--text-subheadline`, date in `--text-title1` regular; today's date in a
+  filled 36 pt `--color-accent-strong` circle with `--color-on-accent` text, as Google marks it.
+- Strip (#1378): each all-day event is one bar over its days in the week, in one row, its title once;
+  a cut end is straight and against the week's edge, an own end rounded with a 4 pt gap. The day's tasks
+  without a due time are compact `TaskRow`s (circle and title) in the rows the bars leave free. The
+  strip grows to its tallest day, up to four rows. A day with a bar past the fourth row, or with more
+  tasks than free rows, has "+N more" on the fourth, which opens Day view; a bar that would be there
+  is hidden on all its days, never on some, and each of them counts it. So one task can hide a bar all
+  week. A hidden item reached with ↓ shows on a fifth row while it is selected (`stripOf`,
+  `calendar.ts`).
 - Grid: the hour window of R-3a, 10 rows that share the grid's height (at least 24 pt each), hour labels at the left in `--text-caption`,
-  `--color-separator` lines. Events are blocks with `--radius-small`, `--color-accent-soft` fill and
-  a 3 pt left bar in the accent (a second account gets `--color-blue` soft with its label as a word;
-    colour is never the only signal). Title in `--text-callout` semibold, time below when the block is
-  tall enough. Past blocks today in `--color-label-tertiary`. A task with a due time is a chip at
+  `--color-separator` lines. Events are solid blocks with `--radius-small` and white words (#1363):
+  `--color-accent-strong` for the first connected account, `--color-blue-strong` for the second, a
+  third takes the first's again; with two or more the account's label is on the block as a word,
+  as colour is never the only signal. All-day events in the strips look the same. Title in
+  `--text-callout` semibold, on as many lines as the block has room for over its time; a block
+  under 36 pt has one line, the title and then, only where they fit whole, the start time and the
+  account; a taller one has the start, the end and the account under the title by the same rule, and
+  the account on a line of its own from 49 pt, with "…" if it is too long. The tooltip has them all. Past blocks today are `--color-accent-selected-solid` with `--color-accent-text` (the
+  second account's in blue). A selected event has a ring inside its edge; Join is the block's
+  colours in reverse. A task with a due time is a chip at
   its time: the task circle and title, no fill, `--color-separator` outline, 24 pt high.
+  An item cut at the window's lower edge with less than one line showing has its colour or outline
+  and no words. With the window at 24:00, where no scroll shows more, its words stay, cut at the edge.
 - Now line: 2 pt `--color-red` across today's column, a 8 pt dot at its left end (Google uses red;
   red is the system's, `--color-red`). Only in today's column.
 - The hour window (R-3a to R-3e, D-10): nothing scrolls. A thin row above the hours holds **↑**
@@ -102,8 +120,8 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
 
 Google Calendar's day view (D-6, the owner: "Hour grid like Google"): one Week column, wide.
 
-- Same header. A day head (weekday in `--text-subheadline`, date in `--text-title3`, today's date
-in the accent circle).
+- Same header. A day head (weekday in `--text-subheadline`, date in `--text-title1`, today's date
+in the accent circle, as in Week).
 - Strip above the hours: the day's all-day events as bars, then its tasks without a due time as
 `TaskRow`s with their circle (done from the strip, as on Home). Up to six rows, then "+N more"
 expands the strip in place; it never pushes the grid off the page.
@@ -186,7 +204,8 @@ Spanish follows the command's language, as other cards do.
 ## Test plan
 
 - Core: the range model, overlap columns, week maths with a fake clock and zones, a week across the
-  end of daylight saving (Europe/Madrid, last Sunday of October), an all-day event spanning two days,
+  end of daylight saving (Europe/Madrid, last Sunday of October), an all-day event over several days and
+  its bar at each edge of the week,
   an event crossing midnight.
 - App: commands against the fake MCP server: no call on open, one call per range stopped on, stale
   answers dropped, nothing written to SQLite for a fetched range and no event title in the trace

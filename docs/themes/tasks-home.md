@@ -71,7 +71,11 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   as the mail icon. The owner accepted the word ("Open", the tooltip "Open in GitHub" or "Open in
   Linear") and the marks as proposed, "Sí, así vale" (20 December 2026, through the coordinator).
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
-  [spec 1291](../../specs/1291-alerts/spec.md), approved, no slice built yet;
+  [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
+  first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run; the
+  rules and storage of Remind me later (3a) are built too, with nothing on screen that uses them yet;
+  so are the reading, storage and rules of Google's reminders (6a), whose card is still to do; the rest
+  is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
   - a to-do with a time alerts 10 minutes before, and again at its time if the first got no answer;
   - Later opens the times to put it off, and Esc closes that alert;
@@ -79,6 +83,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   - what came due with the Mac closed comes together on return;
   - in a call to-dos wait and meetings do not;
   - "for Thursday", with no hour, alerts at 9:00.
+
+  What one alert shows, who may speak and each moment's 60 seconds are rules in
+  `crates/hyperme-core/src/alerts/view.rs`; the app does not use them yet.
 
   Put-off to-dos sit below the active ones with a small separation and no sections. An alert is
   always Hyper's own, never a macOS notification. How it looks and moves is
@@ -137,11 +144,16 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   included), else moved the least onto the display it overlaps most (the main one if none), clear of
   the Dock, and shrunk only past that area's size (`hyperme_core::geometry::fit_window`,
   [#1061](https://github.com/AndresHG/hyperme/issues/1061)).
+- What is deleted from the to-dos' file (to-dos, events, mail summaries) and from the dictionary's is
+  overwritten ([#1429](https://github.com/AndresHG/HyperMe/issues/1429), `deleted_words.rs`). A new
+  function of `task_store.rs` that takes words away calls `empty_log_after`, or they stay in the
+  write-ahead log. Costs: [25 December 2026](../results/2026-12-25-deleted-words.md); limit:
+  [#1438](https://github.com/AndresHG/HyperMe/issues/1438).
 
 ## Open questions
 
 - Alerts (spec 1291), to prove while building: Google's reminders have not been seen in a real
-  `list_events` answer (slice 6 looks first), and which macOS version tells which app is using the
+  `list_events` answer (6b looks first; without them only the 2-minute alert comes), and which macOS version tells which app is using the
   microphone (slice 8).
 - State on 9 December 2026, after 0.3.0 was published: #400, #374, #634 and #740 are in the 0.3.1
   milestone; #490, #228 and #349 have no milestone.

@@ -476,9 +476,9 @@ final class HyperLayer: CALayer {
     /// shown, inside a transaction with actions disabled: the same kind again does nothing. It
     /// never plays the moment: from nothing to a kind the mark shows at once and still (what
     /// already waits at start); from one kind to another the icon swaps; to nothing the mark fades
-    /// out (an explicit animation, opacity only), at once while Hyper is hidden or the pill. The
-    /// moment is `playWaitingMoment`'s, when Rust says something arrived.
-    func setWaitingMark(_ kind: HyperWaiting) {
+    /// out (an explicit animation, opacity only), at once while Hyper is hidden or the pill, or not
+    /// `animated` (Hyper rests on screen, spec 1276 R-4). The moment is `playWaitingMoment`'s, when Rust says something arrived.
+    func setWaitingMark(_ kind: HyperWaiting, animated: Bool = true) {
         guard kind != waitingMark else { return }
         let arriving = waitingMark == .none
         // Read before the change: the fade out starts from what is on screen (a moment or a
@@ -497,7 +497,7 @@ final class HyperLayer: CALayer {
         CATransaction.commit()
         if kind == .none {
             mark.removeAnimation(forKey: HyperEffect.markKey)
-            if onScreen > 0, !isHidden {
+            if onScreen > 0, animated, !isHidden {
                 mark.add(HyperEffect.markFadeOut(from: onScreen), forKey: HyperEffect.markKey)
             }
         } else if arriving {
