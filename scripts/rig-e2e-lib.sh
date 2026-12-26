@@ -11433,10 +11433,15 @@ meet_got() {
 }
 meet_buttons() { js home "return [...document.querySelectorAll('.make-notes button')].map(b => b.textContent.trim()).join(', ')"; }
 meet_buttons_are() { [ "$(meet_buttons)" = "$1" ]; }
+meet_cleanup() { # <off|cloud|this-mac>: who may read the text of the meetings that begin from now.
+  invoke meet_cleanup settings_set '{"section":"meetings","key":"cleanup","value":"'"$1"'"}'
+  [ "$(answer meet_cleanup)" = '{"ok":null}' ]
+}
 meet_two_services() { # <test>
   local why
   if meet_commands_on rig-other rig-other; then why=$("$1_fault"); else why="the second service was not chosen: $(answer meet_commands)"; fi
   meet_commands_on rig-cleanup rig-commands || why="${why:-the voice commands could not be put back}"
+  meet_cleanup off || why="${why:-the notes could not be put back}"
   meet_report "$1" "$why"
 }
 # AC-3, AC-4: the first service says that the text is too long. The page says it in plain words, also
@@ -11474,6 +11479,19 @@ notes_too_long_for_a_service_fault() {
   if page_has home "$says"; then echo "with the notes made it still says that it is too long"; return; fi
   if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 1)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != $((other + 1)) ]; then
     echo "at the end the first has $(meet_got rig-cleanup "$MEET_LONG") requests ($first before) and the other $(meet_got rig-other "$MEET_LONG") ($other before)"
+    return
+  fi
+
+  # The same when the notes are made by themselves: said, and nothing goes to the other service.
+  meet_cleanup cloud || { echo "Cloud was not saved: $(answer meet_cleanup)"; return; }
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no second meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_LONG"
+  meet_stop "$id" || { echo "Stop did not close the second meeting's streams"; return; }
+  until_n 30 page_has home "$says" || { echo "with the notes by themselves the page does not say that it is too long"; return; }
+  if ! meet_buttons_are "Make notes with $MEET_OTHER"; then echo "with the notes by themselves the buttons are '$(meet_buttons)'"; return; fi
+  if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 2)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != $((other + 1)) ]; then
+    echo "with the notes by themselves the first has $(meet_got rig-cleanup "$MEET_LONG") requests ($first before) and the other $(meet_got rig-other "$MEET_LONG") ($other before)"
   fi
 }
 # AC-1, AC-2: the other service, pressed first, makes the notes and the service of the notes gets nothing.

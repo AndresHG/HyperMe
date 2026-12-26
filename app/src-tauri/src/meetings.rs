@@ -514,7 +514,8 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         button = buttons(start, config);
         no_server = button.is_empty();
         // Not again to one that would only say the same.
-        if let Some(line) = line_of(&kept.steps, Step::Notes).filter(|line| too_long(line)) {
+        let notes = line_of(&kept.steps, Step::Notes);
+        if let Some(line) = notes.filter(|line| line.state == StepState::TooLong) {
             button.retain(|b| {
                 (&b.names().provider, &b.names().model) != (&line.service, &line.model)
             });
@@ -573,11 +574,6 @@ fn blocked(start: &NewMeeting, config: &Config) -> &'static str {
     }
 }
 
-/// Whether the service of this line said that the text of now is more than it takes in one request.
-fn too_long(line: &StepLine) -> bool {
-    line.state == StepState::TooLong && !line.from_older_words
-}
-
 fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
     Some(MeetingStep {
         step: match line.step {
@@ -591,8 +587,8 @@ fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
             StepState::Running => "running",
             StepState::Done => "done",
             StepState::Empty => "empty",
-            StepState::TooLong if too_long(line) => "too_long",
-            StepState::Failed | StepState::TooLong | StepState::CutOff => "failed",
+            StepState::TooLong => "too_long",
+            StepState::Failed | StepState::CutOff => "failed",
         },
         by: config
             .provider(&line.service)
@@ -2647,13 +2643,13 @@ mod tests {
     }
 
     /// 1618 AC-3, AC-4: the service that said that the text is too long is not offered it again, and
-    /// with no other there is no button. Once the text changed, it is.
+    /// with no other there is no button. Notes of older words that are still there change nothing.
     #[test]
     fn a_service_that_found_it_too_long_is_not_offered_again() {
-        for (more, older, state, offered) in [
-            ("", false, "too_long", &[][..]),
-            (CLAUDE, false, "too_long", &["Anthropic"]),
-            (CLAUDE, true, "failed", &["Groq", "Anthropic"]),
+        for (more, older, offered) in [
+            ("", false, &[][..]),
+            (CLAUDE, false, &["Anthropic"]),
+            (CLAUDE, true, &["Anthropic"]),
         ] {
             let config = config("off", more);
             let groq = config.task(Task::MeetingNotes);
@@ -2668,7 +2664,7 @@ mod tests {
             let shown = page(&call, &config, None);
             let names: Vec<_> = shown.button.iter().map(|b| b.name.as_str()).collect();
             assert_eq!(names, offered);
-            assert_eq!((shown.steps[1].state, shown.no_server), (state, false));
+            assert_eq!((shown.steps[1].state, shown.no_server), ("too_long", false));
         }
     }
 

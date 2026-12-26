@@ -238,7 +238,10 @@
   const makeNotes = (named: NotesButton) => run('notes', () => commands.meetingsMakeNotes(id, named));
 
   function pressLabel(button: NotesButton): string {
-    const what = notes?.state === 'failed' && notes.service === button.provider ? 'Try again' : notes?.older ? 'Make the notes again' : 'Make notes';
+    const failed = notes?.state === 'failed' || notes?.state === 'too_long';
+    if (notes?.state === 'failed' && notes.service === button.provider) return `Try again with ${button.name}`;
+    // After a failure there may be no notes yet, whatever the text was then.
+    const what = notes?.older && !failed ? 'Make the notes again' : 'Make notes';
     return `${what} with ${button.name}`;
   }
 

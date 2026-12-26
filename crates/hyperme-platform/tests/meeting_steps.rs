@@ -1219,6 +1219,32 @@ async fn a_text_too_long_for_one_service() {
     assert_eq!(thinking, [notes, commands]);
 }
 
+/// 1618 AC-3, AC-4: notes made by themselves, as they are by default, end the same way. That is said
+/// of the text of now: a correction ends it, with nothing sent, and a press that is refused again
+/// says it again.
+#[tokio::test]
+async fn a_text_too_long_is_of_the_text_of_now() {
+    let place = Place::new("too-long-now");
+    let id = place.whole();
+    *place.app.answer.lock().unwrap() = Err(Error {
+        kind: ErrorKind::TooLong,
+        message: "too much".into(),
+    });
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.state(&id, Step::Notes), Some(StepState::TooLong));
+
+    let turns = place.store.turns(&id).unwrap();
+    assert!(place.store.correct(turns[0].id, Some("Shorter.")).unwrap());
+    place.steps.left().await.unwrap();
+    assert_eq!(place.state(&id, Step::Notes), Some(Failed));
+    assert_eq!(place.asked(), ["groq"]);
+
+    let button = place.button(&id);
+    let pressed = place.steps.make_notes(&id, &button).await;
+    assert_eq!(pressed, Ok(Pressed::Ran));
+    assert_eq!(place.state(&id, Step::Notes), Some(StepState::TooLong));
+}
+
 /// AC-21: the notes of one meeting are never written twice at once, by itself or by a press.
 #[tokio::test]
 async fn one_run_at_a_time() {
