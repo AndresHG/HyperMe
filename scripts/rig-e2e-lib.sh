@@ -1750,7 +1750,7 @@ a_normal_start_has_meetings() {
   until_n 10 settings_place meetings "!!document.querySelector('#meetings select')" || why="${why:-Settings has no Meetings}"
   invoke meet_on meetings_settings '{}'
   said=$(answer meet_on | jq -r '.ok.too_old' 2> /dev/null)
-  if [ "$said" != false ]; then why="${why:-the app says that the Mac is too old: '$said'}"; fi
+  if [ "$said" != false ]; then why="${why:-the app says that the Mac is too old: $said}"; fi
   report a_normal_start_has_meetings "$why"
   gone_home
 }
@@ -7238,8 +7238,8 @@ deep_draft_form_under_a_stopped_recording() {
     until_n 10 meet_told "Recording stopped" || why="${why:-it is not said over the form: $(pill_text)}"
     clear_pill
     until_n 10 form_open || why="${why:-the form is not back: $(pill_text)}"
-    case "$(form_text)" in *"$typed"*) ;; *) why="${why:-what was typed is not in the form: '$(form_text)'}" ;; esac
-    case "$(form_text)" in *"$said"*) ;; *) why="${why:-what was dictated is not in the form: '$(form_text)'}" ;; esac
+    case "$(form_text)" in *"$typed"*) ;; *) why="${why:-what was typed is not in the form: $(form_text)}" ;; esac
+    case "$(form_text)" in *"$said"*) ;; *) why="${why:-what was dictated is not in the form: $(form_text)}" ;; esac
   fi
   meet hang-up > /dev/null
   deep_clear

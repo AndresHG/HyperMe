@@ -10250,7 +10250,7 @@ test('home-from-meetings-edits-one', async ({ page }) => {
   await group.locator('[data-item="31"]').getByRole('button', { name: 'Edit' }).click();
   await expect(page.locator('#edit-item')).toHaveCount(1);
   await expect(page.locator('#edit-item')).toBeFocused();
-  await page.keyboard.press('Meta+a');
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('Call them on Monday');
   await page.evaluate(() => window.__mockEmit('home://refresh', 'home'));
   await expect(group.locator('[data-item="31"] #edit-item')).toHaveValue('Call them on Monday');

@@ -279,7 +279,7 @@ reinstall_old() {
 }
 # start_installed [NAME=value…]: stops the copy of the test before and starts the installed one as a
 # user does, with `open`, under the scenario and with these variables; sets pid and session.
-# shellcheck disable=SC2329
+# shellcheck disable=SC2120,SC2329
 start_installed() {
   stop
   _envs=()
