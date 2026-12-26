@@ -10176,6 +10176,8 @@ async function openGroup(page, items) {
     const take = ({ item }) => {
       window.__taken = window.__waits.find((w) => w.line.id === item);
       window.__waits = window.__waits.filter((w) => w.line.id !== item);
+      // As the app says it after each: `today_moved`, `changed`.
+      setTimeout(() => ['today', 'meetings'].forEach((t) => window.__mockEmit('home://refresh', t)));
       return !!window.__taken;
     };
     window.__mockOverrides = {
@@ -10206,6 +10208,7 @@ test('home-from-meetings', async ({ page }) => {
   await expect(group.locator('li')).toHaveCount(5);
   await group.locator('[data-item="31"]').getByRole('button', { name: 'Accept' }).evaluate((b) => { b.click(); b.click(); });
   await expect(group.locator('h2')).toHaveText('From your meetings · 4');
+  await expect(group.locator('li')).toHaveCount(4);
   expect(await sent(page, 'meetings_accept')).toEqual([{ id: 'm1', item: 31, title: 'Call the nursery 1' }]);
   await group.locator('[data-item="30"] .quote button').click();
   expect(await page.evaluate(() => location.hash)).toBe('#meetings/m1');
@@ -10228,6 +10231,24 @@ test('home-from-meetings-undo-and-edit', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(group).toHaveCount(0);
   expect(await sent(page, 'meetings_accept')).toEqual([{ id: 'm1', item: 30, title: 'Buy tomato seeds' }]);
+});
+
+// AC-25: one item is edited at a time, so what is typed is that one's; and it stays when a sync or a
+// voice command redraws the page.
+test('home-from-meetings-edits-one', async ({ page }) => {
+  await openGroup(page, waits(2));
+  const group = page.locator('#from-meetings');
+  await group.locator('[data-item="30"]').getByRole('button', { name: 'Edit' }).click();
+  await group.locator('[data-item="31"]').getByRole('button', { name: 'Edit' }).click();
+  await expect(page.locator('#edit-item')).toHaveCount(1);
+  await expect(page.locator('#edit-item')).toBeFocused();
+  await page.keyboard.press('Meta+a');
+  await page.keyboard.type('Call them on Monday');
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'home'));
+  await expect(group.locator('[data-item="31"] #edit-item')).toHaveValue('Call them on Monday');
+  await page.locator('#edit-item').press('Enter');
+  await expect(group.locator('li')).toHaveCount(1);
+  expect(await sent(page, 'meetings_accept')).toEqual([{ id: 'm1', item: 31, title: 'Call them on Monday' }]);
 });
 
 // AC-21, AC-38: notes that did not run by themselves are proposed above the text, naming who

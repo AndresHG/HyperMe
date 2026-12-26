@@ -529,7 +529,6 @@ fn turn(turn: &Turn) -> MeetingTurn {
     }
 }
 
-/// `None` for a line the user removed, or whose words were forgotten.
 /// The group "From your meetings", from the user's own items that wait. They are nobody else's, so no
 /// guest is needed to say whose.
 pub fn waiting(items: &[Item]) -> Vec<MeetingWaiting> {
@@ -542,6 +541,7 @@ pub fn waiting(items: &[Item]) -> Vec<MeetingWaiting> {
     items.iter().filter_map(waits).collect()
 }
 
+/// `None` for a line the user removed, or whose words were forgotten.
 fn line(item: &Item, guests: &[Guest]) -> Option<MeetingLine> {
     let line = &item.line;
     if item.state == ItemState::Removed || line.text.is_empty() {
@@ -1613,7 +1613,9 @@ mod mac {
         if let Err(e) = tasks.count(today, DayCounter::Captured, 1) {
             tracing::warn!("an accepted to-do was not counted: {e}");
         }
-        crate::tasks::today_changed(&app);
+        // In place: Home may be where it was pressed, with something else being typed.
+        crate::tasks::today_moved(&app);
+        crate::tasks::plan_nudges(&app);
         Ok(true)
     }
 

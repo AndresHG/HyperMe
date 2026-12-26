@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  // The one item being edited. It outlives a redraw of the page, so what is typed stays.
+  let editing = $state<{ id: number; draft: string } | null>(null);
+</script>
+
 <script lang="ts">
   // An open item of a meeting (specs/1293-meetings, R-36 to R-38), on the meeting's page and in "From
   // your meetings" on Home: whose, by when, its quote, and Accept, Edit and Remove while it waits.
@@ -19,8 +24,6 @@
   }
   let { line, acting, leads, accept, remove, makeMine }: Props = $props();
 
-  let editing = $state(false);
-  let draft = $state('');
   const dueFormat = new Intl.DateTimeFormat(LOCALE, { weekday: 'short', day: 'numeric', month: 'short' });
 
   const whenDue = $derived.by(() => {
@@ -29,27 +32,27 @@
   });
 
   async function add(title: string) {
-    if (await accept(title)) editing = false;
+    const { id } = line;
+    if ((await accept(title)) && editing?.id === id) editing = null;
   }
 
   async function edit() {
-    editing = true;
-    draft = line.text;
+    editing = { id: line.id, draft: line.text };
     await tick();
     document.querySelector<HTMLInputElement>('#edit-item')?.focus();
   }
 
   function editKeys(e: KeyboardEvent) {
-    if (e.key === 'Enter' && !e.isComposing) add(draft);
-    else if (e.key === 'Escape') editing = false;
+    if (e.key === 'Enter' && !e.isComposing) add(editing?.draft ?? '');
+    else if (e.key === 'Escape') editing = null;
   }
 </script>
 
-{#if editing}
+{#if editing?.id === line.id}
   <div class="edit">
-    <Field id="edit-item" aria-label="To-do" bind:value={draft} onkeydown={editKeys} />
-    <Button variant="primary" disabled={acting || !draft.trim()} onclick={() => add(draft)}>Add to my to-dos</Button>
-    <Button onclick={() => (editing = false)}>Cancel</Button>
+    <Field id="edit-item" aria-label="To-do" bind:value={editing.draft} onkeydown={editKeys} />
+    <Button variant="primary" disabled={acting || !editing.draft.trim()} onclick={() => add(editing?.draft ?? '')}>Add to my to-dos</Button>
+    <Button onclick={() => (editing = null)}>Cancel</Button>
   </div>
 {:else}
   <p class="said">{line.text}</p>
@@ -58,7 +61,7 @@
 <MeetingQuotes {line} {leads} />
 {#if line.accepted}
   <span class="tag">In your to-dos</span>
-{:else if !editing}
+{:else if editing?.id !== line.id}
   <div class="actions">
     {#if line.mine}
       <Button size="small" disabled={acting} onclick={() => add(line.text)}>Accept</Button>

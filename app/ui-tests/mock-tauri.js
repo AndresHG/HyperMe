@@ -38,6 +38,7 @@
       { id: 'dictionary', title: 'Dictionary', page: 'home-dictionary.html', shortcut: '⌘3' },
     ],
     home_blocks: [],
+    meetings_waiting: [],
     // Spec 235: Insights, with 26 weeks of synthetic days ending Sunday 29 November 2026. Each
     // earlier page repeats the pattern; the third has nothing before it.
     insights: ({ page }) => {

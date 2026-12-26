@@ -11564,13 +11564,13 @@ meeting_todos_wait_apart_fault() {
     return
   fi
 
-  meet_press "$MEET_GROUP [data-item=\"$item\"]" Remove || { echo "no Remove"; return; }
+  until_n 5 meet_press "$MEET_GROUP [data-item=\"$item\"]" Remove || { echo "no Remove"; return; }
   if ! until_n 10 meet_item_is "$item" removed || ! until_n 10 meet_group_has "$item" false; then echo "Remove left it"; return; fi
   until_n 5 meet_press '#removed-item' "Undo ⌘Z" || { echo "no Undo"; return; }
   if ! until_n 10 meet_item_is "$item" proposed || ! until_n 10 meet_group_has "$item" true; then echo "Undo did not bring it back"; return; fi
   if [ "$(meet_to_dos)" != "$tasks" ]; then echo "a to-do was made with nothing accepted"; return; fi
 
-  meet_press "$MEET_GROUP [data-item=\"$item\"]" Accept || { echo "no Accept"; return; }
+  until_n 5 meet_press "$MEET_GROUP [data-item=\"$item\"]" Accept || { echo "no Accept"; return; }
   if ! until_n 10 meet_item_is "$item" accepted || ! until_n 10 meet_group_has "$item" false; then echo "Accept left it waiting"; return; fi
   if [ "$(meet_to_dos)" != $((tasks + 1)) ]; then echo "Accept made $(($(meet_to_dos) - tasks)) to-dos"; return; fi
   row=$(task_db "SELECT title || '|' || coalesce(notes, '') || '|' || coalesce(source_ref, '') FROM task ORDER BY id DESC LIMIT 1")
