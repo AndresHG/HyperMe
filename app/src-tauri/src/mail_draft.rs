@@ -78,6 +78,8 @@ pub struct DraftCard {
     /// The text the model wrote: after an Edit, a link the user typed is theirs, not marked.
     pub original: String,
     pub thread: Vec<ThreadMessage>,
+    /// What a deep draft brings besides its text (spec 507 R-32).
+    pub deep: Option<Box<crate::deep_draft::Notes>>,
 }
 
 impl DraftCard {
@@ -134,6 +136,8 @@ pub enum Step {
     /// A summary of one thread (R-22): run once the dictation has ended, or after ↵ on "Read
     /// this thread?" when the user set the read to Ask (R-14b).
     Summary(Box<crate::mail_summary::Plan>),
+    /// A deep draft's start card, or its Retry (spec 507).
+    Deep(crate::deep_draft::Step),
 }
 
 impl Step {
@@ -156,8 +160,13 @@ pub fn end_when_let_go(step: &Step) -> End {
         | Step::Saved(_)
         | Step::Start(_)
         | Step::Pick(_)
-        | Step::Summary(_) => End::Dropped,
-        Step::Failed(_) | Step::DraftsOff => End::Failed,
+        | Step::Summary(_)
+        | Step::Deep(crate::deep_draft::Step::Start(..) | crate::deep_draft::Step::Says(_)) => {
+            End::Dropped
+        }
+        Step::Failed(_) | Step::DraftsOff | Step::Deep(crate::deep_draft::Step::Failed(_)) => {
+            End::Failed
+        }
     }
 }
 
@@ -188,7 +197,7 @@ pub fn is_open_state(step: &crate::voice_commands::Step) -> bool {
     matches!(
         step,
         crate::voice_commands::Step::Mail {
-            step: Step::ReadFirst(_) | Step::Failed(_),
+            step: Step::ReadFirst(_) | Step::Failed(_) | Step::Deep(_),
             ..
         }
     )
@@ -242,9 +251,19 @@ pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
 /// its own id: a request takes one under the same lock as its check, a delivered result gives it
 /// back, and closing the "Writing a draft…" state cancels that id only, so a closed write's
 /// result never shows beside a newer Draft.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct DraftWrites {
+    /// The deep draft's run that is the write in flight (spec 507 R-45). Letting go of it stops
+    /// the run.
+    run: Option<DeepRun>,
+    /// The quick draft a deep one was asked from, with its command, while Claude Code is looked at
+    /// or runs: until someone takes it, the result or what ends it (spec 507 R-45).
+    quick: Option<DeepQuick>,
+    /// The write in flight is a deep draft's.
+    deep: bool,
     last: u64,
+    /// The number of the last ask's card (spec 507 R-28).
+    last_ask: u64,
     writing: Option<u64>,
     /// The account of the write in flight (issue 639): switching its drafts off ends it.
     account: Option<String>,
@@ -253,7 +272,191 @@ pub struct DraftWrites {
     behind: bool,
 }
 
+use std::time::Instant;
+
+use hyperme_core::deep::asks::{AskRequest, Asked, Reply};
+use hyperme_core::mail::deep::servers;
+use hyperme_platform::agent::Say;
+
+use crate::deep_draft::{AskPress, Asking, Pressed};
+
+/// A deep draft while it runs: what stops it, and its card as it is now.
+struct DeepRun {
+    say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
+    view: CommandView,
+    /// What its agent asks now, on its card in place of `view` (spec 507 R-28).
+    asking: Option<Asking>,
+}
+
+/// See [`DraftWrites::quick`].
+type DeepQuick = Box<(crate::deep_draft::Quick, Said)>;
+
 impl DraftWrites {
+    /// The write `id` is a deep draft's run. When it is no longer wanted `say` goes, and the run
+    /// with it, and `quick` comes back.
+    pub fn runs(
+        &mut self,
+        id: u64,
+        say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
+        view: CommandView,
+        quick: DeepQuick,
+    ) -> Result<(), DeepQuick> {
+        self.looks(id, quick)?;
+        self.run = Some(DeepRun {
+            say,
+            view,
+            asking: None,
+        });
+        Ok(())
+    }
+
+    /// The write `id` looks at Claude Code for the start card (spec 507 R-4): `quick` is kept here,
+    /// where another Draft asked for and drafts turned off find it.
+    pub fn looks(&mut self, id: u64, quick: DeepQuick) -> Result<(), DeepQuick> {
+        if self.writing != Some(id) {
+            return Err(quick);
+        }
+        self.quick = Some(quick);
+        self.deep = true;
+        Ok(())
+    }
+
+    /// The quick draft of the deep one, once: for whoever ends it.
+    pub fn quick(&mut self) -> Option<DeepQuick> {
+        self.quick.take()
+    }
+
+    /// The same for the write `id` itself, which has its result: none when it was stopped.
+    pub fn ended(&mut self, id: u64) -> Option<DeepQuick> {
+        (self.writing == Some(id)).then(|| self.quick())?
+    }
+
+    /// A deep draft has its result, which is about to show: too late to stop it, and a stop now
+    /// would lose both drafts.
+    fn landing(&self) -> bool {
+        self.writing.is_some() && self.deep && self.quick.is_none()
+    }
+
+    /// Its card is closed, or Stop: what comes back of it, as [`DraftWrites::cancel`] and the quick
+    /// draft of a deep one. None when it is too late, and nothing changes.
+    pub fn close(&mut self) -> Option<(bool, Option<DeepQuick>)> {
+        if self.landing() {
+            return None;
+        }
+        let quick = self.quick();
+        Some((self.cancel(), quick))
+    }
+
+    /// No write is in flight.
+    fn clear(&mut self) {
+        self.writing = None;
+        self.account = None;
+        self.run = None;
+        self.quick = None;
+        self.deep = false;
+    }
+
+    /// The card of the run `id` changed. False when the run is no longer wanted.
+    pub fn moved(&mut self, id: u64, view: CommandView) -> bool {
+        match &mut self.run {
+            Some(run) if self.writing == Some(id) => {
+                run.view = view;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The card of the deep draft that runs, if one does: what its agent asks, else how it goes.
+    pub fn run_view(&self) -> Option<CommandView> {
+        let run = self.run.as_ref()?;
+        Some(match &run.asking {
+            // Shown anew it has no keyboard: that takes a click on it (spec 507 R-27a).
+            Some(asking) => asking.view(false),
+            None => run.view.clone(),
+        })
+    }
+
+    /// The agent of the run `id` asks. False when the run is no longer wanted.
+    pub fn asks(&mut self, id: u64, project: &str, ask: AskRequest) -> bool {
+        let (Some(run), Some(quick)) = (&mut self.run, &self.quick) else {
+            return false;
+        };
+        if self.writing != Some(id) {
+            return false;
+        }
+        self.last_ask += 1;
+        run.asking = Some(Asking::new(self.last_ask, project, ask, &quick.0));
+        true
+    }
+
+    /// HyperMe asks before the project's servers start (spec 507 R-65), in the same place.
+    pub fn asks_servers(&mut self, id: u64, card: servers::Asked) -> bool {
+        let Some(run) = self.run.as_mut().filter(|_| self.writing == Some(id)) else {
+            return false;
+        };
+        self.last_ask += 1;
+        run.asking = Some(Asking::servers(self.last_ask, card));
+        true
+    }
+
+    /// The ask of the run `id` is over: what the agent asked, and what the user answered, if they
+    /// did. None for HyperMe's own.
+    pub fn asked(&mut self, id: u64) -> Option<(Asked, Option<Reply>)> {
+        let run = self.run.as_mut().filter(|_| self.writing == Some(id))?;
+        run.asking.take().and_then(Asking::ends)
+    }
+
+    /// The ask `id` came to the screen.
+    pub fn ask_shows(&mut self, id: u64, now: Instant) {
+        if let Some(asking) = self.asking(id) {
+            asking.shows(now);
+        }
+    }
+
+    /// The ask `id`, as its card is now.
+    pub fn ask_view(&mut self, id: u64, held: bool) -> Option<CommandView> {
+        self.asking(id).map(|asking| asking.view(held))
+    }
+
+    /// The ask `id` is a question that still waits for an answer.
+    pub fn ask_takes_words(&self, id: u64) -> bool {
+        let asking = self.run.as_ref().and_then(|run| run.asking.as_ref());
+        asking.is_some_and(|asking| asking.id == id && asking.takes_words())
+    }
+
+    /// The user pressed something on the ask `id`. Whether its card changed: an answer goes to the
+    /// agent, once, and the card goes when the run says so.
+    pub fn ask_press(&mut self, id: u64, press: AskPress, held: bool, now: Instant) -> bool {
+        let Some(asking) = self.asking(id) else {
+            return false;
+        };
+        match asking.press(press, held, now) {
+            Pressed::Nothing => false,
+            Pressed::Draw => true,
+            done => {
+                let said = match done {
+                    Pressed::Reply(reply) => Say::Answer {
+                        id: asking.agents_id().to_owned(),
+                        reply,
+                    },
+                    _ => Say::Stop,
+                };
+                if let Some(run) = &self.run
+                    && run.say.try_send(said).is_err()
+                {
+                    tracing::warn!("deep task: an answer did not reach the run");
+                }
+                false
+            }
+        }
+    }
+
+    fn asking(&mut self, id: u64) -> Option<&mut Asking> {
+        let asking = self.run.as_mut()?.asking.as_mut()?;
+        (asking.id == id).then_some(asking)
+    }
+
     /// A Draft asked for: its write's id, or where the open Draft is ([`draft_request`]).
     pub fn request(&mut self, shown: bool, parked: bool, account: &str) -> Result<u64, OpenDraft> {
         match draft_request(self.writing.is_some(), shown, parked) {
@@ -280,8 +483,7 @@ impl DraftWrites {
     pub fn delivered(&mut self, id: u64) -> bool {
         let wanted = self.writing == Some(id);
         if wanted {
-            self.writing = None;
-            self.account = None;
+            self.clear();
         }
         wanted
     }
@@ -316,8 +518,7 @@ impl DraftWrites {
     /// The "Writing a draft…" state was closed (R-15c): the write in flight is no longer
     /// wanted. Returns whether a result already parked behind it must be dropped too (W3).
     pub fn cancel(&mut self) -> bool {
-        self.writing = None;
-        self.account = None;
+        self.clear();
         std::mem::take(&mut self.behind)
     }
 }
@@ -343,6 +544,7 @@ pub fn draft_account(step: &crate::voice_commands::Step) -> Option<&str> {
             Step::ReadFirst(target) | Step::Failed(target) | Step::Start(target) => {
                 Some(&target.account)
             }
+            Step::Deep(step) => Some(&step.target().account),
             Step::DraftsOff | Step::Saved(_) | Step::Pick(_) | Step::Summary(_) => None,
         },
         _ => None,
@@ -409,6 +611,13 @@ pub fn end_drafts<B>(
         ending.steps.push(step);
     }
     if slots.writes.writing_for().is_some_and(|a| !may(a)) {
+        // Spec 507 R-46: with the run goes the draft it was asked from.
+        if let Some((quick, said)) = slots.writes.quick().map(|quick| *quick) {
+            let (step, view) = quick.back(said);
+            // While Claude Code is looked at, the card it was asked on is still there.
+            ending.settle = Some(view.serial);
+            ending.steps.push(step);
+        }
         slots.writes.cancel();
         ending.writing_closes |= writing_shown;
     }
@@ -494,13 +703,13 @@ pub fn record_task(root: &tracing::Span, provider: &str, reasoning: Option<&str>
 }
 
 /// The account's label from its id: `personal` from `google:personal`.
-fn label_of(account: &str) -> &str {
+pub(crate) fn label_of(account: &str) -> &str {
     account.split_once(':').map_or(account, |(_, label)| label)
 }
 
 /// A card that only says something: every Draft state is drawn at the sheet's frame (spec 577
 /// R-1, R-1a).
-fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
+pub(crate) fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
     CommandView {
         serial: 0,
         step: if main.is_some() {
@@ -518,10 +727,13 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: true,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -549,6 +761,7 @@ pub fn demo_view() -> CommandView {
         blanks: draft::blanks(&text),
         marks: vec![],
         warnings: vec![],
+        notes: vec![],
         ready: true,
         more: false,
         editing: false,
@@ -595,25 +808,35 @@ pub fn card_view(
     if to.is_empty() {
         warnings.push("To is empty: nobody to save it for".to_owned());
     }
+    let said = user_words(card);
+    let marks: Vec<(String, &str)> = match card.deep {
+        Some(_) => hyperme_core::mail::deep::marks(&text, &said, &card.thread),
+        None => draft::marks(&text, &said, &card.thread)
+            .into_iter()
+            .map(|m| (m.text, m.origin.words()))
+            .collect(),
+    };
+    let title = card.deep.as_ref().map(|deep| deep.title());
     let view = DraftView {
         account: format!("{} · {}", connector.name, account.label),
         to: to.join(", "),
         subject: args["subject"].as_str().unwrap_or_default().to_owned(),
         blanks: draft::blanks(&text),
-        marks: draft::marks(&text, &user_words(card), &card.thread)
+        marks: marks
             .into_iter()
             // What the user typed in an Edit is theirs (R-19): only what the model wrote is marked.
-            .filter(|m| {
-                card.original
-                    .to_lowercase()
-                    .contains(&m.text.to_lowercase())
-            })
-            .map(|m| DraftMark {
-                text: m.text,
-                words: m.origin.words().to_owned(),
+            .filter(|(text, _)| card.original.to_lowercase().contains(&text.to_lowercase()))
+            .map(|(text, words)| DraftMark {
+                text,
+                words: words.to_owned(),
             })
             .collect(),
         warnings,
+        notes: card
+            .deep
+            .as_ref()
+            .map(|deep| deep.views(&said, &card.thread))
+            .unwrap_or_default(),
         ready: !to.is_empty(),
         more: false,
         editing: false,
@@ -626,11 +849,23 @@ pub fn card_view(
         draft: Some(Box::new(view)),
         lines: vec![],
         ..notice(
-            &title_of(&card.fields.to, &card.thread),
+            &title.unwrap_or_else(|| title_of(&card.fields.to, &card.thread)),
             vec![],
             Some(&preview.enter),
         )
     }
+}
+
+/// Deep task on a quick Draft's card, only while the config has a project for it (spec 507 R-1).
+fn offered(
+    mut view: CommandView,
+    card: &DraftCard,
+    config: &hyperme_core::config::Config,
+) -> CommandView {
+    if card.deep.is_none() && !config.deep_runs.usable().is_empty() {
+        view.second = Some(crate::deep_draft::BUTTON.to_owned());
+    }
+    view
 }
 
 /// The draft panel's line when the mail needs no reply (#654, owner, 8 December 2026).
@@ -678,7 +913,7 @@ fn title_of(to: &[String], thread: &[ThreadMessage]) -> String {
 }
 
 /// What the user said or typed in the Chat thread the draft was asked in (R-19).
-fn user_words(card: &DraftCard) -> Vec<&str> {
+pub fn user_words(card: &DraftCard) -> Vec<&str> {
     card.target
         .chat
         .iter()
@@ -797,7 +1032,13 @@ mod app {
                     || (crate::voice_commands::Step::Notice(None), writing()),
                     |open| *open,
                 );
-                view.note = Some(ALREADY_OPEN.to_owned());
+                let deep = view.working == Some(crate::pill::Working::Deep);
+                let line = if deep {
+                    crate::deep_draft::ALREADY_RUNNING
+                } else {
+                    ALREADY_OPEN
+                };
+                view.note = Some(line.to_owned());
                 return (step, view);
             }
         };
@@ -943,6 +1184,7 @@ mod app {
                     original: body.clone(),
                     body,
                     thread,
+                    deep: None,
                 };
                 let Ok(found) = place.connector() else {
                     root.record("outcome", "failed");
@@ -955,6 +1197,7 @@ mod app {
                     );
                 };
                 let view = card_view(&card, found, &place.entry);
+                let view = offered(view, &card, &place.config);
                 (mail(Step::Card(Box::new(card)), said), view)
             }
             Err(Prepare::TooLong) => (
@@ -998,9 +1241,6 @@ mod app {
         target: &Target,
         cards: &OpenCards,
     ) -> Result<(String, Prepared), Prepare> {
-        use hyperme_core::schedule::Zone;
-        use hyperme_core::scheduler::Clock;
-        use hyperme_platform::presence::MacClock;
         let place = place(app, &target.account).map_err(Prepare::Not)?;
         let (caller, pull) =
             mail_caller(app, &place, &target.account, cards, false).map_err(Prepare::Not)?;
@@ -1021,16 +1261,7 @@ mod app {
             &task.provider,
             task.reasoning.as_deref(),
         );
-        let cached = crate::tasks::shared_store(app)
-            .and_then(|store| store.all(Some(&target.account)).ok())
-            .unwrap_or_default();
-        let fallback = cached
-            .iter()
-            .find(|t| t.id == target.thread)
-            .map(|t| t.subject.clone())
-            .unwrap_or_default();
-        let now = MacClock.now();
-        let today = now.to_offset(MacClock.offset_at(now)).date();
+        let (cached, fallback, today) = cached(app, target);
         let inputs = Inputs {
             thread: &target.thread,
             fallback_subject: &fallback,
@@ -1069,6 +1300,28 @@ mod app {
         .await
         .map_err(Prepare::Error)?;
         Ok((place.entry.connector.clone(), ready))
+    }
+
+    /// What the Mac knows before the thread is read: the account's cached threads, this one's
+    /// subject among them, and today's date.
+    pub(crate) fn cached(
+        app: &AppHandle,
+        target: &Target,
+    ) -> (Vec<hyperme_core::sync::MailMeta>, String, time::Date) {
+        use hyperme_core::schedule::Zone;
+        use hyperme_core::scheduler::Clock;
+        use hyperme_platform::presence::MacClock;
+        let cached = crate::tasks::shared_store(app)
+            .and_then(|store| store.all(Some(&target.account)).ok())
+            .unwrap_or_default();
+        let fallback = cached
+            .iter()
+            .find(|t| t.id == target.thread)
+            .map(|t| t.subject.clone())
+            .unwrap_or_default();
+        let now = MacClock.now();
+        let today = now.to_offset(MacClock.offset_at(now)).date();
+        (cached, fallback, today)
     }
 
     /// The thread read of `account` through `place`, whose server approvals show Gmail's card
@@ -1127,7 +1380,7 @@ mod app {
     /// Whether `account` may still draft, from the settings as they are now (issue 639): the
     /// Draft's write asks it at each step, and Save right before Gmail is called and when
     /// Gmail's approval is answered.
-    fn may_draft_now(settings: &impl crate::tasks::LiveSettings, account: &str) -> bool {
+    pub(crate) fn may_draft_now(settings: &impl crate::tasks::LiveSettings, account: &str) -> bool {
         match (settings.config(), settings.registry()) {
             (Ok(config), Ok(registry)) => {
                 draft::may_draft(&registry, &config.connectors.accounts, account)
@@ -1167,7 +1420,7 @@ mod app {
                 // R-5: with another write in flight, its writing state comes back instead.
                 let Some(id) = crate::runtime::draft_write_begins(app, &target.account) else {
                     crate::voice_commands::ended(app, End::Dropped, &said, None);
-                    let mut view = writing();
+                    let mut view = crate::runtime::writing_view(app);
                     view.note = Some(ALREADY_OPEN.to_owned());
                     return Some((crate::voice_commands::Step::Notice(None), view));
                 };
@@ -1190,6 +1443,7 @@ mod app {
                 Some((mail(Step::Pick(choices), said), view))
             }
             Step::Summary(plan) => crate::mail_summary::summarize(app, *plan, said).await,
+            Step::Deep(step) => crate::deep_draft::main(app, step, said).await,
         }
     }
 
@@ -1408,7 +1662,8 @@ mod app {
     /// The card again after an Edit, from the arguments ↵ will now send (R-18).
     pub fn rebuilt(app: &AppHandle, card: &DraftCard) -> Result<CommandView, String> {
         let place = place(app, &card.target.account)?;
-        Ok(card_view(card, place.connector()?, &place.entry))
+        let view = card_view(card, place.connector()?, &place.entry);
+        Ok(offered(view, card, &place.config))
     }
 
     /// Open the thread in Gmail, from ⌘K on the card (R-18): the mail pull's link for it.
@@ -1476,12 +1731,15 @@ mod app {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use app::{Place, mail_caller, place, requested};
+pub(crate) use app::{Place, cached, mail_caller, may_draft_now, place, requested};
 #[cfg(target_os = "macos")]
 pub use app::{drafts_changed, main, open_thread, rebuilt, start};
 // The save's core, driven by the marker-word test (spec 381 AC-17) against a fake server.
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use app::{said_after, write_draft};
+
+#[cfg(test)]
+pub(crate) use tests::quick;
 
 #[cfg(test)]
 mod tests {
@@ -1525,6 +1783,7 @@ mod tests {
                 body: "Pay at https://pay.example.test/1042".to_owned(),
                 ..ThreadMessage::default()
             }],
+            deep: None,
         }
     }
 
@@ -1813,6 +2072,10 @@ mod tests {
             End::Dropped
         );
         assert_eq!(end_when_let_go(&Step::DraftsOff), End::Failed);
+        // Spec 507 AC-46: a deep draft the user stopped did not fail.
+        let quick = quick("google:personal").0;
+        let says = crate::deep_draft::Step::Says(quick);
+        assert_eq!(end_when_let_go(&Step::Deep(says)), End::Dropped);
     }
 
     /// Spec 577 AC-1 (R-1, R-1a, D-2): every Draft state is drawn at the sheet's frame, the
@@ -1956,6 +2219,250 @@ mod tests {
         assert_eq!(writes.begin("google:personal"), None);
         assert!(writes.delivered(first));
         assert!(writes.begin("google:personal").is_some());
+    }
+
+    /// Spec 507 AC-4, AC-46 (R-6, R-45): a deep draft's run is the one Draft while it lives; its
+    /// card changes only while it is wanted, and closing it lets go of what keeps the run alive.
+    #[test]
+    fn ac4_507_a_run_is_the_one_draft_until_it_is_let_go_of() {
+        let view = |title: &str| notice(title, vec![], None);
+        let mut writes = DraftWrites::default();
+        let id = writes.begin("google:personal").expect("starts");
+        let (say, mut heard) = tokio::sync::mpsc::channel(1);
+        let quick = || Box::new(quick("google:personal"));
+        assert!(writes.runs(id, say, view("one"), quick()).is_ok());
+        assert_eq!(writes.begin("google:personal"), None, "one at a time");
+        assert!(writes.moved(id, view("two")));
+        assert_eq!(writes.run_view().unwrap().title, "two");
+        assert!(
+            heard
+                .try_recv()
+                .is_err_and(|e| e == tokio::sync::mpsc::error::TryRecvError::Empty)
+        );
+        // AC-62: whoever stops it gets the quick draft, and its own result then finds none.
+        assert!(!writes.landing());
+        assert!(writes.quick().is_some());
+        writes.cancel();
+        assert!(writes.ended(id).is_none());
+        assert!(heard.blocking_recv().is_none(), "nobody keeps the run");
+        assert!(!writes.moved(id, view("three")) && writes.run_view().is_none());
+        // One stopped before it had begun never lives.
+        let (say, mut heard) = tokio::sync::mpsc::channel(1);
+        assert!(writes.runs(id, say, view("late"), quick()).is_err());
+        assert!(heard.blocking_recv().is_none());
+        // One that ends by itself has it, once.
+        let id = writes.begin("google:personal").expect("starts");
+        let (say, _heard) = tokio::sync::mpsc::channel(1);
+        assert!(writes.runs(id, say, view("two"), quick()).is_ok());
+        assert!(writes.ended(id).is_some() && writes.ended(id).is_none());
+        // Until its card is there, a Stop would lose both drafts: there is nothing left to stop.
+        assert!(writes.close().is_none());
+        assert!(writes.delivered(id) && !writes.landing());
+        // AC-73: while Claude Code is looked at, another Draft does not start either.
+        let id = writes.begin("google:personal").expect("starts");
+        assert!(writes.looks(id, quick()).is_ok() && writes.run_view().is_none());
+        let asked = writes.request(false, false, "google:work");
+        assert_eq!(asked, Err(OpenDraft::Writing));
+        assert!(writes.ended(id).is_some());
+        writes.cancel();
+        assert!(!writes.landing() && writes.looks(id, quick()).is_err());
+        // The end of a run that was stopped takes nothing from the one after it, and a quick
+        // draft's write can always be closed.
+        let next = writes.begin("google:personal").expect("starts");
+        assert!(writes.looks(next, quick()).is_ok());
+        assert!(writes.ended(id).is_none() && writes.ended(next).is_some());
+        assert!(writes.delivered(next));
+        writes.begin("google:personal").expect("starts");
+        assert!(writes.close().is_some_and(|(_, quick)| quick.is_none()));
+        let id = writes.begin("google:personal").expect("closed");
+        assert!(writes.looks(id, quick()).is_ok());
+        assert!(writes.close().is_some_and(|(_, quick)| quick.is_some()));
+    }
+
+    /// The quick draft a deep one is asked from, on its card, and its command.
+    pub(crate) fn quick(account: &str) -> (crate::deep_draft::Quick, Said) {
+        let mut card = card(&["alex@example.test"], false, "Hi Alex");
+        card.target.account = account.to_owned();
+        let view = notice("Reply to Alex", vec![], None);
+        let said = said(&card.target);
+        (crate::deep_draft::Quick::new(card, view), said)
+    }
+
+    /// Spec 507 AC-62 (R-45): closing a deep draft's card, or stopping its run, gives the quick
+    /// draft back as it was; a stop says so on it. No other card gives one back.
+    #[test]
+    fn ac62_507_the_quick_draft_comes_back() {
+        use crate::deep_draft::{STOPPED, Step as Deep, gives_back};
+        use crate::voice_commands::Step as Command;
+        let is_quick = |(step, view): &(Command, CommandView)| {
+            let Command::Mail { step, said } = step else {
+                return false;
+            };
+            let same = matches!(step, Step::Card(card) if card.body == "Hi Alex");
+            same && said.is_some() && view.title == "Reply to Alex"
+        };
+        for deep in [Deep::Failed, Deep::Says] {
+            let (quick, said) = quick("google:personal");
+            let step = Step::Deep(deep(quick));
+            let said = Some(said);
+            let Ok(back) = gives_back(Command::Mail { step, said }) else {
+                panic!("it was lost");
+            };
+            assert!(is_quick(&back) && back.1.note.is_none());
+        }
+        let (quick, said) = quick("google:personal");
+        let back = quick.stopped(said);
+        assert!(is_quick(&back));
+        assert_eq!(back.1.note.as_deref(), Some(STOPPED));
+        assert!(
+            gives_back(back.0).is_err(),
+            "a quick draft closed is dropped"
+        );
+    }
+
+    /// Spec 507 AC-62, AC-63 (R-45): a deep draft that ends without a reply during a dictation, or
+    /// whose card another one replaces, leaves the quick draft to park, with its reason. The card
+    /// shows afterwards as information, but not one that only offered to start.
+    #[test]
+    fn ac63_507_a_dictation_or_another_card_keeps_the_quick_draft() {
+        use crate::deep_draft::{Step as Deep, Told, interrupted, parks};
+        use crate::voice_commands::Step as Command;
+        let step = |deep: &dyn Fn(crate::deep_draft::Quick) -> Deep| {
+            let (quick, said) = quick("google:personal");
+            Command::Mail {
+                step: Step::Deep(deep(quick)),
+                said: Some(said),
+            }
+        };
+        let told = Told {
+            projects: vec![],
+            chosen: 0,
+            sign_in: hyperme_core::deep::claude::SignIn::Unknown,
+            servers: vec![],
+        };
+        let is_quick = |step: &Command| {
+            let Command::Mail { step, said } = step else {
+                return false;
+            };
+            matches!(step, Step::Card(card) if card.body == "Hi Alex") && said.is_some()
+        };
+        let starts = |quick| Deep::Start(quick, Box::new(told.clone()));
+        let ends: [(&dyn Fn(_) -> Deep, _); 3] = [
+            (&Deep::Failed, "Why"),
+            (&Deep::Says, "Why"),
+            // Never nothing: the card on the panel then stays, with buttons that do nothing.
+            (&starts, "didn't start"),
+        ];
+        for (deep, tells) in ends {
+            let retry = || CommandView {
+                main: Some("Retry".to_owned()),
+                ..notice("No draft from the deep task", vec!["Why".to_owned()], None)
+            };
+            let (left, after) = interrupted(step(deep), retry());
+            assert!(left.is_ok_and(|(step, _)| is_quick(&step)));
+            let (_, view) = after;
+            assert!(view.main.is_none() && view.lines[0].contains(tells));
+            assert!(parks(step(deep), None).is_ok_and(|(step, _)| is_quick(&step)));
+        }
+        // A Draft's own card parks as it is on the panel; any other step ends.
+        let typed = notice("Typed", vec![], None);
+        let own = quick("google:personal");
+        let (own, _) = own.0.back(own.1);
+        assert!(parks(own, Some(typed)).is_ok_and(|(_, view)| view.title == "Typed"));
+        assert!(parks(Command::Notice(None), None).is_err());
+    }
+
+    /// Spec 507 AC-64 (R-46): the same while Claude Code is looked at for the start card: the quick
+    /// draft ends there, with the card it was asked on.
+    #[test]
+    fn ac64_507_drafts_off_while_claude_code_is_looked_at() {
+        let mut writes = DraftWrites::default();
+        let id = writes.begin("google:personal").expect("starts");
+        let (quick, said) = quick("google:personal");
+        let quick = Box::new((quick.shown_as(7), said));
+        assert!(writes.looks(id, quick).is_ok());
+        let slots = DraftSlots::<()> {
+            command: &mut crate::pill::CommandSlot::default(),
+            parked: &mut None,
+            restoring: &mut None,
+            writes: &mut writes,
+            buffer: &mut None,
+        };
+        let ending = end_drafts(slots, false, |_| false);
+        assert_eq!((ending.steps.len(), ending.settle), (1, Some(7)));
+        assert!(writes.ended(id).is_none(), "nothing comes back");
+    }
+
+    /// Spec 507 AC-64 (R-46): drafts turned off for its account end the run, and the quick draft
+    /// it was asked from ends with it; another account's run goes on.
+    #[test]
+    fn ac64_507_drafts_off_ends_the_run_and_its_quick_draft() {
+        let mut writes = DraftWrites::default();
+        let id = writes.begin("google:personal").expect("starts");
+        let (say, mut heard) = tokio::sync::mpsc::channel(1);
+        let view = notice("Deep task", vec![], None);
+        let quick = Box::new(quick("google:personal"));
+        assert!(writes.runs(id, say, view, quick).is_ok());
+        let mut off = |account: &str| {
+            let slots = DraftSlots::<()> {
+                command: &mut crate::pill::CommandSlot::default(),
+                parked: &mut None,
+                restoring: &mut None,
+                writes: &mut writes,
+                buffer: &mut None,
+            };
+            end_drafts(slots, true, |a| a != account)
+        };
+        assert!(off("google:work").steps.is_empty());
+        assert!(
+            heard
+                .try_recv()
+                .is_err_and(|e| { e == tokio::sync::mpsc::error::TryRecvError::Empty })
+        );
+        let ending = off("google:personal");
+        assert!(ending.writing_closes && ending.steps.len() == 1);
+        let step = crate::deep_draft::gives_back(ending.steps.into_iter().next().unwrap());
+        assert!(step.is_err_and(|step| draft_account(&step) == Some("google:personal")));
+        assert!(heard.blocking_recv().is_none(), "nobody keeps the run");
+    }
+
+    /// Spec 507 AC-1, R-32: Deep task shows on a quick Draft only while the config has a project,
+    /// never on a deep draft's own card, whose title says where it came from.
+    #[test]
+    fn ac1_507_deep_draft_is_offered_only_when_it_is_on() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG};
+        let parse = |text: &str| Config::parse(text, std::path::Path::new("config.toml")).unwrap();
+        let off = parse(DEFAULT_CONFIG);
+        let projects = "projects = [{ name = \"Sample\", folders = [\"/sample\"] }]";
+        let with = |switch: &str| {
+            parse(&DEFAULT_CONFIG.replace(
+                "[deep_runs]\nenabled = false",
+                &format!("[deep_runs]\nenabled = {switch}\n{projects}"),
+            ))
+        };
+        let registry = cs::registry(None, &Connectors::default()).unwrap();
+        let google = registry.get("google").unwrap();
+        let mut card = card(&["alex@example.test"], false, "Hi");
+        let view = card_view(&card, google, &account());
+        for (config, shown) in [
+            (&off, None),
+            (&with("false"), None),
+            (&with("true"), Some("Deep task")),
+        ] {
+            let view = offered(view.clone(), &card, config);
+            assert_eq!(view.second.as_deref(), shown);
+        }
+        let reply = hyperme_core::mail::deep::DeepReply {
+            body: "Hi".to_owned(),
+            sources: vec![],
+            questions: vec![],
+        };
+        card.deep = Some(Box::new(
+            crate::deep_draft::Watch::new("Sample").notes(&reply),
+        ));
+        let view = offered(card_view(&card, google, &account()), &card, &with("true"));
+        assert_eq!(view.title, "Deep task · Sample");
+        assert_eq!(view.second, None);
     }
 
     /// Spec 577 AC-4 (R-5): "Read this thread?" and Retry count as an open Draft; its end

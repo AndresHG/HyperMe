@@ -7,7 +7,7 @@
   import { LOCALE, dayFormat, duration, greeting } from '../lib/format';
   import Today from './Today.svelte';
 
-  let { block }: { block: string | null } = $props();
+  let { block, redrawn = false }: { block: string | null; redrawn?: boolean } = $props();
 
   const hello = greeting();
   const date = dayFormat.format(new Date());
@@ -54,14 +54,21 @@
 
   // A dictation made while Home is open changes the numbers (AC-15).
   const stop = on('home://changed', () => loadStats());
+  // A put-off to-do is back, or moved in the quick panel: the list is read again where it is, and
+  // nobody looked at it for that (specs/1291-alerts, R-33).
+  const stopList = on('home://refresh', (target) => {
+    if (target === 'today') today?.load();
+  });
   onMount(() => {
-    // The day on screen clears what was new there (R-21, R-22).
-    tell.blockViewed('today');
+    // The day on screen clears what was new there (R-21, R-22). Redrawn by the app, it is not a look
+    // of the user's, which would let go of an alert that is up (specs/1291-alerts, R-9).
+    tell.blockViewed(redrawn ? 'today-redrawn' : 'today');
     load();
   });
   onDestroy(() => {
     seen.disconnect();
     stop.then((off) => off());
+    stopList.then((off) => off());
   });
 </script>
 

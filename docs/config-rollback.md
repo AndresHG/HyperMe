@@ -17,6 +17,7 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 | `[models]` | the whole section: every `[models.default]`, `[models.commands]`, `[models.chat]` and `[models.email]` block. A build from spec 560 on moved your Voice commands and Chat models there and left the old lines in `[commands]` and `[answers]` commented out under a line naming where they went: remove the `# ` before them, or put back `config.toml.before-models`, the copy it kept | updated to a build with spec 560 (it moves them once), or set a task's model |
 | `[edit]` | the whole section | added voice-edit settings by hand (no Settings row yet) |
 | `[answers]` | the whole section | added Chat answer settings by hand (no Settings row yet) |
+| `[deep_runs]` | the whole section, with every `[[deep_runs.projects]]` block under it | turned on deep tasks by hand (no Settings row yet) |
 | `[[connectors.accounts]]` | the lines `default_repo = …` and `repos = …` | set a GitHub account's repositories (Settings → Connectors → GitHub) |
 
 Your dictation, speech, cleanup, history, timing, task, provider and connector settings stay as they are: the older build reads them.

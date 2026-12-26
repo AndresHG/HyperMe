@@ -530,7 +530,9 @@ symbols, and `release_build.rs` on the feature. What differs from the design is 
 **A clock a test moves, and a task store that fails** (spec 1291, slice 1a): `POST /rig/clock/<ms>`
 sets the clock of the daily tasks, the scheduler and the runtime ahead and posts a wake, so no test
 waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read and write of the task
-store fail. Both are in `rig/clock.rs`. In a release the app's clock (`tasks::AppClock`) is `MacClock`
+store fail. Both are in `rig/clock.rs`, with `/rig/presence/<event>` (who is at the Mac),
+`/rig/untouched/<s>` (a card left alone that much longer) and `/rig/card-return/<keep|send>` (↵ pressed
+for a card that has changed since). In a release the app's clock (`tasks::AppClock`) is `MacClock`
 itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
 pages) still reads the real clock, and a clock set back plans again what it already showed.
 
@@ -560,6 +562,8 @@ Balanced by time, from the log of one green run of PR 1484 (25 December 2026, ma
 
 The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); setting up and building
 take about 4 minutes in each job. A new start goes in the half with less time.
+Not in the table, since no green run has measured them yet: `deep` (spec 507) in half 1, `rebuild`
+(#1429) and `deepred` (spec 507) in half 2.
 
 What read the whole run is read in each half: its Google record, its Keychain count, its packets and
 the tools the app started. The first half's check is `the_first_half_saw_nothing_forbidden`, the
@@ -623,6 +627,11 @@ the menu, and reads both again. Tauri's tray attaches the menu to its icon only 
 open, so a check of this menu clicks the icon first (`tray_open`) and closes the menu after, since an open
 one holds the app's main thread. Closed again, macOS 26 still lists the menu and its items, at a size
 of 0 (run 51188668284): only a menu with a size is open.
+
+**The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
+how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
+and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. By hand, "Rig probe" with
+`only: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
 
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
@@ -688,7 +697,8 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   `tool_starts_tests.rs` reads the sources and fails on a start made any other way, or when `main`
   does anything before `keep_to_system_tools`; that line and its own test hold it for libraries.
   `e2e::the_apps_tools_are_the_systems` checks HyperMe's own starts on the running
-  app. A new tool is a new line in `Tool`.
+  app. A new tool is a new line in `Tool`. The test names one other place, the runner of a deep task (`hyperme-platform`'s
+  `agent`): it starts the user's own agent, only by its whole path (#507).
 - **What those tools are for is checked by its effect** (#1318): `e2e::a_link_opens_in_the_browser`
   (the link's address, on loopback, is asked for and the default browser is on screen),
   `e2e::show_in_finder_opens_the_folder` and `e2e::a_saved_report_is_where_the_panel_says` (a name

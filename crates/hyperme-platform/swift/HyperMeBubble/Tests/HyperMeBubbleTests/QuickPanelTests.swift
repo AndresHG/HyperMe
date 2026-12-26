@@ -209,10 +209,19 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.rows.map(\.warn), rows.map { $0["warn"] as? Bool })
             XCTAssertEqual(model.rows.map(\.actions), rows.map { $0["actions"] as? [String] ?? ["?"] })
             XCTAssertEqual(model.rows.map(\.done), rows.map { $0["done"] as? Bool })
+            XCTAssertEqual(model.rows.map(\.back), rows.map { $0["back"] as? String })
             XCTAssertEqual(model.more, raw["more"] as? String)
             XCTAssertEqual(model.doneLine, raw["done_line"] as? String)
             XCTAssertEqual(model.selected, raw["selected"] as? String)
             XCTAssertEqual(model.menu, raw["menu"] as? String)
+            XCTAssertEqual(model.pick, raw["pick"] as? String)
+            let remind = raw["remind"] as? NSDictionary
+            XCTAssertEqual(model.remind?.rowId, remind?["row_id"] as? String)
+            XCTAssertEqual(model.remind?.bringBack, remind?["bring_back"] as? Bool)
+            let choices = remind?["choices"] as? [NSDictionary]
+            XCTAssertEqual(model.remind?.choices.map(\.key), choices?.map { $0["key"] as? Int ?? 0 })
+            XCTAssertEqual(model.remind?.choices.map(\.label), choices?.map { $0["label"] as? String ?? "" })
+            XCTAssertEqual(model.remind?.choices.map(\.at), choices?.map { $0["at"] as? String ?? "" })
             XCTAssertEqual(model.held, raw["held"] as? Bool)
             let offer = raw["offer"] as? NSDictionary
             XCTAssertEqual(model.offer?.rowId, offer?["row_id"] as? String)
@@ -246,7 +255,7 @@ final class QuickPanelTests: XCTestCase {
             ("\"actions\": [\"join\"]", "\"actions\": \"join\""), ("\"done\": true", "\"done\": \"yes\""),
             ("\"title\": \"Standup\"", "\"name\": \"Standup\""),
             ("\"id\": \"task:12\"", "\"key\": \"task:12\""),
-            ("\"done\": false}", "\"done\": false, \"extra\": 0}"),
+            ("\"back\": null}", "\"back\": null, \"extra\": 0}"),
             ("\"held\": true,", ""), ("\"held\": true", "\"held\": null"),
             ("\"held\"", "\"keys_held\""),
             ("\"info\": null,", ""), ("\"info\"", "\"notice\""), ("\"info\": null", "\"info\": 1"),
@@ -757,24 +766,26 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// AC-8 (5.4, 5.6, Q-5): ⋯ shows Summarise in Chat, Open in HyperMe and Not now at the
-    /// button; a click sends `menu_opened` first (Rust lets go of the panel keys), each choice
+    /// AC-8 (5.4, 5.6, Q-5): ⋯ shows Summarise in Chat, Open in HyperMe, Remind me later
+    /// (specs/1291-alerts, AC-14) and Not now at the button; a click sends `menu_opened` first (Rust lets go of the panel keys), each choice
     /// sends its intent, a close with no choice `menu_closed`. Rust's model naming that menu then
     /// does not open it again. The model's `menu` (⇧↵) opens it once, after the command returns.
     func testTheMoreMenu() throws {
         let (c, list) = try todoPanel(todo { $0["selected"] = "mail:14" })
         let more = try XCTUnwrap(list.row("mail:14")?.buttons["more"])
         XCTAssertEqual(more.accessibilityLabel(), "More")
-        for choice in [0, 1, 2, nil] {
+        for choice in [0, 1, 2, 3, nil] {
             menuChoice = choice
             more.performClick(nil)
         }
-        XCTAssertEqual(menus.count, 4)
-        XCTAssertEqual(menus[0].menu.items.map(\.title), ["Summarise in Chat", "Open in HyperMe", "Not now"])
+        XCTAssertEqual(menus.count, 5)
+        XCTAssertEqual(
+            menus[0].menu.items.map(\.title), ["Summarise in Chat", "Open in HyperMe", "Remind me later", "Not now"])
         XCTAssertTrue(menus.allSatisfy { $0.anchor === more })
         XCTAssertEqual(intents, [
             intent("mail:14", "menu_opened"), intent("mail:14", "summarise"),
             intent("mail:14", "menu_opened"), intent("mail:14", "open"),
+            intent("mail:14", "menu_opened"), intent("mail:14", "remind"),
             intent("mail:14", "menu_opened"), intent("mail:14", "not_now"),
             intent("mail:14", "menu_opened"), intent("mail:14", "menu_closed"),
         ])
@@ -1264,6 +1275,7 @@ final class QuickPanelTests: XCTestCase {
             [
                 "id": "task:\(n)", "kind": "task", "icon": "you", "title": "Task \(n)",
                 "sender": NSNull(), "note": NSNull(), "soon": NSNull(), "warn": false, "actions": ["done"], "done": false,
+                "back": NSNull(),
             ]
         }
         let many = todo {
@@ -1613,9 +1625,11 @@ final class QuickPanelTests: XCTestCase {
         return Array(try! JSONSerialization.data(withJSONObject: object))
     }
 
-    private func click(_ view: NSView, _ count: Int) throws -> NSEvent {
+    private func click(
+        _ view: NSView, _ count: Int, _ type: NSEvent.EventType = .leftMouseDown, at point: NSPoint = .zero
+    ) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            with: type, location: point, modifierFlags: [], timestamp: 0,
             windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
             clickCount: count, pressure: 1))
     }
@@ -1731,6 +1745,136 @@ final class QuickPanelTests: XCTestCase {
         task.mouseDown(with: try click(task, 2))
         XCTAssertEqual(intents, [])
         todoC.apply(.close(cause: 0))
+    }
+
+    /// To do with two to-dos put off, the choices of one open and its field (`v1-todo-put-off.json`),
+    /// with `edit` applied.
+    private func putOff(_ edit: (NSMutableDictionary) -> Void = { _ in }) -> [UInt8] {
+        let object = try! JSONSerialization.jsonObject(
+            with: Data(contentsOf: Self.modelFolder.appendingPathComponent("v1-todo-put-off.json")),
+            options: [.mutableContainers]) as! NSMutableDictionary
+        edit(object)
+        return Array(try! JSONSerialization.data(withJSONObject: object))
+    }
+
+    /// Specs/1291-alerts AC-15 (R-30, R-31): the put-off rows lie under a thin line, quieter, each
+    /// with when it returns at its end; with nothing above them there is no line. A click on such a
+    /// row, or VoiceOver's press, asks for its choices, and its circle still ticks it.
+    func testPutOffRowsLieBelowTheLine() throws {
+        let rest = putOff { $0["remind"] = NSNull(); $0["pick"] = NSNull(); $0["selected"] = NSNull() }
+        let (c, list) = try todoPanel(rest)
+        let (today, bank) = (try XCTUnwrap(list.row("task:12")), try XCTUnwrap(list.row("task:21")))
+        XCTAssertEqual(list.stack.arrangedSubviews.firstIndex(of: list.putOffLine), 1)
+        XCTAssertTrue(list.stack.arrangedSubviews[0] === today)
+        XCTAssertTrue(list.stack.arrangedSubviews[2] === bank)
+        XCTAssertEqual(bank.backLabel.stringValue, "15:30")
+        XCTAssertGreaterThan(bank.backLabel.frame.minX, bank.noteLabel.frame.maxX)
+        XCTAssertEqual(bank.titleLabel.textColor, Tokens.Color.labelSecondary)
+        XCTAssertEqual(today.titleLabel.textColor, Tokens.Color.label)
+        XCTAssertTrue(today.backLabel.isHidden)
+        XCTAssertEqual(bank.accessibilityLabel(), "Call the bank, comes back 15:30")
+
+        // The choices wait for the release, on the row: one that opened on the press would take the
+        // release as its own.
+        let pressed = try XCTUnwrap(hit(bank, at: bank.titleLabel))
+        let on = bank.convert(NSPoint(x: bank.bounds.midX, y: bank.bounds.midY), to: nil)
+        pressed.mouseDown(with: try click(bank, 1, at: on))
+        XCTAssertEqual(intents, [], "nothing on the press")
+        pressed.mouseUp(with: try click(bank, 1, .leftMouseUp, at: NSPoint(x: on.x, y: on.y + bank.bounds.height)))
+        pressed.mouseUp(with: try click(bank, 2, .leftMouseUp, at: on))
+        XCTAssertEqual(intents, [], "let go off the row, or a second click")
+        pressed.mouseUp(with: try click(bank, 1, .leftMouseUp, at: on))
+        XCTAssertEqual(intents, [intent("task:21", "remind")])
+        XCTAssertTrue(bank.accessibilityPerformPress())
+        try XCTUnwrap(bank.doneCircle).performClick(nil)
+        XCTAssertEqual(intents, [
+            intent("task:21", "remind"), intent("task:21", "remind"), intent("task:21", "done"),
+        ])
+
+        c.apply(.update(putOff {
+            $0["remind"] = NSNull()
+            $0["pick"] = NSNull()
+            ($0["rows"] as? NSMutableArray)?.removeObject(at: 0)
+        }))
+        XCTAssertNil(list.putOffLine.superview)
+        c.apply(.close(cause: 0))
+    }
+
+    /// Specs/1291-alerts AC-14 (R-20, R-26): a to-do grows, as a mail row does, to show Remind me
+    /// later, which asks Rust. The choices Rust sends open once at the row, after the command
+    /// returns, each with its time and its digit; one picked is sent, none is `menu_closed`.
+    func testRemindMeLaterShowsTheChoices() throws {
+        let rest = putOff { $0["remind"] = NSNull(); $0["pick"] = NSNull(); $0["selected"] = "task:12" }
+        let (c, list) = try todoPanel(rest)
+        clock.advance(1)
+        let today = try XCTUnwrap(list.row("task:12"))
+        XCTAssertTrue(today.grown)
+        let button = try XCTUnwrap(today.buttons["remind"])
+        XCTAssertEqual(button.title, "Remind me later")
+        button.performClick(nil)
+        XCTAssertEqual(intents, [intent("task:12", "remind")])
+        XCTAssertTrue(menus.isEmpty, "the choices are Rust's to send")
+
+        let titles = [
+            "In 30 minutes · 11:00", "In 1 hour · 11:30", "In 3 hours · 13:30", "Tomorrow · Fri 18, 09:00",
+            "Monday · Mon 21, 09:00", "Pick a day and time",
+        ]
+        events = []
+        let shown = putOff {
+            $0["pick"] = NSNull()
+            $0["selected"] = "task:12"
+            ($0["remind"] as? NSMutableDictionary)?.addEntries(from: ["row_id": "task:12", "bring_back": false])
+        }
+        c.apply(.update(shown))
+        XCTAssertTrue(menus.isEmpty, "not inside Rust's command")
+        menuChoice = 1
+        clock.advance(0)
+        c.apply(.update(shown))
+        clock.advance(1)
+        XCTAssertEqual(menus.count, 1, "the same choices do not open twice")
+        XCTAssertTrue(menus[0].anchor === button)
+        XCTAssertEqual(menus[0].menu.items.map(\.title), titles)
+        XCTAssertEqual(menus[0].menu.items.map(\.keyEquivalent), ["1", "2", "3", "4", "5", "6"])
+        XCTAssertTrue(menus[0].menu.items.allSatisfy { $0.keyEquivalentModifierMask.isEmpty })
+        XCTAssertEqual(intents, [intent("task:12", "remind:2")])
+
+        c.apply(.update(rest))
+        events = []
+        menuChoice = nil
+        c.apply(.update(putOff { $0["pick"] = NSNull() }))
+        clock.advance(0)
+        XCTAssertEqual(menus[1].menu.items.map(\.title), ["Bring back now"] + titles)
+        XCTAssertTrue(menus[1].anchor === list.row("task:21"))
+        XCTAssertEqual(intents, [intent("task:21", "menu_closed")])
+        c.apply(.close(cause: 0))
+    }
+
+    /// Specs/1291-alerts AC-13 (R-21): while the box asks for a day and time a calendar button
+    /// shows before the microphone, the text keeps clear of both, and a day of the calendar is
+    /// sent as that day; otherwise there is no such button.
+    func testTheCalendarSendsItsDay() throws {
+        let (c, _) = try todoPanel(putOff { $0["remind"] = NSNull() })
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertFalse(view.askCalendar.isHidden)
+        XCTAssertLessThanOrEqual(view.askCalendar.frame.maxX, view.askMicrophone.frame.minX + 0.5)
+        let cell = try XCTUnwrap(view.askField.cell as? QuickPanelAskCell)
+        let text = view.askField.convert(cell.drawingRect(forBounds: view.askField.bounds), to: view)
+        XCTAssertLessThanOrEqual(text.maxX, view.askCalendar.frame.minX + 0.5)
+
+        view.askCalendar.performClick(nil)
+        XCTAssertEqual(menus.count, 1)
+        XCTAssertEqual(intents, [], "opening it picks nothing")
+        view.calendar.dateValue = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 40, to: Date()))
+        let day = Calendar(identifier: .gregorian)
+            .dateComponents(in: .current, from: view.calendar.dateValue)
+        // The click on the day may end the field before the day is sent: it is still that row's.
+        c.apply(.update(putOff { $0["remind"] = NSNull(); $0["pick"] = NSNull() }))
+        view.calendar.sendAction(view.calendar.action, to: view.calendar.target)
+        XCTAssertEqual(intents, [intent("task:21", String(
+            format: "day:%04d-%02d-%02d", try XCTUnwrap(day.year), try XCTUnwrap(day.month), try XCTUnwrap(day.day)))])
+        c.apply(.update(todoModel))
+        XCTAssertTrue(view.askCalendar.isHidden)
+        c.apply(.close(cause: 0))
     }
 
     /// R-12, spec 391 R-21, AC-7 (Dictations part): a failed dictation's Retry reaches the click

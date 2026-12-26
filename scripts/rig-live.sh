@@ -26,6 +26,9 @@
 #      does not warm that host, a real press of the command key warms it before its command
 #      (spec 1037, R-9);
 #   2i. a card that left the selected text out: a real ⇧↵ includes it (#1567);
+#   2j. alerts, with the fixture in front: whose key ↵, Esc and the digits are, and a click on a
+#      choice of Later or elsewhere (spec 1291);
+#   2k. a deep draft's question card: no key is its own until it is clicked (spec 507);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -1176,7 +1179,7 @@ features = [\"gmail\", \"calendar\"]"; then
     until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after Escape"
     # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): the panel's keys as a hand types
     # them, with the fixture in front. A real click on Hyper; real ↓ to the mail row; ⇧↵ opens ⋯;
-    # ↓ ↓ ↓ ↵ choose Not now (no item is lit when it opens, and the last ↓ stays on the last
+    # ↓ ↓ ↓ ↓ ↵ choose Not now (no item is lit when it opens, and the last ↓ stays on the last
     # item); ⌘Z brings the row back; a real letter typed into the fixture lets the keys go, and
     # the panel says "Click to choose". Closed and opened again: ↓ to the row, ⇧↵, and Esc closes
     # only the menu. None of these keys reach the fixture. Closed and opened a third time, with
@@ -1207,7 +1210,7 @@ features = [\"gmail\", \"calendar\"]"; then
         "$gesture" key shift_return hid
         until_n 5 menu_read
         cp "$work/panel/menu.jsonl" "$menu_keys/menu.jsonl" 2> /dev/null
-        for k in down down down return; do
+        for k in down down down down return; do
           "$gesture" key "$k" hid
           sleep 0.3
         done
@@ -1277,6 +1280,8 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             from the grip is slice 6's)
 #   release/  a real letter typed with the panel open reaches the fixture and lets the panel keys
 #             go ("Click to choose"); a ↓ after it reaches the fixture too (5.4)
+#   remind/   real ↓ ⇧↵ 2 put the to-do below the line and ⌘Z brings it back; ⇧↵ 6, "thursday" and
+#             ↵ put it off by the field, and ⌘Z again; none of it reaches the fixture (spec 1291)
 #   box/      a click in the ask box gives it the cursor; letters land in it and not in the
 #             fixture; ⌘2 shows Chat with the text kept and the cursor still in the box; Tab and
 #             ⌘4 do nothing; Esc lets the box go (the fixture key again) and keeps its text; a
@@ -1333,7 +1338,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,held-base,held-caret,held-selection,held-click,held-repeat,held-secure,outside,again,paste,busy,key,late,copied,quit} "$outside_ways"/{shortcut,drag} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,remind,box,escape,held-base,held-caret,held-selection,held-click,held-repeat,held-secure,outside,again,paste,busy,key,late,copied,quit} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1392,6 +1397,51 @@ title = \"Water the plants\""; then
       sleep 1
       since "$from" > "$d/keys.txt"
     fi
+    close_panel
+
+    # Spec 1291 AC-13, AC-14: Remind me later with the keys, by a choice and by the field. Each time
+    # the panel opens afresh, with nothing selected; the last ⌘Z leaves the to-do as it was.
+    d="$ask_box/remind"
+    # remind_choices <menu name>: real ↓ to the to-do, then ⇧↵; the menu kept by that name.
+    remind_choices() {
+      local downs k
+      downs=$(panel_downs "$d/opened.jsonl" "$(panel_row "$d/opened.jsonl" task)") || return 1
+      for k in ${downs//,/ } shift_return; do
+        "$gesture" key "$k" hid
+        sleep 0.4
+      done
+      until_n 5 menu_read
+      cp "$work/panel/menu.jsonl" "$d/$1.jsonl" 2> /dev/null
+    }
+    front
+    from=$(wc -l < "$flog")
+    if open_panel "$d" && remind_choices menu; then
+      "$gesture" key 2 hid
+      sleep 1.5
+      keep "$d" put
+      "$gesture" key cmd_z hid
+      sleep 1.5
+      keep "$d" undone
+    fi
+    close_panel
+    if open_panel "$d" && remind_choices menu2; then
+      "$gesture" key 6 hid
+      sleep 1
+      keep "$d" field
+      # Only into the box: with no field open the words would go to whatever has the keyboard.
+      if box_has_cursor "$d/field.jsonl"; then
+        "$gesture" type thursday hid
+        sleep 0.5
+        keep "$d" typed
+        "$gesture" key return hid
+        sleep 1.5
+        keep "$d" thursday
+        "$gesture" key cmd_z hid
+        sleep 1.5
+        keep "$d" restored
+      fi
+    fi
+    since "$from" > "$d/keys.txt"
     close_panel
 
     # AC-10, #1107: the ask box takes the cursor and gives it back.
@@ -1915,6 +1965,7 @@ data_dir=""
 fx "clear"
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
+report_check panel_remind_keys panel_remind_keys_verdict "$ask_box/remind"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
 report_check panel_shortcut_is_held panel_shortcut_held_verdict "$ask_box"
@@ -1929,6 +1980,279 @@ report_check busy_app_gets_the_dictation busy_app_paste_verdict "$ask_box/late" 
 report_check a_copy_after_a_dictation_is_kept copy_kept_verdict "$ask_box/copied"
 report_check quitting_puts_the_clipboard_back quit_restores_clipboard_verdict "$ask_box/quit"
 report_check ending_pastes_nothing ending_pastes_nothing_verdict "$ending" "$cleaned"
+
+# --- Run 2j: an alert and the keys of the app in front (spec 1291 slice 2c, AC-7, AC-35, R-13) -----
+
+# A start of its own, no Google account, the fixture in front, every ↵ and Esc real (HID). Who is at
+# the Mac is told by the rig (`/rig/presence/`), as is the time (`/rig/clock/`). The alerts are
+# meetings, so an ↵ one takes is a link opened (`/rig/opened`) and never a window over the fixture.
+#   first/      nobody there: ↵ and Esc reach the fixture and the alert stays (alone); told that a key
+#               came first, ↵ still does (keyed); another alert, told the pointer came first, takes ↵
+#   dictation/  a time to join during a dictation: its words are pasted, ↵ reaches the fixture and
+#               the alert stays (after); 40 s later another alert takes ↵
+#   later/      Later on the alert of a to-do (AC-20, R-24): a digit before ⌘K reaches the fixture
+#               (before); ⌘K is the alert's (opened), then a letter and a digit are the fixture's
+#               (letter); on another alert ⌘K, Esc, ⌘K and 2 are the alert's (taken)
+#   pick/       the same with the mouse: ⌘K, then a click on a choice puts the to-do off
+#   elsewhere/  ⌘K, then a click in the fixture's field closes the choices and reaches the field
+alert_keys="$work/alert-keys"
+mkdir -p "$alert_keys"/{first,dictation,later,pick,elsewhere}
+data_dir="$work/alert-keys/data"
+# alert_press <folder> <moment> <key…>: those real keys, the fixture's log of them and the alert's
+# words after them. 3 s first and last: a card that rises as somebody types holds no keys.
+alert_press() {
+  local d=$1 n=$2 from k
+  shift 2
+  sleep 3
+  from=$(wc -l < "$flog")
+  for k in "$@"; do
+    "$gesture" key "$k" hid
+    sleep 1
+  done
+  up_now "$title" > "$d/$n.txt"
+  tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
+  sleep 3
+}
+# choice_point <words>: the global point at the middle of that choice of Later. The pill's page fills
+# its window, which has no title strip.
+choice_point() {
+  local list="$work/choice-windows.tsv" number at
+  rw list > "$list" 2> /dev/null
+  number=$(panel_window "$list" "$pid") || return 1
+  at=$(js pill "const b = [...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))?.getBoundingClientRect(); return b ? [b.left + b.width / 2, b.top + b.height / 2].join(' ') : ''" | jq -r '. // empty')
+  [ -n "$at" ] || return 1
+  awk -F'\t' -v n="$number" -v at="$at" '$1 == n { split(at, p, " "); printf "%d %d\n", $6 + p[1], $7 + p[2] }' "$list"
+}
+if HYPERME_NO_WALKTHROUGH=1 start_app alert-keys "data_dir = \"$data_dir\"
+logs_dir = \"$work/alert-keys/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""; then
+  # shellcheck disable=SC2034 # read by the lib's alert_now
+  alert_ahead=0
+  sleep "$SETTLED_S" # #1221
+  alert_begin
+  "$gesture" move 5 5
+  start=$(alert_due 5)
+  said=$(for n in 0 1 2 3; do alert_meeting "Call $n" $((start + n * 900)); done)
+  if [ -n "$said" ]; then say "#   run 2j: $said"; fi
+
+  # AC-7: the first key of somebody who comes back.
+  d="$alert_keys/first"
+  echo yes > "$d/started"
+  title="Call 0"
+  front
+  presence nobody
+  alert_at $((start - 118)) "$title"
+  alert_press "$d" alone return escape
+  presence key
+  # The room is looked at every 10 s.
+  sleep 12
+  alert_press "$d" keyed return
+  links_opened "$title" > "$d/early"
+  clear_pill
+  title="Call 1"
+  presence nobody
+  alert_at $((start + 782)) "$title"
+  presence pointer
+  sleep 12
+  alert_press "$d" taken return
+  links_opened "$title" > "$d/joined"
+  clear_pill
+
+  # AC-35: the ↵ that sends what was dictated.
+  d="$alert_keys/dictation"
+  echo yes > "$d/started"
+  title="Call 2"
+  front
+  fx "clear"
+  alert_go $((start + 1679))
+  rig_post /rig/press > "$d/press.json"
+  until_n 45 alert_up "$title" || say "#   run 2j: no alert 45 s after the press"
+  until_n 5 newest_traced || say "#   run 2j: the dictation's trace was not written 5 s after the alert"
+  outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+  alert_press "$d" after return
+  links_opened "$title" > "$d/early"
+  clear_pill
+  sleep 40
+  title="Call 3"
+  alert_at $((start + 2582)) "$title"
+  alert_press "$d" taken return
+  links_opened "$title" > "$d/joined"
+  clear_pill
+
+  # AC-20: Later on the alert, and its digits; then a click on a choice, and one elsewhere.
+  d="$alert_keys/later"
+  front
+  at=$(alert_due 3)
+  said=$(for n in 0 1 2 3 4; do alert_put_off "Task $n" $((at + n * 300)); done)
+  if [ -n "$said" ]; then
+    say "#   run 2j: $said"
+  else
+    echo yes | tee "$d/started" "$alert_keys/pick/started" > "$alert_keys/elsewhere/started"
+  fi
+  title="Task 0"
+  alert_at $((at + 2)) "$title"
+  alert_press "$d" before 2
+  clear_pill
+  title="Task 1"
+  alert_at $((at + 302)) "$title"
+  # The choices stay for 15 s: the letter comes about 7 s after ⌘K.
+  alert_press "$d" opened cmd_k
+  alert_press "$d" letter a 2
+  if remind_is "$title" $((at + 300)); then echo yes > "$d/kept"; fi
+  clear_pill
+  title="Task 2"
+  alert_at $((at + 602)) "$title"
+  from=$(alert_now)
+  alert_press "$d" taken cmd_k escape cmd_k 2
+  put_off_by=$(remind_at "$title")
+  if is_number "$put_off_by"; then echo $((put_off_by - from)) > "$d/moved"; fi
+  clear_pill
+  d="$alert_keys/pick"
+  title="Task 3"
+  alert_at $((at + 902)) "$title"
+  from=$(alert_now)
+  alert_press "$d" opened cmd_k
+  if point=$(choice_point "In 1 hour"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+  else
+    say "#   run 2j: no point for the choice In 1 hour"
+  fi
+  until_n 10 remind_is_not "$title" $((at + 900)) || say "#   run 2j: $title not put off 10 s after the click"
+  fixture_state "$d" after
+  put_off_by=$(remind_at "$title")
+  if is_number "$put_off_by"; then echo $((put_off_by - from)) > "$d/moved"; fi
+  clear_pill
+  # The field has at least the letter and the digits of above: a click in its middle moves the caret.
+  d="$alert_keys/elsewhere"
+  title="Task 4"
+  fx "select 0 0"
+  alert_at $((at + 1202)) "$title"
+  alert_press "$d" opened cmd_k
+  fixture_state "$d" before
+  point=$(field_centre)
+  # shellcheck disable=SC2086 # the point's "x y"
+  if fixture_under $point; then
+    "$gesture" click $point
+  else
+    say "#   run 2j: under the fixture's field at $point is $(window_at "$work/front-windows.tsv" $point), not the fixture's window"
+  fi
+  # Well before the 15 s that close the choices by themselves, which leave the alert its keys.
+  sleep 1
+  up_now "$title" > "$d/after.txt"
+  fixture_state "$d" after
+  if remind_is "$title" $((at + 1200)); then echo yes > "$d/kept"; fi
+  clear_pill
+  stop
+else
+  stop
+  say "#   run 2j: the rig build's driver did not answer in 60 s"
+fi
+data_dir=""
+fx "clear"
+report_check first_key_goes_to_the_app first_key_verdict "$alert_keys/first"
+report_check enter_after_a_dictation_goes_to_the_app enter_after_dictation_verdict "$alert_keys/dictation"
+report_check digits_reach_the_app later_digits_verdict "$alert_keys/later"
+report_check click_on_a_choice_puts_off later_pick_verdict "$alert_keys/pick"
+report_check click_elsewhere_closes_the_choices later_elsewhere_verdict "$alert_keys/elsewhere"
+
+# --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
+
+# A start of its own: Gmail's stand-in with one mail, the stand-in for Claude Code, the fixture in
+# front. A deep draft asks one question (several answers) and then for a tool nobody listed.
+ask_keys="$work/ask-keys"
+data_dir="$work/ask-keys/data"
+mkdir -p "$ask_keys" "$work/deep"
+deep_folders "$work/deep" "$(dirname "$binary")" || echo "no stand-in for Claude Code beside the app" > "$ask_keys/why.txt"
+if HYPERME_NO_WALKTHROUGH=1 start_app ask-keys "data_dir = \"$data_dir\"
+logs_dir = \"$work/ask-keys/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[google]
+seed = \"$root/rig/google/two-threads.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
+  sleep "$SETTLED_S" # #1221
+  draft_words=$cleaned
+  # ask_at <moment>: the fixture's state and what the agent has been told, by then.
+  ask_at() {
+    local tag="$1-$RANDOM"
+    fx "state $tag"
+    sleep 1
+    grep "^state $tag " "$flog" | tail -1 > "$ask_keys/$1.state"
+    cp "$(deep_agent)/told" "$ask_keys/told-$1.txt" 2> /dev/null || : > "$ask_keys/told-$1.txt"
+  }
+  # ask_real_click <name>: a real click on the card's title.
+  ask_real_click() {
+    local window at
+    rw list > "$ask_keys/windows.tsv" 2> /dev/null
+    window=$(panel_window "$ask_keys/windows.tsv" "$pid") || { echo "no one window of the card" > "$ask_keys/$1"; return; }
+    at=$(js pill "const r = document.querySelector('#draft-panel .title').getBoundingClientRect();
+      return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2)" | jq -r '. // empty')
+    at=$(awk -F'\t' -v id="$window" -v at="$at" '$1 == id { split(at, p, " "); print int($6 + p[1]), int($7 + p[2]) }' "$ask_keys/windows.tsv")
+    # shellcheck disable=SC2086 # the title's "x y"
+    "$gesture" click $at
+    if until_n 5 ask_held; then echo yes > "$ask_keys/$1"; else echo "a click at $at" > "$ask_keys/$1"; fi
+  }
+  if ! deep_on || ! deep_checked; then
+    echo "the deep task could not be set up: $(tail -3 "$work/deep/contract.txt" 2> /dev/null)" > "$ask_keys/why.txt"
+  else
+    front
+    ask_at start
+    ask_why=$(deep_asks "$(jq -cn --argjson q "$(questions "$(question "Which day suits you?" true Monday Friday)")" \
+      --argjson l "$(looks '{"query":"slide sizes"}')" '$q + $l')")
+    ask_why="${ask_why:-$(ask_up "Which day suits you?")}"
+    if [ -n "$ask_why" ]; then
+      echo "$ask_why" > "$ask_keys/why.txt"
+    else
+      : > "$ask_keys/asked"
+      sleep 1
+      "$gesture" type 2a hid
+      sleep 1
+      ask_at unclicked
+      ask_real_click clicked-1
+      sleep 1
+      "$gesture" type 12 hid
+      sleep 1
+      "$gesture" key return hid
+      until_n 10 page_has pill "slide sizes"
+      ask_at answered
+      "$gesture" key a hid
+      sleep 1
+      ask_at next
+      ask_real_click clicked-2
+      # A click back into the fixture: the card lets go, and the letter is the fixture's.
+      front
+      "$gesture" type a hid
+      sleep 1
+      ask_at left
+      ask_real_click clicked-3
+      sleep 1
+      "$gesture" key a hid
+      until_n 10 deep_told_has 2 "true"
+      sleep 1
+      "$gesture" key a hid
+      sleep 1
+      ask_at after
+      until_n 20 deep_landed || say "#   run 2k: no deep draft after the asks: $(pill_text)"
+    fi
+    deep_clear
+  fi
+  stop
+else
+  stop
+  echo "the rig build's driver did not answer in 60 s" > "$ask_keys/why.txt"
+fi
+data_dir=""
+report_check ask_card_keys ask_keys_verdict "$ask_keys"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
@@ -2108,24 +2432,31 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
       close_if_open "run 2h"
     fi
     d="$panel6/reset"
-    if click_hyper "run 2h" && until_n 10 panel_read; then
-      # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 95 pt below the top, where
-      # the runner's 768 pt screen has room below for the whole panel
-      "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 95\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
-      sleep 1
-      if until_n 10 hyper_rests; then hyper_at=$rest; fi
-      rig_get /rig/panel-log | jq -r '[.[] | select(.what == "placed")] | last | .side' > "$d/before.txt" 2> /dev/null || true
-      from=$(panel_log_count)
-      rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
-      sampler=$!
-      sleep 0.3
-      invoke reset bubble_reset_position '{}'
-      wait "$sampler" || true
-      answer reset > "$d/answer.json"
-      panel_log_since "$from" > "$d/log.json"
-      panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
-      close_if_open "run 2h"
-    fi
+    # Again when the Mac drew no frame as the glide ended (#1604); a red one stays red.
+    for round in 1 2 3; do
+      if click_hyper "run 2h" && until_n 10 panel_read; then
+        # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 95 pt below the top, where
+        # the runner's 768 pt screen has room below for the whole panel
+        "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 95\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
+        sleep 1
+        if until_n 10 hyper_rests; then hyper_at=$rest; fi
+        rig_get /rig/panel-log | jq -r '[.[] | select(.what == "placed")] | last | .side' > "$d/before.txt" 2> /dev/null || true
+        from=$(panel_log_count)
+        rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
+        sampler=$!
+        sleep 0.3
+        invoke reset bubble_reset_position '{}'
+        wait "$sampler" || true
+        answer reset > "$d/answer.json"
+        panel_log_since "$from" > "$d/log.json"
+        panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
+        close_if_open "run 2h"
+      fi
+      got=0
+      why=$(reset_verdict "$d") || got=$?
+      reset_again "$got" "$why" || break
+      say "#   run 2h: Reset position, round $round: $why"
+    done
     d="$panel6/fade"
     if click_hyper "run 2h" && until_n 10 panel_read; then
       sleep 1

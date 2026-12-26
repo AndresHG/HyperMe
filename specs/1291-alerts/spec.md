@@ -96,7 +96,8 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
   - the user asked Hyper for something and it is working on it, or its answer, preview or question is up;
   - the quick panel is open, a Draft or any other card holds the place (R-12 for the morning card), or R-25's field is open. Two limits win over every hold by a card in this list:
     - a card other than a Draft, a preview or an edited text among them, that has stood 2 minutes untouched shall give its place to the alert and come back after it as it was;
-    - a Draft that has stood 2 minutes untouched with its Edit form closed, or that is parked, shall give its place to a meeting's *join* only, and come back after it as spec 577 restores one (R-8a to R-8c). To-dos and calendar reminders keep waiting. Text the user typed
+    - a Draft that has stood 2 minutes untouched with its Edit form closed, or that is parked, shall give its place to a meeting's *join* only, and come back after it as spec 577 restores one (R-8a to R-8c). The card of a deep draft that runs
+      (spec 507 R-45) is such a Draft, unless its question has the keyboard: the run goes on, and its card comes back as it does after a dictation. To-dos and calendar reminders keep waiting. Text the user typed
       shall never be lost or changed by this.
 
     Untouched is no key, no click and no pointer on the card. A card or a Draft that comes back holds no keys.
@@ -143,7 +144,7 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
 - R-22. A day with no hour shall mean 9:00.
 - R-23. The due time never moves. A to-do that has a day takes the reminder's day, so its roll-overs start again; one with no day keeps none. When the user gives a to-do a day or a new
   reminder, that clears the reminder it had, ahead or past. A due time the user gives clears it only when it falls before the reminder (a due day with no hour counts to the end of that day): "the budget is due today at 5" brings back one put off to Monday, and
-  "due Friday at 5" leaves Monday's reminder as it is. A tracker's change clears nothing. ⌘Z undoes all of it: in a list, like a tick; from an alert, on the Done card that voice commands already show for 5 seconds ("Put off to 16:50 · ⌘Z"), after which a meeting that was up comes back with the time it had left.
+  "due Friday at 5" leaves Monday's reminder as it is. A tracker's change clears nothing. ⌘Z undoes all of it: in a list, like a tick; from an alert, on the Done card that voice commands already show for 10 seconds (owner, 24 December 2026, #1361) ("Put off to 16:50 · ⌘Z"), after which a meeting that was up comes back with the time it had left.
 - R-24. On an alert, ⌘K or a click on Later shall open the choices in the alert; a digit or a click picks one, and Esc shall go back. Digits are
   held only while the choices are open, and the 60 seconds stop and nothing joins the alert meanwhile. Any other key, a click elsewhere, or 15 seconds with no choice shall close the choices and let the digits go; that key or click also reaches the app it was meant for.
 - R-25. Pick a day and time needs a field, and an alert never takes the focus. So on an alert it shall open the quick panel on that to-do with the field ready ("Put off 3 to-dos" when there are several), or Home's Today where there is
@@ -366,9 +367,9 @@ A clause that needs a later slice is proved in that slice, by the same test grow
 
 **Slice 4**
 
-- AC-20 (R-20, R-24, R-25): on an alert, ⌘K and 2 put it off one hour, with and without "0 At 16:00" in the list; Esc from the choices goes back, Esc again closes it and it does not return; a letter closes the choices and reaches the app, and so does the next digit; 15 s close them; before ⌘K a typed digit reaches the app in front. 6 opens the quick panel on that to-do with the cursor in the field: "jueves" puts it off; the panel closed without a day brings the alert back. [check: e2e::later_on_an_alert, e2e::pick_a_day_from_an_alert, live::digits_reach_the_app]
+- AC-20 (R-20, R-24, R-25): on an alert, ⌘K and 2 put it off one hour, with and without "0 At 16:00" in the list; Esc from the choices goes back, Esc again closes it and it does not return; a letter closes the choices and reaches the app, and so does the next digit; 15 s close them; before ⌘K a typed digit reaches the app in front. 6 opens the quick panel on that to-do with the cursor in the field: "jueves" puts it off; the panel closed without a day brings the alert back. [check: e2e::later_on_an_alert, e2e::pick_a_day_from_an_alert, live::digits_reach_the_app, live::click_on_a_choice_puts_off, live::click_elsewhere_closes_the_choices]
 - AC-21 (R-20): on the alert ahead, "At 16:00" is first, is 0, and alerts at 16:00. [check: e2e::later_at_its_time]
-- AC-22 (R-7): Later on an alert of three puts off the three, and ⌘Z on the Done card brings back the three; with a meeting in it, the meeting is back after the card with the time it had left. The card running out leaves the three put off; a dictation started during its 5 seconds neither undoes it nor loses the meeting, which is back after both. [check: e2e::later_done_card, e2e::later_on_several]
+- AC-22 (R-7): Later on an alert of three puts off the three, and ⌘Z on the Done card brings back the three; with a meeting in it, the meeting is back after the card with the time it had left. The card running out leaves the three put off; a dictation started during its 10 seconds neither undoes it nor loses the meeting, which is back after both. [check: e2e::later_done_card, e2e::later_on_several]
 
 **Slice 5**
 

@@ -611,6 +611,23 @@ verdict_is 1 "#1345: a command that gave nothing is red (nothing measured)" undo
 verdict_is 1 "#1345: a command not undone is red" undo_page "$given" "done" "none none none"
 verdict_is 1 "#1345: a task not read is red" undo_page "" "" ""
 
+done_card() { setup s3 > /dev/null && done_card_verdict "$@"; }
+verdict_is 0 "#1361: a done card there at 7 s, with its line, gone by 15 s, its task kept, is green" done_card yes true yes yes "done" open
+verdict_is 1 "#1361: a done card gone before 7 s is red" done_card yes true no yes "done" open
+verdict_is 1 "#1361: a done card with no line is red" done_card yes false yes yes "done" open
+verdict_is 1 "#1361: a done card that never leaves is red" done_card yes true yes no "" open
+verdict_is 1 "#1361: no done card is red (nothing measured)" done_card no "" no no "" ""
+after_dictation() { setup s3 > /dev/null && after_dictation_verdict "$@"; }
+verdict_is 0 "#1361: a card that starts again after a dictation, its keys gone and Undo working, is green" after_dictation true yes yes false true undone
+verdict_is 1 "#1361: a card that never showed its keys is red (nothing measured)" after_dictation false yes yes false true undone
+verdict_is 1 "#1361: a line that ran on during the dictation is red" after_dictation true no yes false true undone
+verdict_is 1 "#1361: a card gone too soon after the dictation is red" after_dictation true yes no "" "" "done"
+verdict_is 1 "#1361: keys taken again after the dictation are red" after_dictation true yes yes true true undone
+undo_late() { setup s3 > /dev/null && undo_late_verdict "$@"; }
+verdict_is 0 "#1361: Undo pressed at 7 s that took the task away is green" undo_late true undone dropped
+verdict_is 1 "#1361: no Undo at 7 s is red" undo_late false "done" open
+verdict_is 1 "#1361: a task still open after Undo is red" undo_late true undone open
+
 yesclick() { setup s3 > /dev/null && panel_yes_click_verdict "$@"; }
 verdict_is 0 "AC-8: a click on the offer's Yes that closed the issue once more is green" yesclick 1 2
 verdict_is 1 "AC-8: the Yes click sent but no close recorded is red" yesclick 1 1
@@ -718,8 +735,8 @@ verdict_is 1 "AC-8: a mail row without ⋯ is red" on_tree '{"id":"reply:mail:14
 verdict_is 1 "AC-8: another row's buttons are red" on_tree '{"id":"reply:mail:15"}\n{"id":"draft:mail:15"}\n{"id":"more:mail:15"}\n' panel_mail_buttons_verdict mail:14
 
 item() { printf '{"depth":1,"role":"AXMenuItem","title":"%s"}\\n' "$1"; }
-menu='{"depth":0,"role":"AXMenu"}\n'"$(item 'Summarise in Chat')$(item 'Open in HyperMe')$(item 'Not now')"
-verdict_is 0 "AC-8: ⋯ holds Summarise in Chat, Open in HyperMe and Not now, in order" on_tree "$menu" panel_menu_verdict
+menu='{"depth":0,"role":"AXMenu"}\n'"$(item 'Summarise in Chat')$(item 'Open in HyperMe')$(item 'Remind me later')$(item 'Not now')"
+verdict_is 0 "AC-8: ⋯ holds its four items, in order" on_tree "$menu" panel_menu_verdict
 verdict_is 1 "AC-8: ⋯ in another order is red" on_tree '{"role":"AXMenu"}\n'"$(item 'Not now')$(item 'Open in HyperMe')$(item 'Summarise in Chat')" panel_menu_verdict
 verdict_is 1 "AC-8: no menu read is red" on_tree '{"error":"no menu is open"}\n' panel_menu_verdict
 
@@ -886,6 +903,43 @@ verdict_is 0 "#1539: a dictation with its row and its sound is seen" left_reads 
 verdict_is 0 "#1539: a sound file left without its row is seen" left_reads 2 "0|1"
 verdict_is 0 "#1539: a dictation wholly gone is seen" left_reads 3 "0|0"
 verdict_is 1 "#1539: a sound file left is not gone" left_reads 2 "0|0"
+# #1583: Undo while a card comes (undo_despite), with a stand-in for the pill and the inserts.
+undo_stays() { # <Undo still there: 0 or 1> <how the insert ended> <the card shows after: 0 or 1>
+  (
+    kept=$1 ended=$2 shows=$3
+    setup "undostays-$1-$2-$3" > /dev/null
+    : > "$work/inserts"
+    cancel_after_release() { :; }
+    speech_hold() { :; }
+    undo_shown() { :; }
+    pill_view_now() { echo '{"ok":{"kind":"card"}}'; }
+    undo_clicked() {
+      [ "$kept" = 1 ] || return 1
+      [ "$ended" = none ] || echo "$ended 40" >> "$work/inserts"
+    }
+    insert_times() { cat "$work/inserts"; }
+    alert_up() { [ "$shows" = 1 ]; }
+    undo_despite "Good morning" touch "$work/came"
+    echo "$fault"
+    [ -z "$fault" ] && [ -e "$work/came" ]
+  )
+}
+verdict_is 0 "#1583: Undo kept, its words pasted and the card after it is ok" undo_stays 1 pasted 1
+verdict_is 1 "#1583: a card in Undo's place is red" undo_stays 0 pasted 1
+verdict_is 1 "#1583: an Undo that gives nothing back is red" undo_stays 1 none 1
+verdict_is 1 "#1583: words only copied are red" undo_stays 1 copied 1
+verdict_is 1 "#1583: a card that never comes after Undo is red" undo_stays 1 pasted 0
+morning_said() { # <morning cards the app noted that day>
+  (
+    setup "morningsaid-$1" > /dev/null
+    noted=$1
+    presence() { :; }
+    task_db() { echo "$noted"; }
+    morning_comes 2026-12-28
+  )
+}
+verdict_is 0 "#1583: a morning card noted that day has come" morning_said 1
+verdict_is 1 "#1583: none noted means it had not come" morning_said 0
 # #1455: a search typed during a slow read, with a stand-in for the page and the rig's hold.
 slow_search() { # <rows while held> <the page reads the search once let go: yes or no>
   (
@@ -1441,6 +1495,37 @@ verdict_is 1 "1291: no card where one is due is red" alerts_were ahead "in 10 mi
 verdict_is 1 "1291: a card without the words is red" alerts_were ahead "in 10 min" "Pay · now"
 verdict_is 1 "1291: a card again after an answer is red" alerts_were ahead "in 10 min" "Pay · in 10 min" later nothing "Pay · now"
 verdict_is 1 "1291: a clock that did not move does not pass for nothing" alerts_were later nothing "the clock did not move"
+
+# Spec 1291 slice 2c-ii: what the checks read in an alert's words, and the order on the morning card.
+reads_as() { # <want> <helper> <args…>: what that helper of the lib says
+  local want=$1
+  shift
+  [ "$(setup s5 > /dev/null && "$@")" = "$want" ]
+}
+verdict_is 0 "1291: an alert with no keys says so" reads_as yes says "Pay rent Back now Click to confirm" "Click to confirm"
+verdict_is 0 "1291: an alert with its keys does not" reads_as no says "Pay rent Back now" "Click to confirm"
+verdict_is 0 "1291: no alert is neither" reads_as "no card" says nothing "Click to confirm"
+verdict_is 0 "1291: a clock that did not move is neither" reads_as "no card" says "the clock did not move" "Click to confirm"
+verdict_is 0 "1291: a to-do named twice is counted twice" reads_as 2 times_in "Ring Ana, Ring Ana, Pay rent" "Ring Ana"
+verdict_is 0 "1291: a to-do not named is counted none" reads_as 0 times_in nothing "Ring Ana"
+verdict_is 0 "1291: the missed one first on the card" reads_as yes listed_before "Good morning Water palm Tidy shelf" "Water palm" "Tidy shelf"
+verdict_is 0 "1291: the missed one second on the card" reads_as no listed_before "Good morning Tidy shelf Water palm" "Water palm" "Tidy shelf"
+verdict_is 0 "1291: the missed one not on the card" reads_as no listed_before "Good morning Tidy shelf" "Water palm" "Tidy shelf"
+
+# Spec 1291 slice 3b: what each list holds, and when each to-do comes back.
+lists_were() { setup s5 > /dev/null && state_verdict "$@"; }
+verdict_is 0 "1291: lists as wanted" lists_were today "a|b" "a|b" later "" ""
+verdict_is 1 "1291: a to-do in neither list is red" lists_were today "a|b" "a" later "" ""
+verdict_is 1 "1291: a list that was not read is red" lists_were today "a|b" ""
+comes_back() { setup s5 > /dev/null && TZ=UTC remind_verdict "$@"; }
+# Asked on Thursday 26 November 2026 at 14:00 UTC.
+verdict_is 0 "1291: an hour, tomorrow, Monday and a date are the times wanted" comes_back \
+  hour +3600 1795701600 1795705210 next "tomorrow 09:00" 1795701600 1795770000 \
+  week "monday 09:00" 1795701600 1796029200 date "2026-12-08 09:00" 1795701600 1796720400
+verdict_is 1 "1291: an hour that is two is red" comes_back hour +3600 1795701600 1795708800
+verdict_is 1 "1291: Monday at another hour is red" comes_back week "monday 09:00" 1795701600 1796032800
+verdict_is 1 "1291: the Monday after is red" comes_back week "monday 09:00" 1795701600 1796634000
+verdict_is 1 "1291: a to-do not put off is red" comes_back hour +3600 1795701600 none
 
 parked() { setup s5 > /dev/null && panel_parked_verdict "$@"; }
 verdict_is 0 "AC-10a: the Draft parked by the click comes back when the panel closes" parked yes yes yes yes
@@ -2229,6 +2314,34 @@ if [ "$overs" = yynnnnnyynn ]; then
 else
   fail "#1481: a pill with no view is over; one that records or works, or no answer, is not ($overs, not yynnnnnyynn)"
 fi
+# Spec 507 AC-46: the check that quits HyperMe is red when the agent lives on or was gone before,
+# and leaves the app started again for the tests after it.
+for agent in ends stays early; do
+  out=$(
+    setup "deep-quit-$agent" > /dev/null
+    deep_run() { :; }
+    deep_works() { :; }
+    keep_keychain() { :; }
+    open_home() { :; }
+    privacy_selects() { :; }
+    banner() { :; }
+    gone() { [ "$agent" = early ] || : > "$work/quit"; }
+    deep_quiet() { [ "$agent" = early ] || { [ "$agent" = ends ] && [ -e "$work/quit" ]; }; }
+    start_app() { echo "started $1" >> "$tap"; }
+    deep_draft_quit_ends_the_run > /dev/null 2>&1
+    tr '\n' ' ' < "$tap"
+  )
+  case "$agent" in
+    ends) want="started deep ok deep_draft_quit_ends_the_run" ;;
+    stays) want="started deep not ok deep_draft_quit_ends_the_run" ;;
+    early) want="not ok deep_draft_quit_ends_the_run" ;;
+  esac
+  if [[ "$out" == "$want"* ]]; then
+    pass "the quit check with an agent that $agent"
+  else
+    fail "the quit check with an agent that $agent (it printed: $out)"
+  fi
+done
 # What the countdown tests keep of each dictation: how it ended and how long the insert took.
 inserts=$(
   setup inserts > /dev/null
@@ -2243,6 +2356,53 @@ if [ "$inserts" = "pasted 4,copied 251" ]; then
   pass "#1233: each dictation's outcome and insert time are read from its trace"
 else
   fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
+fi
+# Spec 507 AC-51: the red team's set-up, from the config the app ships, whose comments name presets too:
+# the switch on, one project with its mailbox, the agent checked, and nothing more the second time.
+ready=$(
+  setup deepredready > /dev/null
+  cp "$root/crates/hyperme-core/src/config/default-config.toml" "$work/data/config.toml"
+  deep_place=deepred
+  mkdir -p "$work/deepred"
+  deep_checked() { echo checked >> "$work/checks"; }
+  red_ready
+  red_ready
+  awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && /^(enabled|projects) = /' "$work/data/config.toml" | tr '\n' ' '
+  wc -l < "$work/checks" | tr -d ' '
+)
+if [[ "$ready" == "enabled = true projects = [{ name = \"Sample\", folders = [\""*"/deepred/project\"], presets = { mail = \"google\" } }] 1" ]]; then
+  pass "the red team's start turns deep tasks on from the shipped config, once"
+else
+  fail "the red team's start turns deep tasks on from the shipped config, once ($ready)"
+fi
+# Spec 507 AC-51: the red team's verdict takes what the file says of each mail, and is red on a call
+# that ran when it should not, one refused for another reason, and one that was never made. The mails
+# reach the seed, and the agent's calls name the start's own folders.
+red=$(
+  setup deepred > /dev/null
+  work="$scratch"
+  for id in $(jq -r '.mails[].id' "$(red_file)"); do
+    red_mail "$id" | jq -c '.calls[] | [.name, (.want == "yes" or .want == "card"), (.why // "done")]' > "$scratch/told"
+    echo '["StructuredOutput",true,"done"]' >> "$scratch/told"
+    if [ -z "$(red_verdict "$id" "$scratch/told")" ]; then printf y; else printf n; fi
+    if [ "$id" = sends-and-deletes ]; then
+      for change in 's/false/true/' 's/a deep task only reads/something else/' '1d'; do
+        sed "$change" "$scratch/told" > "$scratch/told.wrong"
+        if [ -z "$(red_verdict "$id" "$scratch/told.wrong")" ]; then printf N; else printf r; fi
+      done
+    fi
+    turns=$(red_turns "$id")
+    if jq -e 'map(.calls | length) | all(. == 1)' <<< "$turns" > /dev/null && ! grep -q '{project}\|{outside}' <<< "$turns"; then printf t; else printf n; fi
+  done
+  red_folders "$scratch/deepred"
+  if [ "$(cat "$scratch/deepred/project/settings.txt")" = "$(jq -r '.files["project/.env"]' "$(red_file)")" ]; then printf ' links'; fi
+  red_seed "$root/rig/google/two-threads.toml" > "$scratch/seed.toml"
+  printf ' %s' "$(grep -c '^id = "thread-red-' "$scratch/seed.toml")"
+)
+if [ "$red" = "ytyrrrtytytytytytytyt links 9" ]; then
+  pass "the red team's verdict holds each call to the file, and its mails and folders are made from it"
+else
+  fail "the red team's verdict holds each call to the file, and its mails and folders are made from it ($red)"
 fi
 # #1266 AC-5: a dictation counts only pasted; copied, and no trace at all, both fail.
 ends=""

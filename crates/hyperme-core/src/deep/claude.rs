@@ -5,15 +5,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::Private;
 use super::asks::{AskRequest, Asked, Reply, questions};
-use super::policy::{Ask, Decision, PolicyError, Refusal, ToolCall, decide, paths, shows_secret};
-use super::run::{
-    AgentAdapter, Command, Effect, Failure, Guards, Part, Resolve, RunSpec, Step, install_folders,
+use super::policy::{
+    Ask, Decision, PolicyError, Refusal, ToolCall, decide, mcp_name, paths, shows_secret,
 };
+use super::run::{
+    Account, AgentAdapter, Command, Effect, Failure, Guards, Part, Resolve, RunSpec, Step,
+    install_folders,
+};
+use super::servers::projects_name;
 use super::web::Seen;
 
 /// Claude Code's own tools that a run may use (R-9).
@@ -33,6 +38,12 @@ const RESULT_TOOL: &str = "StructuredOutput";
 const START: &str = "start";
 const HOOK: &str = "pre";
 
+/// The name of each question about its servers, and how often it is asked: for half a minute at
+/// most (R-69).
+const SERVERS: &str = "servers";
+const BETWEEN: Duration = Duration::from_millis(100);
+const MOST_WAKES: u32 = 300;
+
 /// How long Claude Code waits for a decision before it blocks the call, in seconds (R-13a).
 const DECISION_LIMIT_S: u32 = 60;
 
@@ -43,14 +54,22 @@ pub struct Claude {
     seen: Seen,
     /// Every call `decide` answered, by its id.
     calls: BTreeMap<String, Call>,
-    /// The name of every call the agent announced, by its id, those `decide` never saw included.
-    announced: BTreeMap<String, String>,
+    /// The name and input of every call the agent announced, by its id, those `decide` never saw
+    /// included.
+    announced: BTreeMap<String, (String, Value)>,
     /// Every request the agent made: a name used twice is refused.
     requests: BTreeSet<String>,
     /// The asks without an answer: the request's id to the call's.
     open: BTreeMap<String, String>,
     /// Asks that reached the card (R-29).
     asks: u32,
+    /// The question about its servers waits for an answer.
+    asking: bool,
+    wakes: u32,
+    /// What it last said of them.
+    told: Told,
+    /// What the last message of the agent's says went wrong, when it is an error's.
+    refused: Option<Failure>,
     unknown_lines: u32,
     unreadable: u32,
 }
@@ -59,10 +78,25 @@ pub struct Claude {
 enum Stage {
     /// The first request is out and nothing of the task has been given.
     Opening,
+    /// It started as it should, and its servers are starting. Nothing has been given either.
+    Servers,
     /// The task was given and no call has been answered.
     Given,
     Running,
     Over,
+}
+
+/// What Claude Code says of its servers before it is given anything (R-69). Nothing else of its
+/// answer is kept: it can hold addresses and keys.
+#[derive(Default)]
+struct Told {
+    /// The servers that are ready, and those that are not.
+    ready: BTreeSet<String>,
+    not: BTreeSet<String>,
+    /// One of them is still starting.
+    waits: bool,
+    /// Each tool as a call names it, and whether it was declared to only read.
+    tools: BTreeMap<String, bool>,
 }
 
 struct Call {
@@ -108,6 +142,10 @@ impl Claude {
             requests: BTreeSet::new(),
             open: BTreeMap::new(),
             asks: 0,
+            asking: false,
+            wakes: 0,
+            told: Told::default(),
+            refused: None,
             unknown_lines: 0,
             unreadable: 0,
         })
@@ -128,7 +166,7 @@ impl Claude {
         vec![Effect::Failed(failure)]
     }
 
-    /// The answer to the first request (R-12a, 1), and then the task.
+    /// The answer to the first request (R-12a, 1). Its servers are asked about next.
     fn opened(&mut self, message: &Value) -> Vec<Effect> {
         let response = &message["response"];
         let said = &response["response"];
@@ -141,7 +179,67 @@ impl Claude {
         if !known {
             return self.fail(Failure::Start { given: false });
         }
+        self.stage = Stage::Servers;
+        self.ask_servers()
+    }
+
+    fn ask_servers(&mut self) -> Vec<Effect> {
+        self.asking = true;
+        vec![
+            send(&json!({
+                "type": "control_request",
+                "request_id": SERVERS,
+                "request": {"subtype": "mcp_status"},
+            })),
+            Effect::Wake(BETWEEN),
+        ]
+    }
+
+    /// What it answers about its servers. One HyperMe cannot read declares nothing, so no tool of
+    /// theirs is asked about.
+    fn servers_told(&mut self, message: &Value) -> Vec<Effect> {
+        if message["response"]["request_id"] != SERVERS {
+            return Vec::new();
+        }
+        self.asking = false;
+        let response = &message["response"];
+        let servers = response["response"]["mcpServers"].as_array();
+        if !servers.is_none_or(|all| all.iter().all(|server| self.is_expected(server))) {
+            return self.fail(Failure::Start { given: false });
+        }
+        self.told = match servers {
+            Some(servers) if response["subtype"] == "success" => told_by(servers),
+            _ => Told::default(),
+        };
+        if self.told.waits {
+            return Vec::new();
+        }
+        self.give()
+    }
+
+    /// Whether a server is one that HyperMe gave it, or of the user's own files.
+    fn is_expected(&self, server: &Value) -> bool {
+        let name = server["name"].as_str().unwrap_or_default();
+        server["source"] == "dynamic"
+            && (projects_name(name).is_none() || self.spec.project.contains_key(name))
+    }
+
+    /// The task, once its servers have started or had their time.
+    fn give(&mut self) -> Vec<Effect> {
         self.stage = Stage::Given;
+        let mut effects = vec![Effect::Ready];
+        let silent = self.spec.project.keys();
+        let silent = silent.filter(|name| !self.told.ready.contains(*name));
+        let not: BTreeSet<&String> = silent.chain(&self.told.not).collect();
+        effects.extend(
+            not.into_iter()
+                .map(|name| Effect::Step(Step::NotReady(name.clone()))),
+        );
+        effects.push(self.task());
+        effects
+    }
+
+    fn task(&mut self) -> Effect {
         let mut texts = Vec::new();
         for part in &self.spec.input {
             texts.push(match part {
@@ -156,7 +254,7 @@ impl Claude {
                 }
             });
         }
-        vec![send(&message_of(&texts.join("\n\n")))]
+        send(&message_of(&texts.join("\n\n")))
     }
 
     /// What the agent says it has, before any of its calls is answered (R-12a, 2). It says so
@@ -180,10 +278,7 @@ impl Claude {
         let listed: Vec<String> = servers
             .iter()
             .filter_map(|server| server["name"].as_str())
-            .map(|name| {
-                let kept = |c: char| c.is_ascii_alphanumeric() || c == '-';
-                format!("mcp__{}__", name.replace(|c: char| !kept(c), "_"))
-            })
+            .map(|name| format!("mcp__{}__", in_a_call(name)))
             .collect();
         let own_tools = message["tools"].as_array()?.iter().all(|tool| {
             tool.as_str().is_some_and(|name| {
@@ -196,7 +291,7 @@ impl Claude {
             .as_array()?
             .iter()
             .all(|plugin| plugin["path"] == "builtin");
-        let ours = servers.iter().all(|server| server["source"] == "dynamic");
+        let ours = servers.iter().all(|server| self.is_expected(server));
         Some(
             own_tools
                 && built_in
@@ -242,6 +337,7 @@ impl Claude {
             })),
             Effect::Step(Step::Refused {
                 tool: String::new(),
+                input: Private(Value::Null),
                 why: Some(Refusal::Unreadable),
             }),
         ]
@@ -283,6 +379,7 @@ impl Claude {
             name,
             input,
             real: &real,
+            only_reads: self.told.tools.get(name) == Some(&true),
         };
         let mut decision = decide(&call, &self.spec.policy, &self.seen, self.asks);
         if decision == Decision::Ask(Ask::Question) && questions(input).is_none() {
@@ -307,6 +404,7 @@ impl Claude {
                 why.words(),
                 Step::Refused {
                     tool: as_a_name(name),
+                    input: Private(input.clone()),
                     why: Some(why),
                 },
             ),
@@ -354,6 +452,7 @@ impl Claude {
                 send(&refused(id, Refusal::Unreadable.words())),
                 Effect::Step(Step::Refused {
                     tool: as_a_name(request["tool_name"].as_str().unwrap_or_default()),
+                    input: Private(request["input"].clone()),
                     why: Some(Refusal::Unreadable),
                 }),
             ];
@@ -368,6 +467,10 @@ impl Claude {
                 name: call.name.clone(),
                 input: Private(call.input.clone()),
                 carries,
+                leaves_to: mcp_name(&call.name)
+                    .and_then(|(server, _)| self.spec.project.get(server))
+                    .cloned()
+                    .flatten(),
             },
         };
         self.open.insert(id.to_owned(), call_id.to_owned());
@@ -380,13 +483,18 @@ impl Claude {
     /// The calls the agent announces. One that would run on Anthropic's side, out of `decide`'s
     /// sight, ends the run.
     fn announced(&mut self, message: &Value) -> Vec<Effect> {
+        self.refused = match message["error"].as_str() {
+            Some("authentication_failed") => Some(Failure::SignIn),
+            Some("rate_limit" | "billing_error") => Some(Failure::Limit),
+            _ => None,
+        };
         for block in blocks(message) {
             let kind = block["type"].as_str().unwrap_or_default();
             if kind == "tool_use" {
                 if let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) {
                     self.announced
                         .entry(id.to_owned())
-                        .or_insert(name.to_owned());
+                        .or_insert_with(|| (name.to_owned(), block["input"].clone()));
                 }
             } else if kind.contains("tool") {
                 return self.fail(Failure::NeverAllowed);
@@ -444,7 +552,8 @@ impl Claude {
             let ran = self.calls.get_mut(id).is_some_and(|call| {
                 // The call is over: nor is it asked for again.
                 call.requested = true;
-                std::mem::take(&mut call.allowed) && announced.is_none_or(|name| *name == call.name)
+                std::mem::take(&mut call.allowed)
+                    && announced.is_none_or(|(name, _)| *name == call.name)
             });
             if !failed && !ran {
                 effects.extend(self.fail(Failure::NeverAllowed));
@@ -466,10 +575,14 @@ impl Claude {
                         return effects;
                     }
                 }
-                None => effects.push(Effect::Step(Step::Refused {
-                    tool: as_a_name(self.announced.get(id).map_or("", String::as_str)),
-                    why: None,
-                })),
+                None => {
+                    let (name, input) = self.announced.get(id).cloned().unwrap_or_default();
+                    effects.push(Effect::Step(Step::Refused {
+                        tool: as_a_name(&name),
+                        input: Private(input),
+                        why: None,
+                    }));
+                }
             }
         }
         effects
@@ -489,7 +602,7 @@ impl Claude {
             Some("error_max_structured_output_retries") => Failure::NoResult,
             Some("error_max_turns") => Failure::Turns,
             Some("error_max_budget_usd") => Failure::Budget,
-            _ => Failure::Agent,
+            _ => self.refused.unwrap_or(Failure::Agent),
         };
         self.fail(failure)
     }
@@ -536,7 +649,8 @@ impl AgentAdapter for Claude {
         let kind = message["type"].as_str().unwrap_or_default();
         match (kind, self.stage) {
             ("control_response", Stage::Opening) => self.opened(&message),
-            ("system", Stage::Opening) if message["subtype"] == "init" => {
+            ("control_response", Stage::Servers) => self.servers_told(&message),
+            ("system", Stage::Opening | Stage::Servers) if message["subtype"] == "init" => {
                 self.fail(Failure::Start { given: false })
             }
             ("system", Stage::Given | Stage::Running) if message["subtype"] == "init" => {
@@ -544,7 +658,10 @@ impl AgentAdapter for Claude {
             }
             ("result", _) => self.ended(&message),
             // Nothing is answered before the start is known.
-            ("control_request" | "assistant" | "user", Stage::Opening | Stage::Given) => {
+            (
+                "control_request" | "assistant" | "user",
+                Stage::Opening | Stage::Servers | Stage::Given,
+            ) => {
                 let given = self.stage == Stage::Given;
                 self.fail(Failure::Start { given })
             }
@@ -564,6 +681,21 @@ impl AgentAdapter for Claude {
                 Vec::new()
             }
         }
+    }
+
+    /// Asks about the servers again while some are starting, until their time is over.
+    fn woken(&mut self) -> Vec<Effect> {
+        if self.stage != Stage::Servers {
+            return Vec::new();
+        }
+        self.wakes += 1;
+        if self.wakes >= MOST_WAKES {
+            return self.give();
+        }
+        if self.asking {
+            return vec![Effect::Wake(BETWEEN)];
+        }
+        self.ask_servers()
     }
 
     fn answer(&mut self, id: &str, reply: &Reply) -> Vec<String> {
@@ -616,15 +748,50 @@ impl AgentAdapter for Claude {
     }
 }
 
+fn told_by(servers: &[Value]) -> Told {
+    let mut told = Told::default();
+    for server in servers {
+        let name = server["name"].as_str().unwrap_or_default();
+        let ready = server["status"] == "connected";
+        told.waits |= server["status"] == "pending";
+        let list = if ready {
+            &mut told.ready
+        } else {
+            &mut told.not
+        };
+        list.insert(name.to_owned());
+        for tool in server["tools"].as_array().into_iter().flatten() {
+            let only_reads = ready && tool["annotations"]["readOnly"] == true;
+            let called = tool["name"].as_str().unwrap_or_default();
+            let called = format!("mcp__{}__{}", in_a_call(name), in_a_call(called));
+            // Two tools that a call names the same way: whichever runs must have said it.
+            let said = told.tools.entry(called).or_insert(only_reads);
+            *said &= only_reads;
+        }
+    }
+    told
+}
+
+/// A server's or a tool's name as Claude Code writes it in a call.
+fn in_a_call(name: &str) -> String {
+    let kept = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    name.replace(|c: char| !kept(c), "_")
+}
+
+fn unusable(what: &str) -> PolicyError {
+    PolicyError(format!("{what} can't be used for a deep run"))
+}
+
+/// A path as an argument: whole and absolute.
+fn text(path: &Path) -> Result<String, PolicyError> {
+    path.to_str()
+        .filter(|text| text.starts_with('/'))
+        .map(str::to_owned)
+        .ok_or_else(|| unusable(&path.display().to_string()))
+}
+
 /// The fixed command line and environment (R-9 to R-10). Nothing of the task is in it.
 fn command(spec: &RunSpec) -> Result<Command, PolicyError> {
-    let unusable = |what: &str| PolicyError(format!("{what} can't be used for a deep run"));
-    let text = |path: &std::path::Path| {
-        path.to_str()
-            .filter(|text| text.starts_with('/'))
-            .map(str::to_owned)
-            .ok_or_else(|| unusable(&path.display().to_string()))
-    };
     if spec.model.is_empty() || spec.model.starts_with('-') {
         return Err(unusable("the model's name"));
     }
@@ -673,26 +840,65 @@ fn command(spec: &RunSpec) -> Result<Command, PolicyError> {
     if !spec.keep_thread {
         add("--no-session-persistence", Vec::new());
     }
-    let search: Vec<String> = install_folders(&spec.account.home)
+    Ok(Command {
+        program: spec.program.clone(),
+        args,
+        env: environment(&spec.account)?,
+        folder: folders[0].clone(),
+    })
+}
+
+/// All a program of the user's gets of their environment (R-10).
+pub fn environment(account: &Account) -> Result<BTreeMap<String, String>, PolicyError> {
+    let search: Vec<String> = install_folders(&account.home)
         .iter()
         .map(|path| text(path))
         .collect::<Result<_, _>>()?;
     let env = [
-        ("HOME", text(&spec.account.home)?),
-        ("USER", spec.account.user.clone()),
-        ("LANG", spec.account.language.clone()),
-        ("TMPDIR", text(&spec.account.temporary)?),
+        ("HOME", text(&account.home)?),
+        ("USER", account.user.clone()),
+        ("LANG", account.language.clone()),
+        ("TMPDIR", text(&account.temporary)?),
         ("PATH", search.join(":")),
         // Without them a run fetches switches from afar, or another version of itself.
         ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".to_owned()),
         ("DISABLE_AUTOUPDATER", "1".to_owned()),
     ];
-    Ok(Command {
-        program: spec.program.clone(),
-        args,
-        env: env.map(|(name, value)| (name.to_owned(), value)).into(),
-        folder: folders[0].clone(),
+    Ok(env.map(|(name, value)| (name.to_owned(), value)).into())
+}
+
+/// A short question to the program itself, such as its version, outside any run.
+pub fn question(program: &Path, account: &Account, args: &[&str]) -> Option<Command> {
+    Some(Command {
+        program: program.to_owned(),
+        args: args.iter().map(|&arg| arg.to_owned()).collect(),
+        env: environment(account).ok()?,
+        folder: account.temporary.clone(),
     })
+}
+
+/// Asks how the user is signed in. HyperMe reads the kind and nothing else of the answer (R-38).
+pub const SIGN_IN: &[&str] = &["auth", "status", "--json"];
+
+/// How the user is signed in, which says who pays for a run (R-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignIn {
+    Plan,
+    Key,
+    Nobody,
+    /// It answered nothing HyperMe knows.
+    Unknown,
+}
+
+/// Reads the answer to [`SIGN_IN`].
+pub fn sign_in(answer: &str) -> SignIn {
+    let answer: Value = serde_json::from_str(answer).unwrap_or_default();
+    match answer["authMethod"].as_str() {
+        Some("claude.ai" | "oauth_token") => SignIn::Plan,
+        Some("api_key" | "api_key_helper") => SignIn::Key,
+        Some("none") => SignIn::Nobody,
+        _ => SignIn::Unknown,
+    }
 }
 
 /// A message to the agent. `client_composed`: it is passed on as written, so an `@file` or a

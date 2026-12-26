@@ -32,7 +32,10 @@ export type ProviderHint = HintView;
 /** A provider's models (settings.rs, `ModelMenuView`). */
 export type ModelMenu = ModelMenuView;
 /** What a task row can do (tasks.rs, `tasks_act`'s `action`). */
-export type TaskAction = 'done' | 'undone' | 'tomorrow' | 'drop' | 'keep' | 'rename' | 'move';
+export type TaskAction =
+  | 'done' | 'undone' | 'drop' | 'keep' | 'rename' | 'move'
+  // "Remind me later" (specs/1291-alerts): a choice, typed words, a day, Bring back now, their ⌘Z.
+  | 'remind' | 'remind_words' | 'remind_day' | 'bring_back' | 'put_back';
 
 /** The app's events by the names Rust sends them under, each the generated event. */
 const channels = {
@@ -40,6 +43,7 @@ const channels = {
   'pill-hidden': events.pillHidden,
   card: events.card,
   'card-keys': events.cardKeys,
+  'card-time': events.cardTime,
   'sheet-key': events.sheetKey,
   'ask-text': events.askText,
   'edit-text': events.editText,

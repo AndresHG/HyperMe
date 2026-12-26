@@ -449,21 +449,41 @@ pub async fn apply<S: TaskStore + Sync>(
 /// Reverses an [`apply`] (R-15), once: it takes the [`Undo`] by value. When a task was changed
 /// since the command, nothing is changed and the answer is [`UndoError::EditedSince`].
 pub async fn undo<S: TaskStore + Sync>(undo: Undo, store: &S) -> Result<(), UndoError> {
-    reverse(undo, store, false).await
+    reverse(vec![undo], store, false).await
+}
+
+/// As [`undo`] for several at once: all of them, or none when one was changed since
+/// (specs/1291-alerts, R-23).
+pub async fn undo_all<S: TaskStore + Sync>(undos: Vec<Undo>, store: &S) -> Result<(), UndoError> {
+    reverse(undos, store, false).await
 }
 
 /// As [`undo`], over an edit made since: "Edited since. Undo anyway?" answered yes on the
 /// Commands page (#231, AC-5). A task already gone is skipped.
 pub async fn undo_anyway<S: TaskStore + Sync>(undo: Undo, store: &S) -> Result<(), UndoError> {
-    reverse(undo, store, true).await
+    reverse(vec![undo], store, true).await
 }
 
-/// One implementation for ⌘Z on the card and Undo on the Commands page: the undo becomes
+/// One implementation for ⌘Z on the card and Undo on the Commands page: the undos become
 /// [`RevertStep`]s that the store checks and runs in one transaction, so a failure part way
 /// leaves nothing half undone and a task that reused an id or was finished since is never
 /// touched.
-async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Result<(), UndoError> {
-    let steps = match undo {
+async fn reverse<S: TaskStore + Sync>(
+    undos: Vec<Undo>,
+    store: &S,
+    force: bool,
+) -> Result<(), UndoError> {
+    let steps = undos.into_iter().flat_map(steps).collect();
+    match store.revert(steps, force).await {
+        Ok(0) => Err(UndoError::NothingLeft),
+        Ok(_) => Ok(()),
+        Err(TaskError::Changed(_)) => Err(UndoError::EditedSince),
+        Err(other) => Err(UndoError::Store(other)),
+    }
+}
+
+fn steps(undo: Undo) -> Vec<RevertStep> {
+    match undo {
         Undo::Remove(written) => written.into_iter().map(RevertStep::Remove).collect(),
         Undo::Restore {
             written,
@@ -488,12 +508,6 @@ async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Res
             created_at,
             finished_at,
         }],
-    };
-    match store.revert(steps, force).await {
-        Ok(0) => Err(UndoError::NothingLeft),
-        Ok(_) => Ok(()),
-        Err(TaskError::Changed(_)) => Err(UndoError::EditedSince),
-        Err(other) => Err(UndoError::Store(other)),
     }
 }
 

@@ -149,7 +149,7 @@ a golden file then always runs the Swift test.
 Decoding is strict on both sides (unknown fields refused, in the model and in a row). Rust writes
 every key, `null` when it has nothing; serde would also accept a missing `Option` key, but no
 model without one ever crosses, and Swift requires every key. Slice 3 (To do) added `more`,
-`done_line`, `selected`, `offer`, `menu`, `held`, `retry`, `info` and `date` and defined a row
+`done_line`, `selected`, `offer`, `menu`, `remind`, `pick`, `held`, `retry`, `info` and `date` and defined a row
 (with `soon` for the event card and `warn` for its note), still as version 1 (not shipped yet).
 
 ```json
@@ -163,11 +163,11 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
     {"id": "tab:dictations", "title": "Dictations", "count": null}
   ],
   "rows": [
-    {"id": "event:next", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "soon": "in 1 h 30 min", "warn": false, "actions": ["join"], "done": false},
-    {"id": "waiting:connector:google:personal", "kind": "waiting", "icon": "approval", "title": "Allow HyperMe to create a draft?", "sender": null, "note": null, "soon": null, "warn": false, "actions": ["review"], "done": false},
-    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "soon": null, "warn": true, "actions": ["done"], "done": false},
-    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "due 16:00", "soon": null, "warn": true, "actions": ["done"], "done": true},
-    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": "2 h", "soon": null, "warn": false, "actions": ["reply", "draft", "more"], "done": false}
+    {"id": "event:next", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "soon": "in 1 h 30 min", "warn": false, "actions": ["join"], "done": false, "back": null},
+    {"id": "waiting:connector:google:personal", "kind": "waiting", "icon": "approval", "title": "Allow HyperMe to create a draft?", "sender": null, "note": null, "soon": null, "warn": false, "actions": ["review"], "done": false, "back": null},
+    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "soon": null, "warn": true, "actions": ["done"], "done": false, "back": null},
+    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "due 16:00", "soon": null, "warn": true, "actions": ["done"], "done": true, "back": null},
+    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": "2 h", "soon": null, "warn": false, "actions": ["reply", "draft", "more"], "done": false, "back": null}
   ],
   "more": "2 more in HyperMe",
   "done_line": "3 done",
@@ -209,7 +209,7 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   again at the next minute when a row has `soon`, and at the day's end (local midnight with the
   default day start) for `date`.
 - `actions`: the row's buttons in order. Event: `join` (only with a meeting address). Waiting:
-  `review`. Task: `done`. Mail: `reply`, `draft`, `more` (5.6's order; ↵ is Draft).
+  `review`. Task: `done`, `remind` (a put-off one, only `done`). Mail: `reply`, `draft`, `more` (5.6's order; ↵ is Draft).
 - `done`: the circle drawn filled; a ticked row stays 600 ms at its place (longer while its offer
   shows), then folds into `done_line`.
 - `more`: "n more in HyperMe" past ten rows (waiting, task and mail rows count; the event does
@@ -224,6 +224,12 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   GitHub too?"), the offer's accessibility label and tooltip; `keys` is true only once it has
   shown 400 ms and no key was pressed while the tick ran, so Swift shows ⏎ on Yes only then.
 - `menu`: the mail row whose ⋯ Swift shows now (⇧↵), or `null`.
+- `back` (a row's, specs/1291-alerts R-31): when a put-off to-do comes back, drawn at the row's end, or
+  `null`. Swift draws the thin line above the first such row, and a click on one sends `remind`.
+- `remind`: the choices of "Remind me later" Swift shows now, or `null`: `{"row_id": "…", "bring_back": BOOL,
+  "choices": [{"key": 1, "label": "In 30 minutes", "at": "11:00"}]}`. Swift adds "Pick a day and time" (6).
+- `pick`: the row that "Pick a day and time" asks about, or `null`: the ask box is its field, with a calendar
+  button before the microphone. The golden file of the three is `v1-todo-put-off.json`.
 - `held`: the panel keys are held (5.4); false once a key typed into the app in front let them
   go (Swift fades the selection and shows "Click to choose"). Rust sends an update when it
   changes.
@@ -343,9 +349,14 @@ Kind 1, `{"row_id": "…", "action": "…"}`. Each maps to the command Home uses
 | `open` | `home` | the header's "Open in HyperMe ⌘↑": as ⌘↑, `sheet_pop_out` on To do |
 | `retry` | `note` | Retry on the red line, only while `retry` is true: the note is cleared and To do is read again; otherwise nothing |
 | `not_now` | mail | hides the thread until a newer message arrives (on disk, `mail_not_now`); ⌘Z shows it |
+| `remind` | task, mail | `remind` becomes the row's choices, and the panel keys let go while they show |
+| `remind:1` to `remind:5` | task, mail | `tasks_act remind` with that choice; ⌘Z takes it back (`put_back`) |
+| `remind:6` | task, mail | `pick` becomes the row, if the box may take the keyboard: ↵ there is `tasks_act remind_words` |
+| `day:YYYY-MM-DD` | task, mail | a day of the calendar: `tasks_act remind_day` |
+| `bring_back` | a put-off task | `tasks_act bring_back`; ⌘Z takes it back |
 | `offer_yes`, `offer_no` | the offer's row | `tasks_close_at_source(task, true/false)` |
 | `menu_opened` | mail | a click on ⋯ opened the menu in Swift: `menu` becomes the row, and the panel keys let go while it shows |
-| `menu_closed` | the menu's row | `menu` becomes `null`, and the panel keys are held again |
+| `menu_closed` | the menu's row | `menu` and `remind` become `null`, and the panel keys are held again |
 
 Any intent but the offer's own leaves the offer unanswered (the issue stays open), except
 `menu_closed`: closing the ⋯ menu answers nothing, so an offer that showed while the menu was open

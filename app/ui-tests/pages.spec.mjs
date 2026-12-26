@@ -125,7 +125,7 @@ test('home-today-and-hints', async ({ page }) => {
 // default size (900 × 600). A mail task reads "Sender · Subject" with no "Reply:", every row says
 // its source, and at rest every row is one line of the same height with no button but its check.
 // On hover, or keyboard focus inside the row, Reply, Draft and "⋯" show on a line under the text:
-// the text never moves and nothing covers it. "⋯" holds Tomorrow and Drop; there is no Rename
+// the text never moves and nothing covers it. "⋯" holds Remind me later and Drop; there is no Rename
 // button, and Enter on the focused title renames.
 // A row's actions line is open (it folds to no height at rest, its buttons still reachable).
 const opened = (row) => row.locator('.actions').evaluate((a) => a.clientHeight > 0);
@@ -144,6 +144,10 @@ const hoverOpen = async (page, row) => {
     await expect.poll(() => opened(row), { timeout: 2000 }).toBe(true);
   }).toPass({ timeout: 15000 });
 };
+
+// Linux's WebKit gives a clicked button the focus, and a key pressed then makes it visible, which holds
+// its row open, as for anyone on the keyboard. The Mac's does not. Before going to a row again, let it go.
+const letFocusGo = (page) => page.evaluate(() => document.activeElement?.blur());
 
 test('home-today-rows', async ({ page }) => {
   await open(page, 'home.html#home');
@@ -195,12 +199,13 @@ test('home-today-rows', async ({ page }) => {
   await page.evaluate(() => document.activeElement.blur());
   expect(await opened(mail)).toBe(false);
 
-  // AC-7: the "⋯" menu holds Tomorrow and Drop, and they act on the row.
+  // AC-7: the "⋯" menu holds Remind me later (specs/1291-alerts AC-12, R-26: in Tomorrow's place)
+  // and Drop, and they act on the row.
   await mail.hover();
   await more.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Tomorrow', 'Drop']);
-  await page.getByRole('menuitem', { name: 'Tomorrow' }).click();
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 4, action: 'tomorrow', value: null });
+  await expect(page.getByRole('menuitem')).toHaveText(['Remind me later', 'Drop']);
+  await page.getByRole('menuitem', { name: 'Drop' }).click();
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 4, action: 'drop', value: null });
 
   // AC-8: the title renames from the keyboard.
   await rows.nth(2).locator('.title').focus();
@@ -296,63 +301,230 @@ test('home-today-rows-wide-and-small', async ({ page }) => {
   expect(inSheet).toBeLessThan(inHome);
 });
 
-// #531 AC-1, AC-3, AC-5, AC-6: Later lists the tasks dated after today under their days'
-// labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done,
-// Drop and Rename go through tasks_act and read the day again. With nothing later there is no
-// group (home.png).
-test('home-today-later', async ({ page }) => {
-  // Tall enough that Later needs no scroll: when a row folds under load, Playwright's retries
+// Specs/1291-alerts AC-12, AC-13 (R-20, R-21, R-23, R-26): "Remind me later" in a row's ⋯ shows the
+// five choices with their times and Pick a day and time; a digit, the arrows or a click picks one.
+// 6 opens a field for words and a day: a time refused says why and keeps what was typed. ⌘Z takes
+// back the last one, but not while a field has the keyboard.
+test('home-today-remind-me-later', async ({ page }) => {
+  await page.addInitScript(() => {
+    const past = 'That time has already passed';
+    window.__mockOverrides = { tasks_act: ({ value }) => (value === 'today at 1' ? Promise.reject(past) : null) };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 700 });
+  const row = page.locator('#today-root .tasks [data-piece="task-row"]').nth(2);
+  const acts = () => invokes(page, 'tasks_act');
+  const choices = async () => {
+    await letFocusGo(page);
+    await hoverOpen(page, row);
+    await row.getByRole('button', { name: /^More actions/ }).click();
+    await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+    await expect(page.getByRole('menuitem')).toHaveCount(6);
+  };
+  await choices();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    '1In 30 minutes10:00', '2In 1 hour10:30', '3In 3 hours12:30', '4TomorrowSat 28, 09:00', '5MondayMon 30, 09:00', '6Pick a day and time',
+  ]);
+  await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('4');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect.poll(acts).toEqual([{ id: 3, action: 'remind', value: '4' }]);
+  await choices();
+  await page.getByRole('menuitem', { name: 'In 1 hour' }).click();
+  await expect.poll(async () => (await acts()).at(-1)).toEqual({ id: 3, action: 'remind', value: '2' });
+
+  // The field: refused with its words, then taken.
+  await choices();
+  await page.keyboard.press('6');
+  const words = row.getByRole('textbox', { name: 'When to remind you of Book the team offsite room' });
+  await expect(words).toBeFocused();
+  await words.fill('today at 1');
+  await page.keyboard.press('Enter');
+  await expect(row.getByRole('alert')).toHaveText('That time has already passed');
+  await expect(words).toHaveValue('today at 1');
+  expect(await layoutProblems(page)).toEqual([]);
+  // ⌘Z here is the field's own.
+  const before = (await acts()).length;
+  await page.keyboard.press('Meta+z');
+  expect((await acts()).length).toBe(before);
+  await words.fill('jueves a las 5');
+  await page.keyboard.press('Enter');
+  await expect(words).toHaveCount(0);
+  expect((await acts()).at(-1)).toEqual({ id: 3, action: 'remind_words', value: 'jueves a las 5' });
+  // A day of the calendar, and Esc closes the field with nothing done.
+  await choices();
+  await page.keyboard.press('6');
+  await row.getByLabel('Day to remind you of Book the team offsite room').fill('2026-12-03');
+  await expect.poll(async () => (await acts()).at(-1)).toEqual({ id: 3, action: 'remind_day', value: '2026-12-03' });
+  await choices();
+  await page.keyboard.press('6');
+  await page.keyboard.press('Escape');
+  await expect(words).toHaveCount(0);
+
+  // Four were put off; ⌘Z takes them back one by one, then does nothing.
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Meta+z');
+  await expect.poll(async () => (await acts()).filter((a) => a.action === 'put_back')).toEqual(Array(4).fill({ id: 3, action: 'put_back', value: null }));
+});
+
+// Specs/1291-alerts AC-12 (R-23): a ⌘Z the store refused is not lost: the next one tries the same
+// to-do again. One that can never work, since the to-do changed, goes on to the one before it.
+test('today tries a failed undo again', async ({ page }) => {
+  await page.addInitScript(() => {
+    const answers = ['The list is busy', null, 'Changed since, so it stays as it is now', null];
+    window.__mockOverrides = {
+      tasks_act: ({ action }) => {
+        const why = action === 'put_back' ? answers.shift() : null;
+        return why ? Promise.reject(why) : null;
+      },
+    };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 700 });
+  const acts = () => invokes(page, 'tasks_act');
+  const row = (n) => page.locator('#today-root .tasks [data-piece="task-row"]').nth(n);
+  const ids = [];
+  for (const n of [0, 1, 2]) {
+    await letFocusGo(page);
+    await hoverOpen(page, row(n));
+    await row(n).getByRole('button', { name: /^More actions/ }).click();
+    await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+    await page.keyboard.press('2');
+    await expect.poll(async () => (await acts()).length).toBe(n + 1);
+    ids.push((await acts()).at(-1).id);
+  }
+  for (let i = 1; i <= 5; i++) {
+    await page.keyboard.press('Meta+z');
+    await expect.poll(async () => (await acts()).length).toBe(3 + Math.min(i, 4));
+  }
+  expect((await acts()).slice(3).map((a) => a.id)).toEqual([ids[2], ids[2], ids[1], ids[0]]);
+});
+
+// Specs/1291-alerts AC-16 (R-33, R-9): a to-do that comes back joins the open list where it is: the
+// new task being typed and another row's open field stay, and the page does not say again that it
+// was looked at, which would let go of the alert that has just risen.
+test('today takes a to-do that comes back in place', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__back = false;
+    window.__mockOverrides = {
+      home_today: () => {
+        const day = window.__fixtureHomeToday;
+        const line = { ...day.lines[0], id: 21, title: 'Call the bank', marks: [], source: { key: 'you', label: 'You' } };
+        return window.__back ? { ...day, lines: [{ ...line, returned: true }, ...day.lines] } : { ...day, later: [{ ...line, back: '15:30' }] };
+      },
+    };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 1000 });
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed' && e.payload === 'today').length);
+  await expect.poll(looks).toBe(1);
+  const row = page.locator('#today-root .tasks [data-piece="task-row"]').nth(2);
+  await hoverOpen(page, row);
+  await row.getByRole('button', { name: /^More actions/ }).click();
+  await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+  await page.keyboard.press('6');
+  const words = page.getByRole('textbox', { name: /^When to remind you of/ });
+  await words.fill('thurs');
+  const adder = page.getByRole('textbox', { name: 'New task for today' });
+  await adder.fill('Order the pa');
+  await page.evaluate(() => { window.__back = true; window.__mockEmit('home://refresh', 'today'); });
+  await expect(page.locator('#today-root .tasks .title').first()).toHaveText('Call the bank');
+  await expect(page.locator('#later')).toHaveCount(0);
+  await expect(words).toHaveValue('thurs');
+  await expect(adder).toHaveValue('Order the pa');
+  await expect(adder).toBeFocused();
+  expect(await looks()).toBe(1);
+});
+
+// Specs/1291-alerts AC-6 (R-9): a sync redraws an open Home, and that is not a look at Today, which would
+// let go of an alert that is up. Going to the page is one, also after a redraw.
+test('today redrawn by the app is not a look', async ({ page }) => {
+  await open(page, 'home.html#home');
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed').map((e) => e.payload));
+  await expect.poll(looks).toEqual(['today']);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'home'));
+  await expect.poll(looks).toEqual(['today', 'today-redrawn']);
+  await page.evaluate(() => { location.hash = 'history'; });
+  await expect(page.locator('#page-home')).toHaveCount(0);
+  await page.evaluate(() => { location.hash = 'home'; });
+  await expect.poll(looks).toEqual(['today', 'today-redrawn', 'today']);
+});
+
+// Specs/1291-alerts AC-15 (R-30 to R-32, R-34; #531 AC-5, AC-6): the to-dos that are not for now sit
+// under a thin line below today's, with no heading, the next to come back first, three of them and
+// "Show n more"; today's number leaves them out. Such a row is quieter, with when it returns at its
+// end; a click or ↵ on it offers Bring back now and the choices, with Rename and Drop. With none
+// there is no line.
+test('today with put-off to-dos', async ({ page }) => {
+  // Tall enough that the list needs no scroll: when a row folds under load, Playwright's retries
   // scroll the target into view at another alignment and the pointer ends off the row (seen on
-  // the macos-26 image run of #1033). Scrolling is not what this test checks. `open` sets the
-  // window's size, so the size goes to it (#1093: a size set before it was dropped for 900×600).
+  // the macos-26 image run of #1033).
   const tall = { width: 900, height: 1000 };
-  const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
+  const row = (id, title, back, marks = []) => ({ id, title, marks, back, stale: false, rolled: 0, reply: false, source: { key: 'you', label: 'You' } });
   await open(page, 'home.html#home', tall);
   await expect(page.locator('#today-root .tasks-title')).toBeVisible();
   await expect(page.locator('#later')).toHaveCount(0);
   await page.addInitScript((later) => {
     window.__mockOverrides = { home_today: () => ({ ...window.__fixtureHomeToday, later }) };
   }, [
-    { day: '2026-11-28', label: 'Tomorrow', lines: [row(11, 'Call the bank', ['by 10:00']), row(12, 'Water the plants')] },
-    { day: '2026-11-30', label: 'Monday', lines: [row(13, 'Send Ana the numbers', ['after Call the insurance'])] },
-    { day: '2026-12-14', label: 'Mon 14 Dec', lines: [row(14, 'Renew the passport'), row(15, 'Book the offsite')] },
+    row(11, 'Call the bank', '15:30', ['by 16:00']),
+    row(12, 'Water the plants', 'Sat 28, 09:00'),
+    row(13, 'Send Ana the numbers', 'Monday', ['after Call the insurance']),
+    row(14, 'Renew the passport', 'Mon 14 Dec'),
+    row(15, 'Book the offsite', 'Mon 14 Dec'),
   ]);
   await open(page, 'home.html#home', tall);
+  await expect(page.locator('.tasks-title')).toHaveText('Today · 2 done, 4 to go');
   const later = page.locator('#later');
-  await expect(later.locator('h2')).toHaveText('Later · 5');
-  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday']);
-  await expect(later.locator('[data-piece="task-row"] .title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
-  await expect(later.locator('.tag')).toHaveText(['by 10:00', 'after Call the insurance']);
+  const rows = later.locator('[data-piece="task-row"]');
+  await expect(later.locator('h2, h3')).toHaveCount(0);
+  await expect(rows.locator('.title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
+  await expect(rows.locator('.back')).toHaveText(['15:30', 'Sat 28, 09:00', 'Monday']);
+  await expect(rows.locator('.tag')).toHaveText(['by 16:00', 'after Call the insurance']);
+  // Below the active ones, after the line; quieter than they are.
+  const adder = await page.locator('#today-root .adder').boundingBox();
+  expect((await later.boundingBox()).y).toBeGreaterThanOrEqual(adder.y + adder.height);
+  expect(await later.evaluate((l) => getComputedStyle(l).borderTopWidth)).toBe('1px');
+  const colour = (of) => of.locator('.title').first().evaluate((t) => getComputedStyle(t).color);
+  expect(await colour(rows)).not.toBe(await colour(page.locator('#today-root .tasks').first()));
+  await page.mouse.move(0, 0);
+  await expect(page.locator('#today-root .today > div')).toHaveScreenshot('today-put-off.png');
+
   const more = later.getByRole('button', { name: 'Show 2 more' });
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.click();
-  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday', 'Mon 14 Dec']);
-  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(5);
+  await expect(rows).toHaveCount(5);
   await expect(later.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
   expect(await layoutProblems(page)).toEqual([]);
-  // The precondition of the steps below: all of Later in view, with room for a row to open.
   expect((await later.boundingBox()).y + (await later.boundingBox()).height + 40).toBeLessThanOrEqual(page.viewportSize().height);
-  // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
-  await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
+
+  // A click anywhere on the row's line, or ↵ on its title, opens the choices; never a rename.
+  const last = async () => (await invokes(page, 'tasks_act')).at(-1);
+  await rows.nth(0).locator('.back').click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Bring back now', '1In 30 minutes10:00', '2In 1 hour10:30', '3In 3 hours12:30', '4TomorrowSat 28, 09:00', '5MondayMon 30, 09:00', '6Pick a day and time', 'Rename', 'Drop',
+  ]);
+  await page.getByRole('menuitem', { name: 'Bring back now' }).click();
+  await expect.poll(last).toEqual({ id: 11, action: 'bring_back', value: null });
+  await rows.nth(1).locator('.title').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('5');
+  await expect.poll(last).toEqual({ id: 12, action: 'remind', value: '5' });
+  // The keyboard leaves that row: while it is there the row stays open and a click below it moves.
+  await page.evaluate(() => document.activeElement.blur());
+
+  // Done, Drop and Rename as on any row; the day is read again after each.
   const reads = (await invokes(page, 'home_today')).length;
-  // Let the row open before the click, so the click lands on a layout that no longer moves.
-  const renew = later.locator('[data-piece="task-row"]', { hasText: 'Renew the passport' });
-  await hoverOpen(page, renew);
-  await renew.getByRole('button', { name: 'Done: Renew the passport' }).click();
+  await rows.nth(3).getByRole('button', { name: 'Done: Renew the passport' }).click();
   await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
-  expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
-  // Drop is in the row's "⋯" menu (#1029 AC-7).
-  await hoverOpen(page, later.locator('[data-piece="task-row"]').nth(4));
-  await later.getByRole('button', { name: 'More actions: Book the offsite' }).click();
+  expect(await last()).toEqual({ id: 14, action: 'done', value: null });
+  await rows.nth(4).locator('.title').click();
   await page.getByRole('menuitem', { name: 'Drop' }).click();
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
-  // Rename: double-click the title, type, ↵.
-  await later.locator('[data-piece="task-row"] .title').first().dblclick();
+  await expect.poll(last).toEqual({ id: 15, action: 'drop', value: null });
+  await rows.nth(0).locator('.title').click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
   await later.getByRole('textbox', { name: 'Rename Call the bank' }).fill('Call the bank about the card');
   await page.keyboard.press('Enter');
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
+  await expect.poll(last).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
   await later.getByRole('button', { name: 'Show less' }).click();
-  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(3);
+  await expect(rows).toHaveCount(3);
 });
 
 // Spec 151, AC-16: Privacy names the selected text, sent to the cleanup provider only when you
@@ -1246,7 +1418,8 @@ test('history-new-dictation-in-a-scroll', async ({ page }) => {
 for (const [rows, words, sign] of [['shorter', NARROW, -1], ['taller', WIDE, 1]]) test(`history-end-of-the-list-keeps-place, ${rows} rows`, async ({ page }) => {
   await historyScroller(page, words);
   await page.setViewportSize({ width: 1500, height: 600 });
-  // The rows in view in each frame, from the jump until the scroll has stopped.
+  // The rows in view in each frame, from the jump until the scroll has stopped and is corrected,
+  // however long that takes: on a slow Mac it was over 700 ms (#1604).
   const frames = await page.evaluate(async () => {
     const main = document.querySelector('main');
     const view = main.getBoundingClientRect();
@@ -1254,7 +1427,7 @@ for (const [rows, words, sign] of [['shorter', NARROW, -1], ['taller', WIDE, 1]]
     window.__writes.length = 0;
     main.scrollBy(0, main.scrollHeight);
     const frames = [];
-    for (const end = performance.now() + 700; performance.now() < end; ) {
+    for (const end = performance.now() + 15000; performance.now() < end && frames.at(-1)?.to === undefined; ) {
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
       const rows = [...document.querySelectorAll('#list .row')].map((r) => [r.dataset.id, r.getBoundingClientRect()]);
       const last = rows.find(([id]) => id === '1')?.[1];
@@ -3112,10 +3285,15 @@ test.describe('at 2x', () => {
 
     // Mid-move, with motion on: the next level starts every bar's transition, held 60 ms in.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.evaluate(() => window.__mockEmit('onboarding-level', [0.2, false]));
+    // Held in the task that sends the level, before any frame: on a slow Mac the two frames this
+    // waited for outlast the whole transition (#1604). getAnimations starts it by itself.
     const held = await page.evaluate(async () => {
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const moving = document.querySelector('.bars').getAnimations({ subtree: true });
+      window.__mockEmit('onboarding-level', [0.2, false]);
+      let moving = [];
+      for (let turn = 0; turn < 100 && !moving.length; turn++) {
+        await null;
+        moving = document.querySelector('.bars').getAnimations({ subtree: true });
+      }
       for (const a of moving) { a.pause(); a.currentTime = 60; }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       return moving.length;
@@ -4155,12 +4333,22 @@ test('pill-card-keys', async ({ page }) => {
   await expect(main).toHaveText('Open Today');
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(main).toHaveText('Open Today↵');
+  // It only closes: the card does not come back that day (#1291).
+  await expect(page.locator('#card .keys button').last()).toHaveText('Closeesc');
   await expect(page.locator('#card .hint')).toHaveCount(0);
   await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
   await expect(main).toHaveText('Open Today');
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
   await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
   await expect(page.locator('#card .hint')).toHaveText('Keys need Accessibility · click');
+  // Spec 1291 (review of PR 1527): an alert whose words change keeps its keys, so what it says of
+  // them stays.
+  const alert = (detail) => ({ kind: 'alert', title: 'Weekly planning in 2 min', detail, action: 'Join', link: null, copy: null });
+  await page.evaluate((c) => window.__mockEmit('card', c), alert('10:30–11:00'));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await page.evaluate((c) => window.__mockEmit('card', c), alert('10:30–11:00\nAlso: Call Ana'));
+  await expect(page.locator('#card .line.strong')).toHaveText(['10:30–11:00', 'Also: Call Ana']);
+  await expect(main).toHaveText('Join↵');
   // A new card starts unknown again until Rust says.
   await page.evaluate((c) => window.__mockEmit('card', c), morning);
   await expect(page.locator('#card .hint')).toHaveCount(0);
@@ -4216,6 +4404,39 @@ test('pill-answer-card', async ({ page }) => {
   await page.locator('#card button', { hasText: 'Retry' }).click();
   await expect(page.locator('#card button', { hasText: 'Paste as text' })).toBeVisible();
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
+});
+
+// Issue 1361 AC-2, AC-4: a done card shows the time it has left as a line that fills a step a
+// second and is full half a second before the card leaves; it stops where Rust says and goes on; a card that waits for an
+// answer, or another card's time, shows none.
+test('pill-time-line', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  const command = (over) => ({ kind: 'command', serial: 3, step: 'done', title: 'Added', lines: ['Check the mark · today'], main: 'Undo', options: [], second: null, attention: null, similar: [], note: null, ...over });
+  const time = (over) => ({ serial: 3, left_ms: 10000, total_ms: 10000, running: true, ...over });
+  const line = page.locator('#card .time-left');
+  const filled = () => line.evaluate((el) => Number(new DOMMatrix(getComputedStyle(el).transform).a.toFixed(2)));
+  const at = (ms) => line.evaluate((el, ms) => { const [run] = el.getAnimations(); run.pause(); run.currentTime = ms; }, ms);
+  await page.evaluate((c) => window.__mockEmit('card', c), command({}));
+  await expect(line).toHaveCount(0);
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({}));
+  for (const [ms, wanted] of [[0, 0], [900, 0], [1100, 0.1], [9400, 0.9], [9500, 1]]) {
+    await at(ms);
+    expect(await filled(), `${ms} ms`).toBe(wanted);
+  }
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({ left_ms: 6000, running: false }));
+  expect(await line.evaluate((el) => el.getAnimations().length)).toBe(0);
+  expect(await filled()).toBe(0.4);
+  await expect(page).toHaveScreenshot('pill-time-line.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({ left_ms: 6000 }));
+  await at(1100);
+  expect(await filled()).toBe(0.5);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), command({ serial: 4, step: 'confirm', main: 'Create' }));
+  await expect(line).toHaveCount(0);
 });
 
 // #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
@@ -4567,6 +4788,65 @@ test('pill-edited-card-keys', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
   await expect(buttons.nth(0)).toHaveText('Copy');
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
+});
+
+// Specs/1291-alerts AC-20, AC-21 (R-7, R-20, R-24): an alert with to-dos has Later (⌘K) beside
+// Close; open, its choices are rows with their digits, "At 16:00" first as 0, and only Back is left.
+// Each click names the to-dos the card showed. With no to-do there is no Later.
+test('pill-alert-later', async ({ page }) => {
+  const choices = [
+    [0, 'At 16:00', ''], [1, 'In 30 minutes', '16:20'], [2, 'In 1 hour', '16:50'], [3, 'In 3 hours', '18:50'],
+    [4, 'Tomorrow', 'Sat 28, 09:00'], [5, 'Monday', 'Mon 30, 09:00'], [6, 'Pick a day and time', ''],
+  ].map(([key, label, at]) => ({ key, label, at }));
+  const show = (later) => page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'alert', title: 'Send the numbers', detail: 'Due at 16:00 · in 10 min', action: 'Open Today', link: null, copy: null, later,
+  });
+  // pill.rs `Card::size`: the alert, and 32 pt for each choice.
+  const height = 40 + 24 + 20 + 42;
+  await open(page, 'pill.html', { width: 360, height });
+  await show({ todos: [7], choices: [] });
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const buttons = page.locator('#card .keys button');
+  await expect(buttons).toHaveText(['Open Today↵', 'Later⌘K', 'Closeesc']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await buttons.nth(1).click();
+  expect(await invokes(page, 'card_later')).toEqual([{ todos: [7] }]);
+
+  await page.setViewportSize({ width: 360, height: height + 7 * 32 });
+  await show({ todos: [7], choices });
+  const rows = page.locator('#card .task.pick');
+  await expect(rows).toHaveCount(7);
+  await expect(rows.nth(0).locator('kbd')).toHaveText('0');
+  await expect(rows.nth(0).locator('span')).toHaveText('At 16:00');
+  await expect(rows.nth(0).locator('em')).toHaveCount(0);
+  await expect(rows.nth(2)).toHaveText(/^\s*2\s*In 1 hour\s*16:50\s*$/);
+  await expect(buttons).toHaveText(['Backesc']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await rows.nth(2).click();
+  expect(await invokes(page, 'card_later_pick')).toEqual([{ todos: [7], choice: 2 }]);
+  await buttons.nth(0).click();
+  expect(await invokes(page, 'card_later_back')).toHaveLength(1);
+  expect(await invokes(page, 'card_dismiss')).toHaveLength(0);
+
+  await show(null);
+  await expect(buttons).toHaveText(['Open Today↵', 'Closeesc']);
+});
+
+// Spec 1291, R-6: the pointer or a key on a card tells Rust it is in use, at most once a second, so
+// it does not give way to an alert; with no card nothing is sent.
+test('pill-card-touched', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  await page.mouse.move(10, 10);
+  await page.evaluate(() => window.__mockEmit('card', { kind: 'alert', title: 'Edited text', detail: 'Shorter text.', action: 'Copy', link: null, copy: 'Shorter text.' }));
+  await expect(page.locator('#card .text')).toBeVisible();
+  expect(await invokes(page, 'sheet_touched')).toHaveLength(0);
+  await page.mouse.move(100, 40);
+  await page.mouse.move(120, 50);
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(1);
+  // The page's clock stands still (open), and the limit is by that clock.
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:01+01:00'));
+  await page.keyboard.press('a');
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(2);
 });
 
 // Issue 692: a missing permission is named on Hyper's card, one card for several, and its Fix
@@ -8351,7 +8631,7 @@ const draftPanel = (over = {}, draft = {}) => ({
     account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
     text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.',
     blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
-    more: false, editing: false, form: null, restored: false,
+    more: false, notes: [], editing: false, form: null, restored: false,
     ...draft,
   },
   ...over,
@@ -8525,6 +8805,442 @@ test('pill-draft-panel-restored-edit', async ({ page }) => {
   await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
   await page.getByLabel('Text').focus();
   await expect(hint).toHaveCSS('opacity', '0');
+});
+
+// Spec 507 slice 5: a deep draft in the draft panel. AC-1: Deep task shows only when Rust offers
+// it. AC-3: the start card. AC-44, AC-45: the running card's lines change in place, its button
+// stops the run. AC-42 (R-32): the result's lists under ⌘K are plain text, never a link, with what to
+// look at twice. Invented data.
+test('pill-deep-draft', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const panel = page.locator('#draft-panel');
+  await emit(draftPanel());
+  await expect(panel.getByRole('button', { name: 'Deep task' })).toHaveCount(0);
+  await emit(draftPanel({ serial: 5, second: 'Deep task' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('↵ Save · ⌘↵ Deep task · ⌘K More · esc Drop');
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(panel.locator('.bar button')).toHaveText(['Save draft', 'Edit', 'Deep task', 'More', 'Drop']);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-offered.png');
+  await panel.getByRole('button', { name: 'Deep task' }).click();
+  expect(await invoked(page, 'card_command_second')).toEqual([{ serial: 5 }]);
+
+  const start = draftPanel({
+    serial: 6, title: 'Deep task · Sample', main: 'Start', draft: null,
+    lines: ['Runs in your Claude Code', 'Counts against your Claude plan', 'Up to 10 min, or 20 if it asks you something', 'Keeps a thread you can open'],
+  });
+  await emit(start);
+  await expect(panel.locator('.hint')).toHaveText('↵ Start · esc Close');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-start.png');
+
+  const run = (lines) => draftPanel({
+    serial: 7, step: 'notice', title: 'Deep task · Sample', main: null, draft: null, working: 'deep', lines,
+  });
+  await emit(run(['0:01 · Starting']));
+  await emit(run([
+    '1:05 · Grep',
+    'Refused · mail · send_message · a deep task only reads · {"to":"sam@example.test"}',
+    'Opened · https://docs.example.test/a/page-about-the-export-formats-of-an-invoice-in-full',
+    'Searched · invoice export formats',
+  ]));
+  await expect(panel.locator('.state-line')).toHaveCount(4);
+  await expect(panel.locator('.bar button')).toHaveText(['Stop']);
+  await expect(panel.locator('.hint')).toHaveText('esc Stop');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-running.png');
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+
+  const line = (text, marked = [], words = []) => ({ text, marked, words });
+  const notes = [
+    { title: 'Open questions', lines: [line('Which release has the fix?')] },
+    { title: 'Sources', lines: [
+      line('src/export.md · the formats', ['src/export.md'], ['a path']),
+    ] },
+    { title: 'On the web', lines: [
+      line('Opened · https://docs.example.test/a', ['https://docs.example.test/a'], ['not from you or the mail']),
+    ] },
+    { title: 'Refused', lines: [line('Bash · Claude Code refused it · {"command":"ls"}')] },
+  ];
+  await emit(draftPanel({ serial: 8, title: 'Deep task · Sample' }, { notes }));
+  await expect(panel.locator('.notes')).toHaveCount(0);
+  await emit(draftPanel({ serial: 8, title: 'Deep task · Sample' }, { notes, more: true }));
+  await expect(panel.locator('.notes h2')).toHaveText(['Open questions', 'Sources', 'On the web', 'Refused']);
+  await expect(panel.locator('.notes .marked')).toHaveText(['src/export.md', 'https://docs.example.test/a']);
+  await expect(panel.locator('.notes .listed').nth(1)).toHaveText('src/export.md · the formats · a path');
+  await expect(panel.locator('a')).toHaveCount(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-result.png');
+
+  // Full lists and marks never take the reply off the card: four lines of it stay.
+  const long = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n');
+  const full = notes.map((list) => ({ ...list, lines: Array.from({ length: 6 }, () => list.lines[0]) }));
+  const marks = ['a', 'b', 'c', 'd'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }));
+  await emit(draftPanel({ serial: 9, title: 'Deep task · Sample' }, { notes: full, more: true, text: long, blanks: [], marks }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(88);
+  expect(await panel.locator('.notes').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-full.png');
+
+  // AC-8: nothing to start. AC-41: no draft came, with Retry.
+  await emit({ ...start, serial: 10, main: null, lines: ['Sign in to Claude Code first: open Terminal and run claude once'] });
+  await expect(panel.locator('.bar button')).toHaveText(['Close']);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-refused.png');
+  await emit({ ...start, serial: 11, main: 'Retry', tone: 'failed', title: 'The agent did not return a draft', lines: ['Nothing was saved.'] });
+  await expect(panel.locator('.bar button')).toHaveText(['Retry', 'Close']);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-failed.png');
+
+  // AC-49: the longest reason, whole. AC-61: no reply needed, and why.
+  const signIn = 'Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved.';
+  await emit({ ...start, serial: 12, main: 'Retry', tone: 'failed', title: 'No draft from the deep task', lines: [signIn] });
+  expect(await panel.locator('.state-line').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-sign-in.png');
+  await emit({ ...start, serial: 13, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', 'Claude Code says: A receipt for an order.', 'Searched · receipt formats'] });
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-no-reply.png');
+  await expect(panel.locator('.bar button')).toHaveText(['Close']);
+  // R-44: every line of what left can be reached.
+  const left = Array.from({ length: 30 }, (_, i) => `Searched · receipt formats ${i}`);
+  await emit({ ...start, serial: 14, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', ...left] });
+  await panel.locator('.state').hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(panel.locator('.state-line').last()).toBeInViewport({ ratio: 1 });
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // AC-65 (R-4a): several projects, the first chosen; a click only chooses.
+  const several = { ...start, serial: 14, title: 'Deep task · Sample', options: ['Sample', 'Handbook', 'A project whose name is far too long for one row of this panel'], chosen: 1 };
+  await emit(several);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('1–3 Project · ↵ Start · esc Close');
+  await expect(panel.getByRole('radio', { checked: true })).toHaveText(/Sample/);
+  await panel.getByRole('radio', { name: 'Handbook' }).click();
+  expect(await invoked(page, 'card_command_pick')).toEqual([{ serial: 14, n: 2 }]);
+  expect(await invoked(page, 'card_command_main')).toEqual([]);
+  await emit({ ...several, serial: 15, title: 'Deep task · Handbook', chosen: 2 });
+  await expect(panel.getByRole('radio', { checked: true })).toHaveText(/Handbook/);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-projects.png');
+
+  // AC-62: the quick draft back after a stop, with its line.
+  await emit(draftPanel({ serial: 16, second: 'Deep task', note: 'Deep task stopped. Nothing was saved.' }, { restored: true }));
+  await page.evaluate(() => window.__mockEmit('card-keys', null));
+  await expect(panel.locator('.note')).toHaveText('Deep task stopped. Nothing was saved.');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-stopped.png');
+  // The longest reason is read whole, with the keys' hint too.
+  const reason = `No draft from the deep task. ${signIn}`;
+  await emit(draftPanel({ serial: 17, second: 'Deep task', note: reason }, { restored: true }));
+  for (const keys of [null, 'held']) {
+    await page.evaluate((keys) => window.__mockEmit('card-keys', keys), keys);
+    await expect(panel.locator('.note')).toHaveText(reason);
+    expect(await panel.locator('.note').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  }
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-reason.png');
+});
+
+// Spec 507 slice 7 (R-23 to R-27a): the question card, in the running card's place. The page tells
+// Rust each key it gets and decides nothing: what a key does is `deep_draft::ask`'s, tested there.
+test('pill-deep-ask', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const presses = async () => (await invoked(page, 'deep_ask_press')).map((p) => ({ id: p.id, ...p.press }));
+  const line = (text, marked = [], words = []) => ({ text, marked, words });
+  const shaped = 'Asked by the agent; the mail it read may have shaped this';
+  const claims = "own says this tool only reads. HyperMe can't check that";
+  const onward = 'This program may send it on';
+  const asks = (serial, ask, lines = [shaped]) => draftPanel({
+    serial, step: 'notice', title: 'The agent asks · Deep task · Sample', main: null, draft: null, working: 'deep', lines,
+    ask: { id: serial * 10, held: false, question: null, call: null, servers: null, ...ask },
+  });
+  const plans = {
+    text: line('Which plan does Alex mean?'), several: false, at: 1, of: 1,
+    options: [
+      { label: line('Basic'), description: line('The one on the invoice'), picked: false },
+      { label: line('Full, see /Users/sam/plans', ['/Users/sam/plans'], ['a path']), description: line('A longer description of the plan, which takes more than one line of this panel to read'), picked: false },
+      { label: line('<b>Neither</b>'), description: line(''), picked: false },
+    ],
+  };
+  // AC-75: before a click no key is the card's.
+  await emit(asks(5, { question: plans }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer · esc No answer');
+  await page.keyboard.press('1');
+  await page.keyboard.press('a');
+  expect(await presses()).toEqual([]);
+  await expect(panel.locator('b')).toHaveCount(0);
+  await expect(panel.locator('a')).toHaveCount(0);
+  await expect(panel.locator('.option .marked')).toHaveText(['/Users/sam/plans']);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-question.png');
+  await panel.locator('h2').click();
+  expect(await invoked(page, 'deep_ask_hold')).toEqual([{ id: 50 }]);
+
+  // AC-20, AC-24: with the keyboard, a digit picks while nothing is typed, and Enter sends the words.
+  await emit(asks(5, { held: true, question: plans }));
+  await expect(panel.locator('.hint')).toHaveText('1–3 Answer · ↵ Send · esc No answer');
+  await expect(panel.getByLabel('Your answer')).toBeFocused();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await page.keyboard.press('2');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('no 3');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  const other = { id: 50, kind: 'other' };
+  expect(await presses()).toEqual([
+    { id: 50, kind: 'digit', n: 2 }, { id: 50, kind: 'enter' }, other, other, other, other,
+    { id: 50, kind: 'send', text: 'no 3' }, { id: 50, kind: 'esc' },
+  ]);
+  // A dictation puts its words in the field and sends nothing; its own keys are not the card's.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; window.__mockEmit('ask-phase', 'listening'); });
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.__mockEmit('edit-text', 'the second one'); window.__mockEmit('ask-phase', 'idle'); });
+  await expect(panel.getByLabel('Your answer')).toHaveValue('no 3 the second one');
+  expect(await presses()).toEqual([]);
+
+  // AC-21, AC-22: the next question of the same ask, with an empty field; several can be picked.
+  const several = { ...plans, text: line('Which files may it name?'), several: true, at: 2, of: 3, options: plans.options.map((o, i) => ({ ...o, picked: i !== 1 })) };
+  await emit(asks(5, { held: true, question: several }));
+  await expect(panel.locator('h2')).toHaveText('2 of 3 · Which files may it name?');
+  await expect(panel.getByLabel('Your answer')).toHaveValue('');
+  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · ↵ Send · esc Answer none');
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(2);
+  await panel.locator('.option').nth(1).click();
+  await panel.getByRole('button', { name: 'Send' }).click();
+  await panel.getByRole('button', { name: 'Answer none' }).click();
+  expect(await presses()).toEqual([{ id: 50, kind: 'pick', n: 2 }, { id: 50, kind: 'send', text: '' }, { id: 50, kind: 'refuse' }]);
+  // What is typed goes in place of the picks; Enter on a button is that button's, never an answer sent.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await panel.getByLabel('Your answer').fill('All but one');
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Answer none' }).focus();
+  await page.keyboard.press('Enter');
+  expect(await presses()).toEqual([{ id: 50, kind: 'other' }, { id: 50, kind: 'refuse' }]);
+  await panel.getByLabel('Your answer').fill('');
+  // A pick redraws the card and leaves the keyboard where it is; a dictation's keys press no button.
+  await panel.locator('.option').first().focus();
+  await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
+  await expect(panel.locator('.option').first()).toBeFocused();
+  // WebKit gives a clicked button no keyboard: after the redraw what is typed goes to the field again.
+  // Only on the Mac, where the app runs: on Linux the click does, so it is taken away there.
+  await panel.locator('.option').first().evaluate((o) => o.blur());
+  await panel.locator('.option').first().click();
+  if (process.platform === 'linux') await panel.locator('.option').first().evaluate((o) => o.blur());
+  await emit(asks(5, { held: true, question: several }));
+  await page.keyboard.type('also');
+  await expect(panel.getByLabel('Your answer')).toHaveValue('also');
+  await panel.getByLabel('Your answer').fill('');
+  await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
+  await panel.locator('.option').first().focus();
+  await page.evaluate(() => { window.__mockInvokes.length = 0; window.__mockEmit('ask-phase', 'listening'); });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  expect(await presses()).toEqual([]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-several.png');
+
+  // AC-23: no options, words alone: a digit is part of them.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(6, { held: true, question: { ...plans, options: [], text: line('How many days?') } }));
+  await page.keyboard.type('10');
+  await page.keyboard.press('Enter');
+  expect((await presses()).at(-1)).toEqual({ id: 60, kind: 'send', text: '10' });
+  // Another app takes the keyboard.
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await invoked(page, 'deep_ask_blur')).toEqual([{ id: 60 }]);
+
+  // AC-25 to AC-27: a tool nobody listed. No button allows it.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const call = {
+    server: 'own', tool: 'look', cut: false, seen: true, warning: null, may_allow: true,
+    arguments: [line('"query": "invoice export"'), line('"folder": "/Users/sam/notes"', ['/Users/sam/notes'], ['a path'])],
+  };
+  // Before a click the card already says how it is allowed.
+  await emit(asks(7, { call }, [shaped, claims, onward]));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows once · esc Refuse');
+  await expect(panel.locator('h2')).toHaveText('Let the agent use this tool once?');
+  await expect(panel.getByText(claims)).toBeVisible();
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-tool-unclicked.png');
+  await emit(asks(7, { held: true, call }, [shaped, claims, onward]));
+  await expect(panel.locator('.quiet')).toHaveText([shaped, 'What it sends']);
+  await expect(panel.locator('.row')).toHaveText(['Serverown', 'Toollook']);
+  await expect(panel.locator('.argument')).toHaveText(['"query": "invoice export"', '"folder": "/Users/sam/notes" · a path']);
+  await expect(panel.locator('.hint')).toHaveText('Press A to allow once · ↵ or esc Refuse');
+  await expect(panel.locator('.bar button')).toHaveText(['Refuse', 'Stop']);
+  await page.keyboard.press('a');
+  await page.keyboard.press('Meta+a');
+  await page.keyboard.press('Enter');
+  expect(await presses()).toEqual([{ id: 70, kind: 'allow' }, { id: 70, kind: 'other' }, { id: 70, kind: 'other' }, { id: 70, kind: 'enter' }]);
+  // The button refuses, and an `a` held down is not a new press.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await panel.getByRole('button', { name: 'Refuse' }).click();
+  await page.keyboard.down('a');
+  await page.keyboard.down('a');
+  await page.keyboard.up('a');
+  expect(await presses()).toEqual([{ id: 70, kind: 'refuse' }, { id: 70, kind: 'allow' }, { id: 70, kind: 'other' }]);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-tool.png');
+  // The run's own Stop.
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+
+  // AC-28: cut arguments say so, and all of them can be reached once shown.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const long = Array.from({ length: 40 }, (_, i) => line(`"field ${i}": "${'word '.repeat(12)}"`));
+  await emit(asks(8, { held: true, call: { ...call, cut: true, arguments: long.slice(0, 5) } }, [shaped, claims, onward]));
+  await expect(panel.locator('.hint')).toHaveText('⌘K Show all · ↵ or esc Refuse');
+  await panel.getByRole('button', { name: 'Show all' }).click();
+  await page.keyboard.press('Meta+k');
+  expect((await presses()).filter((p) => p.kind === 'more')).toHaveLength(2);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-cut.png');
+  // Their end counts as read only once it has been in view.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(8, { held: true, call: { ...call, seen: false, arguments: long } }, [shaped, claims, onward]));
+  await expect(panel.locator('.hint')).toHaveText('Scroll to the end, then A allows once · ↵ or esc Refuse');
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-ask-unread.png');
+  expect(await presses()).toEqual([]);
+  // The click on Show all left no key dead: End reads to the end, and back.
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).map((p) => p.kind).sort()).toEqual(['other', 'seen']);
+  await page.keyboard.press('Home');
+  await expect.poll(() => panel.locator('.ask').evaluate((box) => box.scrollTop)).toBe(0);
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await panel.locator('.ask').hover();
+  await page.mouse.wheel(0, 9000);
+  await expect(panel.locator('.argument').last()).toBeInViewport({ ratio: 1 });
+  await expect.poll(presses).toEqual([{ id: 80, kind: 'seen' }]);
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await layoutProblems(page)).toEqual([]);
+  // Few enough to show uncut (8 lines, 400 characters), yet the last runs past the end of the card.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const wide = Array.from({ length: 8 }, (_, i) => line(`"${i}": "${'W'.repeat(43)}"`));
+  await emit(asks(11, { held: true, call: { ...call, seen: false, arguments: wide } }, [shaped, claims, onward]));
+  await expect(panel.locator('.argument')).toHaveCount(8);
+  await expect(panel.locator('.quiet').first()).toBeInViewport({ ratio: 1 });
+  await expect(panel.locator('.argument').last()).not.toBeInViewport({ ratio: 1 });
+  await settled(page);
+  expect(await presses()).toEqual([]);
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).filter((p) => p.kind === 'seen')).toEqual([{ id: 110, kind: 'seen' }]);
+  // And ones that fit are read as they show.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(12, { call: { ...call, seen: false } }, [shaped, claims, onward]));
+  await expect.poll(presses).toEqual([{ id: 120, kind: 'seen' }]);
+
+  // AC-29: words of the mail, and no A.
+  await emit(asks(9, { held: true, call: { ...call, may_allow: false, warning: "This sends words from the mail, so you can't allow it. Refuse it and the agent goes on without it" } }, [shaped, claims, onward]));
+  await expect(panel.locator('.hint')).toHaveText('↵ or esc Refuse');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-private.png');
+});
+
+// Spec 507 slice 7b (AC-77, AC-86; R-65): the card before a project's tool servers start. Each part of
+// a command stands in marks of its own; no button allows, and `A` waits for the end of the card.
+test('pill-deep-servers', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const presses = async () => (await invoked(page, 'deep_ask_press')).map((p) => ({ id: p.id, ...p.press }));
+  const card = (serial, held, servers) => draftPanel({
+    serial, step: 'notice', title: 'Sample has 2 tool servers of its own', main: null, draft: null, working: 'deep', lines: [],
+    ask: { id: serial * 10, held, question: null, call: null, servers },
+  });
+  const two = {
+    servers: [
+      { name: 'notes', does: 'runs a program:', parts: ['npx', '-y', 'notes-server', 'x\\u{a}wiki connects to: https://wiki.example'], sets: ['MODE=x'] },
+      { name: 'wiki', does: 'connects to:', parts: ['https://wiki.example/mcp'], sets: [] },
+    ],
+    not_used: [{ name: 'db', why: 'needs a key' }],
+    not_read: "Nor any server you added to Claude Code for this project only: HyperMe doesn't read that file",
+    after: [
+      "If you turned one of these off in your own Claude Code settings, HyperMe can't tell",
+      "A program can do anything you can do on this Mac, as soon as it starts. HyperMe decides which of its tools the agent may use, but can't see or stop what the program does by itself.",
+      'If you allow them, every deep task in Sample starts them. HyperMe asks again if these lines change, not if the program behind them does.',
+    ],
+    seen: false, may_allow: true,
+  };
+  await emit(card(5, false, two));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows · esc Cancel');
+  await expect(panel.locator('.server').first().locator('.part')).toHaveText(['npx', '-y', 'notes-server', 'x\\u{a}wiki connects to: https://wiki.example', 'MODE=x']);
+  await expect(panel.locator('.bar button')).toHaveText(['Start without them', 'Cancel']);
+  await expect(panel.locator('a')).toHaveCount(0);
+  await page.keyboard.press('a');
+  expect((await presses()).filter((p) => p.kind !== 'seen')).toEqual([]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-servers-unclicked.png');
+  await panel.locator('.server').first().click();
+  expect(await invoked(page, 'deep_ask_hold')).toEqual([{ id: 50 }]);
+
+  // Longer than the panel: its end counts as read only once it has been in view.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const many = { ...two, servers: Array.from({ length: 12 }, (_, i) => ({ ...two.servers[0], name: `notes${i}` })) };
+  await emit(card(6, true, many));
+  await expect(panel.locator('.hint')).toHaveText('Scroll down for A · ↵ Without them · esc Cancel');
+  await settled(page);
+  expect(await presses()).toEqual([]);
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).map((p) => p.kind).sort()).toEqual(['other', 'seen']);
+
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(card(7, true, { ...two, seen: true }));
+  await expect(panel.locator('.hint')).toHaveText('A Allow and start · ↵ Without them · esc Cancel');
+  await page.keyboard.press('a');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await panel.getByRole('button', { name: 'Start without them' }).click();
+  expect((await presses()).map((p) => p.kind)).toEqual(['allow', 'enter', 'esc', 'refuse']);
+  // Enter on Cancel cancels: it does not start the run without them.
+  await panel.getByRole('button', { name: 'Cancel' }).focus();
+  await page.keyboard.press('Enter');
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+  expect((await presses()).map((p) => p.kind)).toEqual(['allow', 'enter', 'esc', 'refuse', 'other']);
+  await page.evaluate(() => document.activeElement.blur());
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-servers.png');
+
+  // R-67: the start card's own button for them.
+  await emit(draftPanel({ serial: 8, step: 'confirm', title: 'Deep task · Sample', main: 'Start', more: 'Tool servers', draft: null, lines: ['Runs in your Claude Code', 'Counts against your Claude plan', 'Up to 10 min, or 20 if it asks you something', 'Also starts notes and wiki, which you allowed'] }));
+  await expect(panel.locator('.hint')).toHaveText('↵ Start · ⌘K Tool servers · esc Close');
+  await panel.getByRole('button', { name: 'Tool servers' }).click();
+  expect(await invoked(page, 'card_command_more')).toEqual([{ serial: 8 }]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-start-servers.png');
 });
 
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with

@@ -25,12 +25,14 @@ pub struct AskRequest {
 pub enum Asked {
     /// Answered together, once the last has an answer.
     Questions(Private<Vec<Question>>),
-    /// A tool nobody listed, with its whole arguments.
+    /// A tool nobody listed that its server says only reads, with its whole arguments.
     Tool {
         name: String,
         input: Private<Value>,
         /// What private thing the arguments hold: then the card offers no way to allow it.
         carries: Option<Carried>,
+        /// The host its words go to, for a server of the project's that is not on this Mac (R-71).
+        leaves_to: Option<Private<String>>,
     },
 }
 

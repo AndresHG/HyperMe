@@ -224,8 +224,14 @@ export const commands = {
 	pillCard: (options?: InvokeOptions) => __TAURI_INVOKE<PillCard_Serialize | null>("pill_card", undefined, options),
 	/**  "Open Today" on the card: Home at Today, and the card goes back into the dot (R-19). */
 	cardOpenToday: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_open_today", undefined, options),
-	/**  "Later" on the card. */
+	/**  "Close" on the morning card and on an alert. */
 	cardDismiss: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_dismiss", undefined, options),
+	/**  "Later" on an alert (spec 1291 R-24): its choices open. `todos`: those of the card clicked. */
+	cardLater: (todos: number[], options?: InvokeOptions) => __TAURI_INVOKE<void>("card_later", { todos }, options),
+	/**  A click on a choice of Later, by its digit. */
+	cardLaterPick: (todos: number[], choice: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_later_pick", { todos, choice }, options),
+	/**  "Back" on the choices of Later: the alert as it was. */
+	cardLaterBack: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_later_back", undefined, options),
 	/**
 	 *  Reply on a mail of the morning card (spec 381 R-5): that thread in Gmail in the browser.
 	 *  The card goes back into the dot; nothing reaches a model and nothing is created.
@@ -271,6 +277,15 @@ export const commands = {
 	 *  it again (`card_draft_edit`).
 	 */
 	cardDraftBlur: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_blur", { serial }, options),
+	/**  A click on the question card `id` gives it the keyboard (spec 507 R-27a), as Edit does a form. */
+	deepAskHold: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("deep_ask_hold", { id }, options),
+	/**  The question card `id` lost the keyboard to another app: only Esc is its own again. */
+	deepAskBlur: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("deep_ask_blur", { id }, options),
+	/**
+	 *  A key or a click on the question card `id`: what it does is `deep_draft::Asking`'s to say. A key
+	 *  during a dictation is the dictation's.
+	 */
+	deepAskPress: (id: number, press: AskPress, options?: InvokeOptions) => __TAURI_INVOKE<void>("deep_ask_press", { id, press }, options),
 	/**  Esc on a draft's Edit form: the card as it was, nothing changed. */
 	cardDraftEditCancel: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit_cancel", { serial }, options),
 	/**
@@ -528,10 +543,14 @@ export const commands = {
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */
 	tasksAdd: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_add", { title }, options),
+	/**  The choices of "Remind me later" now, each with its time (specs/1291-alerts, R-20). */
+	tasksRemindChoices: (options?: InvokeOptions) => __TAURI_INVOKE<RemindChoice[]>("tasks_remind_choices", undefined, options),
 	/**
-	 *  A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
-	 *  `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
-	 *  close it there too.
+	 *  A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `keep`, `move` with
+	 *  `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub
+	 *  issue returns the offer to close it there too. "Remind me later" (specs/1291-alerts): `remind`
+	 *  with the digit of a choice, `remind_words` with typed words, `remind_day` with a `YYYY-MM-DD`
+	 *  day, `bring_back`, and `put_back`, the ⌘Z of any of these.
 	 */
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
 	/**
@@ -587,7 +606,10 @@ export const commands = {
 	 *  sheet could not open still goes away.
 	 */
 	sheetClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_close", undefined, options),
-	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */
+	/**
+	 *  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). The same
+	 *  for a card, a key in it too, which gives way to an alert after them (spec 1291 R-6).
+	 */
 	sheetTouched: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_touched", undefined, options),
 	/**
 	 *  Text typed in the box and sent with ↵ (R-23). Plain text goes straight to Chat (#617, AC-4),
@@ -665,6 +687,7 @@ export const events = {
 	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
 	cardKeys: makeEvent<CardKeys, CardKeys>("card-keys"),
+	cardTime: makeEvent<CardTime, CardTime>("card-time"),
 	chatProgress: makeEvent<ChatProgress, ChatProgress>("chat://progress"),
 	connectorApproval: makeEvent<ConnectorApproval_Serialize, ConnectorApproval_Deserialize>("connector-approval"),
 	connectorApprovalClosed: makeEvent<ConnectorApprovalClosed, ConnectorApprovalClosed>("connector-approval-closed"),
@@ -714,6 +737,8 @@ export type AlertCard_Deserialize = {
 	 *  R-18, R-19).
 	 */
 	copy?: string | null,
+	/**  Later, on an alert with to-dos (specs/1291-alerts, R-24). */
+	later?: LaterView | null,
 };
 
 /**
@@ -732,6 +757,8 @@ export type AlertCard_Serialize = {
 	 *  R-18, R-19).
 	 */
 	copy: string | null,
+	/**  Later, on an alert with to-dos (specs/1291-alerts, R-24). */
+	later: LaterView | null,
 };
 
 /**
@@ -841,11 +868,104 @@ export type ApprovalLine_Serialize = {
 	action: string | null,
 };
 
+/**  A call of a tool HyperMe does not know. */
+export type AskCall = AskCall_Serialize | AskCall_Deserialize;
+
+/**  A call of a tool HyperMe does not know. */
+export type AskCall_Deserialize = {
+	server: string,
+	tool: string,
+	arguments: DraftNote[],
+	/**  More of them waits behind ⌘K, and `A` with it. */
+	cut: boolean,
+	/**  Their end has been in view: until then `A` does nothing. */
+	seen: boolean,
+	/**  Why the user can't allow it. */
+	warning?: string | null,
+	may_allow: boolean,
+};
+
+/**  A call of a tool HyperMe does not know. */
+export type AskCall_Serialize = {
+	server: string,
+	tool: string,
+	arguments: DraftNote[],
+	/**  More of them waits behind ⌘K, and `A` with it. */
+	cut: boolean,
+	/**  Their end has been in view: until then `A` does nothing. */
+	seen: boolean,
+	/**  Why the user can't allow it. */
+	warning: string | null,
+	may_allow: boolean,
+};
+
+export type AskNotUsed = {
+	name: string,
+	why: string,
+};
+
+export type AskOption = {
+	label: DraftNote,
+	description: DraftNote,
+	picked: boolean,
+};
+
 /**
  *  Where the ask box's dictation is (spec 391, R-16, R-23): listening (its microphone shows the
  *  recording colour, ↵ ends it), writing (↵ waits for its words) or idle.
  */
 export type AskPhase = BoxPhase;
+
+/**
+ *  What the user does on the card. The page tells every key it gets while the card has the
+ *  keyboard, so that one typed fast is never an answer.
+ */
+export type AskPress = 
+/**  A key that answers nothing: typing, or one held down. */
+{ kind: "other" } | 
+/**  `A`. */
+{ kind: "allow" } | { kind: "enter" } | { kind: "esc" } | { kind: "digit"; n: number } | 
+/**  The button that refuses, or leaves a question without an answer. */
+{ kind: "refuse" } | 
+/**  ⌘K, or its button. */
+{ kind: "more" } | 
+/**  Not the user's: the end of a call's arguments has been in view. */
+{ kind: "seen" } | 
+/**  An option clicked, from 1. */
+{ kind: "pick"; n: number } | 
+/**  Their own words, or none for what is picked: Enter in the field, or the button. */
+{ kind: "send"; text: string };
+
+/**  One of the agent's questions, `at` of `of`. */
+export type AskQuestion = {
+	text: DraftNote,
+	/**  None when only the user's own words will do. */
+	options: AskOption[],
+	several: boolean,
+	at: number,
+	of: number,
+};
+
+/**  Each of `parts` and `sets` is drawn in marks of its own, so that none passes for another. */
+export type AskServer = {
+	name: string,
+	does: string,
+	parts: string[],
+	sets: string[],
+};
+
+/**  The tool servers a project has of its own, before any of them starts (spec 507 R-65). */
+export type AskServers = {
+	servers: AskServer[],
+	not_used: AskNotUsed[],
+	/**  What HyperMe did not look at, after those. */
+	not_read: string,
+	/**  What a yes means, a paragraph each. */
+	after: string[],
+	/**  The end has been in view: until then `A` does nothing. */
+	seen: boolean,
+	may_allow: boolean,
+};
 
 /**
  *  How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
@@ -858,6 +978,40 @@ export type AskStatus = string;
  *  R-23): the page puts them in the box.
  */
 export type AskText = string;
+
+/**
+ *  The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
+ *  (`deep_draft::ask`): the page only tells which it got.
+ */
+export type AskView = AskView_Serialize | AskView_Deserialize;
+
+/**
+ *  The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
+ *  (`deep_draft::ask`): the page only tells which it got.
+ */
+export type AskView_Deserialize = {
+	id: number,
+	/**  Clicked: the card has the keyboard. */
+	held: boolean,
+	question?: AskQuestion | null,
+	call?: AskCall_Deserialize | null,
+	/**  Not the agent's: HyperMe asks before the project's servers start (R-65). */
+	servers?: AskServers | null,
+};
+
+/**
+ *  The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
+ *  (`deep_draft::ask`): the page only tells which it got.
+ */
+export type AskView_Serialize = {
+	id: number,
+	/**  Clicked: the card has the keyboard. */
+	held: boolean,
+	question: AskQuestion | null,
+	call: AskCall_Serialize | null,
+	/**  Not the agent's: HyperMe asks before the project's servers start (R-65). */
+	servers: AskServers | null,
+};
 
 /**  One stage bar of a History item (R-10), in milliseconds from key-down. */
 export type BarView = {
@@ -902,6 +1056,17 @@ export type CardLine = {
 	mark: string,
 	/**  `due`, `unblocked` or empty: the page's colour for the mark and the line's dot. */
 	tone: string,
+};
+
+/**
+ *  How long the card `serial` still has before it leaves by itself (issue 1361), for the line
+ *  along its bottom: sent when the card shows, and when the time stops, goes on or starts again.
+ */
+export type CardTime = {
+	serial: number,
+	left_ms: number,
+	total_ms: number,
+	running: boolean,
 };
 
 /**  The morning card or an alert, shown in the pill's place. */
@@ -1030,10 +1195,16 @@ export type CloseOfferView = {
 	question: string,
 };
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard = CommandCard_Serialize | CommandCard_Deserialize;
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard_Deserialize = {
 	/**
 	 *  Which card this is: the page sends it back with a click, and only the card on screen is
@@ -1046,6 +1217,16 @@ export type CommandCard_Deserialize = {
 	lines: string[],
 	/**  The choices of a choice card, keyed 1, 2, 3. */
 	options: string[],
+	/**
+	 *  The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
+	 *  R-4a). A key only moves it.
+	 */
+	chosen?: number | null,
+	/**
+	 *  The word of the button that ⌘K presses, on a card without a draft: the start card's tool
+	 *  servers (spec 507 R-67).
+	 */
+	more?: string | null,
 	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
 	main?: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
@@ -1073,6 +1254,11 @@ export type CommandCard_Deserialize = {
 	 */
 	sheet_frame: boolean,
 	/**
+	 *  What a deep task's agent asks while it waits (spec 507 R-23, R-24): drawn in place of `lines`,
+	 *  in the running card's place.
+	 */
+	ask?: AskView_Deserialize | null,
+	/**
 	 *  A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
 	 *  on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
 	 */
@@ -1081,7 +1267,10 @@ export type CommandCard_Deserialize = {
 	tone: DraftTone,
 };
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard_Serialize = {
 	/**
 	 *  Which card this is: the page sends it back with a click, and only the card on screen is
@@ -1094,6 +1283,16 @@ export type CommandCard_Serialize = {
 	lines: string[],
 	/**  The choices of a choice card, keyed 1, 2, 3. */
 	options: string[],
+	/**
+	 *  The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
+	 *  R-4a). A key only moves it.
+	 */
+	chosen: number | null,
+	/**
+	 *  The word of the button that ⌘K presses, on a card without a draft: the start card's tool
+	 *  servers (spec 507 R-67).
+	 */
+	more: string | null,
 	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
@@ -1120,6 +1319,11 @@ export type CommandCard_Serialize = {
 	 *  as the draft panel.
 	 */
 	sheet_frame: boolean,
+	/**
+	 *  What a deep task's agent asks while it waits (spec 507 R-23, R-24): drawn in place of `lines`,
+	 *  in the running card's place.
+	 */
+	ask: AskView_Serialize | null,
 	/**
 	 *  A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
 	 *  on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
@@ -1192,7 +1396,7 @@ export type CommandRow_Serialize = {
 
 /**  Where a voice command's card is (spec 27, slice 6). macOS only, like the command handler. */
 export type CommandStep = 
-/**  Saved: Undo (⌘Z) for 5 seconds (R-13, R-15). */
+/**  Saved: Undo (⌘Z) for 10 seconds (R-13, R-15). */
 "done" | 
 /**  Undone: Paste as text (↵) (R-15). */
 "undone" | 
@@ -1848,6 +2052,8 @@ export type DraftCard_Deserialize = {
 	marks: DraftMark[],
 	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
 	warnings: string[],
+	/**  A deep draft's lists under ⌘K (spec 507 R-32): empty on any other. */
+	notes: DraftNotes[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
 	/**  ⌘K's actions are open: Open in Gmail (R-18). */
@@ -1890,6 +2096,8 @@ export type DraftCard_Serialize = {
 	marks: DraftMark[],
 	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
 	warnings: string[],
+	/**  A deep draft's lists under ⌘K (spec 507 R-32): empty on any other. */
+	notes: DraftNotes[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
 	/**  ⌘K's actions are open: Open in Gmail (R-18). */
@@ -1925,6 +2133,19 @@ export type DraftMark = {
 	text: string,
 	/**  "from the mail" or "not from you or the mail". */
 	words: string,
+};
+
+/**  A line of the agent's, as plain text, with what to look at twice in it and why. */
+export type DraftNote = {
+	text: string,
+	marked: string[],
+	words: string[],
+};
+
+/**  One list a deep draft's card shows under ⌘K: Sources, Open questions or Refused. */
+export type DraftNotes = {
+	title: string,
+	lines: DraftNote[],
 };
 
 /**
@@ -2106,7 +2327,7 @@ export type HintView_Serialize = {
 /**  Home's attention dot, on or off (R-22). */
 export type HomeAttention = boolean;
 
-/**  A Home block (or `today`) was on screen, sent by the page (R-21, R-22). */
+/**  A Home block (or `today`, or `today-redrawn`) was on screen, sent by the page (R-21, R-22). */
 export type HomeBlockViewed = string;
 
 /**  The history changed: a dictation was added, retried or deleted. */
@@ -2325,33 +2546,12 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
-/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
-export type LaterDay = LaterDay_Serialize | LaterDay_Deserialize;
-
-/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
-export type LaterDay_Deserialize = {
-	/**  `YYYY-MM-DD`. */
-	day: string,
-	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
-	label: string,
-	/**
-	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
-	 *  `after <blocker>` while waiting.
-	 */
-	lines: LineRow_Deserialize[],
-};
-
-/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
-export type LaterDay_Serialize = {
-	/**  `YYYY-MM-DD`. */
-	day: string,
-	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
-	label: string,
-	/**
-	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
-	 *  `after <blocker>` while waiting.
-	 */
-	lines: LineRow_Serialize[],
+/**  Later on an alert: the to-dos it puts off, and its choices while they are open. */
+export type LaterView = {
+	/**  The to-dos this card names: a click sends them back, so it never puts off another's. */
+	todos: number[],
+	/**  Empty while closed. */
+	choices: RemindChoice[],
 };
 
 /**
@@ -2392,6 +2592,13 @@ export type LineRow_Deserialize = {
 	 *  Linear's): the row's Open button (#1167, AC-1). Always `https://`.
 	 */
 	link?: string | null,
+	/**  Put off and back today: it is first in the list (specs/1291-alerts, R-33). */
+	returned: boolean,
+	/**
+	 *  Below the thin line, when it comes into today's list: "15:30", "Thu 24, 09:00", or the day
+	 *  it is planned for (specs/1291-alerts, R-31).
+	 */
+	back?: string | null,
 };
 
 /**  One task line in Today. */
@@ -2417,6 +2624,13 @@ export type LineRow_Serialize = {
 	 *  Linear's): the row's Open button (#1167, AC-1). Always `https://`.
 	 */
 	link: string | null,
+	/**  Put off and back today: it is first in the list (specs/1291-alerts, R-33). */
+	returned: boolean,
+	/**
+	 *  Below the thin line, when it comes into today's list: "15:30", "Thu 24, 09:00", or the day
+	 *  it is planned for (specs/1291-alerts, R-31).
+	 */
+	back: string | null,
 };
 
 /**  A server found on this Mac, for the page (R-22). */
@@ -2885,6 +3099,15 @@ export type RangeView_Serialize = {
 	withheld: string[],
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
 	freshness: string,
+};
+
+/**  One choice of "Remind me later" as a menu or an alert shows it (specs/1291-alerts, R-20). */
+export type RemindChoice = {
+	/**  The digit that picks it: 1 to 5, and on an alert 0 and 6 too. */
+	key: number,
+	label: string,
+	/**  When that is: "15:30", "Thu 24, 09:00". Empty for the two only an alert has. */
+	at: string,
 };
 
 export type ReportView = {
@@ -3375,10 +3598,10 @@ export type ThisCopy = {
 	listens_to_keys: boolean,
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then what comes later. */
 export type TodayPage = TodayPage_Serialize | TodayPage_Deserialize;
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then what comes later. */
 export type TodayPage_Deserialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -3393,13 +3616,13 @@ export type TodayPage_Deserialize = {
 	 */
 	has_new: boolean,
 	/**
-	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
-	 *  quick sheet leaves it empty for now.
+	 *  The open to-dos that are not for now, put off or planned for a later day, the next to come
+	 *  back first (specs/1291-alerts, R-30). Home and the quick panel fill it ([`later_rows`]).
 	 */
-	later: LaterDay_Deserialize[],
+	later: LineRow_Deserialize[],
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then what comes later. */
 export type TodayPage_Serialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -3414,10 +3637,10 @@ export type TodayPage_Serialize = {
 	 */
 	has_new: boolean,
 	/**
-	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
-	 *  quick sheet leaves it empty for now.
+	 *  The open to-dos that are not for now, put off or planned for a later day, the next to come
+	 *  back first (specs/1291-alerts, R-30). Home and the quick panel fill it ([`later_rows`]).
 	 */
-	later: LaterDay_Serialize[],
+	later: LineRow_Serialize[],
 };
 
 /**  The colour of a state. */
@@ -3544,7 +3767,9 @@ export type Working =
 /**  "Writing a draft…": the thread is read and the reply written. */
 "writing" | 
 /**  "Saving…": the one write runs. */
-"saving";
+"saving" | 
+/**  A deep draft's run (spec 507 R-19): its lines change while it lives. */
+"deep";
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

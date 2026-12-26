@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::panel_chat::{self, Chat};
 use crate::panel_dictations::{self, Act, Dictations};
-use crate::panel_todo::{self, Do, Todo};
+use crate::panel_todo::{self, Do, TaskId, Todo};
 
 /// The panel's tabs, To do, Chat and Dictations (section 5.7); `tab{n}` counts from 0.
 pub const TABS: u8 = 3;
@@ -304,6 +304,11 @@ pub struct Model {
     pub offer: Option<Offer>,
     /// The mail row whose ⋯ menu Swift shows now (⇧↵, 5.6).
     pub menu: Option<String>,
+    /// The row whose "Remind me later" choices Swift shows now (specs/1291-alerts, R-20).
+    pub remind: Option<Remind>,
+    /// The row that "6 Pick a day and time" asks about: the ask box is its field, with a button
+    /// for a calendar whose day goes back as `day:YYYY-MM-DD` on this row (R-21).
+    pub pick: Option<String>,
     /// The panel keys are held (5.4); false once the first key typed into the app in front let
     /// them go, when Swift fades the selection and shows "Click to choose".
     pub held: bool,
@@ -354,10 +359,35 @@ pub struct Row {
     /// The note is a warning: a task due today (`due 16:00`) or overdue. Swift draws it in the
     /// warning colour; every other note is grey.
     pub warn: bool,
-    /// The row's buttons, in order: `join`, `review`, `done`, or `reply`, `draft`, `more`.
+    /// The row's buttons, in order: `join`, `review`, `done` and `remind`, or `reply`, `draft`,
+    /// `more`.
     pub actions: Vec<String>,
     /// The done circle drawn filled.
     pub done: bool,
+    /// When a put-off to-do comes back, at the row's end: `15:30`, `Thu 24, 09:00`
+    /// (specs/1291-alerts, R-31). Swift draws the thin line above the first row that has it, and a
+    /// click on such a row sends `remind`.
+    pub back: Option<String>,
+}
+
+/// The choices of "Remind me later" on a row (specs/1291-alerts, R-20, R-31). Picking one sends
+/// `remind:<key>`, `bring_back` or, for "6 Pick a day and time", `remind:6`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remind {
+    pub row_id: String,
+    /// Bring back now is among them: the row is below the thin line.
+    pub bring_back: bool,
+    pub choices: Vec<RemindItem>,
+}
+
+/// One choice: the digit that picks it, its words and when that is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemindItem {
+    pub key: u8,
+    pub label: String,
+    pub at: String,
 }
 
 /// The GitHub offer under a ticked row (5.6): Yes and Not now send `offer_yes` and `offer_no`
@@ -393,6 +423,46 @@ pub struct Ask {
     pub seen: u32,
 }
 
+/// The box while it asks when a to-do comes back (specs/1291-alerts, R-21).
+pub const PICK_PLACEHOLDER: &str = "Thursday at 5, in 2 days";
+
+/// "Pick a day and time" is over, with a time or without: the box has its own words again. Whether
+/// it was open.
+fn end_pick(todo: &mut Todo, chat: &mut Chat) -> bool {
+    let Some(pick) = todo.pick.take() else {
+        return false;
+    };
+    chat.ask.edited(pick.kept.0, pick.kept.1);
+    chat.ask.rev = chat.ask.rev.wrapping_add(1);
+    true
+}
+
+/// The panel closed (5.5, 5.7): the box empties and New is forgotten; an answer still coming keeps
+/// going. A field for a day and time goes, with the words the box kept for after it.
+fn end_box(todo: &mut Todo, chat: &mut Chat) {
+    todo.pick = None;
+    chat.closed();
+}
+
+/// A question failed ([`Chat::ask_failed`]). While the box asks for a day and time, its words go back
+/// to the box's own, which return when the field goes, and never into the field.
+fn ask_failed(todo: &mut Todo, chat: &mut Chat, text: &str, thread: Option<i64>, why: String) {
+    let Some(pick) = todo.pick.as_mut() else {
+        return chat.ask_failed(text, thread, why);
+    };
+    let field = (
+        std::mem::take(&mut chat.ask.text),
+        chat.ask.caret,
+        chat.ask.rev,
+    );
+    chat.ask
+        .edited(std::mem::take(&mut pick.kept.0), pick.kept.1);
+    chat.ask_failed(text, thread, why);
+    pick.kept = (std::mem::take(&mut chat.ask.text), chat.ask.caret);
+    chat.ask.edited(field.0, field.1);
+    chat.ask.rev = field.2;
+}
+
 /// The model's version.
 pub const MODEL_V: u8 = 1;
 
@@ -423,6 +493,7 @@ pub fn model(
     let on = tab == 0;
     let chatted = tab == 1;
     let dictated = tab == 2;
+    let pick = todo.pick.as_ref().filter(|_| on);
     Model {
         v: MODEL_V,
         tab,
@@ -452,6 +523,8 @@ pub fn model(
         },
         offer: todo.offer_view(now_ms).filter(|_| on),
         menu: todo.menu.clone().filter(|_| on),
+        remind: todo.remind_view(now_ms).filter(|_| on),
+        pick: pick.map(|p| p.row_id.clone()),
         held,
         empty: empty.to_owned(),
         note: if dictated {
@@ -459,7 +532,8 @@ pub fn model(
         } else if chatted {
             chat.note.clone()
         } else {
-            todo.note.clone()
+            pick.and_then(|p| p.refused.clone())
+                .or_else(|| todo.note.clone())
         }
         .or_else(|| chat.ask.failure.clone()),
         retry: if dictated {
@@ -467,7 +541,7 @@ pub fn model(
         } else if chatted {
             chat.retry && chat.note.is_some()
         } else {
-            todo.retry && todo.note.is_some()
+            todo.retry && todo.note.is_some() && pick.is_none_or(|p| p.refused.is_none())
         },
         info: if dictated {
             dictations.info.clone()
@@ -478,11 +552,19 @@ pub fn model(
         },
         chat: chatted.then(|| chat.view()),
         ask: Ask {
-            placeholder: "Ask Hyper".to_owned(),
+            placeholder: if pick.is_some() {
+                PICK_PLACEHOLDER
+            } else {
+                "Ask Hyper"
+            }
+            .to_owned(),
             text: chat.ask.text.clone(),
             caret: chat.ask.caret,
             phase: chat.ask.phase.name().to_owned(),
-            line: chat.ask.line.clone(),
+            line: match pick {
+                Some(p) if chat.ask.line.is_empty() => p.line.clone(),
+                _ => chat.ask.line.clone(),
+            },
             rev: chat.ask.rev,
             seen: chat.ask.seen,
         },
@@ -558,10 +640,10 @@ impl Coalesce {
     }
 }
 
-/// Whether ⇧↵ is the panel's now (5.6): only on To do with a mail row selected (its ⋯ menu).
-/// Otherwise the card-key holder lets it through to the app in front, as typed.
+/// Whether ⇧↵ is the panel's now (5.6): only on To do with a mail row selected (its ⋯ menu) or a
+/// to-do (its "Remind me later", specs/1291-alerts R-20). Otherwise the card-key holder lets it through to the app in front, as typed.
 pub fn wants_shift_return(tab: u8, todo: &Todo, now_ms: u64) -> bool {
-    tab == 0 && todo.mail_selected(now_ms)
+    tab == 0 && todo.menu_selected(now_ms)
 }
 
 /// [`wants_shift_return`] as the panel last drew it, read by the card-key holder at each key
@@ -1071,12 +1153,14 @@ impl Panel {
         todo: &mut Todo,
         (dictations, chat): (&Dictations, &Chat),
         read: Option<panel_todo::List>,
+        asks: &[(TaskId, String)],
         now_ms: u64,
     ) -> Model {
         todo.opened();
         if let Some(list) = read {
             todo.read(list, now_ms);
         }
+        todo.asks_when(asks, now_ms);
         self.model(todo, dictations, chat, now_ms)
     }
 
@@ -1090,6 +1174,7 @@ impl Panel {
         renderer: &dyn Renderer,
     ) -> Then {
         self.tab = n.min(TABS - 1);
+        end_pick(todo, chat);
         todo.shown();
         dictations.shown();
         chat.shown();
@@ -1112,6 +1197,11 @@ impl Panel {
                 Then::Touch
             }
             Do::PopOut => Then::PopOut,
+            Do::Remind { .. } => {
+                // The choices are gone from the model at once, so Swift opens them again when asked.
+                renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
+                Then::Todo(done)
+            }
             other => Then::Todo(other),
         }
     }
@@ -1184,10 +1274,17 @@ impl Panel {
         // A ↵ pressed on text Rust has changed since sends nothing: those words were not on
         // screen yet, and the send would empty the box of them (#1176).
         let a = &chat.ask;
-        match ask_enter(a.phase, submit.repeat, a.dictating, a.sending, &submit.text) {
+        let picking = todo.pick.is_some();
+        // A question on its way does not hold the field's words back.
+        let sending = a.sending && !picking;
+        match ask_enter(a.phase, submit.repeat, a.dictating, sending, &submit.text) {
             Enter::Wait => Then::Touch,
             Enter::Send if submit.rev != a.rev => Then::Touch,
             Enter::EndDictation => Then::EndDictation,
+            Enter::Send if picking => {
+                let done = todo.pick_words(submit.text.trim());
+                self.todo_then(done, (todo, dictations, chat), now_ms, renderer)
+            }
             Enter::Send => {
                 let text = submit.text.trim().to_owned();
                 let thread = if self.tab == 1 {
@@ -1279,6 +1376,16 @@ impl Panel {
             }
             PanelEvent::Intent(intent) => {
                 let done = todo.intent(&intent.row_id, &intent.action, now_ms);
+                if let Do::Pick(task) = done {
+                    // The field is the ask box, by the same leave to take the keyboard.
+                    let kept = (chat.ask.text.clone(), chat.ask.caret);
+                    if take_cursor() && todo.pick_on(task, kept, now_ms) {
+                        chat.ask.clear();
+                        renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
+                        renderer.focus_box(true);
+                    }
+                    return Then::Touch;
+                }
                 self.todo_then(done, (todo, dictations, chat), now_ms, renderer)
             }
             PanelEvent::AskFocus => {
@@ -1301,8 +1408,16 @@ impl Panel {
             PanelEvent::AskSubmit(submit) => {
                 self.submit(submit, (todo, dictations, chat), now_ms, renderer)
             }
-            PanelEvent::AskEscape => Then::Escape,
-            PanelEvent::AskRelease => Then::Release,
+            PanelEvent::AskEscape | PanelEvent::AskRelease => {
+                if end_pick(todo, chat) {
+                    renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
+                }
+                if matches!(event, PanelEvent::AskEscape) {
+                    Then::Escape
+                } else {
+                    Then::Release
+                }
+            }
             PanelEvent::PointerOver(p) => {
                 self.pointer_over = p.over;
                 Then::Touch
@@ -1797,6 +1912,20 @@ pub mod mac {
         super::native(switch, crate::native_bubble::mac::active())
     }
 
+    /// The to-dos, with their titles, that the next opening asks about.
+    static ASKS: Mutex<Vec<(TaskId, String)>> = Mutex::new(Vec::new());
+
+    fn lock_asks() -> MutexGuard<'static, Vec<(TaskId, String)>> {
+        ASKS.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The next opening shows To do with its field asking when `about` come back
+    /// (specs/1291-alerts, R-25); none for an opening that did not come.
+    pub fn asks_when(about: Vec<(TaskId, String)>) {
+        *lock_asks() = about;
+    }
+
     /// The native panel shows now.
     pub fn is_open() -> bool {
         panel().is_some_and(|p| p.open)
@@ -1955,10 +2084,11 @@ pub mod mac {
         let (super::Opened::Open(mut p), Some(screens)) = (opened, screens) else {
             return opened;
         };
+        let asks = std::mem::take(&mut *lock_asks());
         // 5.7: To do while the ring is on and the first time each day, else the last tab.
         let tab = crate::tasks::today_now(app).map_or(0, |today| {
             panel_todo::opening_tab(
-                crate::home::today_new(app),
+                !asks.is_empty() || crate::home::today_new(app),
                 crate::sheet::last_closed().map(|l| (native_tab(l.tab), l.day)),
                 today,
             )
@@ -2009,7 +2139,7 @@ pub mod mac {
             }
             MENU_LET_GO.store(false, Ordering::SeqCst);
             let now = now_ms();
-            let model = p.opening_model(&mut t.todo, (&t.dictations, &t.chat), list, now);
+            let model = p.opening_model(&mut t.todo, (&t.dictations, &t.chat), list, &asks, now);
             note_shift_return(&p, &t.todo, now);
             super::model_bytes(&model)
         };
@@ -2028,6 +2158,10 @@ pub mod mac {
         );
         drop(guard);
         if tab == 0 {
+            // Opened from an alert to ask when, it lets nothing go (specs/1291-alerts, R-25).
+            if !asks.is_empty() {
+                crate::tasks::asks_when(app);
+            }
             // To do shown clears both parts of the ring (5.7).
             crate::sheet::shown(app, SheetTab::Today);
             crate::sheet::shown(app, SheetTab::Waiting);
@@ -2084,8 +2218,11 @@ pub mod mac {
             #[cfg(feature = "rig")]
             crate::rig::note_panel(crate::rig::PanelNote::Closed);
             super::SHIFT_RETURN.store(false, Ordering::SeqCst);
-            // 5.5, 5.7: the box empties and New is forgotten; an answer still coming keeps going.
-            todo().chat.closed();
+            {
+                let mut t = todo();
+                let t = &mut *t;
+                super::end_box(&mut t.todo, &mut t.chat);
+            }
             // Spec 391 R-14: it opens on this tab again today.
             let _ = crate::sheet::closed_on(app, sheet_tab(p.tab));
         })
@@ -2347,6 +2484,20 @@ pub mod mac {
                 summary: w.summary.clone(),
             })
             .collect();
+        let lines = |rows: &[crate::tasks::LineRow]| -> Vec<panel_todo::Line> {
+            rows.iter()
+                .map(|l| panel_todo::Line {
+                    id: l.id,
+                    title: l.title.clone(),
+                    marks: l.marks.clone(),
+                    reply: l.reply,
+                    source: l.source.key.clone(),
+                    sender: l.sender.clone(),
+                    returned: l.returned,
+                    back: l.back.clone(),
+                })
+                .collect()
+        };
         let source = panel_todo::Source {
             event: today
                 .and_then(|t| t.page.meetings.iter().find(|m| !m.past))
@@ -2361,22 +2512,8 @@ pub mod mac {
                     link: m.link.clone(),
                 }),
             waiting: waits,
-            lines: today
-                .map(|t| {
-                    t.page
-                        .lines
-                        .iter()
-                        .map(|l| panel_todo::Line {
-                            id: l.id,
-                            title: l.title.clone(),
-                            marks: l.marks.clone(),
-                            reply: l.reply,
-                            source: l.source.key.clone(),
-                            sender: l.sender.clone(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            lines: today.map(|t| lines(&t.page.lines)).unwrap_or_default(),
+            later: today.map(|t| lines(&t.page.later)).unwrap_or_default(),
             done_today: today.map_or(0, |t| t.page.done_today),
         };
         (source, places)
@@ -2911,7 +3048,11 @@ pub mod mac {
                 todo().chat.answered(n, read);
             }
             Ok(SheetAsked::Card) => todo().chat.carded(),
-            Err(why) => todo().chat.ask_failed(&text, thread, why),
+            Err(why) => {
+                let mut t = todo();
+                let t = &mut *t;
+                super::ask_failed(&mut t.todo, &mut t.chat, &text, thread, why);
+            }
         }
         draw(&app);
     }
@@ -3052,7 +3193,7 @@ pub mod mac {
         let app = &app;
         let result = match done {
             // Retry: the note is cleared; the read below is the retry (7.6).
-            Do::Nothing | Do::Draw | Do::PopOut | Do::Retry => Ok(()),
+            Do::Nothing | Do::Draw | Do::PopOut | Do::Retry | Do::Pick(_) => Ok(()),
             Do::Tick { task, n } => {
                 match crate::tasks::tasks_act(app.clone(), task, "done".to_owned(), None).await {
                     Ok(offer) => {
@@ -3076,6 +3217,50 @@ pub mod mac {
                     Err(why) => {
                         // A task no longer done can never be undone: its entry leaves the stack.
                         let gone = why == crate::tasks::NOT_DONE;
+                        todo().todo.undo_failed(entry, why, gone);
+                        draw(app);
+                        return;
+                    }
+                }
+            }
+            Do::Remind {
+                tasks,
+                action,
+                value,
+            } => match crate::tasks::remind(app, &tasks, action, value.as_deref()).await {
+                Ok(_) => {
+                    let picked = {
+                        let mut t = todo();
+                        let t = &mut *t;
+                        if let Some(first) = tasks.first() {
+                            t.todo.put_off(*first);
+                        }
+                        t.todo.pick.as_ref().is_some_and(|p| p.tasks == tasks)
+                            && super::end_pick(&mut t.todo, &mut t.chat)
+                    };
+                    if picked {
+                        crate::runtime::ask_release(app, true);
+                    }
+                    // An open Home shows it moved.
+                    crate::tasks::today_moved(app);
+                    Ok(())
+                }
+                Err(why) => {
+                    todo().todo.not_put_off(&tasks, why);
+                    draw(app);
+                    return;
+                }
+            },
+            Do::PutBack(id) => {
+                let entry = panel_todo::Undo::PutOff(id);
+                match crate::tasks::tasks_act(app.clone(), id, "put_back".to_owned(), None).await {
+                    Ok(_) => {
+                        todo().todo.undone(entry);
+                        crate::tasks::today_moved(app);
+                        Ok(())
+                    }
+                    Err(why) => {
+                        let gone = why == crate::tasks::CHANGED_SINCE;
                         todo().todo.undo_failed(entry, why, gone);
                         draw(app);
                         return;
@@ -3283,6 +3468,21 @@ pub mod mac {
         }
     }
 
+    /// The choices of "Remind me later" with their times now, read before a key or an intent that
+    /// may show them. Without them the menu still has Pick a day and time.
+    fn choices_now(app: &AppHandle) -> Vec<super::RemindItem> {
+        crate::tasks::tasks_remind_choices(app.clone())
+            .inspect_err(|e| tracing::warn!("quick panel: the reminder's choices: {e}"))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| super::RemindItem {
+                key: c.key,
+                label: c.label,
+                at: c.at,
+            })
+            .collect()
+    }
+
     /// A key the sheet's holder took while the native panel shows (5.4): Esc is the runtime's;
     /// the rest go to the panel ([`super::panel_key`]). Returns whether the panel took it.
     pub fn key(app: &AppHandle, key: CardKey) -> bool {
@@ -3293,6 +3493,7 @@ pub mod mac {
             .then(|| dictations_first(app));
         let thread = (is_open() && super::reads_chat_first(None, Some(k), shown_tab()))
             .then(|| chat_first(app));
+        let choices = matches!(k, super::PanelKey::Todo(_)).then(|| choices_now(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
@@ -3300,6 +3501,9 @@ pub mod mac {
             };
             let mut t = todo();
             let t = &mut *t;
+            if let Some(choices) = choices {
+                t.todo.choices = choices;
+            }
             if let Some((n, items)) = fresh {
                 super::take_read(&mut t.dictations, n, items);
             }
@@ -3320,7 +3524,7 @@ pub mod mac {
                 *place = t.places.get(row).cloned().map(Into::into);
             }
             note_shift_return(p, &t.todo, now);
-            (done, t.todo.menu.is_some())
+            (done, t.todo.menu_shown())
         };
         menu_keys(app, menu);
         then(app, done);
@@ -3365,6 +3569,7 @@ pub mod mac {
         // PANEL is taken (lock order: PANEL before the runtime's lock).
         let dictating =
             matches!(event, PanelEvent::AskSubmit(_)).then(|| crate::runtime::dictation_busy(app));
+        let choices = matches!(event, PanelEvent::Intent(_)).then(|| choices_now(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
@@ -3372,6 +3577,9 @@ pub mod mac {
             };
             let mut t = todo();
             let t = &mut *t;
+            if let Some(choices) = choices {
+                t.todo.choices = choices;
+            }
             if let Some((n, items)) = fresh {
                 super::take_read(&mut t.dictations, n, items);
             }
@@ -3404,7 +3612,7 @@ pub mod mac {
                 &Main(app.clone()),
             );
             note_shift_return(p, &t.todo, now);
-            (done, t.todo.menu.is_some())
+            (done, t.todo.menu_shown())
         };
         // Only an intent opens or closes the menu (`menu_opened`, `menu_closed`, an item).
         if matches!(event, PanelEvent::Intent(_)) {
@@ -3552,6 +3760,8 @@ pub mod mac {
                 },
                 sender: reply.then(|| "Sam".to_owned()),
                 link: None,
+                returned: false,
+                back: None,
             }
         }
 
@@ -3992,6 +4202,7 @@ mod tests {
             warn: false,
             actions: actions.iter().map(|a| (*a).to_owned()).collect(),
             done: false,
+            back: None,
         }
     }
 
@@ -4090,6 +4301,8 @@ mod tests {
                 keys: true,
             }),
             menu: None,
+            remind: None,
+            pick: None,
             held: true,
             empty: panel_todo::EMPTY.to_owned(),
             note: None,
@@ -4109,6 +4322,211 @@ mod tests {
         holds_golden(&model, "v1-todo.json");
     }
 
+    /// To do with a to-do put off below another, at 10:30 on a Thursday (specs/1291-alerts).
+    fn todo_put_off() -> Todo {
+        use panel_todo::{Line, Source, build};
+        let line = |id, title: &str| Line {
+            id,
+            title: title.to_owned(),
+            marks: Vec::new(),
+            reply: false,
+            source: "you".to_owned(),
+            sender: None,
+            returned: false,
+            back: None,
+        };
+        let src = Source {
+            lines: vec![line(12, "Send the invoice")],
+            later: vec![
+                Line {
+                    marks: vec!["due 16:00".to_owned()],
+                    back: Some("15:30".to_owned()),
+                    ..line(21, "Call the bank")
+                },
+                Line {
+                    back: Some("Thu 24, 09:00".to_owned()),
+                    ..line(22, "Water the plants")
+                },
+            ],
+            ..Source::default()
+        };
+        let mut todo = Todo::default();
+        let mut list = build(&src, &std::collections::HashSet::new());
+        list.date = "Thursday 17 December".to_owned();
+        todo.read(list, 0);
+        todo.choices = [
+            (1, "In 30 minutes", "11:00"),
+            (2, "In 1 hour", "11:30"),
+            (3, "In 3 hours", "13:30"),
+            (4, "Tomorrow", "Fri 18, 09:00"),
+            (5, "Monday", "Mon 21, 09:00"),
+        ]
+        .map(|(key, label, at)| RemindItem {
+            key,
+            label: label.to_owned(),
+            at: at.to_owned(),
+        })
+        .to_vec();
+        todo
+    }
+
+    /// Specs/1291-alerts AC-14, AC-15 (R-20, R-21, R-30, R-31): a to-do that can be put off, two
+    /// that are, the choices open on one and its field: the golden file `v1-todo-put-off.json`,
+    /// which Swift's test decodes too.
+    #[test]
+    fn golden_model_todo_put_off() {
+        let mut todo = todo_put_off();
+        todo.selected = Some(1);
+        todo.remind = Some("task:21".to_owned());
+        assert!(todo.pick_on(21, (String::new(), 0), 0));
+        let model = model(0, &todo, &Dictations::default(), &Chat::default(), 0, true);
+        holds_golden(&model, "v1-todo-put-off.json");
+    }
+
+    /// Specs/1291-alerts AC-13, AC-14 (R-21): "6 Pick a day and time" makes the ask box its field,
+    /// only when the box may take the keyboard: ↵ sends its words as a time and never as a
+    /// question, a refusal is the red line, and Esc or another tab gives the box its own words back.
+    #[test]
+    fn the_ask_box_is_the_field_for_a_day_and_time() {
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let (mut todo, mut dictations, mut chat) =
+            (todo_put_off(), Dictations::default(), Chat::default());
+        chat.ask.edited("What is left".to_owned(), 4);
+        let pick = PanelEvent::Intent(Intent {
+            row_id: "task:12".to_owned(),
+            action: "remind:6".to_owned(),
+        });
+        let mut send = |event: &PanelEvent, allowed: bool, todo: &mut Todo, chat: &mut Chat| {
+            let state = (todo, &mut dictations, chat, 0);
+            let then = panel.on_event(event, FLIP, || allowed, state, &fake);
+            (then, panel.tab)
+        };
+        send(&pick, false, &mut todo, &mut chat);
+        assert_eq!(
+            (todo.pick.is_some(), chat.ask.text.as_str()),
+            (false, "What is left")
+        );
+
+        send(&pick, true, &mut todo, &mut chat);
+        assert_eq!(chat.ask.text, "");
+        assert_eq!(*fake.calls.borrow(), ["update tab 0", "focus_box true"]);
+        let submit = |chat: &Chat, text: &str| {
+            PanelEvent::AskSubmit(Submit {
+                text: text.to_owned(),
+                repeat: false,
+                rev: chat.ask.rev,
+            })
+        };
+        let words = submit(&chat, "today at 1");
+        assert_eq!(
+            send(&words, true, &mut todo, &mut chat),
+            (
+                Then::Todo(Do::Remind {
+                    tasks: vec![12],
+                    action: "remind_words",
+                    value: Some("today at 1".to_owned()),
+                }),
+                0
+            )
+        );
+        todo.not_put_off(&[12], "That time has already passed".to_owned());
+        let shown = model(0, &todo, &Dictations::default(), &chat, 0, true);
+        assert_eq!(shown.note.as_deref(), Some("That time has already passed"));
+        assert_eq!(shown.ask.placeholder, PICK_PLACEHOLDER);
+
+        let rev = chat.ask.rev;
+        assert_eq!(
+            send(&PanelEvent::AskEscape, true, &mut todo, &mut chat).0,
+            Then::Escape
+        );
+        assert_eq!(todo.pick, None);
+        assert_eq!(
+            (chat.ask.text.as_str(), chat.ask.caret),
+            ("What is left", 4)
+        );
+        assert_ne!(chat.ask.rev, rev, "Swift draws the box's own words again");
+
+        send(&pick, true, &mut todo, &mut chat);
+        send(&PanelEvent::Tab(Tab { n: 1 }), true, &mut todo, &mut chat);
+        assert_eq!((todo.pick, chat.ask.text.as_str()), (None, "What is left"));
+    }
+
+    /// Specs/1291-alerts AC-13 (R-21): a click elsewhere ends the field and gives the box its own words
+    /// back; closing the panel ends it too, with the box empty as after any close (spec 1049 5.5), so
+    /// the next question is never read as a day.
+    #[test]
+    fn letting_the_box_go_or_closing_ends_the_field() {
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let (mut todo, mut dictations, mut chat) =
+            (todo_put_off(), Dictations::default(), Chat::default());
+        assert!(todo.pick_on(12, ("What is left".to_owned(), 4), 0));
+        chat.ask.edited("thurs".to_owned(), 5);
+        let state = (&mut todo, &mut dictations, &mut chat, 0);
+        let then = panel.on_event(&PanelEvent::AskRelease, FLIP, || true, state, &fake);
+        assert_eq!(then, Then::Release);
+        assert_eq!(todo.pick, None);
+        assert_eq!(
+            (chat.ask.text.as_str(), chat.ask.caret),
+            ("What is left", 4)
+        );
+        assert_eq!(*fake.calls.borrow(), ["update tab 0"]);
+
+        assert!(todo.pick_on(12, ("What is left".to_owned(), 4), 0));
+        chat.ask.edited("thurs".to_owned(), 5);
+        end_box(&mut todo, &mut chat);
+        assert_eq!((todo.pick, chat.ask.text.as_str()), (None, ""));
+    }
+
+    /// Specs/1291-alerts AC-14 (R-20): a choice is drawn at once, without its menu, so ⇧↵ straight
+    /// after it asks Swift for the choices anew.
+    #[test]
+    fn a_choice_takes_its_menu_off_the_model() {
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let (mut todo, mut dictations, mut chat) =
+            (todo_put_off(), Dictations::default(), Chat::default());
+        todo.remind = Some("task:12".to_owned());
+        let choice = PanelEvent::Intent(Intent {
+            row_id: "task:12".to_owned(),
+            action: "remind:2".to_owned(),
+        });
+        let state = (&mut todo, &mut dictations, &mut chat, 0);
+        let then = panel.on_event(&choice, FLIP, || true, state, &fake);
+        assert!(matches!(then, Then::Todo(Do::Remind { tasks, .. }) if tasks == [12]));
+        assert_eq!(*fake.calls.borrow(), ["update tab 0"]);
+        assert_eq!(todo.remind_view(0), None);
+    }
+
+    /// Specs/1291-alerts AC-13 (R-21; spec 1049 5.5): a question that fails while the box asks for a
+    /// day and time gives its words back to the box's own text, not to the field.
+    #[test]
+    fn a_question_that_fails_leaves_the_field_alone() {
+        let (mut todo, mut chat) = (todo_put_off(), Chat::default());
+        chat.asked("What is left", None);
+        assert!(todo.pick_on(12, (chat.ask.text.clone(), chat.ask.caret), 0));
+        chat.ask.edited("thurs".to_owned(), 5);
+        let rev = chat.ask.rev;
+        ask_failed(
+            &mut todo,
+            &mut chat,
+            "What is left",
+            None,
+            "No connection".to_owned(),
+        );
+        assert_eq!(
+            (chat.ask.text.as_str(), chat.ask.caret, chat.ask.rev),
+            ("thurs", 5, rev)
+        );
+        assert_eq!(chat.note.as_deref(), Some("No connection"));
+        assert!(end_pick(&mut todo, &mut chat));
+        assert_eq!(
+            (chat.ask.text.as_str(), chat.ask.caret),
+            ("What is left", 12)
+        );
+    }
+
     /// Spec 1049 AC-8, 5.6, R-14a (`OFFER_ARM_MS` and `keyedWhileActing`, `QuickSheet.svelte:75`,
     /// `:177`, `:247`): ↵ answers the GitHub offer only once it has been on screen 400 ms, and an
     /// early ↵ is swallowed, never taken as the next row's action; an offer that came while a key
@@ -4126,6 +4544,8 @@ mod tests {
                     reply: false,
                     source: "github".into(),
                     sender: None,
+                    returned: false,
+                    back: None,
                 },
                 Line {
                     id: 14,
@@ -4134,6 +4554,8 @@ mod tests {
                     reply: false,
                     source: "you".into(),
                     sender: None,
+                    returned: false,
+                    back: None,
                 },
             ],
             ..Source::default()
@@ -4331,6 +4753,8 @@ mod tests {
             reply: false,
             source: "you".to_owned(),
             sender: None,
+            returned: false,
+            back: None,
         };
         let list = |lines| {
             panel_todo::build(
@@ -4351,6 +4775,7 @@ mod tests {
             &mut todo,
             (&Dictations::default(), &Chat::default()),
             Some(list(vec![task(2, "New row")])),
+            &[],
             10,
         );
         let titles: Vec<&str> = opened.rows.iter().map(|r| r.title.as_str()).collect();
@@ -4363,10 +4788,29 @@ mod tests {
             &mut todo,
             (&Dictations::default(), &Chat::default()),
             None,
+            &[],
             20,
         );
         assert_eq!(kept.rows[0].title, "New row");
         assert_eq!(kept.selected, None);
+
+        // Opened from an alert, the box asks when at once (specs/1291-alerts AC-20, R-25); the next
+        // opening asks nothing.
+        let mut open = |asks: &[(TaskId, String)]| {
+            let chat = Chat::default();
+            let shown =
+                panel.opening_model(&mut todo, (&Dictations::default(), &chat), None, asks, 30);
+            (shown.pick, shown.ask.line, shown.ask.placeholder)
+        };
+        assert_eq!(
+            open(&[(2, "New row".to_owned())]),
+            (
+                Some("task:2".to_owned()),
+                "When to remind you of New row".to_owned(),
+                PICK_PLACEHOLDER.to_owned()
+            )
+        );
+        assert_eq!(open(&[]).0, None);
     }
 
     /// Spec 1049 5.4, 5.6 (AC-8): while the ⋯ menu shows (⇧↵, or Swift's `menu_opened` on a
@@ -4390,6 +4834,8 @@ mod tests {
                         reply: true,
                         source: "mail".to_owned(),
                         sender: Some("Sam Rivera".to_owned()),
+                        returned: false,
+                        back: None,
                     }],
                     ..panel_todo::Source::default()
                 },
@@ -5795,7 +6241,7 @@ mod tests {
     /// shows with a mail row selected; with a task, nothing selected or another tab it reaches
     /// the app in front.
     #[test]
-    fn shift_return_is_the_panels_only_on_a_selected_mail_row() {
+    fn shift_return_is_the_panels_only_on_a_selected_row_with_a_menu() {
         use panel_todo::{Line, Source, build};
         let line = |id, reply| Line {
             id,
@@ -5804,6 +6250,8 @@ mod tests {
             reply,
             source: if reply { "mail" } else { "you" }.into(),
             sender: None,
+            returned: false,
+            back: None,
         };
         let mut todo = Todo::default();
         let src = Source {
@@ -5813,7 +6261,7 @@ mod tests {
         todo.read(build(&src, &std::collections::HashSet::new()), 0);
         assert!(!wants_shift_return(0, &todo, 0));
         todo.selected = Some(0);
-        assert!(!wants_shift_return(0, &todo, 0));
+        assert!(wants_shift_return(0, &todo, 0));
         todo.selected = Some(1);
         assert!(wants_shift_return(0, &todo, 0));
         assert!(!wants_shift_return(1, &todo, 0));
@@ -5878,6 +6326,8 @@ mod tests {
                         reply: false,
                         source: "you".into(),
                         sender: None,
+                        returned: false,
+                        back: None,
                     }],
                     done_today: 2,
                     ..Source::default()
@@ -7177,6 +7627,8 @@ mod tests {
             reply,
             source: if reply { "mail" } else { "you" }.into(),
             sender: None,
+            returned: false,
+            back: None,
         };
         let mut todo = Todo::default();
         todo.read(

@@ -463,6 +463,7 @@ pub mod mac {
     use std::cell::Cell;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
     use hyperme_platform::native_bubble::macos::NativeBubble;
     use hyperme_platform::native_bubble::{Bubble, Event};
@@ -495,6 +496,7 @@ pub mod mac {
     /// Whether anybody can see Hyper (spec 1276, R-4), kept while there is no bubble yet too.
     static AWAKE: Mutex<Awake> = Mutex::new(Awake::new());
     static SHOWN: AtomicBool = AtomicBool::new(false);
+    static DRAGGING: AtomicBool = AtomicBool::new(false);
     static SPOT: Mutex<Option<Spot>> = Mutex::new(None);
     /// The saved places (R-9), read once at install and written on each drop and reset.
     static PLACES: Mutex<Places> = Mutex::new(Places::empty());
@@ -541,6 +543,35 @@ pub mod mac {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spot);
     }
 
+    /// Nobody can see the screen: asleep, locked, or its displays are off (spec 1291, "Away").
+    pub fn away() -> bool {
+        !awake().on()
+    }
+
+    /// A lost notification does not silence every alert (spec 1291): an old absence is set right by
+    /// the Mac's own state. Not in a rig build, whose lock is pretend.
+    pub fn check_away(app: &AppHandle) {
+        if cfg!(feature = "rig") || !away() {
+            return;
+        }
+        let quiet = last_event().map_or(Duration::MAX, |at| at.elapsed());
+        if hyper_signals::missed_the_return(
+            quiet,
+            presence::screen_locked(),
+            presence::displays_asleep(),
+        ) {
+            somebody_there(app);
+        }
+    }
+
+    /// When the last presence event came.
+    fn last_event() -> std::sync::MutexGuard<'static, Option<Instant>> {
+        static LAST_EVENT: Mutex<Option<Instant>> = Mutex::new(None);
+        LAST_EVENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn awake() -> std::sync::MutexGuard<'static, Awake> {
         AWAKE
             .lock()
@@ -574,6 +605,8 @@ pub mod mac {
     }
 
     fn saw(app: &AppHandle, event: PresenceEvent) {
+        // Before the answer changes: whoever it wakes must not find the event old.
+        *last_event() = Some(Instant::now());
         if awake().event(event).is_some() {
             send_awake(app);
         }
@@ -590,6 +623,7 @@ pub mod mac {
 
     /// Sends the answer as it is when the main thread gets to it, so two sends never cross.
     fn send_awake(app: &AppHandle) {
+        crate::tasks::alerts_changed();
         let _ = app.run_on_main_thread(|| {
             let on = awake().on();
             with_native(|b| b.set_awake(on));
@@ -823,9 +857,22 @@ pub mod mac {
         handle(app, Event::Click);
     }
 
+    /// The user drags Hyper: no alert rises meanwhile (spec 1291 R-6).
+    pub fn dragging() -> bool {
+        DRAGGING.load(Ordering::Relaxed)
+    }
+
     fn handle(app: &AppHandle, event: Event) {
         #[cfg(feature = "gate391")]
         crate::gate391::event(app, event);
+        // A click ends it too: were a drag's end ever lost, no alert would speak again.
+        if matches!(
+            event,
+            Event::DragStarted | Event::DragEnded { .. } | Event::Click
+        ) && DRAGGING.swap(matches!(event, Event::DragStarted), Ordering::Relaxed) != dragging()
+        {
+            crate::tasks::alerts_changed();
+        }
         // Not the pointer's entry: Hyper can come under a pointer that nobody moves.
         if matches!(
             event,
@@ -1040,7 +1087,7 @@ pub mod mac {
             if seq <= *written {
                 return;
             }
-            match bubble_place::write_atomically(&path, &text) {
+            match hyperme_platform::whole_file::write_atomically(&path, &text) {
                 Ok(()) => *written = seq,
                 Err(error) => tracing::warn!("could not save the bubble's place: {error}"),
             }

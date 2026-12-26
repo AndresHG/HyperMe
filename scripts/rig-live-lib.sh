@@ -226,8 +226,8 @@ hover_verdict() { # <folder>
 #   selected.jsonl    after real ↓ to it: it is selected (grown with its ⋯), still no "Click to
 #                     choose", and drawn selected alone (AC-10a, Q-8: a reader reads it selected;
 #                     none on open, none once the keys let go);
-#   menu.jsonl        after ⇧↵: the ⋯ menu with its three items;
-#   chose.jsonl       after ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
+#   menu.jsonl        after ⇧↵: the ⋯ menu with its four items;
+#   chose.jsonl       after ↓ ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
 #   undone.jsonl      after ⌘Z: the row is back;
 #   letgo.jsonl       after a real letter typed into the fixture: "Click to choose" shows (the
 #                     keys let go, 5.4);
@@ -265,8 +265,8 @@ menu_keys_verdict() { # <folder>
     if panel_has "$d/$got.jsonl" click-to-choose; then echo "the panel said Click to choose in $got.jsonl, with its keys held"; return 1; fi
   done
   got=$(panel_menu_verdict "$d/menu.jsonl") || { echo "after a real ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
-  [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↵ in the menu"; return 1; }
-  if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
+  [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↓ ↵ in the menu"; return 1; }
+  if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
   panel_has "$d/undone.jsonl" "row:$mail" || { echo "a real ⌘Z after Not now did not bring $mail back"; return 1; }
   panel_has "$d/letgo.jsonl" click-to-choose || { echo "after a real letter typed into the app in front, the panel did not say Click to choose (the keys let go)"; return 1; }
   got=$(drawn_selected "$d/letgo.jsonl")
@@ -294,7 +294,7 @@ menu_keys_verdict() { # <folder>
     echo "a real ⇧↵ with nothing selected opened the ⋯ menu"
     return 1
   fi
-  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, a letter let the keys go, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
+  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, a letter let the keys go, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
 }
 
 # Spec 1049 AC-7 (slice 4): ⌘↵ pastes a dictation again into the app in front. <folder> holds:
@@ -676,11 +676,14 @@ fade_verdict() { # <folder>
 # sampler's file (`rig-windows frames`, whose `# clock` is the Unix ms of its 0 ms), from before
 # Reset position to after it; <folder>/log.json the panel's notes from just before it. Green when
 # Rust sent exactly one `place`, no earlier than RESET_EARLY_MS before Hyper's last move (the
-# glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the
-# hop's 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
-# measured (3) with no frames, no clock or usable area in them, a Hyper that did not glide, or a
-# panel that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
+# glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the hop's
+# 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Hyper came
+# to rest after the last frame that shows it on its way: a place before that frame is red, and one
+# between it and the next, on a Mac that drew none there, is not measured (#1604). Not measured (3)
+# either with no frames, no clock or usable area in them, a Hyper that did not glide, or a panel
+# that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
 RESET_EARLY_MS=20
+RESET_CLOCK_MS=4 # the log's times and the frames' clock are whole ms, read one after the other
 RESET_SETTLE_MS=300
 reset_verdict() { # <folder>
   local d=$1 places at clock
@@ -693,13 +696,13 @@ reset_verdict() { # <folder>
   esac
   places=$(jq -er '[.[] | select(.what == "place")] | length' "$d/log.json" 2> /dev/null) || places=""
   at=$(jq -r '[.[] | select(.what == "place")][0].at // empty' "$d/log.json" 2> /dev/null)
-  awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v settle="$RESET_SETTLE_MS" '
+  awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v slack="$RESET_CLOCK_MS" -v settle="$RESET_SETTLE_MS" '
     /^# usable / { split($0, u, " "); ux = u[3]; uy = u[4]; uw = u[5]; uh = u[6]; usable = 1; next }
     /^#/ { next }
     NF < 9 || $2 == "-" { next }
     {
-      if (have && ($2 != lx || $3 != ly)) { moves++; last = $1 }
-      lx = $2; ly = $3; have = 1
+      if (have && ($2 != lx || $3 != ly)) { moves++; last = $1; way = was }
+      lx = $2; ly = $3; have = 1; was = $1
       n++; t[n] = clock + $1; px[n] = $6; py[n] = $7; pw[n] = $8; ph[n] = $9
     }
     END {
@@ -708,7 +711,10 @@ reset_verdict() { # <folder>
       bad = 0; end = clock + last
       if (places == "") { print "the panel log (GET /rig/panel-log) was not read"; bad = 1 }
       else if (places != 1) { print "Rust placed the panel " places " times after Reset position, not once (AC-6a)"; bad = 1 }
-      if (at != "" && at < end - early) { printf "Rust placed the panel %d ms before the glide ended\n", end - at; bad = 1 }
+      if (at != "" && at < end - early) {
+        if (at < clock + way - slack) { printf "Rust placed the panel %d ms before the glide ended\n", end - at; bad = 1 }
+        else unsure = 1
+      }
       from = (at != "" ? at : end) + settle
       for (i = 1; i <= n; i++) {
         if (t[i] < from) continue
@@ -719,9 +725,16 @@ reset_verdict() { # <folder>
       }
       if (seen < 10) { print "only " seen + 0 " frames from " settle " ms after the place, under 10"; bad = 1 }
       if (out) { print "the panel was off screen or outside the usable area in " out " of " seen " frames after the glide, first at " first " ms"; bad = 1 }
+      if (!bad && unsure) { printf "not measured: no frame from %d to %d ms, when the glide ended, and Rust placed the panel at %d\n", way, last, at - clock; exit 3 }
       if (!bad) printf "placed once, %d ms after the glide ended; inside the usable area in the %d frames after\n", at - end, seen
       exit bad
     }' "$d/frames.tsv"
+}
+
+# Whether Reset position is made again (#1604): only when the Mac drew no frame as the glide ended.
+# Any other reason for "not measured" may be the app's own fault, and is kept.
+reset_again() { # <reset_verdict's status> <its words>
+  [ "$1" = 3 ] && [[ "$2" == "not measured: no frame from "* ]]
 }
 
 # R-8, R-26 (5.2): the idle close, with the quiet time <idle ms> a rig build was given
@@ -931,6 +944,149 @@ panel_keys_release_verdict() {
   return "$bad"
 }
 
+# panel_remind_keys_verdict <folder>: spec 1291 AC-13, AC-14 (R-20, R-21, R-23): real ↓ to a to-do,
+# ⇧↵ and `2` put it below the line (put), and ⌘Z brings it back (undone); again ⇧↵ and `6` give the
+# ask box the cursor (field), "thursday" lands in it (typed), ↵ puts the to-do off to that day
+# (thursday) and ⌘Z brings it back (restored); none of these keys reach the fixture. Says each fault.
+panel_remind_keys_verdict() {
+  local d=$1 bad=0 row n got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  row=$(panel_row "$d/opened.jsonl" task) || { echo "no to-do in the panel after a click on Hyper"; return 1; }
+  for n in menu menu2; do
+    if ! jq -e 'select(.role == "AXMenuItem") | .title // "" | select(startswith("In 1 hour"))' "$d/$n.jsonl" > /dev/null 2>&1; then
+      echo "a real ⇧↵ on $row did not show the choices ($n)"
+      bad=1
+    fi
+  done
+  if ! panel_has "$d/put.jsonl" "back:$row"; then echo "a real 2 did not put $row below the line"; bad=1; fi
+  for n in undone restored; do
+    if ! panel_has "$d/$n.jsonl" "row:$row" || panel_has "$d/$n.jsonl" "back:$row"; then echo "a real ⌘Z did not bring $row back ($n)"; bad=1; fi
+  done
+  if ! box_has_cursor "$d/field.jsonl"; then echo "a real 6 did not give the box the cursor"; bad=1; fi
+  if [ "$(box_value "$d/typed.jsonl")" != thursday ]; then echo "the box holds '$(box_value "$d/typed.jsonl")', not the day typed"; bad=1; fi
+  got=$(panel_text "$d/thursday.jsonl" "back:$row")
+  case "$got" in *09:00) ;; *) echo "after ↵ on thursday $row comes back at '$got', not at 09:00"; bad=1 ;; esac
+  if ! [ -r "$d/keys.txt" ]; then
+    echo "no log of the fixture's keys (keys.txt)"
+    bad=1
+  elif [ -s "$d/keys.txt" ]; then
+    echo "the fixture received the panel's keys: $(tr '\n' ' ' < "$d/keys.txt")"
+    bad=1
+  fi
+  return "$bad"
+}
+
+# alert_keys_kept <folder> <moment> <key…>: the alert's words at that moment (<moment>.txt) say it takes
+# clicks only, and the keys pressed then reached the fixture (<moment>-keys.txt).
+alert_keys_kept() {
+  local d=$1 n=$2 bad=0 k
+  shift 2
+  if ! grep -q "Click to confirm" "$d/$n.txt" 2> /dev/null; then
+    echo "$n: the alert is not up, taking clicks only: '$(head -c 200 "$d/$n.txt" 2> /dev/null)'"
+    bad=1
+  fi
+  for k in "$@"; do
+    if ! got_key "$d/$n-keys.txt" "$k"; then echo "$n: the key $k did not reach the fixture"; bad=1; fi
+  done
+  return "$bad"
+}
+# alert_key_taken <folder>: with the alert holding its keys, a real ↵ joined the meeting (joined) and
+# did not reach the fixture (taken-keys.txt).
+alert_key_taken() {
+  local d=$1 bad=0
+  if ! [ -r "$d/taken-keys.txt" ]; then
+    echo "no alert that takes ↵: no log of the fixture's keys (taken-keys.txt)"
+    return 1
+  fi
+  if got_key "$d/taken-keys.txt" 36; then echo "the ↵ for the alert reached the fixture"; bad=1; fi
+  if [ "$(cat "$d/joined" 2> /dev/null)" != 1 ]; then echo "the ↵ for the alert joined '$(cat "$d/joined" 2> /dev/null)' meetings, not 1"; bad=1; fi
+  return "$bad"
+}
+# first_key_verdict <folder>: spec 1291 AC-7 (R-13): with nobody there, a real ↵ and Esc reach the
+# fixture and leave the alert up (alone); once a key was the first touch, ↵ still does (keyed); after
+# a pointer first, ↵ is the alert's. No meeting is joined before that (early). Says each fault.
+first_key_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  alert_keys_kept "$d" alone 36 53 || bad=1
+  alert_keys_kept "$d" keyed 36 || bad=1
+  if [ "$(cat "$d/early" 2> /dev/null)" != 0 ]; then echo "a key joined a meeting with nobody there"; bad=1; fi
+  alert_key_taken "$d" || bad=1
+  return "$bad"
+}
+# enter_after_dictation_verdict <folder>: spec 1291 AC-35 (R-13): a meeting's time to join came during a
+# dictation: the words were pasted (outcome.txt), and the real ↵ after them reached the fixture and
+# joined nothing (after, early); 40 s later another alert takes ↵. Says each fault.
+enter_after_dictation_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -qx pasted "$d/outcome.txt" 2> /dev/null; then echo "the dictation was not pasted: '$(cat "$d/outcome.txt" 2> /dev/null)'"; bad=1; fi
+  alert_keys_kept "$d" after 36 || bad=1
+  if [ "$(cat "$d/early" 2> /dev/null)" != 0 ]; then echo "the ↵ after the dictation joined the meeting"; bad=1; fi
+  alert_key_taken "$d" || bad=1
+  return "$bad"
+}
+# later_digits_verdict <folder>: spec 1291 AC-20 (R-24): with an alert that holds its keys, a real 2 before
+# ⌘K reaches the fixture (before). On another, a real ⌘K opens the choices and stays the alert's (opened);
+# then a letter closes them, and both it and the 2 after it reach the fixture (letter), with nothing put
+# off (kept). On a third, ⌘K, Esc, ⌘K and 2 are all the alert's (taken) and put the to-do off an hour
+# (moved, in seconds). Says each fault.
+later_digits_verdict() {
+  local d=$1 bad=0 k
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  alert_keys_kept "$d" before 19 || bad=1
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  alert_keys_kept "$d" letter 0 19 || bad=1
+  if grep -q "In 1 hour" "$d/letter.txt" 2> /dev/null; then echo "the choices are still open after the letter"; bad=1; fi
+  if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "the 2 after the letter put the to-do off"; bad=1; fi
+  for k in "opened 40" "taken 40" "taken 53" "taken 19"; do
+    if ! [ -r "$d/${k% *}-keys.txt" ]; then
+      echo "no log of the fixture's keys (${k% *}-keys.txt)"
+      bad=1
+    elif got_key "$d/${k% *}-keys.txt" "${k#* }"; then
+      echo "${k% *}: the alert's key ${k#* } reached the fixture"
+      bad=1
+    fi
+  done
+  moved_an_hour "$d" "⌘K and 2" || bad=1
+  return "$bad"
+}
+# moved_an_hour <folder> <what did it>: the to-do was put off an hour (moved, in seconds).
+moved_an_hour() {
+  local moved
+  moved=$(cat "$1/moved" 2> /dev/null)
+  case "$moved" in "" | *[!0-9]*) moved=0 ;; esac
+  [ "$moved" -lt 3500 ] || [ "$moved" -gt 3700 ] || return 0
+  echo "$2 put the to-do off by '$(cat "$1/moved" 2> /dev/null)' s, not an hour"
+  return 1
+}
+# later_pick_verdict <folder>: spec 1291 AC-20 (R-24): with the choices open (opened), a real click on
+# "In 1 hour" puts the to-do off an hour (moved) and leaves the fixture in front (after). Says each fault.
+later_pick_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  moved_an_hour "$d" "a real click on In 1 hour" || bad=1
+  if ! in_front "$d/after.state"; then echo "the fixture lost the focus: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+  return "$bad"
+}
+# later_elsewhere_verdict <folder>: spec 1291 AC-20 (R-24): with the choices open (opened), a real click in
+# the fixture's field closes them and leaves the alert up, taking clicks only (after), puts nothing off
+# (kept), and reaches the fixture: its caret leaves the start of its text. Says each fault.
+later_elsewhere_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  if grep -q "In 1 hour" "$d/after.txt" 2> /dev/null; then echo "the choices are still open after the click"; bad=1; fi
+  alert_keys_kept "$d" after || bad=1
+  if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "the click put the to-do off"; bad=1; fi
+  if [ "$(state_of "$d/before.state" sel)" != 0,0 ]; then echo "the caret was not at the start before the click: $(cat "$d/before.state" 2> /dev/null)"; bad=1; fi
+  case "$(state_of "$d/after.state" sel)" in
+    "" | 0,0) echo "the click did not reach the fixture's field: $(cat "$d/after.state" 2> /dev/null)"; bad=1 ;;
+  esac
+  return "$bad"
+}
+
 # panel_ask_box_cursor_verdict <folder>: AC-10, #1107: a click in the ask box gives it the cursor;
 # two letters land in it, not in the fixture; ⌘2 shows Chat with the text and the cursor kept; Tab
 # and ⌘4 change nothing; Esc lets the box go (text kept, the fixture key again); a second Esc
@@ -980,6 +1136,37 @@ panel_esc_back_verdict() {
     bad=1
   fi
   if ! got_key "$d/keys.txt" 0; then echo "the fixture did not receive the letter typed after Esc"; bad=1; fi
+  return "$bad"
+}
+
+# ask_keys_verdict <folder>: spec 507 AC-33, AC-34, AC-75: the question card and real keys. The
+# fixture's text counts the letters that reached it; told-<moment>.txt is what the agent had been
+# told by then, a line a call. Says each fault.
+ask_keys_verdict() {
+  local d=$1 bad=0 was now want f
+  [ -e "$d/asked" ] || { echo "not measured: no question card on the pill: $(cat "$d/why.txt" 2> /dev/null)"; return 3; }
+  for f in clicked-1 clicked-2 clicked-3; do
+    if [ "$(cat "$d/$f" 2> /dev/null)" != yes ]; then echo "a real click did not give the card the keyboard ($f)"; bad=1; fi
+  done
+  was=$(state_of "$d/start.state" text)
+  # <moment>:<letters in the fixture by then>
+  for want in unclicked:2 answered:2 next:3 left:4 after:5; do
+    f=${want%:*}
+    now=$(state_of "$d/$f.state" text)
+    if ! [ "${was:-x}" -ge 0 ] 2> /dev/null || [ "${now:-}" != $((was + ${want#*:})) ]; then
+      echo "the fixture's field holds ${now:-unread} letters ($f), not ${want#*:} more than ${was:-unread}"
+      bad=1
+    fi
+    if ! in_front "$d/$f.state"; then echo "the fixture is not key ($f): $(cat "$d/$f.state" 2> /dev/null)"; bad=1; fi
+  done
+  if [ -s "$d/told-unclicked.txt" ]; then echo "keys typed into the fixture answered: $(cat "$d/told-unclicked.txt")"; bad=1; fi
+  if ! grep -qF '\"Which day suits you?\":\"Monday\"' "$d/told-answered.txt" 2> /dev/null; then
+    echo "after the click 1, a 2 at once and ↵ the agent was told: $(cat "$d/told-answered.txt" 2> /dev/null)"
+    bad=1
+  fi
+  if [ "$(grep -c . "$d/told-next.txt" 2> /dev/null)" != 1 ]; then echo "a key answered the next card without a click: $(cat "$d/told-next.txt" 2> /dev/null)"; bad=1; fi
+  if [ "$(grep -c . "$d/told-left.txt" 2> /dev/null)" != 1 ]; then echo "a key answered after a click back into the fixture: $(cat "$d/told-left.txt" 2> /dev/null)"; bad=1; fi
+  if ! grep -qF '["mcp__own__look",true,' "$d/told-after.txt" 2> /dev/null; then echo "A did not allow the call: $(cat "$d/told-after.txt" 2> /dev/null)"; bad=1; fi
   return "$bad"
 }
 
