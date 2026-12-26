@@ -1159,7 +1159,9 @@ deep_ask_during_a_dictation_leaves_its_esc() {
     if [ -z "$why" ] && ! dictating; then why="not measured: the dictation ended before the Esc"; fi
     if ! ask_gone; then why="${why:-the ask came over the dictation}"; fi
     if [ -z "$why" ] && ! real_esc; then why="the gesture helper pressed no Esc"; fi
-    # The key is held for 10 s: a dictation that its end stopped, and not the Esc, is written below.
+    # The key is held for 10 s: a dictation that its end stopped, and not the Esc, is written, which
+    # the look below finds. That is the proof that the Esc came: the card's own keys prove nothing
+    # here, since a card drawn within half a second of a key (TYPING_GRACE) holds none.
     if [ -z "$why" ] && ! until_n 6 not_dictating; then why="Esc did not cancel the dictation"; fi
     if deep_quiet; then why="${why:-Esc stopped the run}"; fi
     if [ -n "$(deep_told 1)" ]; then why="${why:-Esc answered the ask: $(deep_told 1)}"; fi
@@ -1167,8 +1169,6 @@ deep_ask_during_a_dictation_leaves_its_esc() {
   why="${why:-$(ask_up "slide sizes")}"
   if [ -z "$why" ]; then
     if newer_done "${was:-0}"; then why="the cancelled dictation was written"; fi
-    # The ask that comes after it does hold Esc.
-    until_n 5 card_holds_esc || why="${why:-the question card holds no Esc, so this proves nothing: $(pill_text)}"
     sleep 1
     press_pill "Refuse"
     until_n 10 deep_told_has 1 '["mcp__own__look",false,' || why="${why:-Refuse did not answer it: $(deep_told 1)}"
@@ -1178,10 +1178,11 @@ deep_ask_during_a_dictation_leaves_its_esc() {
 
 # real_esc_verdict <folder>: one of the checks above, by what run 2i kept of it: `ran`, why.txt (what
 # it printed) and keys.txt (each key the fixture received meanwhile). In each, exactly one Esc is the
-# app in front's: none means that it never came or that the card took it.
+# app in front's: none means that it never came or that the card took it. The run's own why.txt, one
+# folder up, says why no check ran; <folder> may not exist then.
 real_esc_verdict() {
   local got
-  if ! [ -e "$1/ran" ]; then echo "the check did not run: $(cat "$1/../why.txt" 2> /dev/null)"; return 1; fi
+  if ! [ -e "$1/ran" ]; then echo "the check did not run: $(cat "$(dirname "$1")/why.txt" 2> /dev/null)"; return 1; fi
   if [ -s "$1/why.txt" ] && grep -q . "$1/why.txt"; then cat "$1/why.txt"; return 1; fi
   got=$(grep -cx 'keydown code=53' "$1/keys.txt" 2> /dev/null || true)
   if [ "$got" != 1 ]; then echo "the app in front received '$got' Esc, not 1"; return 1; fi

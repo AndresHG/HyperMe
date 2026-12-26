@@ -1980,6 +1980,10 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     front
     from=$(wc -l < "$flog")
     "$1" > "$d/why.txt"
+    # As the end to end run's `report`: no call the stand-in for Google forbids, either.
+    if ! grep -q . "$d/why.txt" && [ -n "$(forbidden_lines)" ]; then
+      echo "the stand-in recorded a forbidden call: $(forbidden_lines | head -1)" > "$d/why.txt"
+    fi
     sleep 0.5
     if [ -r "$flog" ]; then tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/keys.txt" || true; fi
     : > "$d/ran"

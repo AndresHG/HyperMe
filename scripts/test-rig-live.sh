@@ -1375,28 +1375,68 @@ s5_case 1 "507 AC-46: an Esc the card should have taken is red" esc real_esc_ver
 s5_case 1 "507 R-45: no log of the fixture's keys is red" esc real_esc_verdict 'rm keys.txt'
 s5_case 1 "507 AC-46: what the check said is red" esc real_esc_verdict 'echo "Esc stopped the run" > why.txt'
 s5_case 1 "507 AC-46: a check that did not run is red" esc real_esc_verdict 'rm ran'
+esc_set_up_failed() { # the reason is a folder up, and the check's own folder was never made
+  mkdir -p "$scratch/esc-none" && echo "the driver did not answer" > "$scratch/esc-none/why.txt"
+  real_esc_verdict "$scratch/esc-none/deep_draft_esc_key_stops" | grep -q "the driver did not answer"
+}
+expect 0 "507 AC-46: a set-up that failed says why" esc_set_up_failed
 # With a card that holds no Esc, as in a copy without the keys switch, each check says so and presses none.
+# Not the fifth, deep_ask_during_a_dictation_leaves_its_esc: its Esc is the dictation's, not a card's.
+# esc_not_the_dictations below is its own.
 esc_needs_keys() {
   local c said
   for c in deep_draft_esc_key_stops deep_draft_esc_after_a_dictation_leaves_the_run \
     deep_draft_esc_after_another_card_leaves_the_run deep_ask_esc_key_answers_only_the_ask; do
     rm -f "$scratch/esc-pressed"
     said=$(
-      until_n() { shift; "$@"; }
-      deep_running() { :; }
-      deep_run() { :; }
-      ask_up() { :; }
-      record_count() { echo 0; }
-      deep_agent() { echo "$scratch"; }
-      pill_text() { echo "Keys need Accessibility"; }
-      js() { echo false; }
-      real_esc() { : > "$scratch/esc-pressed"; }
+      # shellcheck disable=SC2329 # these are called by the check, "$c"
+      {
+        until_n() { shift; "$@"; }
+        deep_running() { :; }
+        deep_run() { :; }
+        ask_up() { :; }
+        record_count() { echo 0; }
+        deep_agent() { echo "$scratch"; }
+        pill_text() { echo "Keys need Accessibility"; }
+        js() { echo false; }
+        real_esc() { : > "$scratch/esc-pressed"; }
+      }
       "$c"
     )
     if [[ "$said" != *"holds no Esc"* ]] || [ -e "$scratch/esc-pressed" ]; then echo "$c: $said"; return 1; fi
   done
 }
 expect 0 "507 R-45: a copy that holds no keys is red in each check of a real Esc" esc_needs_keys
+# esc_not_the_dictations <y|n>: what the fifth says when everything else went well and the dictation was
+# written (y), as when it ended by itself and no Esc reached it, or was not (n).
+esc_not_the_dictations() {
+  local written=$1
+  # shellcheck disable=SC2329 # these are called by the check
+  {
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    until_fast() { shift; "$@"; }
+    record_count() { echo 0; }
+    newest_done() { echo 1; }
+    newer_done() { [ "$written" = y ]; }
+    deep_agent() { echo "$scratch"; }
+    deep_run_begins() { :; }
+    deep_hold() { :; }
+    dictating() { :; }
+    not_dictating() { :; }
+    ask_gone() { :; }
+    ask_up() { :; }
+    deep_quiet() { return 1; }
+    deep_told() { :; }
+    deep_told_has() { :; }
+    press_pill() { :; }
+    real_esc() { :; }
+    ask_ends() { echo "$1"; }
+  }
+  deep_ask_during_a_dictation_leaves_its_esc
+}
+esc_written() { [ "$(esc_not_the_dictations y)" = "the cancelled dictation was written" ] && [ -z "$(esc_not_the_dictations n)" ]; }
+expect 0 "507 R-31a: a dictation that ended by itself, and not by the Esc, is red" esc_written
 
 s5_case 0 "5.4: a letter reaches the fixture, the panel says Click to choose, a ↓ after it reaches the fixture" release panel_keys_release_verdict
 s5_case 3 "5.4: no panel opened is not measured" release panel_keys_release_verdict 'rm opened.jsonl'

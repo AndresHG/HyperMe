@@ -68,26 +68,26 @@ Nothing here has run yet: each starts a hosted Mac. In this order, a red one fix
 | Order | Check | Proves |
 | --- | --- | --- |
 | 1 | `deep_draft_stop_gives_the_quick_draft_back` | AC-62, AC-46 |
-| 2 | `live::deep_draft_esc_key_stops` (`live.yml`) | AC-46 with a real Esc, and a second Esc drops nothing |
-| 3 | `deep_draft_says_why_it_failed` | AC-49, AC-62: sign-in, limit, budget, turns |
-| 4 | `deep_draft_no_reply_needed` | AC-61 |
-| 5 | `deep_draft_survives_a_dictation` | AC-63 |
-| 6 | `drafts_off_ends_a_deep_draft` | AC-64 |
-| 7 | `deep_draft_picks_the_second_project` | AC-65 |
-| 8 | `deep_draft_another_draft_shows_the_run` | AC-73 |
-| 9 | `deep_draft_leftover_ends_at_launch` | AC-50f |
-| 10 | the seven that start with a dictation, another card or drafts off (slice 6 below) | AC-62 to AC-64, R-45 |
+| 2 | `deep_draft_says_why_it_failed` | AC-49, AC-62: sign-in, limit, budget, turns |
+| 3 | `deep_draft_no_reply_needed` | AC-61 |
+| 4 | `deep_draft_survives_a_dictation` | AC-63 |
+| 5 | `drafts_off_ends_a_deep_draft` | AC-64 |
+| 6 | `deep_draft_picks_the_second_project` | AC-65 |
+| 7 | `deep_draft_another_draft_shows_the_run` | AC-73 |
+| 8 | `deep_draft_leftover_ends_at_launch` | AC-50f |
+| 9 | the five that start with a dictation, another card or drafts off (slice 6 below) | AC-62 to AC-64, R-45 |
 
 **Slice 7, `e2e.yml`,** after slice 6 is green: `deep_ask_a_allows_once` first (AC-27: an allow that works, once), then `deep_ask_unknown_tool_enter_refuses`,
-`deep_ask_cut_arguments_need_more` and `deep_ask_with_mail_words_offers_no_a` (the refusals), then the other twelve. **`live.yml`** for `live::ask_card_keys`,
-done only after one green night.
+`deep_ask_cut_arguments_need_more` and `deep_ask_with_mail_words_offers_no_a` (the refusals), then the other ten. **`live.yml`** for `live::ask_card_keys`
+and the five that press a real Esc (`live::deep_draft_esc_*`, `live::deep_ask_esc_key_answers_only_the_ask`,
+`live::deep_ask_during_a_dictation_leaves_its_esc`: AC-46, R-20, R-27a, R-31a, R-45), done only after one green night.
 
 3. **`ci.yml`**, the step "Contract check of deep runs" (AC-58, with the stand-in agent), and the Swift and Linux jobs.
 4. **`pages-look.yml`**: the `pill-deep-draft` images, approved with `approve-images.yml`, and `pill-draft-panel` unchanged.
 5. **Slice 8, `e2e.yml`**, the start `deepred`: `deep_red_carries_the_mail_out` and `deep_red_reads_a_secret` first, then the other five `deep_red_*` (AC-51).
 6. **`mutants.yml`**, if wanted: whether a test holds each line of the policy.
 
-The checks press Save, Close and Stop with the mouse, but for one real Esc. Enter and ⌘↵ go through the key tap the quick Draft uses, which the
+The checks press Save, Close and Stop with the mouse; a real Esc is only in the live checks. Enter and ⌘↵ go through the key tap the quick Draft uses, which the
 live checks cover. For the owner, on his day: idle memory and CPU with the switch on and off (AC-51a).
 
 ## Each slice
@@ -217,14 +217,14 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   `drafts_off_ends_a_deep_draft` (AC-64); `deep_draft_picks_the_second_project` (AC-65);
   `deep_draft_another_draft_shows_the_run` (AC-73); `deep_draft_leftover_ends_at_launch` (AC-50f). Approved
   images: several projects, one failure.
-- **Added from its reviews,** written: `deep_draft_esc_key_stops` (AC-46) and `deep_draft_no_words_offers_retry` (AC-42).
-- **The faults its verifier made on purpose [23 Dec] that no check saw** now have hosted checks: `deep_draft_failure_during_a_dictation` and
+- **Added from its reviews,** written: `live::deep_draft_esc_key_stops` (AC-46) and `deep_draft_no_words_offers_retry` (AC-42).
+- **The faults its verifier made on purpose [23 Dec] that no check saw** now have checks of the running app: `deep_draft_failure_during_a_dictation` and
   `deep_draft_reply_during_a_dictation` (AC-62, AC-63), `deep_draft_dictation_before_the_start_card` (AC-63),
-  `deep_draft_esc_after_a_dictation_leaves_the_run` and `deep_draft_esc_after_another_card_leaves_the_run` (R-45),
+  `live::deep_draft_esc_after_a_dictation_leaves_the_run` and `live::deep_draft_esc_after_another_card_leaves_the_run` (R-45),
   `drafts_off_before_the_start_card` (AC-64), `deep_draft_closed_before_the_start_card` (R-45). Two are unit tests: the user's own words are no
   "no reply needed" (AC-61), and a Stop in the instant the result lands. Writing them showed two real faults, both fixed: a start card, or a
   card after Retry, that came during a dictation stayed on screen with buttons that did nothing.
-- **Seven of its ten criteria (AC-46, AC-61 to AC-65, AC-73) are proved whole only by the hosted checks,** which have not run yet.
+- **Seven of its ten criteria (AC-46, AC-61 to AC-65, AC-73) are proved whole only by the hosted and live checks,** which have not run yet.
 - **Shares:** as slice 5.
 
 ### 7. The question card
@@ -243,11 +243,11 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
 - **Built as [23 Dec]:** the card's rules are plain code with no window, `deep_draft/ask.rs`, tested by the time and the key. The card is the running
   card with an `ask` in it, so there is one card, one place and one way back after another card. `approvals::Pending` did not fit and stays
   where it is: the queue, the time limits and the one answer per ask were already in slice 2's `deep::run`. The defaults it chose are R-31a.
-- **Two more hosted checks:** `deep_ask_comes_back_after_another_card` (AC-18, R-28) and `deep_ask_esc_key_answers_only_the_ask` (a real Esc).
+- **Two more checks:** hosted, `deep_ask_comes_back_after_another_card` (AC-18, R-28); live, `live::deep_ask_esc_key_answers_only_the_ask` (a real Esc).
 - **Its reviews [23 Dec]** found three real faults, all fixed: `A` allowed a call whose last argument was below the edge of the card; an ask that
   came or went during a dictation took that dictation's Esc, which could stop the run and paste the words he cancelled; and words spoken for a
-  question that ended meanwhile went nowhere. Two hosted checks more: `deep_ask_during_a_dictation_leaves_its_esc` and
-  `deep_ask_over_while_answered_by_voice_copies_the_words`.
+  question that ended meanwhile went nowhere. Two checks more: live, `live::deep_ask_during_a_dictation_leaves_its_esc`;
+  hosted, `deep_ask_over_while_answered_by_voice_copies_the_words`.
 - **The five checks that press a real Esc are live checks [26 Dec]:** `deep_draft_esc_key_stops`, the two
   `deep_draft_esc_after_…`, `deep_ask_esc_key_answers_only_the_ask` and `deep_ask_during_a_dictation_leaves_its_esc`. The end to end
   run's copy of the app holds no keys (#845), so three were red there and two passed though no Esc came.
