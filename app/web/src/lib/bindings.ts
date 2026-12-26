@@ -583,7 +583,8 @@ export const commands = {
 	/**
 	 *  Make notes, pressed on the page of meeting `id` whose button named `named`. Answers when it
 	 *  ended, with what came of the press: `other_button` when that meeting's button names
-	 *  something else by now, and then nothing was sent.
+	 *  something else by now, and then nothing was sent; `kept_notes` when the new notes were no
+	 *  better, so those of before stay.
 	 */
 	meetingsMakeNotes: (id: string, named: NotesButton, options?: InvokeOptions) => __TAURI_INVOKE<string>("meetings_make_notes", { id, named }, options),
 	/**

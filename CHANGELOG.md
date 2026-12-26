@@ -103,7 +103,9 @@ All notable changes to HyperMe are recorded here. The format follows
   whether Groq also counts the room kept for the answer, which it does not publish. A longer call
   does not fit. HyperMe then says so and keeps the text. If you have set up another service, for
   voice commands or as the language model, for example, you can make the notes with that one; with
-  only Groq's free plan, there are no notes of a call that long yet (#1619).
+  only Groq's free plan, there are no notes of a call that long yet (#1619). On that plan the notes
+  of a short call may also lack a line, when Groq refuses the request that corrects its quote. The
+  page says so, and you can make them again.
 
 ## [0.3.5] - 2026-12-25
 

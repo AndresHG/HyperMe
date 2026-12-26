@@ -184,8 +184,9 @@ pub struct Notes {
     /// Lines left out because the text does not hold them. While it is not 0, the page cannot say
     /// that nothing was found.
     pub dropped: usize,
-    /// The second request failed, was held back or was answered with something else. So of the lines whose quotes it
-    /// asked for, all in `dropped`, it is not known that the text does not hold them.
+    /// The second request failed, was held back or was answered with something else. So of the
+    /// lines whose quotes it asked for, all in `dropped`, it is not known that the text does not
+    /// hold them.
     pub unmended: bool,
 }
 

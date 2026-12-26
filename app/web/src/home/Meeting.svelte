@@ -20,6 +20,7 @@
     other_button: 'Your settings changed, so nothing was sent. Look at who would read it now.',
     nothing_to_read: 'There is nothing to read.',
     no_recognizer: 'The recognizer for this language is not on this Mac yet.',
+    kept_notes: 'The new notes left out as much or more, so the ones you had stay.',
     not_changed: 'The language could not be changed now.',
   };
   const LANGUAGES: Record<string, string> = { es: 'Spanish', en: 'English' };
@@ -425,7 +426,7 @@
           {#if notes?.left_out}
             {@const lines = notes.left_out === 1 ? '1 line' : `${notes.left_out} lines`}
             {#if notes.state === 'unmended'}
-              <p>Left out of the notes: {lines}, whose words were not found in the text. HyperMe could not get {notes.by} to correct that.</p>
+              <p>Left out of the notes: {lines} that HyperMe could not match to the text. It could not get {notes.by} to correct the quotes.</p>
             {:else if notes.state === 'done' || notes.state === 'empty'}
               <p class="facts">Left out of the notes, because the text does not hold them: {lines}.</p>
             {:else}

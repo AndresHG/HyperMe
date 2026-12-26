@@ -11522,10 +11522,10 @@ another_service_makes_the_notes_fault() {
 }
 # AC-23 (R-33): the service answers the notes and refuses the request for the quote that nobody said. The
 # page shows what was checked, says that the second request failed, also when it is opened again, and
-# offers to make the notes again, which asks again.
+# offers to make the notes again, which asks again. Those are no better, so the first ones stay and it says so.
 notes_say_that_the_second_request_failed() { meet_report notes_say_that_the_second_request_failed "$(notes_say_that_the_second_request_failed_fault)"; }
 notes_say_that_the_second_request_failed_fault() {
-  local id asked says="HyperMe could not get Rig cleanup to correct that."
+  local id asked says="It could not get Rig cleanup to correct the quotes."
   asked=$(meet_requests)
   id=$(meet_begin)
   if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
@@ -11541,7 +11541,8 @@ notes_say_that_the_second_request_failed_fault() {
   shot home meeting-notes-unmended > /dev/null
   until_n 10 meet_press '.make-notes' "Make the notes again" || { echo "the notes cannot be made again: '$(meet_buttons)'"; return; }
   until_n 20 meet_requests_are $((asked + 4)) || { echo "the press did not ask again: $asked, then $(meet_requests)"; return; }
-  until_n 10 page_has home "$MEET_HALF_DONE" || echo "the line that was checked is gone"
+  until_n 10 page_has home "so the ones you had stay" || { echo "it does not say that the notes of before stay"; return; }
+  if ! page_has home "$MEET_HALF_DONE" || ! page_has home "$says"; then echo "the line that was checked, or what is said of the other, is gone"; fi
 }
 # meet_in_rows <table> <words>: whether a row of that table of the app's store holds them.
 meet_in_rows() { [ "$(task_db "SELECT * FROM \"$1\"" | grep -aciF -e "$2")" != 0 ]; }

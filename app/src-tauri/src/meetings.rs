@@ -1134,6 +1134,7 @@ fn said(pressed: Pressed) -> &'static str {
         Pressed::OtherButton => "other_button",
         Pressed::NothingToRead => "nothing_to_read",
         Pressed::NoRecognizer => "no_recognizer",
+        Pressed::KeptNotes => "kept_notes",
     }
 }
 
@@ -1705,7 +1706,8 @@ mod mac {
 
     /// Make notes, pressed on the page of meeting `id` whose button named `named`. Answers when it
     /// ended, with what came of the press: `other_button` when that meeting's button names
-    /// something else by now, and then nothing was sent.
+    /// something else by now, and then nothing was sent; `kept_notes` when the new notes were no
+    /// better, so those of before stay.
     #[tauri::command]
     #[specta::specta]
     pub async fn meetings_make_notes(
@@ -2937,6 +2939,7 @@ mod tests {
             (Pressed::OtherButton, "other_button"),
             (Pressed::NothingToRead, "nothing_to_read"),
             (Pressed::NoRecognizer, "no_recognizer"),
+            (Pressed::KeptNotes, "kept_notes"),
         ] {
             assert_eq!(said(pressed), key);
         }

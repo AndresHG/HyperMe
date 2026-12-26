@@ -10453,18 +10453,22 @@ test('meeting-too-long', async ({ page }) => {
 
 // R-33: when the request for the quotes that were not in the text failed, the page says that, not that the
 // text does not hold them, and offers to make the notes again. After a try that failed there are still the
-// notes of before, and the reason is not made up.
+// notes of before, and the reason is not made up. New notes that are no better change nothing, and it is
+// said.
 test('meeting-notes-unmended', async ({ page }) => {
   const [read, notes] = meeting().steps;
   const steps = page.locator('#steps');
   const wrong = 'because the text does not hold them';
   await openMeetings(page, meeting({ notes_by_themselves: false, button: [groq], steps: [read, { ...notes, state: 'unmended', left_out: 1 }] }));
-  await expect(steps).toContainText('Left out of the notes: 1 line, whose words were not found in the text. HyperMe could not get Groq to correct that.');
+  await expect(steps).toContainText('Left out of the notes: 1 line that HyperMe could not match to the text. It could not get Groq to correct the quotes.');
   await expect(steps).not.toContainText(wrong);
   await expect(page.locator('.make-notes button')).toHaveText(['Make the notes again with Groq']);
   await expect(page.locator('[data-item]').filter({ hasText: 'Buy the seeds' })).toBeVisible();
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('meeting-notes-unmended.png');
+  await page.evaluate(() => { window.__mockOverrides.meetings_make_notes = () => 'kept_notes'; });
+  await page.getByRole('button', { name: 'Make the notes again with Groq' }).click();
+  await expect(page.locator('#notice')).toHaveText('The new notes left out as much or more, so the ones you had stay.');
 
   await refreshMeeting(page, { steps: [read, { ...notes, state: 'failed', left_out: 1 }] });
   await expect(steps).toContainText('Notes failed.');

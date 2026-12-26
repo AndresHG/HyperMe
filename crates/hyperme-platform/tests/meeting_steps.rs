@@ -1284,6 +1284,43 @@ async fn a_refused_second_request_is_known_and_made_again() {
     assert_eq!(place.store.items(&id).unwrap().len(), 1);
 }
 
+/// Open items: so many with a quote that was said, and so many with one that was not.
+fn items(said: usize, lost: usize) -> &'static str {
+    let item = |what: String, quote: &str| {
+        format!(r#"{{"what": "{what}", "owner": "me", "quote": "{quote}", "at": "00:00"}}"#)
+    };
+    let said = (0..said).map(|n| item(format!("Said {n}"), "I will send the report"));
+    let lost = (0..lost).map(|n| item(format!("Lost {n}"), "I will paint the wall"));
+    let all: Vec<_> = said.chain(lost).collect();
+    let all = all.join(",");
+    format!(r#"{{"title": "The report", "summary": [], "decisions": [], "open": [{all}]}}"#).leak()
+}
+
+/// R-33: a press to get one line back, answered with worse notes whose second request is refused too,
+/// takes no to-do away and says that the notes of before stay.
+#[tokio::test]
+async fn worse_notes_do_not_take_the_place_of_better_ones() {
+    let place = Place::new("worse");
+    let id = place.whole();
+    *place.app.answer.lock().unwrap() = Ok(items(6, 1));
+    *place.app.again.lock().unwrap() = Some(Error {
+        kind: ErrorKind::Limited,
+        message: "too many".into(),
+    });
+    place.steps.after(&id).await.unwrap();
+    let before = place.store.items(&id).unwrap();
+    assert_eq!(before.len(), 6);
+
+    *place.app.answer.lock().unwrap() = Ok(items(4, 3));
+    let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+    assert_eq!(pressed, Ok(Pressed::KeptNotes));
+    assert_eq!(place.asked().len(), 4);
+    assert_eq!(place.store.items(&id).unwrap(), before);
+    let steps = place.store.steps(&id).unwrap();
+    let notes = steps.iter().find(|l| l.step == Step::Notes).unwrap();
+    assert_eq!((notes.state, notes.left_out), (StepState::Unmended, 1));
+}
+
 /// AC-21: the notes of one meeting are never written twice at once, by itself or by a press.
 #[tokio::test]
 async fn one_run_at_a_time() {

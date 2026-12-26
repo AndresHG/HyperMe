@@ -140,6 +140,8 @@ pub enum Pressed {
     NothingToRead,
     /// The language's model is not on this Mac yet (R-26).
     NoRecognizer,
+    /// The notes were made again and were no better, so those of before stay (R-33).
+    KeptNotes,
 }
 
 /// Runs the steps. One for the whole app, since it knows which are running.
@@ -528,10 +530,15 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         let saved = made
             .and_then(|notes| notes.ok_or_else(|| failed("the user is asked whether to delete it")))
             .and_then(|notes| self.store.save_notes(&run, &notes));
+        let kept = saved == Ok(Saved::Kept);
         let settled = self.settle(&run, saved);
         self.host.changed(id);
         settled?;
-        Ok(Pressed::Ran)
+        Ok(if kept {
+            Pressed::KeptNotes
+        } else {
+            Pressed::Ran
+        })
     }
 
     /// `None` when a request was held back because [`StepsHost::waits`].
@@ -612,7 +619,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         };
         match self.store.end_step(run, StepState::Failed)? {
             Saved::Yes => Err(error),
-            Saved::WaitsAgain | Saved::No => Ok(false),
+            Saved::WaitsAgain | Saved::No | Saved::Kept => Ok(false),
         }
     }
 }

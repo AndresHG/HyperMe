@@ -1430,6 +1430,87 @@ fn notes_of_other_words_are_not_saved() {
     assert_eq!(step(0, &[]), (StepState::Empty, 0, false));
 }
 
+/// R-33, R-37: notes made again change nothing when they left out more lines than those of the same
+/// text, or as many and were not mended: neither what waits nor what was answered, nor who made them. Better ones, and those of
+/// another text, take the place of what waits, and what was answered stays.
+#[test]
+fn notes_no_better_leave_all_as_it_was() {
+    let place = Place::new("no-better");
+    let id = place.meeting();
+    let read = place.read(&id, &talk());
+    let all = [
+        line(
+            Kind::Open,
+            "Informe",
+            Owner::Me,
+            &read[0],
+            "mando el informe a Ana",
+        ),
+        line(Kind::Open, "Hotel", Owner::Me, &read[0], "llamo al hotel"),
+        line(
+            Kind::Open,
+            "Textos",
+            Owner::Unknown,
+            &read[1],
+            "yo reviso los textos",
+        ),
+        line(
+            Kind::Decision,
+            "Plan",
+            Owner::Unknown,
+            &read[2],
+            "el plan pequeño",
+        ),
+    ];
+    let save = |service: &str, lines: &[Line], dropped, unmended| {
+        let run = place
+            .store
+            .begin(&id, Step::Notes, service, "m", false, 5_000);
+        let notes = Notes {
+            title: Some(service.into()),
+            lines: lines.to_vec(),
+            dropped,
+            unmended,
+        };
+        let run = run.unwrap().unwrap();
+        place.store.save_notes(&run, &notes).unwrap()
+    };
+    let step = || {
+        let step = place.step(&id, Step::Notes);
+        (step.state, step.left_out, step.service)
+    };
+    assert_eq!(save("first", &all, 1, true), Saved::Yes);
+    let made = place.store.items(&id).unwrap();
+    assert!(
+        place
+            .store
+            .accept(made[0].id, &new_task("Informe"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(place.store.remove_item(made[1].id).unwrap());
+    assert!(place.store.make_mine(made[2].id).unwrap());
+    let before = place.store.items(&id).unwrap();
+
+    for (dropped, unmended) in [(1, true), (3, true), (2, false)] {
+        assert_eq!(save("second", &all[..1], dropped, unmended), Saved::Kept);
+        assert_eq!(place.store.items(&id).unwrap(), before);
+        assert_eq!(step(), (StepState::Unmended, 1, "first".into()));
+        let title = place.store.meeting(&id).unwrap().unwrap().title;
+        assert_eq!(title.as_deref(), Some("first"));
+    }
+
+    assert_eq!(save("second", &all, 1, false), Saved::Yes);
+    assert_eq!(step(), (StepState::Done, 1, "second".into()));
+    let after = place.store.items(&id).unwrap();
+    assert_eq!(after[..3], before[..3]);
+    assert_eq!(after.len(), 4);
+
+    assert!(place.store.correct(read[2].id, Some("yo no")).unwrap());
+    assert_eq!(save("third", &[], 3, true), Saved::Yes);
+    assert_eq!(place.store.items(&id).unwrap(), before[..3]);
+}
+
 /// AC-18 and AC-17 on the notes as they are saved: what quotes a forgotten turn goes, with the
 /// summary and the title, and deleting the meeting leaves the to-do alone.
 #[test]
@@ -1631,7 +1712,15 @@ fn two_meetings_stay_apart() {
         ]
     };
     let items = place.note(&old, lines("old", &first));
-    let of_new = place.note(&new, lines("new", &second));
+    // A line that quotes the other meeting is left out, of both notes of this one: the second ones
+    // would not take the place of the first if they left out more (R-33).
+    let with_lost = |of: &str| {
+        let mut lines = lines(of, &second);
+        let other = "of the other meeting";
+        lines.push(line(Kind::Open, other, Owner::Me, &first[0], "mando"));
+        lines
+    };
+    assert_eq!(place.note(&new, with_lost("new")).len(), 3);
     assert_eq!(
         place.waiting(),
         ["Informe new", "Hotel new", "Informe old", "Hotel old"],
@@ -1639,14 +1728,11 @@ fn two_meetings_stay_apart() {
     );
     let task = place.store.accept(items[1].id, &new_task("To-do")).unwrap();
     assert!(place.store.remove_item(items[2].id).unwrap());
-    let mut lost = line(Kind::Open, "x", Owner::Me, &first[0], "mando");
-    lost.text = "of the other meeting".into();
-    let mut again = lines("new", &second);
-    again.push(lost);
-    let again = place.note(&new, again);
-    assert_eq!(again.len(), of_new.len());
+    place.note(&new, with_lost("newer"));
+    assert_eq!(place.step(&new, Step::Notes).left_out, 1);
     let whole = place.texts(&new);
-    assert_eq!(place.waiting(), ["Informe new", "Hotel new"]);
+    let texts: Vec<_> = whole.iter().map(|(text, _)| &**text).collect();
+    assert_eq!(texts, ["Resumen newer", "Informe newer", "Hotel newer"]);
 
     assert_eq!(
         place.store.erase(&[first[0].id]).unwrap(),
@@ -1657,7 +1743,7 @@ fn two_meetings_stay_apart() {
     assert!(!place.step(&new, Step::Notes).from_older_words);
     place.store.delete(&old, 9).unwrap();
     assert_eq!(place.texts(&new), whole);
-    assert_eq!(place.waiting(), ["Informe new", "Hotel new"]);
+    assert_eq!(place.waiting(), ["Informe newer", "Hotel newer"]);
 }
 
 /// AC-21: the setting of when it was recorded comes back as it was, with the service it named,
