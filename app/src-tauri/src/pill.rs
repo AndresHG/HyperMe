@@ -1511,8 +1511,9 @@ pub fn draft_rebuilt(old: &CommandView, mut new: CommandView, applied: bool) -> 
 }
 
 /// What a Draft whose write has finished does (spec 577 R-7c, R-7d, R-7e): shown, or parked
-/// when a dictation runs or another card or the sheet holds the panel (anything but the Draft's
-/// own "Writing a draft…" state, `own_writing_shown`). A parked one is marked restored, so it
+/// when a dictation runs, or another card, the sheet or a cancelled dictation's Undo (#1583) holds
+/// the panel (anything but the Draft's own "Writing a draft…" state, `own_writing_shown`). A
+/// parked one is marked restored, so it
 /// holds no keys when it shows: it appeared while the owner was doing something else.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1530,7 +1531,7 @@ pub fn on_ready(
     kind: Option<&str>,
     own_writing_shown: bool,
 ) -> Ready {
-    let taken = matches!(kind, Some("sheet" | "card")) && !own_writing_shown;
+    let taken = matches!(kind, Some("sheet" | "card" | "undo")) && !own_writing_shown;
     match view.draft.as_mut() {
         Some(draft) if busy || taken => {
             draft.restored = true;
@@ -1620,7 +1621,8 @@ pub fn panel_freed(
     notice: bool,
     held: bool,
 ) -> Option<Freed> {
-    let rises = held && held_may_rise(None, parked);
+    // During a dictation a card that rises is refused, so it stays held until the end (#1583).
+    let rises = held && !busy && held_may_rise(None, parked);
     if sheet_ended && rises {
         return Some(Freed::Held);
     }
@@ -1643,13 +1645,14 @@ pub fn held_may_rise(kind: Option<&str>, parked: bool) -> bool {
 }
 
 /// Whether cards that rise on their own wait instead of showing (spec 391 R-53, spec 577 R-8f
-/// as amended): while the quick sheet is open, while a draft panel state shows, and while a
-/// Draft is parked (`parked`), so one never covers the card that parked it.
+/// as amended): while the quick sheet is open, while a draft panel state shows, while a cancelled
+/// dictation can still be undone (#1583), and while a Draft is parked (`parked`), so one never
+/// covers the card that parked it.
 #[cfg(target_os = "macos")]
 pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bool {
     parked
         || match kind {
-            Some("sheet") => true,
+            Some("sheet" | "undo") => true,
             Some("card") => card.is_some_and(Card::sheet_frame),
             _ => false,
         }

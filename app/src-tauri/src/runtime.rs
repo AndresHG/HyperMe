@@ -1408,8 +1408,12 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             Change::Hide => settle(&app),
             // Spec 577 R-7c, A5: a Draft that finished during the dictation, parked behind its
             // own "Writing a draft…" state, takes that state's place once the dictation is over.
+            // So does a card that was held when the dictation began (#1583), unless a command's own
+            // card is on its way.
             Change::Keep if status == Status::Idle => {
-                after_kept_panel(&app);
+                if !after_kept_panel(&app) && lock(&app).to_come == 0 {
+                    rise_held_when_free(&app);
+                }
             }
             Change::Keep => {}
             // Spec 391, R-48: Hyper draws the dictation; the panel empties as when the recording
@@ -2078,13 +2082,14 @@ fn rise_held(app: &AppHandle) {
     }
 }
 
-/// Held cards rise ([`rise_held`]) only on a free panel: empty or at rest, with no Draft parked
-/// (spec 577 R-8f), so one never covers the card that parked a Draft and none is lost while it
-/// waits.
+/// Held cards rise ([`rise_held`]) only on a free panel: empty or at rest, with no dictation, which
+/// would refuse them (#1583), and no Draft parked (spec 577 R-8f), so one never covers the card
+/// that parked a Draft and none is lost while it waits.
 fn rise_held_when_free(app: &AppHandle) {
     let free = {
         let shared = lock(app);
-        pill::held_may_rise(shared.view.as_ref().map(|v| v.kind), draft_parked(&shared))
+        let kind = shared.view.as_ref().map(|v| v.kind);
+        !shared.busy && pill::held_may_rise(kind, draft_parked(&shared))
     };
     if free {
         rise_held(app);
@@ -5626,13 +5631,22 @@ pub fn pill_clicked(app: AppHandle) {
         crate::settings::open(&app, "general");
         return;
     }
+    if let Some(id) = undo {
+        // #1583: the dictation given back runs from here, so what waited for the notice does not
+        // rise before it. The engine always ends an Undo with Idle, which clears `busy`.
+        {
+            let mut shared = lock(&app);
+            if events.is_some_and(|events| events.try_send(Event::Undo(id)).is_ok()) {
+                shared.dictations += u64::from(!shared.busy);
+                shared.busy = true;
+            }
+        }
+        settle_when(&app, |shared| shared.view.as_ref().is_some_and(|v| v.undo == Some(id)));
+        return;
+    }
     settle(&app);
-    let asked = match undo {
-        Some(id) => Some(Event::Undo(id)),
-        None => retry.then_some(Event::Retry(None)),
-    };
-    if let (Some(event), Some(events)) = (asked, events) {
-        let _ = events.try_send(event);
+    if let Some(events) = events.filter(|_| retry) {
+        let _ = events.try_send(Event::Retry(None));
     }
 }
 

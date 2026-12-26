@@ -1618,7 +1618,7 @@ mod tests {
         assert!(sent < busy && busy < closed);
         assert_eq!(undo[..closed].matches("lock(&app)").count(), 1);
         assert!(undo[closed..].contains("v.undo == Some(id)"));
-        assert!(body(runtime, "fn rise_held_when_free(").contains("!shared.busy\n"));
+        assert!(body(runtime, "fn rise_held_when_free(").contains("!shared.busy &&"));
         let idle = &runtime[runtime
             .find("Change::Keep if status == Status::Idle =>")
             .expect("the Keep branch at Idle")..];
