@@ -127,6 +127,10 @@
   .allday .account { flex: none; font-size: var(--text-caption); }
   /* Outlined, as a timed task's chip in the grid (#1363). */
   .todo :global(.task) { box-sizing: border-box; min-width: 0; min-height: 20px; padding: 0 var(--space-1); font-size: var(--text-callout); border: 1px solid var(--color-separator); border-radius: var(--radius-small); }
+  /* In the narrowest days: room for a letter and the whole "…". */
+  @media (max-width: 899px) {
+    .todo :global(.task) { padding-right: 0; }
+  }
   .todo :global(.task.sel) { border-color: var(--color-accent); }
   /* The row's gap and its text's height live on its line and text (#1029); keep the week's 4 and
      its 20-point rows. */
