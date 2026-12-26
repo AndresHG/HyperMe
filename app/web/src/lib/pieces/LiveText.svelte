@@ -39,6 +39,11 @@
         note = live.note;
         await tick();
         if (follows && box) box.scrollTop = box.scrollHeight;
+      } else {
+        // Not recorded any more: its words go now, not when the page hears of it.
+        settled = [];
+        changing = [];
+        note = '';
       }
       if (!left) timer = setTimeout(ask, EACH);
     }

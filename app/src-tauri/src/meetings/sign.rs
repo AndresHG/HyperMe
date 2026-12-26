@@ -196,8 +196,14 @@ fn show(app: &AppHandle) -> Option<SignSeen> {
         state.held.seen(shown.as_ref(), now(), asks);
         state.held.asking = macos_asks();
         if let Some(live) = live {
-            live.sign(state.held.is_open());
-            state.held.words = live.words();
+            let open = state.held.is_open();
+            live.sign(open);
+            // Kept no longer than they show (L-4).
+            state.held.words = if open {
+                live.words()
+            } else {
+                Default::default()
+            };
         }
         let sign = sign(shown.as_ref(), &state.held, now());
         let acts = |sign: &Option<Sign>| sign.as_ref().map(|sign| sign.acts.clone());

@@ -265,6 +265,27 @@ async fn nothing_said_after_the_hang_up_shows() {
     assert!(call.live.state().lines.is_empty());
 }
 
+/// L-6: a side that has kept up for a minute is not read again from before that; but a hold may take
+/// away words that began earlier and had not settled, and Keep going reads those from their start.
+#[tokio::test(start_paused = true)]
+async fn a_long_sentence_is_whole_after_a_hold() {
+    let reader = FakeReader::default();
+    let mut call = Call::new("long", reader.live());
+    let long = reader.learn("And one more thing").unwrap();
+    call.records(long, QUIET, 3_000);
+    let whole = [line(Side::Me, 0, "hearing: And one more thing")];
+    assert_eq!(call.page(KEPT_UP * 2 + SOON).await, whole);
+    let sure = || call.live.reach(Side::Me).sure.load(Ordering::Relaxed);
+    assert_eq!(sure(), 48_000);
+
+    call.files.hold(Duration::from_millis(2_900)).unwrap();
+    call.live.recorded(Some(&shown(Meeting::Closing)));
+    assert_eq!(call.page(SOON).await, []);
+    call.files.join_hold().unwrap();
+    call.live.recorded(Some(&shown(Meeting::Recording)));
+    assert_eq!(call.page(SOON).await, whole);
+}
+
 /// L-7: words that may change give their place to the next ones of their side, and to a settled
 /// line, which may settle after a later one of the other side.
 #[test]
@@ -315,6 +336,49 @@ async fn a_side_that_fails_is_opened_again() {
     reader.reads(Reads::NoModel);
     call.page(SOON).await;
     assert_eq!((call.note(), call.open()), (NO_MODEL, 0));
+}
+
+/// A recognizer that cannot say at first whether it has the language.
+struct Busy(FakeReader, AtomicUsize);
+
+impl MeetingReader for Busy {
+    fn provider(&self) -> &str {
+        self.0.provider()
+    }
+    fn model(&self) -> &str {
+        self.0.model()
+    }
+    async fn ready(&self, language: &str) -> Result<bool, Error> {
+        if self.1.fetch_add(1, Ordering::Relaxed) == 0 {
+            return Err(Error {
+                kind: ErrorKind::Other,
+                message: String::new(),
+            });
+        }
+        self.0.ready(language).await
+    }
+    async fn read(
+        &self,
+        language: &str,
+        sound: Pieces,
+        on_heard: &mut (dyn FnMut(Heard) + Send),
+    ) -> Result<(), Error> {
+        self.0.read(language, sound, on_heard).await
+    }
+}
+
+/// L-8: a recognizer that cannot be asked is asked again, with live text left open.
+#[tokio::test(start_paused = true)]
+async fn a_recognizer_that_does_not_answer_is_asked_again() {
+    let reader = FakeReader::default();
+    let first = reader.learn("Hello").unwrap();
+    let mut call = Call::new("busy", Busy(reader.live(), AtomicUsize::new(0)));
+    call.records(first, QUIET, 1_000);
+    call.records(QUIET, QUIET, 1_000);
+    assert_eq!(call.page(SOON).await, []);
+    assert_eq!(call.note(), STOPPED);
+    let all = call.page(AGAIN.0).await;
+    assert_eq!(all, [line(Side::Me, 0, "live: Hello")]);
 }
 
 /// A recognizer that takes no sound and says nothing.

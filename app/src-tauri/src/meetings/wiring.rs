@@ -13,7 +13,7 @@ use hyperme_core::meeting::{Hearing, Left};
 use hyperme_core::meeting_keep::delete_old_sound;
 use hyperme_core::meeting_recorder::{Input, MeetingCapture, Recorder, Told};
 use hyperme_core::meeting_steps::{Pieces, Steps, StepsHost};
-use hyperme_core::meeting_store::{MeetingId, TurnSide};
+use hyperme_core::meeting_store::{MeetingId, MeetingStore, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::meeting_capture::Dictating;
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
@@ -315,7 +315,7 @@ mod tests {
     use hyperme_core::meeting_recorder::Ended;
     use hyperme_core::meeting_steps::Pressed;
     use hyperme_core::meeting_store::{
-        Had, MeetingCleanup, MeetingStore, NewMeeting, ReadSide, Sound, StartedBy, Step, StepState,
+        Had, MeetingCleanup, NewMeeting, ReadSide, Sound, StartedBy, Step, StepState,
     };
     use tauri::Listener;
 

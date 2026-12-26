@@ -141,15 +141,18 @@ impl State {
         }
     }
 
-    /// Takes away what is said after the end of a side's sound, and all that could still change.
-    fn cut(&mut self, side: Side, end_ms: i64) {
-        let before = self.lines.len();
-        self.lines
-            .retain(|line| line.side != side || line.end_ms <= end_ms);
-        self.changing.retain(|line| line.side != side);
-        if self.lines.len() != before {
+    /// Takes away what is said after the end of a side's sound, and all that could still change. It
+    /// gives where the first of those began, to read it again if the call goes on.
+    fn cut(&mut self, side: Side, end_ms: i64) -> Option<i64> {
+        let settled = self
+            .lines
+            .extract_if(.., |line| line.side == side && line.end_ms > end_ms);
+        let settled: Vec<i64> = settled.map(|line| line.start_ms).collect();
+        if !settled.is_empty() {
             self.epoch = self.epoch.wrapping_add(1);
         }
+        let changing = self.changing.extract_if(.., |line| line.side == side);
+        changing.map(|line| line.start_ms).chain(settled).min()
     }
 
     /// The sample to read a side from, which is `sure` up to there: no word is lost (L-6).
@@ -415,10 +418,10 @@ impl<R: MeetingReader> LiveText<R> {
         }
         state.recording = now;
         for (side, end) in ends {
-            state.cut(side, millis(end));
+            let first = state.cut(side, millis(end)).map_or(end, samples);
             let reach = self.reach(side);
             reach.given.fetch_min(end, Ordering::Relaxed);
-            reach.sure.fetch_min(end, Ordering::Relaxed);
+            reach.sure.fetch_min(end.min(first), Ordering::Relaxed);
             reach.behind.store(false, Ordering::Relaxed);
         }
         drop(state);
@@ -454,19 +457,27 @@ impl<R: MeetingReader> LiveText<R> {
             sleep(AFTER_CLICK).await;
         }
         let language = (self.language)(&now.id).unwrap_or_default();
-        let can = ready(&self.reader, &language).await;
-        {
-            let mut state = self.state();
-            state.no_model = can == Ok(false);
-            // Tried again when it is opened again.
-            state.fails = if can.is_err() {
-                now.sides.clone()
-            } else {
-                vec![]
-            };
-        }
-        self.changed.send_replace(());
-        if can == Ok(true) {
+        let (mut wait, longest) = AGAIN;
+        let there = loop {
+            let can = ready(&self.reader, &language).await;
+            {
+                let mut state = self.state();
+                state.no_model = can == Ok(false);
+                state.fails = if can.is_err() {
+                    now.sides.clone()
+                } else {
+                    vec![]
+                };
+            }
+            self.changed.send_replace(());
+            if let Ok(there) = can {
+                break there;
+            }
+            sleep(wait).await;
+            wait = (wait * 2).min(longest);
+        };
+        // With no model it is tried again when it is opened again.
+        if there {
             let language = &*language;
             let side = |n: usize| async move {
                 if let Some(side) = now.sides.get(n) {

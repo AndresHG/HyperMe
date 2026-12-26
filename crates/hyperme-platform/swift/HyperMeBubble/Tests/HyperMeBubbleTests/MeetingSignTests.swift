@@ -112,6 +112,12 @@ final class MeetingSignTests: XCTestCase {
         XCTAssertEqual(sign.draw(open), size)
         sign.say("Me: late words")
         XCTAssertTrue(fields(sign.view).contains { $0.stringValue == open.text })
+        open.text = ""
+        open.live = "Me: yes"
+        _ = sign.draw(open)
+        sign.hide()
+        XCTAssertFalse(fields(sign.view).contains { $0.stringValue == "Me: yes" })
+        XCTAssertNil(sign.view.accessibilityValue())
     }
 
     /// L-10: what the sign may hold at most (`words` in meeting_live.rs) fits in the box, so the newest

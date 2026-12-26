@@ -196,6 +196,10 @@ final class SignController {
 
     func hide() {
         panel.orderOut(nil)
+        // What people said goes with it.
+        model = nil
+        text.stringValue = ""
+        view.setAccessibilityValue(nil)
     }
 
     /// Whether some of it can be seen now: macOS's own answer, which is no when it is not on a
