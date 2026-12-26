@@ -68,7 +68,7 @@ Nothing here has run yet: each starts a hosted Mac. In this order, a red one fix
 | Order | Check | Proves |
 | --- | --- | --- |
 | 1 | `deep_draft_stop_gives_the_quick_draft_back` | AC-62, AC-46 |
-| 2 | `deep_draft_esc_key_stops` | AC-46 with a real Esc, and a second Esc drops nothing |
+| 2 | `live::deep_draft_esc_key_stops` (`live.yml`) | AC-46 with a real Esc, and a second Esc drops nothing |
 | 3 | `deep_draft_says_why_it_failed` | AC-49, AC-62: sign-in, limit, budget, turns |
 | 4 | `deep_draft_no_reply_needed` | AC-61 |
 | 5 | `deep_draft_survives_a_dictation` | AC-63 |
@@ -248,6 +248,9 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   came or went during a dictation took that dictation's Esc, which could stop the run and paste the words he cancelled; and words spoken for a
   question that ended meanwhile went nowhere. Two hosted checks more: `deep_ask_during_a_dictation_leaves_its_esc` and
   `deep_ask_over_while_answered_by_voice_copies_the_words`.
+- **The five checks that press a real Esc are live checks [26 Dec]:** `deep_draft_esc_key_stops`, the two
+  `deep_draft_esc_after_…`, `deep_ask_esc_key_answers_only_the_ask` and `deep_ask_during_a_dictation_leaves_its_esc`. The end to end
+  run's copy of the app holds no keys (#845), so three were red there and two passed though no Esc came.
 - **Its verifier [23 Dec]:** no AC failed; AC-34 and AC-75 wait for the live check, AC-51a for a person. It named two faults that no check would
   see, now watched by `deep_ask_answered_by_voice` and `deep_ask_lets_go_of_the_keyboard`, and by a real click back in `live::ask_card_keys`.
   The whole workspace's tests passed on it (2,966).

@@ -1027,6 +1027,166 @@ ask_keys_verdict() {
   return "$bad"
 }
 
+# Spec 507: a real Esc and a deep task's cards (run 2i). Each check below runs with the fixture in front
+# and prints why it failed. An Esc that never came must not pass, so each first sees that this copy
+# holds the card's Esc (card_holds_esc), and real_esc_verdict counts the ones the fixture got.
+# card_holds_esc: the card's hint shows, with its Esc. A copy that holds no keys says "Keys need
+# Accessibility", and a card that let them go hides it (DraftPanel.svelte) or, for a question, names no Esc.
+card_holds_esc() {
+  [ "$(js pill "const h = document.querySelector('#draft-panel .hint.shown'); return !!h && h.textContent.includes('esc ')")" = true ]
+}
+real_esc() { "$gesture" key escape hid; }
+# deep_running_with_esc: deep_running, whose card then holds Esc. Prints why not.
+deep_running_with_esc() {
+  local why
+  why=$(deep_running)
+  if [ -z "$why" ] && ! until_n 5 card_holds_esc; then why="the running card holds no Esc, so this proves nothing: $(pill_text)"; fi
+  echo "$why"
+}
+# esc_left_the_run: two seconds after an Esc meant for the app in front the run lives. Prints why not.
+esc_left_the_run() {
+  sleep 2
+  if deep_quiet || ! pill_button "Stop"; then echo "Esc stopped the run: $(pill_text)"; fi
+}
+
+# AC-46: a real Esc stops the run; a second one leaves the quick draft that came back.
+deep_draft_esc_key_stops() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_running_with_esc)
+  if [ -z "$why" ]; then
+    if ! real_esc; then
+      why="the gesture helper pressed no Esc"
+    elif ! until_n 5 deep_back; then
+      why="the quick draft is not back after Esc: $(pill_text)"
+    else
+      real_esc || why="the gesture helper pressed no second Esc"
+      sleep 1
+      deep_back || why="${why:-a second Esc took the quick draft: $(pill_text)}"
+    fi
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  echo "$why"
+}
+
+# R-45: after a dictation the running card, which stayed on the pill, holds no keys: a real Esc, meant
+# for the app he is in, does not stop the run. (One that left the pill and came back is held by
+# deep_draft_esc_after_another_card_leaves_the_run.)
+deep_draft_esc_after_a_dictation_leaves_the_run() {
+  local why mark was
+  mark=$(record_count)
+  why=$(deep_running_with_esc)
+  if [ -z "$why" ]; then
+    was=$(newest_done)
+    if ! press || ! until_n 60 newer_done "${was:-0}" || ! until_n 20 not_dictating || ! until_n 20 pill_button "Stop"; then
+      why="no running card after a dictation: $(pill_text)"
+    elif ! real_esc; then
+      why="the gesture helper pressed no Esc"
+    else
+      why=$(esc_left_the_run)
+    fi
+    press_pill "Stop"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  echo "$why"
+}
+
+# R-45: another card takes the running card's place, and closing it brings the running card back,
+# which holds no keys: a real Esc does not stop the run.
+deep_draft_esc_after_another_card_leaves_the_run() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_running_with_esc)
+  if [ -z "$why" ]; then
+    invoke park sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
+    answer park > /dev/null
+    until_n 10 pill_no_stop || why="the question's card did not take the running card's place: $(pill_text)"
+  fi
+  if [ -z "$why" ]; then
+    clear_pill
+    if ! until_n 10 pill_button "Stop"; then
+      why="the running card did not come back: $(pill_text)"
+    elif ! real_esc; then
+      why="the gesture helper pressed no Esc"
+    else
+      why=$(esc_left_the_run)
+    fi
+    press_pill "Stop"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  echo "$why"
+}
+
+# R-20, R-27a: a real Esc, before any click, refuses the ask and leaves the run going; a second
+# one is meant for the app in front.
+deep_ask_esc_key_answers_only_the_ask() {
+  local why mark
+  mark=$(record_count)
+  rm -f "$(deep_agent)/told"
+  why=$(deep_run "$(jq -cn --argjson calls "$(looks '{"query":"slide sizes"}')" --argjson late "$deep_late" '[{calls: $calls}, $late]')")
+  why="${why:-$(ask_up "slide sizes")}"
+  if [ -z "$why" ] && ! until_n 5 card_holds_esc; then why="the question card holds no Esc, so this proves nothing: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    sleep 1
+    if ! real_esc; then
+      why="the gesture helper pressed no Esc"
+    elif ! until_n 5 deep_told_has 1 '["mcp__own__look",false,'; then
+      why="Esc did not refuse the ask: $(deep_told 1)"
+    elif ! until_n 5 ask_gone; then
+      why="the ask stayed after its answer: $(pill_text)"
+    else
+      real_esc || why="the gesture helper pressed no second Esc"
+      sleep 1
+      if deep_quiet || ! pill_button "Stop"; then why="${why:-Esc stopped the run: $(pill_text)}"; fi
+    fi
+  fi
+  ask_ends "$why" "$mark"
+}
+
+# R-20, R-31a: the agent asks while the user dictates into another app. The Esc is the dictation's: it
+# cancels that and nothing else, and the ask shows once it is over.
+deep_ask_during_a_dictation_leaves_its_esc() {
+  local why mark was
+  mark=$(record_count)
+  was=$(newest_done)
+  rm -f "$(deep_agent)/told"
+  why=$(deep_run_begins "$(jq -cn --argjson calls "$(looks '{"query":"slide sizes"}')" --argjson reply "$deep_reply" '[{wait_ms: 4000, calls: $calls}, $reply]')")
+  if [ -z "$why" ]; then
+    why=$(deep_hold)
+    if [ -z "$why" ] && ! until_fast 30 dictating; then why="no dictation 3 s after the press"; fi
+    # Past the four seconds, and some of the card's own, so the ask is there and not on the screen.
+    sleep 6
+    if [ -z "$why" ] && ! dictating; then why="not measured: the dictation ended before the Esc"; fi
+    if ! ask_gone; then why="${why:-the ask came over the dictation}"; fi
+    if [ -z "$why" ] && ! real_esc; then why="the gesture helper pressed no Esc"; fi
+    # The key is held for 10 s: a dictation that its end stopped, and not the Esc, is written below.
+    if [ -z "$why" ] && ! until_n 6 not_dictating; then why="Esc did not cancel the dictation"; fi
+    if deep_quiet; then why="${why:-Esc stopped the run}"; fi
+    if [ -n "$(deep_told 1)" ]; then why="${why:-Esc answered the ask: $(deep_told 1)}"; fi
+  fi
+  why="${why:-$(ask_up "slide sizes")}"
+  if [ -z "$why" ]; then
+    if newer_done "${was:-0}"; then why="the cancelled dictation was written"; fi
+    # The ask that comes after it does hold Esc.
+    until_n 5 card_holds_esc || why="${why:-the question card holds no Esc, so this proves nothing: $(pill_text)}"
+    sleep 1
+    press_pill "Refuse"
+    until_n 10 deep_told_has 1 '["mcp__own__look",false,' || why="${why:-Refuse did not answer it: $(deep_told 1)}"
+  fi
+  ask_ends "$why" "$mark"
+}
+
+# real_esc_verdict <folder>: one of the checks above, by what run 2i kept of it: `ran`, why.txt (what
+# it printed) and keys.txt (each key the fixture received meanwhile). In each, exactly one Esc is the
+# app in front's: none means that it never came or that the card took it.
+real_esc_verdict() {
+  local got
+  if ! [ -e "$1/ran" ]; then echo "the check did not run: $(cat "$1/../why.txt" 2> /dev/null)"; return 1; fi
+  if [ -s "$1/why.txt" ] && grep -q . "$1/why.txt"; then cat "$1/why.txt"; return 1; fi
+  got=$(grep -cx 'keydown code=53' "$1/keys.txt" 2> /dev/null || true)
+  if [ "$got" != 1 ]; then echo "the app in front received '$got' Esc, not 1"; return 1; fi
+}
+
 # panel_shortcut_held_verdict <ask-box folder>: #1493: a real ⌥Space over the fixture opens the panel
 # and a second one closes it, with a caret in its field (held-caret) and with text selected there
 # (held-selection) or the caret in its password field (held-secure), and closes one a click on Hyper

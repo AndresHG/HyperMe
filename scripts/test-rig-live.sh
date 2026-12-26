@@ -1265,6 +1265,11 @@ good_folder() {
       cp "$d/told-answered.txt" "$d/told-after.txt"
       echo '["mcp__own__look",true,"ran with {}"]' >> "$d/told-after.txt"
       ;;
+    esc)
+      : > "$d/ran"
+      echo > "$d/why.txt"
+      printf 'keydown code=9\nkeydown code=53\n' > "$d/keys.txt"
+      ;;
     focus)
       for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
       echo yes > "$d/gone"
@@ -1363,6 +1368,35 @@ s5_case 1 "507 AC-75: an A that did not allow is red" asks ask_keys_verdict 'cp 
 s5_case 1 "507 AC-75: a fixture not key after the ask is red" asks ask_keys_verdict 's5_state 1 0 0,0 9 > after.state'
 s5_case 1 "507 AC-34: a card that kept the keyboard after a click elsewhere is red" asks ask_keys_verdict 'cp told-after.txt told-left.txt'
 s5_case 1 "507 AC-34: a letter the card took after a click elsewhere is red" asks ask_keys_verdict 's5_state 1 1 0,0 7 > left.state'
+
+s5_case 0 "507 R-45: one Esc in the fixture and nothing said is ok" esc real_esc_verdict
+s5_case 1 "507 R-45: no Esc in the fixture is red, whatever the check saw" esc real_esc_verdict "echo 'keydown code=9' > keys.txt"
+s5_case 1 "507 AC-46: an Esc the card should have taken is red" esc real_esc_verdict "echo 'keydown code=53' >> keys.txt"
+s5_case 1 "507 R-45: no log of the fixture's keys is red" esc real_esc_verdict 'rm keys.txt'
+s5_case 1 "507 AC-46: what the check said is red" esc real_esc_verdict 'echo "Esc stopped the run" > why.txt'
+s5_case 1 "507 AC-46: a check that did not run is red" esc real_esc_verdict 'rm ran'
+# With a card that holds no Esc, as in a copy without the keys switch, each check says so and presses none.
+esc_needs_keys() {
+  local c said
+  for c in deep_draft_esc_key_stops deep_draft_esc_after_a_dictation_leaves_the_run \
+    deep_draft_esc_after_another_card_leaves_the_run deep_ask_esc_key_answers_only_the_ask; do
+    rm -f "$scratch/esc-pressed"
+    said=$(
+      until_n() { shift; "$@"; }
+      deep_running() { :; }
+      deep_run() { :; }
+      ask_up() { :; }
+      record_count() { echo 0; }
+      deep_agent() { echo "$scratch"; }
+      pill_text() { echo "Keys need Accessibility"; }
+      js() { echo false; }
+      real_esc() { : > "$scratch/esc-pressed"; }
+      "$c"
+    )
+    if [[ "$said" != *"holds no Esc"* ]] || [ -e "$scratch/esc-pressed" ]; then echo "$c: $said"; return 1; fi
+  done
+}
+expect 0 "507 R-45: a copy that holds no keys is red in each check of a real Esc" esc_needs_keys
 
 s5_case 0 "5.4: a letter reaches the fixture, the panel says Click to choose, a ↓ after it reaches the fixture" release panel_keys_release_verdict
 s5_case 3 "5.4: no panel opened is not measured" release panel_keys_release_verdict 'rm opened.jsonl'
@@ -1833,6 +1867,7 @@ verdict_for() {
     a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
     ask_card_keys) echo ask_keys_verdict ;;
+    deep_draft_esc_* | deep_ask_esc_* | deep_ask_during_a_dictation_leaves_its_esc) echo real_esc_verdict ;;
     ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;

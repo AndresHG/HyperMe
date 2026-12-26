@@ -1933,7 +1933,8 @@ report_check ending_pastes_nothing ending_pastes_nothing_verdict "$ending" "$cle
 # --- Run 2i: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
 
 # A start of its own: Gmail's stand-in with one mail, the stand-in for Claude Code, the fixture in
-# front. A deep draft asks one question (several answers) and then for a tool nobody listed.
+# front. A deep draft asks one question (several answers) and then for a tool nobody listed. Then a real
+# Esc on a running card and on a question's (AC-46, R-20, R-27a, R-31a, R-45), each with a folder of its own.
 ask_keys="$work/ask-keys"
 data_dir="$work/ask-keys/data"
 mkdir -p "$ask_keys" "$work/deep"
@@ -1971,6 +1972,18 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     # shellcheck disable=SC2086 # the title's "x y"
     "$gesture" click $at
     if until_n 5 ask_held; then echo yes > "$ask_keys/$1"; else echo "a click at $at" > "$ask_keys/$1"; fi
+  }
+  # esc_check <check>: it, with the fixture in front, and what the fixture received meanwhile.
+  esc_check() {
+    local d="$ask_keys/$1" from
+    mkdir -p "$d"
+    front
+    from=$(wc -l < "$flog")
+    "$1" > "$d/why.txt"
+    sleep 0.5
+    if [ -r "$flog" ]; then tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/keys.txt" || true; fi
+    : > "$d/ran"
+    deep_clear
   }
   if ! deep_on || ! deep_checked; then
     echo "the deep task could not be set up: $(tail -3 "$work/deep/contract.txt" 2> /dev/null)" > "$ask_keys/why.txt"
@@ -2015,6 +2028,11 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
       until_n 20 deep_landed || say "#   run 2i: no deep draft after the asks: $(pill_text)"
     fi
     deep_clear
+    esc_check deep_draft_esc_key_stops
+    esc_check deep_draft_esc_after_a_dictation_leaves_the_run
+    esc_check deep_draft_esc_after_another_card_leaves_the_run
+    esc_check deep_ask_esc_key_answers_only_the_ask
+    esc_check deep_ask_during_a_dictation_leaves_its_esc
   fi
   stop
 else
@@ -2023,6 +2041,11 @@ else
 fi
 data_dir=""
 report_check ask_card_keys ask_keys_verdict "$ask_keys"
+report_check deep_draft_esc_key_stops real_esc_verdict "$ask_keys/deep_draft_esc_key_stops"
+report_check deep_draft_esc_after_a_dictation_leaves_the_run real_esc_verdict "$ask_keys/deep_draft_esc_after_a_dictation_leaves_the_run"
+report_check deep_draft_esc_after_another_card_leaves_the_run real_esc_verdict "$ask_keys/deep_draft_esc_after_another_card_leaves_the_run"
+report_check deep_ask_esc_key_answers_only_the_ask real_esc_verdict "$ask_keys/deep_ask_esc_key_answers_only_the_ask"
+report_check deep_ask_during_a_dictation_leaves_its_esc real_esc_verdict "$ask_keys/deep_ask_during_a_dictation_leaves_its_esc"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 

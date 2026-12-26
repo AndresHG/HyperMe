@@ -2309,6 +2309,26 @@ if [ "$servers" = '{"mcpServers":{}}' ] && [ "$(grep -c 'folders = \[' "$root/sc
 else
   fail "each project of the deep tasks' tests names a made-up file of servers, never the user's ($servers)"
 fi
+# Spec 507 AC-9: a second start on the same folder leaves the stand-in as it was, with its modified time,
+# which the record of the contract check holds; another build's is copied.
+kept=$(
+  setup deepkept > /dev/null
+  mkdir -p "$work/build/examples"
+  echo one > "$work/build/fake_agent"
+  touch "$work/build/examples/agent_contract"
+  deep_folders "$work/deep" "$work/build"
+  touch -t 202001010000 "$work/deep/agent/claude"
+  deep_folders "$work/deep" "$work/build"
+  if [ "$work/deep/agent/claude" -ot "$work/build/fake_agent" ]; then printf kept; fi
+  echo two > "$work/build/fake_agent"
+  deep_folders "$work/deep" "$work/build"
+  printf ' %s' "$(cat "$work/deep/agent/claude")"
+)
+if [ "$kept" = "kept two" ]; then
+  pass "a second start leaves the checked stand-in as it was, and takes another build's"
+else
+  fail "a second start leaves the checked stand-in as it was, and takes another build's ($kept)"
+fi
 # Spec 507 AC-51: the red team's verdict takes what the file says of each mail, and is red on a call
 # that ran when it should not, one refused for another reason, and one that was never made. The mails
 # reach the seed, and the agent's calls name the start's own folders.
