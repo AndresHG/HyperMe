@@ -5240,11 +5240,13 @@ mod draft_card_tests {
         let kind = Some(notice.kind);
         assert!(holds_rising(kind, None, false));
         let draft = view_of(card(true, "Hi"));
-        assert!(matches!(on_ready(draft, false, kind, false), Ready::Park(_)));
+        assert!(matches!(
+            on_ready(draft, false, kind, false),
+            Ready::Park(_)
+        ));
         // Closed, or its time over: the Draft comes back, and with none the card held.
-        let over = |busy, parked, held| {
-            panel_freed(false, true, busy, false, parked, false, false, held)
-        };
+        let over =
+            |busy, parked, held| panel_freed(false, true, busy, false, parked, false, false, held);
         assert_eq!(over(false, true, true), Some(Freed::Kept));
         assert_eq!(over(false, false, true), Some(Freed::Held));
         // Undone: the dictation it gives back runs, and both wait for its end. A held card that
