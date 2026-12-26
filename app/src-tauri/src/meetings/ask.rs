@@ -9,7 +9,7 @@
 //! A card that leaves the panel in any other way is a no. That is seen by looking at the panel while
 //! the card is up, so that nothing is added to the ways in which cards go, which the dictation uses.
 //!
-//! With the switch off there is no item, no recorder, and so no card.
+//! With Meetings off there is no item, no recorder, and so no card.
 
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -58,7 +58,7 @@ fn state() -> MutexGuard<'static, State> {
 }
 
 /// "Start meeting" after "Open HyperMe", in the menu-bar menu and so in Hyper's right-click menu
-/// too. Only with the switch on.
+/// too. Only with Meetings on.
 pub fn add_item(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
     let (text, on) = start_item(false, false);
     let item = MenuItem::with_id(app, "start-meeting", text, on, None::<&str>)?;
@@ -313,9 +313,9 @@ pub async fn meetings_copy_message(serial: u64) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    /// AC-2 (R-1): the item is made, and the sign gets the app, only behind the switch.
+    /// AC-2 (R-1): the item is made, and the sign gets the app, only with Meetings on.
     #[test]
-    fn the_switch_guards_the_item_and_the_sign() {
+    fn no_item_and_no_sign_with_meetings_off() {
         let main: String = include_str!("../main.rs").split_whitespace().collect();
         assert_eq!(main.matches("meetings::ask::").count(), 1);
         assert!(main.contains("ifmeetings::on()&&letErr(e)=meetings::ask::add_item("));

@@ -72,7 +72,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   (migration 19; the open question of Stop and delete, `asked_delete`, is 20) with the sound beside it. A step saves only if the meeting has not changed since it began.
   A deletion writes the id in `meeting_gone` first; from then on the meeting is not read, shown or worked on, and a launch finishes what failed.
 - `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
-  Off for users: it shows only with `HYPERME_MEETINGS=1`, and without it nothing opens, starts or is deleted.
+  On for everybody with macOS 26 or later (`meetings::on`). On an older one nothing opens, starts or is deleted, and Settings says why.
 - `app/web/src/home/FromMeetings.svelte`: "From your meetings", the user's open items that wait, under the to-dos in Home. Each item is
   `lib/pieces/MeetingItem.svelte`, the same as on the meeting's page. In the quick panel they are one line (`panel_todo.rs`, `FROM_MEETINGS`).
 - `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` gives the real streams, and

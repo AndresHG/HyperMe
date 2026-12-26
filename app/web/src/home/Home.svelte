@@ -168,7 +168,7 @@
           <Calendar />
         {/await}
       {:else if route.id === 'meetings'}
-        <!-- Spec 1293: its own chunk; listed only with HYPERME_MEETINGS=1 (home.rs `sections`). -->
+        <!-- Spec 1293: its own chunk; listed only where the Mac can have meetings (home.rs `sections`). -->
         {#await import('./Meetings.svelte') then { default: Meetings }}
           <Meetings id={route.block} />
         {/await}

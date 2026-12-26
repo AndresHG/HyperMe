@@ -19,7 +19,7 @@
 # (e2e_verdict, below).
 tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dictation_traces_the_microphone_kind a_dictation_traces_the_press_wait a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1502, AC-5: with Meetings off, as in this start, Settings has nothing of it.
-tests="$tests meetings_off_has_no_settings"
+tests="$tests a_normal_start_has_meetings"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
 # Rule 976 (#1150, #1151): History's correction box fits its text (#1050), and the "⋯" menus stay
@@ -1738,23 +1738,23 @@ a_setting_reaches_the_config() {
   fi
   gone_home
 }
-# #1502, AC-5: HYPERME_MEETINGS is empty in this start: the app answers that there is nothing to
-# set, and Settings, once it is up, has neither the page nor its link.
-meetings_off_has_no_settings() {
-  local said shown
+# Spec 1293 (R-1, R-49): a start with nothing set has Meetings in Home and in Settings, and by itself it makes no meeting and leaves no sound. That a card opens nothing before a yes
+# is meeting_needs_a_yes, whose start sets nothing either.
+a_normal_start_has_meetings() {
+  local said made why=""
   if ! home_is_open; then open_home home; fi
-  until_n 10 privacy_selects
-  invoke meet_off meetings_settings '{}'
-  said=$(answer meet_off)
-  shown=$(js home "return !document.querySelector('.settings nav a[href=\"#privacy\"]') ? 'no Settings'
-    : document.querySelector('#meetings, .settings nav a[href=\"#meetings\"]') ? 'Meetings' : 'nothing'")
-  if [ "$said" = '{"ok":null}' ] && [ "$shown" = nothing ]; then
-    ok "meetings_off_has_no_settings"
-  else
-    not_ok "meetings_off_has_no_settings" "the app answered '$said'; Settings shows: $shown"
-  fi
+  if ! until_n 10 meetings_listed; then why="Home does not list Meetings"; fi
+  until_n 10 settings_place meetings "!!document.querySelector('#meetings select')" || why="${why:-Settings has no Meetings}"
+  invoke meet_on meetings_settings '{}'
+  said=$(answer meet_on | jq -r '.ok.too_old' 2> /dev/null)
+  if [ "$said" != false ]; then why="${why:-the app says that the Mac is too old: '$said'}"; fi
+  made=$(task_db "SELECT count(*) FROM meeting")
+  if [ "$made" != 0 ]; then why="${why:-there are '$made' meetings that nobody asked for}"; fi
+  if [ -n "$(meet_files)" ] && [ "$(meet_files)" != 0 ]; then why="${why:-there is sound on the disk}"; fi
+  report a_normal_start_has_meetings "$why"
   gone_home
 }
+meetings_listed() { [ "$(js home "return !!document.querySelector('#sections a[href=\"#meetings\"]')")" = true ]; }
 
 # M-9 of docs/results/0-3-1-hands-on-steps.md, typed in the quick sheet's box: a question after
 # the name is asked in Chat without the name, in the store and on the page; the answer is the
@@ -2316,8 +2316,7 @@ not_updated() { [ "$(installed_version)" = "$1" ] && [ "$(installed_pids)" = "$p
 end_meeting() { invoke meet_end meetings_stop "{\"id\":\"$1\",\"asks\":false}"; }
 update_waits_for_a_meeting() {
   local t=update_waits_for_a_meeting old id
-  # The switch is this test's alone: the ones before it run with Meetings off.
-  if ! reinstall_old || ! start_installed HYPERME_MEETINGS=1; then
+  if ! reinstall_old || ! start_installed; then
     not_ok "$t" "the installed app did not start"
     return
   fi

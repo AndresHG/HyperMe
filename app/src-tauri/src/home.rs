@@ -24,8 +24,8 @@ pub struct Section {
 
 /// The sidebar's sections in order (R-5, AC-4). Every view is a sidebar item, never a tab: Home
 /// is the day, History the dictations (V0.1 redesign, owner, 27 November 2026).
-/// The Dictionary appears only while the app holds a dictionary (R-21), and Meetings only with its
-/// switch on ([`crate::meetings::SWITCH`]); Style comes with its own change.
+/// The Dictionary appears only while the app holds a dictionary (R-21), and Meetings only where the
+/// Mac can have them ([`crate::meetings::on`]); Style comes with its own change.
 pub fn sections(dictionary_present: bool, meetings: bool) -> Vec<Section> {
     const KEYS: [&str; 9] = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"];
     // Spec 271, R-7 (CH-4): Chat second; #231: Commands after History.
@@ -40,7 +40,7 @@ pub fn sections(dictionary_present: bool, meetings: bool) -> Vec<Section> {
     }
     // Spec 235, R-7: Insights after the Dictionary.
     list.push(("insights", "Insights", "home.html"));
-    // Spec 232, R-1: Calendar last, but for the unfinished Meetings.
+    // Spec 232, R-1: Calendar last, but for Meetings (spec 1293).
     list.push(("calendar", "Calendar", "home.html"));
     if meetings {
         list.push(("meetings", "Meetings", "home.html"));
@@ -1649,7 +1649,7 @@ mod tests {
                 ("calendar", "⌘7")
             ]
         );
-        // Spec 1293: Meetings is there only with its switch on.
+        // Spec 1293: Meetings is there only where the Mac can have them.
         assert_eq!(ids(sections(true, true))[7], ("meetings", "⌘8"));
         // R-9: no Home block ships; the day is the Home page itself.
         assert!(blocks().is_empty());

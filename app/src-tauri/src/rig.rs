@@ -105,7 +105,7 @@ pub struct Scenario {
     #[serde(default)]
     pub old_max_length: bool,
     /// Spec 1293: calls are recorded from made-up streams and read by a made-up recognizer
-    /// (`rig/meeting.rs`). The app's own switch, `HYPERME_MEETINGS`, is needed too.
+    /// (`rig/meeting.rs`). Without it a yes is answered that recording is not ready.
     #[serde(default)]
     pub meetings: bool,
     /// #1498 AC-4: how long the app's end takes, as when it has traces to send or a meeting to

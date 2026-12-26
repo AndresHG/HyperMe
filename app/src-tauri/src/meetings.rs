@@ -5,7 +5,7 @@
 //! meeting, and a delete that takes the wrong one.** So every action carries the meeting's own id,
 //! and a press carries what its button named: [`same_button`] asks the rule again for that meeting.
 //!
-//! It is off for users until the rest of the piece is there: [`SWITCH`].
+//! It is there on macOS 26 or later: [`on`].
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::collections::{HashMap, HashSet};
@@ -31,15 +31,6 @@ use hyperme_core::tasks::{Due, NewTask, Source};
 use hyperme_core::traits::{Error, ErrorKind};
 use serde::{Deserialize, Serialize};
 use time::Date;
-
-/// Turns Meetings on, and only as [`switch_on`] says.
-pub const SWITCH: &str = "HYPERME_MEETINGS";
-
-/// Only an exact `1`: with anything else, nothing set too, nothing can record. Its own check and
-/// not the quick panel's, which is on by itself.
-pub fn switch_on(value: Option<&str>) -> bool {
-    value == Some("1")
-}
 
 /// One meeting in the list (R-49).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -1130,7 +1121,7 @@ mod mac {
 
     use super::{
         Asked, Kept, MeetingListed, MeetingPage, MeetingSettings, NotesButton, Place, Runner,
-        SWITCH, as_begun, blocked, listed, page, said, same_button, settings, to_do, why,
+        as_begun, blocked, listed, page, said, same_button, settings, to_do, why,
     };
 
     pub(super) struct Meetings {
@@ -1244,20 +1235,22 @@ mod mac {
     const NOT_ANSWERED: &str =
         "This meeting could not be kept. HyperMe asks again when you open its page.";
 
-    /// Whether the section shows. Read once: it does not change while HyperMe runs.
+    /// Whether this Mac can have meetings: before macOS 26 it has none (R-50), and Settings says why.
+    /// A rig build has streams of its own, on any macOS. Off in the unit tests, which never open the
+    /// microphone.
     pub fn on() -> bool {
-        static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| super::switch_on(std::env::var(SWITCH).ok().as_deref()))
+        !cfg!(test)
+            && (cfg!(feature = "rig") || hyperme_platform::meeting_capture::macos::supported())
     }
 
     /// What the dictation and the recording of a meeting tell each other (R-22, R-23); `None` while
-    /// the switch is off.
+    /// Meetings is off.
     pub fn dictating() -> Option<Dictating> {
         static ONE: OnceLock<Dictating> = OnceLock::new();
         on().then(|| ONE.get_or_init(Dictating::default).clone())
     }
 
-    /// The one store of the app; `None` while the switch is off.
+    /// The one store of the app; `None` while Meetings is off.
     pub fn store<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<SqliteMeetingStore>> {
         app.try_state::<Meetings>().map(|m| m.store.clone())
     }
@@ -1391,18 +1384,12 @@ mod mac {
         }
     }
 
-    /// The meetings' part of Settings; `None`, and nothing shows, while the switch is off.
+    /// The meetings' part of Settings.
     #[tauri::command(async)]
     #[specta::specta]
-    pub fn meetings_settings(app: AppHandle) -> Result<Option<MeetingSettings>, String> {
-        if !on() {
-            return Ok(None);
-        }
+    pub fn meetings_settings(app: AppHandle) -> Result<MeetingSettings, String> {
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-        // A rig build has streams of its own, on any macOS.
-        let too_old =
-            !cfg!(feature = "rig") && !hyperme_platform::meeting_capture::macos::supported();
-        Ok(Some(settings(&config, too_old)))
+        Ok(settings(&config, !on()))
     }
 
     /// Saves how long the sound of meetings is kept (R-40). When that would delete the sound of more
@@ -1629,7 +1616,7 @@ mod mac {
         Ok(true)
     }
 
-    /// The user's own open items that wait, of the newest meeting first (R-36). None while the switch is
+    /// The user's own open items that wait, of the newest meeting first (R-36). None while Meetings is
     /// off.
     #[tauri::command(async)]
     #[specta::specta]
@@ -1818,15 +1805,6 @@ mod tests {
             let steps: Vec<_> = AFTER.iter().map(|after| after.setting).collect();
             assert_eq!(rows, steps);
             assert_eq!(shown[0].on, on, "{more}");
-        }
-    }
-
-    /// R-1: with nothing set nothing of Meetings runs, whatever other switches do by themselves.
-    #[test]
-    fn meetings_are_off_unless_asked_for() {
-        assert!(switch_on(Some("1")));
-        for off in [None, Some(""), Some("0"), Some("true")] {
-            assert!(!switch_on(off), "{off:?}");
         }
     }
 

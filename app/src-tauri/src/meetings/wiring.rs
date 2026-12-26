@@ -1,5 +1,5 @@
 //! Joins the store, the steps and the recorder of the meetings to the app (specs/1293-meetings), only
-//! with the switch on. What is decided here is little: the order at launch is that of
+//! with Meetings on. What is decided here is little: the order at launch is that of
 //! [`meeting_files::launch`], and the recorder's thread is [`meeting_loop`].
 
 use std::path::PathBuf;
@@ -100,8 +100,8 @@ impl<R: Runtime> StepsHost for AppHost<R> {
     }
 }
 
-/// Opens the meetings when the switch is `on`. Everything else here and in the commands needs what
-/// this leaves in the app, so with the switch off nothing opens, starts or is deleted. Called once
+/// Opens the meetings when Meetings is `on`. Everything else here and in the commands needs what
+/// this leaves in the app, so with Meetings off nothing opens, starts or is deleted. Called once
 /// at setup, after the to-dos, whose database holds the meetings.
 pub fn init<R: Runtime>(app: &AppHandle<R>, on: bool) {
     if !on {
@@ -114,7 +114,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, on: bool) {
     open(app, tasks, crate::runtime::data_dir(app).join("meetings"));
 }
 
-/// [`init`] with the switch on, for these to-dos and this folder of sound. Answers with the thread
+/// [`init`] with Meetings on, for these to-dos and this folder of sound. Answers with the thread
 /// that does what is left at launch.
 fn open<R: Runtime>(
     app: &AppHandle<R>,
@@ -309,9 +309,9 @@ mod tests {
         assert_eq!(*heard.lock().unwrap(), ["\"meetings\""]);
     }
 
-    /// R-22, R-23: with the switch off, as in every test, the dictation gets nothing of a meeting.
+    /// R-22, R-23: with Meetings off, as in every test, the dictation gets nothing of a meeting.
     #[test]
-    fn with_the_switch_off_a_dictation_knows_of_no_meeting() {
+    fn with_meetings_off_a_dictation_knows_of_no_meeting() {
         assert!(dictating().is_none());
     }
 
@@ -633,11 +633,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// AC-16, AC-17: with the switch on, a launch opens the store, deletes the sound of an old
+    /// AC-16, AC-17: with Meetings on, a launch opens the store, deletes the sound of an old
     /// meeting that was read, and closes one that has no end without touching its sound. With
     /// nothing that records, Stop says so. No step is left, so no recognizer is asked.
     #[test]
-    fn the_switch_opens_the_meetings() {
+    fn a_launch_opens_the_meetings() {
         let dir = folder("switch");
         let sound = dir.join("meetings");
         let tasks = Arc::new(SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap());

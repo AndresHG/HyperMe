@@ -155,9 +155,9 @@ finish() {
 # with only a calendar, whose events have reminders (rig/google/reminders.toml).
 # Spec 507's `deep`, no press: the small stand-in for Claude Code
 # (fake_agent, built beside the app) in deep/agent, an invented project in deep/project, and Gmail
-# saving without asking; Meetings is on as in `meetings` (#1587). `deepred`, no press: the same with the invented mails, project and agent of
+# saving without asking; meetings are scripted as in `meetings` (#1587). `deepred`, no press: the same with the invented mails, project and agent of
 # the red team (rig/deep/attacks.json).
-# Spec 1293's `meetings`, one press and no Google account: Meetings is on (HYPERME_MEETINGS), its
+# Spec 1293's `meetings`, one press and no Google account: its
 # streams and recognizer are made up, and the cleanup stand-in answers with notes a request that
 # holds what was said.
 # Every start scripts the two add_tasks calls of #1027.
@@ -467,11 +467,9 @@ launch() {
   # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, in
   # `websheet` and while a test sets `web_panel`.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
-  local meetings="" idle_ms idle_env=() hold_ms
+  local idle_ms idle_env=() hold_ms
   unset HYPERME_NATIVE_PANEL
   if [ "$started" = websheet ] || [ "${web_panel:-}" = 1 ]; then export HYPERME_NATIVE_PANEL=0; fi
-  # `deep` too: a recording that stops while a deep task runs (#1587).
-  if [ "$started" = meetings ] || [ "$started" = deep ]; then meetings=1; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
@@ -483,7 +481,7 @@ launch() {
   other_tools "$work/other-tools" "$work/other-tools.txt"
   # A new app counts from none (meet_closed).
   rm -f "$work/meet.expired"
-  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_MEETINGS=$meetings HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   driver_up || return 1
   baseline=$(windows)

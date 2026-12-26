@@ -63,7 +63,7 @@ The values and rules for building any of this are in [DESIGN.md](DESIGN.md) and
 
 While a meeting is recorded a red sign stays beside Hyper, on every Space, and the menu-bar icon is
 red. It takes no key: its buttons are for clicks only ([spec 1293](../specs/1293-meetings/spec.md),
-R-7, R-8). Off for users while Meetings is.
+R-7, R-8).
 
 Colour is never the only signal: each state also has an icon and a word. Contrast of text on the
 surfaces meets WCAG AA. Everything in the cards and Home is reachable by keyboard: Tab between controls,

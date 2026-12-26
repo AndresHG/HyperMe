@@ -347,7 +347,7 @@ fn main() {
                     }
                 });
             }
-            // Spec 1293, R-5: "Start meeting", only with Meetings on.
+            // Spec 1293, R-5: "Start meeting", only where the Mac can have meetings.
             #[cfg(target_os = "macos")]
             if meetings::on()
                 && let Err(e) = meetings::ask::add_item(app.handle(), &menu.menu)
@@ -389,7 +389,7 @@ fn main() {
                 app.handle(),
                 native_bubble::mac::watch_presence(app.handle()),
             );
-            // Spec 1293: Meetings, behind its switch; it keeps its rows beside the to-dos.
+            // Spec 1293: Meetings; it keeps its rows beside the to-dos.
             #[cfg(target_os = "macos")]
             {
                 meetings::sign::install(app.handle(), meetings::on());

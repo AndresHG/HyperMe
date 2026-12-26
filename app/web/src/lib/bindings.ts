@@ -542,8 +542,8 @@ export const commands = {
 	 *  at once, not kept until Home's window goes (R-14, R-22).
 	 */
 	calendarLeave: (options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_leave", undefined, options),
-	/**  The meetings' part of Settings; `None`, and nothing shows, while the switch is off. */
-	meetingsSettings: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingSettings | null>("meetings_settings", undefined, options),
+	/**  The meetings' part of Settings. */
+	meetingsSettings: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingSettings>("meetings_settings", undefined, options),
 	/**
 	 *  Saves how long the sound of meetings is kept (R-40). When that would delete the sound of more
 	 *  meetings now than the `agreed` ones, it saves nothing and answers how many; 0 is saved.
@@ -586,7 +586,7 @@ export const commands = {
 	 */
 	meetingsAccept: (id: string, item: number, title: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_accept", { id, item, title }, options),
 	/**
-	 *  The user's own open items that wait, of the newest meeting first (R-36). None while the switch is
+	 *  The user's own open items that wait, of the newest meeting first (R-36). None while Meetings is
 	 *  off.
 	 */
 	meetingsWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingWaiting[]>("meetings_waiting", {}, options),

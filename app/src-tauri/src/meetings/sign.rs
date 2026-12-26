@@ -6,7 +6,7 @@
 //! what the recorder shows, again each second; and what it answers is what macOS says is to be seen,
 //! never that it was told to show.
 //!
-//! With the switch off [`install`] keeps nothing, and the rest is never called: there is no
+//! With Meetings off [`install`] keeps nothing, and the rest is never called: there is no
 //! recorder. So there is no window, no timer and no other icon.
 
 use std::cell::OnceCell;
@@ -62,14 +62,14 @@ fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// With the switch `on`, gives the sign its app. It makes nothing.
+/// With Meetings `on`, gives the sign its app. It makes nothing.
 pub fn install(app: &AppHandle, on: bool) {
     if on {
         let _ = APP.set(app.clone());
     }
 }
 
-/// The app, with the switch on.
+/// The app, with Meetings on.
 pub(super) fn app() -> Option<&'static AppHandle> {
     APP.get()
 }

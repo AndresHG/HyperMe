@@ -3075,7 +3075,7 @@ test('settings-meetings-too-old', async ({ page }) => {
   await expect(page).toHaveScreenshot('settings-meetings-too-old.png');
 });
 
-// AC-5: with Meetings off Settings shows nothing of it, also when it is searched for.
+// AC-5: until the app has answered Settings shows nothing of Meetings, also when it is searched for.
 test('settings-meetings-off', async ({ page }) => {
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('general'));
@@ -9653,8 +9653,8 @@ test('pill-event-card', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
-// Spec 1293: Meetings, with invented calls only. `home_sections` lists it only with
-// HYPERME_MEETINGS=1 (home.rs), so the checks add it. `window.__meeting` is what the store has now.
+// Spec 1293: Meetings, with invented calls only. `home_sections` lists it only on
+// macOS 26 or later (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
   id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false, not_deleted: false, asks_again: false,
   notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
@@ -9777,7 +9777,7 @@ test('meetings-hold-the-player', async ({ page }) => {
   await expect(play).toHaveAttribute('aria-label', 'Play');
 });
 
-// R-22: with Meetings off, as for everybody today, Home asks nothing about meetings and plays.
+// R-22: with Meetings off, as before macOS 26, Home asks nothing about meetings and plays.
 test('meetings-off-leave-the-player', async ({ page }) => {
   await silentAudio(page);
   await open(page, 'home.html#history');
