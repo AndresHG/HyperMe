@@ -148,8 +148,8 @@ impl Calls {
             let line = apps.iter().find(|a| a.app == *app);
             let microphone = line.is_some_and(|a| a.microphone.is_some());
             let sound = line.is_some_and(|a| a.sound.is_some());
-            // It takes the microphone again: another call.
-            if microphone && call.is_over(now) {
+            // Whatever comes back first, the sound or the microphone, is another call.
+            if call.is_over(now) {
                 return false;
             }
             call.free = (!microphone).then(|| call.free.unwrap_or(now));

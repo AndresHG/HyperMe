@@ -2816,7 +2816,31 @@ export type MailRow_Serialize = {
  *  "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
  *  `hyperme_core::meeting_card`, and so is what is started.
  */
-export type MeetingCard = {
+export type MeetingCard = MeetingCard_Serialize | MeetingCard_Deserialize;
+
+/**
+ *  "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
+ *  `hyperme_core::meeting_card`, and so is what is started.
+ */
+export type MeetingCard_Deserialize = {
+	/**  Which card this is: a click and a key answer only this one. */
+	serial: number,
+	title: string,
+	language: string,
+	/**  The button that changes it. */
+	other_language: string,
+	who_reads: string,
+	/**  The button that stops asking for the app of the call, on a card that came by itself (R-46). */
+	never?: string | null,
+	/**  Whether it may hold its keys: not beside a dictation nor right after one (R-3). */
+	keys: boolean,
+};
+
+/**
+ *  "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
+ *  `hyperme_core::meeting_card`, and so is what is started.
+ */
+export type MeetingCard_Serialize = {
 	/**  Which card this is: a click and a key answer only this one. */
 	serial: number,
 	title: string,
@@ -3203,7 +3227,7 @@ export type PillCard_Deserialize = {
 	kind: "command",
 } & CommandCard_Deserialize | {
 	kind: "meeting",
-} & MeetingCard;
+} & MeetingCard_Deserialize;
 
 /**  A card the pill grows into: the morning card, an alert or an answer. */
 export type PillCard_Serialize = {
@@ -3216,7 +3240,7 @@ export type PillCard_Serialize = {
 	kind: "command",
 } & CommandCard_Serialize | {
 	kind: "meeting",
-} & MeetingCard;
+} & MeetingCard_Serialize;
 
 /**  The pill has shrunk away. */
 export type PillHidden = null;

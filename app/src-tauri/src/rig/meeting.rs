@@ -193,10 +193,13 @@ impl Run {
     fn state(&self) -> Value {
         let shown = self.inbox.shown();
         let shown = shown.as_ref();
+        let up = crate::meetings::ask::card_up();
         json!({
             "state": shown.map(|s| format!("{:?}", s.state)),
             "recording": shown.is_some_and(|s| s.recording),
             "card": shown.and_then(|s| s.card).map(|card| format!("{:?}", card.kind)),
+            "serial": up.map(|(serial, _)| serial),
+            "keys": up.map(|(_, keys)| keys),
             "meeting": shown.and_then(|s| s.meeting.as_ref()).map(|m| m.id.0.clone()),
             "open": self.streams.is_open(),
             "asked": self.streams.asked(),
@@ -251,7 +254,8 @@ impl Run {
 /// The routes of a scripted meeting, on the cleanup stand-in's port with the rig's others:
 ///
 /// - `GET /rig/meeting`: what the app shows (`state`, `recording`, `card`, `meeting`) and what the
-///   made-up streams and recognizer say of themselves: `open`, whether a stream is open or being
+///   made-up streams and recognizer say of themselves; of "Transcribe?" on the panel its number and
+///   whether it takes keys, `serial` and `keys`. Then: `open`, whether a stream is open or being
 ///   opened; `asked`, how often one was asked for; `answered_late`, how many starts came after
 ///   their meeting had closed; `expired`, how often the streams' deadline closed them because the
 ///   app had not; `readings`, how often a side was read; `dictating`, whether the dictation's

@@ -1182,6 +1182,8 @@ fn the_card_comes_once_for_a_call() {
         rig.meet(s(at));
         assert_eq!((rig.card, rig.opened), (None, 0), "{at}");
     }
+    // As its page did both times: the sound first, and the microphone 3.5 s later.
+    rig.app(ms(176_500), "com.brave.Browser.helper", false, true);
     rig.app(s(180), "com.brave.Browser.helper", true, true);
     rig.at(s(185), Event::Tick);
     rig.assert_asks(BRAVE);

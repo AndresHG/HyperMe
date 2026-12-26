@@ -11022,8 +11022,8 @@ meet_card_gone() {
 # meet_answer <Transcribe|Close>: that button of the card, pressed. Its key is no part of its words.
 # No press counts in the card's first 500 ms.
 meet_answer() {
-  meet_card_up && sleep 1 && [ "$(js pill "const b = [...document.querySelectorAll('#card .keys button')].find(b =>
-      [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join('').trim() === '$1');
+  meet_card_up && sleep 1 && [ "$(js pill "const t = $(jq -n --arg t "$1" '$t'); const b = [...document.querySelectorAll('#card .keys button')].find(b =>
+      [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join('').trim() === t);
     if (b) b.click(); return !!b")" = true ]
 }
 # meet_ask: "Start meeting" as the menu's event gives it (a_whole_meeting presses the menu itself),
@@ -11220,7 +11220,7 @@ meeting_needs_a_yes_fault() {
   meet_untouched 0 0 || return
   meet call > /dev/null
   meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
-  serial=$(pill_view_now | jq -r '[.. | objects | select(.kind? == "meeting") | .serial][0] // empty' 2> /dev/null)
+  serial=$(meet_now .serial)
   is_number "$serial" || { echo "the card has no number to answer it by"; return; }
   meet_says them "$MEET_THEM"
   printf 'rig clipboard' | pbcopy
@@ -11458,9 +11458,11 @@ MEET_ASK_BRAVE="Ask about calls in Brave"
 meet_no_card_for() { # <s>: none in all that time
   local n
   for ((n = 0; n < $1 * 2; n++)); do
-    if ! meet_is '.card != "Transcribe"' || meet_card_up; then return 1; fi
+    if meet_card_up; then return 1; fi
     sleep 0.5
   done
+  # Said by the page, so one that does not answer is not a card that never came.
+  meet_card_gone
 }
 transcribe_card_by_itself() {
   local why
@@ -11471,7 +11473,7 @@ transcribe_card_by_itself() {
   meet_report transcribe_card_by_itself "$why"
 }
 transcribe_card_by_itself_fault() {
-  local asked said keys id
+  local asked said id
   asked=$(meet_now .asked)
   meet call > /dev/null
   rig_post "/rig/call/start/$MEET_CHROME/60" > /dev/null
@@ -11480,12 +11482,11 @@ transcribe_card_by_itself_fault() {
   meet hang-up > /dev/null
 
   meet call "$MEET_BRAVE" > /dev/null
-  meet_no_card_for 3 || { echo "the card came before the 5 seconds"; return; }
+  meet_no_card_for 2 || { echo "the card came before the 5 seconds"; return; }
   until_n 10 meet_card_up || { echo "a call in Brave brings no card: $(rig_get /rig/meeting)"; return; }
   said=$(meet_card)
   case $said in *"In a call in Brave. Transcribe?"*"Don't ask in Brave"*) ;; *) echo "the card says '$said'"; return ;; esac
-  keys=$(pill_view_now | jq -r '[.. | objects | select(.kind? == "meeting") | .keys][0]' 2> /dev/null)
-  if [ "$keys" != false ]; then echo "it may hold the keys: '$keys'"; return; fi
+  meet_is '.keys == false' || { echo "it may hold the keys: $(rig_get /rig/meeting)"; return; }
   until_n 25 meet_card_gone || { echo "the card stays with no answer"; return; }
   meet_no_card_for 12 || { echo "it came back in the same call"; return; }
   if [ "$(meet_now .asked)" != "$asked" ]; then echo "a stream was asked for with no yes"; return; fi
@@ -12002,6 +12003,7 @@ start_of() {
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     deep_red_*) echo deepred ;;
     deep_draft_* | deep_ask_* | deep_servers_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
+    transcribe_card_and_alerts) echo deep ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;

@@ -289,6 +289,13 @@ pub fn meetings_never_ask(app: AppHandle, serial: u64) -> Result<(), String> {
         ask.setting.into(),
         serde_json::Value::Bool(false),
     )
+    .inspect_err(|e| sign::say("That could not be saved", e))
+}
+
+/// For the rig: the number of the card on the panel, and whether it takes keys.
+#[cfg(feature = "rig")]
+pub fn card_up() -> Option<(u64, bool)> {
+    state().asking.up().map(|up| (up.serial, up.keys))
 }
 
 /// Copy message: what tells the others, in the language of the card (R-20). `false` when that card
