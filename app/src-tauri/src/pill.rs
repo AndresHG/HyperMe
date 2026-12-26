@@ -5174,9 +5174,8 @@ mod draft_card_tests {
         );
         // Spec 507 AC-63 (R-45): a deep draft's running line comes back once the panel is free, after
         // a message, and never over the sheet, a card or a dictation.
-        let run = |busy, kind, message| {
-            kept_pick(busy, kind, false, message, false, false, true, true)
-        };
+        let run =
+            |busy, kind, message| kept_pick(busy, kind, false, message, false, false, true, true);
         assert_eq!(run(false, None, false), Some(Kept::Run));
         assert_eq!(run(false, None, true), Some(Kept::Message));
         assert_eq!(run(false, Some("card"), false), None);
