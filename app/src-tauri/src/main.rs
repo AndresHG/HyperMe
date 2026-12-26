@@ -1604,6 +1604,28 @@ mod tests {
         assert!(squash(restore).contains(".is_some_and(|(restoring,_)|*restoring==serial)"));
     }
 
+    /// #1583 AC-1, its wiring: a click on Undo asks for the words and holds what waits under one lock,
+    /// then closes that notice and no other view; no held card tries to rise while a dictation runs,
+    /// and one that waited rises when it ends.
+    #[test]
+    fn ac1_1583_undo_is_asked_for_before_anything_rises() {
+        let runtime = include_str!("runtime.rs");
+        let clicked = body(runtime, "pub fn pill_clicked(");
+        let undo = &clicked[clicked.find("if let Some(id) = undo {").expect("Undo")..];
+        let sent = undo.find("try_send(Event::Undo(id))").expect("asked for");
+        let busy = undo.find("shared.busy = true").expect("held");
+        let closed = undo.find("settle_when(&app, ").expect("closed");
+        assert!(sent < busy && busy < closed);
+        assert_eq!(undo[..closed].matches("lock(&app)").count(), 1);
+        assert!(undo[closed..].contains("v.undo == Some(id)"));
+        assert!(body(runtime, "fn rise_held_when_free(").contains("!shared.busy\n"));
+        let idle = &runtime[runtime
+            .find("Change::Keep if status == Status::Idle =>")
+            .expect("the Keep branch at Idle")..];
+        let idle = &idle[..idle.find("Change::Keep => {}").unwrap()];
+        assert!(idle.contains("rise_held_when_free(&app)"));
+    }
+
     /// Spec 577 AC-14 (R-15c): closing "Writing a draft…" cancels its write and drops a result
     /// already parked behind it.
     #[test]

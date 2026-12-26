@@ -5225,6 +5225,30 @@ mod draft_card_tests {
         assert!(!holds_rising(None, None, false));
     }
 
+    /// #1583 AC-1, costly failure: with history off the words of a cancelled dictation are gone once
+    /// its Undo is, so nothing that comes by itself takes the notice's place: a card that rises is
+    /// held and a finished Draft parked, and each shows once the notice is over.
+    #[test]
+    fn ac1_1583_what_rises_waits_until_undo_is_over() {
+        let Change::Show(notice) = change_for(&Status::CancelledKept { id: 7 }) else {
+            panic!("the notice shows");
+        };
+        let kind = Some(notice.kind);
+        assert!(holds_rising(kind, None, false));
+        let draft = view_of(card(true, "Hi"));
+        assert!(matches!(on_ready(draft, false, kind, false), Ready::Park(_)));
+        // Closed, or its time over: the Draft comes back, and with none the card held.
+        let over = |busy, parked, held| {
+            panel_freed(false, true, busy, false, parked, false, false, held)
+        };
+        assert_eq!(over(false, true, true), Some(Freed::Kept));
+        assert_eq!(over(false, false, true), Some(Freed::Held));
+        // Undone: the dictation it gives back runs, and both wait for its end. A held card that
+        // tried to rise now would be refused, and lost but for its mark.
+        assert_eq!(over(true, true, true), None);
+        assert_eq!(over(true, false, true), None);
+    }
+
     /// Spec 1291 AC-11 (R-6), costly failure: what gives way to an alert is an edit's text and a
     /// Draft's preview, by how long they were left alone; an Edit form, a Draft's other states and
     /// a second Draft never, and a card that goes by itself waits its time.
