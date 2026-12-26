@@ -254,7 +254,7 @@ fn planning_twice_changes_nothing() {
     assert_eq!(plan(&once, &tasks, &meetings, at(9, 26), &Madrid), once);
 }
 
-/// Section 5: a moment let go when it was planned goes 30 days later, as an answered one does. Its
+/// AC-4 (section 5): a moment let go when it was planned goes 30 days later, as an answered one does. Its
 /// key names an account and an event, so it must not stay for good.
 #[test]
 fn one_planned_too_late_goes_after_30_days() {
@@ -921,7 +921,7 @@ fn which_join() {
     }
 }
 
-/// R-10: with nothing to join, the next meeting to start comes first, not the one that starts at this
+/// AC-8 (R-10): with nothing to join, the next meeting to start comes first, not the one that starts at this
 /// very moment nor the last one; the rest by their start.
 #[test]
 fn the_next_to_start_comes_first() {
