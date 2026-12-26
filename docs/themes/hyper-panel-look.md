@@ -35,6 +35,13 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   window follows in order ([#1271](https://github.com/AndresHG/hyperme/issues/1271)). A new way to
   open or close goes through `open_in` and `close_in`, and what ends a fade early through
   `make_way_in`, under the same lock.
+  ⌥Space is heard by the listen-only tap, as before, and held back from the app in front by a shared
+  `RegisterEventHotKey` beside it (`HeldChord`, started only in `global_keys.rs`). Both report each
+  press, and `Presses` (`hotkey/mod.rs`) counts it once, matching macOS's report to the press the tap
+  told of, up to 60 s before (1 s with secure input on): that report waits for the main thread, and its own time says when it
+  was taken, not when the key was pressed. Both are needed, as a tap hears
+  nothing in a password field, nor with a stale Input Monitoring grant
+  ([#1493](https://github.com/AndresHG/hyperme/issues/1493)).
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;
   [research](../research/2026-12-03-companion-avatar.md)).
 - The mail Draft opens in the panel beside Hyper, not as a card (owner, 6 December 2026: "Spec

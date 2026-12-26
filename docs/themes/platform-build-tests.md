@@ -459,7 +459,7 @@ takes every test-copy rule above (data folder `HyperMe Dev`, no updater, no rela
 tokens under `ai.hyperme.connector.dev`), keeps provider keys of its own under keychain service
 `HyperMe Dev` (writable; it never names the owner's `HyperMe` item, so it never reads, migrates or
 rewrites his keys and causes no keychain prompt for them), and starts no global key listener
-(dictation key, command key, quick-sheet shortcut) unless started with
+(dictation key, command key, quick-sheet shortcut), nor holds ⌥Space back (#1493), unless started with
 `open --env HYPERME_DEV_KEYS=1` (default of card [#842](https://github.com/AndresHG/hyperme/issues/842)).
 Its first run asks for its own Microphone, Accessibility and Input Monitoring once; the numbered steps are
 in the pull request for #841. The normal bundle's Info.plist is held byte for byte to

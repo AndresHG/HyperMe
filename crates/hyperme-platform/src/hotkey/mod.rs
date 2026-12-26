@@ -8,6 +8,7 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use hyperme_core::config::{Hotkey, Modifier};
@@ -15,7 +16,7 @@ use hyperme_core::dictation::Event;
 use hyperme_core::traits::{Error, ErrorKind};
 
 /// Proof that this process may listen to keys pressed in other apps (T-1 AC-3 of the test-system
-/// list): [`macos::HotkeyListener::start`] takes one, and its field is private, so only
+/// list): [`macos::HotkeyListener::start`] and [`macos::HeldChord::new`] take one, and its field is private, so only
 /// [`ListenPermit::check`] makes it. A test copy of the app started without its keys switch gets
 /// none, so no listener of its can take a press meant for the installed app.
 #[derive(Debug)]
@@ -249,6 +250,104 @@ pub fn keycode_named(name: &str) -> Option<u16> {
         ("f12", 0x6F),
     ];
     KEYS.iter().find(|(n, _)| *n == name).map(|(_, code)| *code)
+}
+
+/// The key code and modifiers macOS's `RegisterEventHotKey` takes for `hotkey` (#1493), in Carbon's
+/// own modifier bits (`Events.h`). `None` for what it cannot hold: Fn, Right Option alone, a chord
+/// with Fn, or a key this build does not know.
+pub fn system_chord(hotkey: &Hotkey) -> Option<(u32, u32)> {
+    let Hotkey::Chord { modifiers, key } = hotkey else {
+        return None;
+    };
+    let mut mask = 0;
+    for modifier in modifiers {
+        mask |= match modifier {
+            Modifier::Cmd => 1 << 8,
+            Modifier::Shift => 1 << 9,
+            Modifier::Option => 1 << 11,
+            Modifier::Ctrl => 1 << 12,
+            Modifier::Fn => return None,
+        };
+    }
+    Some((keycode_named(key)?.into(), mask))
+}
+
+/// macOS's report of a press of the chord it holds back ([`macos::HeldChord`], #1493).
+#[derive(Debug, Clone, Copy)]
+pub struct HeldPress {
+    /// When the main thread took the report. macOS does not say when the key was pressed: its
+    /// event's own time is this one too, however late the main thread is (measured on 26 December
+    /// 2026, macOS 26.7.3).
+    pub at: Instant,
+    /// Whether secure input was on then, as it is while a password field has the cursor.
+    pub secure: bool,
+}
+
+/// Makes one press of a held chord count once (#1493). The listener and macOS both tell of every
+/// press they see, so neither being silent makes the shortcut dead, and the second report of a
+/// press is dropped. They are matched one to one, so two quick presses stay two.
+///
+/// The listener has a thread of its own and tells at once; macOS tells on the main thread, which
+/// may be busy. So a press the listener told of waits a long time for macOS's report. It may never
+/// come (Fn was held too, or another app holds the chord alone). The two limits keep such a press
+/// from taking the report of a later one the listener cannot hear, except within them: that later
+/// press is then lost once, and the next one counts.
+#[derive(Debug, Default)]
+pub struct Presses {
+    /// Presses the listener told of and macOS has not, oldest first.
+    heard: VecDeque<Instant>,
+    /// Presses macOS told of and the listener has not, oldest first.
+    held: VecDeque<Instant>,
+}
+
+impl Presses {
+    /// How long after macOS's report the listener may still tell of the same press: two threads
+    /// that were told at the same time.
+    const LISTENER_LATE: Duration = Duration::from_millis(200);
+    /// How long a press waits for macOS's report: longer than a main thread is normally
+    /// busy.
+    const MACOS_LATE: Duration = Duration::from_secs(60);
+    /// The same when the report comes with secure input on: the listener hears nothing then, so
+    /// the report is most likely of a press of its own. The one press this counts twice is made in a
+    /// text field and reported over a second late, when a password field has taken the cursor.
+    const MACOS_LATE_SECURE: Duration = Duration::from_secs(1);
+    /// How many presses wait at most: where macOS holds nothing, none is ever matched.
+    const KEPT: usize = 16;
+
+    /// The listener told of a press now, at `at`. Whether it is the first report of it.
+    pub fn heard(&mut self, at: Instant) -> bool {
+        Self::first(&mut self.held, &mut self.heard, at, Self::LISTENER_LATE)
+    }
+
+    /// macOS told of a press. Whether it is the first report of it.
+    pub fn held(&mut self, press: HeldPress) -> bool {
+        let late = if press.secure {
+            Self::MACOS_LATE_SECURE
+        } else {
+            Self::MACOS_LATE
+        };
+        Self::first(&mut self.heard, &mut self.held, press.at, late)
+    }
+
+    /// Takes the press reported at `at` from those the `other` reporter told of up to `late`
+    /// before, or adds it to `own`. The newest is taken, so one that will never be matched is left
+    /// to grow old.
+    fn first(
+        other: &mut VecDeque<Instant>,
+        own: &mut VecDeque<Instant>,
+        at: Instant,
+        late: Duration,
+    ) -> bool {
+        other.retain(|&told| at.saturating_duration_since(told) <= late);
+        if other.pop_back().is_some() {
+            return false;
+        }
+        if own.len() == Self::KEPT {
+            own.pop_front();
+        }
+        own.push_back(at);
+        true
+    }
 }
 
 /// Sends `event`, and after a key-down, when its key was pressed (#1224 AC-10). The press time is

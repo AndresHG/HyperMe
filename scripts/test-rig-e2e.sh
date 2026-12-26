@@ -864,6 +864,28 @@ if (setup failedpages > /dev/null && printf '[other]\nenabled = true\n' > "$scra
 else
   fail "#1333: a config with no history setting fails the start"
 fi
+# #1486: a dictation cancelled after the release (esc_after_the_release_can_be_undone).
+cancelled_is() { (setup cancelled > /dev/null; cancelled_verdict "$1"); }
+verdict_is 0 "#1486 AC-3: cancelled, with its sound and no words, is green" cancelled_is "failed|Cancelled|1|0"
+verdict_is 1 "#1486 AC-3: cancelled without its sound is red" cancelled_is "failed|Cancelled|0|0"
+verdict_is 1 "#1486 AC-3: words that came by themselves are red" cancelled_is "done||1|1"
+verdict_is 1 "#1486 AC-3: no row is red" cancelled_is ""
+# #1539: what is left of a dictation with history off (left_of), over the store seeded above.
+left_reads() { # <id> <want>
+  (
+    setup leftof > /dev/null
+    data_dir="$scratch/leftof-data"
+    mkdir -p "$data_dir"
+    cp -R "$scratch/historyoff/history" "$data_dir/"
+    sqlite3 "$data_dir/history/history.sqlite3" "DELETE FROM dictations WHERE id IN (2, 3)"
+    rm "$data_dir/history/audio/3.wav"
+    left_is "$1" "$2"
+  )
+}
+verdict_is 0 "#1539: a dictation with its row and its sound is seen" left_reads 1 "1|1"
+verdict_is 0 "#1539: a sound file left without its row is seen" left_reads 2 "0|1"
+verdict_is 0 "#1539: a dictation wholly gone is seen" left_reads 3 "0|0"
+verdict_is 1 "#1539: a sound file left is not gone" left_reads 2 "0|0"
 # #1455: a search typed during a slow read, with a stand-in for the page and the rig's hold.
 slow_search() { # <rows while held> <the page reads the search once let go: yes or no>
   (
@@ -1973,6 +1995,75 @@ else
   fail "the joined-call check needs the words on the scored port once, on no other port, and a joined trace ($verdicts, not ok no no no no no no no)"
 fi
 
+# #1567 (its review): the tests of one start stand together. A start entered twice writes its
+# config twice (`auto`: a table twice, which the app refuses), and the second half is not run.
+starts_in_order() { # the starts of the tests given, or of the run's own, a line each time one is entered
+  (
+    setup starts > /dev/null
+    for t in ${1:-$tests}; do start_of "$t"; done | grep . | uniq
+  )
+}
+entered_again() { starts_in_order "$@" | sort | uniq -d; }
+if [ -z "$(entered_again)" ] && [ "$(starts_in_order | grep -cx selected)" = 1 ] \
+  && [ "$(entered_again "a_spoken_command_reaches_only_the_commands_host the_selected_text_goes_only_when_the_words_refer_to_it the_commands_model_is_set_under_advanced")" = auto ]; then
+  pass "no start is entered twice"
+else
+  fail "no start is entered twice (entered again: $(entered_again | paste -sd' ' -))"
+fi
+
+# #1567: the selected text's check is ok only when the model got the commands, with the selected
+# text in the last one alone, only the second's card says it was left out, and the one that was not
+# understood sends it by its button and not before.
+# The selected text sent with the first, second and last (0 or 1), each one's note (0 or 1), and
+# whether the button sends it (1, the default) -> line
+selected_with() {
+  (
+    setup "selected-$RANDOM" > /dev/null
+    sent_with=("$1" "$2" 0 "$3") noted=("$4" "$5" 1 "$6") button="${7:-1}"
+    titles=("$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_LOST" "$SELECTED_THIS")
+    : > "$work/presses"
+    rm -f "$work/included"
+    presses() { grep -c . "$work/presses"; }
+    invoke() { :; }
+    answer() { echo '{"ok":null}'; }
+    shot() { :; }
+    rig_post() { echo press >> "$work/presses"; echo '{"sent":"press"}'; }
+    rig_get() {
+      local i n bodies=()
+      n=$(presses)
+      for ((i = 0; i < n; i++)); do
+        bodies+=("${titles[i]}$([ "${sent_with[i]}" = 1 ] && echo " <selection>$SELECTED_TEXT")")
+      done
+      if [ -e "$work/included" ] && [ "$button" = 1 ]; then
+        bodies+=("$SELECTED_LOST <selection>$SELECTED_TEXT")
+      fi
+      jq -nc '{"4321": {"rig": $ARGS.positional}}' --args "${bodies[@]}"
+    }
+    press_pill() { if [ "$1" = "$INCLUDE_SELECTED" ]; then touch "$work/included"; fi; }
+    pill_button() {
+      case "$(presses),$1" in
+        "3,$INCLUDE_SELECTED") [ ! -e "$work/included" ] ;;
+        "3,Try again") true ;;
+        3,*) false ;;
+        "$(presses),$INCLUDE_SELECTED") false ;;
+        *) [ "$1" = Undo ] ;;
+      esac
+    }
+    pill_text() { :; }
+    page_has() { [ "${noted[$(($(presses) - 1))]}" = 1 ]; }
+    the_selected_text_goes_only_when_the_words_refer_to_it > /dev/null 2>&1
+    grep -E '^(not )?ok the_selected_text_goes_only_when_the_words_refer_to_it$' "$tap" | cut -c1-2
+  )
+}
+verdicts="$(selected_with 0 0 1 0 1 0) $(selected_with 1 0 1 0 1 0) $(selected_with 0 1 1 0 1 0)"
+verdicts="$verdicts $(selected_with 0 0 0 0 1 0) $(selected_with 0 0 1 0 0 0) $(selected_with 0 0 1 1 1 0)"
+verdicts="$verdicts $(selected_with 0 0 1 0 1 0 0)"
+if [ "$verdicts" = "ok no no no no no no" ]; then
+  pass "the selected text's check needs it in the last command alone, and the second's card to say so"
+else
+  fail "the selected text's check needs it in the last command alone, and the second's card to say so ($verdicts, not ok no no no no no no)"
+fi
+
 # Spec 1037 AC-13 (review of PR 1105): the Advanced test reads the config of the start it runs in
 # (data_dir), not main's: a pick in `auto` with main's config holding another pick is found, and
 # Automatic there is not hidden by main's section.
@@ -2098,6 +2189,31 @@ if [ "$stalls" = ynnnnn ]; then
   pass "#1481: a stalled dictation passes only ended on time, all its audio kept, as a stall"
 else
   fail "#1481: a stalled dictation passes only ended on time, all its audio kept, as a stall ($stalls, not ynnnnn)"
+fi
+# #1511: a Retry that trickled is right only ended at its limit, for being slow, its sound kept.
+slow="the connection dropped: too slow for the audio"
+trickled=""
+for got in "2880000 2880000 196 $slow" "2880000 2880000 230 $slow" "2880000 2880000 135 $slow" \
+  "2880000 0 196 $slow" "480000 480000 95 $slow" "2880000 2880000 196 $gone" "0 0 75 $slow"; do
+  # shellcheck disable=SC2086 # the first three words are arguments of their own
+  set -- $got
+  if (setup trickled > /dev/null; trickled_verdict "$1" "$2" "$3" "${got#* * * }" > /dev/null); then trickled="${trickled}y"; else trickled="${trickled}n"; fi
+done
+if [ "$trickled" = ynnnnnn ]; then
+  pass "#1511: a trickling Retry passes only ended at its limit, as too slow, with its sound kept"
+else
+  fail "#1511: a trickling Retry passes only ended at its limit, as too slow, with its sound kept ($trickled, not ynnnnnn)"
+fi
+# #1485: a dictation whose loop was held is right only written, with the sound up to its end.
+held=""
+for got in "23 done 1104000" "23 done 1440000" "23 done 48000" "23 failed 1104000" "23 done 0"; do
+  # shellcheck disable=SC2086 # three arguments
+  if (setup held > /dev/null; held_loop_verdict $got > /dev/null); then held="${held}y"; else held="${held}n"; fi
+done
+if [ "$held" = ynnnn ]; then
+  pass "#1485: a held loop passes only with the dictation written and the sound up to its end"
+else
+  fail "#1485: a held loop passes only with the dictation written and the sound up to its end ($held, not ynnnn)"
 fi
 # #1481: over means the app answered and the pill neither records nor works; at rest it has no view.
 overs=""

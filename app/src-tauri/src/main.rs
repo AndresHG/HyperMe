@@ -427,6 +427,8 @@ fn main() {
             }
             tauri::RunEvent::Exit => {
                 hyperme_platform::paste::macos::put_back_now();
+                #[cfg(feature = "rig")]
+                rig::hold_exit();
                 runtime::flush_exports();
                 // #1465: last, so its line says that all of the above ran.
                 #[cfg(feature = "rig")]
