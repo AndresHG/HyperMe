@@ -1117,6 +1117,13 @@ expect 1 "#1221: a start whose first real click does not wait is red" every_star
 # shellcheck disable=SC2016 # written as is
 grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
 expect 1 "#1221: the mail row's check without that wait is caught" waits_before_hover "$scratch/no-wait.sh"
+# #1493: the round in the password field leaves the text field empty, and in an empty field the caret
+# is at its start whether or not the click landed (run 51927196640).
+# shellcheck disable=SC2016 # the script's own words, written as is
+letter_before_outside() { # <rig-live.sh>
+  sed -n '/d="\$ask_box\/outside"$/,/click_outside "\$d"/p' "$1" | grep -qx '    "$gesture" key a hid'
+}
+expect 0 "#1493: the click outside is made in a field that holds a letter" letter_before_outside "$root/scripts/rig-live.sh"
 expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
 # <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
 click_ended() { # <reads> <want word> <want status> <want in the reason>

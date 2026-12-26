@@ -1712,9 +1712,14 @@ title = \"Water the plants\""; then
     done
     fx "focus text"
 
-    # 5.5: a click outside closes the panel.
+    # 5.5: a click outside closes the panel. The field first holds one letter: the password round
+    # above leaves it empty.
     d="$ask_box/outside"
     front
+    fx "clear"
+    sleep 0.5
+    "$gesture" key a hid
+    sleep 0.5
     if open_panel "$d"; then
       click_outside "$d"
     fi
