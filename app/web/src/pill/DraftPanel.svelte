@@ -10,6 +10,7 @@
   import Button from '../lib/ui/Button.svelte';
   import AskCard from './AskCard.svelte';
   import Marked from './Marked.svelte';
+  import { moreBelow, type Below } from './more-below';
   import { pieces } from './pieces';
 
   type Command = Extract<Card, { kind: 'command' }>;
@@ -25,12 +26,18 @@
   let answer = $state('');
   // Without one, none of the questions of this ask gets an answer.
   const noAnswer = $derived((ask?.question?.of ?? 1) > 1 ? 'Answer none' : 'No answer');
+  // Something to send: the user's own words, or what is picked of several. Without it Enter sends nothing.
+  const maySend = $derived(Boolean(answer.trim()) || Boolean(ask?.question?.options.some((option) => option.picked)));
+  // Whether the reply, the lists under it and the marks go on below what shows.
+  let textBelow = $state<Below>('none');
+  let notesBelow = $state<Below>('none');
+  let marksBelow = $state<Below>('none');
   const askHint = $derived.by(() => {
     if (!ask) return '';
     // Spec 507 R-65: before anything of the project's starts, Esc starts nothing.
     if (ask.servers) {
       const { may_allow: may, seen } = ask.servers;
-      if (!ask.held) return [`Click to answer${may ? ', then A allows' : ''}`, keys === 'held' && 'esc Cancel'].filter(Boolean).join(' · ');
+      if (!ask.held) return [`Click to answer${!may ? '' : seen ? ', then A allows' : ', then scroll down for A'}`, keys === 'held' && 'esc Cancel'].filter(Boolean).join(' · ');
       return [may && (seen ? 'A Allow and start' : 'Scroll down for A'), '↵ Without them', 'esc Cancel'].filter(Boolean).join(' · ');
     }
     const no = ask.call ? 'Refuse' : noAnswer;
@@ -39,7 +46,7 @@
     if (!ask.held) return [`Click to answer${then}`, keys === 'held' && `esc ${no}`].filter(Boolean).join(' · ');
     if (ask.call) return [now, '↵ or esc Refuse'].filter(Boolean).join(' · ');
     const options = ask.question?.options.length;
-    return [options && `1–${options} ${ask.question?.several ? 'Choose' : 'Answer'}`, '↵ Send', `esc ${no}`].filter(Boolean).join(' · ');
+    return [options && `1–${options} ${ask.question?.several ? 'Choose' : 'Answer'}`, maySend && '↵ Send', `esc ${no}`].filter(Boolean).join(' · ');
   });
 
   // Spec 381 R-17, R-18 (owner, 4 December 2026): the Edit form. The panel takes focus only
@@ -172,6 +179,11 @@
   const marked = $derived(Boolean(draft && !editing && (draft.marks.length || draft.warnings.length)));
 </script>
 
+<!-- Under a text that does not fit: it goes on. The line keeps its place at the end, so nothing moves. -->
+{#snippet more(below: Below)}
+  {#if below !== 'none'}<div class="below" class:reached={below === 'end'} aria-hidden="true">↓ More below</div>{/if}
+{/snippet}
+
 <!-- Review of PR 568: the form lets go of the keyboard when another app takes it, so a dictation
      goes there; a click back into the form asks for it again. -->
 <svelte:window
@@ -227,7 +239,8 @@
         <div class="field-line"><span class="label">To</span>{#if draft.to}<span class="value">{draft.to}</span>{:else}<span class="value empty">empty</span>{/if}</div>
         <div class="field-line"><span class="label">Subject</span><span class="value">{draft.subject}</span></div>
       </div>
-      <div class="draft-text">{#each pieces(draft.text, draft.blanks) as piece, i (i)}{#if piece.found}<mark>{piece.text}</mark>{:else}{piece.text}{/if}{/each}</div>
+      <div class="draft-text" use:moreBelow={(below) => (textBelow = below)}>{#each pieces(draft.text, draft.blanks) as piece, i (i)}{#if piece.found}<mark>{piece.text}</mark>{:else}{piece.text}{/if}{/each}</div>
+      {@render more(textBelow)}
       {#if draft.more}
         <!-- ⌘K's action (R-18): Open the thread in Gmail. -->
         <div class="more-actions">
@@ -235,24 +248,28 @@
         </div>
         {#if draft.notes.length}
           <!-- Spec 507 R-32: a deep draft's lists, as plain text: never a link. -->
-          <div class="notes">
-            {#each draft.notes as list, i (i)}
-              <h2>{list.title}</h2>
-              {#each list.lines as line, j (j)}
-                <div class="listed"><Marked {line} /></div>
+          <div class="notes-room">
+            <div class="notes" use:moreBelow={(below) => (notesBelow = below)}>
+              {#each draft.notes as list, i (i)}
+                <h2>{list.title}</h2>
+                {#each list.lines as line, j (j)}
+                  <div class="listed"><Marked {line} /></div>
+                {/each}
               {/each}
-            {/each}
+            </div>
           </div>
+          {@render more(notesBelow)}
         {/if}
       {/if}
     </div>
     {#if marked}
       <!-- Answer 8: every link, address or number not in your words, with where it came from,
            pinned between the text and the note line, so scrolling never hides it. -->
-      <div class="marks">
+      <div class="marks" class:goes-on={marksBelow !== 'none'} use:moreBelow={(below) => (marksBelow = below)}>
         {#each draft.marks as mark, i (i)}<div class="mark"><span class="marked">{mark.text}</span> · {mark.words}</div>{/each}
         {#each draft.warnings as warning, i (i)}<div class="mark warning">{warning}</div>{/each}
       </div>
+      {@render more(marksBelow)}
     {/if}
   {:else}
     <!-- Answer 4: a state's words at the top of the middle, on the 16 pt edge, in its tone. -->
@@ -285,7 +302,7 @@
         <Button variant="primary" onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>Refuse</Button>
         {#if ask.call.cut}<Button onclick={() => commands.deepAskPress(ask.id, { kind: 'more' })}>{ask.call.may_allow ? 'Show all' : 'Show more'}</Button>{/if}
       {:else}
-        <Button variant="primary" disabled={!answer.trim() && !ask.question?.options.some((option) => option.picked)} onclick={() => commands.deepAskPress(ask.id, { kind: 'send', text: answer })}>Send</Button>
+        <Button variant="primary" disabled={!maySend} onclick={() => commands.deepAskPress(ask.id, { kind: 'send', text: answer })}>Send</Button>
         <Button onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>{noAnswer}</Button>
       {/if}
       <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>{ask.servers ? 'Cancel' : 'Stop'}</Button></span>
@@ -332,10 +349,19 @@
   /* Spec 507 R-32: the lists take at most ten lines, then scroll by themselves. The reply, which is
      what is saved, keeps four lines whatever they hold. */
   .draft-text { min-height: calc(4 * var(--leading-line) + var(--space-2)); padding-bottom: 0; margin-bottom: var(--space-2); }
-  .notes { flex: 0 1 auto; min-height: calc(2 * var(--leading-line)); max-height: calc(10 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
+  .notes-room { flex: 0 1 auto; display: flex; flex-direction: column; min-height: calc(2 * var(--leading-line)); max-height: calc(10 * var(--leading-line)); }
+  /* Nothing under the lists: the space a sign would leave. */
+  .notes-room:last-child { margin-bottom: var(--space-2); }
+  /* Whole lines of the room there is: half a line reads as a fault, not as more. */
+  .notes { flex: 0 0 round(down, 100%, var(--leading-line)); min-height: 0; overflow-y: auto; padding: 0 var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
+  .below { flex: none; padding: 0 var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label); }
+  /* In the reply's own space under it, so it stands clear of the button below. */
+  .draft-text + .below { margin: calc(-1 * var(--space-2)) 0 var(--space-2); }
+  .below.reached { visibility: hidden; }
   .notes h2 { margin: 0; font: var(--weight-semibold) var(--text-subheadline) var(--font-system); line-height: var(--leading-line); color: var(--color-label); }
-  /* Answer 8: at most four 20 pt lines, then the block scrolls by itself. */
+  /* Answer 8: at most four 20 pt lines, then the block scrolls by itself, and the fourth says so. */
   .marks { flex: none; max-height: calc(4 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4); border-top: var(--border-width) solid var(--color-separator); font-size: var(--text-subheadline); }
+  .marks.goes-on { max-height: calc(3 * var(--leading-line)); }
   .mark { line-height: var(--leading-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-label-secondary); }
   .mark .marked, .mark.warning { color: var(--color-orange-text); }
   /* Answer 3: 28 pt fields with the ask box's look, 8 pt apart; the text takes the rest. */

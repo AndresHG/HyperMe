@@ -120,7 +120,8 @@
   {#each call ? lines.slice(0, 1) : lines as line, i (i)}<div class="quiet">{line}</div>{/each}
   {#if call}
     <h2>{call.may_allow ? 'Let the agent use this tool once?' : 'The agent wants to use this tool'}</h2>
-    {#each lines.slice(1) as line, i (i)}<div>{line}</div>{/each}
+    <!-- R-71: its name stands out from what HyperMe says of it. -->
+    {#each lines.slice(1) as line, i (i)}<div>{#if call.server && line.startsWith(`${call.server} says `)}<strong>{call.server}</strong>{line.slice(call.server.length)}{:else}{line}{/if}</div>{/each}
     <div class="row"><span class="label">Server</span><span class="value">{call.server || 'Not named'}</span></div>
     <div class="row"><span class="label">Tool</span><span class="value">{call.tool}</span></div>
     {#if call.warning}<div class="warning">{call.warning}</div>{/if}
@@ -177,8 +178,12 @@
   .arguments { padding: var(--space-1) var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-fill); user-select: text; }
   .argument { white-space: pre-wrap; padding-left: var(--space-4); text-indent: calc(-1 * var(--space-4)); }
   .end { height: var(--border-width); }
+  /* The last point of the last line: that line whole in view is the end. The gap above it is not more to read. */
+  .ask > .end { margin-top: calc(-1 * (var(--space-1) + var(--border-width))); }
   .server { padding-bottom: var(--space-1); user-select: text; }
-  .part { padding: 0 var(--space-1); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-small); background: var(--color-fill); font: inherit; white-space: pre-wrap; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  /* One box however many lines it takes: a line of it in a box of its own would read as another part
+     (R-65, AC-86). Its first line stands on the line of the words before it. */
+  .part { display: inline-block; vertical-align: top; max-width: 100%; min-height: calc(var(--leading-line) + 2 * var(--border-width)); margin: calc(-1 * var(--border-width)) 0 var(--space-1); padding: 0 var(--space-1); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-small); background: var(--color-fill); font: inherit; white-space: pre-wrap; }
   h2 { margin: var(--space-1) 0; font: var(--weight-semibold) var(--text-body) var(--font-system); line-height: var(--leading-line); }
   .count { font-weight: var(--weight-regular); }
   .option { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1) var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: transparent; color: var(--color-label); font: var(--text-body) var(--font-system); line-height: var(--leading-line); text-align: left; cursor: default; overflow-wrap: anywhere; }

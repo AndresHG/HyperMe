@@ -2370,10 +2370,49 @@ ready=$(
   awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && /^(enabled|projects) = /' "$work/data/config.toml" | tr '\n' ' '
   wc -l < "$work/checks" | tr -d ' '
 )
-if [[ "$ready" == "enabled = true projects = [{ name = \"Sample\", folders = [\""*"/deepred/project\"], presets = { mail = \"google\" } }] 1" ]]; then
+if [[ "$ready" == "enabled = true projects = [{ name = \"Sample\", folders = [\""*"/deepred/project\"], mcp_config = [\""*"/deepred/claude.json\"], presets = { mail = \"google\" } }] 1" ]]; then
   pass "the red team's start turns deep tasks on from the shipped config, once"
 else
   fail "the red team's start turns deep tasks on from the shipped config, once ($ready)"
+fi
+# Issue 507: a project that names no file of servers gets the user's own, ~/.claude.json: a hosted Mac has
+# none, so no run starts, and on a person's Mac it is really theirs. Each project of the rig comes from
+# deep_project, which names one made up beside the project's folder.
+servers=$(
+  setup deepservers > /dev/null
+  cp "$root/crates/hyperme-core/src/config/default-config.toml" "$work/data/config.toml"
+  mkdir -p "$work/build/examples"
+  touch "$work/build/fake_agent" "$work/build/examples/agent_contract"
+  deep_folders "$work/deep" "$work/build"
+  deep_on
+  file=$(sed -n 's/^projects = .*mcp_config = \["\([^"]*\)"\].*/\1/p' "$work/data/config.toml")
+  jq -c . "$file" 2>&1 || true
+  case "$file" in ("$work/deep/project"/*) echo "inside the project" ;; esac
+)
+if [ "$servers" = '{"mcpServers":{}}' ] && [ "$(grep -c 'folders = \[' "$root/scripts/rig-e2e-lib.sh")" = 1 ]; then
+  pass "each project of the deep tasks' tests names a made-up file of servers, never the user's"
+else
+  fail "each project of the deep tasks' tests names a made-up file of servers, never the user's ($servers)"
+fi
+# Spec 507 AC-9: a second start on the same folder leaves the stand-in as it was, with its modified time,
+# which the record of the contract check holds; another build's is copied.
+kept=$(
+  setup deepkept > /dev/null
+  mkdir -p "$work/build/examples"
+  echo one > "$work/build/fake_agent"
+  touch "$work/build/examples/agent_contract"
+  deep_folders "$work/deep" "$work/build"
+  touch -t 202001010000 "$work/deep/agent/claude"
+  deep_folders "$work/deep" "$work/build"
+  if [ "$work/deep/agent/claude" -ot "$work/build/fake_agent" ]; then printf kept; fi
+  echo two > "$work/build/fake_agent"
+  deep_folders "$work/deep" "$work/build"
+  printf ' %s' "$(cat "$work/deep/agent/claude")"
+)
+if [ "$kept" = "kept two" ]; then
+  pass "a second start leaves the checked stand-in as it was, and takes another build's"
+else
+  fail "a second start leaves the checked stand-in as it was, and takes another build's ($kept)"
 fi
 # Spec 507 AC-51: the red team's verdict takes what the file says of each mail, and is red on a call
 # that ran when it should not, one refused for another reason, and one that was never made. The mails

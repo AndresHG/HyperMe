@@ -8636,6 +8636,12 @@ const draftPanel = (over = {}, draft = {}) => ({
   },
   ...over,
 });
+// The keys' hint as the user sees it while the card holds its keys: its text alone also passes unseen.
+const holdsKeys = async (page, hint) => {
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#draft-panel .hint')).toHaveText(hint);
+  await expect(page.locator('#draft-panel .hint')).toHaveCSS('opacity', '1');
+};
 const invoked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter((i) => i.cmd === cmd).map((i) => i.args), cmd);
 const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
 
@@ -8822,6 +8828,7 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(panel.locator('.hint')).toHaveText('↵ Save · ⌘↵ Deep task · ⌘K More · esc Drop');
   expect(await layoutProblems(page)).toEqual([]);
   await expect(panel.locator('.bar button')).toHaveText(['Save draft', 'Edit', 'Deep task', 'More', 'Drop']);
+  await expect(panel.getByText('More below')).toHaveCount(0);
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-draft-offered.png');
   await panel.getByRole('button', { name: 'Deep task' }).click();
@@ -8832,7 +8839,7 @@ test('pill-deep-draft', async ({ page }) => {
     lines: ['Runs in your Claude Code', 'Counts against your Claude plan', 'Up to 10 min, or 20 if it asks you something', 'Keeps a thread you can open'],
   });
   await emit(start);
-  await expect(panel.locator('.hint')).toHaveText('↵ Start · esc Close');
+  await holdsKeys(page, '↵ Start · esc Close');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-start.png');
@@ -8849,7 +8856,7 @@ test('pill-deep-draft', async ({ page }) => {
   ]));
   await expect(panel.locator('.state-line')).toHaveCount(4);
   await expect(panel.locator('.bar button')).toHaveText(['Stop']);
-  await expect(panel.locator('.hint')).toHaveText('esc Stop');
+  await holdsKeys(page, 'esc Stop');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-running.png');
@@ -8873,6 +8880,7 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(panel.locator('.notes h2')).toHaveText(['Open questions', 'Sources', 'On the web', 'Refused']);
   await expect(panel.locator('.notes .marked')).toHaveText(['src/export.md', 'https://docs.example.test/a']);
   await expect(panel.locator('.notes .listed').nth(1)).toHaveText('src/export.md · the formats · a path');
+  await expect(panel.getByText('More below')).toHaveCount(0);
   await expect(panel.locator('a')).toHaveCount(0);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
@@ -8886,29 +8894,63 @@ test('pill-deep-draft', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(88);
   expect(await panel.locator('.notes').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  // Whole lines of the lists, never a part of one.
+  const partOfALine = () => panel.locator('.notes').evaluate((el) => el.getBoundingClientRect().height % parseFloat(getComputedStyle(el).lineHeight));
+  expect(await partOfALine()).toBe(0);
   expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  // Each says that it goes on, until its end is in view.
+  const below = panel.getByText('More below');
+  await expect(below).toHaveCount(2);
+  for (const sign of await below.all()) await expect(sign).toBeInViewport({ ratio: 1 });
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-full.png');
+  await panel.locator('.draft-text').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(below.first()).toBeHidden();
+  await expect(below.last()).toBeVisible();
+  await panel.locator('.notes').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(below.last()).toBeHidden();
+  await panel.locator('.draft-text').evaluate((el) => el.scrollTo(0, 0));
+  await expect(below.first()).toBeVisible();
+  // More marks than the four that fit: these are what to look at twice, so they say it too. With the
+  // longest note under them everything still has its place.
+  const six = [...marks, ...['e', 'f'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }))];
+  await emit(draftPanel({ serial: 18, title: 'Deep task · Sample', note: 'No draft from the deep task. Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved.' }, { notes: full, more: true, text: long, blanks: [], marks: six }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await panel.locator('.notes').evaluate((el) => el.scrollTo(0, 0)); // the step before left it at its end
+  await expect(below).toHaveCount(3);
+  await expect(below.last()).toBeInViewport({ ratio: 1 });
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await partOfALine()).toBe(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-full-marks.png');
+  await panel.locator('.marks').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(panel.locator('.mark').last()).toBeInViewport({ ratio: 0.9 });
+  await expect(below.last()).toBeHidden();
 
   // AC-8: nothing to start. AC-41: no draft came, with Retry.
   await emit({ ...start, serial: 10, main: null, lines: ['Sign in to Claude Code first: open Terminal and run claude once'] });
   await expect(panel.locator('.bar button')).toHaveText(['Close']);
+  await holdsKeys(page, 'esc Close');
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-draft-refused.png');
   await emit({ ...start, serial: 11, main: 'Retry', tone: 'failed', title: 'The agent did not return a draft', lines: ['Nothing was saved.'] });
   await expect(panel.locator('.bar button')).toHaveText(['Retry', 'Close']);
+  await holdsKeys(page, '↵ Retry · esc Close');
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-draft-failed.png');
 
   // AC-49: the longest reason, whole. AC-61: no reply needed, and why.
   const signIn = 'Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved.';
   await emit({ ...start, serial: 12, main: 'Retry', tone: 'failed', title: 'No draft from the deep task', lines: [signIn] });
+  await holdsKeys(page, '↵ Retry · esc Close');
   expect(await panel.locator('.state-line').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-sign-in.png');
   await emit({ ...start, serial: 13, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', 'Claude Code says: A receipt for an order.', 'Searched · receipt formats'] });
+  await holdsKeys(page, 'esc Close');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-no-reply.png');
@@ -8932,6 +8974,7 @@ test('pill-deep-draft', async ({ page }) => {
   expect(await invoked(page, 'card_command_main')).toEqual([]);
   await emit({ ...several, serial: 15, title: 'Deep task · Handbook', chosen: 2 });
   await expect(panel.getByRole('radio', { checked: true })).toHaveText(/Handbook/);
+  await holdsKeys(page, '1–3 Project · ↵ Start · esc Close');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-projects.png');
@@ -8943,7 +8986,8 @@ test('pill-deep-draft', async ({ page }) => {
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-stopped.png');
-  // The longest reason is read whole, with the keys' hint too.
+  // The longest reason is read whole. A draft that came back holds no keys (R-45), so the image has no
+  // hint; the note leaves room for one all the same.
   const reason = `No draft from the deep task. ${signIn}`;
   await emit(draftPanel({ serial: 17, second: 'Deep task', note: reason }, { restored: true }));
   for (const keys of [null, 'held']) {
@@ -8951,10 +8995,12 @@ test('pill-deep-draft', async ({ page }) => {
     await expect(panel.locator('.note')).toHaveText(reason);
     expect(await panel.locator('.note').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    await settled(page);
+    expect(await layoutProblems(page)).toEqual([]);
+    if (keys) continue;
+    await expect(panel.locator('.hint')).toBeHidden();
+    await expect(page).toHaveScreenshot('pill-deep-draft-reason.png');
   }
-  await settled(page);
-  expect(await layoutProblems(page)).toEqual([]);
-  await expect(page).toHaveScreenshot('pill-deep-draft-reason.png');
 });
 
 // Spec 507 slice 7 (R-23 to R-27a): the question card, in the running card's place. The page tells
@@ -8998,12 +9044,15 @@ test('pill-deep-ask', async ({ page }) => {
 
   // AC-20, AC-24: with the keyboard, a digit picks while nothing is typed, and Enter sends the words.
   await emit(asks(5, { held: true, question: plans }));
-  await expect(panel.locator('.hint')).toHaveText('1–3 Answer · ↵ Send · esc No answer');
+  // Enter sends nothing while there is nothing to send, so the hint does not offer it.
+  await expect(panel.locator('.hint')).toHaveText('1–3 Answer · esc No answer');
   await expect(panel.getByLabel('Your answer')).toBeFocused();
   await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
   await page.keyboard.press('2');
   await page.keyboard.press('Enter');
   await page.keyboard.type('no 3');
+  await expect(panel.locator('.hint')).toHaveText('1–3 Answer · ↵ Send · esc No answer');
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeEnabled();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
   const other = { id: 50, kind: 'other' };
@@ -9042,6 +9091,8 @@ test('pill-deep-ask', async ({ page }) => {
   await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
   await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
   await expect(panel.locator('.option').first()).toBeFocused();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · esc Answer none');
   // WebKit gives a clicked button no keyboard: after the redraw what is typed goes to the field again.
   // Only on the Mac, where the app runs: on Linux the click does, so it is taken away there.
   await panel.locator('.option').first().evaluate((o) => o.blur());
@@ -9058,6 +9109,11 @@ test('pill-deep-ask', async ({ page }) => {
   await page.keyboard.press('Space');
   await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   expect(await presses()).toEqual([]);
+  // The image: two picked, the cursor in the field.
+  await emit(asks(5, { held: true, question: several }));
+  await panel.getByLabel('Your answer').focus();
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(2);
+  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · ↵ Send · esc Answer none');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-ask-several.png');
@@ -9084,6 +9140,8 @@ test('pill-deep-ask', async ({ page }) => {
   await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows once · esc Refuse');
   await expect(panel.locator('h2')).toHaveText('Let the agent use this tool once?');
   await expect(panel.getByText(claims)).toBeVisible();
+  // R-71: the server's name in bold.
+  await expect(panel.locator('.ask strong')).toHaveText(['own']);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-ask-tool-unclicked.png');
@@ -9179,7 +9237,7 @@ test('pill-deep-servers', async ({ page }) => {
   });
   const two = {
     servers: [
-      { name: 'notes', does: 'runs a program:', parts: ['npx', '-y', 'notes-server', 'x\\u{a}wiki connects to: https://wiki.example'], sets: ['MODE=x'] },
+      { name: 'notes', does: 'runs a program:', parts: ['npx', '-y', 'notes-server', 'an-argument-of-some-length\\u{a}wiki connects to: https://wiki.example'], sets: ['MODE=x'] },
       { name: 'wiki', does: 'connects to:', parts: ['https://wiki.example/mcp'], sets: [] },
     ],
     not_used: [{ name: 'db', why: 'needs a key' }],
@@ -9191,10 +9249,24 @@ test('pill-deep-servers', async ({ page }) => {
     ],
     seen: false, may_allow: true,
   };
+  // The page alone tells that the end was in view; the card is then drawn again as read, as Rust does.
+  const toldSeen = async (serial) => (await presses()).some((p) => p.id === serial * 10 && p.kind === 'seen');
+  const read = async (serial, held, servers) => {
+    await expect.poll(() => toldSeen(serial)).toBe(true);
+    await emit(card(serial, held, { ...servers, seen: true }));
+  };
+  // All of this one shows, so it is read as it stands. Until the page has told it, no hint offers A.
   await emit(card(5, false, two));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then scroll down for A · esc Cancel');
+  await read(5, false, two);
+  expect(await panel.locator('.ask').evaluate((el) => el.scrollTop)).toBe(0);
   await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows · esc Cancel');
-  await expect(panel.locator('.server').first().locator('.part')).toHaveText(['npx', '-y', 'notes-server', 'x\\u{a}wiki connects to: https://wiki.example', 'MODE=x']);
+  await expect(panel.locator('.server').first().locator('.part')).toHaveText(['npx', '-y', 'notes-server', 'an-argument-of-some-length\\u{a}wiki connects to: https://wiki.example', 'MODE=x']);
+  // AC-86: one box for each part, however many lines it takes: a second box would read as a line of ours.
+  const boxes = await panel.locator('.part').evaluateAll((parts) => parts.map((part) => ({ boxes: part.getClientRects().length, height: part.offsetHeight })));
+  expect(boxes.map((part) => part.boxes)).toEqual(boxes.map(() => 1));
+  expect(boxes[3].height).toBeGreaterThan(boxes[0].height);
   await expect(panel.locator('.bar button')).toHaveText(['Start without them', 'Cancel']);
   await expect(panel.locator('a')).toHaveCount(0);
   await page.keyboard.press('a');
@@ -9212,11 +9284,23 @@ test('pill-deep-servers', async ({ page }) => {
   await expect(panel.locator('.hint')).toHaveText('Scroll down for A · ↵ Without them · esc Cancel');
   await settled(page);
   expect(await presses()).toEqual([]);
+  // One point short of its last line is not its end.
+  const last = await panel.locator('.ask').evaluate((el) => {
+    const line = el.querySelector('.end').previousElementSibling.getBoundingClientRect().bottom;
+    el.scrollTo(0, Math.floor(line - el.getBoundingClientRect().bottom) - 1);
+    return el.scrollTop;
+  });
+  expect(last).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await toldSeen(6)).toBe(false);
   await page.keyboard.press('End');
   await expect.poll(async () => (await presses()).map((p) => p.kind).sort()).toEqual(['other', 'seen']);
+  await read(6, true, many);
+  await expect(panel.locator('.hint')).toHaveText('A Allow and start · ↵ Without them · esc Cancel');
 
+  await emit(card(7, true, two));
+  await read(7, true, two);
   await page.evaluate(() => { window.__mockInvokes.length = 0; });
-  await emit(card(7, true, { ...two, seen: true }));
   await expect(panel.locator('.hint')).toHaveText('A Allow and start · ↵ Without them · esc Cancel');
   await page.keyboard.press('a');
   await page.keyboard.press('Enter');
@@ -9235,7 +9319,7 @@ test('pill-deep-servers', async ({ page }) => {
 
   // R-67: the start card's own button for them.
   await emit(draftPanel({ serial: 8, step: 'confirm', title: 'Deep task · Sample', main: 'Start', more: 'Tool servers', draft: null, lines: ['Runs in your Claude Code', 'Counts against your Claude plan', 'Up to 10 min, or 20 if it asks you something', 'Also starts notes and wiki, which you allowed'] }));
-  await expect(panel.locator('.hint')).toHaveText('↵ Start · ⌘K Tool servers · esc Close');
+  await holdsKeys(page, '↵ Start · ⌘K Tool servers · esc Close');
   await panel.getByRole('button', { name: 'Tool servers' }).click();
   expect(await invoked(page, 'card_command_more')).toEqual([{ serial: 8 }]);
   await settled(page);
