@@ -278,7 +278,8 @@ tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
 tests="$tests a_question_left_open_is_asked_again"
 # AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
 # last, since its card and its row are nobody else's.
-tests="$tests a_whole_meeting close_on_the_card_is_a_no no_sign_no_recording dictated_words_stay_out"
+tests="$tests a_whole_meeting close_on_the_card_is_a_no live_text_is_not_stored no_sign_no_recording"
+tests="$tests dictated_words_stay_out"
 # #1356: the sound of a meeting made 31 days old; after those that keep
 # their sound, since it changes how long all of it is kept.
 tests="$tests old_meeting_sound_goes_and_a_failure_is_said"
@@ -10978,6 +10979,7 @@ MEET_THEM="The orange boat leaves on Monday"
 MEET_ME="I will bring the paper maps"
 MEET_AFTER="Nobody told the lighthouse keeper"
 MEET_AFTER_ME="Now I can say it was a dull call"
+MEET_ME_LATER="The kettle belongs to my neighbour"
 MEET_BEFORE="The harbour cat is asleep"
 MEET_DICTATED="Write to the baker about the bread"
 MEET_DELETED="The blue kettle is broken again"
@@ -11079,10 +11081,18 @@ meet_sign_button() { # <button>: its middle, `x y`
     | "\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)"' "$work/panel/sign.jsonl" > "$work/panel/sign-button.txt" 2> /dev/null
 }
 meet_sign_press() {
+  local x y
+  meet_sign_open "$1" && read -r x y < "$work/panel/sign-button.txt" && real_gesture click "$x" "$y"
+}
+# meet_sign_open <button>: a real click on the closed sign, until it shows that button.
+meet_sign_open() {
   local x y w h
   meet_sign_up && read -r _ x y w h <<< "$(meet_sign_row)" \
-    && real_gesture click $((x + w / 2)) $((y + h / 2)) && until_n 5 meet_sign_button "$1" \
-    && read -r x y < "$work/panel/sign-button.txt" && real_gesture click "$x" "$y"
+    && real_gesture click $((x + w / 2)) $((y + h / 2)) && until_n 5 meet_sign_button "$1"
+}
+# meet_sign_says <words>: the open sign has them among what it reads out as its value.
+meet_sign_says() {
+  meet_sign_read && jq -se --arg t "$1" 'any(.[]; (.value | strings) | contains($t))' "$work/panel/sign.jsonl" > /dev/null 2>&1
 }
 # meet_icon <name>: the menu-bar icon as the screen shows it now, in <work>/panel/<name>.png.
 meet_icon() {
@@ -11135,6 +11145,14 @@ meet_text() {
     li.querySelector('.who').textContent.trim() + ': ' + li.querySelector('.words').textContent.trim())" \
     | jq -r '.[]?' 2> /dev/null
 }
+# meet_live: what live text shows on the page, in the same form.
+meet_live() {
+  js home "return [...document.querySelectorAll('#live li')].map(li =>
+    li.querySelector('.who').textContent.trim() + ': ' + li.querySelector('.words').textContent.trim())" \
+    | jq -r '.[]?' 2> /dev/null
+}
+meet_live_is() { [ "$(meet_live)" = "$1" ]; }
+meet_live_has() { meet_live | grep -qF -e "$1"; }
 meet_text_is() { [ "$(meet_text)" = "$1" ]; }
 meet_listed() { [ "$(js home "return !!document.querySelector('.meeting[data-id=\"$1\"]')")" = true ]; } # <id>
 meet_listed_as() { # <id> <what its line says>
@@ -11420,6 +11438,60 @@ words_after_hang_up_are_gone_fault() {
   for words in "$MEET_AFTER" "$MEET_AFTER_ME"; do
     if [ -n "$(meet_in_files "$words")" ]; then echo "'$words' is in $(meet_in_files "$words")"; return; fi
     if [ "$(meet_sent "$words")" != 0 ]; then echo "'$words' was sent"; return; fi
+  done
+}
+
+# AC-30 (6.2b): opened late, live text has what was said before the click, then what is said after,
+# within 2 s of its end, on the page and on the open sign, each under who said it, and the sign's Stop
+# stays where it is. Nothing said after the hang-up shows. The live words differ from the final ones
+# (fake_reader.rs), so any that was kept would be found: in no file, row, trace or request.
+live_text_is_not_stored() { meet_report live_text_is_not_stored "$(live_text_is_not_stored_fault)"; }
+live_text_is_not_stored_fault() {
+  local id both stop words form
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_open "$id" || { echo "its page does not open"; return; }
+  if [ -n "$(meet_live)" ]; then echo "live text shows and nobody asked for it: $(meet_live)"; return; fi
+  until_n 10 meet_press '#recording' 'Show live text' || { echo "the page has no Show live text"; return; }
+  both="Others: live: $MEET_THEM
+Me: live: $MEET_ME"
+  until_n 10 meet_live_is "$both" || { echo "what was said before the click shows as: '$(meet_live)'"; return; }
+
+  # Its words take a second to be said.
+  meet say/them "$MEET_BEFORE" > /dev/null
+  until_n 3 meet_live_has "$MEET_BEFORE" || { echo "the page does not have what was just said: '$(meet_live)'"; return; }
+  until_n 5 meet_live_is "$both
+Others: live: $MEET_BEFORE" || { echo "said and settled, the page has: '$(meet_live)'"; return; }
+
+  meet_sign_open Stop || { echo "the sign does not open ($(gesture_why)): $(head -c 300 "$work/panel/sign.jsonl")"; return; }
+  until_n 5 meet_sign_says "Others: live: $MEET_BEFORE" || { echo "the open sign does not have the last words: $(head -c 600 "$work/panel/sign.jsonl")"; return; }
+  stop=$(cat "$work/panel/sign-button.txt")
+  meet say/me "$MEET_ME_LATER" > /dev/null
+  until_n 3 meet_sign_says "$MEET_ME_LATER" || { echo "the open sign does not have what was just said: $(head -c 600 "$work/panel/sign.jsonl")"; return; }
+  meet_sign_button Stop
+  if [ -z "$stop" ] || [ "$(cat "$work/panel/sign-button.txt")" != "$stop" ]; then
+    echo "Stop was at '$stop' and new words moved it to '$(cat "$work/panel/sign-button.txt")'"
+    return
+  fi
+  until_n 5 meet_live_has "Me: live: $MEET_ME_LATER" || { echo "the page does not settle it: '$(meet_live)'"; return; }
+
+  meet hang-up > /dev/null
+  until_n 3 meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
+  meet_says them "$MEET_AFTER"
+  if meet_live_has "$MEET_AFTER" || meet_sign_says "$MEET_AFTER"; then echo "what was said after the hang-up shows"; return; fi
+  meet_live_has "$MEET_THEM" || { echo "the hang-up took away what was said before it: '$(meet_live)'"; return; }
+
+  until_n 10 meet_press '#recording' Stop && until_n 10 meet_closed || { echo "Stop did not end it: $(rig_get /rig/meeting)"; return; }
+  until_n 15 eval 'meet_text | grep -qxF -e "Others: $MEET_THEM"' || { echo "the page shows as said: '$(meet_text)'"; return; }
+  if [ -n "$(meet_live)" ]; then echo "live text still shows after the end"; return; fi
+  if [ -z "$(meet_in_files "$MEET_THEM")" ]; then echo "the words that stay are found in no file, so nothing can be looked for"; return; fi
+  for words in "$MEET_THEM" "$MEET_ME" "$MEET_BEFORE" "$MEET_ME_LATER"; do
+    for form in live hearing; do
+      if [ -n "$(meet_in_files "$form: $words")" ]; then echo "'$form: $words' is in $(meet_in_files "$form: $words")"; return; fi
+      if [ "$(meet_sent "$form: $words")" != 0 ]; then echo "'$form: $words' was sent"; return; fi
+    done
   done
 }
 
@@ -12127,7 +12199,7 @@ start_of() {
     a_deleted_meeting_is_neither_read_nor_sent | a_question_left_open_is_asked_again) echo meetings ;;
     a_call_still_running_is_asked_again | transcribe_card_by_itself | meeting_todos_wait_apart) echo meetings ;;
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
-    old_meeting_sound_goes_and_a_failure_is_said) echo meetings ;;
+    old_meeting_sound_goes_and_a_failure_is_said | live_text_is_not_stored) echo meetings ;;
     the_meeting_settings_are_followed) echo meetings ;;
     a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
     esc_ends_a_stalled_dictation | a_held_loop_keeps_the_sound_at_the_limit) echo stall ;;

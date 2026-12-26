@@ -16,6 +16,10 @@ struct SignModel: Codable, Equatable {
     var acts: [String]
     /// A new one for each new set of buttons. A click carries it back.
     var serial: UInt32
+    /// The text is in a box of one size, so that new words never move a button.
+    var boxed = false
+    /// What people say now, in the box when there is no text.
+    var live = ""
 }
 
 /// Above every window of an app, in full screen and in a slide show too, and above the menu bar, but
@@ -55,6 +59,8 @@ final class SignController {
     static let line: UInt8 = 255
     /// The widest a text goes before it wraps.
     private static let textWidth: CGFloat = 300
+    /// The lines of the box: two of live text that wrap, or the longest explanation.
+    private static let boxLines = 4
 
     let panel: SignPanel
     let view = SignView()
@@ -64,6 +70,8 @@ final class SignController {
     private let dot = NSView()
     private let line = NSTextField(labelWithString: "")
     private let text = NSTextField(wrappingLabelWithString: "")
+    /// The size of the box, on only while there is one.
+    private var box: [NSLayoutConstraint] = []
     private let row = NSStackView()
     private let stack = NSStackView()
 
@@ -109,6 +117,12 @@ final class SignController {
         text.textColor = Tokens.Color.pillLabel
         text.isSelectable = false
         text.preferredMaxLayoutWidth = Self.textWidth
+        let font = text.font ?? .systemFont(ofSize: Tokens.Text.callout)
+        let height = NSLayoutManager().defaultLineHeight(for: font) * CGFloat(Self.boxLines)
+        box = [
+            text.widthAnchor.constraint(equalToConstant: Self.textWidth),
+            text.heightAnchor.constraint(equalToConstant: ceil(height) + 2),
+        ]
 
         let head = NSStackView(views: [dot, line])
         head.spacing = Tokens.Space.n2
@@ -131,8 +145,10 @@ final class SignController {
         dot.layer?.backgroundColor = color.cgColor
         view.layer?.borderColor = color.cgColor
         line.stringValue = model.line
-        text.stringValue = model.text
-        text.isHidden = model.text.isEmpty
+        show(model)
+        text.isHidden = text.stringValue.isEmpty && !model.boxed
+        text.maximumNumberOfLines = model.boxed ? Self.boxLines : 0
+        for size in box { size.isActive = model.boxed }
         panel.level = model.above ? signAboveLevel : signLevel
         view.setAccessibilityLabel(
             [model.red ? "Recording" : "", model.line, model.text]
@@ -155,6 +171,20 @@ final class SignController {
         stack.layoutSubtreeIfNeeded()
         let size = stack.fittingSize
         return NSSize(width: ceil(size.width), height: ceil(size.height))
+    }
+
+    /// Changes only the live words. The box keeps its size, so nothing is laid out or moved.
+    func say(_ words: String) {
+        guard var model, model.boxed, model.text.isEmpty else { return }
+        model.live = words
+        self.model = model
+        show(model)
+    }
+
+    private func show(_ model: SignModel) {
+        text.stringValue = model.text.isEmpty ? model.live : model.text
+        // Not in the label, which VoiceOver would say again with each word.
+        view.setAccessibilityValue(model.text.isEmpty && !model.live.isEmpty ? model.live : nil)
     }
 
     /// Puts it there and orders it in, without being made key or activating the app. Each time,
@@ -225,6 +255,15 @@ public func hmSignPlace(_ x: Double, _ y: Double, _ width: Double, _ height: Dou
     MainActor.assumeIsolated {
         sharedSign?.place(NSRect(x: x, y: y, width: width, height: height))
     }
+}
+
+/// Changes only the live words, UTF-8.
+@_cdecl("hm_sign_words")
+public func hmSignWords(_ bytes: UnsafePointer<UInt8>?, _ length: Int) {
+    guard let bytes else { return }
+    let words = String(
+        decoding: UnsafeBufferPointer(start: bytes, count: max(length, 0)), as: UTF8.self)
+    MainActor.assumeIsolated { sharedSign?.say(words) }
 }
 
 @_cdecl("hm_sign_hide")

@@ -58,6 +58,7 @@ mod mac {
         "hm_sign_create",
         "hm_sign_draw",
         "hm_sign_place",
+        "hm_sign_words",
         "hm_sign_hide",
         "hm_sign_shows",
     ];

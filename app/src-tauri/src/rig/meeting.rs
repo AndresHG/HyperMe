@@ -135,7 +135,15 @@ pub enum Reader {
 pub fn reader() -> Reader {
     match on() {
         true => Reader::Scripted(READER.clone()),
-        false => Reader::Apple(AppleReader),
+        false => Reader::Apple(AppleReader::default()),
+    }
+}
+
+/// The one of live text (spec 1293, 6.2b), with the same script.
+pub fn live_reader() -> Reader {
+    match on() {
+        true => Reader::Scripted(READER.live()),
+        false => Reader::Apple(AppleReader::live()),
     }
 }
 

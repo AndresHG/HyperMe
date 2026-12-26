@@ -4,6 +4,7 @@
   // said, so it is only ever drawn as text, never as HTML.
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type MeetingLine, type MeetingPage, type NotesButton } from '../lib/ipc';
+  import LiveText from '../lib/pieces/LiveText.svelte';
   import MeetingItem from '../lib/pieces/MeetingItem.svelte';
   import MeetingQuotes from '../lib/pieces/MeetingQuotes.svelte';
   import { Button, Card, Sheet, Switch } from '../lib/ui';
@@ -35,6 +36,8 @@
   // The same, until the store answers after the press: from then on it says where the steps are.
   let pressed = $state<'' | 'read' | 'notes'>('');
   let stopping = $state(false);
+  // Live text, only after a press for this meeting.
+  let liveFor = $state('');
   // The question on screen: a plain delete, or the one after Stop and delete.
   let asking = $state<'' | 'delete' | 'stopped'>('');
   // An answer to it is on its way.
@@ -351,6 +354,14 @@
             <p class="facts">{NO_SERVER}</p>
           {:else if view.switch_blocked === 'press'}
             <p class="facts">With your settings nobody reads the text by itself. You can press Make notes here after the call.</p>
+          {/if}
+          {#if !view.to_delete}
+            <div>
+              <Button onclick={() => (liveFor = liveFor === id ? '' : id)}>{liveFor === id ? 'Hide live text' : 'Show live text'}</Button>
+            </div>
+            {#if liveFor === id && !stopping}
+              {#key id}<LiveText {id} who={WHO} />{/key}
+            {/if}
           {/if}
         </div>
       </Card>

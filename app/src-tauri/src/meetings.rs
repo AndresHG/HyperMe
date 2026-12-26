@@ -44,6 +44,28 @@ pub struct MeetingListed {
     pub state: &'static str,
 }
 
+/// Live text for the page of the meeting that is recorded (6.2b). No `Debug`: nothing prints it.
+#[derive(Serialize, specta::Type)]
+#[allow(missing_debug_implementations)]
+pub struct LivePage {
+    /// Another one than the page has: the lines it has are no longer, and these are all.
+    pub epoch: u32,
+    /// Those that will not change, in the order they settled.
+    pub lines: Vec<LiveLine>,
+    /// Those that may still change, all of them.
+    pub changing: Vec<LiveLine>,
+    /// What to say of the live text itself, or empty.
+    pub note: &'static str,
+}
+
+#[derive(Serialize, specta::Type)]
+#[allow(missing_debug_implementations)]
+pub struct LiveLine {
+    pub side: &'static str,
+    pub start_ms: i64,
+    pub words: String,
+}
+
 /// Everything the page of one meeting shows. Its text is what people said: plain text, always.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct MeetingPage {
@@ -1111,6 +1133,7 @@ mod mac {
     use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step, StepLine};
     use hyperme_core::traits::Error;
     use hyperme_platform::meeting_capture::Dictating;
+    use hyperme_platform::meeting_live::Line;
     use hyperme_platform::meeting_loop::Inbox;
     use hyperme_platform::meeting_store::SqliteMeetingStore;
     use hyperme_platform::permissions::{MicrophoneAccess, microphone};
@@ -1119,10 +1142,11 @@ mod mac {
     use tauri::{AppHandle, Manager, Runtime};
     use time::UtcDateTime;
 
+    use super::wiring::Live;
     use super::{
-        Asked, Kept, MeetingListed, MeetingPage, MeetingSettings, MeetingWaiting, NotesButton,
-        Place, Runner, as_begun, blocked, listed, page, said, same_button, settings, to_do,
-        waiting, why,
+        Asked, Kept, LiveLine, LivePage, MeetingListed, MeetingPage, MeetingSettings,
+        MeetingWaiting, NotesButton, Place, Runner, as_begun, blocked, listed, page, said,
+        same_button, settings, side_key, to_do, waiting, why,
     };
 
     pub(super) struct Meetings {
@@ -1310,7 +1334,13 @@ mod mac {
         };
         meetings.after().push(id.clone());
         let app = app.clone();
+        let live = app.try_state::<Arc<Live>>();
+        let live = live.map(|live| live.inner().clone());
         tauri::async_runtime::spawn(async move {
+            // macOS refuses too many recognizers at once, and this reading is the one that stays.
+            if let Some(live) = live {
+                live.gone().await;
+            }
             if let Err(e) = runner.after(&id).await {
                 tracing::warn!("a step of a meeting failed: {:?}", e.kind);
             }
@@ -1433,6 +1463,30 @@ mod mac {
     #[specta::specta]
     pub fn meetings_page(app: AppHandle, id: String) -> Result<MeetingPage, String> {
         page_of(&app, MeetingId(id))
+    }
+
+    /// What is said in the meeting that is recorded, while its page shows it (6.2b): what the page does
+    /// not have yet, given the `epoch` and how many lines it `has`. It is read for 5 s after each time
+    /// this is asked. `null` when this meeting is not recorded.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_live(app: AppHandle, id: String, epoch: u32, has: u32) -> Option<LivePage> {
+        let live = app.try_state::<Arc<Live>>()?;
+        let page = live.page(&MeetingId(id), epoch, has as usize)?;
+        let lines = |lines: Vec<Line>| {
+            let line = |line: Line| LiveLine {
+                side: side_key(line.side),
+                start_ms: line.start_ms,
+                words: line.words,
+            };
+            lines.into_iter().map(line).collect()
+        };
+        Some(LivePage {
+            epoch: page.epoch,
+            lines: lines(page.lines),
+            changing: lines(page.changing),
+            note: page.note,
+        })
     }
 
     pub(super) fn page_of<R: Runtime>(

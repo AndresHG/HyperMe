@@ -87,6 +87,33 @@ final class MeetingSignTests: XCTestCase {
         XCTAssertEqual(clicks.count, 3)
     }
 
+    /// AC-30 (6.2b, L-10): new words, short, long or none, change neither the size nor a button, and are
+    /// in the value and not in the label.
+    func testNewWordsMoveNothing() {
+        let sign = makeSign()
+        var open = model("0:07", ["Stop", "Stop and delete", "Open the page"], 2)
+        open.boxed = true
+        open.live = "Listening…"
+        let size = sign.draw(open)
+        sign.view.frame = NSRect(origin: .zero, size: size)
+        sign.view.layoutSubtreeIfNeeded()
+        let stop = sign.buttons[0].convert(sign.buttons[0].bounds, to: sign.view)
+        let long = "Others: " + String(repeating: "mañana hablamos ", count: 9)
+        for words in ["Me: yes", long + "\n" + long, ""] {
+            sign.say(words)
+            open.live = words
+            XCTAssertEqual(sign.draw(open), size, words)
+            sign.view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(sign.buttons[0].convert(sign.buttons[0].bounds, to: sign.view), stop)
+            XCTAssertEqual(sign.view.accessibilityValue() as? String ?? "", words)
+            XCTAssertEqual(sign.view.accessibilityLabel(), "Recording. 0:07")
+        }
+        open.text = "Call ended. Stopping in 29 s"
+        XCTAssertEqual(sign.draw(open), size)
+        sign.say("Me: late words")
+        XCTAssertTrue(fields(sign.view).contains { $0.stringValue == open.text })
+    }
+
     private func fields(_ view: NSView) -> [NSTextField] {
         view.subviews.filter { !($0 is NSButton) }.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields($0) }
     }

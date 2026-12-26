@@ -554,6 +554,12 @@ export const commands = {
 	/**  The page of one meeting. */
 	meetingsPage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<MeetingPage>("meetings_page", { id }, options),
 	/**
+	 *  What is said in the meeting that is recorded, while its page shows it (6.2b): what the page does
+	 *  not have yet, given the `epoch` and how many lines it `has`. It is read for 5 s after each time
+	 *  this is asked. `null` when this meeting is not recorded.
+	 */
+	meetingsLive: (id: string, epoch: number, has: number, options?: InvokeOptions) => __TAURI_INVOKE<LivePage | null>("meetings_live", { id, epoch, has }, options),
+	/**
 	 *  Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
 	 *  until the user answers, `meetings_delete` or `meetings_keep`, or leaves, `meetings_go_on`.
 	 */
@@ -2741,6 +2747,24 @@ export type LineRow_Serialize = {
 	 *  it is planned for (specs/1291-alerts, R-31).
 	 */
 	back: string | null,
+};
+
+export type LiveLine = {
+	side: string,
+	start_ms: number,
+	words: string,
+};
+
+/**  Live text for the page of the meeting that is recorded (6.2b). No `Debug`: nothing prints it. */
+export type LivePage = {
+	/**  Another one than the page has: the lines it has are no longer, and these are all. */
+	epoch: number,
+	/**  Those that will not change, in the order they settled. */
+	lines: LiveLine[],
+	/**  Those that may still change, all of them. */
+	changing: LiveLine[],
+	/**  What to say of the live text itself, or empty. */
+	note: string,
 };
 
 /**  A server found on this Mac, for the page (R-22). */

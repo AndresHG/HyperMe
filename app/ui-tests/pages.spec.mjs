@@ -9812,6 +9812,69 @@ test('meeting-recording', async ({ page }) => {
   expect(await sent(page, 'meetings_stop')).toEqual([{ id: 'm1', asks: false }]);
 });
 
+// AC-30 (6.2b): live text opens only on a press; each side's words show in the order they were said,
+// those that may change give their place to the next, what a hold took away goes, and all of it goes
+// when it is hidden or the recording ends. It asks only for what it does not have.
+test('meeting-live-text', async ({ page }) => {
+  await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [] }));
+  const them = { side: 'them', start_ms: 2000, words: 'We start on Monday.' };
+  const me = { side: 'me', start_ms: 4000, words: 'That works <b>for me</b>.' };
+  await page.evaluate(() => {
+    window.__live = { epoch: 3, settled: [], changing: [], note: 'Catching up with the call…' };
+    window.__mockOverrides.meetings_live = ({ epoch, has }) => {
+      const { settled, ...rest } = window.__live;
+      return { ...rest, lines: settled.slice(epoch === rest.epoch ? has : 0) };
+    };
+  });
+  const says = (over) => page.evaluate((over) => { Object.assign(window.__live, over); }, over);
+  const lines = page.locator('#live li');
+  const show = page.getByRole('button', { name: 'Show live text' });
+  await expect(show).toBeVisible();
+  expect(await sent(page, 'meetings_live')).toEqual([]);
+  await show.click();
+  await expect(page.locator('#live')).toHaveText('Catching up with the call…');
+
+  // His settled first, though they spoke before.
+  await says({ settled: [me], changing: [{ ...them, words: 'We star' }], note: '' });
+  await expect(lines).toHaveText([/0:02\s*Others\s*We star$/, /0:04\s*Me\s*That works <b>for me<\/b>\.$/]);
+  await expect(page).toHaveScreenshot('meeting-live-text.png');
+  await says({ settled: [me, them], changing: [] });
+  await expect(lines).toHaveText([/We start on Monday\.$/, /That works/]);
+  await expect.poll(async () => (await sent(page, 'meetings_live')).at(-1)).toEqual({ id: 'm1', epoch: 3, has: 2 });
+  await says({ epoch: 4, settled: [them], note: "The others' words are not shown for now." });
+  await expect(lines).toHaveText([/We start on Monday\.$/]);
+  await expect(page.locator('#live')).toContainText("The others' words are not shown for now.");
+
+  await page.getByRole('button', { name: 'Hide live text' }).click();
+  await expect(page.locator('#live')).toHaveCount(0);
+  const asked = (await sent(page, 'meetings_live')).length;
+  await page.waitForTimeout(700);
+  expect((await sent(page, 'meetings_live')).length).toBe(asked);
+  await show.click();
+  await expect(lines).toHaveCount(1);
+  await refreshMeeting(page, { state: 'text' });
+  await expect(page.locator('#live')).toHaveCount(0);
+});
+
+// AC-30 (6.2b): it follows the last line, but not away from what the user scrolled up to read.
+test('meeting-live-text-follows', async ({ page }) => {
+  await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [] }));
+  await page.evaluate(() => {
+    window.__lines = Array.from({ length: 60 }, (_, n) => ({ side: n % 2 ? 'me' : 'them', start_ms: n * 1000, words: `Line ${n}` }));
+    window.__mockOverrides.meetings_live = ({ has }) => ({ epoch: 0, lines: window.__lines.slice(has), changing: [], note: '' });
+  });
+  await page.getByRole('button', { name: 'Show live text' }).click();
+  const box = page.getByRole('region', { name: 'Live text' });
+  const more = (n) => page.evaluate((n) => { window.__lines.push({ side: 'me', start_ms: n * 1000, words: `Line ${n}` }); }, n);
+  await expect(box.getByText('Line 59', { exact: true })).toBeInViewport();
+  await more(60);
+  await expect(box.getByText('Line 60', { exact: true })).toBeInViewport();
+  await box.evaluate((box) => { box.scrollTop = 0; });
+  await more(61);
+  await expect(box.getByText('Line 61', { exact: true })).toHaveCount(1);
+  await expect(box.getByText('Line 0', { exact: true })).toBeInViewport();
+});
+
 // AC-38: with cleanup Off the switch cannot be turned on, and the page says why.
 test('meeting-switch-blocked', async ({ page }) => {
   await openMeetings(page, meeting({ state: 'recording', lasted: 0, lines: [], turns: [], notes_by_themselves: false, switch_blocked: 'press' }));
