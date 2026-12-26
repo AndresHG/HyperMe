@@ -179,7 +179,15 @@ async fn a_stop_ends_the_whole_group() {
     assert!(!folder.0.join("run.json").exists());
 }
 
+/// Ended. macOS tells nothing more of a process then; Linux does until it is waited for, with a `Z`
+/// after the name in brackets.
 fn gone(pid: libc::pid_t) -> bool {
+    #[cfg(target_os = "linux")]
+    if std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| stat.rsplit(") ").next().is_some_and(|s| s.starts_with('Z')))
+    {
+        return true;
+    }
     Leftover::of(pid).is_none()
 }
 
