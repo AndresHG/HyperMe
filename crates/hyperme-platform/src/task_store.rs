@@ -390,16 +390,6 @@ const MIGRATIONS: &[&str] = &[
         id    INTEGER PRIMARY KEY CHECK (id = 1),
         until INTEGER NOT NULL
     );",
-    // 22: the models that said that the text of a meeting is more than they take in one request
-    // (issue #1618).
-    "CREATE TABLE IF NOT EXISTS meeting_too_long (
-        id       INTEGER PRIMARY KEY,
-        meeting  TEXT    NOT NULL REFERENCES meeting (id) ON DELETE CASCADE,
-        provider TEXT    NOT NULL,
-        endpoint TEXT    NOT NULL,
-        model    TEXT    NOT NULL,
-        UNIQUE (meeting, provider, endpoint, model)
-    );",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.

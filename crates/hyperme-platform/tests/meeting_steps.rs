@@ -1182,9 +1182,8 @@ async fn failed_notes_and_notes_made_again() {
 }
 
 /// 1618 AC-2 to AC-4: a text too long for the service that was pressed is not an error of the press
-/// and starts nothing by itself. That is kept while another service fails for something else, also
-/// over a restart, and goes when the text changes. Each press sends to its own service alone, with
-/// what that task says of thinking.
+/// and starts nothing by itself. It is known after a restart, and the text stays. Each press sends to
+/// its own service alone, with what that task says of thinking.
 #[tokio::test]
 async fn a_text_too_long_for_one_service() {
     let mut place = Place::new("too-long");
@@ -1204,34 +1203,20 @@ async fn a_text_too_long_for_one_service() {
         message: "too much".into(),
     });
     assert_eq!(place.steps.make_notes(&id, groq).await, Ok(Pressed::Ran));
-    let refused = |place: &Place| -> Vec<String> {
-        let all = place.store.too_long_for(&id).unwrap();
-        all.into_iter().map(|who| who.service.provider).collect()
-    };
-    assert_eq!(place.state(&id, Step::Notes), Some(Failed));
-    assert_eq!(refused(&place), ["groq"]);
-
-    *place.app.answer.lock().unwrap() = Err(broken());
-    let pressed = place.steps.make_notes(&id, anthropic).await;
-    assert_eq!(pressed, Err(broken()));
     place.relaunch();
     place.steps.left().await.unwrap();
-    assert_eq!(refused(&place), ["groq"]);
+    assert_eq!(place.state(&id, Step::Notes), Some(StepState::TooLong));
     assert_eq!(place.words(&id), words);
 
     *place.app.answer.lock().unwrap() = Ok(GOOD);
     let pressed = place.steps.make_notes(&id, anthropic).await;
     assert_eq!(pressed, Ok(Pressed::Ran));
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
-    assert_eq!(place.asked(), ["groq", "anthropic", "anthropic"]);
+    assert_eq!(place.asked(), ["groq", "anthropic"]);
     let [notes, commands] = [Task::MeetingNotes, Task::Commands].map(|t| config.task_wire(t));
     assert_ne!(notes, commands);
     let thinking = place.app.thinking.lock().unwrap().clone();
-    assert_eq!(thinking, [notes, commands.clone(), commands]);
-
-    let turns = place.store.turns(&id).unwrap();
-    assert!(place.store.correct(turns[0].id, Some("Short")).unwrap());
-    assert!(refused(&place).is_empty());
+    assert_eq!(thinking, [notes, commands]);
 }
 
 /// AC-21: the notes of one meeting are never written twice at once, by itself or by a press.

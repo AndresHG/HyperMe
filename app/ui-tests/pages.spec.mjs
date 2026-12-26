@@ -9657,7 +9657,7 @@ test('pill-event-card', async ({ page }) => {
 // macOS 26 or later (home.rs), so the checks add it. `window.__meeting` is what the store has now.
 const meeting = (over = {}) => ({
   id: 'm1', title: 'Garden plan', started_ms: Date.UTC(2026, 10, 27, 8, 0), lasted: 1500, state: 'notes', sign: '', to_delete: false, not_deleted: false, asks_again: false,
-  notes_by_themselves: true, switch_blocked: '', button: [], too_long: [], no_server: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
+  notes_by_themselves: true, switch_blocked: '', button: [], no_server: false, sound_gone: false, sound_left: false, has_sound: true, worthless: '',
   steps: [
     { step: 'read', state: 'done', by: 'Apple', older: false, left_out: 0 },
     { step: 'notes', state: 'done', by: 'Groq', older: false, left_out: 0 },
@@ -10349,13 +10349,13 @@ test('meeting-two-services', async ({ page }) => {
 });
 
 // 1618 AC-3, AC-4: a text too long for a service is said in plain words, with no Try again for it, for
-// as long as there are no notes; with no other service the page says how to have one. After another
-// service failed for something else both are said, and Try again is only that one's.
+// as long as it is the last that happened; with no other service the page says how to have one. After
+// another service failed for something else, Try again is only that one's.
 test('meeting-too-long', async ({ page }) => {
   const [read, notes] = meeting().steps;
   const says = 'This call is more than Groq takes in one request. Its text is kept.';
   const steps = page.locator('#steps');
-  await openMeetings(page, meeting({ ...unmade, state: 'notes_failed', button: [claude], too_long: ['Groq'], steps: [read, { ...notes, state: 'too_long' }] }));
+  await openMeetings(page, meeting({ ...unmade, state: 'notes_failed', button: [claude], steps: [read, { ...notes, state: 'too_long' }] }));
   await expect(steps).toContainText(says);
   await expect(steps).not.toContainText('Notes failed.');
   await expect(page.locator('.make-notes button')).toHaveText(['Make notes with Anthropic']);
@@ -10363,10 +10363,10 @@ test('meeting-too-long', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('meeting-too-long.png');
 
-  await refreshMeeting(page, { steps: [read, { ...notes, state: 'failed', by: 'Anthropic' }] });
+  await refreshMeeting(page, { button: [groq, claude], steps: [read, { ...notes, state: 'failed', by: 'Anthropic' }] });
   await expect(steps).toContainText('Notes failed.');
-  await expect(steps).toContainText(says);
-  await expect(page.locator('.make-notes button')).toHaveText(['Try again with Anthropic']);
+  await expect(steps).not.toContainText(says);
+  await expect(page.locator('.make-notes button')).toHaveText(['Make notes with Groq', 'Try again with Anthropic']);
 
   await refreshMeeting(page, { button: [], steps: [read, { ...notes, state: 'too_long' }] });
   await expect(steps).toContainText('To use another service here, choose it in Settings');

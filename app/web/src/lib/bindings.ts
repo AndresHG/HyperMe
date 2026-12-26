@@ -2963,8 +2963,6 @@ export type MeetingPage = {
 	 *  nothing to press.
 	 */
 	button: NotesButton[],
-	/**  The services, by name, that said that this text is more than they take in one request. */
-	too_long: string[],
 	/**  The notes could be made, but only a server on this Mac may read and none is chosen. */
 	no_server: boolean,
 	/**  It was deleted, or is to be: nobody reads it any more. */

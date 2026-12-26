@@ -422,13 +422,9 @@
             <p class="facts">Left out of the notes, because the text does not hold them: {notes.left_out === 1 ? '1 line' : `${notes.left_out} lines`}.</p>
           {/if}
           {#if !reading}
-            {#if notes?.state === 'too_long' || notes?.state === 'failed'}
-              {#each view.too_long as name (name)}
-                <p class="too-long">This call is more than {name} takes in one request. Its text is kept.</p>
-              {/each}
-              {#if view.too_long.length && !view.button.length && !view.no_server}
-                <p class="facts">{NO_OTHER}</p>
-              {/if}
+            {#if notes?.state === 'too_long'}
+              <p>This call is more than {notes.by} takes in one request. Its text is kept.</p>
+              {#if !view.button.length && !view.no_server}<p class="facts">{NO_OTHER}</p>{/if}
             {/if}
             {#each view.button as button, n (button.provider + button.endpoint + button.model)}
               <Card>

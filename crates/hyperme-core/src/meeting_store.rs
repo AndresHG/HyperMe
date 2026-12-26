@@ -118,13 +118,6 @@ pub struct Service {
     pub endpoint: String,
 }
 
-/// A model that said that the text of a meeting is more than it takes in one request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TooLongFor {
-    pub service: Service,
-    pub model: String,
-}
-
 /// What is known when the user says yes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMeeting {
@@ -286,6 +279,8 @@ pub enum StepState {
     /// It ran and there was nothing to write.
     Empty,
     Failed,
+    /// It failed because the text is more than the model takes in one request (issue #1618).
+    TooLong,
     /// HyperMe ended while it ran.
     CutOff,
 }
@@ -397,11 +392,6 @@ pub trait MeetingStore: Send + Sync {
     fn save_cleaned(&self, run: &Run, words: &[(TurnId, String)]) -> Result<Saved, Error>;
     /// Ends a step with nothing to save.
     fn end_step(&self, run: &Run, state: StepState) -> Result<Saved, Error>;
-    /// Ends a [`Step::Notes`] as failed because the text is too long for `who`, which is kept until
-    /// the text changes.
-    fn end_too_long(&self, run: &Run, who: &TooLongFor) -> Result<Saved, Error>;
-    /// Who said so of the text of now, in the order they did.
-    fn too_long_for(&self, id: &MeetingId) -> Result<Vec<TooLongFor>, Error>;
 
     /// The turns of the reading shown now, in order of time.
     fn turns(&self, id: &MeetingId) -> Result<Vec<Turn>, Error>;

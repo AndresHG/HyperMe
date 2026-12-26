@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use hyperme_core::config::{Config, ResolvedTask, Task, on_this_mac};
+use hyperme_core::config::{Config, Task, on_this_mac};
 use hyperme_core::lang::Lang;
 use hyperme_core::meeting_access::{Button, MayRead, buttons, was_named, who_may_read};
 use hyperme_core::meeting_ask::ASK_IN;
@@ -25,7 +25,7 @@ use hyperme_core::meeting_recorder::Told;
 use hyperme_core::meeting_steps::{AFTER, MeetingReader, Pressed, Steps, StepsHost};
 use hyperme_core::meeting_store::{
     Gap, Had, Item, ItemState, Meeting, MeetingCleanup, MeetingId, MeetingStore, NewMeeting,
-    ReadSide, Sound, StartedBy, Step, StepLine, StepState, TooLongFor, Turn, TurnSide,
+    ReadSide, Sound, StartedBy, Step, StepLine, StepState, Turn, TurnSide,
 };
 use hyperme_core::tasks::{Due, NewTask, Source};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -94,8 +94,6 @@ pub struct MeetingPage {
     /// What Make notes, or its Try again, would send to, one for each service; empty when there is
     /// nothing to press.
     pub button: Vec<NotesButton>,
-    /// The services, by name, that said that this text is more than they take in one request.
-    pub too_long: Vec<String>,
     /// The notes could be made, but only a server on this Mac may read and none is chosen.
     pub no_server: bool,
     /// It was deleted, or is to be: nobody reads it any more.
@@ -402,14 +400,14 @@ fn state_of(meeting: &Meeting, steps: &[StepLine], recorded: bool) -> &'static s
         Some(StepState::Done) => {}
         // The text of a reading before is still there.
         _ if meeting.reading.is_some() => {}
-        Some(StepState::Failed | StepState::CutOff) => return "read_failed",
+        Some(StepState::Failed | StepState::TooLong | StepState::CutOff) => return "read_failed",
         Some(StepState::Waiting) | None => return "to_read",
     }
     match line_of(steps, Step::Notes).map(|line| line.state) {
         Some(StepState::Running) => "making_notes",
         Some(StepState::Done) => "notes",
         Some(StepState::Empty) => "nothing_found",
-        Some(StepState::Failed | StepState::CutOff) => "notes_failed",
+        Some(StepState::Failed | StepState::TooLong | StepState::CutOff) => "notes_failed",
         Some(StepState::Waiting) | None => "text",
     }
 }
@@ -433,8 +431,6 @@ pub struct Kept {
     pub turns: Vec<Turn>,
     pub items: Vec<Item>,
     pub guests: Vec<Guest>,
-    /// Who said that its text is more than they take in one request.
-    pub too_long: Vec<TooLongFor>,
     /// Some side has a file with sound in it.
     pub has_sound: bool,
     /// The folder of its sound is there, or cannot be looked at.
@@ -484,7 +480,7 @@ fn may_press(kept: &Kept, config: &Config) -> bool {
     match notes.state {
         StepState::Running => false,
         StepState::Done | StepState::Empty => notes.from_older_words,
-        StepState::Failed => true,
+        StepState::Failed | StepState::TooLong => true,
         StepState::Waiting | StepState::CutOff => !matches!(
             who_may_read(&meeting.start, config, notes.by_itself),
             MayRead::ByItself(_)
@@ -502,13 +498,10 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         button = buttons(start, config);
         no_server = button.is_empty();
         // Not again to one that would only say the same.
-        button.retain(|b| !kept.too_long.iter().any(|who| refused(who, b.names())));
-    }
-    let mut too_long: Vec<String> = vec![];
-    for TooLongFor { service, .. } in &kept.too_long {
-        let name = name_of(&service.provider, &service.endpoint, config);
-        if !too_long.contains(&name) {
-            too_long.push(name);
+        if let Some(line) = line_of(&kept.steps, Step::Notes).filter(|line| too_long(line)) {
+            button.retain(|b| {
+                (&b.names().provider, &b.names().model) != (&line.service, &line.model)
+            });
         }
     }
     let silent = line_of(&kept.steps, Step::Read).is_some_and(|l| l.state == StepState::Empty);
@@ -520,16 +513,11 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         asks_again: false,
         notes_by_themselves: line_of(&kept.steps, Step::Notes).is_some_and(|line| line.by_itself),
         switch_blocked: blocked(&meeting.start, config),
-        steps: kept
-            .steps
-            .iter()
-            .filter_map(|l| step(l, kept, config))
-            .collect(),
+        steps: kept.steps.iter().filter_map(|l| step(l, config)).collect(),
         button: button
             .iter()
             .map(|b| NotesButton::of(b, start, config))
             .collect(),
-        too_long,
         no_server,
         sound_gone: meeting.sound == Sound::Gone,
         sound_left: meeting.sound == Sound::Gone && kept.sound_left,
@@ -568,16 +556,12 @@ fn blocked(start: &NewMeeting, config: &Config) -> &'static str {
     }
 }
 
-/// Whether it is this service and model that said that the text is too long.
-fn refused(who: &TooLongFor, task: &ResolvedTask) -> bool {
-    who.model == task.model
-        && who.service.provider == task.provider
-        && who.service.endpoint == task.endpoint
+/// Whether the service of this line said that the text of now is more than it takes in one request.
+fn too_long(line: &StepLine) -> bool {
+    line.state == StepState::TooLong && !line.from_older_words
 }
 
-fn step(line: &StepLine, kept: &Kept, config: &Config) -> Option<MeetingStep> {
-    let too_long =
-        |who: &TooLongFor| who.service.provider == line.service && who.model == line.model;
+fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
     Some(MeetingStep {
         step: match line.step {
             Step::Read => "read",
@@ -590,10 +574,8 @@ fn step(line: &StepLine, kept: &Kept, config: &Config) -> Option<MeetingStep> {
             StepState::Running => "running",
             StepState::Done => "done",
             StepState::Empty => "empty",
-            StepState::Failed if line.step == Step::Notes && kept.too_long.iter().any(too_long) => {
-                "too_long"
-            }
-            StepState::Failed | StepState::CutOff => "failed",
+            StepState::TooLong if too_long(line) => "too_long",
+            StepState::Failed | StepState::TooLong | StepState::CutOff => "failed",
         },
         by: config
             .provider(&line.service)
@@ -1575,7 +1557,6 @@ mod mac {
             turns: store.turns(&id).map_err(words)?,
             items: store.items(&id).map_err(words)?,
             guests: store.guests(&id).map_err(words)?,
-            too_long: store.too_long_for(&id).map_err(words)?,
             has_sound: store.has_sound(&id),
             sound_left: store.sound_left(&id),
         };
@@ -2507,7 +2488,6 @@ mod tests {
             turns: vec![],
             items: vec![],
             guests: vec![],
-            too_long: vec![],
             has_sound: true,
             sound_left: true,
         }
@@ -2636,36 +2616,29 @@ mod tests {
         assert_eq!(names(&shown), ["Groq"]);
     }
 
-    /// 1618 AC-3, AC-4: a service that said that the text is too long is named and not offered again,
-    /// also after another one failed for something else; with no other there is no button.
+    /// 1618 AC-3, AC-4: the service that said that the text is too long is not offered it again, and
+    /// with no other there is no button. Once the text changed, it is.
     #[test]
     fn a_service_that_found_it_too_long_is_not_offered_again() {
-        for (more, last, state, offered) in [
-            ("", "groq", "too_long", &[][..]),
-            (CLAUDE, "groq", "too_long", &["Anthropic"]),
-            (CLAUDE, "anthropic", "failed", &["Anthropic"]),
+        for (more, older, state, offered) in [
+            ("", false, "too_long", &[][..]),
+            (CLAUDE, false, "too_long", &["Anthropic"]),
+            (CLAUDE, true, "failed", &["Groq", "Anthropic"]),
         ] {
             let config = config("off", more);
             let groq = config.task(Task::MeetingNotes);
-            let mut notes = step_line(Step::Notes, StepState::Failed, false);
-            notes.service = last.to_owned();
-            if last == "groq" {
-                notes.model = groq.model.clone();
-            }
             let read = step_line(Step::Read, StepState::Done, true);
-            let mut call = kept(meeting(MeetingCleanup::Off), vec![read, notes]);
-            call.too_long = vec![TooLongFor {
-                service: Service {
-                    provider: groq.provider,
-                    endpoint: groq.endpoint,
-                },
+            let notes = StepLine {
+                service: groq.provider,
                 model: groq.model,
-            }];
+                from_older_words: older,
+                ..step_line(Step::Notes, StepState::TooLong, false)
+            };
+            let call = kept(meeting(MeetingCleanup::Off), vec![read, notes]);
             let shown = page(&call, &config, None);
             let names: Vec<_> = shown.button.iter().map(|b| b.name.as_str()).collect();
-            assert_eq!(names, offered, "{last}");
+            assert_eq!(names, offered);
             assert_eq!((shown.steps[1].state, shown.no_server), (state, false));
-            assert_eq!(shown.too_long, ["Groq"]);
         }
     }
 
@@ -2966,7 +2939,6 @@ mod tests {
             turns: store.turns(&id).unwrap(),
             items: vec![],
             guests: vec![],
-            too_long: vec![],
             has_sound: store.has_sound(&id),
             sound_left: store.sound_left(&id),
         };

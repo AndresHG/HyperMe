@@ -32,8 +32,8 @@ use crate::meeting_access::{Button, MayRead, who_may_read};
 use crate::meeting_notes::{self, Ask, Notes};
 use crate::meeting_reader;
 use crate::meeting_store::{
-    Had, Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, ReadSide, Run, Saved, Service,
-    Sound, Step, StepLine, StepState, TooLongFor, Turn, TurnSide,
+    Had, Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, ReadSide, Run, Saved, Sound, Step,
+    StepLine, StepState, Turn, TurnSide,
 };
 use crate::traits::{Error, ErrorKind};
 
@@ -287,7 +287,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         let left = self.line(id, step)?.is_some_and(|line| {
             let ended = matches!(
                 line.state,
-                StepState::Done | StepState::Empty | StepState::Failed
+                StepState::Done | StepState::Empty | StepState::Failed | StepState::TooLong
             );
             line.by_itself && !ended
         });
@@ -515,14 +515,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         }
         if matches!(&made, Err(e) if e.kind == ErrorKind::TooLong) {
             // Not an error of the press: the page says it for as long as it is so.
-            let who = TooLongFor {
-                service: Service {
-                    provider: task.provider,
-                    endpoint: task.endpoint,
-                },
-                model: task.model,
-            };
-            let ended = self.store.end_too_long(&run, &who);
+            let ended = self.store.end_step(&run, StepState::TooLong);
             self.host.changed(id);
             ended?;
             return Ok(Pressed::Ran);
