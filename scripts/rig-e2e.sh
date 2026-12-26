@@ -242,6 +242,8 @@ scenario() {
     case "$1" in
       limit) printf 'limited = true\nfallback = "Sent by the fallback: the numbers, to the team."\n' ;;
       limitraw) echo "limited = true" ;;
+      # #1618: a text more than the notes' service takes in one request, and a second service.
+      meetings) echo "too_long = \"$MEET_LONG\"" ;;
     esac
     if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ] || [ "$1" = assemblyai ] || [ "$1" = paragraphs ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'

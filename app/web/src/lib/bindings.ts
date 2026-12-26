@@ -554,6 +554,12 @@ export const commands = {
 	/**  The page of one meeting. */
 	meetingsPage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<MeetingPage>("meetings_page", { id }, options),
 	/**
+	 *  What is said in the meeting that is recorded, while its page shows it (6.2b): what the page does
+	 *  not have yet, given the `epoch` and how many lines it `has`. It is read for 5 s after each time
+	 *  this is asked. `null` when this meeting is not recorded.
+	 */
+	meetingsLive: (id: string, epoch: number, has: number, options?: InvokeOptions) => __TAURI_INVOKE<LivePage | null>("meetings_live", { id, epoch, has }, options),
+	/**
 	 *  Stops the recording. With `asks`, for Stop and delete (R-21), nothing is done with the sound
 	 *  until the user answers, `meetings_delete` or `meetings_keep`, or leaves, `meetings_go_on`.
 	 */
@@ -2743,6 +2749,24 @@ export type LineRow_Serialize = {
 	back: string | null,
 };
 
+export type LiveLine = {
+	side: string,
+	start_ms: number,
+	words: string,
+};
+
+/**  Live text for the page of the meeting that is recorded (6.2b). No `Debug`: nothing prints it. */
+export type LivePage = {
+	/**  Another one than the page has: the lines it has are no longer, and these are all. */
+	epoch: number,
+	/**  Those that will not change, in the order they settled. */
+	lines: LiveLine[],
+	/**  Those that may still change, all of them. */
+	changing: LiveLine[],
+	/**  What to say of the live text itself, or empty. */
+	note: string,
+};
+
 /**  A server found on this Mac, for the page (R-22). */
 export type LocalServerView = {
 	port: number,
@@ -2934,10 +2958,15 @@ export type MeetingPage = {
 	/**  Why that switch cannot be turned on: `press`, `no_server`, or empty when it can. */
 	switch_blocked: string,
 	steps: MeetingStep[],
-	/**  What Make notes, or its Try again, would send to; empty when there is nothing to press. */
+	/**
+	 *  What Make notes, or its Try again, would send to, one for each service; empty when there is
+	 *  nothing to press.
+	 */
 	button: NotesButton[],
 	/**  The notes could be made, but only a server on this Mac may read and none is chosen. */
 	no_server: boolean,
+	/**  Only a server on this Mac may read it, so choosing another service would offer nothing. */
+	only_here: boolean,
 	/**  It was deleted, or is to be: nobody reads it any more. */
 	sound_gone: boolean,
 	/**  `sound_gone`, but its files could not be deleted yet (issue 1356). */
@@ -3041,10 +3070,15 @@ export type MeetingSide = {
 export type MeetingStep = {
 	/**  `read` or `notes`. */
 	step: string,
-	/**  `waiting`, `running`, `done`, `empty` or `failed`. */
+	/**
+	 *  `waiting`, `running`, `done`, `empty`, `failed`, or `too_long`: it failed because the text is
+	 *  more than the service takes in one request.
+	 */
 	state: string,
 	/**  Who did it, by name; empty when nobody did yet. */
 	by: string,
+	/**  The same, as the `provider` of a button. */
+	service: string,
 	/**  The user corrected the text after it. */
 	older: boolean,
 	/**  Lines left out because the text does not hold them. */
@@ -3164,6 +3198,11 @@ export type NotesButton = {
 	/**  The service as the button calls it. */
 	name: string,
 	on_this_mac: boolean,
+	/**
+	 *  The service that the card of the meeting named, and so the message for the others, when it is
+	 *  not this one; else empty.
+	 */
+	card_named: string,
 };
 
 /**  The walkthrough's microphone level, and whether a voice was heard. */

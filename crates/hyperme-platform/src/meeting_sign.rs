@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn hm_sign_create(callback: Option<Callback>) -> bool;
     fn hm_sign_draw(json: *const u8, length: isize, width: *mut f64, height: *mut f64) -> bool;
     fn hm_sign_place(x: f64, y: f64, width: f64, height: f64);
+    fn hm_sign_words(text: *const u8, length: isize);
     fn hm_sign_hide();
     fn hm_sign_shows() -> bool;
 }
@@ -106,6 +107,12 @@ impl Sign {
     pub fn place(&self, x: f64, y: f64, width: f64, height: f64) {
         // SAFETY: main thread.
         unsafe { hm_sign_place(x, y, width, height) }
+    }
+
+    /// Changes only the live words, in the box that is drawn.
+    pub fn words(&self, text: &str) {
+        // SAFETY: main thread; Swift copies the bytes before it returns.
+        unsafe { hm_sign_words(text.as_ptr(), text.len() as isize) }
     }
 
     pub fn hide(&self) {

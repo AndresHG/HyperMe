@@ -73,6 +73,9 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   A deletion writes the id in `meeting_gone` first; from then on the meeting is not read, shown or worked on, and a launch finishes what failed.
 - `app/src-tauri/src/meetings.rs`, `app/web/src/home/Meetings.svelte` and `Meeting.svelte`: the section in Home and the page of one meeting.
   On for everybody with macOS 26 or later (`meetings::on`). On an older one nothing opens, starts or is deleted, and Settings says why.
+- `crates/hyperme-core/src/meeting_access.rs`: who may read the text for the notes. By itself only the service of the notes; by a press also the
+  other services that the user's tasks use, one button each (issue #1618). When the last of them says that the text is more than it takes in one
+  request, the notes' step says so (`StepState::TooLong`) and it is not offered that text again. In parts: #1619.
 - `app/web/src/home/FromMeetings.svelte`: "From your meetings", the user's open items that wait, under the to-dos in Home. Each item is
   `lib/pieces/MeetingItem.svelte`, the same as on the meeting's page. In the quick panel they are one line (`panel_todo.rs`, `FROM_MEETINGS`).
 - `app/src-tauri/src/meetings/wiring.rs`: joins the store, the steps and the recorder to the app. `capture` gives the real streams, and
@@ -114,6 +117,12 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   `fake_reader.rs`. **No route gives a yes**: the checks press the card's own button. They read the sign and the icon off the screen. The e2e
   checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. A rig build has no other streams, so slice 1's real ones must stay behind
   `not(feature = "rig")` in `wiring.rs`.
+- `crates/hyperme-platform/src/meeting_live.rs`: live text (spec, 6.2b), on the page (`LiveText.svelte`) and on the open sign. It follows the
+  files that are being recorded, from their start, only while one of the two shows it, with a second kind of Apple's reading that also gives words that
+  may still change (`AppleReader::live`). The recorder only leaves what it shows in a channel and waits for nothing. The words are in memory alone and
+  go when the meeting closes; the text after the call is read from the sound as before, once these readings are gone. The made-up reader says its
+  live words in another way (`FakeReader::live`), so an e2e finds any that was kept. What it costs is measured by hand, from files, with
+  `examples/live_text.rs`.
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
 - `crates/hyperme-platform/src/meeting_capture.rs` (macOS in `meeting_capture/macos.rs`): the real streams. One thread owns each stream and

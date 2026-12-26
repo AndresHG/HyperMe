@@ -16,11 +16,16 @@ All notable changes to HyperMe are recorded here. The format follows
   without your yes, and a red sign shows while it records. It stops 30 seconds after the call ends,
   unless you press Keep going, and when the Mac sleeps or locks. The sound becomes text on your Mac,
   never leaves it, and is deleted after 30 days, or sooner if you choose so in Settings → Meetings.
-  Text and notes stay until you delete the meeting. The text goes to your cleanup provider only if you
-  press **Make notes**, or choose Cloud in Settings to have notes made after each call. The Meetings
-  page has the text, a summary, decisions and open items; yours also wait under your to-dos until you
-  accept them. Needs macOS 26, your permission for the microphone and the Mac's sound, and Apple's
-  speech model for the call's language, Spanish or English (#1293).
+  Text and notes stay until you delete the meeting. The text goes to a service only if you press
+  **Make notes** for it, on the meeting's page: your cleanup provider, or another one that you
+  already use in HyperMe. Or choose Cloud in Settings to have your cleanup provider make the notes
+  after each call. The Meetings page has the text, a summary, decisions and open items; yours also
+  wait under your to-dos until you accept them. Needs macOS 26, your permission for the microphone
+  and the Mac's sound, and Apple's speech model for the call's language, Spanish or English (#1293).
+- Live text of a call: while HyperMe records, **Show live text** on the meeting's page shows what you
+  and the others say, from the start of the call; open the red sign to see the last words. It is made
+  on your Mac only while you look, and is not kept: the text after the call is read again from the
+  sound (#1293).
 
 ### Changed
 
@@ -93,6 +98,10 @@ All notable changes to HyperMe are recorded here. The format follows
 - HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,
   the sound is kept but not turned into text (#1293).
 - Without headphones, what the others say may also appear as said by you (#1611).
+- Notes of a long call do not fit in Groq's free plan: by its published limits, that is a call of
+  about an hour. HyperMe then says so and keeps the text. If you have set up another service, for
+  voice commands or as the language model, for example, you can make the notes with that one; with
+  only Groq's free plan, there are no notes of a call that long yet (#1619).
 
 ## [0.3.5] - 2026-12-25
 

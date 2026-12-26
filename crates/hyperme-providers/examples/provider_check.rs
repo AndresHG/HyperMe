@@ -344,6 +344,7 @@ fn kind_word(kind: ErrorKind) -> &'static str {
         ErrorKind::Network => "network",
         ErrorKind::Busy => "busy",
         ErrorKind::Limited => "limited",
+        ErrorKind::TooLong => "too long",
         ErrorKind::Device => "device",
         ErrorKind::Other => "other",
     }

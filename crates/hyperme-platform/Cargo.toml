@@ -87,7 +87,8 @@ swift-rs = { version = "=1.0.9", features = ["build"] }
 # Makes the odd paths that no one writes by hand (`agent::tests`).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # test-util: a paused clock, for the time limit of a meeting's notes (tests/meeting_steps.rs).
-tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
+# rt-multi-thread: examples/live_text.rs, which records and reads at once.
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 # T-8's upgrade check (tests/upgrade/check.rs) reads each fixture's config.toml as plain TOML, to
 # compare the invented settings whatever the current Config calls them. Already in the tree
 # through hyperme-core, same version.

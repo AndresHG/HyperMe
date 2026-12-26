@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use hyperme_core::call_sense::CallSense;
 use hyperme_core::config::{Config, ResolvedTask};
@@ -12,10 +13,11 @@ use hyperme_core::meeting::{Hearing, Left};
 use hyperme_core::meeting_keep::delete_old_sound;
 use hyperme_core::meeting_recorder::{Input, MeetingCapture, Recorder, Told};
 use hyperme_core::meeting_steps::{Pieces, Steps, StepsHost};
-use hyperme_core::meeting_store::{MeetingId, TurnSide};
+use hyperme_core::meeting_store::{MeetingId, MeetingStore, TurnSide};
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::meeting_capture::Dictating;
 use hyperme_platform::meeting_files::{self, SoundFiles, sound_path};
+use hyperme_platform::meeting_live::LiveText;
 use hyperme_platform::meeting_loop::{self, Awake, Inbox, Waiting};
 use hyperme_platform::meeting_reader;
 #[cfg(not(feature = "rig"))]
@@ -55,10 +57,20 @@ use crate::rig::meeting::capture;
 /// What turns the sound into words.
 #[cfg(not(feature = "rig"))]
 fn reader() -> AppleReader {
-    AppleReader
+    AppleReader::default()
 }
+/// The same for live text.
+#[cfg(not(feature = "rig"))]
+fn live_reader() -> AppleReader {
+    AppleReader::live()
+}
+#[cfg(not(feature = "rig"))]
+type LiveReader = AppleReader;
 #[cfg(feature = "rig")]
-use crate::rig::meeting::reader;
+use crate::rig::meeting::{Reader as LiveReader, live_reader, reader};
+
+/// What is said, on the screen while it is recorded (6.2b).
+pub(super) type Live = LiveText<LiveReader>;
 
 /// What the steps need from the app.
 struct AppHost<R: Runtime> {
@@ -156,6 +168,9 @@ fn open<R: Runtime>(
         std::mem::forget(observers);
     }
     app.manage(Meetings::new(store.clone(), asked, inbox, steps.clone()));
+    if recording.is_some() {
+        live_text(app, sound.clone(), store.clone());
+    }
 
     let app = app.clone();
     let launch = std::thread::Builder::new()
@@ -181,6 +196,22 @@ fn open<R: Runtime>(
         .ok()
 }
 
+/// Starts live text, which reads nothing until somebody looks.
+fn live_text<R: Runtime>(app: &AppHandle<R>, sound: PathBuf, store: Arc<SqliteMeetingStore>) {
+    let language = move |id: &MeetingId| store.meeting(id).ok()?.map(|m| m.start.language);
+    let live = Arc::new(Live::new(live_reader(), sound, language));
+    app.manage(live.clone());
+    let mut changes = live.changes();
+    tauri::async_runtime::spawn(async move { live.run().await });
+    tauri::async_runtime::spawn(async move {
+        while changes.changed().await.is_ok() {
+            super::sign::words();
+            // Four times a second at most (L-2).
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    });
+}
+
 /// Starts the recorder. It gets its files here, so the meetings of the last run are closed by now.
 fn record<R: Runtime>(
     app: &AppHandle<R>,
@@ -190,15 +221,17 @@ fn record<R: Runtime>(
     files: SoundFiles,
     store: Arc<SqliteMeetingStore>,
 ) {
-    // No recognizer listens during the call yet, so no rule about silence runs (spec, 12.1).
+    // Live text listens only while it shows, so no rule about silence runs (spec, 6.2b and 12.1).
     // The app's one sensor, which `setup` made before this.
     let sense = app.state::<Arc<dyn CallSense>>().inner().clone();
     // From here on a hang-up reaches the recorder (R-12): nothing else tells it.
     tauri::async_runtime::spawn(meeting_loop::follow(sense.subscribe(), inbox));
     let recorder = Recorder::new(Hearing::Nothing, capture, files, store, sense);
     let app = app.clone();
+    let live = app.state::<Arc<Live>>().inner().clone();
     let mut awake = Awake::new(KeepAwake::take);
     let started = waiting.start(recorder, dictating, now, move |shown, told| {
+        live.recorded(shown);
         awake.seen(shown);
         super::sign::refresh();
         super::ask::refresh();
@@ -274,7 +307,6 @@ fn delete_due<R: Runtime>(app: &AppHandle<R>, store: &SqliteMeetingStore) {
 mod tests {
     use std::path::Path;
     use std::sync::{Mutex, mpsc};
-    use std::time::Duration;
 
     use hyperme_core::config::DEFAULT_CONFIG;
     use hyperme_core::config_file::ConfigFile;
@@ -283,7 +315,7 @@ mod tests {
     use hyperme_core::meeting_recorder::Ended;
     use hyperme_core::meeting_steps::Pressed;
     use hyperme_core::meeting_store::{
-        Had, MeetingCleanup, MeetingStore, NewMeeting, ReadSide, Sound, StartedBy, Step, StepState,
+        Had, MeetingCleanup, NewMeeting, ReadSide, Sound, StartedBy, Step, StepState,
     };
     use tauri::Listener;
 

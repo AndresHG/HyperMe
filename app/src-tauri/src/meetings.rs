@@ -14,9 +14,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use hyperme_core::config::{Config, on_this_mac};
+use hyperme_core::config::{Config, ResolvedTask, Task, on_this_mac};
 use hyperme_core::lang::Lang;
-use hyperme_core::meeting_access::{Button, MayRead, who_may_read};
+use hyperme_core::meeting_access::{Button, MayRead, buttons, only_here, was_named, who_may_read};
 use hyperme_core::meeting_ask::ASK_IN;
 use hyperme_core::meeting_card::{TranscribeCard, name_of, proposed_language};
 use hyperme_core::meeting_keep::KeepSound;
@@ -44,6 +44,28 @@ pub struct MeetingListed {
     pub state: &'static str,
 }
 
+/// Live text for the page of the meeting that is recorded (6.2b). No `Debug`: nothing prints it.
+#[derive(Serialize, specta::Type)]
+#[allow(missing_debug_implementations)]
+pub struct LivePage {
+    /// Another one than the page has: the lines it has are no longer, and these are all.
+    pub epoch: u32,
+    /// Those that will not change, in the order they settled.
+    pub lines: Vec<LiveLine>,
+    /// Those that may still change, all of them.
+    pub changing: Vec<LiveLine>,
+    /// What to say of the live text itself, or empty.
+    pub note: &'static str,
+}
+
+#[derive(Serialize, specta::Type)]
+#[allow(missing_debug_implementations)]
+pub struct LiveLine {
+    pub side: &'static str,
+    pub start_ms: i64,
+    pub words: String,
+}
+
 /// Everything the page of one meeting shows. Its text is what people said: plain text, always.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct MeetingPage {
@@ -69,10 +91,13 @@ pub struct MeetingPage {
     /// Why that switch cannot be turned on: `press`, `no_server`, or empty when it can.
     pub switch_blocked: &'static str,
     pub steps: Vec<MeetingStep>,
-    /// What Make notes, or its Try again, would send to; empty when there is nothing to press.
+    /// What Make notes, or its Try again, would send to, one for each service; empty when there is
+    /// nothing to press.
     pub button: Vec<NotesButton>,
     /// The notes could be made, but only a server on this Mac may read and none is chosen.
     pub no_server: bool,
+    /// Only a server on this Mac may read it, so choosing another service would offer nothing.
+    pub only_here: bool,
     /// It was deleted, or is to be: nobody reads it any more.
     pub sound_gone: bool,
     /// `sound_gone`, but its files could not be deleted yet (issue 1356).
@@ -105,10 +130,13 @@ pub struct MeetingPage {
 pub struct MeetingStep {
     /// `read` or `notes`.
     pub step: &'static str,
-    /// `waiting`, `running`, `done`, `empty` or `failed`.
+    /// `waiting`, `running`, `done`, `empty`, `failed`, or `too_long`: it failed because the text is
+    /// more than the service takes in one request.
     pub state: &'static str,
     /// Who did it, by name; empty when nobody did yet.
     pub by: String,
+    /// The same, as the `provider` of a button.
+    pub service: String,
     /// The user corrected the text after it.
     pub older: bool,
     /// Lines left out because the text does not hold them.
@@ -124,6 +152,9 @@ pub struct NotesButton {
     /// The service as the button calls it.
     pub name: String,
     pub on_this_mac: bool,
+    /// The service that the card of the meeting named, and so the message for the others, when it is
+    /// not this one; else empty.
+    pub card_named: String,
 }
 
 /// What Settings shows of the meetings (R-27, R-40, R-50, R-55).
@@ -233,9 +264,17 @@ pub struct MeetingTurn {
 }
 
 impl NotesButton {
-    fn of(button: &Button, config: &Config) -> Self {
+    fn of(button: &Button, start: &NewMeeting, config: &Config) -> Self {
         let task = button.names();
+        let other = start.named.as_ref().filter(|_| !was_named(start, task));
         NotesButton {
+            card_named: other.map_or_else(String::new, |service| {
+                if on_this_mac(&service.endpoint) {
+                    "a server on this Mac".to_owned()
+                } else {
+                    name_of(&service.provider, &service.endpoint, config)
+                }
+            }),
             name: name_of(&task.provider, &task.endpoint, config),
             on_this_mac: on_this_mac(&task.endpoint),
             provider: task.provider.clone(),
@@ -247,23 +286,53 @@ impl NotesButton {
 
 /// The settings as they would be followed: who reads is asked of the card and the rule that a meeting
 /// started now goes by, so Settings cannot say something else.
-fn settings(config: &Config, too_old: bool) -> MeetingSettings {
+/// `ready` says whether a service has its key, or needs none.
+fn settings(config: &Config, too_old: bool, ready: &dyn Fn(&str) -> bool) -> MeetingSettings {
     let card = TranscribeCard::new(StartedBy::Hand, None, Lang::En, config);
-    let may = who_may_read(&card.starts(0, 0), config, true);
+    let start = card.starts(0, 0);
+    let may = who_may_read(&start, config, true);
+    let name = |task: &ResolvedTask| match on_this_mac(&task.endpoint) {
+        true => "a server on this Mac, which may send it on".to_owned(),
+        false => name_of(&task.provider, &task.endpoint, config),
+    };
+    // After the service of the notes, which is the first. Asks for keys, so only where it is said.
+    let others = || -> Vec<String> {
+        let others = buttons(&start, config).into_iter().skip(1);
+        let others = others.filter(|button| ready(&button.names().provider));
+        others.map(|button| name(button.names())).collect()
+    };
     let who_reads = card.who_reads()
         + &match &may {
-            MayRead::ByItself(task) if on_this_mac(&task.endpoint) => {
-                " That server may send it on.".to_owned()
-            }
-            MayRead::IfPressed(button) if on_this_mac(&button.names().endpoint) => {
-                " Then a server on this Mac does, and may send it on.".to_owned()
+            MayRead::ByItself(task) => {
+                let mut more = String::new();
+                if on_this_mac(&task.endpoint) {
+                    more += " That server may send it on.";
+                }
+                let others = match config.meetings.make_notes {
+                    true => vec![],
+                    false => others(),
+                };
+                if !others.is_empty() {
+                    more += &format!(
+                        " You can press another one instead: {}.",
+                        others.join(", or ")
+                    );
+                }
+                more
             }
             MayRead::IfPressed(button) => {
                 let task = button.names();
-                let name = name_of(&task.provider, &task.endpoint, config);
-                format!(" Then {name} does.")
+                let others = others();
+                if !others.is_empty() {
+                    let all = [vec![name(task)], others].concat();
+                    format!(" Then the one you press does: {}.", all.join(", or "))
+                } else if on_this_mac(&task.endpoint) {
+                    " Then a server on this Mac does, and may send it on.".to_owned()
+                } else {
+                    format!(" Then {} does.", name(task))
+                }
             }
-            MayRead::ByItself(_) | MayRead::NoServerHere => String::new(),
+            MayRead::NoServerHere => String::new(),
         };
     let after = AFTER.iter().filter_map(|after| {
         let (title, on) = match after.step {
@@ -298,13 +367,21 @@ fn settings(config: &Config, too_old: bool) -> MeetingSettings {
     }
 }
 
+/// Keeps the buttons of the services that can be used now. That of the notes stays without its key,
+/// which the press then says; another one is offered only when it is `ready`: it has its key, or
+/// needs none.
+fn with_a_key(page: &mut MeetingPage, config: &Config, ready: &dyn Fn(&str) -> bool) {
+    let notes = config.task(Task::MeetingNotes).provider;
+    page.button
+        .retain(|b| b.provider == notes || ready(&b.provider));
+}
+
 /// The button of the meeting that began as `start`, with the settings of now, if it still names
 /// what the page showed. Anything else is `None`, and nothing is sent (R-28, AC-21).
 pub fn same_button(start: &NewMeeting, named: &NotesButton, config: &Config) -> Option<Button> {
-    match who_may_read(start, config, false) {
-        MayRead::IfPressed(button) if NotesButton::of(&button, config) == *named => Some(button),
-        _ => None,
-    }
+    buttons(start, config)
+        .into_iter()
+        .find(|button| NotesButton::of(button, start, config) == *named)
 }
 
 /// Its title, or its time in the zone it was held in until something gives one (R-48).
@@ -339,14 +416,14 @@ fn state_of(meeting: &Meeting, steps: &[StepLine], recorded: bool) -> &'static s
         Some(StepState::Done) => {}
         // The text of a reading before is still there.
         _ if meeting.reading.is_some() => {}
-        Some(StepState::Failed | StepState::CutOff) => return "read_failed",
+        Some(StepState::Failed | StepState::TooLong | StepState::CutOff) => return "read_failed",
         Some(StepState::Waiting) | None => return "to_read",
     }
     match line_of(steps, Step::Notes).map(|line| line.state) {
         Some(StepState::Running) => "making_notes",
         Some(StepState::Done) => "notes",
         Some(StepState::Empty) => "nothing_found",
-        Some(StepState::Failed | StepState::CutOff) => "notes_failed",
+        Some(StepState::Failed | StepState::TooLong | StepState::CutOff) => "notes_failed",
         Some(StepState::Waiting) | None => "text",
     }
 }
@@ -419,7 +496,7 @@ fn may_press(kept: &Kept, config: &Config) -> bool {
     match notes.state {
         StepState::Running => false,
         StepState::Done | StepState::Empty => notes.from_older_words,
-        StepState::Failed => true,
+        StepState::Failed | StepState::TooLong => true,
         StepState::Waiting | StepState::CutOff => !matches!(
             who_may_read(&meeting.start, config, notes.by_itself),
             MayRead::ByItself(_)
@@ -431,13 +508,16 @@ fn may_press(kept: &Kept, config: &Config) -> bool {
 pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
     let meeting = &kept.meeting;
     let listed = listed(meeting, &kept.steps, sign.is_some());
+    let start = &meeting.start;
     let (mut button, mut no_server) = (vec![], false);
     if may_press(kept, config) {
-        match who_may_read(&meeting.start, config, false) {
-            MayRead::IfPressed(may) => button.push(NotesButton::of(&may, config)),
-            MayRead::NoServerHere => no_server = true,
-            // Never the answer without `by_itself`.
-            MayRead::ByItself(_) => {}
+        button = buttons(start, config);
+        no_server = button.is_empty();
+        // Not again to one that would only say the same.
+        if let Some(line) = line_of(&kept.steps, Step::Notes).filter(|line| too_long(line)) {
+            button.retain(|b| {
+                (&b.names().provider, &b.names().model) != (&line.service, &line.model)
+            });
         }
     }
     let silent = line_of(&kept.steps, Step::Read).is_some_and(|l| l.state == StepState::Empty);
@@ -450,8 +530,12 @@ pub fn page(kept: &Kept, config: &Config, sign: Option<&str>) -> MeetingPage {
         notes_by_themselves: line_of(&kept.steps, Step::Notes).is_some_and(|line| line.by_itself),
         switch_blocked: blocked(&meeting.start, config),
         steps: kept.steps.iter().filter_map(|l| step(l, config)).collect(),
-        button,
+        button: button
+            .iter()
+            .map(|b| NotesButton::of(b, start, config))
+            .collect(),
         no_server,
+        only_here: only_here(start, config),
         sound_gone: meeting.sound == Sound::Gone,
         sound_left: meeting.sound == Sound::Gone && kept.sound_left,
         has_sound: meeting.sound == Sound::Kept && kept.has_sound,
@@ -489,6 +573,11 @@ fn blocked(start: &NewMeeting, config: &Config) -> &'static str {
     }
 }
 
+/// Whether the service of this line said that the text of now is more than it takes in one request.
+fn too_long(line: &StepLine) -> bool {
+    line.state == StepState::TooLong && !line.from_older_words
+}
+
 fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
     Some(MeetingStep {
         step: match line.step {
@@ -502,11 +591,13 @@ fn step(line: &StepLine, config: &Config) -> Option<MeetingStep> {
             StepState::Running => "running",
             StepState::Done => "done",
             StepState::Empty => "empty",
-            StepState::Failed | StepState::CutOff => "failed",
+            StepState::TooLong if too_long(line) => "too_long",
+            StepState::Failed | StepState::TooLong | StepState::CutOff => "failed",
         },
         by: config
             .provider(&line.service)
             .map_or_else(|| line.service.clone(), |p| p.name.clone()),
+        service: line.service.clone(),
         older: line.from_older_words,
         left_out: line.left_out,
     })
@@ -1052,6 +1143,7 @@ fn why(error: &Error) -> String {
         ErrorKind::Busy | ErrorKind::Limited => {
             "The service takes no more requests for now. Try again later."
         }
+        ErrorKind::TooLong => "The text is more than the service takes in one request.",
         ErrorKind::Device | ErrorKind::Other => "It did not work. Try again.",
     }
     .to_owned()
@@ -1111,6 +1203,7 @@ mod mac {
     use hyperme_core::meeting_store::{ItemId, MeetingId, MeetingStore, Step, StepLine};
     use hyperme_core::traits::Error;
     use hyperme_platform::meeting_capture::Dictating;
+    use hyperme_platform::meeting_live::Line;
     use hyperme_platform::meeting_loop::Inbox;
     use hyperme_platform::meeting_store::SqliteMeetingStore;
     use hyperme_platform::permissions::{MicrophoneAccess, microphone};
@@ -1119,10 +1212,11 @@ mod mac {
     use tauri::{AppHandle, Manager, Runtime};
     use time::UtcDateTime;
 
+    use super::wiring::Live;
     use super::{
-        Asked, Kept, MeetingListed, MeetingPage, MeetingSettings, MeetingWaiting, NotesButton,
-        Place, Runner, as_begun, blocked, listed, page, said, same_button, settings, to_do,
-        waiting, why,
+        Asked, Kept, LiveLine, LivePage, MeetingListed, MeetingPage, MeetingSettings,
+        MeetingWaiting, NotesButton, Place, Runner, as_begun, blocked, listed, page, said,
+        same_button, settings, side_key, to_do, waiting, why, with_a_key,
     };
 
     pub(super) struct Meetings {
@@ -1310,7 +1404,13 @@ mod mac {
         };
         meetings.after().push(id.clone());
         let app = app.clone();
+        let live = app.try_state::<Arc<Live>>();
+        let live = live.map(|live| live.inner().clone());
         tauri::async_runtime::spawn(async move {
+            // macOS refuses too many recognizers at once, and this reading is the one that stays.
+            if let Some(live) = live {
+                live.gone().await;
+            }
             if let Err(e) = runner.after(&id).await {
                 tracing::warn!("a step of a meeting failed: {:?}", e.kind);
             }
@@ -1390,7 +1490,11 @@ mod mac {
     #[specta::specta]
     pub fn meetings_settings(app: AppHandle) -> Result<MeetingSettings, String> {
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-        Ok(settings(&config, !on()))
+        let ready = |provider: &str| {
+            let keys = crate::settings::provider_keychain();
+            hyperme_providers::any::key_ready(&config, provider, &keys)
+        };
+        Ok(settings(&config, !on(), &ready))
     }
 
     /// Saves how long the sound of meetings is kept (R-40). When that would delete the sound of more
@@ -1435,6 +1539,30 @@ mod mac {
         page_of(&app, MeetingId(id))
     }
 
+    /// What is said in the meeting that is recorded, while its page shows it (6.2b): what the page does
+    /// not have yet, given the `epoch` and how many lines it `has`. It is read for 5 s after each time
+    /// this is asked. `null` when this meeting is not recorded.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_live(app: AppHandle, id: String, epoch: u32, has: u32) -> Option<LivePage> {
+        let live = app.try_state::<Arc<Live>>()?;
+        let page = live.page(&MeetingId(id), epoch, has as usize)?;
+        let lines = |lines: Vec<Line>| {
+            let line = |line: Line| LiveLine {
+                side: side_key(line.side),
+                start_ms: line.start_ms,
+                words: line.words,
+            };
+            lines.into_iter().map(line).collect()
+        };
+        Some(LivePage {
+            epoch: page.epoch,
+            lines: lines(page.lines),
+            changing: lines(page.changing),
+            note: page.note,
+        })
+    }
+
     pub(super) fn page_of<R: Runtime>(
         app: &AppHandle<R>,
         id: MeetingId,
@@ -1457,11 +1585,16 @@ mod mac {
             // The page says when it is left, `meetings_go_on`.
             meetings.asked.shown_again(&id);
         }
+        let mut page = page(&kept, &config, sign.as_deref());
+        with_a_key(&mut page, &config, &|provider| {
+            let keys = crate::settings::provider_keychain();
+            hyperme_providers::any::key_ready(&config, provider, &keys)
+        });
         Ok(MeetingPage {
             to_delete: meetings.asked.to_delete(&id),
             not_deleted: meetings.asked.not_deleted(&id, sign.is_some()),
             asks_again,
-            ..page(&kept, &config, sign.as_deref())
+            ..page
         })
     }
 
@@ -1761,7 +1894,7 @@ mod tests {
             (
                 "off",
                 LOCAL,
-                "No service gets the text unless you press Make notes. Then a server on this Mac does, and may send it on.",
+                "No service gets the text unless you press Make notes. Then the one you press does: a server on this Mac, which may send it on, or Groq.",
                 false,
             ),
             (
@@ -1783,7 +1916,7 @@ mod tests {
                 true,
             ),
         ] {
-            let shown = settings(&config(cleanup, more), false);
+            let shown = settings(&config(cleanup, more), false, &|_| true);
             assert_eq!(shown.who_reads, says, "{cleanup}, {more}");
             assert_eq!(shown.by_itself, by_itself, "{cleanup}, {more}");
         }
@@ -1793,7 +1926,7 @@ mod tests {
     /// can be taken back.
     #[test]
     fn settings_show_each_app_that_asks() {
-        let shown = settings(&config("cloud", "ask_in_brave = false"), false).ask_in;
+        let shown = settings(&config("cloud", "ask_in_brave = false"), false, &|_| true).ask_in;
         let rows: Vec<_> = shown.iter().map(|row| (row.setting, row.on)).collect();
         assert_eq!(rows, [("ask_in_chrome", true), ("ask_in_brave", false)]);
         assert_eq!(shown[1].title, "Ask about calls in Brave");
@@ -1803,7 +1936,7 @@ mod tests {
     #[test]
     fn settings_show_every_step_after() {
         for (more, on) in [("", true), ("make_notes = false", false)] {
-            let shown = settings(&config("cloud", more), false).after;
+            let shown = settings(&config("cloud", more), false, &|_| true).after;
             let rows: Vec<_> = shown.iter().map(|row| row.setting).collect();
             let steps: Vec<_> = AFTER.iter().map(|after| after.setting).collect();
             assert_eq!(rows, steps);
@@ -2433,6 +2566,7 @@ mod tests {
             (Done, "notes"),
             (Empty, "nothing_found"),
             (Failed, "notes_failed"),
+            (StepState::TooLong, "notes_failed"),
         ] {
             let steps = [
                 step_line(Step::Read, Done, true),
@@ -2459,7 +2593,7 @@ mod tests {
         let MayRead::IfPressed(button) = who_may_read(&outside, &off, false) else {
             panic!("it waits for the press")
         };
-        let named = NotesButton::of(&button, &off);
+        let named = NotesButton::of(&button, &outside, &off);
         assert_eq!(
             (named.provider.as_str(), named.on_this_mac),
             ("groq", false)
@@ -2472,10 +2606,102 @@ mod tests {
         };
         let model = config("off", &notes("another", ""));
         let proxy = "endpoint = \"https://proxy.example/v1\"\n";
-        let moved = config("off", &notes(&named.model, proxy));
+        let only_notes = config("off", &notes(&named.model, proxy));
+        let mut moved = only_notes.clone();
+        let there = moved.models["meeting_notes"].clone();
+        moved.models.insert("default".into(), there);
         for now in [model, moved, config("this-mac", "")] {
             assert_eq!(same_button(&outside, &named, &now), None);
         }
+        // 1618: only the notes moved, and the other tasks still use the address that it named. The
+        // press goes there, and never to the new one.
+        let pressed = same_button(&outside, &named, &only_notes).unwrap();
+        assert_eq!(
+            pressed.names().endpoint,
+            off.task(Task::MeetingNotes).endpoint
+        );
+        assert_eq!(pressed.names().model, named.model);
+    }
+
+    const CLAUDE: &str =
+        "[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n";
+
+    /// 1618 AC-1, AC-2: the page offers the other service when it has its key, and says when the card
+    /// had named another one. A press that names it is for it alone.
+    #[test]
+    fn the_other_service_has_a_button_with_its_key() {
+        let config = config("off", CLAUDE);
+        let read = vec![step_line(Step::Read, StepState::Done, true)];
+        let call = kept(meeting(MeetingCleanup::Cloud), read);
+        let mut shown = page(&call, &config, None);
+        let names = |p: &MeetingPage| p.button.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&shown), ["Groq", "Anthropic"]);
+        assert_eq!(shown.button[0].card_named, "");
+        assert_eq!(shown.button[1].card_named, "Groq");
+        let pressed = same_button(&call.meeting.start, &shown.button[1], &config).unwrap();
+        assert_eq!(pressed.names().provider, "anthropic");
+        with_a_key(&mut shown, &config, &|provider| provider == "anthropic");
+        assert_eq!(names(&shown), ["Groq", "Anthropic"]);
+        with_a_key(&mut shown, &config, &|_| false);
+        assert_eq!(names(&shown), ["Groq"]);
+    }
+
+    /// 1618 AC-3, AC-4: the service that said that the text is too long is not offered it again, and
+    /// with no other there is no button. Once the text changed, it is.
+    #[test]
+    fn a_service_that_found_it_too_long_is_not_offered_again() {
+        for (more, older, state, offered) in [
+            ("", false, "too_long", &[][..]),
+            (CLAUDE, false, "too_long", &["Anthropic"]),
+            (CLAUDE, true, "failed", &["Groq", "Anthropic"]),
+        ] {
+            let config = config("off", more);
+            let groq = config.task(Task::MeetingNotes);
+            let read = step_line(Step::Read, StepState::Done, true);
+            let notes = StepLine {
+                service: groq.provider,
+                model: groq.model,
+                from_older_words: older,
+                ..step_line(Step::Notes, StepState::TooLong, false)
+            };
+            let call = kept(meeting(MeetingCleanup::Off), vec![read, notes]);
+            let shown = page(&call, &config, None);
+            let names: Vec<_> = shown.button.iter().map(|b| b.name.as_str()).collect();
+            assert_eq!(names, offered);
+            assert_eq!((shown.steps[1].state, shown.no_server), (state, false));
+        }
+    }
+
+    /// 1618 AC-6: with more than one service to press, Settings names those that can be used.
+    #[test]
+    fn settings_name_every_service_to_press() {
+        let off = config("off", CLAUDE);
+        // The notes are not made by themselves, so there is a button here too.
+        let cloud = config("cloud", &format!("make_notes = false\n{CLAUDE}"));
+        for (config, ready, says) in [
+            (
+                &off,
+                true,
+                "Then the one you press does: Groq, or Anthropic.",
+            ),
+            (&off, false, "Then Groq does."),
+            (
+                &cloud,
+                true,
+                "You can press another one instead: Anthropic.",
+            ),
+            (
+                &cloud,
+                false,
+                "The full text goes to Groq only if you ask for the notes.",
+            ),
+        ] {
+            let shown = settings(config, false, &|_| ready).who_reads;
+            assert!(shown.ends_with(says), "{shown}");
+        }
+        let by_itself = config("cloud", CLAUDE);
+        let shown = settings(&by_itself, false, &|_| panic!("no key is asked for")).who_reads;
+        assert!(!shown.contains("Anthropic"), "{shown}");
     }
 
     /// AC-38: the button is there when the notes did not run by themselves or failed, and not while
@@ -2702,6 +2928,7 @@ mod tests {
             (ErrorKind::Network, "Check the connection."),
             (ErrorKind::Busy, "Try again later."),
             (ErrorKind::Limited, "Try again later."),
+            (ErrorKind::TooLong, "takes in one request."),
             (ErrorKind::Other, "It did not work. Try again."),
         ] {
             let message = "the orange boat".into();

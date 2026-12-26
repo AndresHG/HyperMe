@@ -45,7 +45,7 @@ impl Config {
 
     /// What `task` uses when it has no override: `[models.default]`, else the default file's; for
     /// the notes of a meeting, cleanup's (spec 1293, R-27).
-    fn without_its_own(&self, task: Task) -> ResolvedTask {
+    pub(crate) fn without_its_own(&self, task: Task) -> ResolvedTask {
         if task == Task::MeetingNotes {
             let c = &self.cleanup;
             // Cleanup's word for no level is `off`, and a model may not take it as a level.
@@ -86,7 +86,11 @@ impl Config {
 
     /// What `task` sends for reasoning on its provider's protocol (R-11 to R-11c).
     pub fn task_wire(&self, task: Task) -> ReasoningWire {
-        let t = self.task(task);
+        self.wire_of(&self.task(task))
+    }
+
+    /// The same, for a task already resolved.
+    pub fn wire_of(&self, t: &ResolvedTask) -> ReasoningWire {
         let protocol = self
             .provider(&t.provider)
             .map_or(Protocol::OpenaiChat, |p| p.protocol);

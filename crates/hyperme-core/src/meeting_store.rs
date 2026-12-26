@@ -279,6 +279,8 @@ pub enum StepState {
     /// It ran and there was nothing to write.
     Empty,
     Failed,
+    /// It failed because the text is more than the model takes in one request (issue #1618).
+    TooLong,
     /// HyperMe ended while it ran.
     CutOff,
 }

@@ -72,7 +72,8 @@ words!(step_text, step_in, Step,
     Step::Read => "read", Step::Clean => "clean", Step::Notes => "notes", Step::Facts => "facts");
 words!(state_text, state_in, StepState,
     StepState::Waiting => "waiting", StepState::Running => "running", StepState::Done => "done",
-    StepState::Empty => "empty", StepState::Failed => "failed", StepState::CutOff => "cut_off");
+    StepState::Empty => "empty", StepState::Failed => "failed", StepState::TooLong => "too_long",
+    StepState::CutOff => "cut_off");
 words!(kind_text, kind_in, Kind,
     Kind::Summary => "summary", Kind::Decision => "decision", Kind::Open => "open");
 words!(item_state_text, item_state_in, ItemState,

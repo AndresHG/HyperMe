@@ -17,7 +17,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [language, path] = args.as_slice() else {
         return Err("usage: read_sound <language> <wav>".into());
     };
-    if !ready(&AppleReader, language).await? {
+    if !ready(&AppleReader::default(), language).await? {
         return Err("the language's model is not on this Mac".into());
     }
     let pieces = sound(std::path::Path::new(path))?.ok_or("no sound there")?;
@@ -27,7 +27,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         words += heard.words.split_whitespace().count();
     };
     let began = std::time::Instant::now();
-    let ended = AppleReader.hear(language, pieces, &mut count).await?;
+    let ended = AppleReader::default()
+        .hear(language, pieces, &mut count)
+        .await?;
     let took = began.elapsed();
 
     println!("sound length:     {} ms", ended.given_ms);

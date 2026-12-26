@@ -25,6 +25,8 @@ enum ReaderEvent: UInt8, Sendable {
     case failed = 5
     /// The first number is a `ReaderAnswer`.
     case looked = 6
+    /// All the words of a stretch that may still change, maybe none. Only for live text.
+    case changing = 7
 }
 
 /// The answers of `can_read` in meeting_reader.rs.
@@ -66,9 +68,31 @@ final class OpenReadings: @unchecked Sendable {
     static let shared = OpenReadings()
     private let lock = NSLock()
     private var all: [UInt64: any OpenReading] = [:]
+    /// Those whose work goes on, and of them those that were let go.
+    private var working: Set<UInt64> = []
+    private var closing: Set<UInt64> = []
 
     func add(_ id: UInt64, _ reading: any OpenReading) {
         lock.withLock { all[id] = reading }
+    }
+
+    func begins(_ id: UInt64) {
+        lock.withLock { _ = working.insert(id) }
+    }
+
+    func ended(_ id: UInt64) {
+        lock.withLock {
+            working.remove(id)
+            closing.remove(id)
+        }
+    }
+
+    /// macOS refuses too many recognizers at once, and one that was let go takes a moment to end
+    /// (6.2b, L-9). 5 s at most.
+    func waitForThoseClosing() async {
+        for _ in 0..<50 where lock.withLock({ !closing.isEmpty }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     func get(_ id: UInt64) -> (any OpenReading)? {
@@ -76,7 +100,10 @@ final class OpenReadings: @unchecked Sendable {
     }
 
     func take(_ id: UInt64) -> (any OpenReading)? {
-        lock.withLock { all.removeValue(forKey: id) }
+        lock.withLock {
+            if working.contains(id) { closing.insert(id) }
+            return all.removeValue(forKey: id)
+        }
     }
 }
 
@@ -89,11 +116,15 @@ final class OpenReadings: @unchecked Sendable {
         private let work: Task<Void, Never>
         private let listener: ReaderListener
 
-        init(_ language: String, _ listener: ReaderListener) {
+        init(_ language: String, _ live: Bool, _ listener: ReaderListener) {
             let (sound, input) = AsyncStream<AnalyzerInput>.makeStream()
             self.input = input
             self.listener = listener
-            work = Task.detached { await SpeechReading.read(language, sound, listener) }
+            OpenReadings.shared.begins(listener.id)
+            work = Task.detached {
+                await SpeechReading.read(language, live, sound, listener)
+                OpenReadings.shared.ended(listener.id)
+            }
         }
 
         func feed(_ samples: UnsafeBufferPointer<Int16>) {
@@ -124,11 +155,15 @@ final class OpenReadings: @unchecked Sendable {
                 commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)
         }
 
-        /// The default option, with nothing that may still change: the most accurate one (6.2).
-        private static func transcriber(_ language: String) -> SpeechTranscriber {
+        /// The default option, with nothing that may still change: the most accurate one (6.2). For
+        /// live text, the fast one with what may.
+        private static func transcriber(
+            _ language: String, live: Bool = false
+        ) -> SpeechTranscriber {
             SpeechTranscriber(
                 locale: Locale(identifier: language), transcriptionOptions: [],
-                reportingOptions: [], attributeOptions: [.audioTimeRange])
+                reportingOptions: live ? [.volatileResults, .fastResults] : [],
+                attributeOptions: [.audioTimeRange])
         }
 
         /// Whether the language's model is on this Mac. Reserving it claims one that is here; it is
@@ -153,9 +188,11 @@ final class OpenReadings: @unchecked Sendable {
         }
 
         private static func read(
-            _ language: String, _ sound: AsyncStream<AnalyzerInput>, _ listener: ReaderListener
+            _ language: String, _ live: Bool, _ sound: AsyncStream<AnalyzerInput>,
+            _ listener: ReaderListener
         ) async {
-            let module = Self.transcriber(language)
+            await OpenReadings.shared.waitForThoseClosing()
+            let module = Self.transcriber(language, live: live)
             do {
                 guard try await isHere(language, module) else {
                     return listener.send(.failed, -1, -1, "no model")
@@ -166,10 +203,13 @@ final class OpenReadings: @unchecked Sendable {
             let best = await SpeechAnalyzer.bestAvailableAudioFormat(
                 compatibleWith: [module], considering: format())
             guard best == format() else { return listener.send(.failed, -1, -1, "format") }
-            let analyzer = SpeechAnalyzer(modules: [module])
+            // Live text gives way to a dictation.
+            let options =
+                live ? SpeechAnalyzer.Options(priority: .utility, modelRetention: .whileInUse) : nil
+            let analyzer = SpeechAnalyzer(modules: [module], options: options)
             await withTaskCancellationHandler {
                 // Not `async let`: leaving the block after an error would wait for it, unsaid.
-                let heard = Task { try await SpeechReading.hear(module, listener) }
+                let heard = Task { try await SpeechReading.hear(module, live, listener) }
                 do {
                     let taken = sound.map { input in
                         listener.send(.taken)
@@ -195,15 +235,23 @@ final class OpenReadings: @unchecked Sendable {
         }
 
         private static func hear(
-            _ module: SpeechTranscriber, _ listener: ReaderListener
+            _ module: SpeechTranscriber, _ live: Bool, _ listener: ReaderListener
         ) async throws {
             for try await result in module.results {
+                let (from, to) = (ms(result.range.start), ms(result.range.end))
+                if live {
+                    // Of a final one, empty: its words follow and take the place of these.
+                    let words = result.isFinal ? "" : String(result.text.characters)
+                    listener.send(.changing, from, to, words)
+                }
+                // The reading that stays keeps all it is given.
+                if live && !result.isFinal { continue }
                 for run in result.text.runs {
                     let time = run.audioTimeRange
                     let words = String(result.text[run.range].characters)
                     listener.send(.words, ms(time?.start), ms(time?.end), words)
                 }
-                listener.send(.stretchEnd, ms(result.range.start), ms(result.range.end))
+                listener.send(.stretchEnd, from, to)
             }
         }
 
@@ -245,16 +293,17 @@ public func hmReaderLook(
 }
 
 /// Starts to read a sound: its pieces come with `hm_reader_feed`. It ends with one `done` or one
-/// `failed` event.
+/// `failed` event. `live`: fast, with the words that may still change.
 @_cdecl("hm_reader_open")
 public func hmReaderOpen(
-    _ id: UInt64, _ language: UnsafePointer<UInt8>?, _ length: Int, _ event: HmReaderEvent?
+    _ id: UInt64, _ language: UnsafePointer<UInt8>?, _ length: Int, _ live: Bool,
+    _ event: HmReaderEvent?
 ) {
     guard let event else { return }
     let listener = ReaderListener(id: id, event: event)
     #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            OpenReadings.shared.add(id, SpeechReading(text(language, length), listener))
+            OpenReadings.shared.add(id, SpeechReading(text(language, length), live, listener))
             return
         }
     #endif
