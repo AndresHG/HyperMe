@@ -1894,7 +1894,7 @@ mod tests {
             (
                 "off",
                 LOCAL,
-                "No service gets the text unless you press Make notes. Then a server on this Mac does, and may send it on.",
+                "No service gets the text unless you press Make notes. Then the one you press does: a server on this Mac, which may send it on, or Groq.",
                 false,
             ),
             (
@@ -2566,6 +2566,7 @@ mod tests {
             (Done, "notes"),
             (Empty, "nothing_found"),
             (Failed, "notes_failed"),
+            (StepState::TooLong, "notes_failed"),
         ] {
             let steps = [
                 step_line(Step::Read, Done, true),
@@ -2605,10 +2606,21 @@ mod tests {
         };
         let model = config("off", &notes("another", ""));
         let proxy = "endpoint = \"https://proxy.example/v1\"\n";
-        let moved = config("off", &notes(&named.model, proxy));
+        let only_notes = config("off", &notes(&named.model, proxy));
+        let mut moved = only_notes.clone();
+        let there = moved.models["meeting_notes"].clone();
+        moved.models.insert("default".into(), there);
         for now in [model, moved, config("this-mac", "")] {
             assert_eq!(same_button(&outside, &named, &now), None);
         }
+        // 1618: only the notes moved, and the other tasks still use the address that it named. The
+        // press goes there, and never to the new one.
+        let pressed = same_button(&outside, &named, &only_notes).unwrap();
+        assert_eq!(
+            pressed.names().endpoint,
+            off.task(Task::MeetingNotes).endpoint
+        );
+        assert_eq!(pressed.names().model, named.model);
     }
 
     const CLAUDE: &str =
