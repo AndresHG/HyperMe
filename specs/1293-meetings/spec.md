@@ -254,7 +254,7 @@ if T-3 shows that an unanswered or refused prompt harms the microphone of the sa
 
 ### 6.2 From sound to text
 
-During the call, two recognizers give the live text with Apple's fast option. It is for the screen and is not stored. After the call, both files are read again with the default option, and that is the text that stays: on the harder of T-1's two Spanish voices the fast option
+During the call, two recognizers give the live text with Apple's fast option. (In 0.4 only while live text shows: 6.2b.) It is for the screen and is not stored. After the call, both files are read again with the default option, and that is the text that stays: on the harder of T-1's two Spanish voices the fast option
 raised words wrong from 8% to 14%. An hour takes about 31 to 38 s in Spanish, by proportion from 24 minutes. Until slice 4 the live text is used only to know whether somebody speaks and for the 30 seconds of R-19; it is not shown.
 
 **Who hears that someone speaks** (R-12's silence, R-19's 30 seconds, R-42). Nothing here does today. Two candidates, both on the Mac: the level of the sound, in plain code, and Apple's own speech detector. Slice 0 (T-12) tries both on 40 clips each of speech, silence with keyboard, and music. Two marks, each to be passed alone: speech is heard in 39 of 40, and silence and music are taken for speech in at most 2 of 40 each. Music matters: with a tab that keeps the microphone and another that plays a song, a detector that
@@ -280,48 +280,54 @@ If the system refuses a second recognizer, on another Mac, the live window shows
 
 ### 6.2b Live text, as 0.4 has it (step 7)
 
-**Proposed, 26 December 2026; waits for its two reviews.** What the owner asked for, as the coordinator relayed it: "que en una pantalla de Hyper se pueda ir viendo cómo va haciendo la transcripción [...] lo que están hablando otras personas y lo que hablo yo". 0.4 waits for it.
+**Reviewed 26 December 2026 by the architect (CHANGE FIRST) and the critic (FIX FIRST); this is the text after their findings.** What the owner asked for, as the coordinator relayed it: "que en una pantalla de Hyper se pueda ir viendo cómo va haciendo la transcripción [...] lo que están hablando otras personas y lo que hablo yo". 0.4 waits for it.
 
-**The costly failures:** recorded sound that is lost or late because somebody reads; a dictation that starts later; words of a call kept or sent anywhere.
+**The costly failures:** recorded sound that is lost or late because somebody reads; a dictation that starts later; words of a call kept or sent anywhere, or shown after the hang-up.
 
 What he sees:
 
-- **On the meeting's page**, while it records, a button **Show live text** opens what is said, in order, each line under **You** or **Them**, and **Hide live text** closes it. It follows the last line unless he scrolled up.
-- **On the sign**, a click opens it, as today, and now the last words show too, with who says them. That part has a fixed height, so a new line never moves a button. A question of the sign takes its place while it is up. A second click closes it.
-- **It has the whole call, also when it is opened at minute 10**: it reads what was recorded, fast, and then goes on with the call. Until it has caught up both places say "Reading from the start of the call…".
+- **On the meeting's page**, while it records, a button **Show live text** opens what is said, in order of when it was said, each line under **Me** or **Others**, the names the page has after the call. **Hide live text** closes it. It follows the last line unless he scrolled up.
+- **On the sign**, a click opens it, as today, and the last words show too, with who says them.
+- **It has the whole call, also when it is opened at minute 10**: it reads what was recorded, fast, and then goes on with the call. Until then both places say "Catching up with the call…", and the sign shows no older words running past.
 - Words may change on the screen while the recognizer is not sure. The text after the call is the one that stays (6.2).
-- Nobody spoke yet: "Listening…". One side fails: "Their words are not shown for now." or "Your words are not shown for now." Both: "Live text has stopped. The recording goes on."
-- Several people on the other side are one side. In 0.4 a call without headphones may show their words on both ([1611](https://github.com/AndresHG/HyperMe/issues/1611)).
+- Nobody spoke yet: "Listening…". One side fails: "The others' words are not shown for now." or "Your words are not shown for now." Both: "Live text has stopped. The recording goes on." No model: "The recognizer for this language is not on this Mac. The recording goes on."
+- A hang-up is noticed up to 2 seconds late. What was said in them may show for that moment, and then goes away.
+- Several people on the other side are one side. In 0.4 a call without headphones may show their words on both ([1611](https://github.com/AndresHG/HyperMe/issues/1611)). Who shares the whole screen shares the open sign too.
 
-**The choice: where the sound comes from.** (a) Read the files that are being recorded, from their start, while live text shows; (b) two recognizers for the whole call, as 6.2 says, fed by the recorder. **(a)**, as the coordinator preferred, because it does not touch the recorder: each piece reaches its file before `write` returns, unbuffered (`wav_file::append`), any other reader of that file sees it, and a sample's place is its time. It costs nothing to who never opens it. What it gives up is that nothing listens when live text is closed, which 0.4 does not need: the silence rules and the language question that needed it are not in it (12.1, 1612). (b) would cost 5.4 to 6.8% of a core in every call and put a second receiver on the recorder's thread.
+**The choice: where the sound comes from.** (a) Read the files that are being recorded, from their start, while live text shows; (b) two recognizers for the whole call, as 6.2 says, fed by the recorder. **(a)**, as the coordinator preferred, because it does not touch the recorder: each piece reaches its file before `write` returns, unbuffered (`wav_file::append`), a sample's place is its time, and what was read never changes value; the file only gets shorter at a hold. It costs nothing to who never opens it. What it gives up is that nothing listens when live text is closed, which 0.4 does not need: the silence rules and the language question that needed it are not in it (12.1, 1612). (b) would cost 5.4 to 6.8% of a core in every call and put a second receiver on the recorder's thread.
+
+**What this changes of the approved text, for 0.4:** the recognizers of 6.2 do not run during the whole call, only while live text shows. The sign opens closed at each new meeting, not "as it was left" (R-8), so that words show only after his click in that call. A recognizer that fails (6.5) never reaches the recorder, which stays with `Hearing::Nothing`: no question comes of it.
 
 Rules:
 
-- L-1. **It reads only while it shows**: the sign open or the page's part open. Closed, both readings stop within a second. What was read stays in memory, so opening it again goes on from there and does not read the call twice.
-- L-2. **Nothing of it runs on the recorder's thread, the streams' or the main one, and it holds no lock of theirs.** It opens the files to read only, by itself. A reader that hangs, breaks or is slow changes nothing in them.
+- L-1. **It reads only while it shows.** The page shows it for 5 s after each of its own reads, so a page that dies, is left or is closed with Home stops it by itself. The sign shows it while it is open, and starts the reading a second after the click, since most who open it want Stop.
+- L-2. **The recorder's callback only leaves what it shows in a `watch` channel.** It takes no lock of live text, reads no store, and opens or drops no reading: a task of live text does. Files are opened to read only. On the main thread runs only the drawing of the sign's words, 4 times a second at most, with one pending at most; it moves and orders nothing.
 - L-3. The user's dictation is silence in the files (R-22, R-23), and so it is here.
-- L-4. **It stops when the hold starts** (R-13): what comes after is in other files, which it never opens, and a word that arrives late is dropped. "Keep going" and the return of R-14 go on from where it was. It ends when the meeting closes, before the reading after the call.
-- L-5. **It is kept nowhere**: in memory only, forgotten when the meeting closes. No row, file, log or trace has its words, nor does an error.
-- L-6. A side that fails is opened again after 5 s, from its last settled word, while it shows. The other goes on.
-- L-7. The language is the meeting's, as on its card. A model that is not on the Mac is not downloaded: it counts as a failure of both sides.
+- L-4. **At a hold (R-13) both readings stop, and every line that ends after the end of its file, which the hold has just cut, goes**, with all the words that could still change. "Keep going" and the return of R-14 read on. When the meeting closes all is forgotten, and the page drops its copy.
+- L-5. **It is kept nowhere**: in memory only. No row, file, log or trace has its words, nor does an error or a `Debug`. Words are cut by characters, never by byte, since Rust's panic would quote them.
+- L-6. **A new reading of a side starts where nothing said is lost**: at the first word that could still change; else at the end of its last settled line, or 60 s before what the recognizer was given, whichever is later. Its times are moved by that place.
+- L-7. Unsettled words take the place of the unsettled ones of their side that they overlap; a settled line removes those it overlaps. A result that may change is one event with all its text, empty included, never split at a pause.
+- L-8. A side that fails is opened again after 5 s, then twice as long each time, 60 s at most, and 5 s again after a settled line. A recognizer that takes nothing for 15 s with more than 5 s of sound waiting counts as failed. With no model it is not tried again until live text is opened again; nothing is downloaded.
+- L-9. **The reading after the call waits for the live ones to be gone**, 5 s at most, since Apple refuses too many at once and a refused reading would leave the meeting with no text.
+- L-10. **New words never change the sign's frame.** Open, it has one box of fixed width and height: a question if there is one; else the last words; else, while the others give no sound, the explanation of 6.5; else the note. The words are not in the accessibility label but in its value.
 
 How it is built, with what there is:
 
 | Piece | Where | What changes |
 | --- | --- | --- |
-| The fast option | `SpeechReader.swift`, `meeting_reader.rs` | `hm_reader_open` takes a flag. Live asks for `volatileResults` and `fastResults`. A result that is not final ends with an event of its own, and `listen` gives it as `Heard { settled: false }`, which exists for this. The reading after the call stays as it is |
-| `MeetingReader::read_live` | `hyperme-core`, the trait | The same as `read`, with words that may still change; by default it is `read`. Apple's passes the flag |
-| Following a file | `meeting_reader.rs`, beside `sound` | `follow(path, from)`: pieces of at most a second from that sample on, and at the end of the file it looks again every 200 ms. Its thread ends when the pieces are let go |
-| `LiveText` | new, `hyperme-platform/src/meeting_live.rs` | Who shows it, one reading for each side, the lines in order of time, how far each side is. Portable; tests with a made-up reader and real files |
-| Who starts and stops it | `wiring.rs`, `sign.rs` | The recorder's `Shown`, which already goes to the sign after each change, says which meeting records and whether it is held |
-| The sign | `meeting_sign.rs` (core), `sign.rs`, `MeetingSign.swift` | One more text, only while it is open, drawn at most 4 times a second |
-| The page | `Meeting.svelte` | Two commands: show or hide, and the lines after the last one the page has. `home://refresh` with `live` reads only that. Leaving the page or closing Home hides it |
+| The fast option | `SpeechReader.swift`, `meeting_reader.rs` | `hm_reader_open` takes a flag. Live asks for `volatileResults` and `fastResults`, at utility priority. A result that is not final is an event of its own; a final one goes as today, after an empty one that clears its stretch. `AppleReader::live()` is a second value of the reader: the trait does not change |
+| `LiveText` | new, `hyperme-platform/src/meeting_live.rs` | One task: who shows it, one reading for each side, following the file by place, the lines, how far each side is. Portable; tests with a made-up reader and the real files |
+| Who starts and stops it | `wiring.rs`, `sign.rs` | L-1 and L-2 |
+| The sign | `meeting_sign.rs` (core), `sign.rs`, `MeetingSign.swift` | L-10, and a small call that sets the words only |
+| The page | `Meeting.svelte` | One command, asked about 3 times a second while it shows: the settled lines after the ones it has, those that may change, and the note. Settled lines are only added, in order of arrival, and the page orders them by time; when a hold took some away a new `epoch` gives them all again. It carries the meeting's id: another gets nothing |
+
+Not taken from the reviews: Apple's `resultsFinalizationTime`, which may settle words without a final result. Settling them by it could show a stretch twice when its final result comes after; left as they are they only look unsettled and are read again after a reopening.
 
 Prior art and reuse: the reader (1b), the files, the made-up reader and streams of the rig, `Heard.settled`, the sign's window. No new library and no change in the recorder.
 
-Cost: slice 0 measured both recognizers with this option at 5.4 to 6.8% of one core over an hour, 8.9% in the worst 5 minutes, and 59 MB of footprint at minute 60 with Apple's service. The limits are 15% and 400 MB (section 8). **Not known: what catching up costs.** After the call the default option reads an hour of one side in 31 to 38 s. If catching up on an hour takes the processor over the limit in its 5 minutes, or delays a dictation, it is slowed down, and the numbers go to the owner. Measured by `examples/live_text.rs`, on files that grow, on a hosted Mac if it has Apple's model.
+Cost: slice 0 measured both recognizers with this option at 5.4 to 6.8% of one core over an hour, 8.9% in the worst 5 minutes, and 59 MB of footprint at minute 60 with Apple's service. The limits are 15% and 400 MB (section 8). **Not known: what catching up costs.** A hosted Mac has no recognizer (section 9), so `examples/live_text.rs` measures it on the owner's Mac, from files, with no window and no microphone, when the coordinator gives the turn and before the merge: catching up on 10 and 60 minutes of both sides, the processor and the memory, key-down's own path beside it, the delay from sound to words, and three readings at once. If it breaks a limit, it is slowed down, and the numbers go to the owner.
 
-Checks: `e2e::live_text_is_not_stored`: what was said before the click shows, then what is said after within 2 s, in the page and in the sign, each under who said it; nothing said after the hang-up; the made-up reader says its live words in another way than the final ones, so that one of them in the store, a file or a trace is seen. Unit tests for L-1, L-2 (a reader that takes nothing, and the files whole), L-4, L-5, L-6 and the order of the lines. Images of the page and the sign in each state. `live::live_text_window`, for the focus and real words, stays with the other live checks (#1605).
+Checks: `e2e::live_text_is_not_stored`: what was said before the click shows, then what is said after within 2 s, on the page and on the sign, each under who said it; Stop does not move under new words; nothing after the end; the made-up reader says its live words in another way than the final ones, so that one of them in the store, a file or a trace is seen. Unit tests for L-1, L-2 (a reader that hangs, live text's lock held, and the recorder's callback returns), L-4 (with the real files and a hold from 2 s back), L-6 to L-9 and the order of the lines. Images of the page and the sign in each state. `live::live_text_window`, for the focus and Apple's own words, is not automated yet and waits for the owner's card, as the other live checks of 0.4 do (#1605).
 
 ### 6.3 The bar of the language question
 
