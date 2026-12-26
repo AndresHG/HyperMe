@@ -11595,6 +11595,8 @@ transcribe_card_and_alerts() {
   fi
   meet hang-up "$MEET_CHROME" > /dev/null
   if [ -z "$why" ]; then
+    # Sooner than 10 s it is the same call, which has had its card.
+    sleep 11
     due=$(alert_due 12)
     why=$(alert_task "Pay the rent" "$due")
   fi
