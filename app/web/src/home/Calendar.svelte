@@ -445,12 +445,13 @@
   /* One line (#1363): the title, Today and the arrows, the range over how fresh it is, the view. */
   header { flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: var(--space-1) var(--space-2); margin-bottom: var(--space-2); }
   h1 { margin: 0; line-height: var(--leading-large-title); }
-  .lead { display: flex; flex-direction: column; white-space: nowrap; }
+  /* Its two lines are taller than the title: the rest goes outside, so the title keeps its place. */
+  .lead { display: flex; flex-direction: column; margin: calc(-1 * var(--space-1)) 0; white-space: nowrap; }
   #calendar-range { font-size: var(--text-title2); line-height: var(--leading-title2); color: var(--color-label); }
   .status { font-size: var(--text-subheadline); line-height: var(--leading-subheadline); color: var(--color-label-secondary); }
   /* Under Home's own width there is no room for the range beside the controls: a line of its own. */
   @media (max-width: 899px) {
-    .lead { order: 1; flex: 1 0 100%; flex-direction: row; align-items: baseline; gap: var(--space-2); }
+    .lead { order: 1; flex: 1 0 100%; margin: 0; flex-direction: row; align-items: baseline; gap: var(--space-2); }
   }
   .nav { display: flex; align-items: center; gap: var(--space-1); }
   #calendar-view { margin-left: auto; }

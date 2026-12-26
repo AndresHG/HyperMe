@@ -26,6 +26,7 @@ All notable changes to HyperMe are recorded here. The format follows
   repeated in each (#1378).
 - An account's page in Settings → Connectors is in groups: Account, Permissions, Calendar or Tickets,
   and Tools (#1362).
+- Green, red and orange status text in Settings has more contrast, so it is easier to read (#1362).
 - Hyper stops moving while the Mac sleeps, is locked or has its display off (#1276).
 
 ### Fixed

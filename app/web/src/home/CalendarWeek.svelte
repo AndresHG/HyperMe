@@ -91,7 +91,7 @@
               </button>
             {:else if task}
               <!-- Compact: the circle and the title; the day's other task actions are in Day view. -->
-              <div class="todo" data-key="task/{task.id}" data-sel={s.sel} style:grid-column={s.first + 2} style:grid-row={s.row + 1}>
+              <div class="todo" data-key="task/{task.id}" data-sel={s.sel} title={task.title} style:grid-column={s.first + 2} style:grid-row={s.row + 1}>
                 <TaskRow line={task} actions={['done']} selected={selected === s.sel} act={(action, value) => act(task.id, action, value)} />
               </div>
             {/if}
@@ -135,5 +135,5 @@
   /* A cell may be narrower than the few letters a row keeps elsewhere: cut, never into the next day. */
   .todo :global(.task :is(.text, .title)) { min-width: 0; }
   .todo :global(.task .check) { width: 14px; height: 14px; }
-  .more { justify-self: start; align-self: start; border: 0; background: none; padding: 0 var(--space-2); color: var(--color-accent-text); font-size: var(--text-caption); }
+  .more { justify-self: start; align-self: start; border: 0; background: none; padding: 0 var(--space-1); color: var(--color-accent-text); font-size: var(--text-caption); white-space: nowrap; }
 </style>

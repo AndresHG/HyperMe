@@ -73,6 +73,8 @@
   const META = 13;
   const PADDING = 8;
   const SHORT = PADDING + TITLE + META;
+  /** A timed task's chip. */
+  const CHIP = 24;
   /** Whether a block has room for its account on a line of its own, under the time. */
   const twoUnder = (height: number, account?: string | null): boolean => !!account && height >= SHORT + META;
   /** How many lines a title has in a block `height` points high, over its time and account (#1363). */
@@ -80,6 +82,9 @@
     const under = twoUnder(height, account) ? 2 * META : META;
     return Math.max(1, Math.floor((height - PADDING - under) / TITLE));
   }
+  /** How much of an item `height` points high shows from `at` down: it ends at the window's edge.
+      Whole with the window at 24:00, where no scroll would show the rest. */
+  const within = (at: number, height: number): number => (top + hours >= 24 ? height : Math.min(height, Math.max(hour * hours - at, 0)));
   const px = (minute: number) => ((minute - startMinute) * hour) / 60;
   const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
   // The hour lines and labels between the window's edges; the edge rows draw its top and bottom.
@@ -203,7 +208,9 @@
               {#if item.event}
                 {@const e = item.event}
                 {@const [from, till] = e.time.split('–')}
-                {@const height = Math.max(px(Math.min(item.end, endMinute)) - px(Math.max(item.start, startMinute)), 18)}
+                {@const at = px(Math.max(item.start, startMinute))}
+                {@const height = within(at, Math.max(px(Math.min(item.end, endMinute)) - at, 18))}
+                {@const lines = titleLines(height, e.account)}
                 <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
                 <div
@@ -212,12 +219,14 @@
                   class:past={item.past}
                   class:on={selected === sel}
                   class:short={height < SHORT}
+                  class:shared={item.columns > 1}
+                  class:bare={height < TITLE}
                   role="listitem"
                   data-key={key}
                   data-sel={sel}
                   title="{e.title} · {e.time}{e.account ? ` · ${e.account}` : ''}"
                   aria-label="{e.title}, {e.time}{e.account ? `, ${e.account}` : ''}"
-                  style:top="{px(Math.max(item.start, startMinute))}px"
+                  style:top="{at}px"
                   style:height="{height}px"
                   style:left
                   style:width
@@ -225,7 +234,7 @@
                   ondblclick={() => open(item, day.day)}
                 >
                   <span class="text">
-                    <span class="title" style:--lines={titleLines(height, e.account)}>{e.title}</span>
+                    <span class="title" class:one={lines === 1} style:--lines={lines}>{e.title}</span>
                     {#if height < SHORT}
                       <!-- One line: the start time, then the account, each only where it fits whole. -->
                       <span class="meta time">{from}</span>
@@ -242,16 +251,21 @@
                 </div>
               {:else if item.task}
                 {@const t = item.task}
+                {@const at = px(Math.max(item.start, startMinute))}
+                {@const height = within(at, CHIP)}
                 <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
                 <div
                   class="chip"
                   class:on={selected === sel}
+                  class:bare={height < TITLE + 2}
                   role="listitem"
                   data-key={key}
                   data-sel={sel}
+                  title={t.title}
                   aria-label="Task: {t.title}"
-                  style:top="{px(Math.max(item.start, startMinute))}px"
+                  style:top="{at}px"
+                  style:height="{height}px"
                   style:left
                   style:width
                   onclick={() => pick(item, day.day)}
@@ -300,6 +314,10 @@
   .line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--color-separator); }
   .loading { position: absolute; top: var(--space-3); left: var(--space-3); font-size: var(--text-callout); color: var(--color-label-tertiary); }
   .block { position: absolute; display: flex; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-1); border-radius: var(--radius-small); overflow: hidden; cursor: default; }
+  /* Beside another in the narrowest days: room for a letter and the whole "…". */
+  @media (max-width: 899px) {
+    .block.shared { padding-right: 0; }
+  }
   .wide .block { padding-left: var(--space-2); padding-right: var(--space-2); }
   .block .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .title { font-size: var(--text-callout); line-height: var(--leading-callout); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -310,17 +328,22 @@
   .line-of::before { content: ''; width: 0; height: var(--leading-caption); }
   .line-of > span { flex: none; white-space: pre; }
   .own { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .block:not(.short) .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); white-space: normal; overflow-wrap: break-word; }
+  /* Under a line of it shows at the window's edge: its colour alone, no words cut through. */
+  .bare > * { visibility: hidden; }
+  /* One line is cut at the letter (above); more wrap at the words. */
+  .block:not(.short) .title:not(.one) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); white-space: normal; overflow-wrap: break-word; }
   /* A short block's one line: what does not fit whole beside the title wraps out of sight. */
   .block.short { padding-top: 0; padding-bottom: 0; align-items: center; }
   .block.short .text { flex-flow: row wrap; align-items: center; column-gap: var(--space-1); height: var(--leading-callout); overflow: hidden; }
   .block.short .title { max-width: 100%; }
   .block.short .meta { flex: none; line-height: var(--leading-callout); white-space: pre; }
+  /* " · " brings its own spaces. */
+  .block.short .account { margin-left: calc(-1 * var(--space-1)); }
   /* Join is the block in reverse, so it shows on either account's colour. */
   .join { flex: none; font-size: var(--text-callout); padding: 0 var(--space-2); height: var(--control-height-small); border-radius: var(--radius-control); border: 0; background: var(--event-ink); color: var(--event-bg); }
   .join:hover { box-shadow: 0 0 0 1px var(--event-ink); }
   .join:focus-visible { outline-color: var(--event-ink); }
-  .chip { position: absolute; height: 24px; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--color-separator); border-radius: var(--radius-small); background: var(--color-content-bg); overflow: hidden; }
+  .chip { position: absolute; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-1); border: 1px solid var(--color-separator); border-radius: var(--radius-small); background: var(--color-content-bg); overflow: hidden; }
   .chip.on { border-color: var(--color-accent); }
   .chip .title { font-weight: var(--weight-regular); }
   .check { width: 14px; height: 14px; flex: none; padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; }
