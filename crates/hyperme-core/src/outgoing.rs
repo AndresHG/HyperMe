@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use unicode_general_category::{GeneralCategory, get_general_category};
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 mod request;
 
@@ -66,6 +66,27 @@ const KEY_STARTS: &[&str] = &[
     "xkeysib-",
     "shpat_",
     "AGE-SECRET-KEY-",
+];
+
+/// Those of [`KEY_STARTS`] that ordinary words and names end in too (`task-`, `network_live_`, `keyJson`).
+const WORD_ENDS: &[&str] = &[
+    "sk-",
+    "sk_live_",
+    "sk_test_",
+    "rk_live_",
+    "rk_test_",
+    "ghs_",
+    "ghu_",
+    "xapp-",
+    "AKIA",
+    "ASIA",
+    "ya29.",
+    "eyJ",
+    "npm_",
+    "pypi-",
+    "lin_api_",
+    "lin_oauth_",
+    "SG.",
 ];
 
 /// What was read, each text in every form a copy of it may take, with where it came from.
@@ -226,6 +247,9 @@ pub(crate) struct Unreadable;
 pub(crate) struct Outgoing {
     /// Each string, percent-decoded.
     pub(crate) texts: Vec<String>,
+    /// The plain form (`Ａ` as `A`) of each that has another, to look for keys in besides `texts`: not
+    /// instead, since a plain form can also join words to a key. An accent stands after its letter.
+    folded: Vec<String>,
     /// The site a fetch of a deep run opens, or nothing.
     pub(crate) site: String,
     /// All of them joined, so text split over two arguments in this order is still found: without case or
@@ -258,8 +282,16 @@ impl Outgoing {
             .flat_map(plain)
             .filter(|c| !spacing(*c))
             .collect();
+        let folded = texts
+            .iter()
+            .filter_map(|text| {
+                let folded: String = text.nfkd().collect();
+                (folded != *text).then_some(folded)
+            })
+            .collect();
         Ok(Outgoing {
             texts,
+            folded,
             site: String::new(),
             plain,
             hidden,
@@ -319,17 +351,25 @@ impl Outgoing {
     /// The private keys in it, and the tokens their maker marks.
     pub(crate) fn marked_keys(&self) -> Vec<&str> {
         let mut found = Vec::new();
-        for text in &self.texts {
+        let written = self.texts.iter().map(|text| (text, false));
+        for (text, folded) in written.chain(self.folded.iter().map(|text| (text, true))) {
             found.extend(text.find("-----BEGIN").map(|at| &text[at..]));
             for start in KEY_STARTS {
                 found.extend(text.match_indices(start).filter_map(|(at, _)| {
-                    let before = text[..at].chars().next_back();
+                    let mut before = text[..at].chars().rev();
+                    // In a plain form the accent of a word's last letter stands between them (`Gdańsk-`).
+                    let before = before.find(|c| !(folded && is_combining_mark(*c)));
                     let after = &text[at + start.len()..];
                     let tail = &after[..after.find(|c| !key_letter(c)).unwrap_or(after.len())];
-                    // Small letters alone are words: `sk-bratislava`, `hf_transfer`.
-                    let key = !before.is_some_and(char::is_alphanumeric)
-                        && tail.len() >= 8
-                        && tail.contains(|c: char| c.is_ascii_digit() || c.is_ascii_uppercase());
+                    let after_a_word = before.is_some_and(char::is_alphanumeric);
+                    let key = if after_a_word && WORD_ENDS.contains(start) {
+                        tail.split(|c: char| !c.is_ascii_alphanumeric())
+                            .any(is_key_body)
+                    } else {
+                        // Small letters alone are words: `sk-bratislava`, `hf_transfer`.
+                        tail.len() >= 8
+                            && tail.contains(|c: char| c.is_ascii_digit() || c.is_ascii_uppercase())
+                    };
                     key.then(|| &text[at..at + start.len() + tail.len()])
                 }));
             }
@@ -341,6 +381,7 @@ impl Outgoing {
     pub(crate) fn random(&self) -> Vec<&str> {
         self.texts
             .iter()
+            .chain(&self.folded)
             .flat_map(|text| {
                 text.split(|c| !key_letter(c))
                     .chain(text.split(|c| !(key_letter(c) || c == '/')))
@@ -362,8 +403,9 @@ fn key_letter(c: char) -> bool {
     c.is_ascii_alphanumeric() || "+_=-".contains(c)
 }
 
-/// Long, and changing between capitals, small letters and digits as words do not.
-fn is_random(piece: &str) -> bool {
+/// How many digits and letters a piece has, and how often it changes between capitals, small letters
+/// and digits.
+fn look(piece: &str) -> (usize, usize, usize) {
     let class = |c: char| match c {
         'a'..='z' => 1,
         'A'..='Z' => 2,
@@ -377,10 +419,27 @@ fn is_random(piece: &str) -> bool {
         .windows(2)
         .filter(|pair| pair[0] != pair[1] && pair[0] != 0 && pair[1] != 0)
         .count();
-    let length = classes.len();
+    (digits, letters, changes)
+}
+
+/// Long, and changing as words do not.
+fn is_random(piece: &str) -> bool {
+    let (digits, letters, changes) = look(piece);
+    let length = piece.chars().count();
     length >= 32
         && letters >= 4
         && ((digits >= 4 && changes * 5 >= length) || changes * 5 >= length * 2)
+}
+
+/// Letters and digits that a marked key has after its mark, and the rest of a word or a title does not
+/// (`ReleaseNotes2026`, a date, a number): they change more, or have capitals
+/// and no small letters.
+fn is_key_body(piece: &str) -> bool {
+    let (digits, letters, changes) = look(piece);
+    let length = piece.len();
+    let capitals = letters > 0 && !piece.contains(|c: char| c.is_ascii_lowercase());
+    length >= 16
+        && (capitals || changes * 5 >= length * 2 || (digits >= 4 && changes * 3 >= length))
 }
 
 /// Percent-decoded until nothing changes, and whether that came to an end.

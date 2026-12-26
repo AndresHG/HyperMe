@@ -173,6 +173,40 @@ fn a_key_joined_to_words_is_a_key() {
     }
 }
 
+/// AC-50b (R-14a): a word straight before a marked key does not hide it.
+#[test]
+fn a_marked_key_after_a_word_is_a_key() {
+    let mixed = "a1B2c3D4".repeat(3);
+    let capitals = "QR7S".repeat(4);
+    for start in KEY_STARTS {
+        for (word, body) in [("note", &mixed), ("9", &mixed), ("note", &capitals)] {
+            let key = [*start, body].concat();
+            let sent = Outgoing::new(&Value::from([word, &key].concat())).expect("readable");
+            assert!(sent.marked_keys().contains(&key.as_str()), "{word} {start}");
+        }
+    }
+    // Letters alone change less, and are a key all the same after a mark no word ends in.
+    let key = ["hf", "_", &"AbcdefGhijkl".repeat(2)].concat();
+    let sent = Outgoing::new(&Value::from(["note", &key].concat())).expect("readable");
+    assert!(sent.marked_keys().contains(&key.as_str()));
+    // A mark that no word ends in needs no more than it does by itself.
+    let sent = ["note", "glpat-", "a1B2-c3D4"].concat();
+    let sent = Outgoing::new(&Value::from(sent)).expect("readable");
+    assert_eq!(sent.marked_keys().len(), 1);
+}
+
+/// AC-50b (R-14a): the plain forms are looked at besides the text as written, not instead of it: a sign
+/// whose plain form is letters does not join words to a key.
+#[test]
+fn a_plain_form_does_not_hide_a_key() {
+    let key = "abcd1234".repeat(4);
+    let sent = Outgoing::new(&Value::from(["\u{ff41}".repeat(100), key.clone()].concat()));
+    assert!(sent.expect("readable").random().contains(&key.as_str()));
+    let key = ["sk", "-", "a1B2c3D4"].concat();
+    let sent = Outgoing::new(&Value::from(["\u{2122}", &key].concat())).expect("readable");
+    assert!(sent.marked_keys().contains(&key.as_str()));
+}
+
 /// R-14c: 20 MB are kept, and not one byte more.
 #[test]
 fn twenty_megabytes_are_kept() {
