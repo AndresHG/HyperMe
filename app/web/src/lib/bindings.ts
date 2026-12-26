@@ -585,6 +585,11 @@ export const commands = {
 	 *  no to-do, when it no longer waits.
 	 */
 	meetingsAccept: (id: string, item: number, title: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_accept", { id, item, title }, options),
+	/**
+	 *  The user's own open items that wait, of the newest meeting first (R-36). None while the switch is
+	 *  off.
+	 */
+	meetingsWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingWaiting[]>("meetings_waiting", {}, options),
 	/**  Takes a line away; `meetings_put_back` undoes it. `false` when it no longer waits. */
 	meetingsRemove: (item: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("meetings_remove", { item }, options),
 	/**  Undoes `meetings_remove`. `false` when the line was not removed. */
@@ -3054,6 +3059,13 @@ export type MeetingTurn = {
 	/**  Milliseconds from the start of the meeting. */
 	at: number,
 	words: string,
+};
+
+/**  One of the user's own open items that waits for an answer, in "From your meetings" (R-36). */
+export type MeetingWaiting = {
+	/**  Its meeting. */
+	meeting: string,
+	line: MeetingLine,
 };
 
 /**  One microphone in Settings: connected now or only remembered from the user's order. */

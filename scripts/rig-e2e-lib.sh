@@ -272,7 +272,7 @@ tests="$tests a_trickling_retry_ends_at_its_limit"
 # looked at for the words of the test before it.
 tests="$tests meeting_needs_a_yes meeting_is_read_after meeting_sound_never_leaves"
 tests="$tests meeting_words_not_in_traces a_late_start_is_closed words_after_hang_up_are_gone"
-tests="$tests a_call_still_running_is_asked_again transcribe_card_by_itself"
+tests="$tests a_call_still_running_is_asked_again transcribe_card_by_itself meeting_todos_wait_apart"
 tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
 # AC-17 (R-21): the app is killed and started again in the middle of it.
 tests="$tests a_question_left_open_is_asked_again"
@@ -11518,6 +11518,65 @@ transcribe_card_by_itself_fault() {
   meet_stop "$id" || { echo "Stop did not close it: $(rig_get /rig/meeting)"; return; }
   meet_no_card_for 8 || echo "he stopped it and the same call is asked about again"
 }
+# AC-25 (R-36, R-37): an open item of mine waits apart, in "From your meetings" in Home and as one line
+# of the quick panel, which its Review opens in Home. It is no to-do and is not counted. Removed it goes,
+# and Undo brings it back; accepted it is an ordinary to-do that does not say where it came from.
+MEET_GROUP="#from-meetings"
+meet_group_has() { # <item> <true|false>
+  [ "$(js home "return !!document.querySelector('$MEET_GROUP [data-item=\"$1\"]')")" = "$2" ]
+}
+meet_item() { task_db "SELECT state FROM meeting_item WHERE id = $1"; } # <id>
+meet_item_is() { [ "$(meet_item "$1")" = "$2" ]; } # <id> <state>
+meet_to_dos() { task_db "SELECT count(*) FROM task"; }
+meet_to_go() { js home "return document.querySelector('.tasks-title')?.textContent ?? ''"; }
+meeting_todos_wait_apart() {
+  local why
+  why=$(meeting_todos_wait_apart_fault)
+  panel_close
+  meet_report meeting_todos_wait_apart "$why"
+}
+meeting_todos_wait_apart_fault() {
+  local id item tasks to_go row tree="$work/panel/tree.jsonl"
+  tasks=$(meet_to_dos)
+  open_home home || { echo "Home does not open"; return; }
+  until_n 10 page_has home "to go" || { echo "Home shows no to-dos"; return; }
+  to_go=$(meet_to_go)
+  id=$(meet_whole) || { echo "no whole meeting: $(rig_get /rig/meeting)"; return; }
+  until_n 10 meet_press '#make-notes' "Make notes" || { echo "no Make notes"; return; }
+  until_n 20 page_has home "$MEET_OPEN" || { echo "the notes do not hold '$MEET_OPEN'"; return; }
+  item=$(task_db "SELECT max(id) FROM meeting_item WHERE meeting = '$id' AND kind = 'open'")
+  is_number "$item" || { echo "the item is not in the store"; return; }
+  gone_home
+
+  if ! row=$(panel_open); then echo "$row"; return; fi
+  panel_keep meeting_todos_wait_apart
+  row=waiting:meetings
+  case "$(panel_text "$tree" "row:$row")" in
+    *"From your meetings: "*) ;;
+    *) echo "the panel has no line for the meetings (rows: $(panel_rows "$tree" | tr '\n' ' '))"; return ;;
+  esac
+  panel_intent "$row" review || { echo "Review on $row reached no panel"; return; }
+  if ! until_n 10 home_is_open || ! until_n 10 meet_group_has "$item" true; then echo "Review does not open the group in Home"; return; fi
+  panel_close
+  shot home meeting-todos > /dev/null
+  page_has home "$MEET_ME" || { echo "the item does not show its quote"; return; }
+  if [ "$(meet_to_dos)" != "$tasks" ] || [ "$(meet_to_go)" != "$to_go" ]; then
+    echo "it counts as a to-do before it is accepted: $tasks and '$to_go', then $(meet_to_dos) and '$(meet_to_go)'"
+    return
+  fi
+
+  meet_press "$MEET_GROUP [data-item=\"$item\"]" Remove || { echo "no Remove"; return; }
+  if ! until_n 10 meet_item_is "$item" removed || ! until_n 10 meet_group_has "$item" false; then echo "Remove left it"; return; fi
+  until_n 5 meet_press '#removed-item' "Undo ⌘Z" || { echo "no Undo"; return; }
+  if ! until_n 10 meet_item_is "$item" proposed || ! until_n 10 meet_group_has "$item" true; then echo "Undo did not bring it back"; return; fi
+  if [ "$(meet_to_dos)" != "$tasks" ]; then echo "a to-do was made with nothing accepted"; return; fi
+
+  meet_press "$MEET_GROUP [data-item=\"$item\"]" Accept || { echo "no Accept"; return; }
+  if ! until_n 10 meet_item_is "$item" accepted || ! until_n 10 meet_group_has "$item" false; then echo "Accept left it waiting"; return; fi
+  if [ "$(meet_to_dos)" != $((tasks + 1)) ]; then echo "Accept made $(($(meet_to_dos) - tasks)) to-dos"; return; fi
+  row=$(task_db "SELECT title || '|' || coalesce(notes, '') || '|' || coalesce(source_ref, '') FROM task ORDER BY id DESC LIMIT 1")
+  if [ "$row" != "$MEET_OPEN||" ]; then echo "the to-do is '$row'"; return; fi
+}
 # AC-28 (R-47): the card of a call takes the place of the alert to join a meeting, which is answered
 # and does not come back; an alert with a to-do stays, and the card comes when it goes.
 transcribe_card_and_alerts() {
@@ -12067,7 +12126,7 @@ start_of() {
     meeting_needs_a_yes | meeting_is_read_after | meeting_sound_never_leaves) echo meetings ;;
     meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
     a_deleted_meeting_is_neither_read_nor_sent | a_question_left_open_is_asked_again) echo meetings ;;
-    a_call_still_running_is_asked_again | transcribe_card_by_itself) echo meetings ;;
+    a_call_still_running_is_asked_again | transcribe_card_by_itself | meeting_todos_wait_apart) echo meetings ;;
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
     old_meeting_sound_goes_and_a_failure_is_said) echo meetings ;;
     the_meeting_settings_are_followed) echo meetings ;;

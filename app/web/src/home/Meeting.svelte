@@ -2,10 +2,12 @@
   // The page of one meeting (specs/1293-meetings, R-21, R-31 to R-38, R-42, R-54, R-55): recording,
   // then what was done with it, the notes and the text. Everything a meeting holds is what people
   // said, so it is only ever drawn as text, never as HTML.
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { commands, on, type MeetingLine, type MeetingPage, type NotesButton } from '../lib/ipc';
-  import { Button, Card, Field, Sheet, Switch } from '../lib/ui';
-  import { clock, dayLabel, duration, LOCALE, timeFormat } from '../lib/format';
+  import MeetingItem from '../lib/pieces/MeetingItem.svelte';
+  import MeetingQuotes from '../lib/pieces/MeetingQuotes.svelte';
+  import { Button, Card, Sheet, Switch } from '../lib/ui';
+  import { clock, dayLabel, duration, timeFormat } from '../lib/format';
   import { sheet } from './settings.svelte';
 
   let { id }: { id: string } = $props();
@@ -22,7 +24,6 @@
   const LANGUAGES: Record<string, string> = { es: 'Spanish', en: 'English' };
   const NO_SERVER = 'Only a server on this Mac may read this meeting, and none is chosen for the notes. Choose one in Settings.';
   const CHANGED = 'The notes changed since this page showed them, so nothing was done.';
-  const dueFormat = new Intl.DateTimeFormat(LOCALE, { weekday: 'short', day: 'numeric', month: 'short' });
 
   let view = $state.raw<MeetingPage | null>(null);
   let failed = $state('');
@@ -40,8 +41,6 @@
   let answering = false;
   // One action on a line at a time, so a double click accepts once.
   let acting = $state(false);
-  let editing = $state<number | null>(null);
-  let draft = $state('');
   let removed = $state<{ id: number; text: string }[]>([]);
   let shownTurn = $state<number | null>(null);
   let keepButton = $state<HTMLButtonElement>();
@@ -256,22 +255,6 @@
     return done;
   }
 
-  async function accept(line: MeetingLine, title: string) {
-    if (await act(() => commands.meetingsAccept(id, line.id, title))) editing = null;
-  }
-
-  async function edit(line: MeetingLine) {
-    editing = line.id;
-    draft = line.text;
-    await tick();
-    document.querySelector<HTMLInputElement>('#edit-item')?.focus();
-  }
-
-  function editKeys(e: KeyboardEvent, line: MeetingLine) {
-    if (e.key === 'Enter' && !e.isComposing) accept(line, draft);
-    else if (e.key === 'Escape') editing = null;
-  }
-
   async function take(line: MeetingLine) {
     if (await act(() => commands.meetingsRemove(line.id))) removed = [...removed, { id: line.id, text: line.text }];
   }
@@ -298,55 +281,22 @@
     row?.focus({ preventScroll: true });
   }
 
-  function whenDue(line: MeetingLine): string {
-    if (line.due) return ` · due ${dueFormat.format(new Date(`${line.due}T12:00`))}`;
-    return line.due_said ? ` · "${line.due_said}"` : '';
-  }
+  // One of a reading before this one leads nowhere.
+  const leads = (turn: number) => (here(turn) ? () => showTurn(turn) : undefined);
 </script>
 
 <svelte:window {onkeydown} />
 
-{#snippet quotes(line: MeetingLine)}
-  {#each line.quotes as q, i (i)}
-    <div class="quote">
-      {#if here(q.turn)}
-        <button type="button" class="link" onclick={() => showTurn(q.turn)}>{WHO[q.side]}, {clock(q.at)}</button>
-      {:else}
-        <!-- Its turn is of a reading before this one. -->
-        <span>{WHO[q.side]}, {clock(q.at)}</span>
-      {/if}
-      {#if q.words}<q>{q.words}</q>{/if}
-      {#if q.heard}<span>Heard as: <q>{q.heard}</q></span>{/if}
-    </div>
-  {/each}
-{/snippet}
-
 {#snippet item(line: MeetingLine)}
   <li class="line" data-item={line.id}>
-    {#if editing === line.id}
-      <div class="edit">
-        <Field id="edit-item" aria-label="To-do" bind:value={draft} onkeydown={(e: KeyboardEvent) => editKeys(e, line)} />
-        <Button variant="primary" disabled={acting || !draft.trim()} onclick={() => accept(line, draft)}>Add to my to-dos</Button>
-        <Button onclick={() => (editing = null)}>Cancel</Button>
-      </div>
-    {:else}
-      <p class="said">{line.text}</p>
-      <p class="facts">{line.owner || 'Not clear whose'}{whenDue(line)}</p>
-    {/if}
-    {@render quotes(line)}
-    {#if line.accepted}
-      <span class="tag">In your to-dos</span>
-    {:else if editing !== line.id}
-      <div class="actions">
-        {#if line.mine}
-          <Button size="small" disabled={acting} onclick={() => accept(line, line.text)}>Accept</Button>
-          <Button size="small" disabled={acting} onclick={() => edit(line)}>Edit</Button>
-        {:else}
-          <Button size="small" disabled={acting} onclick={() => act(() => commands.meetingsMakeMine(line.id))}>Make it mine</Button>
-        {/if}
-        <Button size="small" variant="borderless" disabled={acting} onclick={() => take(line)}>Remove</Button>
-      </div>
-    {/if}
+    <MeetingItem
+      {line}
+      {acting}
+      {leads}
+      accept={(title) => act(() => commands.meetingsAccept(id, line.id, title))}
+      remove={() => take(line)}
+      makeMine={() => act(() => commands.meetingsMakeMine(line.id))}
+    />
   </li>
 {/snippet}
 
@@ -481,7 +431,7 @@
         <h2>Summary</h2>
         <ul id="summary">
           {#each summary as line (line.id)}
-            <li class="line"><p class="said">{line.text}</p>{@render quotes(line)}</li>
+            <li class="line"><p class="said">{line.text}</p><MeetingQuotes {line} {leads} /></li>
           {/each}
         </ul>
       {/if}
@@ -491,7 +441,7 @@
           {#each decisions as line (line.id)}
             <li class="line" data-item={line.id}>
               <p class="said">{line.text}</p>
-              {@render quotes(line)}
+              <MeetingQuotes {line} {leads} />
               <div class="actions"><Button size="small" variant="borderless" disabled={acting} onclick={() => take(line)}>Remove</Button></div>
             </li>
           {/each}
@@ -563,10 +513,7 @@
   ul, ol { list-style: none; padding: 0; }
   .line { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); padding: var(--space-2) 0; }
   .line + :global(.line) { border-top: var(--border-width) solid var(--color-separator); }
-  .quote { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--color-label-secondary); font-size: var(--text-subheadline); }
   .actions, .answers { display: flex; gap: var(--space-2); }
-  .edit { display: flex; gap: var(--space-2); width: 100%; }
-  .edit > :global(.field) { flex: 1; }
   #turns li { display: grid; grid-template-columns: 60px 60px 1fr; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); outline: none; }
   #turns li.shown { background: var(--color-accent-selected); }
   .who { color: var(--color-label-secondary); }

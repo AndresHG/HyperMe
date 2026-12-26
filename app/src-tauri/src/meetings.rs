@@ -190,6 +190,14 @@ pub struct MeetingLine {
     pub quotes: Vec<MeetingQuote>,
 }
 
+/// One of the user's own open items that waits for an answer, in "From your meetings" (R-36).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct MeetingWaiting {
+    /// Its meeting.
+    pub meeting: String,
+    pub line: MeetingLine,
+}
+
 /// Where a line comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct MeetingQuote {
@@ -531,6 +539,18 @@ fn turn(turn: &Turn) -> MeetingTurn {
 }
 
 /// `None` for a line the user removed, or whose words were forgotten.
+/// The group "From your meetings", from the user's own items that wait. They are nobody else's, so no
+/// guest is needed to say whose.
+pub fn waiting(items: &[Item]) -> Vec<MeetingWaiting> {
+    let waits = |item: &Item| {
+        Some(MeetingWaiting {
+            meeting: item.meeting.0.clone(),
+            line: line(item, &[])?,
+        })
+    };
+    items.iter().filter_map(waits).collect()
+}
+
 fn line(item: &Item, guests: &[Guest]) -> Option<MeetingLine> {
     let line = &item.line;
     if item.state == ItemState::Removed || line.text.is_empty() {
@@ -1247,6 +1267,8 @@ mod mac {
         crate::home::refresh(app, "meetings");
         if let Some(app) = super::sign::app() {
             crate::updater::meeting_changed(app);
+            // Its group "From your meetings" (R-36).
+            crate::quick_panel::mac::todo_changed(app);
         }
     }
 
@@ -1607,25 +1629,47 @@ mod mac {
         Ok(true)
     }
 
+    /// The user's own open items that wait, of the newest meeting first (R-36). None while the switch is
+    /// off.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn meetings_waiting(app: AppHandle) -> Result<Vec<MeetingWaiting>, String> {
+        match store(&app) {
+            Some(store) => Ok(waiting(&store.waiting_items().map_err(words)?)),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// After an answer to an item: Home and the quick panel show those that wait.
+    fn answered(app: &AppHandle, done: bool) -> bool {
+        if done {
+            changed(app);
+        }
+        done
+    }
+
     /// Takes a line away; `meetings_put_back` undoes it. `false` when it no longer waits.
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_remove(app: AppHandle, item: i64) -> Result<bool, String> {
-        open(&app)?.remove_item(ItemId(item)).map_err(words)
+        let done = open(&app)?.remove_item(ItemId(item)).map_err(words)?;
+        Ok(answered(&app, done))
     }
 
     /// Undoes `meetings_remove`. `false` when the line was not removed.
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_put_back(app: AppHandle, item: i64) -> Result<bool, String> {
-        open(&app)?.put_back(ItemId(item)).map_err(words)
+        let done = open(&app)?.put_back(ItemId(item)).map_err(words)?;
+        Ok(answered(&app, done))
     }
 
     /// Makes somebody else's item the user's own (R-38). `false` when it no longer waits.
     #[tauri::command(async)]
     #[specta::specta]
     pub fn meetings_make_mine(app: AppHandle, item: i64) -> Result<bool, String> {
-        open(&app)?.make_mine(ItemId(item)).map_err(words)
+        let done = open(&app)?.make_mine(ItemId(item)).map_err(words)?;
+        Ok(answered(&app, done))
     }
 
     /// Deletes a meeting with everything of it but the accepted to-dos (R-42); the page asks once
@@ -2800,6 +2844,17 @@ mod tests {
             let shown = line(&open_item(Owner::Me, state, None), &[]).unwrap();
             assert_eq!(shown.accepted, accepted, "{state:?}");
         }
+    }
+
+    /// AC-25 (R-36, R-37): in the group each says of which meeting it is and shows its quote.
+    #[test]
+    fn an_item_that_waits_shows_its_quote_in_the_group() {
+        let item = open_item(Owner::Me, ItemState::Proposed, None);
+        let group = waiting(std::slice::from_ref(&item));
+        assert_eq!(group.len(), 1);
+        assert_eq!(group[0].meeting, item.meeting.0);
+        assert!(group[0].line.mine && !group[0].line.accepted);
+        assert_eq!(group[0].line.quotes[0].words, "not send the plan");
     }
 
     /// AC-25: an accepted item is an ordinary to-do, with the user's words, its day, and no origin.

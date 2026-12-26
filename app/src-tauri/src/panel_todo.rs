@@ -26,6 +26,8 @@ pub const LATER_LIMIT: usize = 3;
 pub const OFFER_ARM_MS: u64 = 400;
 /// A ticked row stays this long, while ⌘Z can undo it, then folds into "n done" (5.6).
 pub const TICK_STAYS_MS: u64 = 600;
+/// The row of the meetings' items (specs/1293-meetings, R-36).
+pub const FROM_MEETINGS: &str = "waiting:meetings";
 /// To do's line when it has nothing (5.7).
 pub const EMPTY: &str = "Nothing to do yet. Ask \"Hyper, add a task …\"";
 
@@ -98,6 +100,8 @@ pub struct Source {
     pub lines: Vec<Line>,
     /// What is put off or planned for a later day, the next to come back first (R-30).
     pub later: Vec<Line>,
+    /// How many of the user's own open items of meetings wait for an answer in Home.
+    pub from_meetings: usize,
     pub done_today: usize,
 }
 
@@ -286,6 +290,9 @@ fn pressing(line: &Line) -> bool {
 /// and what is put off sits last, at most [`LATER_LIMIT`] rows, each with when it returns (R-30 to
 /// R-32); the count leaves those out (R-34). Not now hides a mail row until a new message, but not
 /// one the user asked to be reminded of.
+///
+/// The items of meetings that wait are no to-dos yet (specs/1293-meetings, R-36): one row after those
+/// that need doing, whose Review opens them in Home, and which is not counted.
 pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
     let waiting = src.waiting.iter().map(|w| {
         let icon = match w.from {
@@ -363,6 +370,17 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
         })
         .collect();
     rows.extend(needs.into_iter().take(LIMIT));
+    if src.from_meetings > 0 {
+        let title = format!("From your meetings: {} to accept", src.from_meetings);
+        let r = row(
+            FROM_MEETINGS.to_owned(),
+            "waiting",
+            "proposals",
+            &title,
+            &["review"],
+        );
+        rows.push((r, Target::Waiting(FROM_MEETINGS.to_owned())));
+    }
     rows.extend(src.later.iter().take(LATER_LIMIT).map(task));
     let more = total.saturating_sub(LIMIT) + src.later.len().saturating_sub(LATER_LIMIT);
     List {
@@ -2231,6 +2249,27 @@ mod tests {
             back: Some(back.to_owned()),
             ..line(id, &[])
         }
+    }
+
+    /// Specs/1293-meetings AC-25 (R-36): the items of meetings are one row apart, after what needs
+    /// doing however much that is, and the count and "n more" leave them out.
+    #[test]
+    fn items_of_meetings_are_one_row_that_is_not_counted() {
+        let mut src = Source {
+            lines: (1..=12).map(|id| line(id, &[])).collect(),
+            later: vec![later(21, "15:30")],
+            ..Source::default()
+        };
+        let without = build(&src, &HashSet::new());
+        src.from_meetings = 3;
+        let list = build(&src, &HashSet::new());
+        assert_eq!(ids(&list)[LIMIT..], [FROM_MEETINGS, "task:21"]);
+        let row = &list.rows[LIMIT].0;
+        assert_eq!(row.title, "From your meetings: 3 to accept");
+        assert_eq!(row.actions, ["review"]);
+        assert_eq!((list.count, list.more), (without.count, without.more));
+        src.lines.clear();
+        assert_eq!(build(&src, &HashSet::new()).count, 0);
     }
 
     /// Specs/1291-alerts AC-15 (R-30, R-32, R-34): what is put off sits last, in the order given,

@@ -10164,6 +10164,72 @@ test('meeting-remove-undo-and-mine', async ({ page }) => {
   expect(await sent(page, 'meetings_make_mine')).toEqual([{ item: 4 }]);
 });
 
+// AC-25 (R-36, R-37): the user's own items wait on Home in a group apart, each with its quote. They
+// are not in "to go"; Accept sends that one, and a quote leads to its meeting.
+const waits = (n) => Array.from({ length: n }, (_, i) => {
+  const line = meeting().lines[2];
+  return { meeting: 'm1', line: { ...line, id: 30 + i, text: i ? `Call the nursery ${i}` : line.text } };
+});
+async function openGroup(page, items) {
+  await page.addInitScript((items) => {
+    window.__waits = items;
+    const take = ({ item }) => {
+      window.__taken = window.__waits.find((w) => w.line.id === item);
+      window.__waits = window.__waits.filter((w) => w.line.id !== item);
+      return !!window.__taken;
+    };
+    window.__mockOverrides = {
+      meetings_waiting: () => structuredClone(window.__waits),
+      meetings_accept: take, meetings_remove: take,
+      // The app tells the pages after it, as `changed` does.
+      meetings_put_back: () => {
+        window.__waits = [window.__taken, ...window.__waits];
+        setTimeout(() => window.__mockEmit('home://refresh', 'meetings'));
+        return true;
+      },
+    };
+  }, items);
+  await open(page, 'home.html', { width: 1100, height: 1000 });
+}
+test('home-from-meetings', async ({ page }) => {
+  await openGroup(page, waits(5));
+  const group = page.locator('#from-meetings');
+  await expect(group.locator('h2')).toHaveText('From your meetings · 5');
+  await expect(group.locator('li')).toHaveCount(3);
+  await expect(group.locator('li').first()).toContainText('I will buy the seeds');
+  const toDos = await page.locator('.today > div > .tasks > :not(.adder)').count();
+  await expect(page.locator('.tasks-title')).toContainText(` ${toDos} to go`);
+  expect(await layoutProblems(page)).toEqual([]);
+  await group.scrollIntoViewIfNeeded();
+  await expect(page).toHaveScreenshot('home-from-meetings.png');
+  await group.getByRole('button', { name: 'Show 2 more' }).click();
+  await expect(group.locator('li')).toHaveCount(5);
+  await group.locator('[data-item="31"]').getByRole('button', { name: 'Accept' }).evaluate((b) => { b.click(); b.click(); });
+  await expect(group.locator('h2')).toHaveText('From your meetings · 4');
+  expect(await sent(page, 'meetings_accept')).toEqual([{ id: 'm1', item: 31, title: 'Call the nursery 1' }]);
+  await group.locator('[data-item="30"] .quote button').click();
+  expect(await page.evaluate(() => location.hash)).toBe('#meetings/m1');
+});
+
+// AC-25: Remove, then ⌘Z, also after a redraw of the page; Edit opens the item first.
+test('home-from-meetings-undo-and-edit', async ({ page }) => {
+  await openGroup(page, waits(1));
+  const group = page.locator('#from-meetings');
+  await group.getByRole('button', { name: 'Remove' }).click();
+  await expect(group.locator('li')).toHaveCount(0);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'home'));
+  await expect(group.locator('#removed-item')).toContainText('Buy the seeds');
+  await page.keyboard.press('Meta+z');
+  await expect(group.locator('li')).toHaveCount(1);
+  await expect(group.locator('#removed-item')).toHaveCount(0);
+  expect(await sent(page, 'meetings_put_back')).toEqual([{ item: 30 }]);
+  await group.getByRole('button', { name: 'Edit' }).click();
+  await page.locator('#edit-item').fill('Buy tomato seeds');
+  await page.keyboard.press('Enter');
+  await expect(group).toHaveCount(0);
+  expect(await sent(page, 'meetings_accept')).toEqual([{ id: 'm1', item: 30, title: 'Buy tomato seeds' }]);
+});
+
 // AC-21, AC-38: notes that did not run by themselves are proposed above the text, naming who
 // reads; a double press sends once, this meeting and what the button named, and nothing before.
 test('meeting-make-notes', async ({ page }) => {
