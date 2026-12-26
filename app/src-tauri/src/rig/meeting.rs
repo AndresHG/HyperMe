@@ -388,6 +388,12 @@ mod tests {
         tauri::async_runtime::spawn(follow(sense.subscribe(), news.clone()));
         let recorder = Recorder::new(Hearing::Nothing, streams, files, store, sense);
         waiting.start(recorder, dictating, now, |_, _| {}).unwrap();
+        // The reading from before the call is in, as it is in the app long before a yes.
+        let ready = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            news.shown().is_some()
+        });
+        assert!(ready, "the recorder has no reading");
 
         // Without the app there is no menu, and there are never words to say in no body.
         for route in ["start", "say/me", "icon/gone"] {
