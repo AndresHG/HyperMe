@@ -49,7 +49,7 @@ All notable changes to HyperMe are recorded here. The format follows
 - A search typed in History while the list was still loading could leave it blank; it is now always
   done (#1455).
 
-## [0.3.5] - not yet released
+## [0.3.5] - 2026-12-25
 
 The quick panel is a native Mac panel: it moves with Hyper, changes size and keeps it. A busy app now
 has 2 seconds to take a dictation, and History no longer jumps when you scroll up fast.

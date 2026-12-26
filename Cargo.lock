@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-app"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "dispatch2",
  "futures-util",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-core"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "futures-util",
  "jsonschema",
@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-devtrace"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "hyperme-core",
  "opentelemetry",
@@ -1944,7 +1944,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-platform"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "block2",
  "core-foundation",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-providers"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -1992,7 +1992,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-quality"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "hyperme-core",
  "hyperme-platform",
@@ -2005,7 +2005,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-standin"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "base64 0.22.1",
  "http-body-util",
