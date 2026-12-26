@@ -270,6 +270,7 @@ tests="$tests a_trickling_retry_ends_at_its_limit"
 # looked at for the words of the test before it.
 tests="$tests meeting_needs_a_yes meeting_is_read_after meeting_sound_never_leaves"
 tests="$tests meeting_words_not_in_traces a_late_start_is_closed words_after_hang_up_are_gone"
+tests="$tests a_call_still_running_is_asked_again"
 tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
 # AC-17 (R-21): the app is killed and started again in the middle of it.
 tests="$tests a_question_left_open_is_asked_again"
@@ -11422,6 +11423,28 @@ words_after_hang_up_are_gone_fault() {
   done
 }
 
+# #1588 (R-14): he hangs up, joins again and answers nothing. The recording ends, and as the call
+# still runs "Transcribe?" comes by itself, with nothing recorded before a new yes. That yes makes
+# another meeting.
+a_call_still_running_is_asked_again() { meet_report a_call_still_running_is_asked_again "$(a_call_still_running_is_asked_again_fault)"; }
+a_call_still_running_is_asked_again_fault() {
+  local id asked next
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet hang-up > /dev/null
+  until_n 5 meet_is '.card == "CallEnded"' || { echo "no card says that the call ended"; return; }
+  meet call > /dev/null
+  asked=$(meet_now .asked)
+  until_n 40 meet_card_up || { echo "the call goes on and nothing asks about it: $(rig_get /rig/meeting)"; return; }
+  if ! meet_closed; then echo "it asks and the first recording is still open: $(rig_get /rig/meeting)"; return; fi
+  if [ "$(meet_now .asked)" != "$asked" ]; then echo "a stream was asked for with no yes"; return; fi
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_recording || { echo "the yes began nothing: $(rig_get /rig/meeting)"; return; }
+  next=$(meet_now .meeting)
+  if [ "$next" = "$id" ]; then echo "it went on in the meeting that had ended"; return; fi
+  meet_stop "$next" || echo "Stop did not close it: $(rig_get /rig/meeting)"
+}
+
 # AC-17 (R-21, R-42), its deleted part. "Stop and delete" closes the streams and then asks; until
 # the answer nothing is read, and after "Delete meeting" nothing ever is. A Delete that comes while
 # it is still recorded waits for the end, and the page says so. One that was read goes with its text,
@@ -11931,6 +11954,7 @@ start_of() {
     meeting_needs_a_yes | meeting_is_read_after | meeting_sound_never_leaves) echo meetings ;;
     meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
     a_deleted_meeting_is_neither_read_nor_sent | a_question_left_open_is_asked_again) echo meetings ;;
+    a_call_still_running_is_asked_again) echo meetings ;;
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
     old_meeting_sound_goes_and_a_failure_is_said) echo meetings ;;
     the_meeting_settings_are_followed) echo meetings ;;

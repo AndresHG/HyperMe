@@ -194,12 +194,15 @@ pub struct Card {
     pub kind: CardKind,
     /// When it goes by itself: "Transcribe?" starts nothing, the others stop the recording.
     pub until: At,
+    /// Nobody pressed anything for it.
+    pub by_itself: bool,
 }
 
 impl Card {
-    /// Only "Transcribe?" may take ↵ and Esc (R-52); R-3 says when.
+    /// Only a "Transcribe?" somebody asked for may take ↵ and Esc (R-52); R-3 says when. One that
+    /// comes by itself could take an ↵ meant for the call's chat.
     pub fn takes_keys(&self) -> bool {
-        self.kind == CardKind::Transcribe
+        self.kind == CardKind::Transcribe && !self.by_itself
     }
 }
 
@@ -418,6 +421,7 @@ impl Meeting {
             id: CardId(self.cards),
             kind,
             until,
+            by_itself: kind != CardKind::Transcribe,
         }
     }
 
@@ -461,9 +465,17 @@ impl Meeting {
                 } else {
                     let first = r.runs.get(&app).map(|run| run.first);
                     self.close(Why::AnotherCall, first, out);
+                    self.ask_again(app, out);
                 }
             }
-            Row::HoldEnds => self.close(Why::Unanswered, None, out),
+            Row::HoldEnds => {
+                let bound = r.bound.as_ref().filter(|b| b.since.is_some() && !r.blind);
+                let running = bound.map(|b| b.app.clone());
+                self.close(Why::Unanswered, None, out);
+                if let Some(app) = running {
+                    self.ask_again(app, out);
+                }
+            }
             // Counted from when it is known: an end found late leaves the same time to answer.
             Row::Released => self.show(CardKind::CallEnded, now + (HOLD - BACK), out),
             Row::Nobody => self.close(Why::NobodyHeard, None, out),
@@ -476,6 +488,18 @@ impl Meeting {
             }
             Row::Ask(kind) => self.ask(now, kind, out),
         }
+    }
+
+    /// The recording closed by itself and a call still runs: it is asked about as a new one, so
+    /// that the rest of it is not lost with no sign (#1588).
+    fn ask_again(&mut self, app: AppKey, out: &mut Vec<Do>) {
+        let mut card = self.card(CardKind::Transcribe, self.now + ASKED);
+        card.by_itself = true;
+        out.push(Do::Show(card));
+        self.phase = Phase::Asked {
+            card,
+            app: Some(app),
+        };
     }
 
     /// Opens a hold with its card.

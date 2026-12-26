@@ -379,10 +379,20 @@ impl Rig {
     }
 
     /// Nothing is open, nothing is shown as open, and why.
+    /// After another call, "Transcribe?" is up for that one (#1588).
     fn assert_closed(&self, why: Why) {
         let shown = self.shown();
-        assert_eq!(shown.state, State::Closed(why));
-        assert!(!shown.recording && shown.meeting.is_none() && shown.card.is_none());
+        let card = shown.card.map(|card| card.kind);
+        if why == Why::AnotherCall {
+            assert_eq!(self.last_ended().why, why);
+            assert_eq!(
+                (shown.state, card),
+                (State::Asked, Some(CardKind::Transcribe))
+            );
+        } else {
+            assert_eq!((shown.state, card), (State::Closed(why), None));
+        }
+        assert!(!shown.recording && shown.meeting.is_none());
         assert_eq!(Arc::strong_count(&self.often), 2, "the sensor rests");
     }
 

@@ -114,16 +114,16 @@ fn follow(app: &AppHandle) {
     // Read with the lock held, so what is newest is done last.
     let asked = meetings.inbox.shown().and_then(|shown| shown.card);
     let asked = asked.filter(|card| card.kind == CardKind::Transcribe);
-    let asked = asked.map(|card| card.id);
-    if state.asking.up().map(|up| up.id) == asked {
+    if state.asking.up().map(|up| up.id) == asked.map(|card| card.id) {
         return;
     }
     if let Some(old) = state.asking.take() {
         runtime::close_meeting_card(app, old.serial);
     }
-    let Some(id) = asked.filter(|id| state.last != Some(*id)) else {
+    let Some(asked) = asked.filter(|card| state.last != Some(card.id)) else {
         return;
     };
+    let id = asked.id;
     state.last = Some(id);
     // Known before the yes: nothing starts, and it says what is off (6.5).
     if let Some(card) = microphone_off() {
@@ -137,10 +137,11 @@ fn follow(app: &AppHandle) {
             serial: state.serial,
             id,
             card,
-            keys: may_hold_keys(
-                runtime::bubble_now(app).busy,
-                dictating().and_then(|dictating| dictating.ended_ago(now())),
-            ),
+            keys: asked.takes_keys()
+                && may_hold_keys(
+                    runtime::bubble_now(app).busy,
+                    dictating().and_then(|dictating| dictating.ended_ago(now())),
+                ),
             since: now(),
         },
         Err(e) => {

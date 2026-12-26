@@ -205,6 +205,15 @@ impl Rig {
         self.raw(now, Event::KeepGoing(id));
     }
 
+    /// #1588: it closed while a call still runs, so "Transcribe?" is up for that call. It records
+    /// nothing, and holds no key.
+    fn assert_closed_and_asks(&self, why: Why, kept: At) {
+        assert_eq!(self.meeting.state(), State::Asked);
+        assert_eq!((self.why, self.kept), (Some(why), Some(kept)));
+        assert_eq!(self.kind(), Some(CardKind::Transcribe));
+        assert!(!self.card.unwrap().takes_keys());
+    }
+
     fn assert_closed(&self, why: Why, kept: At) {
         assert_eq!(self.meeting.state(), State::Closed(why));
         assert_eq!((self.why, self.kept), (Some(why), Some(kept)));
@@ -472,7 +481,7 @@ fn closing_table() {
     rig.at(s(104), Event::Tick);
     assert_eq!(rig.meeting.state(), State::Recording);
     rig.at(s(105), Event::Tick);
-    rig.assert_closed(Why::AnotherCall, s(100));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(100));
 
     // Stop, and Stop and delete.
     let mut rig = Rig::in_zoom();
@@ -534,7 +543,7 @@ fn only_keep_going_joins_the_hold() {
     let mut rig = held();
     rig.app(s(106), TEAMS, true, true);
     rig.at(s(112), Event::Tick);
-    rig.assert_closed(Why::AnotherCall, s(100));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(100));
 
     let mut rig = held();
     rig.keep_going(s(110));
@@ -832,7 +841,7 @@ fn not_bound_after_keep_going() {
     rig.keep_going(s(615));
     rig.app(s(700), ZOOM, true, true);
     rig.at(s(706), Event::Tick);
-    rig.assert_closed(Why::AnotherCall, s(700));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(700));
 }
 
 /// Of two apps that fit at once, the earlier is bound and the other is another call.
@@ -845,7 +854,7 @@ fn two_calls_after_the_yes() {
     rig.at(s(65), Event::Tick);
     assert_eq!(rig.meeting.state(), State::Recording);
     rig.at(s(66), Event::Tick);
-    rig.assert_closed(Why::AnotherCall, s(61));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(61));
 }
 
 /// The same when both are told at once, late: the time counts, not the name.
@@ -860,7 +869,7 @@ fn two_calls_told_at_once() {
     rig.apps.insert(TEAMS, (true, true));
     senses.read(s(63), Cause::Check, Some(&rig.processes()));
     rig.raw(s(70), Event::Sense(Arc::new(senses.reading().clone())));
-    rig.assert_closed(Why::AnotherCall, s(63));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(63));
 }
 
 // --- Another call (R-12) --------------------------------------------------------------------
@@ -919,13 +928,9 @@ fn another_listed_call_closes_any_meeting() {
         rig.yes(s(10), app, kind);
         rig.app(s(20), ZOOM, true, true);
         rig.at(s(26), Event::Tick);
-        rig.assert_closed(Why::AnotherCall, s(20));
-        rig.assert_nothing_opens();
+        rig.assert_closed_and_asks(Why::AnotherCall, s(20));
         // It asks for itself, and a question with no answer opens nothing.
-        let asked = rig.now + s(1);
-        let app = Some(bundle(ZOOM));
-        rig.at(asked, Event::Ask { app });
-        rig.at(asked + ASKED, Event::Tick);
+        rig.at(s(25) + ASKED, Event::Tick);
         assert_eq!((rig.opened, rig.meeting.state()), (1, State::Idle));
         rig.yes(rig.now + s(2), Some(ZOOM), Kind::Call);
         assert_eq!((rig.opened, rig.meeting.state()), (2, State::Recording));
@@ -945,7 +950,7 @@ fn a_gap_in_the_sound_hides_no_call() {
         rig.app(s(103), CHROME, true, false);
         rig.app(s(103) + ms(gap), CHROME, true, true);
         rig.at(s(120), Event::Tick);
-        rig.assert_closed(Why::AnotherCall, ms(cut));
+        rig.assert_closed_and_asks(Why::AnotherCall, ms(cut));
     }
 }
 
@@ -958,7 +963,7 @@ fn another_call_inside_a_joined_hold() {
     rig.app(s(106), TEAMS, true, true);
     rig.keep_going(s(108));
     rig.at(s(112), Event::Tick);
-    rig.assert_closed(Why::AnotherCall, s(106));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(106));
 }
 
 /// AC-7: a second call in the same browser, with music in another tab: during the hold and after
@@ -1080,6 +1085,49 @@ fn a_real_meet_call_ends_when_he_hangs_up() {
         rig.meet(HUNG_UP_AGAIN + s(31));
         rig.assert_closed(Why::Unanswered, HUNG_UP_AGAIN);
     }
+}
+
+/// #1588: the same call, but he stays in it after joining again and never answers "Call ended". As
+/// that recording closes, the call is asked about as a new one, once. A yes records the rest, up to
+/// his hang-up; with none nothing is recorded.
+#[test]
+fn a_call_still_running_at_the_close_is_asked_about() {
+    let closed = || {
+        let mut rig = Rig::with(Meeting::new(Hearing::Nothing));
+        rig.meet(s(60));
+        rig.yes(s(60), None, Kind::Call);
+        rig.meet(HUNG_UP_AGAIN - ms(100));
+        assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+        rig.checks(HUNG_UP + HOLD);
+        rig.at(HUNG_UP + HOLD, Event::Tick);
+        rig.assert_closed_and_asks(Why::Unanswered, HUNG_UP);
+        rig
+    };
+    let mut rig = closed();
+    let card = rig.id();
+    rig.at(
+        s(180),
+        Event::Yes {
+            card,
+            kind: Kind::Call,
+        },
+    );
+    assert_eq!((rig.opened, rig.meeting.state()), (2, State::Recording));
+    rig.checks(s(300));
+    assert_eq!(rig.card, None);
+    rig.app(s(300), "com.brave.Browser.helper", false, true);
+    rig.at(s(331), Event::Tick);
+    rig.assert_closed(Why::Unanswered, s(300));
+
+    let mut rig = closed();
+    rig.checks(s(400));
+    assert_eq!((rig.opened, rig.meeting.state()), (1, State::Idle));
+    assert_eq!(rig.card, None);
+
+    // Whoever stops it himself is not asked.
+    let mut rig = Rig::in_zoom();
+    rig.at(s(60), Event::Stop);
+    rig.assert_closed(Why::Stopped, s(60));
 }
 
 // --- Silence (R-12, 6.2) --------------------------------------------------------------------
@@ -1342,7 +1390,7 @@ fn an_older_tab_after_a_failed_reading() {
     rig.app(s(3_700), CHROME, false, true);
     rig.app(s(3_701), CHROME, true, true);
     rig.at(s(3_706), Event::Tick);
-    rig.assert_closed(Why::AnotherCall, s(3_701));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(3_701));
 }
 
 /// Another call is not forgotten because one reading failed, nor when it began while nothing could
@@ -1359,7 +1407,7 @@ fn another_call_across_a_failed_reading() {
         rig.cannot_read(s(102));
         rig.read(s(103), Cause::Check);
         rig.at(s(106), Event::Tick);
-        rig.assert_closed(Why::AnotherCall, s(100));
+        rig.assert_closed_and_asks(Why::AnotherCall, s(100));
     }
     let mut rig = Rig::new();
     rig.yes(s(10), None, Kind::Room);
@@ -1367,7 +1415,7 @@ fn another_call_across_a_failed_reading() {
     rig.apps.insert(TEAMS, (true, true));
     rig.read(s(90), Cause::Check);
     rig.at(s(95), Event::Tick);
-    rig.assert_closed(Why::AnotherCall, s(90));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(90));
 }
 
 /// Nobody saw the other call stop: its seconds and its first moment stand, however few the
@@ -1385,7 +1433,7 @@ fn another_call_with_few_readings() {
     rig.at(s(105), Event::Tick);
     assert_eq!(rig.meeting.state(), State::Recording);
     rig.read(s(106), Cause::Check);
-    rig.assert_closed(Why::AnotherCall, s(100));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(100));
 
     // It had stopped: no call.
     let mut rig = room();
@@ -1398,7 +1446,7 @@ fn another_call_with_few_readings() {
     rig.at(s(610), Event::Tick);
     rig.keep_going(s(620));
     rig.read(s(700), Cause::Check);
-    rig.assert_closed(Why::AnotherCall, s(620));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(620));
 }
 
 /// A microphone taken just before the yes and told just after it is not another call, but it can
@@ -1500,7 +1548,7 @@ fn a_start_told_after_the_yes_stays_older() {
         .read(ms(100_200), Cause::Check, Some(&processes));
     call.app(ms(100_600), CHROME, true, true);
     call.at(s(106), Event::Tick);
-    call.assert_closed(Why::AnotherCall, ms(100_600));
+    call.assert_closed_and_asks(Why::AnotherCall, ms(100_600));
 }
 
 /// When nothing could be read for very long, 10 minutes at most go with the other call.
@@ -1521,7 +1569,7 @@ fn a_long_blind_time_deletes_ten_minutes_at_most() {
         );
     }
     rig.read(s(3_700), Cause::Check);
-    rig.assert_closed(Why::AnotherCall, s(3_100));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(3_100));
 }
 
 /// A call that was over when readings came back is over: a new one a moment later starts there.
@@ -1546,7 +1594,7 @@ fn a_call_that_ended_unseen_is_not_joined_to_the_next() {
     rig.at(s(3_604), Event::Tick);
     assert_eq!(rig.meeting.state(), State::Recording);
     rig.at(s(3_607), Event::Tick);
-    rig.assert_closed(Why::AnotherCall, s(3_602));
+    rig.assert_closed_and_asks(Why::AnotherCall, s(3_602));
 }
 
 /// R-21: "Stop and delete" pressed as the meeting closes by itself still asks to delete it.

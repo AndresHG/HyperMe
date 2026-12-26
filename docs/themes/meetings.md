@@ -32,6 +32,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - The app gives the recorder every reading of the call sensor (`meeting_loop::follow`, #1588): a hang-up has no other way in, so the rig's
   `call` and `hang-up` move the sensor and never the recorder. Google Meet in Brave keeps the microphone at a mute
   ([results](../results/2026-12-26-meet-in-brave.md)).
+- A recording that closes by itself while a call still runs brings "Transcribe?" for that call, once, by clicks only (`Meeting::ask_again`, #1588).
 - Dictated words are found by when the device captured each block, not by when it came; with no such moment a second more is left out.
 - A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
 - A reading is whole only when the recognizer took all the sound and ended by itself after it, within a time limit

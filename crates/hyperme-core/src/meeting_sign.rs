@@ -498,6 +498,7 @@ mod tests {
             id: card,
             kind: CardKind::CallEnded,
             until: s(50),
+            by_itself: true,
         });
         let now = sign(Some(&shown), &held(&shown, s(10)), s(21)).unwrap();
         assert!(now.red);
@@ -523,6 +524,7 @@ mod tests {
                 id: card,
                 kind,
                 until: s(50),
+                by_itself: true,
             });
             held.seen(Some(&shown), s(20), |_| true);
             assert_eq!(first(&shown, &held), Act::StopNow(card));
