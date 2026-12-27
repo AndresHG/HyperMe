@@ -9304,6 +9304,26 @@ test('pill-deep-draft', async ({ page }) => {
   }
 });
 
+// specs/507-check-it R-18: Deep task checks Claude Code first and says why. The one button and Esc
+// end the check. Invented data.
+test('pill-deep-checking', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const panel = page.locator('#draft-panel');
+  const checking = (serial, lines) => draftPanel({ serial, step: 'notice', title: 'Checking Claude Code first', main: null, draft: null, working: 'deep', lines });
+  await emit(checking(30, ['HyperMe checks it once each time it opens']));
+  await expect(panel.locator('.state-line')).toHaveText(['HyperMe checks it once each time it opens']);
+  await emit(checking(31, ['It was updated', 'If macOS asks, press Open.']));
+  await expect(panel.locator('.state-line')).toHaveText(['It was updated', 'If macOS asks, press Open.']);
+  await expect(panel.locator('.bar button')).toHaveText(['Stop']);
+  await holdsKeys(page, 'esc Stop');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-checking.png');
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 31 }]);
+});
+
 // Spec 507 slice 7 (R-23 to R-27a): the question card, in the running card's place. The page tells
 // Rust each key it gets and decides nothing: what a key does is `deep_draft::ask`'s, tested there.
 test('pill-deep-ask', async ({ page }) => {

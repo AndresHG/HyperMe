@@ -3,6 +3,7 @@
 import { mount } from 'svelte';
 import '../lib/ui/tokens.css';
 import '../lib/ui/components.css';
+import DeepTasksLook from './DeepTasksLook.svelte';
 import Gallery from './Gallery.svelte';
 
-mount(Gallery, { target: document.body });
+mount(new URLSearchParams(location.search).has('deep') ? DeepTasksLook : Gallery, { target: document.body });

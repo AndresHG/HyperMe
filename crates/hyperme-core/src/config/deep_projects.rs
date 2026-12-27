@@ -56,16 +56,10 @@ impl From<ConfigError> for FolderRefused {
     }
 }
 
-/// Adds a project with this one folder and today's defaults. `data` is HyperMe's own data folder.
-/// The folder is judged and written by its real path, links resolved.
-pub fn add_deep_folder(
-    text: &str,
-    folder: &Path,
-    home: &Path,
-    data: &Path,
-) -> Result<String, FolderRefused> {
-    let config = Config::parse(text, Path::new("config.toml"))?;
-    let projects = &config.deep_runs.projects;
+/// The real path of a folder that a deep task may read, links resolved, or why it may not
+/// (R-8). `data` is HyperMe's own data folder. Judged when a folder is added and again when a task
+/// starts, since a link can have taken its place.
+pub fn deep_folder(folder: &Path, home: &Path, data: &Path) -> Result<PathBuf, FolderRefused> {
     let real = std::fs::canonicalize(folder).map_err(|_| FolderRefused::Missing)?;
     if !real.is_dir() {
         return Err(FolderRefused::Missing);
@@ -96,6 +90,23 @@ pub fn add_deep_folder(
     {
         return Err(FolderRefused::Hidden);
     }
+    if RunPolicy::new(vec![real.clone()], Default::default(), &[]).is_err() {
+        return Err(FolderRefused::Unguarded);
+    }
+    Ok(real)
+}
+
+/// Adds a project with this one folder and today's defaults. The folder is written by its real
+/// path.
+pub fn add_deep_folder(
+    text: &str,
+    folder: &Path,
+    home: &Path,
+    data: &Path,
+) -> Result<String, FolderRefused> {
+    let config = Config::parse(text, Path::new("config.toml"))?;
+    let projects = &config.deep_runs.projects;
+    let real = deep_folder(folder, home, data)?;
     let whole = |path: &String| match path.strip_prefix("~/") {
         Some(rest) => home.join(rest),
         None => Path::new(path).to_owned(),
@@ -108,9 +119,6 @@ pub fn add_deep_folder(
     }
     if projects.len() >= MOST_PROJECTS {
         return Err(FolderRefused::Full);
-    }
-    if RunPolicy::new(vec![real.clone()], Default::default(), &[]).is_err() {
-        return Err(FolderRefused::Unguarded);
     }
     let own = real.file_name().and_then(|name| name.to_str());
     let (Some(own), Some(path)) = (own, real.to_str()) else {

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use hyperme_platform::agent::checked::{Checked, OURS};
 use hyperme_standin::contract::{Found, check};
+use hyperme_standin::judged::{ROWS, unconfirmed};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake_agent");
 
@@ -36,6 +37,13 @@ async fn a_program_that_behaves_passes() {
     let found = checked(&folder).await;
     let broken: Vec<_> = found.rows.iter().filter(|row| !row.holds).collect();
     assert!(broken.is_empty(), "{broken:?}");
+    // specs/507-check-it, AC-5: the check's rows are the list that gives each its group.
+    let mut names: Vec<_> = found.rows.iter().map(|row| row.name).collect();
+    let mut listed = ROWS.map(|(name, _)| name);
+    names.sort();
+    listed.sort();
+    assert_eq!(names, listed);
+    assert_eq!(unconfirmed(&found.rows), []);
     let record = folder.join("record.json");
     let version = || Checked::version_of(&record, &folder.join("claude"), OURS);
     assert_eq!(version().as_deref(), Some("2.1.352"));
