@@ -73,15 +73,16 @@ first (section 5).
   there was a proof before: a check that was cut short never leaves "passed". After a crash it is the same (R-20).
 - **R-8.** **Folders.** "Add folder…" opens macOS's folder panel. A folder shows its name and path, and a button Remove. At most four, as
   today. The name is the folder's own; a second with that name gets a number. HyperMe refuses, saying why, the home folder,
-  a folder that holds it, the home folder's Library, HyperMe's own data folder or one that holds it or is inside it, one that is already there, one whose name
+  a folder that holds it, the home folder's Library, HyperMe's own data folder or one that holds it or is inside it, one that is already there, macOS's own (`/System`), one whose name
   the rules cannot guard (the trial's `RunPolicy`), and a hidden folder or one inside it: the names of secret files are matched below the project, so inside `~/.docker` the rule for
-  `.docker/config.json` says nothing. **The same refusals are asked again when a task starts** (slice 3): a folder can have been replaced by a link since, or written by hand. Everything else about a project keeps today's defaults and is changed in the file.
+  `.docker/config.json` says nothing. **When a task starts, before the mail is read, every folder of the project is judged again** by its real path, for all of these but "already there" and the limit of four, and the paths judged are the ones given to Claude Code
+  (slice 3): a folder can have been replaced by a link since, or written by hand, and a project written by hand can have several. One function judges in both places. Everything else about a project keeps today's defaults and is changed in the file.
 - **R-9.** What was written by hand stays, comments and order included, in both ways a project can be written (`[[deep_runs.projects]]` tables, or
   `projects = [{…}]`). Remove takes the whole project out, its own tables included. A file that would not read afterwards is not written
   (`config::edit`'s rule).
 - **R-10.** **The switch** can be turned on only with a check that counts (R-12) and at least one folder. Until then it is
   disabled and says what is missing: "Check Claude Code first" or "Add a folder first". The rule is in the one command that writes it; the
-  place where the config file is written refuses a change of `[deep_runs]` from every other edit, `settings_set` included (`ConfigFile::rewrite`; the other way in is `rewrite_deep_runs`). A switch that is already on stays on without a proof, starts nothing (R-15), and off always works, at once. Removing the last folder turns it off.
+  place where the config file is written refuses a change of `[deep_runs]` from every other edit, `settings_set` included (`ConfigFile::rewrite`; the other way in is `rewrite_deep_runs`). The move of an older file at start, which writes by itself, refuses it too. A switch that is already on stays on without a proof, starts nothing (R-15), and off always works, at once. Removing the last folder turns it off.
 - **R-11.** While the switch is on, Settings, Privacy has a line that says that deep tasks give the email and what they read to Claude Code,
   and with it to Anthropic, under the person's own account. The page says today that text goes only to the providers it lists.
 
@@ -258,7 +259,7 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-1.** With no Claude Code, the page says so, and finds one that was installed meanwhile when it is opened again. (R-4) [check: e2e::deep_page_not_installed]
 - **AC-2.** Opening the page starts no program. (R-2) [check: e2e::deep_page_starts_nothing]
 - **AC-3.** Check it goes through checking to passed with the version; before it the switch is disabled with its reason, and neither its command nor
-  the general `settings_set` writes it; after it and a folder, it turns on and a deep task runs. (R-4, R-10, R-16) [check: deep_folders::only_its_own_way_writes_the_section, e2e::deep_check_then_on]
+  the general `settings_set` writes it; after it and a folder, it turns on and a deep task runs. (R-4, R-10, R-16) [check: deep_folders::only_its_own_way_writes_the_section, deep_folders::the_switch_brings_nothing_else_with_it, deep_folders::the_move_of_an_older_file_does_not_write_the_section, e2e::deep_check_then_on]
 - **AC-4.** For each row of the check, a Claude Code that breaks that row alone gives "did not pass" with its group's words, no proof, and no
   way to turn the switch on. (R-5, R-14) [check: deep_check::tests::each_broken_row_gives_no_proof, e2e::deep_check_fails_says_why]
 - **AC-5.** Every row's name has a group, and a new row without one falls in the last. (R-5) [check: deep_check::tests::every_row_has_a_group]
@@ -279,7 +280,7 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-12.** A folder is added, removed and refused as R-8 says; hand-written lines and comments stay, byte for byte, in both ways of writing a project; a project's own tables go with it.
   The end to end test gives the path to the command that the panel's answer goes to.
   (R-8, R-9) [check: deep_folders::a_folder_is_added_at_the_end, deep_folders::a_folder_that_must_not_be_read_is_refused, deep_folders::a_project_written_by_hand_is_removed_whole, deep_folders::a_project_in_a_list_is_removed_and_its_comments_stay, deep_folders::a_folder_joins_a_list_in_its_place, e2e::deep_folders]
-- **AC-12b.** A project whose folder is now a link to the home folder, or was written by hand as a folder R-8 refuses, starts no task and says why. (R-8) [check: e2e::deep_folder_judged_at_start]
+- **AC-12b.** A project whose folder is now a link to the home folder, or was written by hand as a folder R-8 refuses, or whose **second** folder is one, starts no task and says why. (R-8) [check: e2e::deep_folder_judged_at_start]
 - **AC-12a.** Add folder opens macOS's panel, and the folder chosen there appears. (R-8) [check: live::deep_folder_panel]
 - **AC-13.** A marked copy: the page says macOS may ask. When it answers, the check goes on, whatever the mark says then. When it does not, one program was started, the words are R-4's, and the
   mark is unchanged. (R-17) [check: e2e::deep_check_marked_answers, deep_check::tests::a_silent_program_is_asked_once]
@@ -354,7 +355,7 @@ All three were answered on 27 December 2026, relayed by the coordinator.
    the open point once, when he decides on publishing.
 3. **macOS's question.** The page warns that it is coming, HyperMe waits for his answer, and it never removes the mark or gets round the question.
 
-Defaults he can veto, which he was not asked about one by one: the proof ends when HyperMe quits (R-12); the home folder and hidden folders can't be added (R-8); four folders at most;
+Defaults he can veto, which he was not asked about one by one: the proof ends when HyperMe quits (R-12); the home folder and hidden folders can't be added, **and a project already written by hand in one, such as a worktree under `.claude/`, stops working with slice 3** (R-8); four folders at most;
 a company's own rules and hooks for Claude Code still run (R-24), if slice 0 shows they open nothing;
 a Claude Code that broke a rule in a deep task is refused until it is updated **or HyperMe is opened again**, and then it is checked like any other (R-14a). The stricter way keeps the refusal in a file.
 
@@ -365,7 +366,7 @@ a Claude Code that broke a rule in a deep task is refused until it is updated **
 | 0 | **Find out first**, on a hosted Mac and with today's terminal check: the real, newest Claude Code outside a sandbox, the 43 rows, the time, the login (with `model.rs`'s small change), the network, whether `auth status` names the account a task really uses (R-3a's cases), a company's settings, and the real program starting the script of section 7. Two steps: the check first, the company's settings second. Started by hand; it becomes the night job after two green runs | Medium | the coordinator's yes: the real Claude Code is downloaded to a hosted Mac for the first time |
 | 1 | The check in the app: the crate, the proof, the script, one clean-up, the limits, its own thread; the size measured first. Today's file still decides until slice 3 | Large | 0; rows 5 and 6 merged |
 | 2 | Folders and switch in the config | Medium | nothing |
-| 3 | Deep task checks first, and judges the project's folder again (R-8). In the same change the file goes away and the rig's `deep_*` tests pass through the app's own check (`deep_checked`, `turns.json` in `fake_agent`, `deep_draft_unchecked_version_refuses`, their waits) | Large | 1 |
+| 3 | Deep task checks first, and judges every folder of the project again (R-8). In the same change the file goes away and the rig's `deep_*` tests pass through the app's own check (`deep_checked`, `turns.json` in `fake_agent`, `deep_draft_unchecked_version_refuses`, their waits) | Large | 1 |
 | 4 | The page, its states and images; the line in Privacy | Medium | 2 and 3 |
 
 0 and 2 run side by side, then 1 beside what is left of 2; 3 and 4 one after the other, since both use the check's state and the same tests; the page's look can start on invented data beside 3.
