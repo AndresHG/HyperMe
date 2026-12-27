@@ -100,10 +100,12 @@ never a piece. `who` is empty when the source does not know: a meeting of 0.4 kn
 
 ### Mail
 
+How mail is searched, what stays out, what is cut and what the user sees is in [sources.md](sources.md), with the other sources. These four hold there too.
+
 - R-80. Only the accounts the user chose. Turning it on starts from that day: older mail is not read. Before it can be turned on, HyperMe counts on the Mac what it would have read in the last 30 days, and shows it with the money. Attachments are never opened.
 - R-72. One function shall say what a thread is, for Today and for learning ([#1367](https://github.com/AndresHG/HyperMe/issues/1367)): **excluded**, **he wrote in it**, **automatic**, **from somebody he writes with**, or **unknown**, the first that fits, with the address or label that decided. It uses who is in it and Gmail's labels, never the body, and calls no model.
   **Anybody excluded, anywhere in the thread, leaves all of it out**, also when he wrote it. "Somebody he writes with" is whoever is in a thread he wrote in; the caller brings that list.
-- R-73. Learning reads the second and the fourth, and never spam, promotions or social. The function only says what a thread is: whether one waits for an answer in Today is still Today's to decide, and what Today does with it is #1367's.
+- R-73. Learning reads the second and the fourth, and never spam, promotions or social; updates and forums only when he wrote in the thread (R-94). The function only says what a thread is: whether one waits for an answer in Today is still Today's to decide, and what Today does with it is #1367's.
 - R-74. The text of a message goes without the lines that are already in an earlier message of its thread. Learning reads as many messages as the thread has new, not the three a draft reads.
 
 **Reviewed on 25 December 2026,** in two clean contexts, before any code. The critic answered FIX FIRST with seven findings, the architect CHANGE FIRST with ten; all are answered above. The worst: a conversation deleted while the model answers would have left its words behind; a question asked again would have been paid twice and got round the switch; a pasted mail would have counted as the user's words; and a question would have been saved as a fact with nobody asked.
