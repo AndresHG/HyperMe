@@ -1403,6 +1403,12 @@ good_folder() {
       s5_state 1 1 4,0 4 > "$d/after.state"
       echo 3612 > "$d/moved"
       ;;
+    pointer)
+      echo yes | tee "$d/started" "$d/held" "$d/stopped" "$d/kept" "$d/up" > "$d/left"
+      echo '"Put off to 16:50 Undo Close Click to confirm"' > "$d/on.txt"
+      echo 'keydown code=6' > "$d/on-keys.txt"
+      echo 10 > "$d/still"
+      ;;
     remind)
       printf '{"id":"row:task:3"}\n' | tee -a "$d/opened.jsonl" "$d/undone.jsonl" > "$d/restored.jsonl"
       printf '{"role":"AXMenuItem","title":"In 1 hour · 11:30"}\n' | tee "$d/menu.jsonl" > "$d/menu2.jsonl"
@@ -1615,6 +1621,17 @@ s5_case 1 "1291 AC-20: a to-do put off after the letter is red" digits later_dig
 s5_case 1 "1291 AC-20: the alert's digit in the fixture is red" digits later_digits_verdict "echo 'keydown code=19' > taken-keys.txt"
 s5_case 1 "1291 AC-20: a to-do not put off is red" digits later_digits_verdict 'echo 0 > moved'
 s5_case 1 "1291 AC-20: no log of the fixture's keys is red" digits later_digits_verdict 'rm taken-keys.txt'
+s5_case 0 "1361 AC-4: a pointer holds the Done card, and one that rests does not" pointer done_card_held_verdict
+s5_case 3 "1361 AC-4: an app that did not start is not measured" pointer done_card_held_verdict 'rm started'
+s5_case 1 "1361 AC-4: a card gone under the pointer is red" pointer done_card_held_verdict 'echo nothing > on.txt'
+s5_case 1 "1361 AC-3: a card that never held ⌘Z is red" pointer done_card_held_verdict 'rm held'
+s5_case 1 "1361 AC-4: a line that runs on is red" pointer done_card_held_verdict 'rm stopped'
+s5_case 1 "1361 AC-3: a ⌘Z the card kept after 10 s is red" pointer done_card_held_verdict ': > on-keys.txt'
+s5_case 1 "1361 AC-3: a ⌘Z that undid after 10 s is red" pointer done_card_held_verdict 'rm kept'
+s5_case 1 "1361 AC-4: a card that goes with that ⌘Z is red" pointer done_card_held_verdict 'rm up'
+s5_case 1 "1361 AC-4: a card that never leaves is red" pointer done_card_held_verdict 'rm left'
+s5_case 1 "1361 AC-4a: a card held by a pointer that rests is red" pointer done_card_held_verdict 'echo 30 > still'
+s5_case 1 "1361 AC-4a: no second card is red" pointer done_card_held_verdict 'rm still'
 s5_case 0 "1291 AC-20: a click on a choice puts the to-do off" pick later_pick_verdict
 s5_case 3 "1291 AC-20: a click on a choice in an app that did not start is not measured" pick later_pick_verdict 'rm started'
 s5_case 1 "1291 AC-20: a click on choices that never opened is red" pick later_pick_verdict 'cp after.txt opened.txt'
@@ -2096,6 +2113,7 @@ verdict_for() {
     digits_reach_the_app) echo later_digits_verdict ;;
     click_on_a_choice_puts_off) echo later_pick_verdict ;;
     click_elsewhere_closes_the_choices) echo later_elsewhere_verdict ;;
+    pointer_holds_the_done_card) echo done_card_held_verdict ;;
     panel_remind_keys) echo panel_remind_keys_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
