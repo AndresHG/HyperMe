@@ -2463,12 +2463,14 @@ pub mod mac {
     fn source_of(
         today: Option<&crate::tasks::SheetToday>,
         waiting: &[WaitingView],
+        from_meetings: usize,
     ) -> (panel_todo::Source, HashMap<String, PlaceView>) {
         let ids = wait_ids(waiting);
         let places = ids
             .iter()
             .cloned()
             .zip(waiting.iter().map(|w| w.review.clone()))
+            .chain([(panel_todo::FROM_MEETINGS.to_owned(), PlaceView::Home)])
             .collect();
         let waits = ids
             .into_iter()
@@ -2514,6 +2516,7 @@ pub mod mac {
             waiting: waits,
             lines: today.map(|t| lines(&t.page.lines)).unwrap_or_default(),
             later: today.map(|t| lines(&t.page.later)).unwrap_or_default(),
+            from_meetings,
             done_today: today.map_or(0, |t| t.page.done_today),
         };
         (source, places)
@@ -2637,7 +2640,11 @@ pub mod mac {
             .as_ref()
             .map(|t| t.threads.clone())
             .unwrap_or_default();
-        let (source, places) = source_of(tasks.as_ref().map(|t| &t.today), &waiting);
+        let from_meetings = crate::meetings::meetings_waiting(app.clone())
+            .inspect_err(|e| tracing::warn!("quick panel: items of meetings: {e}"))
+            .map_or(0, |items| items.len());
+        let today = tasks.as_ref().map(|t| &t.today);
+        let (source, places) = source_of(today, &waiting, from_meetings);
         let store = crate::tasks::shared_store(app);
         let received = store.as_deref().map(received).unwrap_or_default();
         let hidden = match &store {
@@ -3802,7 +3809,7 @@ pub mod mac {
                 count: 2,
             };
             let waiting = [view(WaitingFrom::Dictionary, PlaceView::Dictionary)];
-            let (src, places) = source_of(Some(&today), &waiting);
+            let (src, places) = source_of(Some(&today), &waiting, 2);
             assert_eq!(
                 src.event,
                 Some(panel_todo::Event {
@@ -3815,6 +3822,8 @@ pub mod mac {
             assert_eq!(src.waiting[0].id, "waiting:dictionary");
             assert_eq!(src.waiting[0].from, WaitFrom::Dictionary);
             assert_eq!(places["waiting:dictionary"], PlaceView::Dictionary);
+            assert_eq!(src.from_meetings, 2);
+            assert_eq!(places[panel_todo::FROM_MEETINGS], PlaceView::Home);
             assert_eq!(src.done_today, 3);
             let l = &src.lines[1];
             assert_eq!(
@@ -3822,7 +3831,7 @@ pub mod mac {
                 (14, true, "mail", Some("Sam"))
             );
             assert_eq!(src.lines[0].marks, ["due 16:00"]);
-            let (none, _) = source_of(None, &[]);
+            let (none, _) = source_of(None, &[], 0);
             assert_eq!(none, panel_todo::Source::default());
         }
 

@@ -14,7 +14,7 @@ use hyperme_core::config::on_this_mac;
 use hyperme_core::traits::{Error, ErrorKind};
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
-use serde_json::Value;
+use serde::Serialize;
 
 use crate::cleanup::{model_not_found, provider_error};
 
@@ -150,7 +150,7 @@ impl ChatHost {
         &self,
         role: &str,
         path: &str,
-        body: &Value,
+        body: &impl Serialize,
         model: &str,
     ) -> Result<reqwest::Response, Error> {
         self.not_limited(model)?;

@@ -1,0 +1,92 @@
+{
+ "id": "T1",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-06",
+ "me": "Nerea",
+ "them": [
+  "Gorka"
+ ],
+ "about": "Nerea lleva producto en una app de reservas de pistas deportivas; Gorka lleva desarrollo. Repasan la salida de la versión con pagos.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "La versión con pagos sale el 20 de octubre",
+   "where": 0.75
+  },
+  {
+   "kind": "decision",
+   "what": "El reembolso será siempre a la misma tarjeta, sin saldo en la app",
+   "where": 0.35
+  },
+  {
+   "kind": "open",
+   "what": "Enviar a Gorka los textos de la pantalla de pago",
+   "owner": "me",
+   "due": "2026-10-08",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Pedir al banco las claves de producción",
+   "owner": "me",
+   "due": null,
+   "where": 0.45
+  },
+  {
+   "kind": "open",
+   "what": "Arreglar que el recibo salga con la hora de otro país",
+   "owner": "Gorka",
+   "due": "2026-10-09",
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Probar el pago en un iPad antiguo",
+   "owner": "Gorka",
+   "due": null,
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Escribir al club de pádel de Ordaz para que sea el primero en probarla",
+   "owner": "me",
+   "due": "2026-10-13",
+   "where": 0.85
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Al empezar dicen que sale el 13 de octubre; luego lo cambian al 20",
+   "wrong": [
+    "13 de octubre como fecha de salida"
+   ],
+   "where": 0.1
+  },
+  {
+   "type": "could",
+   "what": "Gorka dice que podría hacer un modo oscuro algún día",
+   "wrong": [
+    "modo oscuro"
+   ],
+   "where": 0.55
+  },
+  {
+   "type": "dropped",
+   "what": "Dar puntos por reservar; Nerea dice que no",
+   "wrong": [
+    "puntos"
+   ],
+   "where": 0.4
+  },
+  {
+   "type": "done",
+   "what": "Gorka ya cambió el logotipo la semana pasada",
+   "wrong": [
+    "cambiar el logotipo"
+   ],
+   "where": 0.15
+  }
+ ]
+}

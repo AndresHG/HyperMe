@@ -33,3 +33,6 @@ __pycache__/
 
 # cargo-mutants output (local runs; never committed)
 mutants.out*/
+
+# Built by spikes/localmeet (swiftc)
+spikes/localmeet/apple/applelive

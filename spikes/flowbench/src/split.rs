@@ -493,7 +493,7 @@ async fn one(
         Understood::TooLong => Some("over the bench's 120 s".to_owned()),
         _ => None,
     };
-    let scored = score(fixture, &understood, context.today());
+    let scored = score(fixture, &understood, &context);
     let routed = stage2::routed(opts.world, fixture);
     Outcome {
         id: fixture.id.clone(),
@@ -502,7 +502,7 @@ async fn one(
         routed,
         verdict: scored.verdict,
         tool: scored.tool,
-        checks_day: fixture.day.is_some(),
+        checks_day: fixture.checks_day(),
         checks_count: fixture.tasks.is_some(),
         reason,
         stage2_ms,
@@ -912,6 +912,8 @@ mod tests {
             expect: vec!["add_tasks".to_owned()],
             tasks: Some(1),
             day: None,
+            remind: None,
+            task: None,
             text: "Hyper, I've got to call the plumber".to_owned(),
             selection: None,
         }

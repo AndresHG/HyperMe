@@ -13,7 +13,7 @@
   import { dayLabel, timeFormat } from '../lib/format';
   import Icon from './Icon.svelte';
   import { untrack } from 'svelte';
-  import { player, seek, toggle } from './player.svelte';
+  import { HELD, player, seek, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
   import { commands } from '../lib/ipc';
   import { fitText, onTopSheet } from '../lib/ui';
@@ -141,11 +141,13 @@
   </div>
   {#if item.has_audio}
     <div class="player">
-      <!-- A click keeps the focus where it is, so the editor keeps its caret. -->
+      <!-- A click keeps the focus where it is, so the editor keeps its caret. Held, it keeps the
+           focus too (`toggle` plays nothing then): off, the focus went on to Delete, and Space with it. -->
       <button
         class="play"
         aria-label={mine && player.playing ? 'Pause' : 'Play'}
-        title={mine && player.playing ? 'Pause' : 'Play'}
+        title={player.held ? HELD : mine && player.playing ? 'Pause' : 'Play'}
+        aria-disabled={player.held}
         onmousedown={(e) => editing && e.preventDefault()}
         onkeydown={(e) => {
           // Only Space alone plays: with a modifier it is another shortcut, should it reach the page (#1493).
@@ -161,6 +163,7 @@
         step="0.1"
         value={at}
         aria-label="Position"
+        disabled={player.held}
         onkeydown={(e) => {
           // On the button beside it Space is the browser's own click.
           if (e.key !== ' ' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -176,6 +179,7 @@
       />
       <span class="clock">{clock(at)} / {clock(length)}</span>
     </div>
+    {#if player.held}<p class="hint" role="status">{HELD}</p>{/if}
   {/if}
   {#if editing}
     <div class="edit">
@@ -258,6 +262,7 @@
   .meta { color: var(--color-label-secondary); font-size: var(--text-callout); text-align: right; }
   .player { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-card); background: var(--color-fill); }
   .play { flex: none; width: var(--control-height-large); height: var(--control-height-large); border: 0; padding: 0; border-radius: var(--radius-capsule); background: var(--color-accent); color: var(--color-on-accent); display: flex; align-items: center; justify-content: center; }
+  .play[aria-disabled='true'] { background: transparent; color: var(--color-label-tertiary); }
   input[type='range'] { flex: 1; min-width: 0; margin: 0; accent-color: var(--color-accent); }
   .clock { flex: none; font-size: var(--text-callout); color: var(--color-label-secondary); font-variant-numeric: tabular-nums; }
   .label { font-size: var(--text-subheadline); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--color-label-secondary); margin: 0 0 var(--space-1); }

@@ -18,6 +18,8 @@ use hyperme_core::config::{ModelEntry, ReasoningWire};
 use hyperme_core::llm::{Event, LanguageModel, Message, Output, Request, ToolChoice};
 use hyperme_core::traits::{Error, ErrorKind};
 use reqwest::StatusCode;
+use serde::ser::{Serialize, SerializeMap, Serializer};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -33,15 +35,17 @@ pub(crate) const ROLE: &str = "tasks";
 
 /// Posts `body` to `path` and passes a successful answer through. A rejected key's body is never
 /// read: it can echo part of the key (R-8). Another failure's body is read for its message.
-/// `role` names what the request is for in a network error.
+/// `role` names what the request is for in a network error, and `output` what it asks for.
 async fn send(
     host: &ChatHost,
     role: &str,
     path: &str,
-    body: &Value,
+    body: &impl Serialize,
     model: &str,
+    output: Output<'_>,
 ) -> Result<reqwest::Response, Error> {
-    checked(host, host.post(role, path, body, model).await?, model).await
+    let response = host.post(role, path, body, model).await?;
+    checked(host, response, model, output).await
 }
 
 /// Passes a successful answer through, as [`send`] does.
@@ -49,6 +53,7 @@ async fn checked(
     host: &ChatHost,
     response: reqwest::Response,
     model: &str,
+    output: Output<'_>,
 ) -> Result<reqwest::Response, Error> {
     let status = response.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -57,9 +62,76 @@ async fn checked(
     if !status.is_success() {
         host.note_limit(&response, model);
         let text = response.text().await.unwrap_or_default();
+        if output != Output::Text {
+            return Err(form_failure(host, status, &text, model));
+        }
         return Err(host.failure(status, &host.redact(&text), model));
     }
     Ok(response)
+}
+
+/// The error for a request with a form that failed: the service's own message and nothing else of
+/// the body, which can hold what the model wrote, the user's own matters.
+fn form_failure(host: &ChatHost, status: StatusCode, body: &str, model: &str) -> Error {
+    let body: Value = serde_json::from_str(body).unwrap_or_default();
+    let why = body["error"]["message"]
+        .as_str()
+        .unwrap_or("the service gave no reason");
+    host.failure(status, &host.redact(why), model)
+}
+
+/// What a client posts: the request's fields, and beside them the one that asks for a form
+/// (`Output::Json`), its schema as it was written. Without a form it is the fields alone, byte for
+/// byte.
+struct Body {
+    fields: Value,
+    form: Option<(&'static str, Box<RawValue>)>,
+}
+
+impl Body {
+    fn plain(fields: Value) -> Self {
+        Body { fields, form: None }
+    }
+
+    /// `fields` with `key` holding `json`, which has the schema in it. Fails, before anything is
+    /// sent, when that is not JSON.
+    fn with_form(
+        host: &ChatHost,
+        fields: Value,
+        key: &'static str,
+        json: String,
+    ) -> Result<Self, Error> {
+        let form = RawValue::from_string(json).map_err(|e| {
+            host.error(
+                ErrorKind::Other,
+                format!("the form asked for is not JSON: {e}"),
+            )
+        })?;
+        Ok(Body {
+            fields,
+            form: Some((key, form)),
+        })
+    }
+}
+
+impl Serialize for Body {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some((key, form)) = &self.form else {
+            return self.fields.serialize(serializer);
+        };
+        let mut map = serializer.serialize_map(None)?;
+        for (name, value) in self.fields.as_object().into_iter().flatten() {
+            map.serialize_entry(name, value)?;
+        }
+        map.serialize_entry(key, form)?;
+        map.end()
+    }
+}
+
+/// Whether `refusal`, OpenAI's own field, says that the model declined to fill the form asked for.
+/// Only a request with a form reads it, so a text answer is read as it always was.
+fn declined(request: &Request<'_>, refusal: &Value) -> bool {
+    request.output != Output::Text && refusal.as_str().is_some_and(|r| !r.is_empty())
 }
 
 /// A whole answer's JSON.
@@ -158,9 +230,26 @@ fn arguments(text: &str) -> Value {
 /// HTTP 400 `tool_use_failed`): an invalid answer, not a failure (spec 27, AC-4f).
 pub const REFUSED_CALL: &str = "tool_use_failed";
 
+/// The end reason of an answer that did not keep its form: Anthropic's own word, used for Groq's
+/// failed request too.
+pub const OUT_OF_FORM: &str = "schema_enforcement_failed";
+
+/// What the body of Groq's failed request for such an answer holds: its message
+/// (console.groq.com/docs/structured-outputs, 25 December 2026), or the field with what the model
+/// wrote, which the documentation does not name and users' reports show.
+const OUT_OF_FORM_SIGNS: [&str; 2] = ["does not match the expected schema", "failed_generation"];
+
+/// What Groq puts in that field, whole, when the token limit cut the answer (a user's report,
+/// meta.discourse.org/t/402477).
+const CUT_FORM: &str = "max completion tokens reached before generating a valid document";
+
 /// The end reason of an answer its provider's content filter stopped: an answer, not a failure,
 /// on a required call (issue #636).
 pub const FILTERED: &str = "content_filter";
+
+/// The end reason of an answer the model declined to give: Anthropic's own word, used for OpenAI's
+/// `refusal` too.
+pub const REFUSED: &str = "refusal";
 
 /// A tool call while its pieces arrive.
 #[derive(Default)]

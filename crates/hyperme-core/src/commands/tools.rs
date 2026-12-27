@@ -131,6 +131,11 @@ pub(super) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2]
 /// would refuse those, so the whole call would fail.
 const DATE_TIME: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$";
 
+/// As [`DATE_TIME`], or a day alone: "remind me on Thursday" names no hour (specs/1291-alerts,
+/// R-22).
+const DATE_MAYBE_TIME: &str =
+    r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$";
+
 pub(crate) fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
     json!({
         "type": "object",
@@ -148,11 +153,18 @@ pub(crate) fn text(name: &str, description: &str) -> (String, Value) {
     )
 }
 
-/// The fields a task can be given or changed by voice (specs/92-daily-tasks, R-2, R-4, R-9).
+/// The fields a task can be given or changed by voice (specs/92-daily-tasks, R-2, R-4, R-9;
+/// specs/1291-alerts, R-40).
 fn task_fields() -> Vec<(String, Value)> {
     let mut fields = vec![text("notes", "Anything else said about the task.")];
     fields.extend(when("day", "day_iso", json!({"format": "date"})));
     fields.extend(when("due", "due_iso", json!({"pattern": DATE_TIME})));
+    let [_, remind_iso] = when("remind", "remind_iso", json!({"pattern": DATE_MAYBE_TIME}));
+    fields.push(text(
+        "remind",
+        "For \"remind me\": when to bring it back, as said (\"on Thursday\", \"at 5\", \"en media hora\", \"later\"). Never put that in day or due.",
+    ));
+    fields.push(remind_iso);
     fields.push(text(
         "after",
         "The task this one waits for, as said (\"after the insurance call\").",
@@ -166,7 +178,7 @@ fn built_ins() -> Vec<(&'static str, &'static str, Value, ToolClass)> {
     let mut change = vec![
         text(
             "task",
-            "Which open task, as said (\"the report\", \"the dentist\").",
+            "Which open task, as said (\"the report\", \"the dentist\"), or \"it\" when it has no name (\"remind me of it\", \"recuérdamelo\").",
         ),
         text("title", "A new title, when the user renames it."),
     ];
@@ -207,7 +219,7 @@ fn built_ins() -> Vec<(&'static str, &'static str, Value, ToolClass)> {
         ),
         (
             "update_task",
-            "Change an open task: move it, rename it, set its due or what it waits for.",
+            "Change an open task: move it, rename it, set its due or what it waits for, or bring it back later (\"remind me of the budget at 5\").",
             object(change, &["task"]),
             ToolClass::Local,
         ),

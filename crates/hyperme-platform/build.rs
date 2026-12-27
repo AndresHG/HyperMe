@@ -48,6 +48,18 @@ mod mac {
         "hm_panel_close",
         "hm_panel_focus_box",
         "hm_panel_is_key",
+        // Spec 1293: Apple's recognizer for a meeting's sound (SpeechReader.swift).
+        "hm_reader_look",
+        "hm_reader_open",
+        "hm_reader_feed",
+        "hm_reader_end",
+        "hm_reader_close",
+        // Spec 1293: the red sign of a meeting (MeetingSign.swift).
+        "hm_sign_create",
+        "hm_sign_draw",
+        "hm_sign_place",
+        "hm_sign_hide",
+        "hm_sign_shows",
     ];
 
     pub fn link() {

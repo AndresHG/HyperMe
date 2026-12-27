@@ -3,6 +3,7 @@
   // connected one wins, else the system default.
   import { onMount } from 'svelte';
   import { commands, on as onEvent, type MicrophonesView } from '../lib/ipc';
+  import Alerts from './Alerts.svelte';
   import Setting from './Setting.svelte';
   import { useSettings } from './state.svelte';
 
@@ -105,6 +106,7 @@
       <input type="checkbox" bind:checked={s.advanced} />
     </div>
   </div>
+  <Alerts />
 </section>
 
 <style>

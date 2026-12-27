@@ -37,9 +37,13 @@ struct FakeUi {
     /// How often it was told that the alert may have changed.
     alerts: Mutex<usize>,
     ended: Mutex<Vec<String>>,
+    days: Mutex<usize>,
 }
 
 impl Ui for Arc<FakeUi> {
+    fn day_began(&self) {
+        *self.days.lock().unwrap() += 1;
+    }
     fn refresh(&self) {
         *self.refreshes.lock().unwrap() += 1;
     }
@@ -265,6 +269,8 @@ fn roll_over_moves_yesterdays_tasks_and_refreshes_home() {
     assert_eq!(rolled.rolled, 1);
     assert_eq!(rolled.day, Some(day(THU)), "original day kept");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
+    // Spec 1293, AC-17: the sound of old meetings is looked at once a day.
+    assert_eq!(*s.ui.days.lock().unwrap(), 1);
     // Spec 232, R-17: a job that is not a sync tells Calendar nothing.
     assert!(s.ui.ended.lock().unwrap().is_empty());
 }
@@ -1089,7 +1095,31 @@ fn said_with(s: &Setup, up: &[String], at: UtcDateTime, choosing: bool) -> Said 
         ..Conditions::default()
     };
     let (input, rules) = (Input::default(), DayRules::default());
-    (s.runner.alerts).say(up, conditions, input, &FixedClock(at), &rules)
+    (s.runner.alerts).say(up, true, conditions, input, &FixedClock(at), &rules)
+}
+
+/// Spec 1291, AC-24 (R-42): the morning card has more to-dos than those whose moment waits, so it
+/// is not the alert "it" means: that is the last one said, or none. An alert's own card is.
+#[test]
+fn it_is_no_to_do_of_the_morning_card() {
+    use hyperme_core::alerts::{Conditions, Input};
+    let store = store("morning_it");
+    let id = block_on(store.add(due_task("Call Ana", 9, 5))).unwrap();
+    let mut s = setup(store, local(FRI, 9, 0), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    let at = local(FRI, 9, 5);
+    let up = alert_keys(&s, at);
+    let alerts = &s.runner.alerts;
+    let it = |own_card| {
+        let (conditions, input) = (Conditions::default(), Input::default());
+        let rules = DayRules::default();
+        alerts.say(&up, own_card, conditions, input, &FixedClock(at), &rules);
+        alerts.it(at, &[id, id + 1])
+    };
+    assert!(it(false).is_empty());
+    alerts.wrote_by_voice(&[id + 1], at);
+    assert_eq!(it(false), [id + 1]);
+    assert_eq!(it(true), [id]);
 }
 
 /// The keys of the alert there should be at `at`, with none on screen; empty for none.
@@ -1194,6 +1224,48 @@ fn a_plan_and_a_moment_ask_for_the_alert() {
     assert_eq!(alert_keys(&s, local(FRI, 16, 0)).len(), 1, "it still waits");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
     assert!(s.ui.cards.lock().unwrap().is_empty());
+}
+
+/// Spec 1291, AC-31 (R-61): paused, a due to-do shows nothing and stays open, after a restart too;
+/// at the pause's hour or on Resume it is over once, with nothing left written, and the to-do speaks.
+#[test]
+fn a_pause_holds_an_alert_until_it_ends() {
+    use hyperme_core::alerts::{Conditions, Input, PAUSE};
+    let store = store("alert_pause");
+    block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+    let from = local(FRI, 15, 45);
+    let s = setup(store.clone(), from, Feeds::default(), false);
+    assert!(!s.runner.alerts.pause_over(from), "none was asked for");
+    s.runner.alerts.pause(from + PAUSE);
+
+    let mut s = setup(store.clone(), local(FRI, 16, 0), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    let alerts = &s.runner.alerts;
+    let shows = |at| {
+        let conditions = Conditions {
+            paused: alerts.paused(at).is_some(),
+            ..Conditions::default()
+        };
+        let (input, rules) = (Input::default(), DayRules::default());
+        let said = alerts.say(&[], false, conditions, input, &FixedClock(at), &rules);
+        assert!(said.let_go.is_empty());
+        said.alert.is_some()
+    };
+    assert!(!shows(local(FRI, 16, 44)));
+    assert!(!alerts.pause_over(local(FRI, 16, 44)));
+    assert!(shows(local(FRI, 16, 45)));
+    assert!(alerts.pause_over(local(FRI, 16, 45)));
+    assert!(!alerts.pause_over(local(FRI, 16, 45)), "said once");
+    assert_eq!(store.pause_until(), Ok(None));
+
+    // The menu's line does what it said: a Resume that comes as the pause ends starts no other.
+    let at = |minute| local(FRI, 17, minute);
+    assert_eq!(alerts.pressed(false, at(0)), Some(at(0) + PAUSE));
+    assert_eq!(alerts.pressed(true, at(1)), None);
+    assert!(alerts.pause_over(at(1)), "Resume");
+    assert_eq!(alerts.pressed(true, at(2)), None);
+    assert_eq!(alerts.paused(at(2)), None, "already over");
 }
 
 /// Spec 1291, AC-1 (R-2), and "costly failure": answered at the first, a to-do is silent at its
@@ -1412,11 +1484,32 @@ fn the_connectors_share_the_schedulers_store() {
         commands,
         store: store.clone(),
         alerts: Arc::new(Alerts::new(store.clone())),
-        rules: DayRules::default(),
+        rules: Mutex::default(),
         on: true,
     });
     let shared = shared_store(app.handle()).expect("the managed store");
     assert!(Arc::ptr_eq(&shared, &store));
+}
+
+/// Spec 1293: with Meetings off, nothing of it opens beside the to-dos,
+/// and neither a new day nor the end of the app finds anything to do.
+#[test]
+fn meetings_stay_closed_when_off() {
+    use tauri::Manager;
+    let app = tauri::test::mock_app();
+    let store = store("meetings_off");
+    let (commands, _rx) = tokio::sync::mpsc::unbounded_channel();
+    app.manage(Tasks {
+        commands,
+        store: store.clone(),
+        alerts: Arc::new(Alerts::new(store)),
+        rules: Mutex::default(),
+        on: true,
+    });
+    crate::meetings::init(app.handle(), false);
+    crate::meetings::tidy(app.handle());
+    crate::meetings::quit(app.handle());
+    assert!(crate::meetings::store(app.handle()).is_none());
 }
 
 /// AC-3: the scheduler runs with a config; a config that fails to load counts as off.
@@ -1441,7 +1534,7 @@ fn daily_tasks_refuse_while_off() {
             commands,
             store: store.clone(),
             alerts: Arc::new(Alerts::new(store.clone())),
-            rules: DayRules::default(),
+            rules: Mutex::default(),
             on,
         });
         assert!(shared_store(app.handle()).is_some());
@@ -2579,7 +2672,7 @@ fn a_put_off_todo_leaves_today_until_its_time() {
     block_on(store.add(task("Pay the bill", day(FRI), day(FRI)))).unwrap();
     let morning = FixedClock(local(FRI, 9, 30));
     let half_past =
-        hyperme_core::tasks::Reminder::on(day(FRI), Time::from_hms(15, 30, 0).ok(), &morning);
+        hyperme_core::tasks::Reminder::on(day(FRI), Time::from_hms(15, 30, 0).unwrap(), &morning);
     let row = block_on(store.task(id)).unwrap().unwrap();
     let change = row.put_off(half_past, morning.0, &morning, &rules).unwrap();
     block_on(store.update(id, change)).unwrap();
@@ -2664,6 +2757,34 @@ fn each_choice_puts_off_and_undoes() {
     let six = When::Choice(PICK_A_TIME);
     assert!(block_on(put_off(&store, &[id], six, now, &clock, &rules)).is_err());
     assert_eq!(read(), before);
+}
+
+/// Specs/1291-alerts AC-30 (R-62): Tomorrow, Monday, a day of the calendar and one typed come back
+/// at the hour of Settings, as the choice shows; a length does not change.
+#[test]
+fn a_day_comes_back_at_the_hour_of_settings() {
+    let store = store("no_hour");
+    let rules = DayRules {
+        no_hour: Time::from_hms(8, 30, 0).unwrap(),
+        ..DayRules::default()
+    };
+    let now = local(THU, 15, 0);
+    let clock = FixedClock(now);
+    let shown: Vec<String> = remind_choices(now, &clock, &rules)
+        .into_iter()
+        .map(|c| c.at)
+        .collect();
+    assert_eq!(
+        shown,
+        ["15:30", "16:00", "18:00", "Fri 27, 08:30", "Mon 30, 08:30"]
+    );
+    let id = block_on(store.add(task("Send the numbers", day(THU), day(THU)))).unwrap();
+    let typed = When::Words("Friday".to_owned());
+    for when in [When::Choice(4), When::Day(day(FRI)), typed] {
+        block_on(put_off(&store, &[id], when, now, &clock, &rules)).unwrap();
+        let task = block_on(store.task(id)).unwrap().unwrap();
+        assert_eq!(task.remind.unwrap().at, ms(local(FRI, 8, 30)));
+    }
 }
 
 /// Specs/1291-alerts AC-21 (R-20): on an alert, "At 16:00" comes first as 0 when its one to-do is
@@ -2921,6 +3042,7 @@ fn a_task_added_with_no_morning_card_is_new_until_undone() {
             notes: None,
             day: Some(day(FRI)),
             due: None,
+            remind: None,
             after: None,
         }]),
         questions: Vec::new(),

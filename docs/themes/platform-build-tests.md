@@ -466,6 +466,16 @@ in the pull request for #841. The normal bundle's Info.plist is held byte for by
 `app/src-tauri/tests/fixtures/bundle-plist/` (master d88ec96); never regenerate those fixtures from
 the script. Its logs go to `~/Library/Logs/HyperMe Dev` since T-1 (#843).
 
+**A folder of its own** ([#1575](https://github.com/AndresHG/hyperme/issues/1575)). A test copy built from
+a branch whose files are newer than master's is opened with `open --env HYPERME_DEV_DATA=<absolute path>`:
+its data goes there and its logs and crash files in its `logs`, so the shared `HyperMe Dev` folder stays
+readable by the other copies. A path that is, holds or is inside a folder of HyperMe or HyperMe Dev is
+refused with exit status 3, and so is a folder with a link to one in it. The installed app ignores the
+variable. What does not move: the keychain (the dev app reads its own entries, a test copy by its place
+the installed app's, read only); what macOS and WebKit keep by the bundle's identifier; a file saved to
+Downloads; the developer's log files that a variable names; and `hyperme-quality`, a separate tool, which
+reads the installed app's folder unless told otherwise. New code finds the folder with `runtime::data_dir`.
+
 **The dev app's first run** ([#849](https://github.com/AndresHG/hyperme/issues/849), after the
 owner's run of 10 December 2026). Its name comes from one place, `install::app_name` ("HyperMe
 Dev"; "HyperMe" for the installed app and a test copy by its place), and every text that tells the
@@ -532,7 +542,12 @@ sets the clock of the daily tasks, the scheduler and the runtime ahead and posts
 waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read and write of the task
 store fail. Both are in `rig/clock.rs`, with `/rig/presence/<event>` (who is at the Mac),
 `/rig/untouched/<s>` (a card left alone that much longer) and `/rig/card-return/<keep|send>` (↵ pressed
-for a card that has changed since). In a release the app's clock (`tasks::AppClock`) is `MacClock`
+for a card that has changed since). `/rig/google/event/<id>/<s>` (an event of the stand-in's calendar moved
+to that time, seen at the next sync) is in `rig.rs` and `rig/google.rs`. Who uses the microphone is
+scripted too (`rig/call.rs`): nobody, until `/rig/call/start/<app>/<s>` says that an app has used it for
+that many seconds, `/rig/call/end/<app>` that it let go, and `/rig/call/meeting/<s|off>` that HyperMe
+records a meeting. A scripted meeting's own call (`/rig/meeting/call`) is on that same sensor, and its
+recorder runs on that moved clock. In a release the app's clock (`tasks::AppClock`) is `MacClock`
 itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
 pages) still reads the real clock, and a clock set back plans again what it already showed.
 
@@ -563,8 +578,12 @@ Balanced by time, from the log of one green run of PR 1484 (25 December 2026, ma
 
 The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); setting up and building
 take about 4 minutes in each job. A new start goes in the half with less time.
-Part 3 holds `cards` (0.4's alerts) and `websheet`, whose Google account gives the end check a record.
-Part 1 took 28 minutes with `deep` and `giveway` (0.4's row 4, 27 December 2026).
+Not in those times: `giveway` (spec 1291) and `deep` (spec 507) in part 1; `rebuild` (#1429), `deepred`
+(spec 507), `meetings` (spec 1293), `pause` and `calendar` (spec 1291) in part 2. Part 3 holds `cards` (0.4's
+alerts, 24 minutes) and `websheet`, whose Google account gives the end check a record. With 0.4's
+three rows together (run 52053218171, 27 December 2026) the parts took 30, 41 and 30 minutes; `countdown` and
+`stall`, 4 minutes, then moved from part 2 to part 1, which leaves about 28 minutes of tests in each and 5 to 7
+to set up. The next group of long tests needs a fourth part.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
@@ -632,7 +651,7 @@ of 0 (run 51188668284): only a menu with a size is open.
 **The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
 how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
 and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. By hand, "Rig probe" with
-`only: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
+`part: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
 
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
@@ -680,6 +699,13 @@ a key, it takes with it the click or key that macOS had waiting behind that key,
 key stays down for every app (run 51794621274: 42 of 80 releases behind Escape lost, 0 of 80 without
 the tap or with it turned off at once and removed 300 ms later). A tap that only listens does not. The
 live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/KeyFilter.swift`).
+
+**Who uses the microphone, on a real Mac** (spec 1291 AC-33): a rig build has a scripted sensor, so the
+live job runs the app's own one by itself (`crates/hyperme-platform/examples/call_watch.rs`) while
+`rig/fixture/CallApp.swift` takes the microphone, or starts and stops sound: `live::call_is_noticed` and
+`live::call_sense_at_rest`, before the app starts, in about 2 minutes. `live::call_sense_delays_no_dictation`
+runs by hand only (`sense_starts` in `live.yml`, about 20 minutes): it starts the rig build 16 times, by turns with
+that sensor (`real_call_sense` in the scenario), and says at how many starts the sensor read.
 
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up

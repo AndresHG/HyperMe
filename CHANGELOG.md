@@ -11,6 +11,16 @@ All notable changes to HyperMe are recorded here. The format follows
 - Esc after you release the key can be undone: for 3 seconds the pill says "Cancelled · Undo", and a
   click brings the dictation back. If you don't click, it stays in History as cancelled, and Retry
   there gives you the words (#1486).
+- Meetings: HyperMe can turn a call into text and notes. When a call starts in Chrome or Brave it
+  asks "Transcribe?"; for any other call, press **Start meeting** in the menu. Nothing is recorded
+  without your yes, and a red sign shows while it records. It stops 30 seconds after the call ends,
+  unless you press Keep going, and when the Mac sleeps or locks. The sound becomes text on your Mac,
+  never leaves it, and is deleted after 30 days, or sooner if you choose so in Settings → Meetings.
+  Text and notes stay until you delete the meeting. The text goes to your cleanup provider only if you
+  press **Make notes**, or choose Cloud in Settings to have notes made after each call. The Meetings
+  page has the text, a summary, decisions and open items; yours also wait under your to-dos until you
+  accept them. Needs macOS 26, your permission for the microphone and the Mac's sound, and Apple's
+  speech model for the call's language, Spanish or English (#1293).
 
 ### Changed
 
@@ -81,6 +91,11 @@ All notable changes to HyperMe are recorded here. The format follows
 - A deep task checks each web search and address for keys and refuses the ones it recognises, but it
   can miss some, above all a key that is short, has no known format or is written in an unusual way, so
   a key it comes across could still leave in an address or a search.
+- HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
+  press Stop, or until it asks "Still in the meeting?", after two hours at most (#1293).
+- HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,
+  the sound is kept but not turned into text (#1293).
+- Without headphones, what the others say may also appear as said by you (#1611).
 
 ## [0.3.5] - 2026-12-25
 

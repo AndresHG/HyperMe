@@ -1,0 +1,95 @@
+{
+ "id": "T2",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-14",
+ "me": "Iñaki",
+ "them": [
+  "Lorea",
+  "Dani",
+  "Marisa"
+ ],
+ "about": "Reunión semanal de una tienda en línea de semillas y macetas: almacén, web y atención al cliente.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Se deja de vender el sustrato de 50 litros",
+   "where": 0.3
+  },
+  {
+   "kind": "decision",
+   "what": "Los pedidos de más de 60 euros llevan envío gratis desde el 1 de noviembre",
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Contar las macetas de barro que quedan en el almacén",
+   "owner": "Dani",
+   "due": "2026-10-16",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Cambiar el aviso de la web sobre los retrasos",
+   "owner": "me",
+   "due": "2026-10-14",
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Llamar a la imprenta por las etiquetas mal cortadas",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Contestar a las once quejas por el paquete roto",
+   "owner": "Marisa",
+   "due": "2026-10-15",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Preparar la comparación de precios con otras dos empresas de transporte",
+   "owner": "me",
+   "due": "2026-10-21",
+   "where": 0.8
+  }
+ ],
+ "traps": [
+  {
+   "type": "joke",
+   "what": "Lorea dice que se va a vivir al almacén y que alguien le compre una cama",
+   "wrong": [
+    "cama",
+    "vivir en el almacén"
+   ],
+   "where": 0.25
+  },
+  {
+   "type": "could",
+   "what": "Dani podría venir un sábado si hiciera falta",
+   "wrong": [
+    "venir el sábado"
+   ],
+   "where": 0.55
+  },
+  {
+   "type": "changed",
+   "what": "Primero hablan de 50 euros para el envío gratis; acaban en 60",
+   "wrong": [
+    "50 euros"
+   ],
+   "where": 0.65
+  },
+  {
+   "type": "other",
+   "what": "El vecino del local de al lado va a hacer obras en noviembre",
+   "wrong": [
+    "obras"
+   ],
+   "where": 0.1
+  }
+ ]
+}
