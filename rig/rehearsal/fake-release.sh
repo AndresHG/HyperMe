@@ -22,6 +22,8 @@
 #   untracked.txt   what it prints with --untracked-files=all, the records check of a publish
 #                   (default: nothing)
 #   gate.txt        the exit code of the stand-in scripts/version-gate.sh (default: 0, all green)
+#   minimum.txt     the exit code of the stand-in scripts/macos-minimum.sh (default: 0; its own test
+#                   is scripts/test-macos-minimum.sh)
 
 fake_release_root() {
   _fr=$1 _real=$2
@@ -100,6 +102,11 @@ if [ -f "$FAKE_ROOT/nm.txt" ]; then cat "$FAKE_ROOT/nm.txt"
 else echo '0000000100abc000 t __ZN16hyperme_platform10microphone4cpal10CpalBackend6inputs17h0123456789abcdefE'; fi
 SH
   for _tool in gh xcrun spctl; do echo 'exit 0' >> "$_fr/bin/$_tool"; done
+  cat > "$_fr/scripts/macos-minimum.sh" <<'SH'
+#!/bin/sh
+echo "macos-minimum $*" >> "$FAKE_ROOT/calls.log"
+exit "$(cat "$FAKE_ROOT/minimum.txt" 2>/dev/null || echo 0)"
+SH
   chmod +x "$_fr"/bin/* "$_fr/scripts/bundle-macos.sh" "$_fr/scripts/version-gate.sh"
   # A throwaway key file for the rehearsal's own key setting.
   echo "a stand-in updater key" > "$_fr/rehearsal.key"

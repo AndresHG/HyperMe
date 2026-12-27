@@ -38,7 +38,14 @@ EARS form. "The app" is HyperMe running on macOS.
 - R-5. If the hotkey is held for less than the minimum hold time (default 250 ms), the app shall
   cancel the dictation, paste nothing, and close the speech session.
 - R-6. If the user presses Esc while recording or processing, the app shall cancel the dictation
-  and paste nothing.
+  and paste nothing. Once recording has ended and until the paste begins, the app shall keep the
+  audio, say "Cancelled · Undo" in the pill for 3 s, and on a click there give the dictation back
+  as Retry does (R-31); not used, it stays in History as cancelled, with Retry
+  ([#1486](https://github.com/AndresHG/hyperme/issues/1486), owner, 25 December 2026). Until that
+  notice is over, no alert, card that rises by itself, command's card or finished draft takes its
+  place: it waits, and shows after ([#1583](https://github.com/AndresHG/HyperMe/issues/1583)). A new
+  dictation begun first ends a command that waited, and keeps the draft it held. While
+  recording, on a short hold, and with the command key, the dictation is deleted.
 - R-7. If a dictation reaches the maximum length (default 300 s), the app shall stop recording
   and process what it has, as if the hotkey had been released. In the last 10 seconds the pill
   shall count down, with one soft sound as the count starts; a maximum under 30 s has no
@@ -79,7 +86,8 @@ EARS form. "The app" is HyperMe running on macOS.
 - R-15. When the text is ready, the app shall insert it at the cursor of the frontmost app by
   placing it on the clipboard and sending the paste shortcut.
 - R-16. After pasting, the app shall restore the clipboard contents it replaced, unless the
-  clipboard changed in the meantime.
+  clipboard changed in the meantime. It waits 2 s first, since a busy app reads the clipboard
+  late, and puts them back at once when it quits (#1390).
 - R-17. While macOS secure input is on (a password field has focus), the app shall not record and
   shall show "Not available in password fields" in the pill.
 - R-18. The app shall keep a dictation history on the Mac: the audio and the text of each
@@ -119,7 +127,7 @@ EARS form. "The app" is HyperMe running on macOS.
 
 ### Privacy and measurement
 
-- R-28. The app shall keep audio only on the Mac and only as R-18 and R-31 allow. It shall send
+- R-28. The app shall keep audio only on the Mac and only as R-6, R-18 and R-31 allow. It shall send
   audio only to the configured speech provider. Deleting a history item, or turning history off,
   deletes its audio.
 - R-29. The app shall send no telemetry. Network traffic shall go only to the providers the user
@@ -134,8 +142,9 @@ EARS form. "The app" is HyperMe running on macOS.
 - R-31. If the speech session cannot open or drops, or the cleanup fails, the app shall keep that
   dictation's audio on disk, even with history off, and offer **Retry** in the pill and the
   menu-bar menu. Retry sends the saved audio again and pastes the result, or copies it when the
-  original app is no longer frontmost. With history off, that audio is deleted after a successful
-  retry, when the user discards it, or after 24 hours.
+  original app is no longer frontmost or a password field has the focus. With history off, that audio is deleted after a successful
+  retry, when the user discards it, or after 24 hours; a cancelled dictation's (R-6), as soon as
+  Undo is no longer offered. Retry in the pill and the menu never gives a cancelled dictation back.
 - R-32. The app shall play a soft sound when recording starts and when it stops, on by default,
   with a switch in Settings (owner, 26 November 2026). The countdown's sound (R-7) follows the
   same switch, and shall not reach the speech provider or the kept audio: it is one pure tone, and
@@ -160,7 +169,8 @@ test servers; *(live)* ones are measured by hand on the owner's Mac and recorded
 - AC-3 *(fake)*: Audio reaches the fake speech server in chunks of 100 ms or less while the key
   is held. (R-3)
 - AC-4 *(fake)*: A hold shorter than the minimum hold time, and Esc at any point before paste,
-  both end in `Idle` with nothing pasted and the speech session closed. (R-5, R-6)
+  both end in `Idle` with nothing pasted and the speech session closed. Esc once recording has
+  ended keeps the audio, and Undo pastes the words (#1486). (R-5, R-6)
 - AC-5 *(fake)*: At the maximum length, recording stops and the dictation is processed; its last
   10 seconds are counted down, as issue 1233's own criteria say. (R-7)
 - AC-6 *(fake)*: On release, the app sends the provider's finalize message and pastes only after

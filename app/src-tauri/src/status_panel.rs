@@ -70,6 +70,12 @@ pub(crate) fn one_status(
         }
         let target = idle_box.unwrap_or(panel.dictation_target);
         let kind_is_sheet = kind == Some(crate::sheet_panel::KIND);
+        // #1486 AC-9: Undo pastes into an app, so words meant for the box or an Edit form have
+        // none; they wait in History.
+        let status = match status {
+            Status::CancelledKept { .. } if target != Target::App => &Status::Cancelled,
+            status => status,
+        };
         let (change, line) = crate::runtime::close_panel(
             status,
             kind,
@@ -195,6 +201,28 @@ mod tests {
         let message = app.panel.lock().unwrap().card_message.take();
         assert_eq!(message.map(|view| view.label).as_deref(), Some(MOVED));
         assert_eq!(app.told(), Vec::<String>::new());
+    }
+
+    /// #1486 AC-9: a cancelled dictation that was meant for the box or an Edit form, or that ends
+    /// under a card or the sheet, offers no Undo, now or once the card closes.
+    #[test]
+    fn undo_is_offered_only_for_a_dictation_into_an_app() {
+        let cancelled = Status::CancelledKept { id: 7 };
+        for target in [Target::AskBox, Target::EditForm] {
+            let app = FakeApp::new("working", Target::App);
+            let change = one_status(&app, &cancelled, Some(target), true);
+            assert_eq!(change, Change::Hide, "{target:?}");
+        }
+        for kind in ["card", crate::sheet_panel::KIND] {
+            let app = FakeApp::new(kind, Target::App);
+            assert_eq!(one_status(&app, &cancelled, None, true), Change::Keep);
+            assert_eq!(app.panel.lock().unwrap().card_message, None, "{kind}");
+        }
+        let app = FakeApp::new("working", Target::App);
+        let Change::Show(view) = one_status(&app, &cancelled, None, true) else {
+            panic!("no notice");
+        };
+        assert_eq!(view.undo, Some(7));
     }
 
     /// Issue 838 AC-1 (T-11 AC-1): the same close with the sheet kept and the dictation going

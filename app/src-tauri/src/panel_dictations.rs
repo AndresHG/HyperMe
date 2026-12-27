@@ -130,6 +130,7 @@ impl Dictations {
                         Vec::new()
                     },
                     done: false,
+                    back: None,
                 }
             })
             .collect()

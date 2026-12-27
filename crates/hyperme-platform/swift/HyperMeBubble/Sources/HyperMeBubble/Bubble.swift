@@ -79,12 +79,14 @@ public enum BubbleCommand: Equatable, Sendable {
     case level(Float)
     /// The seconds left before the dictation stops by itself (#1233); 0 is none.
     case countdown(UInt8)
+    /// Whether anybody can see Hyper (spec 1276, R-4).
+    case awake(Bool)
 
-    /// The activity, the level and the countdown only recolour or animate the bubble, so they are
-    /// shown at once, even mid-drag.
+    /// The activity, the level, the countdown and awake only recolour or animate the bubble, so they
+    /// are shown at once, even mid-drag.
     var isActivity: Bool {
         switch self {
-        case .activity, .level, .countdown: true
+        case .activity, .level, .countdown, .awake: true
         default: false
         }
     }
@@ -120,6 +122,11 @@ public struct DrawnState: Equatable, Sendable {
     public var activity = BubbleActivity.idle
     public var level: Float = 0
     public var countdown: UInt8 = 0
+    public var awake = true
+
+    /// Whether Hyper moves: on screen with somebody there to see it (spec 1276, R-4), or drawing a
+    /// dictation, which a late signal must never keep away (R-1).
+    var moves: Bool { shown && (awake || activity != .idle) }
 }
 
 /// The bubble's cell, as `hyperme_core::geometry::CELL`.
@@ -221,6 +228,12 @@ public final class BubbleController {
     /// Called once at each drop, after the bubble's own queued commands: the quick panel runs
     /// the commands it held during the drag (spec 1049, 5.2).
     var onDrop: (() -> Void)?
+    /// Each sample of the window server's drag, with Hyper's frame from the press plus the
+    /// pointer's move since (spec 1049, 5.2): the quick panel's geometry call, while it shows.
+    var onDragSample: ((NSRect) -> Void)?
+    /// Hyper was let go at this frame, before Rust hears of it: the quick panel's last sample, and
+    /// its report of where it is (spec 1049, 5.2 "Drop").
+    var onDragDropped: ((NSRect) -> Void)?
     /// Commands that came during a drag, applied when it ends (R-47).
     private var pending: [BubbleCommand] = []
     /// Developer probe for the gate (AC-23): each step of a drag with the pointer, the cell and
@@ -326,6 +339,8 @@ public final class BubbleController {
             // As the level: one queued before Listening or after it is dropped.
             guard state.activity.listens else { return }
             state.countdown = left
+        case .awake(let on):
+            state.awake = on
         case .activity(let activity):
             if activity != state.activity { state.level = 0 }
             // A held dictation that becomes hands-free goes on, and so does its countdown.
@@ -482,8 +497,21 @@ public final class BubbleController {
     /// While the window server drags: samples the pointer and the panel for the gate's probe.
     func sampleDrag(at point: NSPoint) {
         dragProbe?(point, panel.frame.origin, eventTime)
-        // Spec 1049 slice 6: the quick panel's geometry call (QuickPanelController.geometry) goes
-        // here, once per sample, to hop or shrink the child panel mid-drag.
+        // Spec 1049, 5.2: AppKit's frame lags the window server's during the drag, so where Hyper
+        // is comes from the press and the pointer, as `windowServerDragEnded`'s fallback.
+        guard let press, let onDragSample else { return }
+        let size = panel.frame.size
+        onDragSample(NSRect(
+            x: press.origin.x + point.x - press.start.x, y: press.origin.y + point.y - press.start.y,
+            width: size.width, height: size.height))
+    }
+
+    /// The quick panel hopped mid-drag (spec 1049, 5.2): Hyper turns to its new side at once
+    /// (R-54), as Rust's sheet-open command for that side would after the drop.
+    func turnToPanel(_ side: UInt8) {
+        guard state.sheetOpen, let turned = HyperPanel(raw: side), state.sheetSide != turned else { return }
+        state.sheetSide = turned
+        view.draw(state)
     }
 
     func pressEnded(at point: NSPoint) {
@@ -521,8 +549,9 @@ public final class BubbleController {
             }
             return
         }
-        dragging = false
         let frame = panel.frame
+        onDragDropped?(frame)
+        dragging = false
         state.origin = frame.origin
         let screen = (panel.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
             as? NSNumber)?.uint32Value ?? 0
@@ -628,7 +657,7 @@ final class BubbleView: NSView {
         let hyper = HyperLayer(size: panelSide)
         hyper.frame = bounds
         hyper.reduceMotion = reduceMotion
-        hyper.isHidden = !live
+        hyper.isHidden = concealed
         drawing.addSublayer(hyper)
         built = hyper
         layerTree(hyper).forEach {
@@ -650,8 +679,10 @@ final class BubbleView: NSView {
     private var modes = HyperActivity(base: bubbleWaitingMode)
     /// The state drawn last, nil before the first draw.
     private var drawn: DrawnState?
-    /// Whether Hyper is on screen and following the state (the bubble shows).
+    /// Whether Hyper is following the state (`DrawnState.moves`).
     private var live = false
+    /// Whether Hyper is off screen: at rest with nobody there, it is neither live nor concealed.
+    private var concealed = true
     /// The backing scale every layer is drawn at.
     private var scale: CGFloat = 2
     #if DEBUG
@@ -697,7 +728,7 @@ final class BubbleView: NSView {
 
     /// Draws the state through Hyper (R-46, R-47, R-51). Swift only follows the commands, and
     /// recording never waits on this (AC-22): each command changes what it names and nothing else.
-    /// While the bubble is hidden Hyper rests: no animation attached, no timer armed; shown again,
+    /// While the bubble is hidden, or nobody can see it (spec 1276, R-4), Hyper rests: no animation attached, no timer armed; shown again,
     /// it shows what the state says, without replaying effects.
     ///
     /// The controller calls this after every command, `.place` and the commands replayed after a
@@ -710,16 +741,20 @@ final class BubbleView: NSView {
         drawn = state
         let next = modes.activity(state.activity)
         let wasLive = live
-        live = state.shown
+        live = state.moves
+        concealed = !state.shown
         #if HYPER_SPIKE
         live = live && !blank
+        concealed = concealed || blank
         #endif
+        // Built by the first show, also with nobody there to see it: it is on screen, at rest.
+        if !concealed { _ = hyper }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        built?.isHidden = !live
+        built?.isHidden = concealed
         // D-16: the mark for what waits, on every draw (a kind already drawn changes nothing;
         // hidden or dictating, Hyper only records it). Never the moment: that is below.
-        built?.setWaitingMark(Self.hyperWaiting(state.waitingKind))
+        built?.setWaitingMark(Self.hyperWaiting(state.waitingKind), animated: live)
         CATransaction.commit()
         let panel = sheetPanel(state)
         guard live else {

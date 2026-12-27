@@ -563,6 +563,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "core_detect"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+
+[[package]]
 name = "coreaudio-rs"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1868,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-app"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "dispatch2",
  "futures-util",
@@ -1881,6 +1887,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "specta",
  "specta-typescript",
  "tauri",
@@ -1901,10 +1908,12 @@ dependencies = [
 
 [[package]]
 name = "hyperme-core"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "futures-util",
  "jsonschema",
+ "percent-encoding",
+ "proptest",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -1916,12 +1925,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-general-category",
+ "unicode-normalization",
  "url",
 ]
 
 [[package]]
 name = "hyperme-devtrace"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "hyperme-core",
  "opentelemetry",
@@ -1935,7 +1945,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-platform"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "block2",
  "core-foundation",
@@ -1943,12 +1953,14 @@ dependencies = [
  "cpal",
  "foreign-types 0.5.0",
  "hyperme-core",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-core-audio",
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-io-kit",
+ "proptest",
  "rusqlite",
  "security-framework",
  "serde_json",
@@ -1957,11 +1969,12 @@ dependencies = [
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
+ "xattr",
 ]
 
 [[package]]
 name = "hyperme-providers"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -1983,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-quality"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "hyperme-core",
  "hyperme-platform",
@@ -1996,17 +2009,19 @@ dependencies = [
 
 [[package]]
 name = "hyperme-standin"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "base64 0.22.1",
  "http-body-util",
  "hyper",
  "hyper-util",
  "hyperme-core",
+ "hyperme-platform",
  "rmcp",
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "time",
  "tokio",
  "url",
 ]
@@ -3618,6 +3633,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "proptest"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
+dependencies = [
+ "bitflags 2.13.2",
+ "chacha20",
+ "core_detect",
+ "num-traits",
+ "rand 0.10.4",
+ "rand_xorshift",
+ "regex-syntax",
+ "unarray",
+]
+
+[[package]]
 name = "prost"
 version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3715,6 +3746,15 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_xorshift"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
+dependencies = [
+ "rand_core 0.10.1",
+]
 
 [[package]]
 name = "raw-window-handle"
@@ -4426,6 +4466,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
 
 [[package]]
 name = "simd-adler32"
@@ -5371,6 +5421,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
@@ -5727,6 +5778,12 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "unarray"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
 name = "unicode-general-category"

@@ -42,6 +42,9 @@ rig="$rig"'|hyperme_platform\.\.microphone\.\.(replay|clips)\.\.'
 # The rig build (slice 6): the app crate is `hyperme` (its binary), so its module is `7hyperme3rig`,
 # or `3rig` after a back-reference in v0, or `hyperme..rig..` inside a generic type.
 rig="$rig"'|(7hyperme|B[0-9A-Za-z]*_)3rig[0-9]|hyperme\.\.rig\.\.|13KeychainStore(9in_memory|12is_in_memory)|14keychain_calls'
+# What the rig's clock and failing task store need outside that module (spec 1291, slice 1a), in
+# `hyperme_platform`: by their own names, each after its length.
+rig="$rig"'|(13rig_post_wake|14rig_fail_calls|10RIG_BROKEN)'
 # The end-to-end driver (slice 7): the crates tauri_plugin_wdio and tauri_plugin_wdio_webdriver,
 # `17tauri_plugin_wdio` or `29tauri_plugin_wdio_webdriver` mangled, or by name in a generic type.
 rig="$rig"'|tauri_plugin_wdio'

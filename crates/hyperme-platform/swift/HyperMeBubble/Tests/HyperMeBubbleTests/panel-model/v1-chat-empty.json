@@ -5,6 +5,7 @@
     "phase": "idle",
     "placeholder": "Ask Hyper",
     "rev": 0,
+    "seen": 0,
     "text": ""
   },
   "chat": {
@@ -18,6 +19,8 @@
   "held": true,
   "info": null,
   "menu": null,
+  "remind": null,
+  "pick": null,
   "more": null,
   "note": null,
   "offer": null,

@@ -1,0 +1,9 @@
+These phrases were invented for issue 1567, English and Spanish. `refers` says whether a person
+would need the selected text to do what is asked. None is a real command or selection. Add only
+invented texts here.
+
+Sets 1, 2 and 3 were written by models that had not seen the word rule they judge
+(hyperme_core::commands::refers). The rule was adjusted after sets 1 and 2; set 3, commands only
+and written to fool it, came after that and nothing was changed for its phrases, so set 3 is the honest count.
+Set 4 is the phrases of the two reviews, which twice found the rule sending what was not meant; the
+rule was adjusted on them both times.

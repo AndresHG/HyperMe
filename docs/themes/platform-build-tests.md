@@ -178,7 +178,9 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   can change them and each push to master. The approved images and the bubble's references are
   made on that runner by "Approve images" (`approve-images.yml`, by hand or by the label
   "approve images"), never on a developer's Mac, and committed by the thread; it has read
-  permission only. Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
+  permission only. Its choice `motions` (#1243) makes no approved image: it records the native quick
+  panel opening, hopping, switching tab and closing from the runner's own screen, the window's shadow
+  included, for the design gate (`QuickPanelMotionFrames.swift`; artifact `quick-panel-motions`). Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
   package). The page comparison is Playwright's `ssim-cie94` at 0 differing pixels: pixelmatch
   at 0.2% let a 2-point change of a card's corner radius through on every image (it skips
   anti-aliased pixels), while one machine renders byte for byte the same run to run
@@ -222,8 +224,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   From 10 to 16 December 2026 nine such jobs (App start, Live rig, Look) were cancelled. R-3
   names such a night ("no hosted runner") and judges the night before, whose age still counts:
   late past 36 hours since a night that ran, red past 60; a real failure is red as before.
-  `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists (its `$tests`, so a test added
-  there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
+  `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists for the job's half (`tests_of`, so a
+  test added there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
   the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
   step itself against a stand-in).
 - A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
@@ -276,12 +278,19 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   On `master`, each Mac job is skipped when the merged pull request's own run already passed
   that same job on exactly the same content: each pull request run records the tree it tests
   as an artifact, and `scripts/ci-master-mac.sh` looks it up; anything unsure runs the job. The
-  Linux jobs and the gate still run on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
+  Linux jobs still run on every merge with code, and the gate on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
   card [#800](https://github.com/AndresHG/hyperme/issues/800), default and veto).
   A job the pull request skipped is never vouched for: when a pull request that did not need the
   Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
   image (Xcode, the Swift toolchain) that breaks the Swift tests is seen, apart from the next pull
   request that touches the package; a pull request that skipped the job does not see it.
+  A push to `master` skips the code jobs, the Mac ones included, when only documents changed since
+  the newest `master` commit whose push run of `ci.yml` passed (`scripts/ci-master-code.sh`).
+  It never compares with the previous push: a newer push replaces a waiting run, so code no run
+  checked is still in the difference and runs everything. While `master`'s last code has not
+  passed yet, a document merge therefore still takes Macs. Such a run keeps no test reports, so a
+  candidate on that commit needs `ci.yml` started by hand
+  ([#1422](https://github.com/AndresHG/hyperme/issues/1422)).
   Pull requests restore the Mac caches `master` saves, and `master` now runs its Mac jobs less
   often, so a pull request may start from an older Mac cache and build more. The Rust Mac job's
   time before the change is in `docs/results/2026-12-10-ci-mac-times.md`; compare against it
@@ -450,7 +459,7 @@ takes every test-copy rule above (data folder `HyperMe Dev`, no updater, no rela
 tokens under `ai.hyperme.connector.dev`), keeps provider keys of its own under keychain service
 `HyperMe Dev` (writable; it never names the owner's `HyperMe` item, so it never reads, migrates or
 rewrites his keys and causes no keychain prompt for them), and starts no global key listener
-(dictation key, command key, quick-sheet shortcut) unless started with
+(dictation key, command key, quick-sheet shortcut), nor holds ⌥Space back (#1493), unless started with
 `open --env HYPERME_DEV_KEYS=1` (default of card [#842](https://github.com/AndresHG/hyperme/issues/842)).
 Its first run asks for its own Microphone, Accessibility and Input Monitoring once; the numbered steps are
 in the pull request for #841. The normal bundle's Info.plist is held byte for byte to
@@ -511,11 +520,21 @@ speech and cleanup are the app's own clients talking to loopback stand-ins that 
 scenario's words, and whose dictation key is pressed by the scenario. It refuses, with exit 2 and
 `REFUSED`, unless it runs on a GitHub-hosted macOS runner (both variables, a macOS image, the
 login user `runner`), and refuses a scenario folder that is, is inside or holds a real HyperMe's
-(`rig::check_folders`). The workflow `rig-build.yml` lints and tests the feature, runs
+(`rig::check_folders`). The workflow `rig-build.yml` lints the feature, runs all the app's tests
+with it (a filter by name left two out, #1596), runs
 `scripts/test-rig-guards.sh` against the build, and makes one sealed run
 (`scripts/rig-sealed.sh`). Never in a release: `scripts/release-symbols.sh` fails on the rig's
 symbols, and `release_build.rs` on the feature. What differs from the design is in
 [design.md 6.1](../../specs/671-test-rig/design.md). Merged on 11 December 2026 (PR 932).
+
+**A clock a test moves, and a task store that fails** (spec 1291, slice 1a): `POST /rig/clock/<ms>`
+sets the clock of the daily tasks, the scheduler and the runtime ahead and posts a wake, so no test
+waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read and write of the task
+store fail. Both are in `rig/clock.rs`, with `/rig/presence/<event>` (who is at the Mac),
+`/rig/untouched/<s>` (a card left alone that much longer) and `/rig/card-return/<keep|send>` (↵ pressed
+for a card that has changed since). In a release the app's clock (`tasks::AppClock`) is `MacClock`
+itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
+pages) still reads the real clock, and a clock set back plans again what it already showed.
 
 **End to end** (spec 671 slice 7, T-6): the workflow `e2e.yml` builds the rig build with the
 end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, behind `rig`,
@@ -524,6 +543,37 @@ granted by `app/src-tauri/rig/tauri.rig.json` passed as `TAURI_CONFIG`) and runs
 closes, twice; a setting changed in the page reaches the scenario's `config.toml`; a question
 typed after the name reaches Chat without it, read in the store and on the page; a scripted
 dictation reaches History; Restart in Settings quits the test copy.
+
+**Its three parts** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026; the
+third on 27 December 2026): the job took up to 34 of its 45 minutes, so it became two jobs, and with 0.4's
+alerts (24 minutes by themselves) three, each on a Mac of its own, that build the same and run one part of
+the tests each (the script calls a part a half); a red or lost part does not stop the others. The unit is a
+start of the app, never cut: `half_of_start` in `scripts/rig-e2e-lib.sh` is the one place that says
+which part a start is in. A test on an existing start needs nothing more; a new start needs its line
+there, and without it `scripts/test-rig-e2e.sh` and `scripts/test-e2e-workflow.sh` are red on Linux.
+`scripts/ci-wiring.sh` is red when the workflow's matrix and the script's halves differ. By hand,
+`scripts/rig-e2e.sh` with no half runs everything.
+
+Balanced by time, from the log of one green run of PR 1484 (25 December 2026, macos-26), before the third part:
+
+| Part | Starts | Tests | Their time | The job, estimated |
+| --- | --- | --- | --- | --- |
+| 1 | `main` to `dayturn` | 66 | 14.0 min, and 1.1 for "HyperMe opens itself again" | 19 min |
+| 2 | `tabturn` to `stall` | 45 | 15.3 min | 19 min |
+
+The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); setting up and building
+take about 4 minutes in each job. A new start goes in the half with less time.
+Part 3 holds `cards` (0.4's alerts) and `websheet`, whose Google account gives the end check a record.
+Part 1 took 28 minutes with `deep` and `giveway` (0.4's row 4, 27 December 2026).
+
+What read the whole run is read in each part: its Google record, its Keychain count, its packets and
+the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
+third's `the_alerts_part_saw_nothing_forbidden`, the second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
+A lost part is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of3` to
+`rig-reports-e2e-3of3`: download each into a folder of its own under `<reports>` (as `gh run download`
+does) for `rig-ledger.sh --reports <reports>`. Each report says its part in its second line
+(`# part 1 of 3`), so whatever the folders are called, every end-to-end test fails when one part is
+missing, or when a report and its folder name different parts.
 
 Of the 11 December hands-on steps:
 - M-14 is proven for the test copy;
@@ -568,7 +618,7 @@ app three times: `main`, then `slow` (a slow `get_thread`, and Gmail's approval 
 O-19. Three more are written and were seen red on #968 and #978 (O-16, O-18). PR 1003 lists
 them, since it fixes both.
 
-A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
+A run is red unless each test of its half reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of the driver's reach (slice
 8); the run reads and presses menus through `rig/probe/Reader.swift`. What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
 
@@ -578,6 +628,11 @@ the menu, and reads both again. Tauri's tray attaches the menu to its icon only 
 open, so a check of this menu clicks the icon first (`tray_open`) and closes the menu after, since an open
 one holds the app's main thread. Closed again, macOS 26 still lists the menu and its items, at a size
 of 0 (run 51188668284): only a menu with a size is open.
+
+**The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
+how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
+and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. By hand, "Rig probe" with
+`only: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
 
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
@@ -620,10 +675,22 @@ measured, the report ends with an exit other than 0 and every step tagged `live`
 the only red one there is no second try either, and a step on the quarantined check itself is "not
 run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
-In the first seconds of a start the left button can stay down after a posted click (#1221, cause
-not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
-runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
-a click that left the button down says `#1221`; the click is not sent again.
+**An active event tap is turned off first and removed later** (#1559): removed straight after it handled
+a key, it takes with it the click or key that macOS had waiting behind that key, and the button or
+key stays down for every app (run 51794621274: 42 of 80 releases behind Escape lost, 0 of 80 without
+the tap or with it turned off at once and removed 300 ms later). A tap that only listens does not. The
+live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/KeyFilter.swift`).
+
+**A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
+ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
+to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it
+late is not known, and no real mouse was tested. The gesture helper now stays until the button reads
+as posted (2 s at most, then status 3). Keys, moves and scrolls are not waited for: in
+the first 20 s of a start, wait before posting one or check that it arrived; not every check does
+yet. Run 2d clicks the fixture once at that moment: `live::click_at_start_lets_go` is
+red when the button stays down or the system never took the click. Runs 2b to 2h still wait 20 s
+before their first click of a check. A check that is not green after a click that left the button
+down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
@@ -631,7 +698,8 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   `tool_starts_tests.rs` reads the sources and fails on a start made any other way, or when `main`
   does anything before `keep_to_system_tools`; that line and its own test hold it for libraries.
   `e2e::the_apps_tools_are_the_systems` checks HyperMe's own starts on the running
-  app. A new tool is a new line in `Tool`.
+  app. A new tool is a new line in `Tool`. The test names one other place, the runner of a deep task (`hyperme-platform`'s
+  `agent`): it starts the user's own agent, only by its whole path (#507).
 - **What those tools are for is checked by its effect** (#1318): `e2e::a_link_opens_in_the_browser`
   (the link's address, on loopback, is asked for and the default browser is on screen),
   `e2e::show_in_finder_opens_the_folder` and `e2e::a_saved_report_is_where_the_panel_says` (a name
@@ -639,7 +707,9 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   `scripts/update-test.sh reopen`, the end to end job's last step, installs the same build at
   /Applications on the runner and runs the command behind "Relaunch HyperMe", clicks a setting's
   "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
-  process. The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
+  process. The setting's restart must also run the old copy's `RunEvent::Exit` before the new one
+  starts, read from `runs.txt` (`rig::note_run`), and keep a dictation in progress with its sound
+  (#1465); for that the step gives the installed copy its permissions (`rig/probe/grant.sh`). The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
   made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
   release's, and the job puts that key's public half in place of the release's.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
@@ -791,7 +861,8 @@ lean on a key Google no longer sends.
 cent for the built-in catalogue, unmeasured) and the most it can cost, with each cleanup answer
 capped at 2000 tokens. `--run --yes-cost <cents>`, at or above that bound, makes one short real
 call per speech and cleanup provider in the owner's terminal, with the dev copy's keys
-(`HyperMe Dev`, read-only), never in CI. Results go to `docs/results/<date>-provider-check.md`
+(`HyperMe Dev`, read-only), never in CI. OpenRouter is checked with an open-weight model, never
+the closed ones the catalogue lists there (`crates/hyperme-core/src/own_runs.rs`). Results go to `docs/results/<date>-provider-check.md`
 and the candidate record. `scripts/provider-files.txt` says which files under
 `crates/hyperme-providers/src/` are provider code for R-4; a new file there must be added to it
 (a test fails otherwise). The logic is a Rust example so nextest runs its tests; shell tests run
@@ -998,7 +1069,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   is red in R-3 until it does. The
   budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
   morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
-- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
+- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of3` to `-3of3`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - Look is not under the CI gate ([#940](https://github.com/AndresHG/hyperme/issues/940)): the gate is a job of `ci.yml` and cannot wait on
@@ -1026,6 +1097,10 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1; built, see [dictation-speech.md](dictation-speech.md)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
+- More Mac capacity ([research](../research/2026-12-24-mac-capacity.md), 24 December 2026; nothing
+  decided). macOS may not run on a computer that is not Apple's, and a Windows or Linux one takes
+  nothing off the Mac queue. While Mac jobs waited, 22 to 24 December, GitHub ran five of ours at
+  once 1% of the time and none 23%, which points to its supply and not to the limit of five.
 
 ## Budgets
 
@@ -1033,6 +1108,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
 | --- | --- | --- |
 | Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
 | Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
+| The quick panel open, and after it closes (spec 1049, R-20, R-21) | grows the app by no more than the web panel and 12 MB at most; 2 MB at most left after 30 s; CPU within 0.02 points of Hyper alone | `panel-idle.yml` by hand, on a candidate: `scripts/panel-idle.sh` (#1458) |
 | Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 

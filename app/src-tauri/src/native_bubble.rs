@@ -463,15 +463,18 @@ pub mod mac {
     use std::cell::Cell;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
     use hyperme_platform::native_bubble::macos::NativeBubble;
     use hyperme_platform::native_bubble::{Bubble, Event};
-    use hyperme_platform::presence::Observers;
+    use hyperme_platform::presence::{self, MacPresence, Observers};
     use tauri::AppHandle;
 
     use super::{Action, Build, Cause, Next, Screens, Spot, Tried};
     use crate::bubble_place::{self, Dock, DockSide, Places};
     use hyperme_core::geometry::Rect;
+    use hyperme_core::hyper_signals::{self, Awake};
+    use hyperme_core::scheduler::PresenceEvent;
 
     thread_local! {
         /// The bubble, on the main thread only (it holds a `MainThreadMarker`).
@@ -490,7 +493,10 @@ pub mod mac {
     /// A screen appeared during a dictation: the try waits for its end (#602).
     static AFTER_DICTATION: AtomicBool = AtomicBool::new(false);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
+    /// Whether anybody can see Hyper (spec 1276, R-4), kept while there is no bubble yet too.
+    static AWAKE: Mutex<Awake> = Mutex::new(Awake::new());
     static SHOWN: AtomicBool = AtomicBool::new(false);
+    static DRAGGING: AtomicBool = AtomicBool::new(false);
     static SPOT: Mutex<Option<Spot>> = Mutex::new(None);
     /// The saved places (R-9), read once at install and written on each drop and reset.
     static PLACES: Mutex<Places> = Mutex::new(Places::empty());
@@ -535,6 +541,93 @@ pub mod mac {
         *SPOT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spot);
+    }
+
+    /// Nobody can see the screen: asleep, locked, or its displays are off (spec 1291, "Away").
+    pub fn away() -> bool {
+        !awake().on()
+    }
+
+    /// A lost notification does not silence every alert (spec 1291): an old absence is set right by
+    /// the Mac's own state. Not in a rig build, whose lock is pretend.
+    pub fn check_away(app: &AppHandle) {
+        if cfg!(feature = "rig") || !away() {
+            return;
+        }
+        let quiet = last_event().map_or(Duration::MAX, |at| at.elapsed());
+        if hyper_signals::missed_the_return(
+            quiet,
+            presence::screen_locked(),
+            presence::displays_asleep(),
+        ) {
+            somebody_there(app);
+        }
+    }
+
+    /// When the last presence event came.
+    fn last_event() -> std::sync::MutexGuard<'static, Option<Instant>> {
+        static LAST_EVENT: Mutex<Option<Instant>> = Mutex::new(None);
+        LAST_EVENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn awake() -> std::sync::MutexGuard<'static, Awake> {
+        AWAKE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts the one stream of presence events (spec 1276, section 5) and tells Hyper what it needs
+    /// of it; the events go on to the scheduler through what this returns, whether or not anybody
+    /// reads them there. Once, from setup, on the main thread, where the observers must live.
+    pub fn watch_presence(app: &AppHandle) -> MacPresence {
+        let (presence, observers) = MacPresence::start();
+        // They deliver on the main queue and stop when dropped: kept for the life of the app.
+        std::mem::forget(observers);
+        // The state at launch, which no notification says.
+        for (true_now, event) in [
+            (presence::screen_locked(), PresenceEvent::Locked),
+            (presence::displays_asleep(), PresenceEvent::DisplaysOff),
+        ] {
+            if true_now {
+                saw(app, event);
+            }
+        }
+        let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let app = app.clone();
+        tauri::async_runtime::spawn(hyper_signals::relay(
+            presence,
+            move |event| saw(&app, event),
+            tx,
+        ));
+        MacPresence::relayed(events)
+    }
+
+    fn saw(app: &AppHandle, event: PresenceEvent) {
+        // Before the answer changes: whoever it wakes must not find the event old.
+        *last_event() = Some(Instant::now());
+        if awake().event(event).is_some() {
+            send_awake(app);
+        }
+    }
+
+    /// The user pressed the dictation key or touched Hyper, so somebody is there, whatever the last
+    /// notification said: a lost one cannot leave Hyper still for good. Any thread.
+    pub fn somebody_there(app: &AppHandle) {
+        let changed = awake().somebody_there();
+        if changed.is_some() {
+            send_awake(app);
+        }
+    }
+
+    /// Sends the answer as it is when the main thread gets to it, so two sends never cross.
+    fn send_awake(app: &AppHandle) {
+        crate::tasks::alerts_changed();
+        let _ = app.run_on_main_thread(|| {
+            let on = awake().on();
+            with_native(|b| b.set_awake(on));
+        });
     }
 
     /// Creates the bubble at the place saved for this screen arrangement or else the bottom
@@ -621,6 +714,8 @@ pub mod mac {
         });
         if build == Build::Built {
             tracing::info!("a screen appeared: Hyper built");
+            // It is lit: with no screen at launch, `displays_asleep` said the displays were off.
+            saw(app, PresenceEvent::DisplaysOn);
             run_with_bubble(app);
             crate::runtime::bubble_built(app);
             crate::waiting_mark::resend(app);
@@ -665,6 +760,7 @@ pub mod mac {
         };
         set_spot(start);
         super::command(&Action::Place(start), &bubble, screens.main_height);
+        bubble.set_awake(awake().on());
         set_shown(&bubble, show_while_idle(app));
         NATIVE.with(|cell| cell.set(Some(bubble)));
         ACTIVE.store(true, Ordering::Relaxed);
@@ -742,6 +838,11 @@ pub mod mac {
             let side = crate::quick_panel::mac::side().filter(|_| open).or(side);
             NATIVE.with(|cell| {
                 if let Some(bubble) = cell.get() {
+                    #[cfg(feature = "rig")]
+                    crate::rig::note_panel(crate::rig::PanelNote::HyperSide {
+                        open,
+                        side: side.map(|s| crate::quick_panel::side_name(s).to_owned()),
+                    });
                     bubble.set_sheet_open(open, side);
                 }
             });
@@ -756,9 +857,33 @@ pub mod mac {
         handle(app, Event::Click);
     }
 
+    /// The user drags Hyper: no alert rises meanwhile (spec 1291 R-6).
+    pub fn dragging() -> bool {
+        DRAGGING.load(Ordering::Relaxed)
+    }
+
     fn handle(app: &AppHandle, event: Event) {
         #[cfg(feature = "gate391")]
         crate::gate391::event(app, event);
+        // A click ends it too: were a drag's end ever lost, no alert would speak again.
+        if matches!(
+            event,
+            Event::DragStarted | Event::DragEnded { .. } | Event::Click
+        ) && DRAGGING.swap(matches!(event, Event::DragStarted), Ordering::Relaxed) != dragging()
+        {
+            crate::tasks::alerts_changed();
+        }
+        // Not the pointer's entry: Hyper can come under a pointer that nobody moves.
+        if matches!(
+            event,
+            Event::Click | Event::RightClick { .. } | Event::DragStarted
+        ) {
+            somebody_there(app);
+        }
+        // A display plugged in again may come without `DisplaysOn`.
+        if matches!(event, Event::ScreensChanged) && !presence::displays_asleep() {
+            saw(app, PresenceEvent::DisplaysOn);
+        }
         // Only a drag end and a screen change need the screens (review of PR 413).
         let screens = if matches!(event, Event::DragEnded { .. } | Event::ScreensChanged) {
             let Some(screens) = screens(app) else {
@@ -770,7 +895,7 @@ pub mod mac {
                 if matches!(event, Event::DragEnded { .. })
                     && let (Some(spot), Some(height)) = (spot, main_height(app))
                 {
-                    place(app, Action::Place(spot), spot, height);
+                    place(app, Action::Place(spot), spot, height, false);
                 }
                 return;
             };
@@ -836,10 +961,22 @@ pub mod mac {
             }
             Action::Glide(spot) => {
                 save_place(app, &screens, spot);
-                place(app, action, spot, screens.main_height);
+                let dropped = matches!(event, Event::DragEnded { .. });
+                place(app, action, spot, screens.main_height, dropped);
             }
-            Action::Place(spot) | Action::Reaffirm(spot) => {
-                place(app, action, spot, screens.main_height)
+            Action::Place(to) | Action::Reaffirm(to) => {
+                // #1221: R-9 moving Hyper on its own is logged, so a click that lands where
+                // Hyper was (the live rig's) can be told from one where it never was.
+                if matches!(action, Action::Place(_)) && matches!(event, Event::ScreensChanged) {
+                    tracing::info!(
+                        "the screens changed: Hyper moved from {:?} in {:?} to {:?} in {:?} (R-9)",
+                        spot.place.origin,
+                        spot.area,
+                        to.place.origin,
+                        to.area
+                    );
+                }
+                place(app, action, to, screens.main_height, false)
             }
             Action::HandsFree { stop } => {
                 if let Some(stop) =
@@ -854,8 +991,8 @@ pub mod mac {
     /// Records the bubble's new place and sends it, on the main thread. An open sheet closes
     /// first, once (it opened beside the old place). The pill's panel, which stays on screen at
     /// rest, follows to the bubble's side, so the menu popped from it opens on the bubble's
-    /// screen (reviews of PR 456).
-    fn place(app: &AppHandle, action: Action, spot: Spot, main_height: f64) {
+    /// screen (reviews of PR 456). `dropped`: the glide after a drag, which keeps the panel's side.
+    fn place(app: &AppHandle, action: Action, spot: Spot, main_height: f64, dropped: bool) {
         // Spec 1049 (5.2): the native panel is Hyper's child and moves with it; it is placed
         // again inside the usable area once the move ends. The web sheet still closes.
         let native_open = crate::quick_panel::mac::is_open();
@@ -877,7 +1014,7 @@ pub mod mac {
             } else {
                 0
             };
-            crate::quick_panel::mac::bubble_moved(app, spot.place.cell(), glide);
+            crate::quick_panel::mac::bubble_moved(app, spot.place.cell(), glide, dropped);
         }
     }
 
@@ -901,7 +1038,7 @@ pub mod mac {
             });
             if let Some(action @ Action::Glide(start)) = action {
                 crate::bubble::mac::dismiss(&app);
-                place(&app, action, start, screens.main_height);
+                place(&app, action, start, screens.main_height, false);
             }
         });
     }
@@ -950,7 +1087,7 @@ pub mod mac {
             if seq <= *written {
                 return;
             }
-            match bubble_place::write_atomically(&path, &text) {
+            match hyperme_platform::whole_file::write_atomically(&path, &text) {
                 Ok(()) => *written = seq,
                 Err(error) => tracing::warn!("could not save the bubble's place: {error}"),
             }
@@ -1336,6 +1473,9 @@ mod tests {
         }
         fn set_countdown(&self, left_s: u8) {
             self.0.borrow_mut().push(format!("countdown {left_s}"));
+        }
+        fn set_awake(&self, on: bool) {
+            self.0.borrow_mut().push(format!("awake {on}"));
         }
     }
 
@@ -2074,21 +2214,21 @@ mod tests {
     }
 
     /// AC-20: the app links the bubble's Swift runtime from /usr/lib/swift only when every place
-    /// that sets the minimum macOS says 13.0. tauri-build sets the deployment target of release
+    /// that sets the minimum macOS says 14.2. tauri-build sets the deployment target of release
     /// builds from `bundle.macOS.minimumSystemVersion` (10.13 when missing), overriding
     /// .cargo/config.toml; with 10.13 the first gate copy failed at launch (3 December 2026).
     #[test]
     fn every_minimum_macos_is_the_same() {
         let tauri: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
-        assert_eq!(tauri["bundle"]["macOS"]["minimumSystemVersion"], "13.0");
+        assert_eq!(tauri["bundle"]["macOS"]["minimumSystemVersion"], "14.2");
         assert!(
             include_str!("../../../.cargo/config.toml")
-                .contains("MACOSX_DEPLOYMENT_TARGET = \"13.0\"")
+                .contains("MACOSX_DEPLOYMENT_TARGET = \"14.2\"")
         );
         assert!(
             include_str!("../../../scripts/bundle-macos.sh")
-                .contains("<key>LSMinimumSystemVersion</key><string>13.0</string>")
+                .contains("<key>LSMinimumSystemVersion</key><string>14.2</string>")
         );
     }
 }

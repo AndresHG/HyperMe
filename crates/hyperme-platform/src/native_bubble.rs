@@ -121,6 +121,8 @@ pub trait Bubble {
     /// The seconds left before the dictation stops by itself (#1233), shown in place of the bars
     /// while it records; the next activity takes them away.
     fn set_countdown(&self, left_s: u8);
+    /// Whether anybody can see Hyper (spec 1276, R-4): off, it rests.
+    fn set_awake(&self, on: bool);
 }
 
 /// Today's bead, drawn by the pill's page: Linux, Windows and a Mac where the native bubble could
@@ -141,6 +143,7 @@ impl Bubble for WebBead {
     fn set_activity(&self, _activity: Activity) {}
     fn set_level(&self, _level: f32) {}
     fn set_countdown(&self, _left_s: u8) {}
+    fn set_awake(&self, _on: bool) {}
 }
 
 /// What a click on the web bead opens.
@@ -198,6 +201,7 @@ pub mod macos {
         fn hm_bubble_set_activity(activity: u8);
         fn hm_bubble_set_level(level: f32);
         fn hm_bubble_set_countdown(left_s: u8);
+        fn hm_bubble_set_awake(on: bool);
         fn hm_bubble_set_drag_probe(probe: Option<DragProbe>);
         fn hm_bubble_focus() -> u8;
     }
@@ -365,6 +369,10 @@ pub mod macos {
         fn set_countdown(&self, left_s: u8) {
             // SAFETY: main thread.
             unsafe { hm_bubble_set_countdown(left_s) }
+        }
+        fn set_awake(&self, on: bool) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_set_awake(on) }
         }
     }
 }

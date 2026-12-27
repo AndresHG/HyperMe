@@ -104,7 +104,7 @@ enum OffscreenRender {
         NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
     }
 
-    private static func pixels(_ image: CGImage) -> [UInt8] {
+    static func pixels(_ image: CGImage) -> [UInt8] {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let context = CGContext(

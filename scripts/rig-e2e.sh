@@ -3,16 +3,19 @@
 # the embedded WebDriver server of its two driver plugins (tauri-plugin-wdio-webdriver), with curl
 # over the W3C endpoints as the probe did (rig/probe/run-driver.sh); no Node.
 #
-#   bash scripts/rig-e2e.sh <rig build with the driver> <work folder>
+#   bash scripts/rig-e2e.sh <rig build with the driver> <work folder> [<half>]
+#
+# <half> (1, 2 or 3; issue 1496) runs that half of the tests only (tests_of in scripts/rig-e2e-lib.sh),
+# as e2e.yml's three jobs do; without it, by hand, every test runs.
 #
 # The build is `cargo build -p hyperme-app --features rig,custom-protocol` with
 # TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)". It starts with a scenario (rig.rs): its
 # own folders, speech and cleanup on loopback stand-ins, the Keychain in memory, one scripted key
 # press, and the stand-in Google connector with one account signed in (spec 975); the driver is
 # registered only under that scenario. A packet capture runs for the whole run (AC-32). Writes <work folder>/e2e.tap for
-# scripts/rig-ledger.sh (`# e2e`, one line per test, `# exit N` last), so its tests are named
+# scripts/rig-ledger.sh (`# e2e`, `# part <k> of 3` for a half, one line per test, `# exit N` last), so its tests are named
 # `e2e::<test>`, and prints the same lines. Exits non-zero when any test is not ok, or when a test
-# listed in scripts/rig-e2e-lib.sh did not report exactly once (e2e_verdict). A test on
+# of the run, listed in scripts/rig-e2e-lib.sh, did not report exactly once (e2e_verdict). A test on
 # rig/awaiting-checks.txt was added red before the slice that makes it pass: it must report
 # `not ok` once, and its `ok` is red until that slice takes it off the list. The tests themselves
 # are in that file, which scripts/test-rig-e2e.sh checks offline.
@@ -31,8 +34,8 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-e2e.sh
 
-if [ $# -ne 2 ]; then
-  echo "usage: bash scripts/rig-e2e.sh <rig build with the driver> <work folder>" >&2
+if [ $# -ne 2 ] && [ $# -ne 3 ]; then
+  echo "usage: bash scripts/rig-e2e.sh <rig build with the driver> <work folder> [<half>]" >&2
   exit 2
 fi
 # Absolute, as a restart would start it (current_exe), so the Restart test can look for it.
@@ -71,7 +74,9 @@ session=""
 baseline=0
 # shellcheck source=scripts/rig-e2e-lib.sh
 . "$root/scripts/rig-e2e-lib.sh"
+if [ $# -eq 3 ]; then tests=$(tests_of "$3") || exit 2; fi
 echo "# e2e" > "$tap"
+if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi
 
 trap 'stop; capture_stop' EXIT
 finish() {
@@ -112,14 +117,16 @@ finish() {
 # with one open issue (rig/github/panel.toml) and one overdue task. `panel-twelve` is the same
 # with eight more tasks for today: twelve rows. `panel-http` is `panel` with the event's meeting
 # link on plain http:// (rig/google/panel-http.toml), which Join refuses (7.6's red line).
-# `websheet` is `panel` launched without HYPERME_NATIVE_PANEL: the web quick sheet the owner uses
-# until slice 7 turns the native panel on. `empty`, no press and no Google account: To do has
+# `websheet` is `panel` launched with HYPERME_NATIVE_PANEL=0: the web quick sheet, the way back
+# until 0.4 removes it. `update`, no press and no Google account: its test leaves the folder as
+# 0.3.4 did and starts the app again, as an update does. `empty`, no press and no Google account: To do has
 # nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
 # the day starting 3 to 4 minutes after the scenario is written (the header's date turn).
 # `tabturn`, no press, no Google account and no task, with the day starting 2 to 3 minutes after
-# the scenario is written (the opening tab at a new day, AC-7). `hidden`, no timed press (two of its tests press, /rig/press), with Hyper hidden ("Show while
+# the scenario is written (the opening tab at a new day, AC-7). `hidden`, no timed press (its tests press, /rig/press), with Hyper hidden ("Show while
 # idle" off, AC-10b) and the length limit as 0.3.2 wrote it (#1233). `countdown` (#1233), Hyper
-# hidden: one press held past a limit of 30 s, then a double tap left to reach it. Spec 1037's
+# hidden: one press held past a limit of 30 s, then a double tap left to reach it. `stall` (#1481),
+# Hyper hidden, no timed press and a limit of 18 s: its tests hold the key while speech reads nothing. Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
@@ -138,11 +145,17 @@ finish() {
 # BOX_SAID 1.5 s after each end of speech, so the box's "Writing…" can be read. `cards`, no press
 # and no Google account: one task due 11 to 12 minutes after the scenario is written (`due_at`),
 # whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
-# two minutes, since its panel stays open about a minute. `idle` is `chat` with no thread and a
-# quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Every start scripts the two add_tasks
-# calls of #1027.
+# two minutes, since its panel stays open about a minute. #1333's `historyoff`, no press of its own and no
+# Google account: history is off over a store of failed dictations (start_app). #1429's `rebuild`, no
+# timed press: its second launch is over old stores (start_app). `idle` is `chat`
+# with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
+# slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
+# app again on the same folder. Spec 507's `deep`, no press: the small stand-in for Claude Code
+# (fake_agent, built beside the app) in deep/agent, an invented project in deep/project, and Gmail
+# saving without asking. `deepred`, no press: the same with the invented mails, project and agent of
+# the red team (rig/deep/attacks.json). Every start scripts the two add_tasks calls of #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -161,6 +174,10 @@ scenario() {
   fi
   # Spec 1037 AC-10: a command stage 1 cannot decide, said with the name.
   if [ "$1" = auto ]; then said="Hyper, pasa lo del seguro del coche al lunes"; fi
+  # Spec 1291 AC-11: an edit of the words selected, whose answer is the start's reply.
+  if [ "$1" = giveway ]; then said="Hyper, make this shorter"; fi
+  # #1567: four commands over the same selected text; the last one's words come after the list.
+  if [ "$1" = selected ]; then said="Hyper, add a task to $SELECTED_THIS"; fi
   if [ "$1" = languages ]; then
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
@@ -174,11 +191,17 @@ scenario() {
     delay=1500
   fi
   mkdir -p "$dir"
+  if [ "$1" = deep ] || [ "$1" = deepred ]; then deep_folders "$dir" "$(dirname "$binary")"; fi
+  if [ "$1" = deepred ]; then
+    red_folders "$dir"
+    red_seed "$root/rig/google/two-threads.toml" > "$dir/seed.toml"
+  fi
   {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
+    if [ "$1" = stall ]; then printf 'hide_hyper = true\nmax_length_s = 18\n'; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
     # `tabturn`'s starts 2 to 3 minutes from now: its panel is closed across the turn, so it needs
@@ -192,11 +215,17 @@ scenario() {
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
+    if [ "$1" = giveway ]; then echo 'selection = "Thank you for the kind invitation, Thursday at one works well for me."'; fi
+    if [ "$1" = selected ]; then echo "selection = \"$SELECTED_TEXT\""; fi
     echo "[speech]"
     echo "transcript = \"$said\""
     if [ "$1" = dictations ]; then
       printf 'transcripts = ["the lighthouse keeper waved", "%s"]\n' \
         "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
+    fi
+    if [ "$1" = selected ]; then
+      printf 'transcripts = ["Hyper, add a task to %s", "Hyper, add a task to %s", "Hyper, add a task to %s"]\n' \
+        "$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_LOST"
     fi
     echo "delay_ms = $delay"
     if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
@@ -244,9 +273,35 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Issue 1361: the three done cards.
+    printf "[[commands]]\nwhen = \"feed the cat\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"feed the cat"}]}'
+    printf "[[commands]]\nwhen = \"water the plants\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"water the plants"}]}'
+    printf "[[commands]]\nwhen = \"buy the stamps\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"buy the stamps"}]}'
     # #1345: the first day and due time a task gets, for the undo on the Commands page.
     printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
       '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
+    # Spec 1291 AC-17 (`cards`): a due time given to a put-off to-do, today on whichever whole hour
+    # the test's clock has ahead, or past the Monday it is put off to.
+    if [ "$1" = cards ]; then
+      for hour in $(seq -w 0 23); do
+        printf "[[commands]]\nwhen = \"library card, due today at %s:00\"\ntool = \"update_task\"\narguments = '%s'\n" \
+          "$hour" "{\"task\":\"the library card\",\"due\":\"today at $hour:00\"}"
+      done
+      printf "[[commands]]\nwhen = \"the garden tools\"\ntool = \"update_task\"\narguments = '%s'\n" \
+        '{"task":"the garden tools","due":"in two weeks at 17:00"}'
+    fi
+    # #1567: what the commands stand-in answers to the four commands; the lost one it takes for
+    # dictation, which is the "Didn't understand" card.
+    if [ "$1" = selected ]; then
+      for title in "$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_THIS"; do
+        printf "[[commands]]\nwhen = \"%s\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+          "$title" "{\"tasks\":[{\"title\":\"$title\"}]}"
+      done
+      printf "[[commands]]\nwhen = \"%s\"\ntool = \"just_dictation\"\narguments = '{}'\n" "$SELECTED_LOST"
+    fi
     # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
     if [ "$1" = auto ]; then
       printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"
@@ -278,20 +333,26 @@ scenario() {
       printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s or
-    # `cards`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ]; then
+    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
+    # `cards`', `historyoff`'s, `rebuild`'s (a mail would add to-dos to its store), `size`'s or
+    # `update`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != size ] && [ "$1" != update ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
+      deepred) echo "seed = \"$dir/seed.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
-    printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
-    if [ "$1" != main ]; then
+    # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own.
+    case "$1" in
+      giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
+      *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
+    esac
+    if [ "$1" != main ] && [ "$1" != deep ] && [ "$1" != deepred ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi
     # Spec 1049 AC-7: `work`'s calendar waits for an OK; `rig`'s is read as usual.
@@ -302,6 +363,8 @@ scenario() {
     esac
     if [ "$1" = slow ]; then
       printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
+      # Spec 1291 AC-6: a calendar sync that takes longer than an alert may (10 s).
+      printf '[[google.scripts]]\ntool = "list_events"\ndelay_ms = 25000\n'
     fi
     if [ "$1" = grant ]; then
       printf '[[google.scripts]]\nsign_in = "grant_only"\nscopes = ["%s", "%s", "%s", "%s"]\n' \
@@ -327,6 +390,9 @@ start_app() {
   if [ "$1" = main ]; then data_dir="$work/data"; else data_dir="$work/$1/data"; fi
   if [ "$1" = main ]; then draft_words=$cleaned; else draft_words=$reply; fi
   started=$1
+  # Its clock is the Mac's again (/rig/clock).
+  # shellcheck disable=SC2034 # read by the lib's alert_now
+  alert_ahead=0
   say "#   start: $1"
   launch "$file" || return 1
   # Spec 1037, AC-6c: `auto`'s first launch writes the rig's config; it is made Automatic
@@ -337,22 +403,42 @@ start_app() {
     automatic_config "$data_dir/config.toml" || { say "#   no cleanup stand-in in $data_dir/config.toml"; return 1; }
     launch "$file" || return 1
   fi
+  # #1429: `rebuild` starts again over files with to-dos and words that HyperMe removed before the fix.
+  if [ "$1" = rebuild ]; then
+    until_n 30 to_dos_store_open || { say "#   no empty store of to-dos in $data_dir"; return 1; }
+    keep_keychain "$1"
+    stop
+    old_stores_seeded "$data_dir" || { say "#   the old stores were not seeded in $data_dir"; return 1; }
+    launch "$file" || return 1
+  fi
+  # #1333: `historyoff` starts again with history off, over a store of failed dictations.
+  if [ "$1" = historyoff ]; then
+    until_n 30 history_store_open || { say "#   no empty history store in $data_dir"; return 1; }
+    keep_keychain "$1"
+    stop
+    history_off_seeded "$data_dir" || { say "#   the failed dictations were not seeded in $data_dir"; return 1; }
+    launch "$file" || return 1
+  fi
 }
 # launch <scenario>: starts the app under it and opens the driver's session.
 launch() {
   # No walkthrough when the app is opened again: the runner grants no permission (#1028).
-  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
+  # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, in
+  # `websheet` and while a test sets `web_panel`.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
-  # `websheet` keeps the web sheet: the switch is on only when it is exactly 1.
-  local native=1 idle_ms idle_env=()
-  if [ "$started" = websheet ]; then native=""; fi
+  local idle_ms idle_env=() hold_ms
+  unset HYPERME_NATIVE_PANEL
+  if [ "$started" = websheet ] || [ "${web_panel:-}" = 1 ]; then export HYPERME_NATIVE_PANEL=0; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
   if [ -n "$idle_ms" ]; then idle_env=("HYPERME_RIG_SHEET_IDLE_MS=$idle_ms"); fi
+  # #1429: the `rebuild` start's rebuild is made long.
+  hold_ms=$(rebuild_hold_ms_of "$started")
+  if [ -n "$hold_ms" ]; then idle_env+=("HYPERME_RIG_REBUILD_HOLD_MS=$hold_ms"); fi
   # #1301: stand-ins for the tools the app starts, none of which may run.
   other_tools "$work/other-tools" "$work/other-tools.txt"
-  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   driver_up || return 1
   baseline=$(windows)

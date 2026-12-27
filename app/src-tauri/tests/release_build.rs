@@ -285,3 +285,135 @@ fn no_replay_in_a_workspace_build() {
         );
     }
 }
+
+/// Spec 507 AC-50 (R-37): the privacy test's log does not reach the threads that read the agent,
+/// so what they run writes no line at all.
+#[test]
+fn what_reads_the_agent_logs_nothing() {
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/hyperme-core/src/deep");
+    let mut names: Vec<String> = std::fs::read_dir(core)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            format!("crates/hyperme-core/src/deep/{name}")
+        })
+        .collect();
+    assert!(names.len() > 3, "{names:?}");
+    names.extend(
+        ["agent.rs", "agent/group.rs", "whole_file.rs"]
+            .map(|name| format!("crates/hyperme-platform/src/{name}")),
+    );
+    for name in names {
+        let text = read(&name);
+        for call in ["tracing", "log::", "println!", "print!(", "dbg!"] {
+            assert!(!text.contains(call), "{call} in {name}");
+        }
+    }
+}
+
+/// Spec 507 AC-9 (R-12): a deep task's program runs in one place of the app, after the record of
+/// the contract check was read, and nothing in the app writes that record or steps round it.
+#[test]
+fn a_deep_task_has_no_way_round_the_record() {
+    let mut sources = Vec::new();
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+                sources.push((name, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    let with = |words: &str| -> Vec<&str> {
+        let found = sources.iter().filter(|(_, text)| text.contains(words));
+        found.map(|(name, _)| name.as_str()).collect()
+    };
+    assert_eq!(with("agent::drive("), ["app.rs"]);
+    assert_eq!(with("Checked::version_of("), ["app.rs"]);
+    assert!(with("Checked::of(").is_empty() && with("Checked {").is_empty());
+
+    let run = read("app/src-tauri/src/deep_draft/app.rs");
+    assert_eq!(run.matches("agent::drive(").count(), 1);
+    // The program that starts is what `look` found with a record, and nothing else.
+    assert_eq!(run.matches("Ready::Yes(sign_in), Some(").count(), 1);
+    assert_eq!(run.matches("Some((program, version))").count(), 1);
+    assert_eq!(run.matches("Checked::version_of(").count(), 2);
+    // `look` is asked for the start card and by `as_checked`, which looks again after the read.
+    assert_eq!(run.matches("look(").count(), 3);
+    // The mail is read inside it, for the project the card told, and nothing else finds a program.
+    assert_eq!(run.matches("as_checked(").count(), 1);
+    let checked = "((program, version), (policy, mut mcp_config, schema, connector, read, today)) =\n        \
+                   as_checked(&record, &account, given, project, told, gather).await?;";
+    assert!(run.contains(checked));
+    assert_eq!(run.matches("find_program(").count(), 1);
+    // A quit drops nothing, so it ends the run itself. A restart goes through Exit too (#1465).
+    let main = read("app/src-tauri/src/main.rs");
+    let exit = main.split_once("RunEvent::Exit =>").unwrap().1;
+    assert!(exit[..120].contains("deep_draft::quit("));
+    // Before the clipboard goes back, which can wait for another app.
+    assert!(exit.find("deep_draft::quit(") < exit.find("put_back_now("));
+    assert!(!run.contains("feature =") && !run.contains("cfg!("));
+    for (at, _) in run.match_indices("env::var(") {
+        let rest = &run[at..];
+        assert!(
+            rest.starts_with("env::var(\"USER\")") || rest.starts_with("env::var(\"LANG\")"),
+            "{}",
+            &rest[..40]
+        );
+    }
+}
+
+/// Spec 1291, slice 1a: neither the clock a test moves nor the failing task store is in a release.
+/// Everything they add outside the app's `rig` module, which only the `rig` feature compiles, sits
+/// under that feature line by line, and without it the app's clock is `MacClock` itself. The binary
+/// half is scripts/release-symbols.sh.
+#[test]
+fn no_moved_clock_or_failing_store_in_a_release() {
+    const RIG: &str = "#[cfg(feature = \"rig\")]";
+    // The attribute right above the line holding `what`, comments and other attributes skipped.
+    let gate = |file: &str, what: &str| {
+        let text = read(file);
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let found: Vec<usize> = (0..lines.len())
+            .filter(|&i| !lines[i].starts_with("//") && lines[i].contains(what))
+            .collect();
+        assert!(!found.is_empty(), "{file} no longer has {what:?}");
+        for i in found {
+            let above = lines[..i]
+                .iter()
+                .rev()
+                .take_while(|l| l.starts_with("#[") || l.starts_with("//"))
+                .any(|l| *l == RIG);
+            assert!(above, "{file}:{}: {what:?} is not under {RIG}", i + 1);
+        }
+    };
+    let store = "crates/hyperme-platform/src/task_store.rs";
+    gate(store, "fails: std::sync::atomic::AtomicBool");
+    gate(store, "static RIG_BROKEN");
+    gate(store, "pub fn rig_fail_calls");
+    gate(store, "if self.fails.load");
+    gate(
+        "crates/hyperme-platform/src/presence.rs",
+        "pub fn rig_post_wake",
+    );
+    gate("app/src-tauri/src/tasks/mod.rs", "RigClock");
+    let tasks = read("app/src-tauri/src/tasks/mod.rs");
+    assert!(
+        tasks.contains(
+            "#[cfg(not(feature = \"rig\"))]\n\
+             pub(crate) use hyperme_platform::presence::MacClock as AppClock;"
+        ),
+        "a release's clock is no longer MacClock itself"
+    );
+    assert!(
+        read("app/src-tauri/src/main.rs")
+            .contains("#[cfg(all(target_os = \"macos\", feature = \"rig\"))]\nmod rig;"),
+        "the rig module is no longer compiled only with the rig feature"
+    );
+}

@@ -6,9 +6,131 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Esc after you release the key can be undone: for 3 seconds the pill says "Cancelled · Undo", and a
+  click brings the dictation back. If you don't click, it stays in History as cancelled, and Retry
+  there gives you the words (#1486).
+
+### Changed
+
+- A to-do with a time now alerts twice: ten minutes before, as until now, and again at its time if you
+  did not answer the first alert. A to-do you set with less than ten minutes left alerts at its time; it
+  used to say nothing. If the Mac was asleep or HyperMe was closed at that time, the alert comes when it
+  is back. An alert stays for a minute, and if you are away it waits and its minute starts when you come
+  back; then only the mark on Hyper stays. A to-do you finish, drop or move takes its alert with it
+  (#1291).
+- **Later** on an alert now asks when: in 30 minutes, 1 hour or 3 hours, tomorrow, Monday, or a day and
+  time you pick. **Remind me later** offers the same for a to-do in Today, where it takes the place of
+  Tomorrow, and in the quick panel (#1291).
+- The card that says what Hyper did, with Undo, stays for 10 seconds, and longer while the pointer is on
+  it (#1361).
+- If the Mac was asleep when a meeting was about to start, its alert now comes when the Mac wakes,
+  until the meeting ends, and says when it started. It used to be lost once the meeting had begun
+  (#1291).
+- The calendar is easier to read: each event is solid, in one of two colours by account, with white
+  text; titles wrap where there is room, today's past events are pale, and in a wide window the hours
+  start higher up. Events of earlier days keep their colour (#1363).
+- In the calendar's Week view, an all-day event of several days is one bar across its days, not a block
+  repeated in each (#1378).
+- An account's page in Settings → Connectors is in groups: Account, Permissions, Calendar or Tickets,
+  and Tools (#1362).
+- Green, red and orange status text in Settings has more contrast, so it is easier to read (#1362).
+- Hyper stops moving while the Mac sleeps, is locked or has its display off (#1276).
+- In History's details, Space plays the recording when the player has the focus; ⌥Space is now
+  only for the quick panel (#1493).
+
 ### Fixed
 
+- Words that HyperMe removes from its files are now overwritten; they could still be read there. This
+  covers a dictionary word you remove, a to-do you take back with Undo, the old title of one you
+  rename, and the copies of your calendar and mail that HyperMe replaces or that go when you disconnect
+  an account. What was removed before goes too, usually about a minute after the first start. Some
+  words stay: a to-do you finish or drop keeps its words in the file; a word HyperMe learned by itself
+  and you removed, or a suggestion you dismissed, stays in the list of words not to learn again; and in
+  rare cases a copy stays until its space is used again (#1429, #1438, #1442).
+- With a proxy set in the environment (`HTTP_PROXY`), text for a model or a connector on this Mac went
+  to the proxy first. It now goes straight to the server on this Mac; signing in to such a connector
+  still uses the proxy (#1407, #1452).
+- A server that is slow to answer no longer holds back your alerts and the morning card. After five
+  minutes HyperMe gives up on that update and goes on (#1291).
+- A connected account said "Works" in green when one of its tools, set to Off or Ask before, had
+  stopped its mail, calendar or issues. It now says so in orange, such as "Mail is not updating", with
+  the reason beside that tool (#1362).
+- With History open and empty, a new dictation shows at once (#1347).
+- A search typed in History while the list was still loading could leave it blank; it is now always
+  done (#1455).
+- ⌥Space opens and closes the quick panel without typing a space, or replacing the text you had
+  selected, in the app you are working in; it now opens the panel from a password field too (#1493).
+- Copy on the card of an edited text keeps that text on the clipboard, even while another voice edit
+  is starting (#1565).
+- A voice command sends the text you have selected only when your words refer to it, such as "this",
+  "this paragraph" or "lo seleccionado". If they might mean it, it stays on your Mac and the card
+  says so. A ticket's or an event's preview and "Didn't understand" then offer "Include the selected
+  text" (⇧↵), which runs the command again with it. An edit still sends it, and so do words over a
+  selection that Hyper takes as an edit because no command fits (#1567).
+- While HyperMe pastes a dictation, your iPhone and your other Macs are no longer offered it. What
+  you copy still reaches them, also when HyperMe copies the words instead of pasting them (#1467).
+- A password you copied is no longer offered to your iPhone and your other Macs after a dictation, if
+  the app you copied it from marks it as private. Some password managers mark all you copy (#1473).
+
+### Known limits
+
+- With History off, a dictation cancelled while a card or the quick panel is open cannot be undone
+  (#1616).
+- A deep task checks each web search and address for keys and refuses the ones it recognises, but it
+  can miss some, above all a key that is short, has no known format or is written in an unusual way, so
+  a key it comes across could still leave in an address or a search.
+
+## [0.3.5] - 2026-12-25
+
+The quick panel is a native Mac panel: it moves with Hyper, changes size and keeps it. A busy app now
+has 2 seconds to take a dictation, and History no longer jumps when you scroll up fast.
+
+### Changed
+
+- The quick panel (a click on Hyper, or ⌥Space) is a native Mac panel. It stays open and moves with
+  Hyper when you drag it, and changes size from its corner. Today and Waiting are now one tab, To do,
+  so there are three: To do (⌘1), Chat (⌘2) and Dictations (⌘3). To do shows at most ten rows; the
+  rest are in Home. Hyper stays where you left it. For this version only, the old panel is still
+  there: quit HyperMe, then run `open --env HYPERME_NATIVE_PANEL=0 -a HyperMe`. It lasts until you
+  quit HyperMe and open it as usual (#1049).
+- After a dictation, what you had copied before comes back after 2 seconds; it was half a second.
+  Until then, ⌘V pastes the dictation again. Something you copy yourself in those seconds stays
+  (#1390).
+- HyperMe now says it needs macOS 14.2 or later. It said macOS 13, but the program already used
+  parts of macOS that older systems don't have, so there it should not have opened (#1477).
+
+### Fixed
+
+- A dictation could be missing from an app that was busy when it was pasted: the app read the
+  clipboard after your earlier copy was already back. An app that stays busy for more than 2 seconds
+  can still miss it; with history on, the words are in History (#1390, #1412).
+- When the network got stuck during a dictation, letting go of the key or pressing Esc could do
+  nothing until it came back, and after a long wait part of what you had said could be missing
+  without a warning. Now the microphone stops at once. If the network is back within about ten
+  seconds, what you said is pasted as usual. If it is stuck for longer, you can go on talking; after
+  you let go, your fallback speech provider answers if you set one. If not, the dictation ends,
+  sometimes after a wait, as "Connection lost · Retry", with all its sound kept for Retry (for 24
+  hours if history is off) (#1481).
+- With Hyper hidden, the first dictation after a start often ended as "Copied" instead of being
+  pasted (#1266).
+- A click or a key right after a key that closed a card or the quick panel, such as Esc, could get
+  lost, and the mouse button could stay pressed (#1559).
+- A fast flick up through History no longer makes the rows jump and come back (#1273).
+- With history turned off, History loads the failed dictations 50 at a time as you scroll, not all
+  of them at once (#1333).
+- Undo on the Commands page takes away a to-do's first due time, day or note again; it used to stay
+  (#1345).
+- Settings > Privacy now says what a command or a question to Hyper sends, and to which provider or
+  account. It said selected text goes only when you say "this"; it goes with any command, when the
+  app in front says what is selected. What HyperMe sends has not changed (#1567).
 - HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).
+
+### Known issues
+
+- Opening the quick panel with ⌥Space also types a space into the app in front, as in 0.3.4. A click
+  on Hyper does not (#1493).
 
 ## [0.3.4] - 2026-12-23
 
@@ -330,9 +452,7 @@ Mail, the calendar page and Linear are in the code but stay off: they ship with 
   a dictation can be cut, so a "Hyper" command may be typed as text instead of run. A wired or
   built-in microphone is not affected. The fix comes in the next version (#645).
 - This build is not notarised by Apple. The first time you open it, macOS blocks it: open it once
-  from System Settings → Privacy & Security → **Open Anyway**, or run
-  `xattr -dr com.apple.quarantine /Applications/HyperMe.app` (with your own path if you put it
-  elsewhere). If you update from 0.1 with
+  from System Settings → Privacy & Security → **Open Anyway**. If you update from 0.1 with
   **Check for updates…**, this step is not needed, but macOS asks once for your login password so
   the new build can read HyperMe's provider keys.
 

@@ -1,6 +1,6 @@
 //! Presence and the clock on macOS (specs/92-daily-tasks, design.md, "Presence on macOS"):
-//! system notifications turned into the scheduler's [`PresenceEvent`]s, the seconds since the
-//! last input, and a [`Clock`] on the wall clock in the Mac's current zone.
+//! system notifications turned into [`PresenceEvent`]s for the scheduler and for Hyper (specs/1276-hyper-moves,
+//! section 5), whether the screen is locked or the displays asleep now, the seconds since the last input, and a [`Clock`] on the wall clock in the Mac's current zone.
 //!
 //! The notification names were checked against the macOS 26 SDK headers on 26 November 2026:
 //! `NSWorkspaceDidWakeNotification` and `NSWorkspaceWillSleepNotification` (NSWorkspace.h,
@@ -28,8 +28,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSWorkspace,
-    NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspaceScreensDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
@@ -54,6 +54,38 @@ mod ffi {
     }
 }
 
+/// Whether the screen is locked now. The key is not documented, as the lock notifications above;
+/// without it the answer is no.
+pub fn screen_locked() -> bool {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::string::CFString;
+
+    #[allow(unsafe_code)]
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        safe fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+    }
+    let session = CGSessionCopyCurrentDictionary();
+    if session.is_null() {
+        return false;
+    }
+    // SAFETY: a dictionary we own (Copy), with string keys.
+    #[allow(unsafe_code)]
+    let session: CFDictionary<CFString, CFType> =
+        unsafe { CFDictionary::wrap_under_create_rule(session) };
+    session
+        .find(CFString::from_static_string("CGSSessionScreenIsLocked"))
+        .and_then(|locked| locked.downcast::<CFBoolean>())
+        .is_some_and(bool::from)
+}
+
+/// Whether the main display is asleep now; also yes with no display at all.
+pub fn displays_asleep() -> bool {
+    core_graphics::display::CGDisplay::main().is_asleep()
+}
+
 /// `kCGEventSourceStateCombinedSessionState`.
 const COMBINED_SESSION_STATE: i32 = 0;
 /// `kCGAnyInputEventType`.
@@ -68,6 +100,22 @@ pub fn seconds_since_input() -> u64 {
         seconds as u64
     } else {
         0
+    }
+}
+
+/// How long ago the user last touched the Mac, and how long ago with a key: a counter, as
+/// [`seconds_since_input`] (specs/1291-alerts, R-13).
+pub fn last_input() -> hyperme_core::alerts::Input {
+    // `kCGEventKeyDown`.
+    const KEY_DOWN: u32 = 10;
+    let since = |event| {
+        let seconds = ffi::CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, event);
+        // Over a year, or no number: as long as it gets.
+        Duration::try_from_secs_f64(seconds.clamp(0.0, 4e7)).unwrap_or(Duration::MAX)
+    };
+    hyperme_core::alerts::Input {
+        any: since(ANY_INPUT_EVENT),
+        key: since(KEY_DOWN),
     }
 }
 
@@ -101,7 +149,7 @@ extern "C-unwind" fn power_sources_changed(context: *mut c_void) {
     check_power(&context.watch, &context.tx);
 }
 
-/// The scheduler's presence events from macOS.
+/// The presence events from macOS.
 #[derive(Debug)]
 pub struct MacPresence {
     events: mpsc::UnboundedReceiver<PresenceEvent>,
@@ -149,6 +197,8 @@ impl MacPresence {
     /// Starts observing. The first event is always `Launched` (R-15).
     pub fn start() -> (MacPresence, Observers) {
         let (tx, events) = mpsc::unbounded_channel();
+        #[cfg(feature = "rig")]
+        let _ = RIG_EVENTS.set(tx.clone());
         let _ = tx.send(PresenceEvent::Launched);
         let mut observers = Observers {
             tokens: Vec::new(),
@@ -167,10 +217,12 @@ impl MacPresence {
 
         // SAFETY: these are Foundation and AppKit's own constant strings.
         #[allow(unsafe_code)]
-        let (wake, sleep, clock, zone, power) = unsafe {
+        let (wake, sleep, displays_off, displays_on, clock, zone, power) = unsafe {
             (
                 NSWorkspaceDidWakeNotification,
                 NSWorkspaceWillSleepNotification,
+                NSWorkspaceScreensDidSleepNotification,
+                NSWorkspaceScreensDidWakeNotification,
                 NSSystemClockDidChangeNotification,
                 NSSystemTimeZoneDidChangeNotification,
                 NSProcessInfoPowerStateDidChangeNotification,
@@ -196,6 +248,20 @@ impl MacPresence {
             sleep,
             &tx,
             fixed(PresenceEvent::Asleep),
+        );
+        observe(
+            &mut observers,
+            &workspace,
+            displays_off,
+            &tx,
+            fixed(PresenceEvent::DisplaysOff),
+        );
+        observe(
+            &mut observers,
+            &workspace,
+            displays_on,
+            &tx,
+            fixed(PresenceEvent::DisplaysOn),
         );
         observe(
             &mut observers,
@@ -234,6 +300,11 @@ impl MacPresence {
             tx: tx.clone(),
         });
         (MacPresence { events }, observers)
+    }
+
+    /// The same events, passed on by whoever read them first: one stream serves the scheduler and Hyper.
+    pub fn relayed(events: mpsc::UnboundedReceiver<PresenceEvent>) -> MacPresence {
+        MacPresence { events }
     }
 
     /// The next event if one is waiting, without blocking.
@@ -334,25 +405,55 @@ impl Presence for MacPresence {
     }
 }
 
-/// Posts the clock-change and zone-change notifications to this process's own default center,
+/// Posts the clock-change, zone-change and displays notifications to this process's own centers,
 /// for the probe's self-test. Nothing outside the process sees them.
 pub fn post_local_test_notifications() {
     let center = NSNotificationCenter::defaultCenter();
-    // SAFETY: Foundation's own constant strings.
+    let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: Foundation and AppKit's own constant strings.
     #[allow(unsafe_code)]
-    let names = unsafe {
+    let posts = unsafe {
         [
-            NSSystemClockDidChangeNotification,
-            NSSystemTimeZoneDidChangeNotification,
+            (&center, NSSystemClockDidChangeNotification),
+            (&center, NSSystemTimeZoneDidChangeNotification),
+            (&workspace, NSWorkspaceScreensDidSleepNotification),
+            (&workspace, NSWorkspaceScreensDidWakeNotification),
         ]
     };
-    for name in names {
+    for (center, name) in posts {
         // SAFETY: no object and no user info.
         #[allow(unsafe_code)]
         unsafe {
             center.postNotificationName_object(name, None);
         }
     }
+}
+
+/// Posts "the Mac woke" to this process's own workspace center, so it takes the way of a real one
+/// to everything that observes it, the one presence stream among them. Call it on the main thread
+/// (`POST /rig/clock/<ms>`, spec 1291 slice 1a; a rig build only).
+#[cfg(feature = "rig")]
+pub fn rig_post_wake() {
+    // SAFETY: AppKit's own constant string; no object and no user info.
+    #[allow(unsafe_code)]
+    unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .postNotificationName_object(NSWorkspaceDidWakeNotification, None);
+    }
+}
+
+/// The presence stream's sender, for [`rig_event`].
+#[cfg(feature = "rig")]
+static RIG_EVENTS: std::sync::OnceLock<mpsc::UnboundedSender<PresenceEvent>> =
+    std::sync::OnceLock::new();
+
+/// Puts `event` on the one presence stream as if macOS had sent it: a lock is a notification every
+/// app on the Mac hears, so a test never posts a real one (`POST /rig/presence/<event>`, spec 1291
+/// slice 2c). Returns whether the stream was there.
+#[cfg(feature = "rig")]
+pub fn rig_event(event: PresenceEvent) -> bool {
+    RIG_EVENTS.get().is_some_and(|tx| tx.send(event).is_ok())
 }
 
 /// Runs the current thread's run loop for `duration`, so notifications on the main queue are

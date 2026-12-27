@@ -5,8 +5,8 @@
 //!     cargo run -p hyperme-platform --example presence_probe -- 60
 //!
 //! The argument is how many seconds to listen (default 30). With `--self-test` it also posts
-//! the clock-change and zone-change notifications inside this process only (the default
-//! center is per process, so nothing else on the Mac sees them), to check the observers and
+//! the clock-change, zone-change and displays notifications inside this process only (those
+//! centers are per process, so nothing else on the Mac sees them), to check the observers and
 //! the main-queue delivery.
 
 #[cfg(target_os = "macos")]

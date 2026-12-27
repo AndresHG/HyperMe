@@ -1,13 +1,15 @@
 <script lang="ts">
   // Today (#92): tasks on the left in Things' style, the schedule on the right. Rolled over too
   // often, a task asks once below the list (R-14); tasks waiting on another sit under it (R-10).
-  // Later (#531) lists the open tasks dated after today, by day, folded past a few rows.
+  // Below a thin line sit the to-dos that are not for now, put off or planned for a later day, the
+  // next to come back first (specs/1291-alerts, R-30 to R-32), folded past a few rows.
   import { commands, type CloseOfferView, type TaskAction, type TodayPage } from '../lib/ipc';
   import MeetingLine from '../lib/pieces/MeetingLine.svelte';
   import TaskRow from '../lib/pieces/TaskRow.svelte';
+  import { rowAct, saysWhy, toPutBack } from '../lib/remind';
   import Button from '../lib/ui/Button.svelte';
 
-  /** Later's rows shown while it is folded (#531 AC-5). */
+  /** The rows shown below the line while it is folded (R-32). */
   const LATER_ROWS = 3;
 
   let page = $state<TodayPage | null>(null);
@@ -31,18 +33,28 @@
     }
   }
 
+  /** Runs a row's action and reads the day again; returns why it was refused, if it was. */
   async function act(id: number, action: TaskAction, value: string | null = null) {
+    let refused = '';
     try {
-      const asked = await commands.tasksAct(id, action, value);
+      const asked = await rowAct(id, action, value);
       if (asked) {
         if (offer) commands.tasksCloseAtSource(offer.task, false).catch(() => {});
         offer = asked;
         closed = '';
       }
     } catch (e) {
-      error = String(e);
+      refused = String(e);
+      if (!saysWhy(action)) error = refused;
     }
     await load();
+    return refused;
+  }
+
+  // ⌘Z puts back as it was the last to-do put off or brought back (R-23).
+  function onkeydown(e: KeyboardEvent) {
+    const id = toPutBack(e);
+    if (id !== undefined) act(id, 'put_back');
   }
 
   // Spec 381 R-5, R-9: Reply opens that thread in Gmail in the browser; nothing else.
@@ -118,21 +130,12 @@
   }
 
   const left = $derived(page?.lines.length ?? 0);
-  const laterCount = $derived(page?.later.reduce((n, d) => n + d.lines.length, 0) ?? 0);
-  // Folded, the first rows across the days; a day with no row left is not shown.
-  const laterShown = $derived.by(() => {
-    let room = laterOpen ? Infinity : LATER_ROWS;
-    return (page?.later ?? [])
-      .map((d) => {
-        const lines = d.lines.slice(0, room);
-        room -= lines.length;
-        return { ...d, lines };
-      })
-      .filter((d) => d.lines.length);
-  });
+  const later = $derived(page?.later ?? []);
   const next = $derived(page?.meetings.find((m) => m.now) ?? page?.meetings.find((m) => !m.past));
 
 </script>
+
+<svelte:window {onkeydown} />
 
 <div id="today-root">
   {#if failed}
@@ -178,6 +181,18 @@
             <button onclick={() => act(line.id, 'drop')}>Drop</button>
           </div>
         {/each}
+        {#if later.length}
+          <div class="later" id="later" role="group" aria-label="Not for now">
+            <div class="tasks">
+              {#each laterOpen ? later : later.slice(0, LATER_ROWS) as line (line.id)}<TaskRow {line} act={(action, value) => act(line.id, action, value)} open={() => openIssue(line.id)} />{/each}
+            </div>
+            {#if later.length > LATER_ROWS}
+              <Button variant="borderless" size="small" aria-expanded={laterOpen} onclick={() => (laterOpen = !laterOpen)}>
+                {laterOpen ? 'Show less' : `Show ${later.length - LATER_ROWS} more`}
+              </Button>
+            {/if}
+          </div>
+        {/if}
         {#if page.waiting.length}
           <div class="waiting">
             <h2>Waiting on · {page.waiting.length}</h2>
@@ -188,22 +203,6 @@
                 <span class="tag">after {w.on}</span>
               </div>
             {/each}
-          </div>
-        {/if}
-        {#if laterCount}
-          <div class="later" id="later">
-            <h2>Later · {laterCount}</h2>
-            {#each laterShown as d (d.day)}
-              <h3>{d.label}</h3>
-              <div class="tasks">
-                {#each d.lines as line (line.id)}<TaskRow {line} actions={['done', 'rename', 'drop']} act={(action, value) => act(line.id, action, value)} open={() => openIssue(line.id)} />{/each}
-              </div>
-            {/each}
-            {#if laterCount > LATER_ROWS}
-              <Button variant="borderless" size="small" aria-expanded={laterOpen} onclick={() => (laterOpen = !laterOpen)}>
-                {laterOpen ? 'Show less' : `Show ${laterCount - LATER_ROWS} more`}
-              </Button>
-            {/if}
           </div>
         {/if}
       </div>
@@ -242,9 +241,7 @@
   .waiting h2 { margin-left: var(--space-2); }
   .wait { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); color: var(--color-label-secondary); }
   .wait .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .later { margin-top: var(--space-6); }
-  .later h2 { margin-left: var(--space-2); }
-  .later h3 { margin: var(--space-3) var(--space-2) var(--space-1); font-size: var(--text-callout); font-weight: var(--weight-semibold); color: var(--color-label-secondary); }
+  .later { margin-top: var(--space-3); padding-top: var(--space-3); border-top: var(--border-width) solid var(--color-separator); }
   .later :global(.button) { margin: var(--space-1) 0 0 var(--space-1); }
   .meets { display: flex; flex-direction: column; gap: var(--space-2); }
   .quiet { color: var(--color-label-secondary); padding: var(--space-2) var(--space-3); }

@@ -141,7 +141,7 @@ pub mod macos {
         }
 
         /// The panel is the key window now, or becomes it at the drop of a drag of Hyper (false while it
-        /// is closed).
+        /// is closed, but not while it fades out still key).
         pub fn is_key(&self) -> bool {
             // SAFETY: main thread.
             unsafe { hm_panel_is_key() }
