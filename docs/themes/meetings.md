@@ -124,7 +124,8 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   may still change (`AppleReader::live`). The recorder only leaves what it shows in a channel and waits for nothing. The words are in memory alone and
   go when the meeting closes; the text after the call is read from the sound as before, once these readings are gone. The made-up reader says its
   live words in another way (`FakeReader::live`), so an e2e finds any that was kept. What it costs is measured by hand, from files, with
-  `examples/live_text.rs`.
+  `examples/live_text.rs`. Its `words` check, also by hand and from files, is the only one with Apple's own words: opened late, each side's opening
+  shows on that side. No machine sees them in the real window, nor a dictation while it catches up ([1629](https://github.com/AndresHG/HyperMe/issues/1629)).
 - `crates/hyperme-platform/src/meeting_loop.rs`: the recorder's thread and its `Inbox`, where everybody gives it what happened. The order at launch
   is `meeting_files::launch`: it alone gives the files to record with, after closing what the last run left open.
 - `crates/hyperme-platform/src/meeting_capture.rs` (macOS in `meeting_capture/macos.rs`): the real streams. One thread owns each stream and

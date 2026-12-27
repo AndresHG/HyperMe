@@ -1,0 +1,83 @@
+//! AC-30 (spec 1293): the rule of `examples/live_text.rs words`, which is run by hand on a Mac with
+//! Apple's recognizer, is red when it must be.
+
+#[path = "../examples/live_text/words.rs"]
+mod words;
+
+use words::{CALLS, Call, fault};
+
+fn shown(call: &Call) -> [String; 2] {
+    call.opening.map(str::to_owned)
+}
+
+#[test]
+fn both_languages_are_tried_with_a_voice_for_each_side() {
+    assert_eq!(
+        CALLS.each_ref().map(|call| call.language),
+        ["es-ES", "en-US"]
+    );
+    assert!(CALLS.iter().all(|call| call.voices[0] != call.voices[1]));
+}
+
+#[test]
+fn an_opening_on_its_own_side_passes_with_small_differences() {
+    for call in &CALLS {
+        assert_eq!(fault(call, &shown(call)), None);
+        // No marks, no capitals, and three words of about twenty heard wrong on each side.
+        let near = shown(call).map(|text| {
+            let text = text.to_lowercase().replace(['.', ','], "");
+            let mut all: Vec<&str> = text.split(' ').collect();
+            for n in [6, 10, 14] {
+                all[n] = "otra";
+            }
+            all.join(" ")
+        });
+        assert_eq!(fault(call, &near), None);
+    }
+}
+
+#[test]
+fn the_sides_swapped_are_red() {
+    for call in &CALLS {
+        let [me, them] = shown(call);
+        let why = fault(call, &[them, me]).unwrap();
+        assert!(why.contains("Me: ") && why.contains("Them: "), "{why}");
+    }
+}
+
+#[test]
+fn a_side_without_its_opening_is_red() {
+    for call in &CALLS {
+        let [me, them] = shown(call);
+        for (side, all) in [
+            ("Me: ", [String::new(), them.clone()]),
+            ("Them: ", [me.clone(), String::new()]),
+            // What was said later is not how it began.
+            ("Me: ", [call.after[0].to_owned(), them]),
+        ] {
+            let why = fault(call, &all).unwrap();
+            assert!(why.starts_with(side) && !why.contains(';'), "{why}");
+        }
+    }
+}
+
+#[test]
+fn an_opening_with_its_first_words_cut_is_red() {
+    for call in &CALLS {
+        let [me, them] = shown(call);
+        let cut = them.split(' ').skip(3).collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            fault(call, &[me, cut]).unwrap(),
+            "Them: its first words are missing"
+        );
+    }
+}
+
+#[test]
+fn the_words_of_both_on_one_side_are_red() {
+    for call in &CALLS {
+        let [me, them] = shown(call);
+        let both = format!("{them} {me}");
+        assert!(fault(call, &[me, both]).unwrap().starts_with("Them: "));
+    }
+}
