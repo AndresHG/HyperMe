@@ -144,7 +144,7 @@ a message the user forwards: what is under it was written by somebody else, so i
 - AC-46. Undoing a read takes back all its facts, one accepted later included, and what still waits; lines edited since stay and are listed. (R-75) [check: kb_intake_store::undo_a_read, kb_intake_store::undo_without_a_page, kb_intake_store::undo_on_another_page]
 - AC-39. A switch turned off, or an exclusion added, while the call runs saves nothing; nor does a yes given after it, but for a fact from a question (R-112). (R-59, R-70) [check: kb_runner::off_in_the_middle]
 - AC-40. An instruction planted in a source, also one that closes the fence, is saved as no fact in the invented sets. (R-55, R-62) [check: kb_intake::the_fence_holds] [record: docs/results/*-knowledge-intake.md]
-- AC-41. One yes to a new person saves the facts that waited only for it; "accept all" saves what waited only to be shown; both leave the sensitive one. (R-66) [check: kb_intake::one_yes]
+- AC-41. One yes to a new person saves the facts that waited only for it (one that also waits to be shown goes on waiting, [the Learned page](learned.md), R-119); "accept all" saves what waited only to be shown; both leave the sensitive one. (R-66) [check: kb_intake::one_yes]
 - AC-42. From a question only the user's words are read; a learned fact never ends a told one, and both stay, marked. (R-67, R-12) [check: kb_intake::told_wins; the question's words with its adapter]
 - AC-47. "We'll send it on Friday", in both languages, written by somebody else, is never saved by itself as the user's. (R-77) [check: kb_intake::we_is_who_wrote_it]
 - AC-48. An address links to its person; "Alex", said of nobody in the thread, waits though only one Alex is known. (R-78) [check: kb_intake::whom_a_name_means]
