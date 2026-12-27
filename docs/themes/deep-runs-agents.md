@@ -41,6 +41,9 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - HyperMe stays standalone: it never indexes or searches the user's files; a separate app with
   an MCP server is an ordinary connector (owner, 27 November 2026).
 
+- 0.4 waits for a button with which anyone can check deep tasks and turn them on (owner, 27 December 2026: "No, que esperen").
+  Design approved by him the same day, not built: [spec 507, Check it](../../specs/507-check-it/spec.md).
+
 ## Rules
 
 - The agent is the user's own, unmodified, and read-only: a change that lets a run write,
@@ -67,12 +70,13 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   moved to the 0.4 milestone on 8 December 2026: there is no Later milestone).
 - Seen once, on 24 December 2026: macOS asked before it opened a let-go Claude Code that Homebrew had downloaded, and held it unanswered for
   the 6 minutes the run lasted. What the card does then is the owner's to decide; HyperMe never removes the mark
-  ([result](../results/2026-12-23-agent-contract.md)).
+  ([result](../results/2026-12-23-agent-contract.md)). After he pressed Open, the same check passed that day.
 - Sending a run to the project the task belongs to, proposed on the start card
   ([#625](https://github.com/AndresHG/hyperme/issues/625)).
 - Deep runs that extract knowledge for the knowledge base: research ([#508](https://github.com/AndresHG/hyperme/issues/508)).
-- Before 0.4 gives deep runs to other people: whether Anthropic's rules for products that run Claude
-  Code cover an app that starts the user's own copy (spec 507, O-5).
+- Whether Anthropic's rules for products that run Claude Code cover an app that starts the user's own
+  copy: nobody writes to them and nothing waits (owner, 27 December 2026); he is reminded once, when he
+  decides on publishing ([spec](../../specs/507-check-it/spec.md), 8a and 12).
 - Codex reads files by running commands in its read-only sandbox, which meets "no shell", and its hooks
   do not see web searches: the owner decides before its adapter is built (spec 507, section 5).
 - Whether onboarding offers "Continue with ChatGPT" ([PRD](../PRD.md) Q-17).

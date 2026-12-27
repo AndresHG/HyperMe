@@ -27,3 +27,13 @@ after about 6 minutes. No row was answered and no record written. The stand-in a
 This copy came from Homebrew, which leaves macOS's mark of a download on it. The system log shows that macOS put up its question about opening
 the program and waited for the answer. The runs of 23 December started the same file without letting go and showed no question. Programs built on this Mac,
 which carry no mark, start as before. What an answer changes was not tested here.
+While the window was open the check's program was seen twice in the process list with another number, about 62 s apart: the check's limit of 60 s ended one start and
+the next began. So the question held the program, not what started it. Read from process times, not tested.
+
+**Later that day,** after the owner had pressed Open in macOS's window, the same check on the same version and runner passed 36 of 36, in about 15 seconds, in the same sandbox, and macOS
+showed nothing more; the file's mark now says that the user agreed. Five rows were added to the check that day, and others since: the 43 of 27 December have not been run on the real program.
+
+## 27 December 2026: a script that joins the check's tool server
+
+For [the Check it button](../../specs/507-check-it/spec.md), section 7. macOS 26 on this Mac, invented text, no Claude Code. 20 starts of a script that joins its input and output to a local socket with macOS's `sh`, `cat` and `nc`: all
+answered, the slowest first answer in 0.28 s; a line of 300,000 characters came through whole each time; each script ended when its input closed (the last one timed, 1 ms).
