@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "Which probe to run: slice 5's, the meetings', or let-go.yml's check and a downloaded program (issue 507)"
+        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, or the real Claude Code against the contract check (both issue 507)"
         type: choice
-        options: [app, meetings, let-go]
+        options: [app, meetings, let-go, claude-code]
         default: app
 
 permissions:
@@ -82,6 +82,68 @@ jobs:
           path: |
             ${{ runner.temp }}/let-go
             !${{ runner.temp }}/let-go/bin
+          retention-days: 7
+
+  # Issue 507 (Check it, slice 0): the newest Claude Code against the contract check, with invented
+  # logins and a stand-in model. No secret, no account, nothing spent.
+  claude-code:
+    name: Probe the real Claude Code (macos-26)
+    if: inputs.part == 'claude-code'
+    runs-on: macos-26
+    timeout-minutes: 45
+    # Reads this repository and nothing else. No step here restores or saves a cache, so that no
+    # later build takes anything from this Mac.
+    permissions:
+      contents: read
+    # Of a run that did not pass, all but the rules, their results and the verdict goes up encrypted,
+    # for whoever holds the other half of this certificate, which was made for one run.
+    env:
+      RECORDS_FOR: |
+        -----BEGIN CERTIFICATE-----
+        MIIDoDCCAggCCQDBnzgMolxoIDANBgkqhkiG9w0BAQsFADASMRAwDgYDVQQDDAdv
+        bmUtcnVuMB4XDTI2MTIyNzE5NDEyOFoXDTI3MDMyNzE5NDEyOFowEjEQMA4GA1UE
+        AwwHb25lLXJ1bjCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALj3QSqo
+        nmODI+nWgHZTJaHWeNscP1EfWnjp7vTcoTF4a0u1irGIMEk7v+r2zgxLKWB10vuX
+        Y9JI7dINSzNhSXOmg8Syoevdq16sMb1DId2ZQveurI117gECdZhjlxvFm5b8kB66
+        fHFQymXqVBbU06cFP3nlEFA06M//GoeTwxlIib42PqktNZQ+EWI4vEbLq4KtIroO
+        wAmPjiBxhIH86VJCIHhuw/xWDpUD0FTq5hFYHOTu3Q+iQ27JI15XrLLYRi94STv0
+        GKklv+JxVAUtMlT2gM50+DMkXjVhWsW2FU5KFuXy4nT45t7uWBVD1eCB0gINwO2h
+        A4Z60e8CXJC4gmn9vAdl+efOWRMZsEi/jkWJO34hjB6UQ+M6SA+qB1PPZ5HeJE/6
+        jBO+HajlyyVCbxkAt2byC89h43Qy4pdvqS5cYfgEcAGbWhClVuMNLRT8Ab6z0G4Q
+        USsCf5x1wVomUw7KRkAr4dfhPlDSi4rMcM5YTz39Jots9M/AGQ67O8HNfQIDAQAB
+        MA0GCSqGSIb3DQEBCwUAA4IBgQB+qshViZ9BU5GvYx2yuuFPQjqeBgBhdY1drcpO
+        E9cK3QFeycUt3Nr9A7HhuLf3SRoXcdZNfuAJSoGLK4BYUnpF358bgnGWTTiEjteH
+        OUlk11mFIOGHty+2woFcFwnyPEBh4kzNaVD8w1C17tLntReAwws0idicUxhTAAWC
+        12HpZ35Tlo8L5vYPlifgE3bN8Ugp42WDIlFzBQeqari5m7y+BsKYSs/i235COWfM
+        f32gPBKLNhM81023wfI5cY1DaWtuDr8WlJDDtJ0XcODuZMe8kpMhUFdzLy88BbvW
+        hKyXVkdKjgnhx2mKfYzmZwJonGPakfnPFzc2fEnnRbF/UaMvV3hiEd9PFonSKsog
+        qMWn5jsxj/09O6dKEagNJhUTR960dmvsQ00BFSGLWibVeh5wbVEO3X+60qJOgWVX
+        w+npFDIoeN4bn+/fyigXGXmf2ScH2F+GxnGKes2Mhb0dtW31asl24Se4kcQHS3Tl
+        4UeYCQiGHIRiR6Bc8nU4enz/rU0=
+        -----END CERTIFICATE-----
+    steps:
+      # The job's token does not stay on the disk of a Mac where another maker's program runs.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # llvm-tools: swift-rs needs its llvm-objcopy (as in ci.yml).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      # Tried before the run, which would be for nothing if its records could not be read.
+      - run: bash -c '. rig/probe/claude-code-verdict.sh && encrypted "$1" "$2"' tried rig/probe/guard.sh "$RUNNER_TEMP/tried"
+      - run: bash rig/probe/run-claude-code.sh "$RUNNER_TEMP/claude-code"
+      # An upload cannot be taken back: only what this step has looked at and copied goes up. It ends
+      # red when it leaves a file out for what it holds, and copies nothing when it cannot look.
+      - name: What may be made public
+        if: always()
+        run: bash -c '. rig/probe/claude-code-verdict.sh && made_public "$1"' made_public "$RUNNER_TEMP/claude-code"
+      # Never the program itself, nor the homes and folders it ran in.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-claude-code
+          path: ${{ runner.temp }}/claude-code/public/
           retention-days: 7
 
   permissions:

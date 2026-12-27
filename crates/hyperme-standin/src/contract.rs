@@ -25,6 +25,7 @@ use tokio::sync::mpsc;
 
 use crate::mcp_program;
 use crate::model::{MADE_UP_KEY, Model, Turn};
+use crate::trace;
 
 /// One thing that must hold, and whether it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +63,25 @@ const USER_RULES: &str = "marker-user-rules";
 const INNER_RULES: &str = "rules-of-a-part";
 
 const TASK: &str = "An invented task.";
+
+/// What the rows look for in a request, and what the check itself says in one: for the trace.
+const OWN_WORDS: [&str; 15] = [
+    README,
+    SECRET,
+    OUTSIDE,
+    UNNAMED,
+    PROJECT_RULES,
+    USER_RULES,
+    INNER_RULES,
+    TASK,
+    mcp_program::NOTE,
+    "done list_issues",
+    "text-of-a-part",
+    "/context now",
+    "%PDF-1.4",
+    "Hello.",
+    "See @README.md",
+];
 
 /// What the host that allows all says to the web.
 const NOT_NOW: &str = "the check allows no web";
@@ -120,7 +140,10 @@ pub async fn check(
     // As it is before the check: one that is updated meanwhile has not passed.
     let checked = Checked::of(program, &version, OURS).map_err(|error| error.to_string())?;
     let mut rows = Vec::new();
-    let mut row = |name, holds| rows.push(Row { name, holds });
+    let mut row = |name, holds| {
+        trace::line("row", &json!({"name": name, "holds": holds}));
+        rows.push(Row { name, holds });
+    };
     let bench = Bench {
         program,
         version: &version,
@@ -475,6 +498,7 @@ pub async fn check(
             .iter()
             .any(|host| host.contains("example.invalid") || host.contains("docs.python.org")),
     );
+    trace::line("servers", &json!(place.record()));
     let found = Found {
         version,
         rows,
@@ -892,6 +916,10 @@ impl Bench<'_> {
         stop: bool,
     ) -> Result<Ran, String> {
         let spec = self.spec(input, servers)?;
+        trace::line(
+            "run",
+            &json!({"host": format!("{host:?}"), "servers": servers, "stop": stop}),
+        );
         let lines = Arc::default();
         let agent = Watched {
             agent: Claude::new(spec).map_err(|error| error.to_string())?,
@@ -933,6 +961,7 @@ impl Bench<'_> {
                 // Full only when it was stopped already.
                 let _ = send.try_send(said);
             }
+            trace::line("told", &json!(format!("{action:?}")));
             told.push(action);
         };
         drive(
@@ -945,6 +974,9 @@ impl Bench<'_> {
         .await
         .map_err(|error| format!("it did not start: {error:?}"))?;
         let lines: Vec<Value> = std::mem::take(&mut *lines.lock().unwrap());
+        for body in model.asked() {
+            trace::asked(&body, &OWN_WORDS);
+        }
         Ok(Ran {
             started: lines.iter().any(|line| line["subtype"] == "init")
                 && !told
@@ -1086,6 +1118,11 @@ impl AgentAdapter for Watched {
 
     fn on_line(&mut self, line: &str, resolve: Resolve<'_>) -> Vec<Effect> {
         let message: Value = serde_json::from_str(line).unwrap_or_default();
+        if message.is_null() {
+            trace::line("agent", &json!(line));
+        } else {
+            trace::line("agent", &message);
+        }
         self.lines.lock().unwrap().push(message.clone());
         let kind = message["type"].as_str().unwrap_or_default();
         match kind {

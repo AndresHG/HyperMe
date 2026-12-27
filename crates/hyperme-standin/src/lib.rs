@@ -21,6 +21,8 @@ pub mod model;
 pub mod oauth;
 mod record;
 mod script;
+#[cfg(all(unix, feature = "contract"))]
+pub mod trace;
 
 use std::convert::Infallible;
 use std::path::PathBuf;

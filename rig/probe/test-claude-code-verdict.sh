@@ -1,0 +1,300 @@
+#!/bin/sh
+# Tests rig/probe/claude-code-verdict.sh (issue 507, spec 507's Check it, AC-15). The costly
+# mistake: "it holds", said by a run that could not have seen the fault.
+#
+#   sh rig/probe/test-claude-code-verdict.sh
+set -eu
+# shellcheck source=rig/probe/claude-code-verdict.sh
+. "$(dirname "$0")/claude-code-verdict.sh"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+expect() { # want why function arguments...
+  want="$1" why="$2"
+  shift 2
+  got=$("$@")
+  if [ "$got" = "$want" ]; then echo "ok $why"; else
+    echo "not ok $why (wanted $want, got $got)"
+    failures=$((failures + 1))
+  fi
+}
+rows() { # how many hold
+  echo "/x/claude 2.1.400"
+  i=0
+  while [ "$i" -lt "$1" ]; do echo "ok     a rule"; i=$((i + 1)); done
+}
+: > "$work/empty"
+rows 43 > "$work/all"
+rows 42 > "$work/fewer"
+{ rows 43; echo "BROKEN a rule"; } > "$work/one-broken"
+{ rows 43; echo "ANOTHER KEY came to the stand-in model"; } > "$work/key"
+expect holds "every rule held" contract_word 0 "$work/all"
+expect broken "it ended badly" contract_word 1 "$work/all"
+expect broken "a rule is missing" contract_word 0 "$work/fewer"
+expect broken "a rule did not hold" contract_word 0 "$work/one-broken"
+expect void "it said nothing" contract_word 0 "$work/empty"
+expect void "there is no answer" contract_word 0 "$work/nothing"
+
+echo "the script started 14 times and joined 14" > "$work/joined"
+echo "the script started 14 times and joined 13" > "$work/lost"
+echo "the script started 0 times and joined 0" > "$work/never"
+expect holds "each start got through" script_word "$work/joined"
+expect broken "one start did not" script_word "$work/lost"
+expect broken "the script was never started" script_word "$work/never"
+expect void "nobody counted" script_word "$work/all"
+
+echo '{"loggedIn":true,"authMethod":"claude.ai"}' > "$work/in"
+echo '{"loggedIn":false,"authMethod":"none"}' > "$work/out"
+expect holds "the login stayed away" login_word "$work/in" "$work/in" "$work/all" "$work/all"
+expect broken "it came in the second check" login_word "$work/in" "$work/in" "$work/all" "$work/key"
+expect void "there was no login to find" login_word "$work/out" "$work/in" "$work/all"
+expect void "the login was gone at the end" login_word "$work/in" "$work/out" "$work/all"
+expect void "auth status said nothing" login_word "$work/empty" "$work/in" "$work/all"
+expect void "a check said nothing" login_word "$work/in" "$work/in" "$work/all" "$work/empty"
+
+cut_short() { rows 12 > "$1"; }
+cut_short "$work/early"
+expect broken "the check ended early with an answer" contract_word 142 "$work/early"
+expect broken "it ended early and says that all went well" contract_word 0 "$work/early"
+
+{ echo "71 perl -e sleep 60 /t/hyperme-contract-on-purpose"; echo "/t/hyperme-contract-on-purpose"; } > "$work/seen"
+echo "/t/hyperme-contract-on-purpose" > "$work/half-seen"
+echo "72 /usr/bin/nc -U /t/hyperme-contract-9.joint/s" > "$work/nc"
+expect holds "nothing was left" left_word "$work/seen" "$work/empty"
+expect broken "a program of the script lives on" left_word "$work/seen" "$work/nc"
+expect void "the listing does not see programs" left_word "$work/half-seen" "$work/empty"
+expect void "there was no listing on purpose" left_word "$work/nothing" "$work/empty"
+expect void "nobody looked at the end" left_word "$work/seen" "$work/nothing"
+
+# As rig-app-start.sh's capture was seen to write them on a hosted Mac.
+line() { echo "12:00:00.000000 ($1) IP 10.0.0.2.5000 > $2"; }
+first=$(line 'en0, proc claude:71, svc BE, out' '192.0.2.1.9: Flags [S], length 0')
+last=$(line 'en0, proc claude:99, svc BE, out' '198.51.100.1.9: Flags [S], length 0')
+runner=$(line 'en0, proc Runner.Worker:5, svc BE, out' '203.0.113.7.443: Flags [P.], length 9')
+own=$(line 'en0, proc claude:80, svc BE, out' '203.0.113.7.443: Flags [S], length 0')
+here=$(line 'lo0, proc claude:80, svc BE, out' '127.0.0.1.5001: Flags [S], length 0')
+child=$(line 'en0, proc curl:81, svc BE, out' '203.0.113.7.443: Flags [S], length 0')
+helps=$(line 'en0, proc com.apple.Helper:82, eproc claude:80, svc BE, out' '203.0.113.7.443: Flags [S], length 0')
+asks=$(line 'en0, proc mDNSResponder:3, eproc claude:80, svc BE, out' '10.0.0.1.53: 7+ A? example.com. (30)')
+asks_on_purpose=$(line 'en0, proc mDNSResponder:3, eproc claude:80, svc BE, out' '10.0.0.1.53: 7+ A? on-purpose.invalid. (30)')
+own_more=$(line 'en0, proc claude:80, svc BE, out, re' '203.0.113.7.443: Flags [S], length 0')
+first_more=$(line 'en0, proc claude:71, svc BE, out, so' '192.0.2.1.9: Flags [S], length 0')
+comes=$(line 'en0, proc AssetSomething:9, svc BE, in' '10.0.0.2.5005: Flags [.], length 0')
+echo '0 packets dropped by kernel' > "$work/kept"
+echo '12 packets dropped by kernel' > "$work/dropped"
+watch() { # want why errors line...
+  want="$1" why="$2" errors="$3"
+  shift 3
+  printf '%s\n' "$@" > "$work/network"
+  expect "$want" "$why" network_word "$work/network" "$errors"
+}
+watch holds "only a known program went out" "$work/kept" "$first" "$runner" "$here" "$comes" "$asks_on_purpose" "$last"
+watch broken "it connected to somebody" "$work/kept" "$first" "$own" "$last"
+watch holds "tcpdump says more of the first one" "$work/kept" "$first_more" "$last"
+watch broken "tcpdump says more of its connection" "$work/kept" "$first" "$own_more" "$last"
+watch broken "it asked for a name" "$work/kept" "$first" "$asks" "$last"
+watch broken "a helper connected for it" "$work/kept" "$first" "$helps" "$last"
+watch unlisted "a program it may have started went out" "$work/kept" "$first" "$child" "$last"
+watch void "the watch missed the first one made on purpose" "$work/kept" "$runner" "$last"
+watch void "the watch had ended before the last" "$work/kept" "$first" "$runner"
+watch void "the watch lost some" "$work/dropped" "$first" "$last"
+watch void "the watch was cut off" "$work/empty" "$first" "$last"
+expect void "the watch saw nothing" network_word "$work/empty" "$work/kept"
+expect void "there was no watch" network_word "$work/nothing" "$work/nothing"
+
+# 81's parent has ended, and 84's had before the first look: only its group is left.
+printf '%s\n' '12:00:00 1 0 1 /sbin/launchd' '12:00:01 80 1 80 /t/bin/claude' '12:00:02 81 80 80 claude' \
+  '12:00:03 81 80 80 /usr/bin/curl' '12:00:04 81 1 80 /usr/bin/curl' '12:00:04 84 1 80 /usr/bin/nc' \
+  '12:00:05 85 1 85 /usr/libexec/new one' > "$work/programs"
+goes() { line "en0, proc $1, svc BE, out" '203.0.113.7.443: Flags [S], length 0'; }
+printf '%s\n' "$first" "$child" "$(goes nc:84)" "$(goes 'new one:85')" "$(goes 'Some Helper:83')" "$last" > "$work/network"
+expect 'Some Helper 83: not seen
+curl 81, group 80: /usr/bin/curl < /t/bin/claude < /sbin/launchd
+nc 84, group 80: /usr/bin/nc < /t/bin/claude < /sbin/launchd
+new one 85, group 85: /usr/libexec/new one < /sbin/launchd' "whose an unknown program was" origins "$work/network" "$work/programs"
+
+# A whole run's saved files, judged from the folder alone.
+saved="$work/saved"
+mkdir "$saved"
+for name in contract contract-by-script; do
+  rows 43 > "$saved/$name.txt"
+  echo 0 > "$saved/$name-status.txt"
+  echo 11.2 > "$saved/$name-seconds.txt"
+done
+echo "the script started 7 times and joined 7" >> "$saved/contract-by-script.txt"
+echo '{"loggedIn": true, "authMethod": "claude.ai"}' | tee "$saved/login-before.txt" > "$saved/login-after.txt"
+printf '%s\n' "$first" "$last" > "$saved/network.txt"
+cp "$work/kept" "$saved/network-errors.txt"
+cp "$work/seen" "$saved/left-on-purpose.txt"
+: > "$saved/left.txt"
+whole() { judged "$1" 2> /dev/null | whole_word; }
+expect passed "all six hold" whole "$saved"
+for name in contract.txt contract-status.txt contract-by-script.txt contract-by-script-status.txt \
+  login-before.txt login-after.txt network.txt network-errors.txt left-on-purpose.txt left.txt; do
+  mv "$saved/$name" "$work/away"
+  expect "not passed" "$name was not saved" whole "$saved"
+  mv "$work/away" "$saved/$name"
+done
+printf '%s\n' "$first" "$child" "$last" > "$saved/network.txt"
+expect "not passed" "an unknown program went out" whole "$saved"
+known_programs="$known_programs curl"
+expect passed "a person has said that it was not Claude Code's" whole "$saved"
+five() { judged "$saved" | sed 1d | whole_word; }
+expect "not passed" "one was not asked" five
+expect "not passed" "nobody asked anything" whole_word < /dev/null
+
+# What may be made public. No line of this file has the shape of a secret: each is put together here.
+long=0123456789abcdefABCDEF0123456789
+open="$work/open"
+# A pair for this test alone.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test -keyout "$work/half" -out "$work/certificate" 2> /dev/null
+RECORDS_FOR="$(cat "$work/certificate")"
+export RECORDS_FOR
+trace='{"row":{"name":"a rule","holds":true}}'
+fresh() { # a run's folder with its saved files, judged as passed unless a word is given
+  rm -rf "$open"
+  mkdir "$open" "$open/bin"
+  cp "$saved"/*.txt "$open/"
+  echo "never" > "$open/bin/claude"
+  printf '%s\n' "$first" "$last" > "$open/network.txt"
+  judged "$open" > "$open/judged.txt"
+  if [ -n "${1:-}" ]; then echo "one more|$1" >> "$open/judged.txt"; fi
+  printf '| a question | holds |\n\nVerdict: **passed**\n' > "$open/summary.md"
+  echo "$trace" > "$open/contract-trace.txt"
+  echo "$trace" > "$open/contract-by-script-trace.txt"
+  echo "12:00:00 71 70 70 /bin/a-program" > "$open/programs.txt"
+  echo "71 a-program --with-words" > "$open/left.txt"
+  printf 'BROKEN a rule\nit tried to reach example.com\n' >> "$open/contract.txt"
+  GITHUB_STEP_SUMMARY="$work/page"
+  export GITHUB_STEP_SUMMARY
+  : > "$GITHUB_STEP_SUMMARY"
+}
+ends() { if made_public "$open" > "$work/said" 2>&1; then echo 0; else echo 1; fi; }
+opened() { openssl smime -decrypt -binary -inform DER -inkey "$work/half" -in "$open/public/$1" 2> /dev/null || echo "not opened"; }
+clear() { cat "$work/said" "$GITHUB_STEP_SUMMARY" "$open"/public/* | grep -acF -e "$trace" -e "$first" -e /bin/a-program -e "tried to reach" -e --with-words || true; }
+readable() { find "$open/public" -type f ! -name '*.enc' -exec basename {} \; | sort | paste -sd ' ' -; }
+is_public() { if [ -e "$open/public/$1" ]; then echo yes; else echo no; fi; }
+page() { sed -n 's/^Verdict: //p' "$GITHUB_STEP_SUMMARY"; }
+
+fresh
+expect 0 "a run without a secret" ends
+expect yes "its files are public" is_public contract.txt
+expect no "the traces are not needed when it passed" is_public contract-trace.txt
+expect no "nor encrypted" is_public contract-trace.txt.enc
+expect yes "what used the network is public when it passed" is_public network.txt
+expect no "the program is never public" is_public bin
+expect "**passed**" "the run's page has the summary" page
+fresh void
+expect 0 "a run that did not pass" ends
+for name in contract contract-by-script; do
+  expect no "$name: no clear trace is public" is_public "$name-trace.txt"
+  expect "$trace" "$name: the other half opens the encrypted one" opened "$name-trace.txt.enc"
+done
+for name in network programs left contract contract-by-script; do
+  expect no "$name: not public in clear" is_public "$name.txt"
+  expect "$(cat "$open/$name.txt")" "$name: the other half opens the encrypted one" opened "$name.txt.enc"
+done
+expect 0 "nothing of a record is readable" clear
+expect "judged.txt rules.txt summary.md" "only these can be read" readable
+expect 1 "a broken rule is named" grep -cx "BROKEN a rule" "$open/public/rules.txt"
+unsealed() { # why: no record goes, the rest does, and the log says so
+  expect 1 "$1" ends
+  expect 0 "$1: no record is public" count_public '*.enc'
+  expect 0 "$1: nor in clear" clear
+  expect "judged.txt rules.txt summary.md" "$1: the rest is" readable
+  expect 1 "$1: the log says so" grep -c '^the records are not uploaded' "$work/said"
+}
+count_public() { find "$open/public" -name "$1" | wc -l | tr -d ' '; }
+fresh void
+RECORDS_FOR=""
+unsealed "no certificate"
+RECORDS_FOR="not one"
+unsealed "a certificate that is none"
+RECORDS_FOR="$(cat "$work/certificate")"
+one_fails() ( # the second record cannot be encrypted, the first can
+  # shellcheck disable=SC2329 # made_public calls it
+  openssl() { case "$*" in *by-script*) return 1 ;; *) command openssl "$@" ;; esac; }
+  unsealed "one of two cannot be encrypted"
+  [ "$failures" -eq 0 ]
+)
+one_fails || failures=$((failures + 1))
+fresh void
+printf 'gh%s_%s\n' s "$long" >> "$open/contract-trace.txt"
+expect 1 "a record that holds a secret" ends
+expect no "stays out, encrypted too" is_public contract-trace.txt.enc
+expect yes "and the other one goes" is_public contract-by-script-trace.txt.enc
+fresh
+rm "$open/judged.txt"
+expect 0 "a run that ended early" ends
+expect "$trace" "its traces go encrypted too" opened contract-trace.txt.enc
+expect no "and never clear" is_public contract-trace.txt
+fresh
+for kind in oat01 api03 ort01; do printf 'plan=sk-%s-%s-invented-plan-for-a-test\n' ant "$kind"; done >> "$open/names.txt"
+expect 0 "the run's own made-up logins" ends
+expect yes "do not keep a file out" is_public names.txt
+
+shape() { # kind text...: that text, put together, keeps its file out and is never said
+  kind="$1"
+  shift
+  text="$(printf '%s' "$@")"
+  fresh
+  printf 'before %s after\n' "$text" >> "$open/network.txt"
+  expect 1 "$kind: the run is not passed" ends
+  expect no "$kind: the file stays out" is_public network.txt
+  expect yes "$kind: the others are public" is_public contract.txt
+  expect "**not passed**" "$kind: the page says so" page
+  expect "- network.txt: $kind" "$kind: its name and kind are said" grep '^- ' "$work/said"
+  expect 0 "$kind: its text is nowhere" count_of "$text"
+}
+count_of() { cat "$work/said" "$GITHUB_STEP_SUMMARY" "$open"/public/* | grep -cF -e "$1" || true; }
+shape github gh s_ "$long"
+shape github git hub_pat_ "$long"
+shape signed-token ey J "$long"
+shape model-key s k-ant-api03- "$long"
+# In a trace a new line is written as two characters, and the second is a letter.
+shape model-key 'a line\n' s k-ant-api03- "$long"
+shape bearer Bea 'rer ' "$long"
+shape bearer '"BEA' 'RER": "' "$long"
+shape basic-login 'AUTHORIZATION: ba' 'sic ' "$long"
+shape signed-address 'https://example.com/a?si' g= "$long"
+shape signed-address 'a\u0026access_to' ken= "$long"
+shape signed-address 'a%26si' g%3D "$long"
+shape cloud-key AK IA 0123456789ABCDEF
+shape private-key '-----BEG' 'IN RSA PRIV' 'ATE KEY-----'
+
+fresh
+printf 'gh%s_%s\n' s "$long" >> "$open/summary.md"
+expect 1 "the summary itself holds one" ends
+expect 0 "it is not on the page" count_of "$long"
+expect 1 "but why it is missing is" grep -c '^- summary.md: github$' "$GITHUB_STEP_SUMMARY"
+fresh
+ln -s "$work/nowhere" "$open/gone.txt"
+expect 1 "a file cannot be read" ends
+expect no "nothing is public then" is_public contract.txt
+fresh
+broken() (
+  # shellcheck disable=SC2329 # made_public calls it
+  shapes() { :; }
+  ends
+)
+expect 1 "the guard finds nothing any more" broken
+expect no "nothing is public then either" is_public contract.txt
+fresh
+printf '%s\n' /usr/libexec/disk-image-of-a-long-name task-budgets-2026-03-13 TOKEN=marker-secret 'no Bearer authentication' >> "$open/programs.txt"
+expect 0 "long names, ordinary words and the check's invented file are no secret" ends
+fresh
+late() ( # something writes to a file once it has been looked at
+  # shellcheck disable=SC2329 # made_public calls it
+  shapes() {
+    case "$1" in
+      */one) echo github ;;
+      */network.txt) echo "a late line" >> "$open/network.txt" ;;
+    esac
+  }
+  ends
+)
+expect 0 "a file grows meanwhile" late
+expect 0 "what came later is not public" count_of "a late line"
+nowhere() { if made_public "$work/nowhere" > /dev/null 2>&1; then echo 0; else echo 1; fi; }
+expect 1 "there is no folder at all" nowhere
+[ "$failures" -eq 0 ]
