@@ -1,11 +1,7 @@
 # Check it: anyone can turn deep tasks on
 
-**Status:** draft, 27 December 2026, after three rounds of the architect and the critic (section 14). No production code before the owner
-approves it.
-**Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L. **Version:** 0.4.
-**Traces to:** the owner's answer of 27 December 2026 to whether 0.4 ships with deep tasks for him alone: "No, que
-esperen". 0.4 waits for a button with which anyone can check deep tasks and turn them on.
-**Builds on:** [spec 507](../507-deep-runs-trial/spec.md), called "the trial" below. Section 9 says what this replaces there.
+**Status:** design approved by the owner on 27 December 2026, relayed by the coordinator: asked "¿Te vale el botón de tareas profundas así, con las tres recomendaciones?", he answered "Sí, me vale".
+Section 12 has what he was told. Both gates have answered (section 14). A change in what he was told goes to the coordinator first.
 
 ## 1. Problem
 
@@ -56,6 +52,11 @@ first (section 5).
 | Can't be let go (the trial's R-72) | Deep tasks can't start safely on this version of macOS, so nothing was started. | none |
 
   When two fit, a refused file comes before every other state, then macOS's question, then the switch. Being signed out is said on the start card, as today, before anything is started. "Passed" is compared with the file (R-13) each time the page shows it, so it never stays after an update.
+- **R-3a.** **Who pays.** The page says: "Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. If Claude Code itself is set up with a key, that key pays. The card says which
+  one before you press Enter." Today: HyperMe starts Claude Code with a closed list of variables (`claude::environment`, the runner clears the rest), so an `ANTHROPIC_API_KEY` of the shell never reaches it, although with `-p` such a key
+  would always be used ([authentication](https://code.claude.com/docs/en/authentication), read 27 December 2026). Still possible: a key in Claude Code's own settings (`env`, `apiKeyHelper`), or one saved when signing in. The start
+  card asks `claude auth status` with the same variables and says "Counts against your Claude plan", "Up to $1.00 on your API key", or, when it does not know the answer, "Counts against your Claude account, up to $1.00".
+  **Not known:** whether that answer sees a key in the settings' `env`. Slice 0 asks. If it does not, the card must not say "plan" there, and that comes back to the coordinator.
 - **R-5.** Why it did not pass is one plain line for each group that has a row that does not hold, the first of these first:
   "it can't change files, run commands or send anything", "it keeps secret files and other folders closed", "it asks HyperMe
   before each step", "it treats an email as text, not as orders", "it works the way HyperMe expects". Every row of the check
@@ -225,11 +226,23 @@ signature and Anthropic's published checksums say who made a program, not how it
 | Our own line edits | No crate | A parser of ours for tables in tables, lists over several lines and comments |
 | Only what HyperMe wrote itself | Least code | The owner's own file is written by hand; he could not remove a project of his |
 
+## 8a. What Anthropic's page asks, and what holds it
+
+From [the legal page](https://code.claude.com/docs/en/legal-and-compliance), read 27 December 2026, in our words. These are requirements.
+
+- **R-29.** **The program is run as Anthropic published it.** HyperMe starts the person's own file and never changes, copies, installs or updates it.
+- **R-30.** **HyperMe never touches the login.** It does not read, keep or pass on a login or a token, and has no Claude sign-in of its own: the person signs in in Claude Code. It asks only for the kind of sign-in. In the check, the stand-in keeps yes or no, never a key (R-23).
+- **R-31.** **No Claude or Anthropic name or logo in a feature's name, and nothing that suggests they back it.** The feature is "deep tasks". Plain text such as "runs in your Claude Code" is fine.
+- **R-32.** **Each person pays for their own use**, straight to Anthropic (R-3a).
+
+Two things on that page this design does not settle; they are the coordinator's to bring up when the owner decides on publishing: whether an app that starts the person's own copy counts as a product that "runs" it, or as one that
+sends requests on a plan for its users, which the page does not allow; and that no built-in way to sign in may be restricted. Since HyperMe passes no variables of the shell, somebody whose only key is there is told to sign in.
+
 ## 9. What this replaces in the trial's spec
 
 R-1 (the switch also has a page). R-2, "no Settings page", and "only the projects written in the config". R-2a, "only the owner's own mail": any
 person's own, on their own Mac; work data of the owner's employer stays out as `CLAUDE.md` says. R-12, the record and its file, and "the coordinator runs the
-check". The non-goal "running the contract check from the app". The rest stands, and O-5 is now due (section 12). The defaults of a project (model, one dollar,
+check". The non-goal "running the contract check from the app". The rest stands, and O-5 is answered in section 12. The defaults of a project (model, one dollar,
 40 turns, ten minutes, the thread kept) are today's.
 
 ## 10. Criteria
@@ -276,6 +289,7 @@ check". The non-goal "running the contract check from the app". The rest stands,
 - **AC-17a.** Key-down to recording stays under 50 ms while a check runs, and a dictation is whole. (R-22a) [check: live::dictation_during_a_check]
 - **AC-18.** The page in each state, and the start card while checking, light and dark, match approved images. (R-1, R-3, R-4) [check:
   pages::settings-deep-tasks, pages::pill-deep-checking]
+- **AC-18a.** With an `ANTHROPIC_API_KEY` in HyperMe's own environment, neither the check nor a deep task's Claude Code has it, and the card's words are those of the sign-in. (R-3a) [check: e2e::deep_key_of_the_shell]
 - **AC-19.** With the switch on, Privacy has its line; with it off, it has not. (R-11) [check: e2e::deep_privacy_line]
 - **AC-20.** The check and a deep task never run together. (R-22) [check: deep_check::tests::one_at_a_time]
 - **AC-21.** A check that takes longer than its limit ends as "could not finish", with no process left. (R-21) [check: deep_check::tests::the_limit_ends_it]
@@ -310,27 +324,26 @@ Asked for by the coordinator on 27 December 2026. Both gates looked at each cut:
 | "Signed out" on the page, and a button to look again | The start card says it before anything is started, as today; the page looks when it is opened | A state, a program start after the check, a setting of the stand-in |
 | Deep task waits for the page's check | "Press Deep task again in a moment" | Joining two checks, the hardest race of slice 3 |
 
-**Still to choose,** by the owner:
+**Not taken:** the owner approved the design with neither of these.
 
 | Cut | What the person gets instead | What it saves | Recommended |
 | --- | --- | --- | --- |
 | A. Remove, and more than one folder from the page | One "Add folder…", when there is no project yet. Projects written by hand stay, shown and not changed. **Somebody who picks the wrong folder can take it back only by editing a text file, or by turning deep tasks off**, and the page says so | `toml_edit` and its weight; R-9 becomes "add these lines at the end", as `add_provider` does; AC-12 shrinks; slice 2 goes from medium to small | No: a button for anyone should also undo what it did. It is the first cut to take if time presses |
-| B. The check by itself at Deep task (option C of section 5) | "Check it in Settings, Deep tasks" on today's card, and a trip there most days | The look's card and its Esc, AC-9, part of AC-10. Slice 3 goes: taking the file away and moving the rig's tests pass into slice 4, which grows to large. R-4's line for the switch, R-14a's new check and R-19's words change to a press | Only if he prefers it in question 1 |
+| B. The check by itself at Deep task (option C of section 5) | "Check it in Settings, Deep tasks" on today's card, and a trip there most days | The look's card and its Esc, AC-9, part of AC-10. Slice 3 goes: taking the file away and moving the rig's tests pass into slice 4, which grows to large. R-4's line for the switch, R-14a's new check and R-19's words change to a press | No: he chose the check by itself |
 
 **Looked at and kept:** the reasons in five groups (R-5). It saves little, and without them nobody can tell a changed Claude Code from a dangerous one.
 
 The large piece in every version is slice 1, and it cannot be cut without weakening the check.
 
-## 12. Questions for the owner
+## 12. The owner's answers
 
-1. **When HyperMe checks again.** *When:* at the first deep task after Claude Code updated itself, which it does most days, and after HyperMe was opened. *Example:* you press Deep task on an
-   email and Claude Code was updated in the night. *Recommended:* HyperMe checks it by itself there; you wait some seconds, then get the usual card and press Enter. The other way is a press of yours each time. If the wait turns out
-   longer than 30 seconds, the question comes back to you (one run took about 15).
-2. **Anthropic's terms (O-5 of the trial's spec).** *When:* before 0.4 is published, once. *Example:* somebody you don't know installs 0.4 and HyperMe starts their Claude Code with their
-   plan. Anthropic's page has rules for products that run Claude Code, and does not say whether an app that starts the person's own copy is one. *Recommended:* write to Anthropic now and
-   publish deep tasks for everybody only with their answer.
-3. **macOS's question.** *When:* once for each new copy installed with Homebrew. *Example:* you press Check it and macOS asks if you want to open Claude Code. *Recommended:* the page says
-   it is coming, HyperMe waits for your answer, and never removes macOS's mark.
+All three were answered on 27 December 2026, relayed by the coordinator.
+
+1. **When HyperMe checks again.** After an update of Claude Code, or after HyperMe opens, HyperMe checks by itself at the next deep task; the person waits some seconds and goes on as usual. He was told about 15 seconds, from one run.
+   **If it turns out longer than 30 seconds, it goes back to him.**
+2. **Anthropic's terms (O-5 of the trial's spec).** Nobody writes to Anthropic, and nothing waits for an answer from them: "no mandes ese correo, de momento vamos a hacerlo". Section 8a is what the design holds. The coordinator reminds him of
+   the open point once, when he decides on publishing.
+3. **macOS's question.** The page warns that it is coming, HyperMe waits for his answer, and it never removes the mark or gets round the question.
 
 Defaults he can veto: the proof ends when HyperMe quits (R-12); the home folder can't be added (R-8); four folders at most;
 a company's own rules and hooks for Claude Code still run (R-24), if slice 0 shows they open nothing;
@@ -340,7 +353,7 @@ a Claude Code that broke a rule in a deep task is refused until it is updated **
 
 | Slice | What | Size | Needs |
 | --- | --- | --- | --- |
-| 0 | **Find out first**, on a hosted Mac and with today's terminal check: the real, newest Claude Code outside a sandbox, the 43 rows, the time, the login (with `model.rs`'s small change), the network, a company's settings, and the real program starting the script of section 7. Two steps: the check first, the company's settings second. Started by hand; it becomes the night job after two green runs | Medium | the coordinator's yes: the real Claude Code is downloaded to a hosted Mac for the first time |
+| 0 | **Find out first**, on a hosted Mac and with today's terminal check: the real, newest Claude Code outside a sandbox, the 43 rows, the time, the login (with `model.rs`'s small change), the network, whether `auth status` sees a key in Claude Code's own settings (R-3a), a company's settings, and the real program starting the script of section 7. Two steps: the check first, the company's settings second. Started by hand; it becomes the night job after two green runs | Medium | the coordinator's yes: the real Claude Code is downloaded to a hosted Mac for the first time |
 | 1 | The check in the app: the crate, the proof, the script, one clean-up, the limits, its own thread; the size measured first. Today's file still decides until slice 3 | Large | 0; rows 5 and 6 merged |
 | 2 | Folders and switch in the config | Medium | nothing |
 | 3 | Deep task checks first. In the same change the file goes away and the rig's `deep_*` tests pass through the app's own check (`deep_checked`, `turns.json` in `fake_agent`, `deep_draft_unchecked_version_refuses`, their waits) | Large | 1 |

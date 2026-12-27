@@ -42,7 +42,7 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   an MCP server is an ordinary connector (owner, 27 November 2026).
 
 - 0.4 waits for a button with which anyone can check deep tasks and turn them on (owner, 27 December 2026: "No, que esperen").
-  Specified, not built, waiting for his approval: [spec 507, Check it](../../specs/507-check-it/spec.md).
+  Design approved by him the same day, not built: [spec 507, Check it](../../specs/507-check-it/spec.md).
 
 ## Rules
 
