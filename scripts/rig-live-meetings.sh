@@ -170,6 +170,7 @@ lock_ends_verdict() {
 # Red: a dictation in the meeting over its budget by comparison, and the meeting's own limits. What a
 # hosted Mac says of the absolute key-down is said, not judged (design 9); Apple's recognizer does not run
 # there, so its share is in none of these numbers.
+# Not seen red on a Mac: each of its limits is shown red offline alone (scripts/test-rig-live.sh).
 LIVE_BUDGET_ROWS=10
 LIVE_KEY_MORE_MS=5
 LIVE_TEXT_MS=800
