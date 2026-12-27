@@ -1535,6 +1535,7 @@ s5_case 0 "1361 AC-5: ⌘Z after a dictation is the fixture's" undo undo_after_d
 s5_case 3 "1361 AC-5: an app that did not start is not measured" undo undo_after_dictation_verdict 'rm started'
 s5_case 1 "1361 AC-5: a card that never held ⌘Z is red" undo undo_after_dictation_verdict 'rm held'
 s5_case 1 "1361 AC-5: a dictation only copied is red" undo undo_after_dictation_verdict 'echo copied > outcome.txt'
+s5_case 1 "1361 AC-5: a card that still shows ⌘Z is red" undo undo_after_dictation_verdict 'echo yes > shown'
 s5_case 1 "1361 AC-5: a ⌘Z the card took is red" undo undo_after_dictation_verdict ': > after-keys.txt'
 s5_case 1 "1361 AC-5: a put-off undone is red" undo undo_after_dictation_verdict 'rm kept'
 s5_case 1 "1361 AC-5: a card gone is red" undo undo_after_dictation_verdict 'rm up'

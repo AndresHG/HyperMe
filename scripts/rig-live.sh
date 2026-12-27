@@ -2217,15 +2217,16 @@ text = \"$cleaned\""; then
     count=$(done_count)
     rig_post /rig/press > "$d/press.json"
     until_n 20 one_more_done || say "#   run 2j: no dictation 20 s after the press"
-    until_n 5 newest_traced || say "#   run 2j: the dictation's trace was not written"
-    outcome_of_newest > "$d/outcome.txt" 2>&1 || true
     sleep 3
+    if keys_on_card; then echo yes > "$d/shown"; fi
     from=$(wc -l < "$flog")
     "$gesture" key cmd_z hid
     sleep 1
     tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/after-keys.txt" || true
-    if remind_is "$title" "$put_off_by"; then echo yes > "$d/kept"; fi
     if later_done; then echo yes > "$d/up"; fi
+    if remind_is "$title" "$put_off_by"; then echo yes > "$d/kept"; fi
+    until_n 5 newest_traced || say "#   run 2j: the dictation's trace was not written"
+    outcome_of_newest > "$d/outcome.txt" 2>&1 || true
   fi
   clear_pill
   stop

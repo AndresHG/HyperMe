@@ -277,9 +277,9 @@ tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
 # #1318 AC-1 to AC-3: what those tools are for: a link, a folder and a saved report arrive.
 tests="$tests a_link_opens_in_the_browser show_in_finder_opens_the_folder"
 tests="$tests a_saved_report_is_where_the_panel_says"
-# Issue 1496: the same end check for the first of the run's two halves (tests_of), which ends on
-# another Mac than the second; in a whole run it comes here and reads the whole run.
-tests="$tests the_first_half_saw_nothing_forbidden"
+# Issue 1496: the same end check for the run's first and third parts (tests_of), which end on
+# other Macs than the second; in a whole run they come here and read the whole run.
+tests="$tests the_first_half_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 every_test=$tests
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
@@ -6262,6 +6262,18 @@ alert_task() {
   invoke plan tasks_act "{\"id\":$(task_id "$1"),\"action\":\"rename\",\"value\":\"$1\"}"
   answer plan | jq -r 'if has("ok") then empty else "tasks_act: \(.)" end' 2>&1
 }
+# no_todos: the to-dos of the tests before are dropped, so that no alert of theirs joins this one's.
+# Home is closed first: these drops are Home's own command, after which only its own page reads again.
+no_todos() {
+  local id
+  gone_home
+  for id in $(task_db "SELECT id FROM task WHERE status = 'open'"); do task_act "$id" drop; done
+}
+# alerts_of <title>: the moments the app keeps of that to-do and how each stands, and what the pill
+# shows, for a test that saw nothing.
+alerts_of() {
+  echo "$1: $(task_db "SELECT key || ' ' || state FROM alert WHERE key LIKE 'task:$(task_id "$1"):%'" | tr '\n' ',') the pill: $(pill_view_now | jq -c '.ok | {kind, step: .command?.step?}' 2> /dev/null)"
+}
 alert_up() { card_view && page_has pill "$1"; }
 # alert_down <title>: what the pill shows was read, and it is not that card.
 alert_down() {
@@ -6299,6 +6311,7 @@ alert_verdict() {
 todo_alerts_ahead_and_on_time() {
   local t=todo_alerts_ahead_and_on_time why a b c early ahead gone=no pressed later again b_then c_then after saw
   alert_begin
+  no_todos
   a=$(alert_due 20)
   b=$((a + 120))
   c=$((a + 240))
@@ -6308,9 +6321,15 @@ todo_alerts_ahead_and_on_time() {
     alert_at $((a - 598)) "Send the numbers"; ahead=$saw
     until_n 75 alert_down "Send the numbers" && gone=yes
     alert_at $((b - 598)) "Order the cake"; pressed=$saw
+    # Open Today: Home has shown it, and is gone, before the third comes. One that rises as Today
+    # opens is let go with the rest (R-9).
     invoke act_card card_action '{}'
     answer act_card > /dev/null
+    until_n 10 home_titles_have "Order the cake"
+    sleep 2
+    gone_home
     alert_at $((c - 598)) "Return the keys"; later=$saw
+    [ "$later" != nothing ] || say "#   $(alerts_of "Return the keys")"
     clear_pill
     alert_at $((a + 2)) "Send the numbers"; again=$saw
     clear_pill
@@ -6486,7 +6505,7 @@ alert_waits_for_someone() {
 # AC-11 (R-6): two to-dos come with the quick panel open: the mark and no card; then one alert with
 # both once it closes, and one press of Close answers both.
 everything_held_rises_as_one() {
-  local t=everything_held_rises_as_one why due open lit both later saw
+  local t=everything_held_rises_as_one why due open lit both later saw shut=no
   alert_begin
   due=$(alert_due 12)
   why=$(alert_task "Book the dentist" "$due" && alert_task "Post the parcel" $((due + 60)))
@@ -6494,14 +6513,17 @@ everything_held_rises_as_one() {
   if [ -z "$why" ]; then
     alert_go $((due - 530))
     sleep 5
+    # The native panel is no view of the pill's (R-14b of spec 391), so the pill says none.
     open=$(pill_view_now | jq -r '.ok.kind // "none"' 2> /dev/null)
+    panel_read && shut=open
     lit=$(ring_lit)
     panel_close
     both=$(alert_reads "Book the dentist")
     clear_pill
     alert_at $((due + 62)) "Post the parcel"; later=$saw
     why=$(alert_verdict \
-      "the panel open: what shows" sheet "$open" \
+      "the panel" open "$shut" \
+      "the panel open: what the pill shows" none "$open" \
       "the panel open: Hyper's mark" true "$lit" \
       "the panel closed: one alert" "2 to-dos" "$both" \
       "the panel closed: the second in it" "Post the parcel" "$both" \
@@ -6584,6 +6606,7 @@ up_now() { if alert_up "$1"; then pill_text | tr '\n' ' '; else echo nothing; fi
 a_mixed_alert() {
   local t=a_mixed_alert why start all rest left first second gone=no after saw
   alert_begin
+  no_todos
   start=$(alert_due 15)
   why=$(alert_put_off "Call Ana" $((start - 300)) && alert_put_off "Send budget" $((start - 240)) \
     && alert_meeting "Old sync" $((start - 600)) && alert_meeting "Planning" "$start")
@@ -6993,7 +7016,7 @@ a_join_passes_a_draft_and_no_word_is_lost() {
     untouched 130
     alert_at $((start + 782)) "Wrap up"; form=$saw
     kept=$(form_text)
-    # Someone is back at the form: its press alone is no input, so it would not touch the Draft (#1627).
+    # Someone is back at the form: a press made by the page alone touches no Draft.
     form_type "$typed"
     sleep 1
     press_pill "Apply"
@@ -7159,7 +7182,7 @@ PY
 # remind_begin: nothing on the screen and no open to-do, at a time of the app's day from 6:00 to
 # 18:59, so the hours these tests add stay in it: the clock passes the next 6:00 first otherwise.
 remind_begin() {
-  local now hour minute id
+  local now hour minute
   alert_begin
   now=$(alert_now)
   # Read apart, as in alert_begin.
@@ -7169,7 +7192,7 @@ remind_begin() {
   if [ "$hour" -lt 6 ] || [ "$hour" -ge 19 ]; then
     new_day $((now + ((360 - hour * 60 - 10#${minute:-0} + 1440) % 1440) * 60 + 60))
   fi
-  for id in $(task_db "SELECT id FROM task WHERE status = 'open'"); do task_act "$id" drop; done
+  no_todos
 }
 # remind_add <title>: a to-do for today, added as Home does. Prints why not.
 remind_add() {
@@ -7197,6 +7220,7 @@ home_titles() {
     .map((r) => (r.querySelector('.title') || {}).textContent).join('|')" | jq -r '. // empty' 2> /dev/null
 }
 home_titles_are() { [ "$(home_titles "$1")" = "$2" ]; }
+home_titles_have() { case "|$(home_titles today)|" in *"|$1|"*) ;; *) return 1 ;; esac; }
 # home_row <title>: that row, as JavaScript.
 home_row() { echo "[...document.querySelectorAll('.tasks [data-piece=\"task-row\"]')].find((r) => (r.querySelector('.title') || {}).textContent === '$1')"; }
 # home_menu: the items of the menu open in Home, joined with `|`, less each choice's time.
@@ -7340,7 +7364,8 @@ menu_choose_like() {
 panel_task_rows() {
   local row id out="" line=no
   panel_read || return 1
-  for row in $(panel_rows "$work/panel/tree.jsonl"); do
+  # To-dos only: an event of the day has a row too.
+  for row in $(panel_rows "$work/panel/tree.jsonl" | grep '^task:'); do
     id=${row#*:}
     if [ "$line" = no ] && panel_has "$work/panel/tree.jsonl" "back:$row"; then line=yes; out="$out/"; fi
     out="$out$(task_db "SELECT title FROM task WHERE id = $id")|"
@@ -7810,17 +7835,21 @@ a_due_time_by_voice_brings_it_back() {
   fi
   if [ -z "$why" ]; then
     monday=$(remind_at "The garden tools")
+    # Each command's card shows a moment after its change is stored, and an alert waits for it.
     remind_say "Hyper, move the library card, due today at $(date -r "$hour" +%H:00)"
     until_n 15 remind_is "The library card" none
+    until_n 5 card_view
     clear_pill
     remind_say "Hyper, move the garden tools, due in two weeks at 17:00"
     until_n 15 has_due_time "The garden tools"
+    until_n 5 card_view
     clear_pill
     kept="$(remind_at "The garden tools") $(when_of "The garden tools" | cut -d' ' -f3)"
     open_home home && until_n 20 home_has_today "The library card"
     today_has=$(home_has_today "The library card" && echo yes || echo no)
     gone_home
     alert_at $((hour - 598)) "The library card"; spoke=$saw
+    [ "$spoke" != nothing ] || say "#   $(alerts_of "The library card")"
     clear_pill
     # Monday's own morning card first, with the user back at 8:30, then the reminder.
     if is_number "$monday"; then
@@ -10360,16 +10389,17 @@ start_of() {
     the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
     a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;
     a_saved_report_is_where_the_panel_says | the_first_half_saw_nothing_forbidden) echo "" ;;
+    the_alerts_part_saw_nothing_forbidden) echo "" ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac
 }
 
-# Issue 1496: e2e.yml runs the tests in two halves, each on a Mac of its own. A start is never cut:
+# Issue 1496: e2e.yml runs the tests in three parts, called halves since there were two, each on a Mac of its own. A start is never cut:
 # this is the one place that says which half it is in, balanced by the minutes measured
 # (docs/themes/platform-build-tests.md). A test added to one of these starts needs nothing here; a
 # new start needs its line, and scripts/test-rig-e2e.sh is red without it.
-halves="1 2"
+halves="1 2 3"
 half_of_start() {
   case "$1" in
     main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
@@ -10377,8 +10407,10 @@ half_of_start() {
     # Named ahead of their tests, so that the branches of 0.4 don't each change this list.
     meetings | giveway | deep) echo 1 ;;
     rebuild | selected | deepred) echo 2 ;;
-    tabturn | panel-twelve | websheet | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
-    idle | size | update | cards | hidden | countdown | stall) echo 2 ;;
+    tabturn | panel-twelve | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
+    idle | size | update | hidden | countdown | stall) echo 2 ;;
+    # The alerts take 24 minutes. They have no Google account, and the end check needs a record of one.
+    cards | websheet) echo 3 ;;
     *) return 1 ;;
   esac
 }
@@ -10386,16 +10418,16 @@ half_of_start() {
 # the run when the other half is not there. A whole run has no such line.
 part_line() { echo "# part $1 of $(echo "$halves" | wc -w | tr -d ' ')"; }
 # tests_of <half>: that half's tests, in the order of $tests. A test with no start of its own goes
-# with the start before it, which it runs in; the first half's end check comes last in it. Fails,
+# with the start before it, which it runs in; the end checks of 1 and 3 come last in them. Fails,
 # saying why, on a half that does not exist and on a start that is in none.
 tests_of() {
   local t start half="" own=""
   case " $halves " in *" ${1:-none} "*) ;; *) echo "there is no half '${1:-}' (halves: $halves)" >&2; return 1 ;; esac
   for t in $tests; do
-    if [ "$t" = the_first_half_saw_nothing_forbidden ]; then
-      if [ "$1" = 1 ]; then own="$own $t"; fi
-      continue
-    fi
+    case "$t" in
+      the_first_half_saw_nothing_forbidden) if [ "$1" = 1 ]; then own="$own $t"; fi; continue ;;
+      the_alerts_part_saw_nothing_forbidden) if [ "$1" = 3 ]; then own="$own $t"; fi; continue ;;
+    esac
     start=$(start_of "$t")
     if [ -n "$start" ] && ! half=$(half_of_start "$start"); then
       echo "the start '$start' ($t) is in no half: name it in half_of_start (scripts/rig-e2e-lib.sh)" >&2
@@ -10493,11 +10525,13 @@ nothing_forbidden() {
   fi
 }
 the_google_stand_in_saw_nothing_forbidden() { nothing_forbidden the_google_stand_in_saw_nothing_forbidden; }
-# Issue 1496, AC-2: the same for the first half's starts, which the second half's Mac never ran, and
-# no tool of the app's but the system's in them (#1301): the_apps_tools_are_the_systems, a test of
-# the second half, reads only that half's.
-the_first_half_saw_nothing_forbidden() {
-  local t=the_first_half_saw_nothing_forbidden
+# Issue 1496, AC-2: the same for the starts of the first and the third part, which the second's Mac
+# never ran, and no tool of the app's but the system's in them (#1301): the_apps_tools_are_the_systems,
+# a test of the second, reads only that part's.
+the_first_half_saw_nothing_forbidden() { part_saw_nothing_forbidden the_first_half_saw_nothing_forbidden; }
+the_alerts_part_saw_nothing_forbidden() { part_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden; }
+part_saw_nothing_forbidden() {
+  local t=$1
   if [ -s "$work/other-tools.txt" ]; then
     not_ok "$t" "other tools ran: $(sort -u "$work/other-tools.txt" | tr '\n' ' ')"
   else

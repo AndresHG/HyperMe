@@ -1109,13 +1109,14 @@ done_card_held_verdict() {
 }
 
 # undo_after_dictation_verdict <folder>: #1361, AC-5. The Done card held ⌘Z (held); after a dictation that
-# was pasted (outcome) a real ⌘Z reached the fixture (after-keys), undid nothing (kept) and the card was
-# still up (up). Says each fault.
+# was pasted (outcome) the card showed no ⌘Z (shown), a real one reached the fixture (after-keys) and undid
+# nothing (kept), and the card was still up (up). Says each fault.
 undo_after_dictation_verdict() {
   local d=$1 bad=0
   [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
   if [ "$(cat "$d/held" 2> /dev/null)" != yes ]; then echo "the card never held ⌘Z, so nothing shows that it let it go"; bad=1; fi
   if [ "$(cat "$d/outcome.txt" 2> /dev/null)" != pasted ]; then echo "the dictation was not pasted: '$(head -c 80 "$d/outcome.txt" 2> /dev/null)'"; bad=1; fi
+  if [ -e "$d/shown" ]; then echo "after the dictation the card still shows ⌘Z"; bad=1; fi
   if ! got_key "$d/after-keys.txt" 6; then echo "after a dictation a real ⌘Z did not reach the fixture"; bad=1; fi
   if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "after a dictation ⌘Z undid the put-off"; bad=1; fi
   if [ "$(cat "$d/up" 2> /dev/null)" != yes ]; then echo "the card was gone after the dictation and ⌘Z"; bad=1; fi
