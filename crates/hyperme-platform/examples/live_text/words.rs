@@ -9,8 +9,9 @@ pub const ONE_WRONG_IN: usize = 5;
 /// An invented call: what each side opens with, and what both go on to say until live text is opened.
 pub struct Call {
     pub language: &'static str,
-    /// The beginnings of the names of the macOS voices, whose ends are in the Mac's own language.
-    pub voices: [&'static str; 2],
+    /// The macOS voice of both sides, whose words tell them apart: one that Apple's recognizer reads well
+    /// (docs/results/2026-12-23-two-recognizers.md), as this checks HyperMe and not the voice.
+    pub voice: &'static str,
     pub opening: [&'static str; 2],
     pub after: [&'static str; 2],
 }
@@ -21,7 +22,7 @@ pub const SIDES: [Side; 2] = [Side::Me, Side::Them];
 pub const CALLS: [Call; 2] = [
     Call {
         language: "es-ES",
-        voices: ["Mónica", "Eddy"],
+        voice: "Mónica",
         opening: [
             "Perfecto. Yo he medido las ventanas del salón y creo que hacen falta cortinas más largas que las de antes.",
             "Buenos días a todos. Hoy vamos a elegir la pintura de la cocina y a decidir cuándo empieza la obra del jardín.",
@@ -33,7 +34,7 @@ pub const CALLS: [Call; 2] = [
     },
     Call {
         language: "en-US",
-        voices: ["Samantha", "Reed"],
+        voice: "Samantha",
         opening: [
             "Perfect. I measured the living room windows yesterday and I think we need longer curtains than the old ones.",
             "Good morning everyone. Today we will choose the paint for the kitchen and decide when the garden work begins.",
@@ -99,4 +100,29 @@ pub fn fault(call: &Call, shown: &[String; 2]) -> Option<String> {
         })
         .collect();
     (!faults.is_empty()).then(|| faults.join("; "))
+}
+
+/// The samples of a WAV that `say` wrote, 16-bit mono at 16 kHz. It puts other chunks before the sound,
+/// which the app's own reader refuses, rightly: it reads only the files HyperMe writes.
+pub fn sound_of(wav: &[u8]) -> Option<Vec<i16>> {
+    let mut rest = wav.strip_prefix(b"RIFF")?.get(4..)?.strip_prefix(b"WAVE")?;
+    let mut ours = false;
+    loop {
+        let (head, body) = rest.split_at_checked(8)?;
+        let length = u32::from_le_bytes(head[4..].try_into().ok()?) as usize;
+        let chunk = body.get(..length)?;
+        match &head[..4] {
+            // PCM, one channel, 16,000 a second; then 16 bits.
+            b"fmt " => {
+                ours = chunk.get(..8)? == [1, 0, 1, 0, 0x80, 0x3e, 0, 0]
+                    && chunk.get(14..16)? == [16, 0];
+            }
+            b"data" => {
+                let samples = chunk.as_chunks().0.iter();
+                return ours.then(|| samples.map(|&s| i16::from_le_bytes(s)).collect());
+            }
+            _ => {}
+        }
+        rest = body.get(length + length % 2..)?;
+    }
 }

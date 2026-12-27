@@ -28,6 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(target_os = "macos")]
 mod mac {
+    use std::ffi::OsStr;
     use std::path::Path;
     use std::process::Command;
     use std::sync::Arc;
@@ -43,7 +44,7 @@ mod mac {
     use hyperme_platform::meeting_store::SqliteMeetingStore;
     use hyperme_platform::task_store::SqliteTaskStore;
 
-    use super::words::{CALLS, Call, SIDES, fault};
+    use super::words::{CALLS, Call, SIDES, fault, sound_of};
 
     type Fault = Box<dyn std::error::Error>;
     type Live = LiveText<AppleReader>;
@@ -164,6 +165,18 @@ mod mac {
         }
     }
 
+    /// What `say` prints. It is stopped when it hangs, here or at the limit of the whole check.
+    async fn say(args: &[&OsStr]) -> Result<Vec<u8>, Fault> {
+        let mut say = tokio::process::Command::new("/usr/bin/say");
+        let said = say.args(args).kill_on_drop(true).output();
+        let said = tokio::time::timeout(Duration::from_secs(30), said).await;
+        let said = said.map_err(|_| "not measured: say did not end in 30 s")??;
+        match said.status.success() {
+            true => Ok(said.stdout),
+            false => Err("not measured: say failed".into()),
+        }
+    }
+
     /// The sound of a call, by side as in `SIDES`.
     struct Said {
         opening: [Vec<i16>; 2],
@@ -172,27 +185,25 @@ mod mac {
 
     impl Said {
         async fn new(dir: &Path, call: &Call) -> Result<Said, Fault> {
-            let voices = text_of("/usr/bin/say", &["-v", "?"]);
+            let voices = say(&["-v".as_ref(), "?".as_ref()]).await?;
+            let voices = String::from_utf8(voices)?;
             let place = call.language.replace('-', "_");
+            let voice = voices
+                .lines()
+                .filter_map(|line| line.split('#').next()?.trim_end().strip_suffix(&place))
+                .map(str::trim_end)
+                .find(|name| name.starts_with(call.voice))
+                .ok_or_else(|| format!("not measured: no voice {} for {place}", call.voice))?;
             let mut all = vec![];
-            for (n, begins) in call.voices.iter().enumerate() {
-                let voice = voices
-                    .lines()
-                    .filter_map(|line| line.split('#').next()?.trim_end().strip_suffix(&place))
-                    .map(str::trim_end)
-                    .find(|name| name.starts_with(begins))
-                    .ok_or_else(|| format!("not measured: no voice {begins} for {place}"))?;
+            for n in 0..SIDES.len() {
                 for (part, words) in [("opening", call.opening[n]), ("after", call.after[n])] {
                     let file = dir.join(format!("{place}-{n}-{part}.wav"));
                     // With -o it plays nothing.
-                    let made = Command::new("/usr/bin/say")
-                        .args(["-v", voice, "--data-format=LEI16@16000", "-o"])
-                        .args([file.as_os_str(), words.as_ref()])
-                        .status()?;
-                    if !made.success() {
-                        return Err("not measured: say made no file".into());
-                    }
-                    all.push(samples(&file).await?);
+                    let how = ["-v", voice, "--data-format=LEI16@16000", "-o"].map(OsStr::new);
+                    say(&[&how[..], &[file.as_os_str(), words.as_ref()]].concat()).await?;
+                    let sound = sound_of(&std::fs::read(&file)?);
+                    let sound = sound.filter(|sound| sound.len() > RATE);
+                    all.push(sound.ok_or("not measured: say wrote no sound that can be read")?);
                 }
             }
             let [my_opening, my_after, opening, after] =
@@ -264,8 +275,10 @@ mod mac {
         let mut at = LATE;
         let mut epoch = 0;
         let mut lines: Vec<Line> = vec![];
+        let mut note = "";
         let settled = loop {
-            while at < LATE + began.elapsed().as_millis() as usize * RATE / 1_000 {
+            let now = LATE + began.elapsed().as_millis() as usize * RATE / 1_000;
+            while at < now && at + RATE / 10 <= sides[0].len() {
                 write(at, RATE / 10)?;
                 at += RATE / 10;
             }
@@ -289,10 +302,15 @@ mod mac {
                 epoch = page.epoch;
             }
             lines.extend(page.lines);
+            note = page.note;
         };
         live.recorded(None);
         live.gone().await;
         if !settled {
+            println!("#   the page says: {note:?}");
+            for line in &lines {
+                println!("#   {line:?}: {}", line.words);
+            }
             return Err("red: 60 s after it was opened, live text is not past the opening".into());
         }
         println!(

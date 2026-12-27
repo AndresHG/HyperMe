@@ -4,19 +4,45 @@
 #[path = "../examples/live_text/words.rs"]
 mod words;
 
-use words::{CALLS, Call, fault};
+use words::{CALLS, Call, fault, sound_of};
 
 fn shown(call: &Call) -> [String; 2] {
     call.opening.map(str::to_owned)
 }
 
 #[test]
-fn both_languages_are_tried_with_a_voice_for_each_side() {
-    assert_eq!(
-        CALLS.each_ref().map(|call| call.language),
-        ["es-ES", "en-US"]
-    );
-    assert!(CALLS.iter().all(|call| call.voices[0] != call.voices[1]));
+fn both_languages_are_tried() {
+    let tried = CALLS.each_ref().map(|call| (call.language, call.voice));
+    assert_eq!(tried, [("es-ES", "Mónica"), ("en-US", "Samantha")]);
+}
+
+/// A file as `say` writes it: other chunks come before the sound.
+fn said(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let mut format = vec![1, 0, 1, 0];
+    format.extend(rate.to_le_bytes());
+    format.extend((rate * 2).to_le_bytes());
+    format.extend([2, 0, 16, 0]);
+    let data = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut file = b"RIFF\0\0\0\0WAVE".to_vec();
+    for (name, body) in [
+        (b"JUNK", vec![0; 28]),
+        (b"fmt ", format),
+        (b"FLLR", vec![0; 4_008]),
+        (b"data", data),
+    ] {
+        file.extend(name);
+        file.extend((body.len() as u32).to_le_bytes());
+        file.extend(body);
+    }
+    file
+}
+
+#[test]
+fn the_sound_of_a_file_that_say_wrote_is_read() {
+    let file = said(16_000, &[1, -2, 300]);
+    assert_eq!(sound_of(&file), Some(vec![1, -2, 300]));
+    assert_eq!(sound_of(&file[..file.len() - 1]), None, "cut off");
+    assert_eq!(sound_of(&said(24_000, &[1, -2, 300])), None, "another rate");
 }
 
 #[test]
