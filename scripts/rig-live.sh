@@ -198,6 +198,13 @@ sampler_pid=""
 busy_pids=""
 # And the one that hears the same tone beside HyperMe.
 hear_pid=""
+busy_deaf=""
+# shellcheck disable=SC2329 # called by busy_start
+busy_hush() {
+  kill "$hear_pid" 2> /dev/null
+  wait "$hear_pid" 2> /dev/null
+  hear_pid=""
+}
 fx() { echo "$*" >> "$ctl"; }
 # The selection of a state line already written, `loc,len`.
 sel_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* sel=\([^ ]*\).*/\1/p'; }
@@ -540,23 +547,12 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\""
 }
-# busy_whose <n> <recording>: whose the holes of a recording of that start are (rig-tone.py). `unknown` when
-# the other program lost a piece itself.
-# shellcheck disable=SC2329 # called by busy_start
-busy_whose() {
-  local rate from at log="$work/heard-$1.tsv"
-  read -r rate from <<< "$(sed -n 's/^hearing \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$log")"
-  at=$(sql "SELECT t.started_ms + m.duration_us / 1000 FROM trace t JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start'
-    WHERE t.history_id = $2 AND t.kind = 'dictation'")
-  if [ -z "$from" ] || [ -z "$at" ] || grep -q '^lost ' "$log"; then echo unknown; return; fi
-  python3 "$root/scripts/rig-tone.py" whose "$data_dir/history/audio/$2.wav" "$log.pcm" "$rate" $((at - from)) 2>> "$work/busy-tone.txt" || echo unknown
-}
 # busy_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
 # shellcheck disable=SC2329 # called through by_turns
 busy_start() {
   local n=$1 kind=$2 p from=0 used=0 cores=0 id held start whole whose rows="$work/busy-$1.tsv" heard="$work/busy-$1-heard.tsv"
   # What is lost or cannot be read once ends the run: 16 starts more would say nothing else.
-  if busy_over "$sense_starts"; then return; fi
+  if [ -n "$busy_deaf" ] || busy_over "$sense_starts"; then return; fi
   : > "$heard"
   front
   data_dir="$work/busy-$n/data"
@@ -565,10 +561,17 @@ busy_start() {
   "$work/call-app" "$work/heard-$n.tsv" hear 3600 2>> "$work/busy-tone.txt" &
   hear_pid=$!
   sudo -n renice -n -20 -p "$hear_pid" > /dev/null 2>&1
+  # Without it nobody can say whose a hole is: the run ends here, before it has cost its 15 minutes.
+  if ! until_n 20 grep -q '^hearing ' "$work/heard-$n.tsv"; then
+    say "#   start $n: the program that hears the tone beside HyperMe did not begin: $(tail -1 "$work/busy-tone.txt" 2> /dev/null)"
+    busy_deaf=1
+    busy_hush
+    return
+  fi
   if ! start_app "busy-$n" "$(busy_scenario "$n")$busy_keys"; then
     say "#   start $n, $kind the busy programs: the rig build's driver did not answer in 60 s"
     stop
-    kill "$hear_pid" 2> /dev/null
+    busy_hush
     return
   fi
   if [ "$kind" = with ]; then
@@ -586,9 +589,11 @@ busy_start() {
     for p in $busy_pids; do kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; done
     busy_pids=""
   fi
-  kill "$hear_pid" 2> /dev/null
-  wait "$hear_pid" 2> /dev/null
-  hear_pid=""
+  # What is heard comes in pieces of about a tenth of a second, and a little after the last recording is needed.
+  sleep 1
+  kill -0 "$hear_pid" 2> /dev/null || say "#   start $n: the program that hears the tone had ended by itself"
+  busy_hush
+  say "#   start $n, $kind: $(grep -c 'buffer underrun or overrun' "$work/app-busy-$n.out") overruns told to HyperMe, $(grep -c '^lost ' "$work/heard-$n.tsv") pieces lost by the other program"
   busy_rows > "$rows"
   while read -r id start held; do
     whole=$(python3 "$root/scripts/rig-tone.py" read "$data_dir/history/audio/$id.wav" 2>> "$work/busy-tone.txt") || continue

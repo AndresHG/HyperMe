@@ -938,6 +938,8 @@ cut = {
     "two places": without(400, 20)[: 1200 * ms] + without(400, 20)[1220 * ms :],
     "silent start": bytes(300 * ms) + two[300 * ms :],
     "silent middle": two[: 900 * ms] + bytes(50 * ms) + two[950 * ms :],
+    "one buffer silent": two[: 903 * ms] + bytes(512) + two[903 * ms + 512 :],
+    "one buffer silent in step": two[: 901 * ms] + bytes(512) + two[901 * ms + 512 :],
     "silence": bytes(2000 * ms),
 }[what]
 with wave.open(folder + "/cut.wav", "wb") as w:
@@ -956,6 +958,8 @@ tone_starts_silent() { local ms tone start holes rest; read -r ms tone start hol
 expect 0 "#1293: silence at the start is told from a hole" tone_starts_silent
 tone_middle_silent() { local ms tone start holes silent; read -r ms tone start holes silent <<< "$(tone_of "silent middle")"; [ "$tone $start $holes" = "1 0 1" ] && [ "$silent" -ge 30 ] && [ "$silent" -le 55 ]; }
 expect 0 "#1293: silence in the middle is one hole" tone_middle_silent
+expect 0 "#1293: one buffer of silence is a hole wherever it falls" tone_is "2000 1 0 1 0" "one buffer silent"
+expect 0 "#1293: and with nothing moved after it" tone_is "2000 1 0 1 0" "one buffer silent in step"
 expect 0 "#1293: a recording with no tone says so" tone_is "2000 0 0 0 0" silence
 # A dictation's start without and with the busy programs. <launches> <hundredths of a core they used> <first,
 # later and slowest later in ms, without> <the same, with> [one recording beside them: <ms> <tone> <silent start> <holes>]
@@ -1041,31 +1045,63 @@ expect 0 "#1293: the tone's own hole excuses no lost beginning" busy_tone_hole_s
 busy_app_hole() { local busy_whose=app busy_where=$1; busy_red 8 290 60 40 50 60 40 50 "1960 1 0 1"; }
 expect 0 "#1293: a hole only HyperMe has is red" busy_app_hole 3with4
 expect 0 "#1293: a hole only HyperMe has is red without the busy programs too" busy_app_hole 3without4
-# Two recordings of the same tone at two rates, as HyperMe and the other program make them. The recording begins
-# 1 s into the other. <hole in the recording, ms> <holes in the other, ms from the recording's start>...
+# Two recordings of the same tone at two rates, as HyperMe and the other program make them, through the
+# script's own reading of the app's database and the other's log. <what the tone did> <what HyperMe did>: places in
+# ms from the recording's start, `<ms>:<long>` for silence and `<ms>x<long>` for a piece left out. HyperMe hears
+# the tone with its holes, and its own come on top.
 heard_twice() {
-  python3 - "$scratch" "$@" << 'PY' && python3 "$here/scripts/rig-tone.py" whose "$scratch/cut.wav" "$scratch/heard.pcm" 48000 "${heard_at:-1000}"
-import math, struct, sys, wave
-folder, *holes = sys.argv[1:]
-def tone(rate, ms, silent):
-    pcm = [int(8000 * math.sin(2 * math.pi * 409.1 * i / rate)) for i in range(rate * ms // 1000)]
-    for at in silent:
-        pcm[at * rate // 1000 : (at + 11) * rate // 1000] = [0] * ((at + 11) * rate // 1000 - at * rate // 1000)
-    return struct.pack(f"<{len(pcm)}h", *pcm)
-with wave.open(folder + "/cut.wav", "wb") as w:
+  local work="$scratch/heard" root="$here" data_dir="$scratch/heard/data"
+  rm -rf "$work" && mkdir -p "$data_dir/history/audio"
+  # The first sample came 40 ms after the press: `mic_start` ended 60 ms after it, when the sample was 20 ms old.
+  sqlite3 "$data_dir/history/history.sqlite3" "CREATE TABLE trace (id INTEGER, history_id INTEGER, kind TEXT, started_ms INTEGER);
+    CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER, fields TEXT);
+    INSERT INTO trace VALUES (70, 7, 'dictation', $((1798406000960 + ${heard_late:-0})));
+    INSERT INTO span VALUES (70, 'mic_start', 60000, '{\"first_sample_ago_us\":20000}');"
+  printf 'hearing 48000 1798406000000\t123\n%b' "${heard_log:-}" > "$work/heard-3.tsv"
+  python3 - "$work" "$1" "$2" "${heard_ms:-4000}" << 'PY' && busy_whose 3 7
+import math, re, struct, sys, wave
+work, tone_did, app_did, heard_ms = sys.argv[1:]
+def cut(pcm, rate, what, begins):
+    for at, kind, long in re.findall(r"(\d+)([:x])(\d+)", what):
+        a, n = (begins + int(at)) * rate // 1000, int(long) * rate // 1000
+        pcm = pcm[:a] + ([0] * n + pcm[a + n :] if kind == ":" else pcm[a + n :])
+    return pcm
+# The player stops: silence, and the wave goes on from where it was. Both hear the same.
+def source(rate):
+    pcm = [int(8000 * math.sin(2 * math.pi * 409.1 * i / rate)) for i in range(rate * 5)]
+    for at, _, long in re.findall(r"(\d+)([:])(\d+)", tone_did):
+        a, n = (1000 + int(at)) * rate // 1000, int(long) * rate // 1000
+        pcm = pcm[:a] + [0] * n + pcm[a:]
+    return pcm
+app = cut(source(24000)[24000:], 24000, app_did, 0)[:48000]
+with wave.open(work + "/data/history/audio/7.wav", "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
-    w.writeframes(tone(24000, 2000, [int(holes[0])]))
-open(folder + "/heard.pcm", "wb").write(tone(48000, 4000, [1000 + int(h) for h in holes[1:]]))
+    w.writeframes(struct.pack(f"<{len(app)}h", *app))
+heard = source(48000)[: 48 * int(heard_ms)]
+open(work + "/heard-3.tsv.pcm", "wb").write(struct.pack(f"<{len(heard)}h", *heard))
 PY
 }
 heard_is() { local want=$1; shift; [ "$(heard_twice "$@")" = "$want" ]; }
-expect 0 "#1293: a hole at the same place in both is the tone's" heard_is test 900 900
-expect 0 "#1293: a hole 80 ms apart in both is the tone's" heard_is test 900 980
-expect 0 "#1293: a hole near the start in both is the tone's" heard_is test 40 0
-expect 0 "#1293: a hole the other program has not is HyperMe's" heard_is app 900
-expect 0 "#1293: a hole the other program has elsewhere is HyperMe's" heard_is app 900 1200
-heard_short() { local heard_at=2500; heard_is unknown 900 900; }
+expect 0 "#1293: a hole that both have, alike, is the tone's" heard_is test 900:11 ""
+expect 0 "#1293: two holes that both have are the tone's" heard_is test "400:11 1500:11" ""
+heard_late_is() { local heard_late=$1; shift; heard_is "$@"; }
+expect 0 "#1293: a hole that both have with the clocks 80 ms apart is the tone's" heard_late_is 80 test 900:11 ""
+expect 0 "#1293: and with the clocks 80 ms apart the other way" heard_late_is -80 test 900:11 ""
+expect 1 "#1293: with the clocks 130 ms apart nothing is the tone's" heard_late_is 130 test 900:11 ""
+expect 0 "#1293: silence only HyperMe has is HyperMe's" heard_is app "" 900:11
+expect 0 "#1293: a piece only HyperMe left out is HyperMe's" heard_is app "" 900x20
+expect 0 "#1293: HyperMe's hole far from the tone's is HyperMe's" heard_is app 900:11 1200:11
+expect 0 "#1293: HyperMe's hole 130 ms from the tone's is HyperMe's" heard_is app 900:11 1041:11
+expect 0 "#1293: HyperMe's silence 60 ms after the tone's is HyperMe's" heard_is app 900:11 960:11
+expect 0 "#1293: a piece HyperMe left out 80 ms after the tone's hole is HyperMe's" heard_is app 900:11 980x20
+expect 1 "#1293: a longer silence at the tone's hole is not the tone's" heard_is test 900:11 900:100
+expect 1 "#1293: a piece left out at the tone's hole is not the tone's" heard_is test 900:11 895x40
+heard_short() { local heard_ms=2500; heard_is unknown 900:11 ""; }
 expect 0 "#1293: a recording the other program did not hear to the end is unknown" heard_short
+heard_lost() { local heard_log='lost 512\t124\n'; heard_is unknown 900:11 ""; }
+expect 0 "#1293: a program that lost a piece itself says nothing" heard_lost
+heard_kept() { heard_twice 900:11 "" > /dev/null && [ -s "$scratch/heard/busy-3-7-heard.wav" ] && grep -q 'here \[(9' "$scratch/heard/busy-tone.txt"; }
+expect 0 "#1293: what the other program heard, and where the holes are, are kept" heard_kept
 busy_by_hand() {
   ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \

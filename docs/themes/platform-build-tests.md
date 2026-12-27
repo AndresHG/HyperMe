@@ -717,6 +717,9 @@ whether it is whole: a steady tone plays into the virtual microphone, and `scrip
 left out by the jump in the wave. The programs stand in for Apple's recognizer, which no hosted Mac has, and
 touch no sound. The app's sounds and its muting are off in this run, since both would be in the tone. The start
 counts the press's wait for the engine, but not a scripted press that is itself sent late, nor the real key listener.
+Its first run (52171968583) had one hole on each side and could not say whose they were, so `call-app hear` now
+records the same tone beside HyperMe. A hole that both have, alike in place, silence and jump, is the tone's and only counted; one
+that only HyperMe has is red on either side; anything else is not known, and never green.
 
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up

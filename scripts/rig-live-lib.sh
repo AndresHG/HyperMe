@@ -962,6 +962,21 @@ busy_join() {
     NF == 8 { row[++r] = s "\t" n "\t" (r == 1 ? "first" : "later") "\t" $0 "\t" c }
     END { if (r != want) print s "\t" n "\tlost\t" want - r; else for (i = 1; i <= r; i++) print row[i] }'
 }
+# busy_whose <n> <recording>: whose the holes of a recording of that start are (rig-tone.py), from the app's
+# database in `data_dir` and what `call-app hear` left in $work. The recording begins with its first sample:
+# the end of `mic_start` less that sample's age then. `unknown` when the other program lost a piece itself.
+# What it heard there is kept as busy-<n>-<recording>-heard.wav, for a person to compare.
+busy_whose() {
+  local rate from at log="$work/heard-$1.tsv"
+  read -r rate from <<< "$(sed -n 's/^hearing \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$log")"
+  at=$(sql "SELECT t.started_ms + (m.duration_us - coalesce(json_extract(m.fields, '\$.first_sample_ago_us'), 0)) / 1000
+    FROM trace t JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start'
+    WHERE t.history_id = $2 AND t.kind = 'dictation'")
+  if [ -z "$from" ] || [ -z "$at" ]; then echo unknown; return; fi
+  at=$(python3 "$root/scripts/rig-tone.py" whose "$data_dir/history/audio/$2.wav" "$log.pcm" "$rate" $((at - from)) \
+    "$work/busy-$1-$2-heard.wav" 2>> "$work/busy-tone.txt") || at=unknown
+  if grep -q '^lost ' "$log"; then echo unknown; else echo "$at"; fi
+}
 # busy_over <rows>: a dictation was lost, or the tone is not in a recording.
 busy_over() { awk -F'\t' '$3 == "lost" || $7 != 1 { over = 1 } END { exit !over }' "$1"; }
 # busy_starts_verdict <rows>: #1293, whether a dictation begun while live text catches up is whole and begins
@@ -1031,7 +1046,7 @@ busy_starts_verdict() {
       printf " and at most %d with\n", largest
       if (largest - usual > most) bad = bad sprintf("; a recording lost over %d ms of its beginning", most)
       if (ours) bad = bad sprintf("; %d recordings have a hole where another program heard the tone whole", ours)
-      if (holed["with"] && !holed["without"]) bad = bad sprintf("; %d recordings have a hole (they are kept: hear whether the tone itself stopped)", holed["with"])
+      if (holed["with"] && !holed["without"]) bad = bad sprintf("; %d recordings have a hole (they are kept, with what the other program heard)", holed["with"])
       longer("the median", middle("without later"), middle("with later"), later)
       longer("the 90th percentile", ninetieth("without later"), ninetieth("with later"), tail)
       longer("the first after a launch", middle("without first"), middle("with first"), first)
