@@ -1931,6 +1931,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyperme-deep-check"
+version = "0.3.6"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "hyperme-core",
+ "hyperme-platform",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hyperme-devtrace"
 version = "0.3.6"
 dependencies = [
@@ -2021,6 +2034,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "hyperme-core",
+ "hyperme-deep-check",
  "hyperme-platform",
  "rmcp",
  "serde",

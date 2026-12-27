@@ -17,9 +17,9 @@ pub const OURS: u64 = fingerprint(&[
     include_bytes!("let_go.rs"),
     include_bytes!("mark.rs"),
     include_bytes!("../whole_file.rs"),
-    include_bytes!("../../../hyperme-standin/src/contract.rs"),
-    include_bytes!("../../../hyperme-standin/src/mcp_program.rs"),
-    include_bytes!("../../../hyperme-standin/src/model.rs"),
+    include_bytes!("../../../hyperme-deep-check/src/contract.rs"),
+    include_bytes!("../../../hyperme-deep-check/src/mcp_program.rs"),
+    include_bytes!("../../../hyperme-deep-check/src/model.rs"),
 ]);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
