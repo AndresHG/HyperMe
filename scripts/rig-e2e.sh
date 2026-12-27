@@ -246,7 +246,7 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
-    # Spec 12 (`knowledge`): what the model calls for each sentence of its three tests.
+    # Spec 12 (`knowledge`): what the model calls for each sentence of its tests.
     if [ "$1" = knowledge ]; then
       for fact in "likes tea" "prefers a call" "is on sick leave"; do
         case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac

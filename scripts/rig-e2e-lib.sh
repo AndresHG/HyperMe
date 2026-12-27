@@ -75,8 +75,9 @@ tests="$tests the_no_key_card_opens_the_key_box"
 # Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
 tests="$tests the_could_not_start_card_opens_advanced"
 # Spec 12 AC-12 and AC-14: "Hyper, remember …", in a start of its own (`knowledge`) with
-# HYPERME_KNOWLEDGE on, in this order: the first makes the page the other two write on.
-tests="$tests remember_unknown_name remember_a_fact remember_something_private"
+# HYPERME_KNOWLEDGE on, in this order: the first needs the folder not made yet, and the second makes
+# the page the other two write on.
+tests="$tests remember_not_in_their_folder remember_unknown_name remember_a_fact remember_something_private"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -922,6 +923,32 @@ remember_said() {
   answer remember > /dev/null
 }
 
+# R-1: a folder in that place with other files in it is not HyperMe's: nothing is written there, and
+# the card says so. It is moved away at the end, so the next test finds none.
+remember_not_in_their_folder() {
+  local why="" there folder="${data_dir:-$work/data}/Knowledge"
+  if [ -e "$folder" ]; then
+    why="the knowledge folder was there before the first remember"
+  else
+    mkdir -p "$folder" && echo theirs > "$folder/README.md"
+    remember_said "Hyper, remember that Alex Example likes tea"
+    if ! until_n 15 page_has pill "already has other files in it"; then
+      why="the card read: $(pill_text)"
+    elif [ "$(js pill "const l = [...document.querySelectorAll('.line')];
+      return l.length > 0 && l.every(l => l.scrollWidth <= l.clientWidth)")" != true ]; then
+      why="a line of the card is cut: $(pill_text)"
+    else
+      shot pill remember-not-ours
+    fi
+    there=$(ls -A "$folder")
+    if [ "$there" != README.md ]; then
+      why="${why:+$why; }it wrote in their folder: $(echo "$there" | tr '\n' ' ')"
+    fi
+    mv "$folder" "$work/their-folder"
+  fi
+  clear_pill
+  report remember_not_in_their_folder "$why"
+}
 # AC-12 and R-25: an unknown name saves nothing before the user picks; the page is then made of the
 # kind they say.
 remember_unknown_name() {
@@ -5884,7 +5911,7 @@ start_of() {
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
-    remember_unknown_name | remember_a_fact | remember_something_private) echo knowledge ;;
+    remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;

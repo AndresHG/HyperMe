@@ -357,6 +357,62 @@ fn an_own_page_that_is_gone_is_not_made_again() {
     );
 }
 
+/// R-1: a folder of that name with other files in it is not HyperMe's. Nothing is written there, and
+/// once it is out of the way the next try makes the folder.
+#[test]
+fn a_folder_with_other_files_is_left_alone() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("remembering-not-ours");
+    let _ = std::fs::remove_dir_all(&dir);
+    let (root, mac) = (dir.join("HyperMe"), dir.join("mac"));
+    std::fs::create_dir_all(root.join("people")).unwrap();
+    std::fs::write(root.join("README.md"), "theirs").unwrap();
+    // Only a folder of that name marks HyperMe's own.
+    std::fs::write(root.join(".hyperme"), "theirs").unwrap();
+    let not = open(&root, &mac, at("2026-12-24T09:00:00.1Z")).unwrap_err();
+    let why = StoreError::NotOurs("HyperMe".to_owned());
+    assert_eq!(not, Why::Other(why.to_string()));
+    let mut names: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".hyperme", "README.md", "people"]);
+    assert!(
+        std::fs::read_dir(root.join("people"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    assert!(!mac.exists());
+
+    std::fs::rename(&root, dir.join("theirs")).unwrap();
+    assert!(open(&root, &mac, at("2026-12-24T09:00:01.1Z")).is_ok());
+}
+
+/// R-1: an empty folder, or one Finder has only opened, is taken; so is one of HyperMe's own whose
+/// making was cut short.
+#[test]
+fn an_empty_folder_or_a_half_made_one_is_taken() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("remembering-empty");
+    let _ = std::fs::remove_dir_all(&dir);
+    for (name, has) in [("empty", None), ("seen", Some(".DS_Store"))] {
+        let root = dir.join(name);
+        std::fs::create_dir_all(&root).unwrap();
+        if let Some(file) = has {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        let mac = dir.join(format!("{name}-mac"));
+        assert!(
+            open(&root, &mac, at("2026-12-24T09:00:00.1Z")).is_ok(),
+            "{name}"
+        );
+    }
+    let root = dir.join("half");
+    std::fs::create_dir_all(root.join(".hyperme")).unwrap();
+    std::fs::create_dir_all(root.join("people")).unwrap();
+    assert!(open(&root, &dir.join("half-mac"), at("2026-12-24T09:00:00.1Z")).is_ok());
+}
+
 /// R-7: the folder is made the first time only, with the user's own page; one that is gone later is
 /// not made again.
 #[test]
