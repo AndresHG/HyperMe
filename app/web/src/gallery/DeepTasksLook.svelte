@@ -1,6 +1,8 @@
 <script lang="ts">
   // Settings, Deep tasks on invented data, one state at a time (`gallery.html?deep=passed`), for the
-  // design pass and the page checks (specs/507-check-it, AC-18).
+  // design pass and the page checks (specs/507-check-it, AC-18), in the sheet that Settings opens in.
+  import '../home/home.css';
+  import { Sheet } from '../lib/ui';
   import DeepTasks from '../settings/deep/DeepTasks.svelte';
   import type { Checked, DeepTasks as View } from '../settings/deep/words';
   import '../settings/settings.css';
@@ -36,7 +38,7 @@
   const invented = [
     { name: 'garden-planner', path: '/Users/sam/Projects/garden-planner' },
     { name: 'recipes', path: '/Users/sam/Projects/recipes' },
-    { name: 'recipes 2', path: '/Users/sam/Documents/Archive of older work kept for reference/2025/recipes' },
+    { name: 'recipes 2', path: '/Users/sam/Documents/Archive-of-older-work-kept-for-reference-and-hardly-ever-opened-again/2025/recipes' },
     { name: 'travel-notes', path: '/Users/sam/Documents/travel-notes' },
   ];
   let view = $state<View>({
@@ -50,22 +52,29 @@
   const ask = (what: string) => () => void asked.push(what);
 </script>
 
-<div class="settings ui-native">
-  <nav><div class="group">Setup</div><a href="#deep-tasks" class="on">Deep tasks</a></nav>
-  <main>
-    <DeepTasks
-      {view}
-      on
-      error={params.get('error') ?? ''}
-      check={ask('check')}
-      cancel={ask('cancel')}
-      add={ask('add')}
-      remove={(name) => void asked.push(`remove ${name}`)}
-      turn={async (on) => {
-        asked.push(`turn ${on}`);
-        if (!params.has('refuse')) view.on = on;
-      }}
-    />
-  </main>
-</div>
+<Sheet open label="Settings">
+  <div class="settings ui-native">
+    <nav><div class="group">Setup</div><a href="#deep-tasks" class="on">Deep tasks</a></nav>
+    <main>
+      <DeepTasks
+        {view}
+        on
+        error={params.get('error') ?? ''}
+        check={ask('check')}
+        cancel={ask('cancel')}
+        add={ask('add')}
+        remove={(name) => {
+          asked.push(`remove ${name}`);
+          view.folders = view.folders.filter((folder) => folder.name !== name);
+          view.on &&= view.folders.length > 0;
+        }}
+        turn={async (on) => {
+          asked.push(`turn ${on}`);
+          if (params.has('fails')) throw new Error('invented');
+          if (!params.has('refuse')) view.on = on;
+        }}
+      />
+    </main>
+  </div>
+</Sheet>
 <output hidden>{asked.join(', ')}</output>

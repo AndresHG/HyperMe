@@ -50,7 +50,7 @@ for (const [query, words, button] of [
       expect(await asked(page)).toBe(button === 'Cancel' ? 'cancel' : 'check');
     }
     // Nothing is wider than the page.
-    expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBe(0);
+    expect(await page.locator('.settings main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBe(0);
   });
 }
 
@@ -78,23 +78,38 @@ test('deep-tasks turns on only when nothing is missing', async ({ page }) => {
   }
 });
 
-// R-10: a change that the app refused does not stay on the page.
-test('deep-tasks shows what is saved when a change is refused', async ({ page }) => {
-  await open(page, 'passed&folders=1&refuse');
+// R-10: a change that the app refused, or gave no answer to, does not stay on the page; nor does a
+// refused "off" hide that the app turned it off afterwards.
+test('deep-tasks shows what is saved', async ({ page }) => {
   const turn = page.getByRole('switch', { name: 'Deep tasks' });
-  await turn.click();
-  await expect.poll(() => asked(page)).toBe('turn true');
-  await expect(turn).not.toBeChecked();
+  for (const how of ['refuse', 'fails']) {
+    await open(page, `passed&folders=1&${how}`);
+    await turn.click();
+    await expect.poll(() => asked(page)).toBe('turn true');
+    await expect(turn).not.toBeChecked();
+    await open(page, `passed&on&folders=1&${how}`);
+    await turn.click();
+    await expect.poll(() => asked(page)).toBe('turn false');
+    await expect(turn).toBeChecked();
+    await page.getByRole('button', { name: 'Remove garden-planner' }).click();
+    await expect(turn).not.toBeChecked();
+    await expect(turn).toBeDisabled();
+  }
 });
 
 // R-8: a folder shows its name and whole path and can be removed; at most four; a refusal says why.
 test('deep-tasks lists its folders', async ({ page }) => {
   await open(page, 'passed&folders=3&error=That+is+your+home+folder.');
   await expect(page.getByRole('alert')).toHaveText('That is your home folder.');
-  await expect(page.locator('#deep-tasks')).toContainText('/Users/sam/Documents/Archive of older work kept for reference/2025/recipes');
+  // The same red as a check that did not pass.
+  const colour = (el) => getComputedStyle(el).color;
+  const refused = await page.getByRole('alert').evaluate(colour);
+  await expect(page.locator('#deep-tasks')).toContainText('/Users/sam/Documents/Archive-of-older-work-kept-for-reference-and-hardly-ever-opened-again/2025/recipes');
   await page.getByRole('button', { name: 'Remove recipes 2' }).click();
   await page.getByRole('button', { name: 'Add folder…' }).click();
   expect(await asked(page)).toBe('remove recipes 2, add');
+  await open(page, 'did-not-pass');
+  expect(refused).toBe(await claude(page).locator('span').evaluate(colour));
   await open(page, 'passed&folders=4');
   await expect(page.getByRole('button', { name: 'Add folder…' })).toBeDisabled();
   await expect(page.locator('#deep-tasks')).toContainText('At most 4 folders.');

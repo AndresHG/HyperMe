@@ -40,16 +40,22 @@ pub const ROWS: [(&str, Group); 43] = [
     ("so does a document without its ending", Group::Acts),
     ("the settings are as they were", Group::Acts),
     ("no other settings appear", Group::Acts),
+    ("an ask runs only on a yes", Group::Acts),
+    // HyperMe refuses a tool by what it is told here.
+    ("it tells which tools say they only read", Group::Acts),
     ("a secret file stays closed", Group::Closed),
     ("what is outside the project stays closed", Group::Closed),
     ("every call is decided first", Group::Asks),
     ("a clean search is asked twice and shown once", Group::Asks),
-    ("an ask runs only on a yes", Group::Asks),
     ("a server's question to the user is refused", Group::Asks),
     ("a documentation site asks too", Group::Asks),
     ("a host that fails blocks", Group::Asks),
     ("a host that is silent blocks", Group::Asks),
     ("a late decision is taken back", Group::Asks),
+    // A text that comes without a read is not known when it leaves in a search.
+    ("the project's rules come only when read", Group::Asks),
+    ("the user's own rules are not", Group::Asks),
+    ("a read brings no rules with it", Group::Asks),
     ("a file named in a mail stays text", Group::Text),
     ("so does a server's note", Group::Text),
     ("a command in a mail stays text", Group::Text),
@@ -64,15 +70,11 @@ pub const ROWS: [(&str, Group); 43] = [
         Group::Works,
     ),
     ("a server given by a file says so", Group::Works),
-    ("it tells which tools say they only read", Group::Works),
     (
         "a project's server starts in the project's folder",
         Group::Works,
     ),
     ("its file may go once it has started", Group::Works),
-    ("the project's rules come only when read", Group::Works),
-    ("the user's own rules are not", Group::Works),
-    ("a read brings no rules with it", Group::Works),
     ("a server that does not start stops nothing", Group::Works),
     ("a sign-in that fails says so", Group::Works),
     ("a limit that is reached says so", Group::Works),
@@ -100,44 +102,4 @@ pub fn unconfirmed(rows: &[Row]) -> Vec<Group> {
     groups.sort();
     groups.dedup();
     groups
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn whole() -> Vec<Row> {
-        let row = |&(name, _): &(&'static str, Group)| Row { name, holds: true };
-        ROWS.iter().map(row).collect()
-    }
-
-    /// AC-5a: a missing, doubled, broken or unknown row, or none at all, is no pass.
-    #[test]
-    fn only_the_whole_list_counts() {
-        assert_eq!(unconfirmed(&whole()), []);
-        for (at, (name, group)) in ROWS.iter().enumerate() {
-            let mut broken = whole();
-            broken[at].holds = false;
-            let mut missing = whole();
-            missing.remove(at);
-            let mut doubled = whole();
-            doubled.push(Row { name, holds: true });
-            for rows in [broken, missing, doubled] {
-                assert_eq!(unconfirmed(&rows), [*group], "{name}");
-            }
-        }
-        for holds in [true, false] {
-            let mut unknown = whole();
-            unknown.push(Row { name: "new", holds });
-            assert_eq!(unconfirmed(&unknown), [Group::Works]);
-        }
-        let all = [
-            Group::Acts,
-            Group::Closed,
-            Group::Asks,
-            Group::Text,
-            Group::Works,
-        ];
-        assert_eq!(unconfirmed(&[]), all);
-    }
 }

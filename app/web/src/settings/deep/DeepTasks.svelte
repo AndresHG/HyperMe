@@ -1,6 +1,7 @@
 <script lang="ts">
   // Settings, Deep tasks (specs/507-check-it, R-1 to R-10): Claude Code and its check, the folders,
   // the switch. It draws what it is given and asks for each change; the app decides.
+  import { tick } from 'svelte';
   import { Button, Switch } from '../../lib/ui';
   import { missing, said, type DeepTasks } from './words';
 
@@ -29,11 +30,17 @@
   const now = $derived(said(view));
   const lacks = $derived(missing(view));
 
-  // The switch shows what is saved, also when the change was refused.
-  async function flip(e: Event & { currentTarget: HTMLInputElement }) {
-    const input = e.currentTarget;
-    await turn(input.checked);
-    input.checked = view.on;
+  // The switch follows the pointer at once, then shows what is saved, also when the change was
+  // refused or the app gave no answer.
+  let shown = $derived(view.on);
+  async function flip(value: boolean) {
+    shown = value;
+    await tick();
+    try {
+      await turn(value);
+    } finally {
+      shown = view.on;
+    }
   }
 </script>
 
@@ -47,52 +54,60 @@
     What it reads goes to Anthropic through your own account and counts towards your plan or key. Claude Code keeps the conversation on this Mac. If your
     company manages Claude Code, its own rules and hooks still run.
   </p>
-  <p class="lead">
-    Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before you press Enter, the card says what Claude Code
-    tells HyperMe about it.
-  </p>
-
-  <h2>Claude Code</h2>
-  <div class="rows-card">
-    <div class="row" data-words="deep tasks claude code check version">
-      <div class="what" role="status">
-        <span class={now.tone}>{now.title}</span>{#each now.lines as line (line)}<small>{line}</small>{/each}
+  <div class="rows-group">
+    <h2>Claude Code</h2>
+    <div class="rows-card">
+      <div class="row" data-words="deep tasks claude code check version">
+        <div class="what" role="status">
+          <span class={now.tone}>{now.title}</span>{#each now.lines as line (line)}<small class="ui-selectable">{line}</small>{/each}
+        </div>
+        {#if now.button}
+          <Button variant={now.button === 'Check it' && !view.on ? 'primary' : 'default'} onclick={now.button === 'Cancel' ? cancel : check}>{now.button}</Button>
+        {/if}
       </div>
-      {#if now.button}<Button onclick={now.button === 'Cancel' ? cancel : check}>{now.button}</Button>{/if}
+    </div>
+    <p class="lead">
+      Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before you press Enter, the card says what Claude
+      Code tells HyperMe about it.
+    </p>
+  </div>
+
+  <div class="rows-group">
+    <h2>Folders it can read</h2>
+    <div class="rows-card">
+      {#each view.folders as folder (folder.name)}
+        <div class="row" data-words="deep tasks folder project">
+          <div class="what">{folder.name}<small class="ui-selectable">{folder.path}</small></div>
+          <Button aria-label={`Remove ${folder.name}`} onclick={() => remove(folder.name)}>Remove</Button>
+        </div>
+      {/each}
+      <div class="row" data-words="deep tasks add folder project">
+        <div class="what">
+          {view.folders.length ? 'Another folder' : 'No folder yet'}<small
+            >{view.folders.length >= view.most_folders ? `At most ${view.most_folders} folders.` : 'Files that usually hold passwords or keys stay closed.'}</small
+          >{#if error}<small class="bad" role="alert">{error}</small>{/if}
+        </div>
+        <Button disabled={view.folders.length >= view.most_folders} onclick={add}>Add folder…</Button>
+      </div>
     </div>
   </div>
 
-  <h2>Folders it can read</h2>
-  <div class="rows-card">
-    {#each view.folders as folder (folder.name)}
-      <div class="row" data-words="deep tasks folder project">
-        <div class="what">{folder.name}<small class="path">{folder.path}</small></div>
-        <Button size="small" aria-label={`Remove ${folder.name}`} onclick={() => remove(folder.name)}>Remove</Button>
+  <div class="rows-group">
+    <h2>Use it</h2>
+    <div class="rows-card">
+      <div class="row" data-words="deep tasks turn on off switch">
+        <div class="what">
+          <span class:off={!!lacks}>Deep tasks</span><small>{lacks ?? 'Adds Deep task to the card of an email draft. Nothing starts until you press it.'}</small>
+        </div>
+        <Switch aria-label="Deep tasks" bind:checked={() => shown, (value) => flip(value ?? false)} disabled={!!lacks} />
       </div>
-    {/each}
-    <div class="row" data-words="deep tasks add folder project">
-      <div class="what">
-        {view.folders.length ? 'Another folder' : 'No folder yet'}<small
-          >{view.folders.length >= view.most_folders ? `At most ${view.most_folders} folders.` : 'Files that usually hold passwords or keys stay closed.'}</small
-        >{#if error}<small class="bad" role="alert">{error}</small>{/if}
-      </div>
-      <Button disabled={view.folders.length >= view.most_folders} onclick={add}>Add folder…</Button>
-    </div>
-  </div>
-
-  <h2>Use it</h2>
-  <div class="rows-card">
-    <div class="row" data-words="deep tasks turn on off switch">
-      <div class="what">
-        Deep tasks<small>{lacks ?? 'Adds Deep task to the card of an email draft. Nothing starts until you press it.'}</small>
-      </div>
-      <Switch aria-label="Deep tasks" checked={view.on} disabled={!!lacks} onchange={flip} />
     </div>
   </div>
 </section>
 
 <style>
-  h2 { font: 600 var(--text-body) var(--font-system); margin: var(--space-4) 0 0; }
   .what { min-width: 0; }
-  .path { overflow-wrap: anywhere; user-select: text; }
+  .what small { overflow-wrap: anywhere; }
+  .off { color: var(--color-label-tertiary); }
+  .rows-group > .lead { margin: calc(-1 * var(--space-2)) 0 var(--space-4); }
 </style>
