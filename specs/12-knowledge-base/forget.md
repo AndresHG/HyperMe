@@ -1,6 +1,6 @@
 # Forget: how it is done
 
-For [the spec](spec.md), R-18, R-19 and AC-8, with R-14 and K-13. 25 December 2026. An architect and a critic read the first draft, each in a clean context; section 6 says what they changed. Nothing in the app calls Forget until both parts below are in.
+For [the spec](spec.md), R-18, R-19 and AC-8, with R-14 and K-13. 25 December 2026. An architect and a critic read the first draft, each in a clean context; section 6 says what they changed. Both parts are built (#1431, #1463), and nothing in the app calls Forget until its card, section 7, is.
 
 It deletes for good, so two rules come before everything else:
 
@@ -89,3 +89,38 @@ A critic of part 2 (FIX FIRST, 5) found that a sample whose sound could not be d
 Its verifier found no failure, and seven things without a test. Four have one now: a line that was not on the card changes; another command that was not chosen; mail, calendar and an unknown table; told, taken back and told again.
 
 **Left for later, as issues:** the fingerprint after a merge is undone; a log that can be added to and not replaced; forgetting a fact that is on no page and was not told again; fields of a newer version in a log line that is written anew.
+
+## 7. The card
+
+27 December 2026. **Design; no code before the owner has seen it.** [Mockup](../../docs/ux/learned-page.html), `#forget` and `#forgotten`, invented data.
+
+**Where it opens.** From **Forget…** in the opened fact on the Learned page ([learned.md](learned.md), R-110), as a sheet over it, and from nowhere else. **There is no spoken "forget"**: the command would hold the words, in its row and in its dictation. So what section 6 asks of such a command is not needed.
+
+- R-123. The card has these parts, in this order, and a part with nothing in it is not there. Every text is whole; a long list scrolls, and the buttons stay in sight.
+
+| Part | What it shows |
+| --- | --- |
+| "Forget this?" | The fact, its page, and "This cannot be undone" |
+| **This goes** | Each page it is on, with what its line says there; how you told it, with the day; the words of the source that other facts lose, each by its own words; how many that wait say the same, and how often it was saved before |
+| **These have the words too. Choose what else goes** | Each command, dictation, sample, chat question and to-do: its kind, its day and its lines that hold the words; "with its sound" when it has one, "with its answer" for a question. **None is ticked.** With more than three, "Choose all" |
+| **This stays** | What `plan.stays`, `shown.stays` and `plan.missing` name, each with its place and words. A page that is not in the folder: "If this page comes back, so do the words" |
+| One line | "Not looked for: the same thing said in other words", and, when `plan.short`, "words too short to look for elsewhere" |
+| **HyperMe cannot reach** | "What was already sent, mails you wrote, backups, and old copies of a sync service". **And the threads of deep tasks that your Claude Code keeps**, as R-124 says |
+
+- R-124. **The threads that Claude Code keeps.** When the settings have a project for deep tasks, the card says: "Threads of your deep tasks that Claude Code kept. HyperMe does not read or delete them; they are in Claude Code, in the project's folder." It says so whatever `keep_thread` is now, since it may have been on when a task ran, and does not claim that a thread holds the words, which it has not read. With no project there, the general line says "and what a deep task of before may have left in Claude Code". HyperMe deletes nothing of another program.
+- R-125. The buttons are **Cancel**, which has the focus and is what Esc does, and **Forget**, in red, which Return does not press. While it works both are off and the sheet does not close.
+- R-126. **The yes is for what was on the card.** The card's content is held in Rust under a number; the page sends that number and what was ticked, never words or ids of its own. When something changed since, nothing is deleted, the card is made again, says "Something changed. Look again" at its top, and nothing is ticked.
+- R-127. **After it**, the sheet says "Forgotten", or what is left: each page that still has it, with **Look again**, which makes a new card; or, after an error in the middle, what `forget` says, with the fact still in Learned. The Learned page is read again.
+- R-128. **What a stop left is said.** When `recover` finishes a Forget and a page still has the line, or cannot be read, the store keeps the pages' ids until they are clean, and the Learned page shows in the line of R-113: "Not all was forgotten: Acme's page still has it", with **Look again** when the fact is still in Learned. Today it is dropped.
+- R-129. When Forget cannot be done (a page that cannot be read, notes under the line), the card shows only why, with the page's name and **Show in Finder**.
+
+**How it is made.** What the card says, its order and the number of R-126 are in `hyperme-platform/src/forgetting/card.rs`, on `everywhere::{look, forget}`, and are tested on Linux; the app adds two commands and the turn on the folder; the page is `home/ForgetSheet.svelte`, with `Sheet`, `Button` and the check box of the shared controls. `Places` is given whether there is a project for deep tasks. No new crate, nothing at rest. It goes in after deliveries A and B of the Learned page, as one delivery.
+
+**Criteria**, besides AC-8a to AC-8i:
+
+- AC-91. For one fact with something in every place, the card names each, with its words, its day and its sound; what is under *Choose* is not ticked, and what is left without a tick is byte for byte as it was. (R-123) [check: kb_forget_card::names_every_place, pages::forget]
+- AC-92. With a project for deep tasks the card names the threads that Claude Code keeps, with `keep_thread` on and off; without one, only the general line. No file outside HyperMe's own folders is opened. (R-124) [check: kb_forget_card::claude_code_threads]
+- AC-93. Something changes between the card and the yes: nothing is deleted, and the new card says so with no tick. A number that is not of the last card does nothing. (R-126) [check: kb_forget_card::only_what_was_shown]
+- AC-94. Return does not forget; Esc cancels; while it works the sheet stays. (R-125) [check: pages::forget]
+- AC-95. Stopped in the middle with a page that cannot be written, and opened again: the Learned page says which page still has it, and after "Look again" and a yes no word is left. (R-127, R-128) [check: kb_forget_card::what_a_stop_left]
+- AC-96. In the app, on the test rig: a fact is told and used in a chat; Forget with everything ticked leaves none of its words in any file of HyperMe's data folder and of the knowledge folder, the app's own log and traces included. (AC-8) [check: e2e::forget_everywhere]
