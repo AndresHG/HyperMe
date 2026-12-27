@@ -20,8 +20,16 @@ required-features = ["contract"]
 name = "agent_contract"
 required-features = ["contract"]
 
+[[example]]
+name = "agent_pays"
+required-features = ["contract"]
+
 [[test]]
 name = "agent_contract"
+required-features = ["contract"]
+
+[[test]]
+name = "contract_trace"
 required-features = ["contract"]
 
 [[test]]
