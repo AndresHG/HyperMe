@@ -2171,6 +2171,7 @@ bundle_alone() {
 expect 0 "#1630: only the three runs of meetings use the bundle" bundle_alone
 # No sound among the evidence: neither the data folder nor a .wav of any run. The one exception, by its whole
 # line, is the busy Mac's comparison (#1293): run by hand, with no meeting, and its files hold only the test's tone.
+# shellcheck disable=SC2016 # the workflow's own line
 no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
 # The two tools: a stream by another program, one that began before the stretch, and a tone in a file.
