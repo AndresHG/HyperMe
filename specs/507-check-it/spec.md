@@ -1,7 +1,11 @@
 # Check it: anyone can turn deep tasks on
 
 **Status:** design approved by the owner on 27 December 2026, relayed by the coordinator: asked "¿Te vale el botón de tareas profundas así, con las tres recomendaciones?", he answered "Sí, me vale".
-Section 12 has what he was told. Both gates have answered (section 14). A change in what he was told goes to the coordinator first.
+Section 12 has what he was told. Section 14 has what both gates said. A change in what he was told goes to the coordinator first.
+**Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L. **Version:** 0.4.
+**Traces to:** the owner's answer of 27 December 2026 to whether 0.4 ships with deep tasks for him alone: "No, que
+esperen". 0.4 waits for a button with which anyone can check deep tasks and turn them on.
+**Builds on:** [spec 507](../507-deep-runs-trial/spec.md), called "the trial" below. Section 9 says what this replaces there.
 
 ## 1. Problem
 
@@ -52,11 +56,14 @@ first (section 5).
 | Can't be let go (the trial's R-72) | Deep tasks can't start safely on this version of macOS, so nothing was started. | none |
 
   When two fit, a refused file comes before every other state, then macOS's question, then the switch. Being signed out is said on the start card, as today, before anything is started. "Passed" is compared with the file (R-13) each time the page shows it, so it never stays after an update.
-- **R-3a.** **Who pays.** The page says: "Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. If Claude Code itself is set up with a key, that key pays. The card says which
-  one before you press Enter." Today: HyperMe starts Claude Code with a closed list of variables (`claude::environment`, the runner clears the rest), so an `ANTHROPIC_API_KEY` of the shell never reaches it, although with `-p` such a key
-  would always be used ([authentication](https://code.claude.com/docs/en/authentication), read 27 December 2026). Still possible: a key in Claude Code's own settings (`env`, `apiKeyHelper`), or one saved when signing in. The start
-  card asks `claude auth status` with the same variables and says "Counts against your Claude plan", "Up to $1.00 on your API key", or, when it does not know the answer, "Counts against your Claude account, up to $1.00".
-  **Not known:** whether that answer sees a key in the settings' `env`. Slice 0 asks. If it does not, the card must not say "plan" there, and that comes back to the coordinator.
+- **R-3a.** **Who pays.** The page says: "Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before you press Enter, the card says what Claude Code tells HyperMe about it."
+  Shown today: HyperMe starts Claude Code with a closed list of variables (`claude::environment`, the runner clears the rest), so an `ANTHROPIC_API_KEY` of the shell never reaches it, although with `-p` such a key would always be used
+  ([authentication](https://code.claude.com/docs/en/authentication), read 27 December 2026). The start card asks `claude auth status` with the same variables and says "Counts against your Claude plan", "Up to $1.00 on your API key",
+  or, for an answer it does not know, "Counts against your Claude account, up to $1.00".
+  **Not known: whether that answer is what the task uses.** A task starts with `--restricted`, which is documented to leave out the person's own settings but not a company's; `auth status` is asked without it. So the card may name a key the
+  task does not use, or a sign-in the task does not have. Slice 0 compares the two, with the task's own command line, for a plan, a key saved at sign-in, a key in the person's settings (`env` and `apiKeyHelper`), and the same two in a
+  company's settings. The stand-in tells which made-up key came, and the start's answer names the source (`account.apiKeySource`, `tokenSource`). **Every case where they differ goes to the coordinator** before slice 1. Comparing
+  them at each start, and stopping when they differ, would change the adapter: a sixth covered file, which needs their word.
 - **R-5.** Why it did not pass is one plain line for each group that has a row that does not hold, the first of these first:
   "it can't change files, run commands or send anything", "it keeps secret files and other folders closed", "it asks HyperMe
   before each step", "it treats an email as text, not as orders", "it works the way HyperMe expects". Every row of the check
@@ -230,19 +237,19 @@ signature and Anthropic's published checksums say who made a program, not how it
 
 From [the legal page](https://code.claude.com/docs/en/legal-and-compliance), read 27 December 2026, in our words. These are requirements.
 
-- **R-29.** **The program is run as Anthropic published it.** HyperMe starts the person's own file and never changes, copies, installs or updates it.
-- **R-30.** **HyperMe never touches the login.** It does not read, keep or pass on a login or a token, and has no Claude sign-in of its own: the person signs in in Claude Code. It asks only for the kind of sign-in. In the check, the stand-in keeps yes or no, never a key (R-23).
-- **R-31.** **No Claude or Anthropic name or logo in a feature's name, and nothing that suggests they back it.** The feature is "deep tasks". Plain text such as "runs in your Claude Code" is fine.
-- **R-32.** **Each person pays for their own use**, straight to Anthropic (R-3a).
+- **R-29.** **The program is run unmodified.** HyperMe starts the person's own file and never changes, copies, installs or updates it. That the file is the one Anthropic published is more than HyperMe knows (R-24a). Held by: both security reviews.
+- **R-30.** **HyperMe never touches the login.** It does not read, keep or pass on a login or a token, and has no Claude sign-in of its own: the person signs in in Claude Code. Of what `auth status` answers, HyperMe reads the kind of sign-in and nothing else. In the check, the stand-in keeps yes or no, never a key (R-23). Held by: AC-18a and both security reviews.
+- **R-31.** **No Claude or Anthropic name or logo in a feature's name, and nothing that suggests they back it.** The feature is "deep tasks". Plain text such as "runs in your Claude Code" is fine. Held by: the design pass.
+- **R-32.** **Each person pays for their own use**, with their own account (R-3a); HyperMe is never in between. Where a company sends Claude Code to another provider, that is the company's account (R-24).
 
 Two things on that page this design does not settle; they are the coordinator's to bring up when the owner decides on publishing: whether an app that starts the person's own copy counts as a product that "runs" it, or as one that
-sends requests on a plan for its users, which the page does not allow; and that no built-in way to sign in may be restricted. Since HyperMe passes no variables of the shell, somebody whose only key is there is told to sign in.
+sends requests on a plan for its users, which the page does not allow (if it "runs" it, the page asks for Anthropic's Commercial Terms, an unmodified program and every way to sign in kept); and that no built-in way to sign in may be restricted. Since HyperMe passes no variables of the shell, somebody whose only key is there is told to sign in.
 
 ## 9. What this replaces in the trial's spec
 
 R-1 (the switch also has a page). R-2, "no Settings page", and "only the projects written in the config". R-2a, "only the owner's own mail": any
 person's own, on their own Mac; work data of the owner's employer stays out as `CLAUDE.md` says. R-12, the record and its file, and "the coordinator runs the
-check". The non-goal "running the contract check from the app". The rest stands, and O-5 is answered in section 12. The defaults of a project (model, one dollar,
+check". The non-goal "running the contract check from the app". "Before 0.4 gives deep runs to other people it needs an answer from Anthropic" and O-5: the owner answered them in section 12. The rest stands. The defaults of a project (model, one dollar,
 40 turns, ten minutes, the thread kept) are today's.
 
 ## 10. Criteria
@@ -282,14 +289,14 @@ check". The non-goal "running the contract check from the app". The rest stands,
   connection made on purpose; no process and no folder of ours is left. A red night opens an issue with the
   version and the rows, and holds a release until somebody has read it. (R-20, R-23) [job: deep-check-real.yml]
 - **AC-15a.** The same job runs the check with each of R-24's keys and with all that hold together: none is open, and each gives the result (holds or closed) that is written down for it.
-  For each closed one, a real task's start with it is refused before the mail. (R-24) [job: deep-check-real.yml]
+  For each closed one, a real task's start with it gives the result written down for it; only a refusal before the mail counts as safe by login. Another address for the model is not one of these: it is R-24's question for the coordinator. (R-24) [job: deep-check-real.yml]
 - **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; it is at most 1 MB bigger. (R-25, R-28)
   [check: release_build::no_rig_in_a_release] [record: docs/results/2026-12-check-it-size.md]
 - **AC-17.** Idle memory and CPU with deep tasks on, after a check, are as before within 1 MB. (R-28) [job: idle-compare.yml]
 - **AC-17a.** Key-down to recording stays under 50 ms while a check runs, and a dictation is whole. (R-22a) [check: live::dictation_during_a_check]
 - **AC-18.** The page in each state, and the start card while checking, light and dark, match approved images. (R-1, R-3, R-4) [check:
   pages::settings-deep-tasks, pages::pill-deep-checking]
-- **AC-18a.** With an `ANTHROPIC_API_KEY` in HyperMe's own environment, neither the check nor a deep task's Claude Code has it, and the card's words are those of the sign-in. (R-3a) [check: e2e::deep_key_of_the_shell]
+- **AC-18a.** With an `ANTHROPIC_API_KEY` in HyperMe's own environment, neither the check's Claude Code, nor `auth status`, nor a deep task's has it. The fake agent writes down whether it got the variable, and answers "key" when it did, so the card would show it. (R-3a, R-30) [check: e2e::deep_key_of_the_shell]
 - **AC-19.** With the switch on, Privacy has its line; with it off, it has not. (R-11) [check: e2e::deep_privacy_line]
 - **AC-20.** The check and a deep task never run together. (R-22) [check: deep_check::tests::one_at_a_time]
 - **AC-21.** A check that takes longer than its limit ends as "could not finish", with no process left. (R-21) [check: deep_check::tests::the_limit_ends_it]
@@ -345,7 +352,7 @@ All three were answered on 27 December 2026, relayed by the coordinator.
    the open point once, when he decides on publishing.
 3. **macOS's question.** The page warns that it is coming, HyperMe waits for his answer, and it never removes the mark or gets round the question.
 
-Defaults he can veto: the proof ends when HyperMe quits (R-12); the home folder can't be added (R-8); four folders at most;
+Defaults he can veto, which he was not asked about one by one: the proof ends when HyperMe quits (R-12); the home folder can't be added (R-8); four folders at most;
 a company's own rules and hooks for Claude Code still run (R-24), if slice 0 shows they open nothing;
 a Claude Code that broke a rule in a deep task is refused until it is updated **or HyperMe is opened again**, and then it is checked like any other (R-14a). The stricter way keeps the refusal in a file.
 
@@ -353,7 +360,7 @@ a Claude Code that broke a rule in a deep task is refused until it is updated **
 
 | Slice | What | Size | Needs |
 | --- | --- | --- | --- |
-| 0 | **Find out first**, on a hosted Mac and with today's terminal check: the real, newest Claude Code outside a sandbox, the 43 rows, the time, the login (with `model.rs`'s small change), the network, whether `auth status` sees a key in Claude Code's own settings (R-3a), a company's settings, and the real program starting the script of section 7. Two steps: the check first, the company's settings second. Started by hand; it becomes the night job after two green runs | Medium | the coordinator's yes: the real Claude Code is downloaded to a hosted Mac for the first time |
+| 0 | **Find out first**, on a hosted Mac and with today's terminal check: the real, newest Claude Code outside a sandbox, the 43 rows, the time, the login (with `model.rs`'s small change), the network, whether `auth status` names the account a task really uses (R-3a's cases), a company's settings, and the real program starting the script of section 7. Two steps: the check first, the company's settings second. Started by hand; it becomes the night job after two green runs | Medium | the coordinator's yes: the real Claude Code is downloaded to a hosted Mac for the first time |
 | 1 | The check in the app: the crate, the proof, the script, one clean-up, the limits, its own thread; the size measured first. Today's file still decides until slice 3 | Large | 0; rows 5 and 6 merged |
 | 2 | Folders and switch in the config | Medium | nothing |
 | 3 | Deep task checks first. In the same change the file goes away and the rig's `deep_*` tests pass through the app's own check (`deep_checked`, `turns.json` in `fake_agent`, `deep_draft_unchecked_version_refuses`, their waits) | Large | 1 |
@@ -414,3 +421,12 @@ For slice 1, also: how the script's `cat` and `nc` are found when a server must 
 
 **Last look, the same day.** Architect: **FITS**. Critic: FIX FIRST for one sentence, with "MERGE, and I need no further look" once it is there: a key that is closed in the check counts as safe by login only when the refusal has been shown.
 It is in R-24 and AC-15a.
+
+**On what was added with the owner's approval** (0c23dc0): the architect said CHANGE FIRST and the critic FIX FIRST, for the same reason. The proof and the check stood.
+
+| Finding | From | Where |
+| --- | --- | --- |
+| The page said "that key pays" and "the card says which one": neither is shown, and `--restricted` points the other way | both | R-3a, slice 0 |
+| AC-15a asked for a refusal that R-24 does not promise | both | AC-15a |
+| The issue, size, version and "Builds on" lines were lost in the edit | both | the top |
+| Anthropic's points had nothing that holds them | architect | 8a |

@@ -74,8 +74,9 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - Sending a run to the project the task belongs to, proposed on the start card
   ([#625](https://github.com/AndresHG/hyperme/issues/625)).
 - Deep runs that extract knowledge for the knowledge base: research ([#508](https://github.com/AndresHG/hyperme/issues/508)).
-- Before 0.4 gives deep runs to other people: whether Anthropic's rules for products that run Claude
-  Code cover an app that starts the user's own copy (spec 507, O-5).
+- Whether Anthropic's rules for products that run Claude Code cover an app that starts the user's own
+  copy: nobody writes to them and nothing waits (owner, 27 December 2026); he is reminded once, when he
+  decides on publishing ([spec](../../specs/507-check-it/spec.md), 8a and 12).
 - Codex reads files by running commands in its read-only sandbox, which meets "no shell", and its hooks
   do not see web searches: the owner decides before its adapter is built (spec 507, section 5).
 - Whether onboarding offers "Continue with ChatGPT" ([PRD](../PRD.md) Q-17).
