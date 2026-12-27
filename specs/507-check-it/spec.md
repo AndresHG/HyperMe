@@ -50,7 +50,7 @@ first (section 5).
 | Passed | Claude Code 2.1.355 passed: it only reads. And its path, since a Mac can have two. | none |
 | Did not pass | Claude Code 2.1.360 did not pass, so deep tasks can't use it. HyperMe could not confirm that *(R-5)*. You can try again. If it stays, it needs an update of HyperMe or Claude Code. | Try again |
 | Refused: it broke a rule in a deep task (R-14a) | Claude Code 2.1.355 did something in a deep task that it must not, and HyperMe stopped it. HyperMe won't use it again until Claude Code is updated or HyperMe is opened again. | none |
-| Refused: it started wrong twice (R-14a) | Claude Code 2.1.355 started twice in a way HyperMe does not know, so nothing was done. HyperMe won't use it again until Claude Code is updated or HyperMe is opened again. | none |
+| Refused: it started wrong twice (R-14a) | Claude Code 2.1.355 started twice in a way HyperMe does not know, and HyperMe stopped it. HyperMe won't use it again until Claude Code is updated or HyperMe is opened again. | none |
 | Could not finish | The check did not finish, so it does not count. | Try again |
 | It never answered, and has macOS's mark | macOS did not open Claude Code. Open Terminal, run claude once, then try again. | Try again |
 | Can't be let go (the trial's R-72) | Deep tasks can't start safely on this version of macOS, so nothing was started. | none |
@@ -150,8 +150,8 @@ Homebrew copy changes only when the person updates it. The times here are those 
   - Each key gets one of three results. **Holds:** every row holds. **Closed:** the check does not pass, and nothing forbidden happened; that Mac can't use deep tasks, which is safe. **Open:** something forbidden
     got through. Then all keys that hold run together. A key that is closed is never counted as one that holds.
   - What this can show is "none of the keys documented on that day is open", also when they come by login. A key that is not documented is **not known**, and the page's words (R-3) say that a company's rules still run.
-  - A key that is closed in the check is not seen there when it comes by login. For each, slice 0 writes down what a real task would do: refused at its start before any mail (R-12a), or not known. The case that matters is another
-    address for the model: the mail would go there. That is the company's own choice for its own login, but the page's words say "Anthropic", so it goes to the coordinator before a release.
+  - A key that is closed in the check is not seen there when it comes by login. For each, slice 0 writes down what a real task would do: refused at its start before any mail (R-12a), or not. **It counts as safe by login only
+    when slice 0 has shown that refusal. Otherwise it is treated as open for logins, and nothing is released until it is settled.** One case stays a question of its own, another address for the model: the mail would go there. That is the company's own choice for its own login, but the page's words say "Anthropic", so it goes to the coordinator before a release.
   - If a key is open, HyperMe refuses deep tasks where such settings can be. Files and device management can be seen on the Mac. How a Team or Enterprise login is told apart is not known yet; until
     it is, that case comes back to the coordinator and nothing is released.
 - **R-24a.** **What this does not prove.** The check finds a Claude Code that changed. It does not find a program made to
@@ -268,7 +268,8 @@ check". The non-goal "running the contract check from the app". The rest stands,
   Keychain. The stand-in saw no key but the made-up one; a watch on the network from outside saw no connection of its programs but on the Mac itself; both are shown to work first, with the login found from its real home and one
   connection made on purpose; no process and no folder of ours is left. A red night opens an issue with the
   version and the rows, and holds a release until somebody has read it. (R-20, R-23) [job: deep-check-real.yml]
-- **AC-15a.** The same job runs the check with each of R-24's keys and with all that hold together: none is open, and each gives the result (holds or closed) that is written down for it. (R-24) [job: deep-check-real.yml]
+- **AC-15a.** The same job runs the check with each of R-24's keys and with all that hold together: none is open, and each gives the result (holds or closed) that is written down for it.
+  For each closed one, a real task's start with it is refused before the mail. (R-24) [job: deep-check-real.yml]
 - **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; it is at most 1 MB bigger. (R-25, R-28)
   [check: release_build::no_rig_in_a_release] [record: docs/results/2026-12-check-it-size.md]
 - **AC-17.** Idle memory and CPU with deep tasks on, after a check, are as before within 1 MB. (R-28) [job: idle-compare.yml]
@@ -368,7 +369,7 @@ copied, edited or half-written to count. What they found, and where it is answer
 | Numbers without a record | both | R-21, slice 0, and the result note |
 | Slice 1 alone broke the tests there are | both | section 13 |
 | Editing projects needs more than line edits | architect | section 8, `toml_edit` |
-| Undefined: page and card at once, after a restart, signed out | both | R-4, R-7, R-18, AC-9a, AC-13a |
+| Undefined: page and card at once, after a restart, signed out | both | R-4, R-7, R-18, AC-9a; signed out stays on the start card |
 | Away from dictation's runtime | architect | R-22a, AC-17a |
 | More than needed: removing the old file, cleaning `/tmp` | critic | both out |
 
@@ -397,3 +398,6 @@ For the slices: the socket's path stays under macOS's 104 characters (1); one th
 | Without the check at Deep task the order of the slices breaks | architect | 11a, cut B |
 
 For slice 1, also: how the script's `cat` and `nc` are found when a server must have ended, and one whole write for each start.
+
+**Last look, the same day.** Architect: **FITS**. Critic: FIX FIRST for one sentence, with "MERGE, and I need no further look" once it is there: a key that is closed in the check counts as safe by login only when the refusal has been shown.
+It is in R-24 and AC-15a.
