@@ -149,6 +149,8 @@ fn cut_what_is_secret() {
             "KEY= [removed]",
         ),
         (concat!("X=ghp_abc", "defghijklmnop1234"), "[removed]"),
+        // One that only the list shared with what may leave knows, in letters alone.
+        (concat!("use gs", "k_abcdefghijkl"), "use [removed]"),
         (concat!("(AK", "IAABCDEFGHIJKLMNOP)"), "([removed])"),
         ("card 4111 1111 1111 1111, thanks", "card [removed] thanks"),
         ("card 4111-1111-1111-1111", "card [removed]"),

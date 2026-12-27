@@ -53,7 +53,7 @@ pub enum Step {
     Check(Box<Told>),
     /// Whose it is, or what a new page is: 1, 2, 3 …
     Ask { told: Box<Told>, asked: Asked },
-    /// Saved: ⌘Z takes it back for 5 seconds, and a number ends the fact it replaces.
+    /// Saved: ⌘Z takes it back for 10 seconds, and a number ends the fact it replaces.
     Saved { shown: Shown, confirmed: bool },
 }
 

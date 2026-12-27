@@ -330,7 +330,7 @@ async fn ac14_an_answer_cut_at_the_token_limit_is_an_error() {
         assert!(
             error.message.contains(model.provider())
                 && error.message.contains(model.model())
-                && error.message.contains("token limit"),
+                && error.message.contains("cut off"),
             "{kind:?}: {}",
             error.message
         );
