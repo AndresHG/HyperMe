@@ -1107,6 +1107,62 @@ expect 0 "#1221: the click's own line is written by the real gesture wrapper" gr
 # shellcheck disable=SC2016 # the script's own line, written as is
 forgets() { sed -n '/^start_app() {/,/^}/p' "$root/scripts/rig-live.sh" | grep -qxF '  : > "$stuck_clicks"'; }
 expect 0 "#1221: a new start of the app forgets the last one's stuck clicks" forgets
+# --- A click asked for and not made (runs 52054337583, 52064110191) ----------------------------
+from_live() { sed -n "/^$1() {/,/^}/p" "$root/scripts/rig-live.sh"; }
+missed_begin() {
+  tap="$scratch/miss.tap" missed_clicks="$scratch/missed.txt" stuck_clicks="" failures=0 work="$scratch"
+  : > "$tap"; : > "$missed_clicks"; rm -f "$missed_clicks.told"
+}
+miss_reported() ( # a green verdict after a missed click is red and says so; so is the next check
+  missed_begin
+  report_check before true > /dev/null
+  missed_click "over the field" 2> /dev/null
+  forget_told_clicks # a start of the app before any report
+  report_check first true > /dev/null
+  report_check second true > /dev/null
+  forget_told_clicks # the next start, once reported
+  report_check after true > /dev/null
+  [ "$(grep -E '^(not )?ok ' "$tap" | tr '\n' ' ')" = "ok before not ok first not ok second ok after " ] \
+    && [ "$(grep -c '^#   a click was asked for and not made: over the field; *$' "$tap")" = 2 ]
+)
+expect 0 "a click not made turns its run's checks red, green verdicts too, and no later run's" miss_reported
+miss_after_report() ( # a miss after a report, in the same start, names itself only
+  missed_begin
+  missed_click one 2> /dev/null
+  report_check first true > /dev/null
+  missed_click two 2> /dev/null
+  report_check second true > /dev/null
+  grep -A1 '^not ok second$' "$tap" | grep -q 'not made: two;' && ! grep -A1 '^not ok second$' "$tap" | grep -q 'one'
+)
+expect 0 "a click not made after a report is told without the ones already told" miss_after_report
+miss_unmeasured() ( missed_begin; missed_click x 2> /dev/null; report_check c eval 'echo "not measured: y"; (exit 3)' > /dev/null; grep -qx 'not ok c' "$tap" )
+expect 0 "a check not measured after a click not made is red" miss_unmeasured
+# shellcheck disable=SC2329 # called by the script's own functions
+fixture_clicks() { # <points right of the field's edge that are free, from> <gesture's status>
+  free=$1 ends=$2
+  flog="$scratch/miss-flog"; echo "ready pid=1 field=240,330,520,28" > "$flog"; : > "$scratch/miss-clicked"
+  fixture_under() { [ "$1" -ge $((240 + free)) ]; }
+  window_at() { echo "hyperme (1) layer 25 'Tauri App'"; }
+  posted() { echo "$*" >> "$scratch/miss-clicked"; return "$ends"; }
+  sleep() { :; }
+  until_n() { shift; "$@"; }
+  fx() { :; }
+  gesture=posted
+  eval "$(from_live field_centre)"; eval "$(from_live click_beside)"; eval "$(from_live front)"
+}
+beside_free() ( missed_begin; fixture_clicks 400 0; click_beside "$scratch/beside" 44; [ "$(cat "$scratch/beside")" = yes ] && [ "$(cat "$scratch/miss-clicked")" = "click 644 344" ] && [ ! -s "$missed_clicks" ] )
+expect 0 "a click beside a card is made in the first free part of the field" beside_free
+beside_covered() ( missed_begin; fixture_clicks 900 0; click_beside "$scratch/beside" 44 2> /dev/null; [ "$(cat "$scratch/beside")" != yes ] && [ ! -s "$scratch/miss-clicked" ] && [ -s "$missed_clicks" ] )
+expect 0 "with the whole field covered no click is made, and that is a missed one" beside_covered
+front_beside() ( missed_begin; fixture_clicks 300 0; front > /dev/null 2>&1; [ "$(cat "$scratch/miss-clicked")" = "click 544 344" ] && [ ! -s "$missed_clicks" ] )
+expect 0 "front clicks beside a card that covers the middle of the field" front_beside
+front_covered() ( missed_begin; fixture_clicks 900 0; front > /dev/null 2>&1; [ -s "$missed_clicks" ] )
+expect 0 "front that finds no free part of the field is a missed click" front_covered
+expect 1 "no gesture's skip is only a line in the report" grep -nE 'say .*no click' "$root/scripts/rig-live.sh" "$root/scripts/rig-live-lib.sh"
+# shellcheck disable=SC2016 # the script's own line, written as is
+start_forgets_told() { from_live start_app | grep -qxF '  forget_told_clicks'; }
+expect 0 "a new start of the app forgets the missed clicks already told" start_forgets_told
+
 # The real wrapper, with stand-ins for what it calls: a gesture that failed is still a failure.
 wrapper_status() {
   (
@@ -1135,6 +1191,8 @@ gesture_said() ( # what the helper said about #1221 goes to the report; the call
 expect 0 "#1221: a release the system took late is in the report" gesture_said
 status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
 expect 0 "#1221: a click that was not posted is told to its caller" status_kept
+wrapper_misses() { : > "$scratch/missed.txt"; missed_clicks="$scratch/missed.txt" wrapper_status 2> /dev/null; grep -q '^click 1 2 ended with 4' "$scratch/missed.txt"; }
+expect 0 "a click whose gesture failed is a missed one, whatever its caller does with the status" wrapper_misses
 # shellcheck disable=SC2016 # the script's own words, written as is
 start_click_checked() { [ "$(grep -cxF 'report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"' "$1")" = 1 ]; }
 expect 0 "#1221: how the click in a start ended is a check, reported once" start_click_checked "$root/scripts/rig-live.sh"
