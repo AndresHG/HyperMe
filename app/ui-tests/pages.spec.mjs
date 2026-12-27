@@ -9885,6 +9885,9 @@ test('meetings-hold-the-player', async ({ page }) => {
   // The key that has just played it: the focus was on the button when the recording began.
   await meetingIs('recording');
   await expect(play).toHaveAttribute('aria-label', 'Play');
+  // It stays there: it went on to Delete, which the same key then pressed.
+  await page.waitForTimeout(100);
+  await expect(play).toBeFocused();
   await page.keyboard.press('Space');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(details.locator('.clock')).toHaveText('0:00 / 0:12');
