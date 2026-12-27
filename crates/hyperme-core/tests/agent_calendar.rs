@@ -1155,7 +1155,11 @@ async fn todos_count_as_read() {
         ..Chat::default()
     };
     for (chat, rounds, earlier) in [
-        (Chat::default(), vec![read, search.clone(), say("No.")], &[][..]),
+        (
+            Chat::default(),
+            vec![read, search.clone(), say("No.")],
+            &[][..],
+        ),
         (later, vec![search, say("No.")], &earlier[..]),
     ] {
         let todos = vec![mirrored(1, title, "github", "github:studio")];

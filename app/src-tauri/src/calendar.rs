@@ -754,8 +754,8 @@ mod mac {
     use time::{Date, UtcDateTime};
 
     use super::{
-        Account, Ask, RangeView, Refresh, SYNC_JOB, Slot, Source, in_use, link_to_open,
-        parse_day, parse_view, read_range, view_name,
+        Account, Ask, RangeView, Refresh, SYNC_JOB, Slot, Source, in_use, link_to_open, parse_day,
+        parse_view, read_range, view_name,
     };
 
     #[derive(Default)]

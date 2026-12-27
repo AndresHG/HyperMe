@@ -1814,7 +1814,11 @@ fn a_copy_that_left_stops_no_later_search() {
     let title = "The quarterly planning review is on Monday";
     let mut request = Request::new(HIS);
     let words = ["quarterly", "planning", "review"].map(str::to_owned);
-    request.set_left(Left::of_chat(Some(words.to_vec()), Some(0), vec![HIS.to_owned()]));
+    request.set_left(Left::of_chat(
+        Some(words.to_vec()),
+        Some(0),
+        vec![HIS.to_owned()],
+    ));
     request.read(None, title, &[]);
     for search in ["Ana", "release", "review"] {
         assert!(

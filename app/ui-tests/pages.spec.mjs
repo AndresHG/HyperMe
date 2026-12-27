@@ -717,12 +717,12 @@ test('settings-work-it-out', async ({ page }) => {
   await page.addInitScript(() => (window.__fit = 'cloud'));
   await show('commands');
   await expect(toggle).toBeChecked();
-  await expect(row).toContainText('Your words, the date and time zone, and the titles and times of the events it finds, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to Anthropic (claude-sonnet-5-5), for that request and its follow-ups only');
+  await expect(row).toContainText('Your words, the date and time zone, the titles and times of the events it finds, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to Anthropic (claude-sonnet-5-5), for that request and its follow-ups only');
   await row.scrollIntoViewIfNeeded();
   await expect(page).toHaveScreenshot('settings-work-it-out-ready.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
   await page.evaluate(() => window.openSettings('privacy'));
-  await expect(inPrivacy).toContainText('Your words, the date and time zone, and the titles and times of the events Hyper finds, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to Anthropic. The search words and days go to Google');
+  await expect(inPrivacy).toContainText('Your words, the date and time zone, the titles and times of the events Hyper finds, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to Anthropic. The search words and days go to Google');
 
   // Review of PR 1430: with a voice commands model not measured, a chat Hyper started still sends, so
   // Privacy keeps its row.
@@ -735,7 +735,7 @@ test('settings-work-it-out', async ({ page }) => {
 
   await page.addInitScript(() => (window.__fit = 'mac'));
   await show('commands');
-  await expect(row).toContainText('runs on this Mac, so the events stay here; only the search words and days go to Google');
+  await expect(row).toContainText('runs on this Mac, so the events and to-dos stay here; only the search words and days go to Google');
 });
 
 // Spec 391, R-6, AC-1, AC-17 (QS-4, owner, 4 December 2026): Settings → Shortcuts has the
