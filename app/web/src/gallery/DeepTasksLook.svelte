@@ -40,7 +40,7 @@
     { name: 'travel-notes', path: '/Users/sam/Documents/travel-notes' },
   ];
   let view = $state<View>({
-    claude: states[params.get('deep') ?? 'not-checked'],
+    claude: states[params.get('deep') ?? ''] ?? { is: 'not-checked', may_ask: false },
     folders: invented.slice(0, Number(params.get('folders') ?? 0)),
     most_folders: 4,
     on: params.has('on'),
