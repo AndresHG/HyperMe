@@ -3,8 +3,8 @@
 //! [`FakeCapture`]'s and the recognizer is [`FakeReader`]; the recorder, the rules, the store, the
 //! steps and the page are the app's own.
 //!
-//! **A rig build opens the real microphone only on a GitHub-hosted Mac**, and only when its scenario
-//! says `real_streams = true` as well (#1630): `wiring::capture` answers [`capture`] or nothing, and
+//! **A rig build records a meeting from the real microphone and system sound only on a GitHub-hosted
+//! Mac**, and only when its scenario says `real_streams = true` as well (#1630): `wiring::capture` answers [`capture`] or nothing, and
 //! macOS's own streams are behind [`OnlyHosted`], which asks where it is at every opening. In a
 //! release this file is not compiled.
 //!
@@ -485,7 +485,9 @@ mod tests {
         };
         assert_eq!(opened(Some(|| false)), (0, false));
         assert_eq!(opened(Some(|| true)), (2, true));
-        // The question the app asks, wherever this test runs.
+        // The question the app asks: on a person's Mac no, also where this test runs on a hosted one.
+        let asked = forced::on_a("MacBookPro18,3", || opened(None));
+        assert_eq!(asked, (0, false));
         let here = super::super::on_this_hosted_runner();
         assert_eq!(opened(None), if here { (2, true) } else { (0, false) });
     }
