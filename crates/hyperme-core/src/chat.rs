@@ -117,6 +117,19 @@ pub trait ToolRunner {
         tool: &str,
         arguments: &Value,
     ) -> impl Future<Output = Result<String, String>> + Send;
+
+    /// Whether what was read since took `tool` away: it is left out of the next requests (spec
+    /// 922, R-24).
+    fn closed(&self, tool: &Tool) -> bool {
+        let _ = tool;
+        false
+    }
+
+    /// Hears the reads of one reply, by name, before any of them runs, since they run at the same
+    /// time (spec 922, R-24).
+    fn together(&self, tools: &[&str]) {
+        let _ = tools;
+    }
 }
 
 /// The runner of a request that offers no tool: nothing to run.

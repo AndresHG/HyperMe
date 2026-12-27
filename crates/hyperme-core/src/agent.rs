@@ -11,6 +11,7 @@
 pub mod access;
 pub mod calendar;
 pub mod door;
+pub mod handoff;
 pub mod label;
 pub mod request;
 
@@ -428,13 +429,18 @@ async fn rounds<M: AnswerModel + Sync>(
         }
         state.last = last;
         state.called = false;
-        let offered: &[&Tool] = if last { &[] } else { tools };
+        let open: Vec<&Tool> = tools
+            .iter()
+            .copied()
+            .filter(|t| !runner.closed(t))
+            .collect();
+        let offered: &[&Tool] = if last { &[] } else { &open };
         let round_start = state.text.len();
         let (sender, mut events) = mpsc::unbounded_channel();
         let (produced, calls, reasoning) = {
             let produce = async {
                 if last {
-                    model.stream_last(&messages, tools, sender).await
+                    model.stream_last(&messages, &open, sender).await
                 } else {
                     model.stream(&messages, offered, sender).await
                 }
@@ -551,6 +557,12 @@ async fn rounds<M: AnswerModel + Sync>(
         }
         if last {
             break;
+        }
+        {
+            let reads = calls.iter().zip(&steps);
+            let reads = reads.filter(|(_, step)| matches!(step, Step::Read));
+            let names: Vec<&str> = reads.map(|(call, _)| call.name.as_str()).collect();
+            runner.together(&names);
         }
         // The reads of one reply run at the same time; their results keep the calls' order.
         let mut settling = Vec::new();
