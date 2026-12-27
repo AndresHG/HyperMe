@@ -1791,7 +1791,7 @@ mod tests {
         assert!(read.contains("go_on = || mail_draft::may_draft_now(app, &target.account)"));
         assert!(read.contains("WhileAllowed::new(&caller, &go_on)"));
         let words = deep.find("let words = target.chat.as_ref().map(");
-        assert!(words.is_some() && deep.contains("drive(spec, words, &project"));
+        assert!(words.is_some() && deep.contains("drive(spec, was.sign_in, words, &project"));
     }
 
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
