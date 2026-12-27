@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Los primeros minutos con HyperMe</title>
+<meta name="claude:search" content="Prototipo para probar con el ratón: dos formas de enseñar HyperMe a quien lo acaba de instalar, con interruptores para quitar o poner cada paso y ver cuánto dura.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --bg: light-dark(#ffffff, #1c1c1f); --ink: light-dark(#1d1d1f, #f2f2f4); --soft: light-dark(#5b5b63, #a9a9b3); --line: light-dark(#dcdce2, #3a3a42); --fill: light-dark(#f1f0f7, #2a2a30); --accent: #6a45f5; --accent-text: light-dark(#5a35e0, #b3a2ff); }
+  :root[data-theme=light] { color-scheme: light; } :root[data-theme=dark] { color-scheme: dark; }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { height: 100%; } body { margin: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  button { font: inherit; font-size: 13px; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+  button:hover { background: var(--fill); } :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .pick { display: flex; gap: 4px; background: var(--fill); padding: 4px; border-radius: 10px; } .pick button { border: 0; } .pick button[aria-pressed=true] { background: var(--accent); color: #fff; font-weight: 600; }
+  .time { margin-left: auto; text-align: right; } .time b { font-size: 15px; } .time small { color: var(--soft); display: block; font-size: 12px; }
+  .steps { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--line); scroll-behavior: smooth; }
+  .step { flex: none; display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .step button { border: 0; border-radius: 0; text-align: left; padding: 4px 8px; } .step button:focus-visible, .step input:focus-visible { outline-offset: -3px; }
+  .step b { display: block; font-weight: 600; font-size: 12px; } .step small { font-size: 12px; } .step small { color: var(--soft); } .step.off b { text-decoration: line-through; opacity: .6; } .step.now { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); } .step.setup { border-style: dashed; }
+  .step label { display: grid; place-items: center; padding: 0 0 0 8px; cursor: pointer; } input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; background: #ccd; }
+  #notes { width: min(640px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); padding: 20px 24px; } #notes::backdrop { background: rgba(0,0,0,.35); } #notes h2 { font-size: 17px; margin: 0 0 8px; } #notes h3 { font-size: 14px; margin: 16px 0 4px; } #notes p, #notes ul { margin: 0 0 8px; } #notes ul { padding-left: 18px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="pick" role="group" aria-label="Qué versión probar"><button id="pa">A · Hyper te guía</button><button id="pb">B · Una mañana</button></div>
+  <button id="short">Corta</button><button id="nosetup">Sin permisos ni llaves</button><button id="again">Reiniciar</button><button id="theme">Claro / oscuro</button><button id="info">Qué es real</button>
+  <div class="time"><b id="total"></b><small id="setup"></small></div>
+</div>
+<div class="steps" id="steps" aria-label="Pasos: quita o pon cada uno, o pulsa su nombre para ir a él"></div>
+<iframe id="stage" title="Prototipo"></iframe>
+<dialog id="notes" aria-labelledby="nt">
+  <h2 id="nt">Qué es real y qué no</h2>
+  <p>Es un prototipo: no graba, no envía nada y las llaves son inventadas. Para hablar, mantén pulsado el dibujo de la tecla fn o la barra espaciadora; las palabras ya están escritas.</p>
+  <h3>Ya lo hace HyperMe</h3>
+  <ul><li>Dictar donde está el cursor, y limpiar el texto.</li><li>Añadir una tarea por voz, con su tarjeta y Deshacer.</li><li>Avisar de una tarea que vence.</li><li>Mover a Hyper por la pantalla.</li><li>Aprender una palabra que corriges.</li></ul>
+  <h3>Habría que hacerlo</h3>
+  <ul><li>Los dos recorridos.</li><li>Dictar solo con la llave de voz, sin la de texto.</li><li>Seguir sin el permiso de pegar: Hyper copia y la persona pulsa ⌘V.</li><li>El globo de Hyper y sus gestos (la campana, la nota, el balanceo, chocar la mano): aprobados, en camino.</li><li>Los pasos nuevos del permiso de pegar en macOS 27.3: aquí se ven los de antes.</li></ul>
+  <h3>Los tiempos</h3>
+  <p>Son estimaciones; nadie lo ha cronometrado todavía. En los dos recorridos, la misma alta cuenta lo mismo.</p>
+  <button id="shut">Cerrar</button>
+</dialog>
+<script>
+{
+  const PAGE = { a: /*A*/"", b: /*B*/"" };
+  // Seconds are estimates by hand; nobody has been timed. The same sign-up takes the same in both.
+  const STEPS = {
+    a: [['hello', 'Hyper saluda', 10], ['carry', 'Lo mueves', 15], ['mic', 'Micrófono', 10, 1], ['notice', 'Permiso: la tecla', 25, 1], ['hearkey', 'Llave de voz', 120, 1], ['dictate', 'Dictas', 25], ['paste', 'Permiso: pegar', 25, 1], ['tidykey', 'Llave de texto', 90, 1], ['word', 'Aprende un nombre', 30, 0, 1], ['ask', 'Le pides una tarea', 25], ['back', 'Hyper vuelve solo', 25], ['end', 'Final', 15]],
+    b: [['hello', 'Lo conoces y lo mueves', 25], ['mic', 'Micrófono', 10, 1], ['speech', 'Llave de voz', 120, 1], ['ana', 'Contestas a Ana', 35], ['word', 'Aprende un nombre', 50, 0, 1], ['anywhere', 'Permisos: tecla y pegar', 50, 1], ['text', 'Llave de texto', 90, 1], ['task', 'Le pides una tarea', 25], ['alert', 'Hyper vuelve solo', 20], ['end', 'Final', 15]],
+  };
+  const FIXED = ['hello', 'end'], $ = (i) => document.getElementById(i), stage = $('stage');
+  const on = { a: {}, b: {} }; let v = 'a', dark = matchMedia('(prefers-color-scheme: dark)').matches, G = null, shown = '';
+  const preset = (setup) => { for (const k of ['a', 'b']) for (const [id, , , s, opt] of STEPS[k]) on[k][id] = !opt && (setup || !s); };
+  const mins = (s) => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`;
+  function draw() {
+    $('pa').setAttribute('aria-pressed', v === 'a'); $('pb').setAttribute('aria-pressed', v === 'b');
+    const sum = (setup) => STEPS[v].reduce((n, [id, , s, st]) => n + (on[v][id] && !!st === setup ? s : 0), 0);
+    $('total').textContent = mins(sum(false)) + ' de recorrido'; $('setup').textContent = `+ ${mins(sum(true))} de permisos y llaves (estimado)`;
+    $('steps').innerHTML = STEPS[v].map(([id, name, s, setup, opt]) => `<div class="step ${setup ? 'setup' : ''} ${on[v][id] ? '' : 'off'}" data-id="${id}">${FIXED.includes(id) ? '' : `<label><input type="checkbox" id="on-${id}" ${on[v][id] ? 'checked' : ''} aria-label="Incluir: ${name}"></label>`}<button data-go="${id}"><b>${name}</b><small>${s} s${opt ? ' · opcional' : ''}</small></button></div>`).join('');
+    shown = ''; mark();
+  }
+  function mark() { const c = G && G.current; if (c === shown) return; shown = c; document.querySelectorAll('.step').forEach((e) => { const now = e.dataset.id === c; e.classList.toggle('now', now); if (now) $('steps').scrollLeft = e.offsetLeft - $('steps').clientWidth / 2 + e.offsetWidth / 2; }); }
+  function apply() { for (const [id] of STEPS[v]) if (!FIXED.includes(id)) G.setEnabled(id, on[v][id]); }
+  function load() {
+    G = null; stage.onload = () => { G = stage.contentWindow.GUIDE; if (!G) return; G.setTheme(dark ? 'dark' : 'light'); apply(); G.reset(); mark(); };
+    stage.srcdoc = PAGE[v]; draw();
+  }
+  $('pa').onclick = () => { v = 'a'; load(); }; $('pb').onclick = () => { v = 'b'; load(); };
+  $('short').onclick = () => { preset(true); load(); }; $('nosetup').onclick = () => { preset(false); load(); }; $('again').onclick = load;
+  $('theme').onclick = () => { dark = !dark; document.documentElement.dataset.theme = dark ? 'dark' : 'light'; G && G.setTheme(dark ? 'dark' : 'light'); };
+  $('steps').onchange = (e) => { const id = e.target.id.slice(3); on[v][id] = e.target.checked; G && G.setEnabled(id, on[v][id]); draw(); $('on-' + id).focus(); };
+  $('steps').onclick = (e) => { const b = e.target.closest('[data-go]'); if (!b || !G) return; const id = b.dataset.go; if (!on[v][id]) { on[v][id] = true; G.setEnabled(id, true); draw(); } G.go(id); mark(); stage.focus(); };
+  $('info').onclick = () => $('notes').showModal(); $('shut').onclick = () => $('notes').close();
+  setInterval(mark, 300);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'; preset(true); load();
+}
+</script>
+</body>
+</html>

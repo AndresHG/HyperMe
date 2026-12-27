@@ -141,6 +141,8 @@ Numbers from measurements are in `docs/results/`.
 - `specs/1276-hyper-moves/spec.md`: Hyper's moves and its speech bubble (issue 1276)
 - `specs/1291-alerts/spec.md`: Alerts and "Remind me later" (issue 1291)
 - `specs/1293-meetings/spec.md`: Meetings: transcribe a call on the Mac, with notes, decisions and to-dos (issue 1293)
+- `specs/1548-first-run-guide/spec.md`: the first-run guide, "One morning" (issue 1548, draft); its
+  prototype, with the kept alternative, is `docs/ux/first-run-guide.html`
 - `specs/567-choices/spec.md`: Choices: pick one of a fixed set, with a confidence score, first for routing voice commands
 - `specs/577-draft-in-sheet/spec.md`: Mail Draft in the quick-sheet panel beside Hyper
 - `specs/97-google-connectors/spec.md`: Google account (Calendar and Gmail) and the Connectors settings
