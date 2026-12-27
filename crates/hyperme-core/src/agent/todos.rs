@@ -210,7 +210,7 @@ impl Source for Todos<'_> {
         Ok(places)
     }
 
-    fn from_mail(&self, account: &str, arguments: &Value) -> bool {
+    fn holds_mail(&self, account: &str, arguments: &Value) -> bool {
         let mail = |task: &Task| match &task.source {
             TaskSource::Mirror { name, .. } => {
                 self.mail.contains(name) && place_of(task) == account

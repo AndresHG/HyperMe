@@ -83,7 +83,7 @@ pub trait Source: Sync {
 
     /// Whether what a read with `arguments` takes from `account` holds text of a mail, which no chat keeps
     /// long (R-22).
-    fn from_mail(&self, _account: &str, _arguments: &Value) -> bool {
+    fn holds_mail(&self, _account: &str, _arguments: &Value) -> bool {
         false
     }
 
@@ -478,7 +478,7 @@ impl<'a> Access<'a> {
         self.notes().note(&checked)?;
         let mut places = Vec::new();
         for (account, arguments) in checked.passed {
-            let from_mail = source.from_mail(&account, &arguments);
+            let from_mail = source.holds_mail(&account, &arguments);
             let noted = self.thread.read_from(&account, from_mail);
             noted.map_err(|_| NOT_NOTED)?;
             places.push(Cleared {
