@@ -3267,8 +3267,7 @@ mod tests {
             let heard = Said::of_said(command, None);
             let (step, mut view) = notice_for(Some(&heard), "No task", "");
             view.note = note.map(str::to_owned);
-            let Ok((_, Some(view))) =
-                spoken(Ok(Some((step, Some(view)))), command, &heard, false)
+            let Ok((_, Some(view))) = spoken(Ok(Some((step, Some(view)))), command, &heard, false)
             else {
                 panic!("no card");
             };
@@ -3299,7 +3298,8 @@ mod tests {
             title: "Done",
             lines: vec![],
         };
-        let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[], false) else {
+        let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[], false)
+        else {
             panic!("no best-guess card");
         };
         assert_eq!(again.1.note, Some(line));
@@ -3375,7 +3375,8 @@ mod tests {
             title: "Done",
             lines: vec![],
         };
-        let Tried::Card(guess) = tried(Ok(Some((apply, None))), &command, &heard, &[], false) else {
+        let Tried::Card(guess) = tried(Ok(Some((apply, None))), &command, &heard, &[], false)
+        else {
             panic!("no best-guess card");
         };
         assert_eq!(guess.1.third, None);
