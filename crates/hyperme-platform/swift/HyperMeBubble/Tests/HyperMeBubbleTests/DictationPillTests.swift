@@ -225,6 +225,37 @@ final class DictationPillTests: XCTestCase {
         try assertOnlyOne(controller, pill: false)
     }
 
+    /// AC-10, R-9: a fade cut short goes on from the opacity on screen, not from either end.
+    func testAFadeGoesOnFromWhatShows() throws {
+        let layer = HalfShown()
+        for end in [Float(0), 1] {
+            PillLook.fade(layer, to: end)
+            let fade = try XCTUnwrap(layer.animation(forKey: PillLook.fadeKey) as? CABasicAnimation)
+            XCTAssertEqual(fade.fromValue as? Float, 0.4)
+            XCTAssertEqual(fade.toValue as? Float, end)
+            XCTAssertEqual(layer.opacity, end)
+        }
+    }
+
+    /// The window's shadow comes from what it shows, so it is taken again once the pill is all
+    /// there, and not when the recording ended before that.
+    func testTheShadowIsTakenOnceThePillIsIn() throws {
+        let controller = makeController()
+        let pill = try XCTUnwrap(controller.pill)
+        controller.apply(.activity(.listening, pill: held))
+        let placed = pill.shadowsTaken
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        XCTAssertEqual(pill.shadowsTaken, placed + 1)
+        XCTAssertTrue(pill.panel.hasShadow)
+        controller.apply(.activity(.idle))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        // The same place again: only a fade that ends could take it.
+        controller.apply(.activity(.listening, pill: held))
+        controller.apply(.activity(.idle))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        XCTAssertEqual(pill.shadowsTaken, placed + 1)
+    }
+
     /// AC-10: under the pill Hyper has no animation, no timer and no buttons, and hears neither the
     /// level nor the countdown; what else comes starts nothing and shows when he is back.
     func testHyperIsCovered() throws {
@@ -321,5 +352,14 @@ final class DictationPillTests: XCTestCase {
             XCTAssertEqual(controller.view.drawing.opacity, 1)
             XCTAssertNotEqual(controller.pill?.panel.isVisible, true)
         }
+    }
+}
+
+/// A layer whose fade is under way: 0.4 of it is on screen, whatever it was last told.
+private final class HalfShown: CALayer {
+    override func presentation() -> Self? {
+        let shown = HalfShown()
+        shown.opacity = 0.4
+        return shown as? Self
     }
 }

@@ -129,3 +129,7 @@ public func hmBubbleFocus() -> UInt8 {
         return bits
     }
 }
+
+/// Whether the black pill draws a dictation (spec 1364, R-19); false is the glass one.
+@_cdecl("hm_bubble_black_pill")
+public func hmBubbleBlackPill() -> Bool { dictationLook == .black }
