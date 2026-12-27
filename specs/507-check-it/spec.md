@@ -295,6 +295,21 @@ In: the page, one check, the proof in memory, folders, the switch, the check bef
 
 Not in scope: Codex, background or batch runs, #1625.
 
+## 11a. A trimmed version, to have the button sooner
+
+Asked for by the coordinator on 27 December 2026. None of these cuts touches what is checked, how the proof is made, or when it stops counting (section 4), nor R-7's clean-up, R-17, R-22a and slice 0.
+
+| Cut | What the person gets instead | What it saves | Recommended |
+| --- | --- | --- | --- |
+| 1. Remove, and more than one folder from the page | One "Add folder…", when there is no project yet. A file with projects written by hand keeps them, shown and not changed by the page. The rest is edited in the file | `toml_edit` and its weight; R-9 becomes "add these lines at the end", as `add_provider` does; slice 2 goes from medium to small | **Yes** |
+| 2. "Signed out" on the page, and Look again | The start card already says it, before anything is started. For Claude Code installed meanwhile, the page looks when it is opened | One state, a program start after the check, AC-13a's first half, one stand-in setting | **Yes** |
+| 3. Deep task waits for the page's check | It says "Claude Code is being checked. Press Deep task again in a moment." | The joining of two checks, AC-9a | **Yes** |
+| 4. The reasons in five groups | One line: "HyperMe could not confirm that it only reads." The rows are in the log | The table of groups, AC-5, some images. Little; and the person can no longer tell a changed Claude Code from a dangerous one | No |
+| 5. The check by itself at Deep task (option C) | Today's card, "not checked yet", with "Check it in Settings, Deep tasks" | Most of slice 3: the look's card, its Esc, AC-9 and part of AC-10. What stays of slice 3 is taking the file away and the rig | Only if the owner prefers it in question 1: it costs him a trip to Settings most days |
+
+With cuts 1 to 3: slices 0, 1 and 4 stay, 2 gets small, 3 loses its hardest race. With 5 as well, 3 gets small. The large piece in every version is slice 1, and it cannot be cut without weakening the check.
+What is cut becomes an issue when the version ships.
+
 ## 12. Questions for the owner
 
 1. **When HyperMe checks again.** *When:* at the first deep task after Claude Code updated itself, which it does most days, and after HyperMe was opened. *Example:* you press Deep task on an
