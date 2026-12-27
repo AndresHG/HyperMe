@@ -35,6 +35,7 @@ macro_rules! or_default {
 }
 
 mod commands_model;
+mod deep_projects;
 mod edit;
 pub mod known;
 mod length;
@@ -44,6 +45,7 @@ mod sections;
 mod validate;
 
 pub use commands_model::*;
+pub use deep_projects::*;
 pub use edit::*;
 pub use length::{raise_max_length, with_old_max_length};
 pub use models::{Migration, migrate_models};

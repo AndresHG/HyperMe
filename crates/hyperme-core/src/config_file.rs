@@ -99,13 +99,42 @@ impl ConfigFile {
     /// Rewrites the file with `change`, which gets the current text and returns the new one. The
     /// result must parse, or nothing is written. Writes beside the file, then renames, so a crash
     /// never leaves half a config.
+    ///
+    /// Deep tasks are turned on only after a check of Claude Code, and their folders are judged
+    /// one by one (specs/507-check-it, R-8, R-10): a change of `[deep_runs]` is refused here,
+    /// whatever edit it came from, and has its own way, [`ConfigFile::rewrite_deep_runs`].
     pub fn rewrite(
         &self,
         change: impl FnOnce(&str) -> Result<String, ConfigError>,
     ) -> Result<Arc<Config>, ConfigError> {
+        self.rewrite_checked(change, |before, after| {
+            if before.deep_runs == after.deep_runs {
+                return Ok(());
+            }
+            Err(ConfigError::Parse {
+                path: self.path.clone(),
+                message: "deep tasks are not changed by this setting".to_owned(),
+            })
+        })
+    }
+
+    /// As [`ConfigFile::rewrite`], for `add_deep_folder`, `remove_deep_project` and
+    /// `set_deep_runs` only.
+    pub fn rewrite_deep_runs(
+        &self,
+        change: impl FnOnce(&str) -> Result<String, ConfigError>,
+    ) -> Result<Arc<Config>, ConfigError> {
+        self.rewrite_checked(change, |_, _| Ok(()))
+    }
+
+    fn rewrite_checked(
+        &self,
+        change: impl FnOnce(&str) -> Result<String, ConfigError>,
+        allowed: impl FnOnce(&Config, &Config) -> Result<(), ConfigError>,
+    ) -> Result<Arc<Config>, ConfigError> {
         // Held from the read to the write, so two rewrites never lose each other's change.
         let mut cache = self.lock();
-        let (text, _) = self.load_locked(&mut cache)?;
+        let (text, before) = self.load_locked(&mut cache)?;
         // Spec 560 (R-33c): a file the start-up move could not write is moved now, so the edit
         // lands on `[models]` and the default derived from `[answers]` stays.
         let text: Arc<str> = match crate::config::migrate_models(&text) {
@@ -126,6 +155,7 @@ impl ConfigFile {
         };
         let updated = change(&text)?;
         let config = Arc::new(Config::parse(&updated, &self.path)?);
+        allowed(&before, &config)?;
         warn_unknown_once(&config);
         let temp = self.path.with_extension("toml.new");
         std::fs::write(&temp, &updated).map_err(|source| ConfigError::Io {
