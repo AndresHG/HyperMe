@@ -87,7 +87,8 @@
         const d = at(day);
         const weekday = d.toLocaleDateString('en-GB', { weekday: 'long' });
         const today = day === '2026-11-27';
-        const ev = (key, title, time, extra = {}) => ({ key, title, account: null, time, when: `${weekday.slice(0, 3)} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}, ${time}`, join: false, google: false, link_text: null, ...extra });
+        // The accounts in the order Settings has them: work, then personal; Day's fixture has one.
+        const ev = (key, title, time, extra = {}) => ({ key, title, account: null, colour: week && key.startsWith('google:personal') ? 1 : 0, time, when: `${weekday.slice(0, 3)} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}, ${time}`, join: false, google: false, link_text: null, ...extra });
         if (!week) {
           return {
             day, weekday, date: String(d.getDate()), today,
@@ -191,6 +192,14 @@
       ],
       speech: ['Speechmatics'], cleanup: ['Groq', 'Llama 3.3'], outcome: 'pasted',
     },
+    // Specs/1291-alerts, R-20: "Remind me later" at the checks' fixed time, Friday 9:30.
+    tasks_remind_choices: [
+      { key: 1, label: 'In 30 minutes', at: '10:00' },
+      { key: 2, label: 'In 1 hour', at: '10:30' },
+      { key: 3, label: 'In 3 hours', at: '12:30' },
+      { key: 4, label: 'Tomorrow', at: 'Sat 28, 09:00' },
+      { key: 5, label: 'Monday', at: 'Mon 30, 09:00' },
+    ],
     home_today: {
       lines: [
         // #1029: a mail task (sender, then subject, Reply and Draft), a GitHub and a Linear
@@ -282,6 +291,27 @@
   window.__fixtureInsights = fixtures.insights;
   // Calendar's day, for checks that change a field of it (spec 232).
   window.__fixtureCalendar = fixtures.calendar_range;
+  // Week's bars (#1378), as Rust makes them from the days' own lists (`calendar::bars`). `cut` says
+  // which events go on outside the range: { key: { before: true, after: true } }.
+  window.__fixtureBars = (days, cut = {}) => {
+    const bars = [];
+    days.forEach((day, i) =>
+      day.all_day.forEach((e) => {
+        const seen = bars.find((b) => b.key === e.key);
+        if (seen) seen.days = i - seen.first + 1;
+        else bars.push({ key: e.key, title: e.title, first: i, days: 1, before: false, after: false, ...cut[e.key] });
+      }),
+    );
+    const text = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    bars.sort((a, b) => a.first - b.first || b.days - a.days || text(a.title, b.title) || text(a.key, b.key));
+    const free = [];
+    return bars.map(({ title, ...bar }) => {
+      let row = free.findIndex((day) => day <= bar.first);
+      if (row < 0) row = free.length;
+      free[row] = bar.first + bar.days;
+      return { ...bar, row };
+    });
+  };
   // History's first page, for a check that changes it (#370).
   window.__fixtureHomePage = fixtures.home_page;
   // Home's Today, for a check that adds Later's days (#531).
@@ -291,6 +321,8 @@
   window.__mockCalls = [];
   // Every command with its arguments, for checks that look at what a page saved.
   window.__mockInvokes = [];
+  // Every event the page sent, for checks that look at what it told the app.
+  window.__mockEmitted = [];
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args) => {
@@ -298,7 +330,12 @@
         window.__mockInvokes.push({ cmd, args });
         const overrides = window.__mockOverrides || {};
         const f = cmd in overrides ? overrides[cmd] : fixtures[cmd];
-        const answer = typeof f === 'function' ? f(args) : structuredClone(f === undefined ? null : f);
+        let answer = typeof f === 'function' ? f(args) : structuredClone(f === undefined ? null : f);
+        // From the lists as a check left them, so changing an event changes its bar.
+        if (cmd === 'calendar_range') {
+          answer = await answer;
+          if (answer?.days && !answer.bars) answer.bars = window.__fixtureBars(answer.days);
+        }
         // A check that needs a few fields of the Settings view changed sets
         // `window.__mockSettingsPatch` (Privacy's provider rows, spec 151 AC-16; the config's
         // unknown keys, #327); every other page keeps the fixture.
@@ -323,6 +360,7 @@
         listeners.set(args.event, [...(listeners.get(args.event) || []), args.handler]);
         return args.handler;
       }
+      if (cmd === 'plugin:event|emit') window.__mockEmitted.push({ event: args.event, payload: args.payload });
       if (cmd.startsWith('plugin:event|')) return null;
       return window.__TAURI__.core.invoke(cmd, args);
     },

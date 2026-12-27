@@ -765,7 +765,7 @@ async fn outcome(statuses: &mut mpsc::UnboundedReceiver<Status>) -> Result<bool,
                 Status::Done { raw, .. } | Status::Copied { raw } => ended = Some(Ok(raw)),
                 Status::Failed { message, .. } => ended = Some(Err(message)),
                 Status::NothingHeard => ended = Some(Err(NOTHING_HEARD.to_owned())),
-                Status::Cancelled => {
+                Status::Cancelled | Status::CancelledKept { .. } => {
                     ended = Some(Err(
                         "cancelled: shorter than the minimum hold, or past the maximum length"
                             .to_owned(),

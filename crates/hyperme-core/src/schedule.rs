@@ -55,7 +55,7 @@ pub fn next_run(schedule: &Schedule, after: UtcDateTime, zone: &dyn Zone) -> Opt
     (0..=SEARCH_DAYS)
         .map(|n| today + SignedDuration::days(n))
         .filter(|d| weekdays.contains(d.weekday()))
-        .map(|d| resolve(d, time, zone))
+        .map(|d| local_instant(d, time, zone))
         .find(|run| *run > after)
 }
 
@@ -67,7 +67,7 @@ pub fn last_run_due(schedule: &Schedule, now: UtcDateTime, zone: &dyn Zone) -> O
     (0..=SEARCH_DAYS)
         .map(|n| today - SignedDuration::days(n))
         .filter(|d| weekdays.contains(d.weekday()))
-        .map(|d| resolve(d, time, zone))
+        .map(|d| local_instant(d, time, zone))
         .find(|run| *run <= now)
 }
 
@@ -121,7 +121,7 @@ fn local(at: UtcDateTime, zone: &dyn Zone) -> OffsetDateTime {
 /// The instant of local `time` on `day`. A time that does not exist (skipped when clocks spring
 /// forward) runs at the first valid minute after it; a time that happens twice (when they fall
 /// back) runs at the first. The same rule as cron's fixed-time jobs.
-fn resolve(day: Date, time: Time, zone: &dyn Zone) -> UtcDateTime {
+pub fn local_instant(day: Date, time: Time, zone: &dyn Zone) -> UtcDateTime {
     let wall = PlainDateTime::new(day, time);
     let as_utc = wall.as_utc();
     // The offsets a day either side: at most one change in between, as in every real zone.

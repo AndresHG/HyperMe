@@ -248,7 +248,12 @@ pub async fn sheet_open(app: AppHandle, limit: usize) -> Result<SheetOpen, Strin
 /// native panel's To do shows both (spec 1049, 5.7).
 pub(crate) fn shown(app: &AppHandle, tab: SheetTab) {
     match tab {
-        SheetTab::Today => crate::tasks::today_seen(app),
+        SheetTab::Today => {
+            // Asked for and on screen at once: an earlier press that Home, already on Today, did not
+            // report as a look does not count for this one.
+            crate::tasks::today_opens(app);
+            crate::tasks::today_seen(app);
+        }
         SheetTab::Waiting => {
             crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Waiting)
         }
@@ -337,7 +342,8 @@ pub fn sheet_close(app: AppHandle) {
     crate::runtime::close_sheet(&app, crate::sheet_panel::Close::Page);
 }
 
-/// The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26).
+/// The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). The same
+/// for a card, a key in it too, which gives way to an alert after them (spec 1291 R-6).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_touched(app: AppHandle) {

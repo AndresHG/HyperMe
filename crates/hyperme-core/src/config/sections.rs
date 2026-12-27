@@ -291,6 +291,83 @@ pub(super) fn default_answers() -> Answers {
     defaults().answers.clone()
 }
 
+/// `[deep_runs]`: deep tasks, run in the user's own Claude Code (spec 507, section 9).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct DeepRuns {
+    /// Off unless the user turns it on (R-1).
+    pub enabled: bool,
+    /// Claude Code's program, when it is in none of the known install folders (R-11).
+    pub claude_path: Option<String>,
+    pub projects: Vec<DeepProject>,
+}
+
+impl DeepRuns {
+    /// The projects a run may start in: none while the switch is off.
+    pub fn usable(&self) -> &[DeepProject] {
+        if self.enabled { &self.projects } else { &[] }
+    }
+}
+
+/// One of the user's projects, written by hand in the trial.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeepProject {
+    pub name: String,
+    /// The agent works in the first and may read them all. `~/` is the home folder.
+    pub folders: Vec<String>,
+    #[serde(default = "claude_code")]
+    pub agent: String,
+    /// A name Claude Code understands.
+    #[serde(default = "sonnet")]
+    pub model: String,
+    /// Files that name the user's MCP servers. HyperMe never opens them (R-9a).
+    #[serde(default = "claude_json")]
+    pub mcp_config: Vec<String>,
+    /// Which of those servers is which connector HyperMe knows: `mail = "google"` (R-14).
+    #[serde(default)]
+    pub presets: BTreeMap<String, String>,
+    /// More file names the agent may not read (R-15).
+    #[serde(default)]
+    pub secret_patterns: Vec<String>,
+    #[serde(default = "one_dollar")]
+    pub budget_usd: f64,
+    #[serde(default = "forty")]
+    pub max_turns: u32,
+    #[serde(default = "ten")]
+    pub time_limit_min: u32,
+    /// Leaves the run's own thread in Claude Code (R-39).
+    #[serde(default = "yes")]
+    pub keep_thread: bool,
+}
+
+/// The one agent of the trial (R-2).
+pub(super) const CLAUDE_CODE: &str = "claude-code";
+/// The most projects the start card lists (R-4a).
+pub(super) const MOST_PROJECTS: usize = 4;
+
+fn claude_code() -> String {
+    CLAUDE_CODE.to_owned()
+}
+fn sonnet() -> String {
+    "sonnet".to_owned()
+}
+fn claude_json() -> Vec<String> {
+    vec!["~/.claude.json".to_owned()]
+}
+fn one_dollar() -> f64 {
+    1.0
+}
+fn forty() -> u32 {
+    40
+}
+fn ten() -> u32 {
+    10
+}
+fn yes() -> bool {
+    true
+}
+
 /// A job that asks a language model something (spec 560, "Words used here"). Speech and
 /// cleanup are not tasks. A new task is one more variant here, and one more line in each
 /// `match` below: the config check, the resolver and Settings read this list (R-22).

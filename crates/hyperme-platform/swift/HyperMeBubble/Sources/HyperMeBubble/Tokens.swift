@@ -8,6 +8,7 @@ enum Tokens {
         static var blue: NSColor { NSColor(srgbRed: 0, green: 0.5686, blue: 1, alpha: 1) }
         static var blueText: NSColor { NSColor(srgbRed: 0.4235, green: 0.7216, blue: 1, alpha: 1) }
         static var blueSoft: NSColor { NSColor(srgbRed: 0, green: 0.5686, blue: 1, alpha: 0.18) }
+        static var blueStrong: NSColor { NSColor(srgbRed: 0, green: 0.4392, blue: 0.8784, alpha: 1) }
         static var label: NSColor { NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.847) }
         static var labelSecondary: NSColor { NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.549) }
         static var labelTertiary: NSColor { NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.247) }

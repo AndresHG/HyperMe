@@ -1,0 +1,73 @@
+name: Panel idle
+
+# Spec 1049 AC-14, its half on a hosted Mac (#1458): memory and processor time with the quick panel
+# open and after it closes, the web panel and the native one in turns (scripts/panel-idle.sh). Red
+# over R-20's or R-21's limits. By hand only, on a release candidate; about 30 minutes of
+# readings after a release build:
+#   gh workflow run panel-idle.yml --ref <branch or tag of the candidate>
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: panel-idle-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  measure:
+    name: Panel idle (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      # The app's build script builds its pages with Vite.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      # Optimised, as the app people install; the rig opens the panel with no pointer or key event.
+      - name: Build the rig build and the helper
+        run: |
+          start=$(date +%s)
+          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
+            cargo build --release -p hyperme-app --features rig,custom-protocol --locked
+          swiftc -O scripts/responsible-pid.swift -o "$RUNNER_TEMP/responsible-pid"
+          echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Measure, in turns
+        env:
+          HM_RESPONSIBLE_PID: ${{ runner.temp }}/responsible-pid
+        run: |
+          code=0
+          sh scripts/panel-idle.sh --out "$RUNNER_TEMP/panel-idle/report.md" \
+            target/release/hyperme "$RUNNER_TEMP/panel-idle" 2> >(tee "$RUNNER_TEMP/panel-idle.err" >&2) || code=$?
+          { echo "Commit $GITHUB_SHA"; echo; cat "$RUNNER_TEMP/panel-idle/report.md" 2> /dev/null || tail -1 "$RUNNER_TEMP/panel-idle.err"; echo; echo "Exit: $code"; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" = 0 ]
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-idle
+          path: |
+            ${{ runner.temp }}/panel-idle/report.md
+            ${{ runner.temp }}/panel-idle/rounds.tsv
+            ${{ runner.temp }}/panel-idle/*/marks.tsv
+            ${{ runner.temp }}/panel-idle/*/*.out
+            ${{ runner.temp }}/panel-idle/*/logs
+            ${{ runner.temp }}/panel-idle.err
+          retention-days: 14

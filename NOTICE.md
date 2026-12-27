@@ -12,6 +12,7 @@ Dependencies pulled in through Cargo are not listed here: their licences are che
 | Source | Commit | Licence | Used in |
 | --- | --- | --- | --- |
 | [simple-icons/simple-icons](https://github.com/simple-icons/simple-icons) (the GitHub and Linear icon paths) | f2d2ed1f1615f6a07958b923cad9454c6961e352 | CC0-1.0 | `app/web/src/home/Icon.svelte` |
+| [shhgit](https://github.com/eth0izzle/shhgit), `config.yaml` | `bac0c7d` | MIT | `crates/hyperme-core/src/deep/policy.rs`: some of the file names in `SECRET_FILES` |
 
 ## Trademarks
 

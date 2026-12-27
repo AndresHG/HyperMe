@@ -160,7 +160,8 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
 # nearest Hyper's middle stays within DRAG_HOLD_PT of the settled one. A change past that opens a
 # hop: for DRAG_HOP_MS any offset is allowed, then the panel must be on Hyper's other side on
 # some axis (else it moved without a hop), its new offset settles, and another hop may not start
-# within DRAG_HOP_BACK_MS (R-7). AC-6's drag goes through a hop, so a drag with none is red.
+# within DRAG_HOP_BACK_MS (R-7; the exception for a side with no room at all, #1235, needs a far
+# faster drag than this one). AC-6's drag goes through a hop, so a drag with none is red.
 # AC-6's one `placed` per hop with the new side, and Hyper's set_sheet_open side following it, are
 # drag_log_verdict's, below; the live job judges both (drag_full_verdict). Not here: R-19's other
 # exception (while the panel shrinks, the offset is the one geometry gives for that frame; a shrink
@@ -225,8 +226,8 @@ hover_verdict() { # <folder>
 #   selected.jsonl    after real ↓ to it: it is selected (grown with its ⋯), still no "Click to
 #                     choose", and drawn selected alone (AC-10a, Q-8: a reader reads it selected;
 #                     none on open, none once the keys let go);
-#   menu.jsonl        after ⇧↵: the ⋯ menu with its three items;
-#   chose.jsonl       after ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
+#   menu.jsonl        after ⇧↵: the ⋯ menu with its four items;
+#   chose.jsonl       after ↓ ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
 #   undone.jsonl      after ⌘Z: the row is back;
 #   letgo.jsonl       after a real letter typed into the fixture: "Click to choose" shows (the
 #                     keys let go, 5.4);
@@ -264,8 +265,8 @@ menu_keys_verdict() { # <folder>
     if panel_has "$d/$got.jsonl" click-to-choose; then echo "the panel said Click to choose in $got.jsonl, with its keys held"; return 1; fi
   done
   got=$(panel_menu_verdict "$d/menu.jsonl") || { echo "after a real ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
-  [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↵ in the menu"; return 1; }
-  if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
+  [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↓ ↵ in the menu"; return 1; }
+  if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
   panel_has "$d/undone.jsonl" "row:$mail" || { echo "a real ⌘Z after Not now did not bring $mail back"; return 1; }
   panel_has "$d/letgo.jsonl" click-to-choose || { echo "after a real letter typed into the app in front, the panel did not say Click to choose (the keys let go)"; return 1; }
   got=$(drawn_selected "$d/letgo.jsonl")
@@ -293,7 +294,7 @@ menu_keys_verdict() { # <folder>
     echo "a real ⇧↵ with nothing selected opened the ⋯ menu"
     return 1
   fi
-  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, a letter let the keys go, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
+  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, a letter let the keys go, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
 }
 
 # Spec 1049 AC-7 (slice 4): ⌘↵ pastes a dictation again into the app in front. <folder> holds:
@@ -599,16 +600,90 @@ grip_verdict() { # <folder>
   return "$bad"
 }
 
+# #1239 AC-6 (5.2, D-10): a panel made very tall, then one made very wide, by real drags of the grip,
+# is carried by a real drag of Hyper to where its side is too small to use, and dropped. <folder>
+# holds, for `tall` and `wide`: <name>-opened.jsonl (after the click on Hyper), <name>-made.jsonl (after the grip's drag), <name>-dropped.jsonl
+# (after the drop), <name>-hyper.txt (Hyper's centre at rest there) and <name>-frames.tsv, whose
+# `# usable` line is the screen's. Green when each lies on Hyper's other side (below; to the right),
+# at least 360 by 400, inside the 12 pt margin (within 1 pt). Not measured (3) when the panel did not
+# open for one, or when the case is not the one meant: its old side still usable, or the other side with
+# room for the whole size made, where it hopped before #1239 too. Says each fault.
+hop_verdict() { # <folder>
+  local d=$1 name made dropped got bad=0 unmeasured=0
+  for name in tall wide; do
+    [ -r "$d/$name-opened.jsonl" ] || { echo "$name: not measured: the panel never opened for it"; unmeasured=1; continue; }
+    if ! made=$(panel_window_frame "$d/$name-made.jsonl"); then echo "$name: no panel read after the grip's drag"; bad=1; continue; fi
+    if ! dropped=$(panel_window_frame "$d/$name-dropped.jsonl"); then echo "$name: no panel read after the drop"; bad=1; continue; fi
+    got=0
+    awk -v n="$name" -v m="$made" -v f="$dropped" -v h="$(cat "$d/$name-hyper.txt" 2> /dev/null)" \
+      -v u="$(sed -n 's/^# usable //p' "$d/$name-frames.tsv" 2> /dev/null | head -1)" 'BEGIN {
+        if (split(h, p, " ") != 2 || split(u, s, " ") != 4) { print n ": not measured: Hyper or the usable area was not found after the drop"; exit 3 }
+        split(m, a, " "); split(f, b, " ")
+        # Along the axis the panel is long on: 48 pt is half of Hyper, 8 the gap, 12 the margin.
+        k = (n == "tall") ? 2 : 1; least = (n == "tall") ? 400 : 360
+        old = p[k] - 56 - s[k] - 12
+        new = s[k] + s[k + 2] - 12 - p[k] - 56
+        if (old >= least) { printf "%s: not measured: Hyper rests at %s, where the old side still has %d pt\n", n, h, old; exit 3 }
+        if (a[k + 2] <= new) { printf "%s: not measured: the panel was made %d pt, and the other side has %d\n", n, a[k + 2], new; exit 3 }
+        if (b[k] < p[k] + 55) { printf "%s: dropped at %s, the panel is not on the other side of Hyper (%s)\n", n, f, h; bad = 1 }
+        if (b[3] < 359 || b[4] < 399) { printf "%s: dropped, the panel is %d by %d, under 360 by 400\n", n, b[3], b[4]; bad = 1 }
+        if (b[1] < s[1] + 11 || b[2] < s[2] + 11 || b[1] + b[3] > s[1] + s[3] - 11 || b[2] + b[4] > s[2] + s[4] - 11) {
+          printf "%s: dropped at %s, the panel passes the margin of the usable area (%s)\n", n, f, u; bad = 1
+        }
+        exit bad
+      }' || got=$?
+    case "$got" in 0) ;; 3) unmeasured=1 ;; *) bad=1 ;; esac
+  done
+  if [ "$bad" = 1 ]; then return 1; fi
+  if [ "$unmeasured" = 1 ]; then return 3; fi
+}
+
+# #1243 (5.1): the panel closed by a real click on Hyper fades out before it leaves the screen.
+# <folder>/frames.tsv is the sampler's file from before the click (its `# clock` as in
+# reset_verdict), <folder>/log.json the panel's notes from then. Green when the panel's window was
+# last on screen FADE_MIN_MS to FADE_MAX_MS after Rust closed it: the fade is 140 ms (100 with Reduce
+# motion), and one hidden at once is gone within a frame or two. Not measured (3) with no frames or
+# no clock. The window's own opacity is not read: only that it stays, then goes.
+# Not measured either when the samples cannot tell: a gap in them over FADE_MIN_MS, or sampling that
+# ended before FADE_MAX_MS. A slow main thread also delays the window's leaving, so this shows that
+# it does not leave at once, not how it looks; the Swift tests hold the motion itself.
+FADE_MIN_MS=80
+FADE_MAX_MS=500
+fade_verdict() { # <folder>
+  local d=$1 clock at
+  [ -r "$d/frames.tsv" ] || { echo "not measured: no frames at $d (the panel never opened)"; return 3; }
+  clock=$(sed -n 's/^# clock \([0-9][0-9]*\)$/\1/p' "$d/frames.tsv" | head -1)
+  [ -n "$clock" ] || { echo "not measured: the frames carry no clock"; return 3; }
+  at=$(jq -r '[.[] | select(.what == "closed")][0].at // empty' "$d/log.json" 2> /dev/null)
+  [ -n "$at" ] || { echo "a real click on Hyper did not close the panel (no note of it)"; return 1; }
+  awk -F'\t' -v clock="$clock" -v at="$at" -v least="$FADE_MIN_MS" -v most="$FADE_MAX_MS" '
+    /^#/ || NF < 9 { next }
+    { n++; end = $1; if ($6 != "-") { seen = 1; last = $1; gone = "" } else if (gone == "") gone = $1 }
+    END {
+      if (!seen) { print "not measured: the panel is in none of the " n + 0 " frames"; exit 3 }
+      stayed = clock + last - at
+      if (gone == "" && stayed <= most) { printf "not measured: the frames end %d ms after the close, the panel still on screen\n", stayed; exit 3 }
+      if (gone == "") { print "the panel was still on screen in the last frame"; exit 1 }
+      if (clock + gone - at < least) { printf "the panel left within %d ms of its close, under %d: it did not fade\n", clock + gone - at, least; exit 1 }
+      if (stayed < least) { printf "not measured: no frame from %d to %d ms after the close, when the panel left\n", stayed, clock + gone - at; exit 3 }
+      if (stayed > most) { printf "the panel left %d ms after its close, over %d\n", stayed, most; exit 1 }
+      printf "on screen for %d ms after its close\n", stayed
+    }' "$d/frames.tsv"
+}
+
 # AC-6a (5.2, "Hyper moved without a drag"): Reset position glides Hyper to the bottom centre with
 # the panel open; Rust places the panel again once the glide is over. <folder>/frames.tsv is the
 # sampler's file (`rig-windows frames`, whose `# clock` is the Unix ms of its 0 ms), from before
 # Reset position to after it; <folder>/log.json the panel's notes from just before it. Green when
 # Rust sent exactly one `place`, no earlier than RESET_EARLY_MS before Hyper's last move (the
-# glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the
-# hop's 200 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
-# measured (3) with no frames, no clock or usable area in them, a Hyper that did not glide, or a
-# panel that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
+# glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the hop's
+# 120 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Hyper came
+# to rest after the last frame that shows it on its way: a place before that frame is red, and one
+# between it and the next, on a Mac that drew none there, is not measured (#1604). Not measured (3)
+# either with no frames, no clock or usable area in them, a Hyper that did not glide, or a panel
+# that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
 RESET_EARLY_MS=20
+RESET_CLOCK_MS=4 # the log's times and the frames' clock are whole ms, read one after the other
 RESET_SETTLE_MS=300
 reset_verdict() { # <folder>
   local d=$1 places at clock
@@ -621,13 +696,13 @@ reset_verdict() { # <folder>
   esac
   places=$(jq -er '[.[] | select(.what == "place")] | length' "$d/log.json" 2> /dev/null) || places=""
   at=$(jq -r '[.[] | select(.what == "place")][0].at // empty' "$d/log.json" 2> /dev/null)
-  awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v settle="$RESET_SETTLE_MS" '
+  awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v slack="$RESET_CLOCK_MS" -v settle="$RESET_SETTLE_MS" '
     /^# usable / { split($0, u, " "); ux = u[3]; uy = u[4]; uw = u[5]; uh = u[6]; usable = 1; next }
     /^#/ { next }
     NF < 9 || $2 == "-" { next }
     {
-      if (have && ($2 != lx || $3 != ly)) { moves++; last = $1 }
-      lx = $2; ly = $3; have = 1
+      if (have && ($2 != lx || $3 != ly)) { moves++; last = $1; way = was }
+      lx = $2; ly = $3; have = 1; was = $1
       n++; t[n] = clock + $1; px[n] = $6; py[n] = $7; pw[n] = $8; ph[n] = $9
     }
     END {
@@ -636,7 +711,10 @@ reset_verdict() { # <folder>
       bad = 0; end = clock + last
       if (places == "") { print "the panel log (GET /rig/panel-log) was not read"; bad = 1 }
       else if (places != 1) { print "Rust placed the panel " places " times after Reset position, not once (AC-6a)"; bad = 1 }
-      if (at != "" && at < end - early) { printf "Rust placed the panel %d ms before the glide ended\n", end - at; bad = 1 }
+      if (at != "" && at < end - early) {
+        if (at < clock + way - slack) { printf "Rust placed the panel %d ms before the glide ended\n", end - at; bad = 1 }
+        else unsure = 1
+      }
       from = (at != "" ? at : end) + settle
       for (i = 1; i <= n; i++) {
         if (t[i] < from) continue
@@ -647,9 +725,16 @@ reset_verdict() { # <folder>
       }
       if (seen < 10) { print "only " seen + 0 " frames from " settle " ms after the place, under 10"; bad = 1 }
       if (out) { print "the panel was off screen or outside the usable area in " out " of " seen " frames after the glide, first at " first " ms"; bad = 1 }
+      if (!bad && unsure) { printf "not measured: no frame from %d to %d ms, when the glide ended, and Rust placed the panel at %d\n", way, last, at - clock; exit 3 }
       if (!bad) printf "placed once, %d ms after the glide ended; inside the usable area in the %d frames after\n", at - end, seen
       exit bad
     }' "$d/frames.tsv"
+}
+
+# Whether Reset position is made again (#1604): only when the Mac drew no frame as the glide ended.
+# Any other reason for "not measured" may be the app's own fault, and is kept.
+reset_again() { # <reset_verdict's status> <its words>
+  [ "$1" = 3 ] && [[ "$2" == "not measured: no frame from "* ]]
 }
 
 # R-8, R-26 (5.2): the idle close, with the quiet time <idle ms> a rig build was given
@@ -716,6 +801,25 @@ warm_verdict() { # <port> <model> <after_fn> <after_command>
   return 1
 }
 
+# key_filter_verdict <rounds.tsv of rig/fixture/KeyFilter.swift>: #1559, no click or key lost behind the
+# key that ends HyperMe's key filter, no Escape leaked or swallowed after it (`after`), and a filter
+# made at once behind another takes its own (`again`). A round left out (the filter went early, a
+# press not taken) proves nothing: at least 40 of 48, and 6 of 8 of each Escape round, must count.
+key_filter_verdict() {
+  [ -r "$1" ] || { echo "#1559: the key filter's rounds were not made"; return 1; }
+  awk -F'\t' '
+    NR == 1 || NF < 3 { next }
+    $1 == "after" || $1 == "again" { if ($3 == "clean") clean[$1]++; else if ($3 ~ /^left out/) out++; else bad = bad sprintf("; Escape %s, %s (%s)", $1, $3, $4); next }
+    $3 == "taken" { taken++; if ($5 + 0 > slow) slow = $5 + 0; next }
+    $3 == "lost" { lost++; by[$1]++; next }
+    { out++ }
+    END {
+      if (lost) { bad = bad sprintf("; %d of %d lost behind the key that ends the filter:", lost, lost + taken); for (k in by) bad = bad " " k " " by[k] }
+      if (bad != "") { print "#1559: " substr(bad, 3); exit 1 }
+      if (taken < 40 || clean["after"] < 6 || clean["again"] < 6) { printf "#1559: too few rounds: %d taken of 48, %d and %d Escape rounds clean of 8, %d left out\n", taken, clean["after"], clean["again"], out; exit 1 }
+      printf "%d clicks and keys behind the key that ends the filter, none lost, the slowest there in %d ms\n", taken, slow
+    }' "$1" 2> /dev/null
+}
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
 # the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each
 # under 5 s: a stamp on another clock would read as days, or as none.
@@ -727,6 +831,22 @@ press_wait_verdict() { # <waits>
     [ "$w" -le 5000000 ] || { echo "a real key press waited $w us: not the stamp's clock"; return 1; }
   done
   [ "$n" -eq 2 ] || { echo "$n dictations traced of the two real presses"; return 1; }
+}
+
+# #1567: a real ⇧↵ on the card that offers it sends the selected text. <seen> is three counts:
+# requests with the text before the key, the same after it, and the ↵ presses the app in front got.
+include_key_verdict() { # <seen>
+  local before after leaked extra n
+  read -r before after leaked extra <<< "$1"
+  for n in "$before" "$after" "$leaked"; do
+    if ! is_count "$n" || [ -n "$extra" ]; then
+      echo "the requests or the keys were not read: '${1:-nothing}'"
+      return 1
+    fi
+  done
+  [ "$before" -eq 0 ] || { echo "the selected text was sent $before time(s) before the key"; return 1; }
+  [ "$after" -ge 1 ] || { echo "a real shift-return did not send the selected text"; return 1; }
+  [ "$leaked" -eq 0 ] || { echo "the app in front got the key too"; return 1; }
 }
 
 # #1061: Home opened from a saved place off the display lies wholly on it, moved the least: its
@@ -824,6 +944,190 @@ panel_keys_release_verdict() {
   return "$bad"
 }
 
+# panel_remind_keys_verdict <folder>: spec 1291 AC-13, AC-14 (R-20, R-21, R-23): real ↓ to a to-do,
+# ⇧↵ and `2` put it below the line (put), and ⌘Z brings it back (undone); again ⇧↵ and `6` give the
+# ask box the cursor (field), "thursday" lands in it (typed), ↵ puts the to-do off to that day
+# (thursday) and ⌘Z brings it back (restored); none of these keys reach the fixture. Says each fault.
+panel_remind_keys_verdict() {
+  local d=$1 bad=0 row n got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  row=$(panel_row "$d/opened.jsonl" task) || { echo "no to-do in the panel after a click on Hyper"; return 1; }
+  for n in menu menu2; do
+    if ! jq -e 'select(.role == "AXMenuItem") | .title // "" | select(startswith("In 1 hour"))' "$d/$n.jsonl" > /dev/null 2>&1; then
+      echo "a real ⇧↵ on $row did not show the choices ($n)"
+      bad=1
+    fi
+  done
+  if ! panel_has "$d/put.jsonl" "back:$row"; then echo "a real 2 did not put $row below the line"; bad=1; fi
+  for n in undone restored; do
+    if ! panel_has "$d/$n.jsonl" "row:$row" || panel_has "$d/$n.jsonl" "back:$row"; then echo "a real ⌘Z did not bring $row back ($n)"; bad=1; fi
+  done
+  if ! box_has_cursor "$d/field.jsonl"; then echo "a real 6 did not give the box the cursor"; bad=1; fi
+  if [ "$(box_value "$d/typed.jsonl")" != thursday ]; then echo "the box holds '$(box_value "$d/typed.jsonl")', not the day typed"; bad=1; fi
+  got=$(panel_text "$d/thursday.jsonl" "back:$row")
+  case "$got" in *09:00) ;; *) echo "after ↵ on thursday $row comes back at '$got', not at 09:00"; bad=1 ;; esac
+  if ! [ -r "$d/keys.txt" ]; then
+    echo "no log of the fixture's keys (keys.txt)"
+    bad=1
+  elif [ -s "$d/keys.txt" ]; then
+    echo "the fixture received the panel's keys: $(tr '\n' ' ' < "$d/keys.txt")"
+    bad=1
+  fi
+  return "$bad"
+}
+
+# alert_keys_kept <folder> <moment> <key…>: the alert's words at that moment (<moment>.txt) say it takes
+# clicks only, and the keys pressed then reached the fixture (<moment>-keys.txt).
+alert_keys_kept() {
+  local d=$1 n=$2 bad=0 k
+  shift 2
+  if ! grep -q "Click to confirm" "$d/$n.txt" 2> /dev/null; then
+    echo "$n: the alert is not up, taking clicks only: '$(head -c 200 "$d/$n.txt" 2> /dev/null)'"
+    bad=1
+  fi
+  for k in "$@"; do
+    if ! got_key "$d/$n-keys.txt" "$k"; then echo "$n: the key $k did not reach the fixture"; bad=1; fi
+  done
+  return "$bad"
+}
+# alert_key_taken <folder>: with the alert holding its keys, a real ↵ joined the meeting (joined) and
+# did not reach the fixture (taken-keys.txt).
+alert_key_taken() {
+  local d=$1 bad=0
+  if ! [ -r "$d/taken-keys.txt" ]; then
+    echo "no alert that takes ↵: no log of the fixture's keys (taken-keys.txt)"
+    return 1
+  fi
+  if got_key "$d/taken-keys.txt" 36; then echo "the ↵ for the alert reached the fixture"; bad=1; fi
+  if [ "$(cat "$d/joined" 2> /dev/null)" != 1 ]; then echo "the ↵ for the alert joined '$(cat "$d/joined" 2> /dev/null)' meetings, not 1"; bad=1; fi
+  return "$bad"
+}
+# first_key_verdict <folder>: spec 1291 AC-7 (R-13): with nobody there, a real ↵ and Esc reach the
+# fixture and leave the alert up (alone); once a key was the first touch, ↵ still does (keyed); after
+# a pointer first, ↵ is the alert's. No meeting is joined before that (early). Says each fault.
+first_key_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  alert_keys_kept "$d" alone 36 53 || bad=1
+  alert_keys_kept "$d" keyed 36 || bad=1
+  if [ "$(cat "$d/early" 2> /dev/null)" != 0 ]; then echo "a key joined a meeting with nobody there"; bad=1; fi
+  alert_key_taken "$d" || bad=1
+  return "$bad"
+}
+# enter_after_dictation_verdict <folder>: spec 1291 AC-35 (R-13): a meeting's time to join came during a
+# dictation: the words were pasted (outcome.txt), and the real ↵ after them reached the fixture and
+# joined nothing (after, early); 40 s later another alert takes ↵. Says each fault.
+enter_after_dictation_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -qx pasted "$d/outcome.txt" 2> /dev/null; then echo "the dictation was not pasted: '$(cat "$d/outcome.txt" 2> /dev/null)'"; bad=1; fi
+  alert_keys_kept "$d" after 36 || bad=1
+  if [ "$(cat "$d/early" 2> /dev/null)" != 0 ]; then echo "the ↵ after the dictation joined the meeting"; bad=1; fi
+  alert_key_taken "$d" || bad=1
+  return "$bad"
+}
+# later_digits_verdict <folder>: spec 1291 AC-20 (R-24): with an alert that holds its keys, a real 2 before
+# ⌘K reaches the fixture (before). On another, a real ⌘K opens the choices and stays the alert's (opened);
+# then a letter closes them, and both it and the 2 after it reach the fixture (letter), with nothing put
+# off (kept). On a third, ⌘K, Esc, ⌘K and 2 are all the alert's (taken) and put the to-do off an hour
+# (moved, in seconds). Says each fault.
+later_digits_verdict() {
+  local d=$1 bad=0 k
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  alert_keys_kept "$d" before 19 || bad=1
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  alert_keys_kept "$d" letter 0 19 || bad=1
+  if grep -q "In 1 hour" "$d/letter.txt" 2> /dev/null; then echo "the choices are still open after the letter"; bad=1; fi
+  if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "the 2 after the letter put the to-do off"; bad=1; fi
+  for k in "opened 40" "taken 40" "taken 53" "taken 19"; do
+    if ! [ -r "$d/${k% *}-keys.txt" ]; then
+      echo "no log of the fixture's keys (${k% *}-keys.txt)"
+      bad=1
+    elif got_key "$d/${k% *}-keys.txt" "${k#* }"; then
+      echo "${k% *}: the alert's key ${k#* } reached the fixture"
+      bad=1
+    fi
+  done
+  moved_an_hour "$d" "⌘K and 2" || bad=1
+  return "$bad"
+}
+# moved_an_hour <folder> <what did it>: the to-do was put off an hour (moved, in seconds).
+moved_an_hour() {
+  local moved
+  moved=$(cat "$1/moved" 2> /dev/null)
+  case "$moved" in "" | *[!0-9]*) moved=0 ;; esac
+  [ "$moved" -lt 3500 ] || [ "$moved" -gt 3700 ] || return 0
+  echo "$2 put the to-do off by '$(cat "$1/moved" 2> /dev/null)' s, not an hour"
+  return 1
+}
+# later_pick_verdict <folder>: spec 1291 AC-20 (R-24): with the choices open (opened), a real click on
+# "In 1 hour" puts the to-do off an hour (moved) and leaves the fixture in front (after). Says each fault.
+later_pick_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  moved_an_hour "$d" "a real click on In 1 hour" || bad=1
+  if ! in_front "$d/after.state"; then echo "the fixture lost the focus: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+  return "$bad"
+}
+# later_elsewhere_verdict <folder>: spec 1291 AC-20 (R-24): with the choices open (opened), a real click in
+# the fixture's field closes them and leaves the alert up, taking clicks only (after), puts nothing off
+# (kept), and reaches the fixture: its caret leaves the start of its text. Says each fault.
+later_elsewhere_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  # Without it the choices rightly stay, and what follows would say nothing of the app.
+  if [ "$(cat "$d/clicked" 2> /dev/null)" != yes ]; then
+    echo "the check made no click into the fixture: $(cat "$d/clicked" 2> /dev/null)"
+    return 1
+  fi
+  if grep -q "In 1 hour" "$d/after.txt" 2> /dev/null; then echo "the choices are still open after the click"; bad=1; fi
+  alert_keys_kept "$d" after || bad=1
+  if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "the click put the to-do off"; bad=1; fi
+  if [ "$(state_of "$d/before.state" sel)" != 0,0 ]; then echo "the caret was not at the start before the click: $(cat "$d/before.state" 2> /dev/null)"; bad=1; fi
+  case "$(state_of "$d/after.state" sel)" in
+    "" | 0,0) echo "the click did not reach the fixture's field: $(cat "$d/after.state" 2> /dev/null)"; bad=1 ;;
+  esac
+  return "$bad"
+}
+
+# done_card_held_verdict <folder>: #1361, AC-3, AC-4, AC-4a. The Done card shows its keys (held). With a real
+# pointer on it, it is up
+# 13 s later (on), its line stopped (stopped); a real ⌘Z then reaches the fixture (on-keys) and undoes
+# nothing (kept, up); the pointer off, it leaves (left). One that rises under a pointer that rests there
+# leaves in its 10 s (still, in seconds). Says each fault.
+done_card_held_verdict() {
+  local d=$1 bad=0 still
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if [ "$(cat "$d/held" 2> /dev/null)" != yes ]; then echo "the card never held ⌘Z, so nothing shows that it let it go"; bad=1; fi
+  if ! grep -q "Put off to" "$d/on.txt" 2> /dev/null; then echo "the card did not wait for the pointer on it: '$(head -c 200 "$d/on.txt" 2> /dev/null)'"; bad=1; fi
+  if [ "$(cat "$d/stopped" 2> /dev/null)" != yes ]; then echo "its line did not stop"; bad=1; fi
+  if ! got_key "$d/on-keys.txt" 6; then echo "after 10 s a real ⌘Z did not reach the fixture"; bad=1; fi
+  if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "after 10 s ⌘Z still undid the put-off"; bad=1; fi
+  if [ "$(cat "$d/up" 2> /dev/null)" != yes ]; then echo "the card went with that ⌘Z, the pointer still on it"; bad=1; fi
+  if [ "$(cat "$d/left" 2> /dev/null)" != yes ]; then echo "the card did not leave 15 s after the pointer"; bad=1; fi
+  still=$(cat "$d/still" 2> /dev/null)
+  case "$still" in "" | *[!0-9]*) echo "no second Done card under the pointer that rests"; return 1 ;; esac
+  if [ "$still" -lt 7 ] || [ "$still" -gt 14 ]; then echo "under a pointer that rests the card left after $still s, not 10"; bad=1; fi
+  return "$bad"
+}
+
+# undo_after_dictation_verdict <folder>: #1361, AC-5. The Done card held ⌘Z (held); after a dictation that
+# was pasted (outcome) the card showed no ⌘Z (shown), a real one reached the fixture (after-keys) and undid
+# nothing (kept), and the card was still up (up). Says each fault.
+undo_after_dictation_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if [ "$(cat "$d/held" 2> /dev/null)" != yes ]; then echo "the card never held ⌘Z, so nothing shows that it let it go"; bad=1; fi
+  if [ "$(cat "$d/outcome.txt" 2> /dev/null)" != pasted ]; then echo "the dictation was not pasted: '$(head -c 80 "$d/outcome.txt" 2> /dev/null)'"; bad=1; fi
+  if [ -e "$d/shown" ]; then echo "after the dictation the card still shows ⌘Z"; bad=1; fi
+  if ! got_key "$d/after-keys.txt" 6; then echo "after a dictation a real ⌘Z did not reach the fixture"; bad=1; fi
+  if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "after a dictation ⌘Z undid the put-off"; bad=1; fi
+  if [ "$(cat "$d/up" 2> /dev/null)" != yes ]; then echo "the card was gone after the dictation and ⌘Z"; bad=1; fi
+  return "$bad"
+}
+
 # panel_ask_box_cursor_verdict <folder>: AC-10, #1107: a click in the ask box gives it the cursor;
 # two letters land in it, not in the fixture; ⌘2 shows Chat with the text and the cursor kept; Tab
 # and ⌘4 change nothing; Esc lets the box go (text kept, the fixture key again); a second Esc
@@ -876,6 +1180,263 @@ panel_esc_back_verdict() {
   return "$bad"
 }
 
+# ask_keys_verdict <folder>: spec 507 AC-33, AC-34, AC-75: the question card and real keys. The
+# fixture's text counts the letters that reached it; told-<moment>.txt is what the agent had been
+# told by then, a line a call. Says each fault.
+ask_keys_verdict() {
+  local d=$1 bad=0 was now want f
+  [ -e "$d/asked" ] || { echo "not measured: no question card on the pill: $(cat "$d/why.txt" 2> /dev/null)"; return 3; }
+  for f in clicked-1 clicked-2 clicked-3; do
+    if [ "$(cat "$d/$f" 2> /dev/null)" != yes ]; then echo "a real click did not give the card the keyboard ($f)"; bad=1; fi
+  done
+  # Without it the card rightly keeps the keyboard, and what follows would say nothing of the app.
+  if [ "$(cat "$d/clicked-back" 2> /dev/null)" != yes ]; then
+    echo "the check made no click back into the fixture: $(cat "$d/clicked-back" 2> /dev/null)"
+    return 1
+  fi
+  if ! in_front "$d/back.state"; then echo "the card kept the keyboard after a real click in the fixture: $(cat "$d/back.state" 2> /dev/null)"; bad=1; fi
+  was=$(state_of "$d/start.state" text)
+  # <moment>:<letters in the fixture by then>
+  for want in unclicked:2 answered:2 next:3 left:4 after:5; do
+    f=${want%:*}
+    now=$(state_of "$d/$f.state" text)
+    if ! [ "${was:-x}" -ge 0 ] 2> /dev/null || [ "${now:-}" != $((was + ${want#*:})) ]; then
+      echo "the fixture's field holds ${now:-unread} letters ($f), not ${want#*:} more than ${was:-unread}"
+      bad=1
+    fi
+    if ! in_front "$d/$f.state"; then echo "the fixture is not key ($f): $(cat "$d/$f.state" 2> /dev/null)"; bad=1; fi
+  done
+  if [ -s "$d/told-unclicked.txt" ]; then echo "keys typed into the fixture answered: $(cat "$d/told-unclicked.txt")"; bad=1; fi
+  if ! grep -qF '\"Which day suits you?\":\"Monday\"' "$d/told-answered.txt" 2> /dev/null; then
+    echo "after the click 1, a 2 at once and ↵ the agent was told: $(cat "$d/told-answered.txt" 2> /dev/null)"
+    bad=1
+  fi
+  if [ "$(grep -c . "$d/told-next.txt" 2> /dev/null)" != 1 ]; then echo "a key answered the next card without a click: $(cat "$d/told-next.txt" 2> /dev/null)"; bad=1; fi
+  if [ "$(grep -c . "$d/told-left.txt" 2> /dev/null)" != 1 ]; then echo "a key answered after a click back into the fixture: $(cat "$d/told-left.txt" 2> /dev/null)"; bad=1; fi
+  if ! grep -qF '["mcp__own__look",true,' "$d/told-after.txt" 2> /dev/null; then echo "A did not allow the call: $(cat "$d/told-after.txt" 2> /dev/null)"; bad=1; fi
+  return "$bad"
+}
+
+# Spec 507: a real Esc and a deep task's cards (run 2i). Each check below runs with the fixture in front
+# and prints why it failed. An Esc that never came must not pass, so each first sees that this copy
+# holds the card's Esc (card_holds_esc), and real_esc_verdict counts the ones the fixture got.
+# card_holds_esc: the card's hint shows, with its Esc. A copy that holds no keys says "Keys need
+# Accessibility", and a card that let them go hides it (DraftPanel.svelte) or, for a question, names no Esc.
+card_holds_esc() {
+  [ "$(js pill "const h = document.querySelector('#draft-panel .hint.shown'); return !!h && h.textContent.includes('esc ')")" = true ]
+}
+real_esc() { "$gesture" key escape hid; }
+# deep_running_with_esc: deep_running, whose card then holds Esc. Prints why not.
+deep_running_with_esc() {
+  local why
+  why=$(deep_running)
+  if [ -z "$why" ] && ! until_n 5 card_holds_esc; then why="the running card holds no Esc, so this proves nothing: $(pill_text)"; fi
+  echo "$why"
+}
+# esc_left_the_run: two seconds after an Esc meant for the app in front the run lives. Prints why not.
+esc_left_the_run() {
+  sleep 2
+  if deep_quiet || ! pill_button "Stop"; then echo "Esc stopped the run: $(pill_text)"; fi
+}
+
+# AC-46: a real Esc stops the run; a second one leaves the quick draft that came back.
+deep_draft_esc_key_stops() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_running_with_esc)
+  if [ -z "$why" ]; then
+    if ! real_esc; then
+      why="the gesture helper pressed no Esc"
+    elif ! until_n 5 deep_back; then
+      why="the quick draft is not back after Esc: $(pill_text)"
+    else
+      real_esc || why="the gesture helper pressed no second Esc"
+      sleep 1
+      deep_back || why="${why:-a second Esc took the quick draft: $(pill_text)}"
+    fi
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  echo "$why"
+}
+
+# R-45: after a dictation the running card, which stayed on the pill, holds no keys: a real Esc, meant
+# for the app he is in, does not stop the run. (One that left the pill and came back is held by
+# deep_draft_esc_after_another_card_leaves_the_run.)
+deep_draft_esc_after_a_dictation_leaves_the_run() {
+  local why mark was
+  mark=$(record_count)
+  why=$(deep_running_with_esc)
+  if [ -z "$why" ]; then
+    was=$(newest_done)
+    if ! press || ! until_n 60 newer_done "${was:-0}" || ! until_n 20 not_dictating || ! until_n 20 pill_button "Stop"; then
+      why="no running card after a dictation: $(pill_text)"
+    elif ! real_esc; then
+      why="the gesture helper pressed no Esc"
+    else
+      why=$(esc_left_the_run)
+    fi
+    press_pill "Stop"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  echo "$why"
+}
+
+# R-45: another card takes the running card's place, and closing it brings the running card back,
+# which holds no keys: a real Esc does not stop the run.
+deep_draft_esc_after_another_card_leaves_the_run() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_running_with_esc)
+  if [ -z "$why" ]; then
+    invoke park sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
+    answer park > /dev/null
+    until_n 10 pill_no_stop || why="the question's card did not take the running card's place: $(pill_text)"
+  fi
+  if [ -z "$why" ]; then
+    clear_pill
+    if ! until_n 10 pill_button "Stop"; then
+      why="the running card did not come back: $(pill_text)"
+    elif ! real_esc; then
+      why="the gesture helper pressed no Esc"
+    else
+      why=$(esc_left_the_run)
+    fi
+    press_pill "Stop"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  echo "$why"
+}
+
+# R-20, R-27a: a real Esc, before any click, refuses the ask and leaves the run going; a second
+# one is meant for the app in front.
+deep_ask_esc_key_answers_only_the_ask() {
+  local why mark
+  mark=$(record_count)
+  rm -f "$(deep_agent)/told"
+  why=$(deep_run "$(jq -cn --argjson calls "$(looks '{"query":"slide sizes"}')" --argjson late "$deep_late" '[{calls: $calls}, $late]')")
+  why="${why:-$(ask_up "slide sizes")}"
+  if [ -z "$why" ] && ! until_n 5 card_holds_esc; then why="the question card holds no Esc, so this proves nothing: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    sleep 1
+    if ! real_esc; then
+      why="the gesture helper pressed no Esc"
+    elif ! until_n 5 deep_told_has 1 '["mcp__own__look",false,'; then
+      why="Esc did not refuse the ask: $(deep_told 1)"
+    elif ! until_n 5 ask_gone; then
+      why="the ask stayed after its answer: $(pill_text)"
+    else
+      real_esc || why="the gesture helper pressed no second Esc"
+      sleep 1
+      if deep_quiet || ! pill_button "Stop"; then why="${why:-Esc stopped the run: $(pill_text)}"; fi
+    fi
+  fi
+  ask_ends "$why" "$mark"
+}
+
+# R-20, R-31a: the agent asks while the user dictates into another app. The Esc is the dictation's: it
+# cancels that and nothing else, and the ask shows once it is over.
+deep_ask_during_a_dictation_leaves_its_esc() {
+  local why mark was
+  mark=$(record_count)
+  was=$(newest_done)
+  rm -f "$(deep_agent)/told"
+  why=$(deep_run_begins "$(jq -cn --argjson calls "$(looks '{"query":"slide sizes"}')" --argjson reply "$deep_reply" '[{wait_ms: 4000, calls: $calls}, $reply]')")
+  if [ -z "$why" ]; then
+    why=$(deep_hold)
+    if [ -z "$why" ] && ! until_fast 30 dictating; then why="no dictation 3 s after the press"; fi
+    # Past the four seconds, and some of the card's own, so the ask is there and not on the screen.
+    sleep 6
+    if [ -z "$why" ] && ! dictating; then why="not measured: the dictation ended before the Esc"; fi
+    if ! ask_gone; then why="${why:-the ask came over the dictation}"; fi
+    if [ -z "$why" ] && ! real_esc; then why="the gesture helper pressed no Esc"; fi
+    # The key is held for 10 s: a dictation that its end stopped, and not the Esc, is written, which
+    # the look below finds. That is the proof that the Esc came: the card's own keys prove nothing
+    # here, since a card drawn within half a second of a key (TYPING_GRACE) holds none.
+    if [ -z "$why" ] && ! until_n 6 not_dictating; then why="Esc did not cancel the dictation"; fi
+    if deep_quiet; then why="${why:-Esc stopped the run}"; fi
+    if [ -n "$(deep_told 1)" ]; then why="${why:-Esc answered the ask: $(deep_told 1)}"; fi
+  fi
+  why="${why:-$(ask_up "slide sizes")}"
+  if [ -z "$why" ]; then
+    if newer_done "${was:-0}"; then why="the cancelled dictation was written"; fi
+    sleep 1
+    press_pill "Refuse"
+    until_n 10 deep_told_has 1 '["mcp__own__look",false,' || why="${why:-Refuse did not answer it: $(deep_told 1)}"
+  fi
+  ask_ends "$why" "$mark"
+}
+
+# real_esc_verdict <folder>: one of the checks above, by what run 2i kept of it: `ran`, why.txt (what
+# it printed) and keys.txt (each key the fixture received meanwhile). In each, exactly one Esc is the
+# app in front's: none means that it never came or that the card took it. The run's own why.txt, one
+# folder up, says why no check ran; <folder> may not exist then.
+real_esc_verdict() {
+  local got
+  if ! [ -e "$1/ran" ]; then echo "the check did not run: $(cat "$(dirname "$1")/why.txt" 2> /dev/null)"; return 1; fi
+  if [ -s "$1/why.txt" ] && grep -q . "$1/why.txt"; then cat "$1/why.txt"; return 1; fi
+  got=$(grep -cx 'keydown code=53' "$1/keys.txt" 2> /dev/null || true)
+  if [ "$got" != 1 ]; then echo "the app in front received '$got' Esc, not 1"; return 1; fi
+}
+
+# panel_shortcut_held_verdict <ask-box folder>: #1493: a real ⌥Space over the fixture opens the panel
+# and a second one closes it, with a caret in its field (held-caret) and with text selected there
+# (held-selection) or the caret in its password field (held-secure), and closes one a click on Hyper
+# opened, with the fixture key (held-click). In held-repeat the first press is held for 1.2 s, and
+# opens it once (AC-8). ⇧⌥Space reaches the fixture and opens nothing (held-caret). Each time the panel
+# closed once in all, so no press acted twice (panel-log.json); the ask box's text is as in the panel a
+# click opened before the first press (held-base); and
+# the field's text and selection (of the password field, its length) are what they were and the
+# fixture received no space bar; then a plain space reaches it. Says each fault with its folder.
+panel_shortcut_held_verdict() {
+  local way d s n bad=0 unread=0 was
+  if ! [ -r "$1/held-base/opened.jsonl" ]; then echo "not measured: no panel opened by a click before the first ⌥Space"; return 3; fi
+  for way in held-caret held-selection held-click held-repeat held-secure; do
+    d="$1/$way"
+    if ! [ -r "$d/opened.jsonl" ]; then
+      echo "$way: not measured: no panel opened (no reader, no Hyper to click, or the shortcut did not open it)"
+      unread=1
+      continue
+    fi
+    was=$(state_of "$d/before.state" sel)
+    case "$way,$was,$(state_of "$d/before.state" responder),$(state_of "$d/before.state" secure),$(state_of "$d/before.state" secureinput)" in
+      held-caret,3,0,text,* | held-selection,0,2,text,* | held-click,3,0,text,* | held-repeat,3,0,text,* | held-secure,*,secure,3,1) ;;
+      *) echo "$way: not measured: the field was not ready before: $(cat "$d/before.state" 2> /dev/null)"; unread=1; continue ;;
+    esac
+    if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "$way: a second ⌥Space left the panel on screen"; bad=1; fi
+    n=$(jq '[.[] | select(.what == "closed")] | length' "$d/panel-log.json" 2> /dev/null)
+    if [ "$n" != 1 ]; then echo "$way: the panel closed ${n:-an unread number of} times, not once"; bad=1; fi
+    if ! in_front "$d/after.state"; then echo "$way: after it the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+    if [ "$way" = held-secure ]; then
+      s=$(state_of "$d/after.state" secure)
+      if [ "$s" != 3 ]; then echo "$way: the password field holds '$s' characters, not 3"; bad=1; fi
+      if [ "$(state_of "$d/after.state" responder)" != secure ]; then echo "$way: the cursor is no longer in the password field"; bad=1; fi
+    else
+      for s in before after; do
+        if [ "$(cat "$d/value-$s.txt" 2> /dev/null)" != aaa ]; then echo "$way: the field's text $s is '$(cat "$d/value-$s.txt" 2> /dev/null)', not aaa"; bad=1; fi
+      done
+      if [ "$(state_of "$d/after.state" sel)" != "$was" ]; then echo "$way: the field's selection is $(state_of "$d/after.state" sel), was $was"; bad=1; fi
+    fi
+    if ! [ -r "$d/keys.txt" ]; then
+      echo "$way: no log of the fixture's keys (keys.txt)"
+      bad=1
+    elif got_key "$d/keys.txt" 49; then
+      echo "$way: the space bar of ⌥Space reached the fixture"
+      bad=1
+    fi
+    if ! got_key "$d/plain.txt" 49; then echo "$way: a plain space did not reach the fixture"; bad=1; fi
+    if [ "$way" = held-caret ]; then
+      if ! got_key "$d/shift.txt" 49; then echo "$way: ⇧⌥Space did not reach the fixture"; bad=1; fi
+      if [ "$(cat "$d/shift-panel" 2> /dev/null)" != no ]; then echo "$way: ⇧⌥Space opened the panel"; bad=1; fi
+    fi
+    if [ "$(box_value "$d/opened.jsonl")" != "$(box_value "$1/held-base/opened.jsonl")" ]; then
+      echo "$way: the ask box's text is '$(box_value "$d/opened.jsonl")', was '$(box_value "$1/held-base/opened.jsonl")'"
+      bad=1
+    fi
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$unread" = 0 ] || return 3
+}
+
 # panel_click_outside_verdict <folder>: 5.5: a real click at the start of the fixture's field
 # closes the panel, and the fixture is key with its caret there. Says each fault.
 panel_click_outside_verdict() {
@@ -884,7 +1445,94 @@ panel_click_outside_verdict() {
   if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "a click in the fixture's field left the panel on screen"; bad=1; fi
   if ! in_front "$d/after.state"; then echo "after the click the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
   if [ "$(state_of "$d/after.state" sel)" != 0,0 ]; then echo "the click did not reach the fixture's field (caret at $(state_of "$d/after.state" sel), not 0,0)"; bad=1; fi
-  return "$bad"
+  [ "$bad" = 0 ] || return 1
+  # With an empty field the caret is at its start whether or not the click landed.
+  if ! [ "$(state_of "$d/after.state" text)" -ge 1 ] 2> /dev/null; then echo "not measured: the fixture's field was empty"; return 3; fi
+}
+
+# panel_outside_ways_verdict <folder>: #1256: what panel_click_outside_verdict asks, after each other
+# way of opening the panel, a folder each: ⌥Space (shortcut), Hyper dragged with the panel open
+# (drag), ⌥Space with Hyper hidden (hidden), over a Draft (draft), and over that Draft again once
+# it came back (returned). The Draft is back, no longer parked, each time. Says each fault with its
+# way; not measured when none is red and a way was not run.
+panel_outside_ways_verdict() {
+  local way said got bad=0 unread=0
+  for way in shortcut drag hidden draft returned; do
+    got=0
+    if [ -e "$1/$way/dragged-shut" ]; then echo "$way: the drag of Hyper closed the panel"; bad=1; continue; fi
+    said=$(panel_click_outside_verdict "$1/$way") || got=$?
+    if [ -n "$said" ]; then echo "$way: ${said//$'\n'/; }"; fi
+    case "$got" in
+      0)
+        case "$way" in draft | returned)
+          if [ "$(cat "$1/$way/back" 2> /dev/null)" != yes ]; then echo "$way: the Draft did not come back when the panel closed"; bad=1; fi ;;
+        esac ;;
+      3) unread=1 ;;
+      *) bad=1 ;;
+    esac
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$unread" = 0 ] || return 3
+}
+
+# draft_follows_verdict <folder>: #1251: Hyper is dragged DRAFT_FAR_PT to the left, the panel opened
+# there, Hyper sent home by Reset position and Draft picked at once. Each round <n> has
+# <n>-panel.jsonl (the panel before), <n>-log.json (Rust's notes since) and <n>-hyper.txt (Hyper's
+# centre at rest, "x y"). A round counts when the Draft's first card opened after Hyper was sent and
+# before the panel was placed again, and the panel's old middle is more than 2 points from Hyper's
+# new one. In each of those the card's middle is within 2 points of Hyper's. Not measured when no
+# round counts. Says each fault.
+DRAFT_ROUNDS=3
+# shellcheck disable=SC2034 # read by rig-live.sh
+DRAFT_FAR_PT=300
+draft_follows_verdict() {
+  local d=$1 n x old got counted=0 bad=0
+  for ((n = 1; n <= DRAFT_ROUNDS; n++)); do
+    x=$(cut -d ' ' -f 1 "$d/$n-hyper.txt" 2> /dev/null)
+    old=$(panel_window_frame "$d/$n-panel.jsonl" | awk '{ print $1 + $3 / 2 }')
+    got=$(jq -r '[.[].what] as $w | ($w | index("hyper_moved")) as $m | ($w | index("draft")) as $c | ($w | index("place")) as $p
+      | if $m != null and $c != null and $m < $c and ($p == null or $p > $c) then .[$c] | .x + .w / 2 else empty end' "$d/$n-log.json" 2> /dev/null)
+    if ! is_count "$x" || [ -z "$old" ] || [ -z "$got" ] || near "$old" "$x"; then continue; fi
+    counted=$((counted + 1))
+    if ! near "$got" "$x"; then echo "round $n: the Draft opened with its middle at $got, not at Hyper's $x"; bad=1; fi
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$counted" -gt 0 ] || { echo "not measured: in no round did the Draft open between Hyper's move and the panel's"; return 3; }
+  echo "$counted of $DRAFT_ROUNDS rounds counted"
+}
+near() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; exit !(d <= 2 && d >= -2) }'; }
+
+# panel_again_verdict <folder>: #1271: rounds.txt has one line a round, `<round> window=<yes|no>
+# rust=<true|false> hyper=<true|false>`, read once a real Esc and a real click on Hyper at about the
+# same moment, in either order, are over: whether the panel's window is on screen, whether Rust
+# holds the panel for open, and what Rust last told Hyper. The three agree in each of the
+# PANEL_AGAIN_ROUNDS rounds. Not measured when fewer than two rounds ended open: then hardly an opening came right after a close. After the
+# last, ⌥Space opens the panel with the cursor in the box (box.jsonl), a click on Hyper closes it,
+# and a real letter lands in the fixture's field. Says each fault.
+PANEL_AGAIN_ROUNDS=8
+panel_again_verdict() {
+  local d=$1 bad=0 n line before after
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
+    line=$(grep "^$n " "$d/rounds.txt" 2> /dev/null)
+    case "$line" in
+      "$n window=yes rust=true hyper=true" | "$n window=no rust=false hyper=false") ;;
+      "") echo "round $n was not read"; bad=1 ;;
+      *) echo "after Esc and a click on Hyper at once the panel's window, Rust and Hyper do not agree: $line"; bad=1 ;;
+    esac
+  done
+  if ! box_has_cursor "$d/box.jsonl"; then echo "⌥Space at the end did not open the panel with the cursor in the box"; bad=1; fi
+  if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "the panel did not close at the end"; bad=1; fi
+  if ! in_front "$d/after.state"; then echo "at the end the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+  before=$(state_of "$d/before.state" text)
+  after=$(state_of "$d/after.state" text)
+  if ! [ "${before:-x}" -ge 0 ] 2> /dev/null || [ "${after:-}" != $((before + 1)) ]; then
+    echo "a letter typed at the end did not land in the fixture's field (its text ${before:-unread}, then ${after:-unread})"
+    bad=1
+  fi
+  [ "$bad" = 0 ] || return 1
+  n=$(grep -c ' window=yes ' "$d/rounds.txt")
+  [ "$n" -ge 2 ] || { echo "not measured: the panel opened again in only $n of the $PANEL_AGAIN_ROUNDS rounds"; return 3; }
 }
 
 # panel_dictation_pastes_verdict <folder> <text>: issue 561, AC-9: with the panel opened over the
@@ -913,6 +1561,87 @@ panel_busy_paste_verdict() {
     echo "the main thread was not held across the paste: $(head -c 200 "$1/key-state.json" 2> /dev/null)"
     bad=1
   fi
+  return "$bad"
+}
+
+# busy_app_paste_verdict <folder> <text>: #1390 AC-1, AC-2: the fixture holds the ⌘V 1.2 s before its
+# field reads the clipboard, as a busy app does. The field still gets exactly <text>, nothing
+# changed the clipboard meanwhile, and afterwards it holds what it held before. <folder> holds
+# held.txt (the fixture's `slow-paste` line), value.txt, outcome.txt, clip-before.txt and
+# clip-after.txt. Not measured (3) when the fixture held no ⌘V. Says each fault.
+busy_app_paste_verdict() {
+  local d=$1 bad=0 got sent read
+  sent=$(sed -n 's/^slow-paste sent=\([0-9]*\) read=[0-9]*$/\1/p' "$d/held.txt" 2> /dev/null)
+  read=$(sed -n 's/^slow-paste sent=[0-9]* read=\([0-9]*\)$/\1/p' "$d/held.txt" 2> /dev/null)
+  if [ -z "$sent" ] || [ -z "$read" ]; then echo "not measured: the fixture held no ⌘V"; return 3; fi
+  if [ "$sent" != "$read" ]; then echo "the clipboard changed while the app was busy with the paste ($sent, then $read)"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
+  if [ "$got" != "$2" ]; then echo "the fixture's field holds '${got}', not the dictated '$2'"; bad=1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  if [ "$got" != pasted ]; then echo "the dictation ended '${got}', not pasted"; bad=1; fi
+  got=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back"; bad=1; fi
+  return "$bad"
+}
+
+# copy_kept_verdict <folder>: #1390 AC-3: what the user copies while a dictation is on the clipboard is
+# still there after the time the old contents would come back. <folder> holds copied.txt (what was
+# copied, absent when no dictation was seen on the clipboard: not measured, 3) and clip-after.txt.
+copy_kept_verdict() {
+  local d=$1 got
+  got=$(cat "$d/copied.txt" 2> /dev/null)
+  [ -n "$got" ] || { echo "not measured: no dictation on the clipboard to copy after"; return 3; }
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "what was copied after the dictation is gone from the clipboard"; return 1; fi
+}
+
+# quit_restores_clipboard_verdict <folder>: #1390 AC-6: the app asked to quit while a dictation is still
+# on the clipboard ends by itself, with status 0, and the clipboard holds what it held before.
+# <folder> holds clip-before.txt, clip-after.txt, code.txt (the app's exit status, empty when it
+# did not end) and took.txt (ms from the dictation on the clipboard to the app gone). Not measured
+# (3) when no dictation was on the clipboard, or when the app took 1.5 s or more: the paste's own
+# timer (2 s) could then have put it back. Says each fault.
+quit_restores_clipboard_verdict() {
+  local d=$1 bad=0 got took
+  took=$(cat "$d/took.txt" 2> /dev/null)
+  [ -n "$took" ] || { echo "not measured: no dictation on the clipboard to quit during"; return 3; }
+  got=$(cat "$d/code.txt" 2> /dev/null)
+  if [ "$got" != 0 ]; then echo "the app did not quit by itself (status '${got:-still running}')"; return 1; fi
+  got=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back when the app quit"; bad=1; fi
+  if [ "$bad" -eq 0 ] && [ "$took" -ge 1500 ]; then echo "not measured: the app took $took ms to quit, so the paste's own timer may have run"; return 3; fi
+  return "$bad"
+}
+
+# ending_pastes_nothing_verdict <folder> <text>: #1498 AC-4: the app asked to quit while a dictation
+# is still being written, its end held for some seconds, pastes and copies nothing: the fixture's
+# field stays empty, <text> is never on the clipboard, which holds what it held before, and the
+# next start has the dictation as failed, with its sound to retry (AC-3). <folder> holds clip-before.txt,
+# at-quit.txt and clip-after.txt (the clipboard), outcome.txt (the dictation's trace), code.txt (the
+# app's exit status, empty when it did not end), seen (only when <text> was on the clipboard),
+# value.txt and state.txt (its row after the next start). Not measured (3) when the words came
+# before the quit, or the dictation never got as far as the paste. Says each fault.
+ending_pastes_nothing_verdict() {
+  local d=$1 bad=0 got before
+  got=$(cat "$d/at-quit.txt" 2> /dev/null)
+  if [ -z "$got" ] || [ "$got" = "$2" ]; then echo "not measured: no quit before the dictation was written"; return 3; fi
+  got=$(cat "$d/code.txt" 2> /dev/null)
+  if [ "$got" != 0 ]; then echo "the app did not quit by itself (status '${got:-still running}')"; return 1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  case $got in
+    "failed paste") ;;
+    pasted* | copied*) echo "the dictation ended '${got% }' while the app was ending"; bad=1 ;;
+    *) echo "not measured: the dictation never got as far as the paste ('$got')"; return 3 ;;
+  esac
+  if [ -e "$d/seen" ]; then echo "the dictated words were on the clipboard while the app was ending"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read"; return 1; }
+  if [ -n "$got" ]; then echo "the fixture's field holds '$got'"; bad=1; fi
+  before=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$before" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$before" ]; then echo "the clipboard is not what the user had"; bad=1; fi
+  got=$(cat "$d/state.txt" 2> /dev/null)
+  if [ "$got" != "failed with sound" ]; then echo "after the next start the dictation is '$got' in History, not failed with its sound to retry"; bad=1; fi
   return "$bad"
 }
 
@@ -1053,6 +1782,12 @@ report_check() {
   local name=$1 why status=0
   shift
   why=$("$@") || status=$?
+  # Whatever the verdict read, green too: it may rest on a click that never was.
+  if [ -s "${missed_clicks:-}" ]; then
+    status=1
+    why="a click was asked for and not made: $(tr '\n' ';' < "$missed_clicks") $why"
+    : > "$missed_clicks.told"
+  fi
   # #1221: a click that left the button down is named with every check of that start of the app
   # that is not green: a run clicks first and reports its checks after.
   if [ "$status" -ne 0 ] && [ -s "${stuck_clicks:-}" ]; then why="#1221, $(tr '\n' ';' < "$stuck_clicks") $why"; fi
@@ -1062,10 +1797,28 @@ report_check() {
   if declare -F live_after_check > /dev/null; then live_after_check "$name"; fi
 }
 
+# missed_click <why>: a click, double-click or drag that a check asked for and that was not made (a window
+# over its spot, no point for it, or the gesture failed). Every check reported next is red with it, until the
+# app's next start: a check once went on without its click and its verdict spoke of the app (runs
+# 52054337583, 52064110191). In files, since some callers run in a subshell; not on stdout, which they keep.
+missed_click() {
+  if [ -n "${missed_clicks:-}" ]; then
+    forget_told_clicks
+    echo "$1" >> "$missed_clicks"
+  fi
+  echo "#   a click was asked for and not made: $1" | tee -a "$tap" >&2
+}
+# forget_told_clicks: the missed clicks that a check has already reported are gone; one not reported yet
+# stays, over a start of the app too, since a run of several starts reports its checks at its end.
+forget_told_clicks() {
+  if [ -e "$missed_clicks.told" ]; then rm -f "$missed_clicks.told"; : > "$missed_clicks"; fi
+}
+
 # #1221: the left button, `up` or `down`, as the window server has it; empty when it cannot be read.
 button_state() { rw pointer 2> /dev/null | sed -n 's/^.* left //p'; }
 button_not_down() { [ "$(button_state)" != down ]; }
-# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after it.
+# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after the
+# gesture helper ended (it stays up to 2 s of its own for the button, Gesture.swift).
 # The gesture is not sent again. The report says that, and a release that came late, whatever the
 # checks say (not on stdout: some callers keep the gesture's output).
 name_stuck_click() {
@@ -1097,12 +1850,16 @@ start_click_word() {
 # clicked. A button that cannot be let go stays in <stuck file>.
 start_click() {
   if ! until_n 3 fixture_under "$1" "$2"; then
-    say "#   #1221: no click in the app's start: the fixture is not under $1 $2"
+    missed_click "in the app's start (#1221): the fixture is not under $1 $2"
     return
   fi
   say "#   #1221: the click in the app's start comes $(($(now_ms) - ${app_started_ms:-0})) ms after it"
-  "$gesture" click "$1" "$2" || return
+  local status=0
+  "$gesture" click "$1" "$2" || status=$?
+  # Status 3: posted, and the press or the release not taken by the system in 2 s.
+  [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || return
   start_click_word "$3" > "$4"
+  if [ "$status" -eq 3 ] && [ "$(cat "$4")" != lost ]; then echo untaken > "$4"; fi
   for _ in 1 2 3; do
     button_not_down && break
     "$gesture_bin" click "$1" "$2"
@@ -1110,13 +1867,15 @@ start_click() {
   if button_not_down; then : > "$3"; else say "#   #1221: the button is still down after three more clicks"; fi
 }
 # start_click_verdict <file with start_click_word's word>: how one click on the fixture's field
-# about 2 s after a start ended (#1221). In 1 start of 7 to 1 of 40, by the run, the button stays down, so one click
-# that ended well does not say the fault is gone, and the words say so.
+# about 2 s after a start ended (#1221). While the gesture helper ended 60 ms after the release, the
+# button stayed down in 1 start of 7 to 1 of 40, by the run; now that it stays (Gesture.swift,
+# stayFor), none should.
 start_click_verdict() {
   case "$(cat "$1" 2> /dev/null)" in
-    up) echo "#1221: 1 click in the app's start, 0 stuck (1 in 7 to 1 in 40 sticks, by the run, so this does not say it is gone)" ;;
-    late) echo "#1221: 1 click in the app's start, 1 stuck: the button stayed down over 2 s, then went up by itself"; return 1 ;;
-    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down after 5 s"; return 1 ;;
+    up) echo "#1221: 1 click in the app's start, 0 stuck" ;;
+    late) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down 2 s after the helper ended, then went up by itself"; return 1 ;;
+    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down 5 s after the helper ended"; return 1 ;;
+    untaken) echo "#1221: 1 click in the app's start, its press or release not taken by the system in 2 s"; return 1 ;;
     *) echo "#1221: not measured: no click in the app's start, or the button could not be read"; return 3 ;;
   esac
 }
@@ -1417,17 +2176,106 @@ unreliable_checks() {
     done
 }
 
+# open_times <perf log> <mark>: each click on Hyper (`click`) to the first frame after it (<mark>:
+# `drawn sheet` for the web panel, `drawn panel` for the native one), in ms, one a line, in order.
+open_times() {
+  [ -r "$1" ] || return 0
+  sort -t "$(printf '\t')" -k2,2n "$1" | awk -F '\t' -v mark="$2" '
+    $1 == "click" { click = $2; open = 1 }
+    $1 == mark && open { printf "%.1f\n", ($2 - click) / 1e6; open = 0 }'
+}
+# AC-13, R-18: OPEN_MS_STARTS starts of the app for each panel, each with its first open and then
+# OPEN_MS_OPENS ordinary ones. A block is one start, since a first open needs a fresh one.
+OPEN_MS_STARTS=6
+OPEN_MS_OPENS=10
+# One refresh of a 60 Hz display.
+OPEN_MS_MARGIN=16.7
+# open_sides <n>: the panels in the order of the nth pair of starts. They take turns, and turns at
+# going first, so a runner that slows down or speeds up favours neither.
+open_sides() { if [ $(($1 % 2)) = 1 ]; then echo web; echo native; else echo native; echo web; fi; }
+# panel_open_verdict <folder>: AC-13, from open-ms-<web|native>-<start>.tsv there (open_times). Red
+# when the native panel's ordinary opens are slower at the median by more than OPEN_MS_MARGIN, or
+# when an open is missing: a start short of one may have lost its first. The first opens are
+# reported, never judged: with six a side, two equal panels can differ by 114 to 153 ms (the
+# simulation of 25 December 2026, in #1330). Always says both medians and their difference; the interval is
+# a bootstrap's, the opens drawn again 4000 times, with no regard to which start they came from. Slice 7 takes the web panel away; its recorded
+# numbers (docs/results/) then stand in for the first side.
+panel_open_verdict() {
+  python3 -I - "$1" "$OPEN_MS_STARTS" "$OPEN_MS_OPENS" "$OPEN_MS_MARGIN" << 'PY'
+import random, statistics, sys
+
+folder, starts, opens, margin = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+first, rest, short = {"web": [], "native": []}, {"web": [], "native": []}, False
+for side in first:
+    for start in range(1, starts + 1):
+        try:
+            with open(f"{folder}/open-ms-{side}-{start}.tsv") as f:
+                times = [float(line) for line in f]
+        except (OSError, ValueError):
+            times = []
+        if len(times) != opens + 1:
+            print(f"{side}, start {start}: {len(times)} of {opens + 1} opens timed")
+            short = True
+            continue
+        first[side].append(times[0])
+        rest[side] += times[1:]
+draw = random.Random(1)
+
+
+def say(what, times):
+    web, native = times["web"], times["native"]
+    if not web or not native:
+        print(f"{what}: nothing to compare")
+        return 0
+    median = statistics.median
+    slower = median(native) - median(web)
+    again = sorted(
+        median(draw.choices(native, k=len(native))) - median(draw.choices(web, k=len(web)))
+        for _ in range(4000))
+    count = f"{len(web)} each" if len(web) == len(native) else f"{len(web)} and {len(native)}"
+    what = what.replace("N each", count)
+    print(f"{what}: web median {median(web):.1f} ms, native {median(native):.1f}; native slower by "
+          f"{slower:.1f} ms (95% interval {again[99]:.1f} to {again[3899]:.1f})")
+    return slower
+
+
+slower = say("ordinary opens, N each", rest)
+say("first opens, N each, not judged", first)
+if slower > margin:
+    print(f"the native panel is slower by more than one frame ({margin} ms)")
+sys.exit(1 if short or slower > margin else 0)
+PY
+}
+
+# PANEL_LOOK_PERMILLE: the panel's own limit, about a row's icon, since what changes with the day is
+# left out. panel_look_ignored <tree>: what that is (AC-12), from the reader's lines, as the window
+# tool's compare takes it: the window's width, then `x,y,w,h` from its top left for the header's date
+# (up to the Open button, so a longer date is covered), the event's time and words (up to Join) and
+# the right end of the mail row's first line, its age. Fails when one of them is not in the tree.
+# shellcheck disable=SC2034 # read by rig-live.sh
+PANEL_LOOK_PERMILLE=3
+panel_look_ignored() {
+  jq -ers '
+    def by(f): [.[] | select((.frame | type) == "array" and f)][0].frame;
+    by(.role == "AXWindow") as $w | by(.id == "date") as $d | by(.id == "open-home") as $o
+    | by((.id // "") | startswith("row:event:")) as $e | by((.id // "") | startswith("join:event:")) as $j
+    | by((.id // "") | startswith("row:mail:")) as $m
+    | if ([$w, $d, $o, $e, $j, $m] | any(. == null)) then empty else
+      [[$d[0], $d[1], $o[0] - $d[0], $d[3]], [$e[0], $e[1], $j[0] - $e[0], $e[3]], [$m[0] + $m[2] - 96, $m[1], 96, ([$m[3], 28] | min)]]
+      | map("\(.[0] - $w[0]),\(.[1] - $w[1]),\(.[2]),\(.[3])") | "\($w[2]) \(join(" "))" end' "$1" 2> /dev/null
+}
+
 # AC-31: the native look. <results> holds one line a window of LOOK_WINDOWS, `<name> <result>`, as
 # rig-live.sh writes it from `swift scripts/rig-windows.swift compare <capture> <approved>`:
 # `diff <differing pixels> <pixels>`, `size <capture WxH> <approved WxH>`, `no-capture` or
-# `no-approved`. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
+# `no-approved`. Other windows and another limit are given as <windows> and <permille>. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
 # is red; a window with no capture, no approved image, or no readable result is not measured
 # (status 3), never green. Says each window's result on stdout.
 LOOK_WINDOWS="bubble pill card"
 LOOK_MAX_PERMILLE=10
 look_verdict() {
-  local status=0 w line differing pixels
-  for w in $LOOK_WINDOWS; do
+  local status=0 w line differing pixels most=${3:-$LOOK_MAX_PERMILLE}
+  for w in ${2:-$LOOK_WINDOWS}; do
     line=$(awk -v w="$w" '$1 == w { $1 = ""; sub(/^ /, ""); print; exit }' "$1" 2> /dev/null)
     case "$line" in
       "diff "*)
@@ -1435,8 +2283,8 @@ look_verdict() {
         if ! is_count "$differing" || ! is_count "$pixels" || [ "$pixels" -eq 0 ]; then
           echo "$w: not measured: the comparison said '$line'"
           [ "$status" -eq 1 ] || status=3
-        elif [ $((differing * 1000)) -gt $((pixels * LOOK_MAX_PERMILLE)) ]; then
-          echo "$w: $differing of $pixels pixels changed, over $LOOK_MAX_PERMILLE in 1000"
+        elif [ $((differing * 1000)) -gt $((pixels * most)) ]; then
+          echo "$w: $differing of $pixels pixels changed, over $most in 1000"
           status=1
         else
           echo "$w: $differing of $pixels pixels changed"
@@ -1651,21 +2499,39 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # travel, or the flick was not cold and is not measured (a long momentum that ends over warm rows
 # is still measured). In every frame the rows neither overlap
 # nor leave a gap in the viewport; between frames the first row in view never moves against the
-# flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
-# rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
-# recording with too few frames, is not measured.
+# flick (FLICK_SLACK_PT), nor jumps with it (FLICK_JUMP_PT, below); <cold> covers at least
+# FLICK_MIN_SHARE of <up>'s distance, so measuring rows on the way does not cut the momentum short.
+# A flick that moved under FLICK_MIN_PT, or a recording with too few frames, is not measured.
+#
+# A jump with the flick (#1273): the list corrects its rows and its scroll position in one step, so
+# a correction kept leaves the rows moving as the flick does and only the scroll position is off the
+# flick's step; one whose scroll was lost leaves the scroll position on the flick's step and the
+# rows off it. So in a pair of frames where the row's move and the scroll's differ by over
+# FLICK_JUMP_PT, the row's must be the nearer of the two to a step of the flick: one of the three
+# pairs before or after where both agree, twice that (a frame dropped; the least likely) or none (a
+# frame with no scroll). A correction kept while the flick runs can still show as red, when it is as
+# large as the step or as small as the flick's own unevenness: the list makes one only near its top
+# (HistoryList.svelte), so these flicks stay away from there, and one that reaches the top has a
+# rule of its own (flick_top_verdict). A lost correction taller than the viewport leaves no row in both frames: red when
+# the list scrolled under half the viewport between them.
 FLICK_SLACK_PT=0.5
+FLICK_JUMP_PT=1.5
 FLICK_MIN_PT=200
 FLICK_MIN_SHARE=0.9
 FLICK_MIN_COLD=0.5
 flick_stats() { # <recording> <direction 1|-1>
-  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
+  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" --argjson jump "$FLICK_JUMP_PT" '
     def tops: map({key: .[0], value: .[1]}) | from_entries;
     .frames as $f
     | [range(1; $f | length) as $i
         | ($f[$i - 1][5] | tops) as $a | ($f[$i][5] | tops) as $b
         | ([$f[$i - 1][5][] | select(.[1] >= 0) | .[0] | select($b[.] != null)] | first) as $k
-        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k])} end] as $pairs
+        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k]), scrolled: ($f[$i][1] - $f[$i - 1][1])} end] as $pairs
+    | [$pairs[] | select(.moved != null and (.moved | fabs) > $slack and (.moved - .scrolled | fabs) > $jump)
+        | . as $p
+        | ([$pairs[] | select(.moved != null and (.i - $p.i | fabs) <= 3 and (.moved - .scrolled | fabs) <= $jump) | [.moved, 0], [2 * .moved, $jump]] + [[0, 0]]) as $steps
+        | def off($pt): [$steps[] | (.[0] - $pt | fabs) + .[1]] | min; .
+        | select(off($p.moved) >= off($p.scrolled))] as $jumps
     | [$f | to_entries[] | .key as $i | .value as $fr
         | ($fr[5] | sort_by(.[1])) as $e
         | ([$fr[3], 0] | max) as $lo | ([$fr[4], $fr[2]] | min) as $hi
@@ -1679,6 +2545,9 @@ flick_stats() { # <recording> <direction 1|-1>
        moved: ([$pairs[] | .moved // 0] | add // 0),
        lost: ([$pairs[] | select(.lost)] | length),
        against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
+       jumped: ($jumps | first),
+       swapped: ([$pairs[] | select(.lost) | .lost as $i | ($f[$i][1] - $f[$i - 1][1]) as $by
+         | select(($by | fabs) < $f[$i][2] / 2) | {i: $i, by: $by}] | first),
        bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
 }
 flick_verdict() { # <down> <up> <cold> <seen>
@@ -1728,6 +2597,14 @@ flick_verdict() { # <down> <up> <cold> <seen>
       jq -r --arg n "$name" '"\($n): the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
       red=1
     fi
+    if [ "$(jq '.jumped != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i): a correction of the scroll was lost"' <<< "$stats"
+      red=1
+    fi
+    if [ "$(jq '.swapped != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): no row in view at frame \(.swapped.i - 1) was still there at frame \(.swapped.i), where the list scrolled \(.swapped.by) pt"' <<< "$stats"
+      red=1
+    fi
     if [ "$(jq '.bad != null' <<< "$stats")" = true ]; then
       jq -r --arg n "$name" '"\($n): \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame): overlap \(.bad.over | join("; ")); gap \(.bad.gaps | join("; ")); edge uncovered \(.bad.edge)"' <<< "$stats"
       red=1
@@ -1736,6 +2613,56 @@ flick_verdict() { # <down> <up> <cold> <seen>
   done
   if awk -v up="${moved[1]}" -v cold="${moved[2]}" -v share="$FLICK_MIN_SHARE" 'BEGIN { exit !(-cold < share * -up) }'; then
     echo "the flick over rows never drawn covered ${moved[2]} pt, under $FLICK_MIN_SHARE of the ${moved[1]} pt over measured rows: measuring them cut the momentum short"
+    red=1
+  fi
+  return "$red"
+}
+
+# flick_top_verdict <recording> <the newest row's key>: a flick up that goes all the way to the list's start (#1273). Near
+# the start the list puts its waiting height into the scroll while the flick runs; if that write
+# ended the momentum, the flick stops short. Judged on where it ends: the scroll at 0, the first day
+# heading and the newest row in their places, and nothing moving for FLICK_REST_MS. On the way there
+# the rows stay whole and never move against the flick. From the first frame at the top on, only the
+# end counts (the rubber band moves the rows). A step where the rows and the scroll part is said, not
+# judged: a correction the list keeps looks like one it lost when it is as large as the flick's step.
+FLICK_REST_MS=500
+flick_top_verdict() {
+  local way stats end red=0
+  [ -r "${1:-}" ] || { echo "not measured: no recording at '${1:-}'"; return 3; }
+  way="$1.way"
+  jq -c '.frames |= (. as $f | ([range(0; $f | length) | select($f[.][1] <= 0)] | first) as $top | if $top == null then $f else $f[:$top] end)' "$1" > "$way" 2> /dev/null
+  stats=$(flick_stats "$way" -1) || stats=""
+  [ -n "$stats" ] || { echo "not measured: the recording could not be read"; return 3; }
+  jq -r '"top: \(.frames) frames to the top, \(.moved | . * 10 | round / 10) pt moved, \(.wheel) wheel events seen by the page; \(.posted)"' <<< "$stats"
+  if ! jq -e --argjson min "$FLICK_MIN_PT" '.frames >= 5 and .moved <= -$min' <<< "$stats" > /dev/null; then
+    echo "not measured: the flick did not land, or began at the top"
+    return 3
+  fi
+  if jq -e '.against != null' <<< "$stats" > /dev/null; then
+    jq -r '"top: the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
+    red=1
+  fi
+  if jq -e '.bad != null' <<< "$stats" > /dev/null; then
+    jq -r '"top: \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame)"' <<< "$stats"
+    red=1
+  fi
+  jq -r 'select(.jumped != null) | "top: said only: the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i)"' <<< "$stats"
+  end=$(jq -r --arg newest "${2:-}" --argjson rest "$FLICK_REST_MS" --argjson slack "$FLICK_SLACK_PT" '
+    def near($a; $b): ($a - $b | fabs) <= $slack;
+    .frames as $f | $f[-1] as $l | ($l[5] | sort_by(.[1])) as $e
+    | [$f[] | select(.[0] >= $l[0] - $rest)] as $still
+    | [ (if $l[1] != 0 then "the flick stopped \($l[1]) pt short of the top" else empty end),
+        (if ($e | length) < 2 or ($e[0][0] | startswith("d") | not) or $e[1][0] != $newest or (near($e[0][1]; $l[3]) | not)
+           then "the list does not begin with its first day at its own top and \($newest) under it (\($l[3])): \($e[:2] | map("\(.[0]) at \(.[1])") | join(", "))" else empty end),
+        (if $l[0] - $f[0][0] < $rest or ([$still[] | [.[1], .[5]]] | unique | length) > 1
+           then "the list was still moving in its last \($rest) ms" else empty end) ]
+    | .[]' "$1" 2> /dev/null) || { echo "where the flick ended could not be worked out"; return 1; }
+  # The last frame whole: the same rule as on the way.
+  jq -c '.frames |= [.[-1], .[-1]]' "$1" > "$way" 2> /dev/null
+  jq -e '.bad == null' <<< "$(flick_stats "$way" -1)" > /dev/null || end="${end:+$end
+}rows overlapping or a blank at the end"
+  if [ -n "$end" ]; then
+    while IFS= read -r line; do echo "top: $line"; done <<< "$end"
     red=1
   fi
   return "$red"

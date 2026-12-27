@@ -549,6 +549,9 @@ fn cached(account: &str, id: &str, title: &str, start: PrimitiveDateTime, minute
         status: Some("confirmed".to_owned()),
         organizer: None,
         attendees: Vec::new(),
+        popups: None,
+        response: None,
+        kind: None,
     }
 }
 

@@ -4,16 +4,22 @@
 //! other key-down lets go and ends the tap. An active tap needs the Accessibility permission,
 //! which paste already asks for; without it the tap cannot be made and cards take clicks.
 //!
-//! Review of PR 334: the tap ends at once when its handle is dropped (its run loop is stopped),
+//! Review of PR 334: the tap stops taking keys at once when its handle is dropped (its loop is stopped),
 //! except that it stays up to [`UP_GRACE`] to swallow the releases of keys it took; it lets go
 //! when secure input comes on or another app comes to the front; and a panic in the callback
 //! passes the event through instead of aborting the app.
+//!
+//! #1559: ended, the tap is turned off at once, so no key goes through it any more, and removed
+//! `OFF_GRACE` later. Removed straight after it handled a key, it took with it the click or key
+//! that macOS had waiting behind that key.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use core_foundation::base::TCFType;
+use core_foundation::mach_port::CFMachPortRef;
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
 use core_graphics::event::{
     CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
@@ -28,6 +34,25 @@ const POLL: Duration = Duration::from_millis(100);
 
 /// The longest the tap stays after it lets go, to swallow the releases of keys it took.
 pub const UP_GRACE: Duration = Duration::from_secs(1);
+
+/// How long a tap that was turned off stays before it is removed (#1559): what waited behind its
+/// last key has gone on by then. Nothing was lost at 300 ms in 80 rounds, and about half at 0 (run
+/// 51794621274).
+const OFF_GRACE: Duration = Duration::from_millis(300);
+
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+}
+
+/// Turns the tap off: every event passes it by. `core-graphics` can only turn one on.
+fn turn_off(tap: &CGEventTap<'_>) {
+    // SAFETY: the port is the tap's own and alive for the call.
+    #[allow(unsafe_code)]
+    unsafe {
+        CGEventTapEnable(tap.mach_port().as_concrete_TypeRef(), false);
+    }
+}
 
 /// Secure input is on (a password field has focus): cards never take keys then.
 pub fn secure_input_on() -> bool {
@@ -161,6 +186,12 @@ fn on_key(shared: &Shared, sink: &Sink, key: KeyIn, lost: impl Fn() -> bool) -> 
             sink(CardEvent::Key(key));
             CallbackResult::Drop
         }
+        Verdict::Tell(key) => {
+            if !stopped {
+                sink(CardEvent::Key(key));
+            }
+            CallbackResult::Keep
+        }
         // Let go between the gate and here: the key goes to the app.
         Verdict::Take(_) => CallbackResult::Keep,
         Verdict::Swallow => {
@@ -186,13 +217,21 @@ fn run(
     sink: Sink,
     ready: std::sync::mpsc::Sender<Result<(), String>>,
 ) {
+    let mut seen = vec![CGEventType::KeyDown, CGEventType::KeyUp];
+    if shared.gate().hears_clicks() {
+        seen.extend([
+            CGEventType::LeftMouseDown,
+            CGEventType::RightMouseDown,
+            CGEventType::OtherMouseDown,
+        ]);
+    }
     let tap = {
         let (shared, sink) = (shared.clone(), sink.clone());
         CGEventTap::new(
             CGEventTapLocation::Session,
             CGEventTapPlacement::HeadInsertEventTap,
             CGEventTapOptions::Default,
-            vec![CGEventType::KeyDown, CGEventType::KeyUp],
+            seen,
             move |_proxy, event_type, event| {
                 // A panic would unwind into the system's callback and abort the app: the event
                 // passes through instead.
@@ -213,6 +252,9 @@ fn run(
                                 != 0,
                         },
                         CGEventType::KeyUp => KeyIn::Up { code },
+                        CGEventType::LeftMouseDown
+                        | CGEventType::RightMouseDown
+                        | CGEventType::OtherMouseDown => KeyIn::Click,
                         CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
                             // Slow, or secure input came on: never take keys behind the user's
                             // back, and never turn the tap on again.
@@ -273,6 +315,13 @@ fn run(
             }
             shared.gate().release();
         }
+    }
+    turn_off(&tap);
+    // The run loop still answers an event macOS had already handed to the tap (the gate, let go,
+    // passes it).
+    let off = Instant::now();
+    while let Some(left) = OFF_GRACE.checked_sub(off.elapsed()) {
+        CFRunLoop::run_in_mode(default, left, false);
     }
     // Dropping the tap invalidates its port, which removes it: no tap remains.
     drop(tap);
@@ -363,6 +412,19 @@ mod tests {
             1,
             "nothing sent after letting go"
         );
+    }
+
+    /// Specs/1291-alerts AC-20 (R-24): a click is told to the card that asks for it and always goes
+    /// where it was going; the keys stay held. Once let go, nothing is told.
+    #[test]
+    fn a_click_is_told_and_passes() {
+        let shared = shared(&[CardKey::Digit(1), CardKey::Click]);
+        let (sink, seen) = recorder();
+        assert!(!dropped(&on_key(&shared, &sink, KeyIn::Click, || true)));
+        assert!(!shared.stop.load(Ordering::SeqCst));
+        shared.let_go();
+        assert!(!dropped(&on_key(&shared, &sink, KeyIn::Click, || false)));
+        assert_eq!(*seen.lock().unwrap(), [CardEvent::Key(CardKey::Click)]);
     }
 
     /// Typing anything else sends Released once and stops the tap; the event passes through.

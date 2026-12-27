@@ -166,6 +166,10 @@ pub fn dated_to(mut seed: Seed, now: OffsetDateTime) -> Result<Seed, String> {
         }
     }
     let moved = |text: &str| {
+        // An all-day event's bare date moves by the same days, and stays one (issue #1378).
+        if let Ok(day) = OffsetDateTime::parse(&format!("{text}T00:00:00Z"), &Rfc3339) {
+            return Ok((day + time::Duration::days(days)).date().to_string());
+        }
         let at = OffsetDateTime::parse(text, &Rfc3339)
             .map_err(|e| format!("the seed's event time {text}: {e}"))?;
         (at + time::Duration::days(days))

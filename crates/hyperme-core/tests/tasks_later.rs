@@ -1,8 +1,20 @@
 //! "Later" in Today (#531, spec 92 R-10a): the open tasks dated after today, by day, so a task
 //! saved for another day can be seen. Tests cite the AC-n of issue 531.
 
-use hyperme_core::tasks::{DayRules, Due, Status, Task, TaskId, order_later, order_today};
-use time::{Date, Month, Time};
+use hyperme_core::schedule::Zone;
+use hyperme_core::tasks::{
+    DayRules, Due, Group, Reminder, Status, Task, TaskId, order_later, order_today,
+};
+use time::{Date, Month, Time, UtcDateTime, UtcOffset};
+
+/// UTC, for the days of reminders.
+struct Utc;
+
+impl Zone for Utc {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        UtcOffset::UTC
+    }
+}
 
 /// Thursday 26 November 2026 is today.
 fn day(d: u8) -> Date {
@@ -21,7 +33,7 @@ fn planned(id: TaskId, title: &str, d: u8) -> Task {
 }
 
 fn later(tasks: &[Task]) -> Vec<(String, Date)> {
-    order_later(tasks, day(THU))
+    order_later(tasks, day(THU), 0, &Utc)
         .iter()
         .map(|l| (l.task.title.clone(), l.day))
         .collect()
@@ -55,7 +67,7 @@ fn later_lists_open_tasks_after_today_by_day() {
             ("Monday's".to_owned(), day(30)),
         ]
     );
-    let today = order_today(&tasks, day(THU), 0, &DayRules::default());
+    let today = order_today(&tasks, day(THU), 0, 0, &DayRules::default());
     let in_today: Vec<&str> = today.lines.iter().map(|l| l.task.title.as_str()).collect();
     assert!(
         !in_today
@@ -132,10 +144,101 @@ fn a_waiting_later_task_names_its_open_blocker() {
     free.blocked_by = vec![3];
 
     let tasks = [blocker, waiting, done, free];
-    let lines = order_later(&tasks, day(THU));
+    let lines = order_later(&tasks, day(THU), 0, &Utc);
     let on: Vec<Option<&str>> = lines
         .iter()
         .map(|l| l.on.map(|t| t.title.as_str()))
         .collect();
     assert_eq!(on, [Some("Call the insurance"), None]);
+}
+
+// --- Put off (specs/1291-alerts, slice 3) ----------------------------------------------------
+
+const MINUTE: i64 = 60_000;
+
+/// `h:m` on Thursday, in ms.
+fn at(h: i64, m: i64) -> i64 {
+    let midnight = day(THU).midnight().as_utc();
+    midnight.unix_timestamp() * 1000 + (h * 60 + m) * MINUTE
+}
+
+fn off(id: TaskId, title: &str, at: i64) -> Task {
+    let mut t = task(id, title);
+    t.remind = Some(Reminder { at, local: None });
+    t
+}
+
+/// AC-16 (R-30, R-33, R-34): a to-do put off is in Later, among the others by when it comes back;
+/// from its minute on it leads Today, the latest first, until the day turns.
+#[test]
+fn put_off_is_in_later_then_first_in_today() {
+    let mut friday = off(3, "Was Friday's", at(15, 30));
+    friday.day = Some(day(27));
+    let mut overdue = off(4, "Overdue", at(18, 0));
+    overdue.due = Some(Due {
+        date: day(25),
+        time: None,
+    });
+    let mut due_today = task(5, "Due today");
+    due_today.due = Some(Due {
+        date: day(THU),
+        time: None,
+    });
+    let tasks = [
+        planned(1, "Tomorrow's", 27),
+        off(2, "Friday at nine", at(33, 0)),
+        friday,
+        overdue,
+        due_today,
+    ];
+    let lists = |now: i64| {
+        let began = at(4, 0);
+        let today = order_today(&tasks, day(THU), began, now, &DayRules::default());
+        let today: Vec<_> = today.lines.iter().map(|l| l.task.title.clone()).collect();
+        let later: Vec<_> = order_later(&tasks, day(THU), now, &Utc)
+            .iter()
+            .map(|l| l.task.title.clone())
+            .collect();
+        (today, later)
+    };
+    let titles = |t: &[&str]| t.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+    let shown = |today: &[&str], later: &[&str]| (titles(today), titles(later));
+    assert_eq!(
+        lists(at(15, 29)),
+        shown(
+            &["Due today"],
+            &["Was Friday's", "Overdue", "Friday at nine", "Tomorrow's"]
+        )
+    );
+    assert_eq!(
+        lists(at(15, 30)),
+        shown(
+            &["Was Friday's", "Due today"],
+            &["Overdue", "Friday at nine", "Tomorrow's"]
+        )
+    );
+    assert_eq!(
+        lists(at(18, 0)),
+        shown(
+            &["Overdue", "Was Friday's", "Due today"],
+            &["Friday at nine", "Tomorrow's"]
+        )
+    );
+    // The day after, what came back on Thursday is in its usual place.
+    let friday = order_today(&tasks, day(27), at(28, 0), at(33, 0), &DayRules::default());
+    let groups: Vec<_> = friday
+        .lines
+        .iter()
+        .map(|l| (l.task.title.as_str(), l.group))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("Friday at nine", Group::Back),
+            ("Overdue", Group::Due),
+            ("Due today", Group::Due),
+            ("Tomorrow's", Group::Planned),
+            ("Was Friday's", Group::Planned),
+        ]
+    );
 }

@@ -76,6 +76,9 @@ pub struct Config {
     /// Chat's deadline (specs/271-chat). Optional: an older file takes the defaults.
     #[serde(default = "default_answers")]
     pub answers: Answers,
+    /// Deep tasks (specs/507-deep-runs-trial). Optional, and off unless the file turns it on.
+    #[serde(default)]
+    pub deep_runs: DeepRuns,
     /// `[models]`: the default model of every task and each task's override, by key
     /// (`default`, then [`Task::key`]; spec 560, R-20, R-21). An older file without it gets one
     /// derived from `[commands]` and `[answers]`, as the migration writes it (R-33c).

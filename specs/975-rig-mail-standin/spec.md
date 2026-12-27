@@ -287,18 +287,20 @@ once through `connectors_review` (`app/src-tauri/src/connectors.rs:1243`); the E
 command, as the page does, wherever they need a pull (architect 4).
 
 - AC-18. **M-2.** On Settings → Connectors → Google → Tools, the driver sets `search_threads` to Off
-  through its `<select>`: the page shows "Mail is not updating: search_threads is Off." and "Set it
-  to Read under Tools."; then `connectors_review` on the account's calendar and mail: the record
-  shows that review's `list_events` and no `search_threads`. Then back to Read: the line goes. E2E.
+  through its `<select>`: the top of the page says "Mail is not updating" and the tool's own row
+  "Mail is not updating while this is Off." (#1362); then `connectors_review` on the account's calendar and mail: the record
+  shows that review's `list_events` and no `search_threads`. Then back to Read: both go, and the
+  top says "Works". E2E.
   [check: e2e::mail_tool_off_shows_its_line]
 - AC-19. **M-3** (from #953). With `search_threads` Off, `sheet_ask` "Hyper, what's on today?":
   the day answer's mail line reads "Mail is not updating: check its tools in Settings". E2E.
   [check: e2e::the_day_answer_says_mail_is_not_updating]
-- AC-20. **M-4.** `search_threads` set to Ask before: "Mail is not updating: search_threads is set
-  to Ask before."; back to Read, the line goes. E2E. [check: e2e::mail_tool_ask_before_shows_its_line]
-- AC-21. **M-5.** `get_thread` Off: "On a busy inbox, archived mail may stay in HyperMe: get_thread
-  is Off."; back to Read, the line goes. E2E. [check: e2e::thread_read_off_shows_its_line]
-- AC-22. **M-6.** `list_events` Off: "Calendar is not updating: list_events is Off."; back to Read,
+- AC-20. **M-4.** `search_threads` set to Ask before: the top says "Mail is not updating" and
+  the tool's row "Mail is not updating while this is set to Ask before."; back to Read, the line goes. E2E. [check: e2e::mail_tool_ask_before_shows_its_line]
+- AC-21. **M-5.** `get_thread` Off: the top still says "Works" and the tool's row "On a busy inbox,
+  archived mail may stay in HyperMe while this is Off."; back to Read, the line goes. E2E. [check: e2e::thread_read_off_shows_its_line]
+- AC-22. **M-6.** `list_events` Off: the top says "Calendar is not updating" and the tool's row
+  "Calendar is not updating while this is Off."; back to Read,
   the line goes; a `connectors_review` while it is Off shows that review's `search_threads` in the
   record and no `list_events`. E2E. [check: e2e::calendar_tool_off_shows_its_line]
 - AC-23. **M-11, the state.** A Draft on the seeded T-1 thread opens (`tasks_draft`), its preview

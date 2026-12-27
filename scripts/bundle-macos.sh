@@ -255,7 +255,7 @@ info_plist() {
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
 $url_types  <key>HyperMeGitCommit</key><string>$commit</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>14.2</string>
   <!-- A menu-bar app: no Dock icon (spec R-22). -->
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>

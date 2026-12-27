@@ -810,6 +810,87 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
+    /// Spec 1276, AC-1 (R-4): with nobody to see it, Hyper stays on screen with nothing attached and no
+    /// timer, whatever arrives; then it shows what is
+    /// true and replays nothing.
+    func testNobodyToSeeItRunsNothing() {
+        let controller = makeShownController()
+        let hyper = controller.view.hyper
+        XCTAssertTrue(hyper.gestureScheduled)
+        controller.apply(.awake(false))
+        XCTAssertFalse(hyper.isHidden)
+        for command: BubbleCommand in [
+            .waitingKind(.meeting), .ring(on: true, breathe: true), .label("Hold Fn to talk"), .sheetOpen(true),
+            .sheetOpen(false),
+        ] {
+            controller.apply(command)
+            XCTAssertTrue(attached(controller).isEmpty, "\(command)")
+            XCTAssertFalse(hyper.gestureScheduled, "\(command)")
+            XCTAssertFalse(hyper.listeningForReduceMotion, "\(command)")
+        }
+        // What waited is gone: its mark goes at once, with no fade.
+        controller.apply(.waitingKind(.none))
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertEqual(hyper.mark.opacity, 0)
+        controller.apply(.waitingKind(.meeting))
+        controller.apply(.awake(true))
+        XCTAssertEqual(hyper.mode, bubbleWaitingMode)
+        XCTAssertEqual(hyper.waitingMark, .meeting)
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "no moment replayed")
+        XCTAssertTrue(hyper.gestureScheduled)
+        controller.apply(.show(false))
+    }
+
+    /// Spec 1276, AC-1 (R-4): shown for the first time with nobody there, Hyper is on screen, at rest,
+    /// with what waits.
+    func testAFirstShowWithNobodyThereDrawsHyper() {
+        let controller = makeController()
+        controller.apply(.awake(false))
+        controller.apply(.waitingKind(.meeting))
+        XCTAssertFalse(controller.view.hyperBuilt)
+        controller.apply(.place(x: offscreen, y: offscreen, glideMs: 0))
+        controller.apply(.show(true))
+        XCTAssertTrue(controller.view.hyperBuilt)
+        let hyper = controller.view.hyper
+        XCTAssertFalse(hyper.isHidden)
+        XCTAssertEqual(hyper.mark.opacity, 1)
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertFalse(hyper.gestureScheduled)
+        controller.apply(.awake(true))
+        XCTAssertTrue(hyper.gestureScheduled)
+        controller.apply(.show(false))
+    }
+
+    /// Spec 1276, section 5: awake applies in the middle of a drag, not at its end.
+    func testAwakeAppliesDuringADrag() {
+        let controller = makeShownController()
+        let at = controller.panel.frame.origin
+        controller.pressBegan(at: at)
+        controller.pressMoved(to: NSPoint(x: at.x + 50, y: at.y))
+        XCTAssertTrue(controller.dragging)
+        controller.apply(.awake(false))
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertFalse(controller.view.hyper.gestureScheduled)
+        controller.pressEnded(at: NSPoint(x: at.x + 50, y: at.y))
+        controller.apply(.show(false))
+    }
+
+    /// Spec 1276, AC-1 (R-1): a dictation draws its pill whatever was said about who is there, and Hyper
+    /// rests again after it.
+    func testADictationShowsWithNobodyThere() {
+        let controller = makeShownController()
+        let hyper = controller.view.hyper
+        controller.apply(.awake(false))
+        controller.apply(.activity(.listening))
+        XCTAssertEqual(hyper.mode, .listening)
+        controller.apply(.activity(.working))
+        XCTAssertEqual(hyper.mode, .working)
+        controller.apply(.activity(.idle))
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertFalse(hyper.gestureScheduled)
+        controller.apply(.show(false))
+    }
+
     /// R-47, R-51, AC-22: each level command draws the bars once while listening and shown, and
     /// nothing runs between commands.
     func testEachLevelDrawsOnceOnlyWhileListening() {

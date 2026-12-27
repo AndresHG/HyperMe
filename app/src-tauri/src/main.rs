@@ -102,6 +102,8 @@ mod gate391;
 // Spec 391, slices 1 and 1a: the native Swift bubble's host. Its pure part uses the platform
 // crate, which the app links on macOS only.
 #[cfg(target_os = "macos")]
+mod deep_draft;
+#[cfg(target_os = "macos")]
 mod event_card;
 #[cfg(target_os = "macos")]
 mod mail_draft;
@@ -336,6 +338,8 @@ fn main() {
             }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
+            #[cfg(target_os = "macos")]
+            deep_draft::launch(app.handle());
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
             {
@@ -360,7 +364,10 @@ fn main() {
             bubble::mac::install(app.handle());
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
-            tasks::start(app.handle());
+            tasks::start(
+                app.handle(),
+                native_bubble::mac::watch_presence(app.handle()),
+            );
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());
@@ -422,7 +429,17 @@ fn main() {
                 walkthrough::bring_to_front(_app);
                 open_links(_app, links.ready());
             }
-            tauri::RunEvent::Exit => runtime::flush_exports(),
+            tauri::RunEvent::Exit => {
+                deep_draft::quit(&runtime::data_dir(_app));
+                // After the agent has ended: this waits for the clipboard, which another app can hold.
+                hyperme_platform::paste::macos::put_back_now();
+                #[cfg(feature = "rig")]
+                rig::hold_exit();
+                runtime::flush_exports();
+                // #1465: last, so its line says that all of the above ran.
+                #[cfg(feature = "rig")]
+                rig::note_exit();
+            }
             // `hyperme://` links from outside the app: a notification, a browser, `open`
             // (#140). The bundle's Info.plist registers the scheme (scripts/bundle-macos.sh);
             // macOS hands the links over at launch, maybe before setup, and while running.
@@ -1159,6 +1176,9 @@ mod tests {
             "card_open_today(",
             "card_action(",
             "card_dismiss(",
+            "card_later(",
+            "card_later_back(",
+            "card_later_pick(",
             "answer_copy(",
             "answer_paste(",
             "answer_open(",
@@ -1169,6 +1189,36 @@ mod tests {
                 "a key calls `{click}` without its serial"
             );
         }
+    }
+
+    /// #1213, #1256: one global mouse monitor in the whole app, Hyper's (`Bubble.swift`). Two go
+    /// deaf once both were removed and added again after a click on a window of ours (macOS 26);
+    /// `testOnlyOneGlobalMonitor` counts them in Swift, this in Rust, where there is none.
+    #[test]
+    fn rust_adds_no_global_mouse_monitor() {
+        fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if !path.ends_with("target") {
+                        rust_files(&path, found);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_files(&here.join("src"), &mut files);
+        rust_files(&here.join("../../crates"), &mut files);
+        assert!(files.iter().any(|f| f.ends_with("bubble.rs")));
+        let call = concat!("addGlobalMonitor", "ForEvents");
+        let adds: Vec<_> = files
+            .iter()
+            .filter(|f| std::fs::read_to_string(f).unwrap().contains(call))
+            .collect();
+        assert!(adds.is_empty(), "{adds:?}");
     }
 
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
@@ -1200,10 +1250,78 @@ mod tests {
                 "{path} gives the keyboard back"
             );
         }
+        // #1243, spec 1049 R-14b: what takes the native panel's place ends it at once, a panel
+        // still fading out too; an emptied slot lets it fade.
+        for (path, calls) in [
+            (
+                "fn show_when(",
+                ["close(app, generation, true)", "make_way(app)"].as_slice(),
+            ),
+            (
+                "fn show_card_as(",
+                &["close(app, generation, true)", "make_way(app)"],
+            ),
+            ("fn hide_as(", &["close(app, generation, false)"]),
+        ] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            for call in calls {
+                let call = format!("quick_panel::mac::{call}");
+                assert!(body.contains(&call), "{path} calls {call}");
+            }
+        }
+        // The sheet shown again is not what takes its place: it takes over from its own fade (5.1).
+        let show = &runtime[runtime.find("fn show_when(").expect("show_when")..];
+        let way = show.find("make_way(app)").expect("make_way");
+        assert!(show[..way].trim_end().ends_with(
+            "} else if view.kind != crate::sheet_panel::KIND {\n        crate::quick_panel::mac::"
+        ));
+        // #1271: an opening ends the panel before it, and the runtime's word on the ask box counts
+        // only while it is still true on the main thread.
+        let native = include_str!("quick_panel.rs");
+        let native = &native[native.find("pub mod mac {").expect("the panel's Mac side")..];
+        let body = |head: &str| {
+            let from = &native[native.find(head).expect(head)..];
+            &from[..from.find("\n    }\n").expect("end of fn")]
+        };
+        assert!(body("pub fn open(app").contains("|| close(app, opening, false)"));
+        assert!(body("pub fn focus_box(app").contains("runtime::ask_box_is(on)"));
+        // A held-up opening draws and sets nothing: both places ask whether it is still open.
+        assert!(body("pub fn open(app").contains("still_open(guard.as_ref(), opening)"));
+        assert!(body("fn open(&self, opening").contains("still_open(panel().as_ref(), opening)"));
+        // #1176: a model is queued with the panel's state it was made from still held, so an older
+        // one never reaches Swift after a newer one.
+        for (head, queued) in [
+            ("fn draw(app", ".update(&bytes)"),
+            ("pub fn open(app", "main.open("),
+        ] {
+            let body = body(head);
+            let held = body.find("guard = panel();").expect("the panel held");
+            let sent = body.find(queued).expect("the model queued");
+            let let_go = body.find("drop(guard)").expect("let go");
+            assert!(held < sent && sent < let_go, "{head}");
+        }
+        let back = &runtime[runtime
+            .find("fn native_key_back()")
+            .expect("native_key_back")..];
+        assert!(
+            back[..back.find("\n}\n").unwrap()].contains("pill::native_key_back(key_holder(),")
+        );
+        // #1243: the close asks on the main thread whether something shows in the panel's place,
+        // without the runtime's lock, which the main thread must not wait for (#1250).
+        let close = &native[native
+            .find("fn close(&self, cause: u8)")
+            .expect("the close")..];
+        let close = &close[..close.find("\n        }\n").expect("end of fn")];
+        assert_eq!(close.matches("crate::runtime::").count(), 1);
+        assert!(close.contains("crate::runtime::place_taken()"));
+        // A close that fades says so for the card that may come next, in close_in's one step.
+        assert!(native.contains("FADING.store(hides == Some(CLOSE_FADES)"));
         // Only those three change the view, through `set_view`, which ends an Edit form's leave
         // at every change (security review of PR 470).
         assert_eq!(runtime.matches(" = set_view(").count(), 3);
         let set_view = &runtime[runtime.find("fn set_view(").expect("set_view")..];
+        assert!(set_view[..set_view.find("\n}\n").unwrap()].contains("PLACE_TAKEN.store("));
         assert!(
             set_view[..set_view.find("\n}\n").unwrap()]
                 .contains("update_key_holder(|holder| holder.after_view_change())")
@@ -1216,6 +1334,9 @@ mod tests {
             runtime
                 .matches("holder.released(pill::KeyHolder::EditForm)")
                 .count()
+                + runtime
+                    .matches("take_keyboard(&app, pill::KeyHolder::EditForm)")
+                    .count()
                 + 1
         );
         let edit = &runtime[runtime
@@ -1227,16 +1348,38 @@ mod tests {
         // Live check of PR 470: typing reached the form only after a click. The key panel makes
         // the page its first responder, through the webview's focus (never the window's, which
         // activates the app), and only while the Edit form holds the keys.
-        let main_thread = &edit[edit.find("run_on_main_thread").expect("main thread")..];
-        let guard = main_thread
-            .find("key_holder() != pill::KeyHolder::EditForm")
-            .expect("guard");
+        assert!(edit.contains("take_keyboard(&app, pill::KeyHolder::EditForm)"));
+        let take = &runtime[runtime.find("fn take_keyboard(").expect("one place")..];
+        let take = &take[..take.find("\n}\n").unwrap()];
+        let main_thread = &take[take.find("run_on_main_thread").expect("main thread")..];
+        let guard = main_thread.find("key_holder() != holder").expect("guard");
         let key = main_thread.find("make_key_window()").expect("key");
         let responder = main_thread
             .find("AsRef::<tauri::Webview>::as_ref(&page).set_focus()")
             .expect("first responder");
         assert!(guard < key && key < responder);
-        assert!(!edit.contains("page.set_focus()"));
+        assert!(!take.contains("page.set_focus()"));
+        // Spec 507 AC-34, AC-75 (R-27a): a question card gets the keyboard in one place too, by a
+        // click on it while it is the one on screen.
+        assert_eq!(runtime.matches("|_| pill::KeyHolder::AskCard)").count(), 1);
+        let hold = &runtime[runtime.find("pub fn deep_ask_hold(").expect("the click")..];
+        let hold = &hold[..hold.find("\n}\n").unwrap()];
+        assert!(hold.contains("if !ask_shown(&shared, id)"));
+        assert!(hold.contains("update_key_holder(|_| pill::KeyHolder::AskCard)"));
+        assert_eq!(runtime.matches("deep_ask_hold(").count(), 1);
+        // R-31a: during a dictation the card takes no key, so an ask that comes or goes then never
+        // gets the Esc that cancels it. Behaviour: deep_ask_during_a_dictation_leaves_its_esc.
+        let draw = &runtime[runtime.find("fn draw_run(").expect("draw_run")..];
+        let draw = &draw[..draw.find("\n}\n").unwrap()];
+        let busy = draw.find("if shared.busy {").expect("not over a dictation");
+        assert!(busy < draw.find("show_card_as(").expect("the card"));
+        assert!(draw.contains("if asks && shown == CardFate::Shown {"));
+        for path in ["fn draw_run(", "fn deep_ask_hold(", "fn deep_ask_blur("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(body.contains("hold_ask_keys(") && !body.contains("hold_card_keys("));
+        }
+        assert!(runtime.contains("hold_card_keys_if(app, |shared| !shared.busy)"));
         assert!(!runtime.contains("resign_key_window"));
         // Issue 1266: every holder is counted as a claim before and after it is stored, in the one
         // place that stores one, and the native box asks before it takes the keyboard.
@@ -1268,6 +1411,8 @@ mod tests {
             !hide[rise..].contains("place("),
             "nothing moves the panel after it"
         );
+        // Spec 507: none of the held cards may apply any more; a waiting run then comes back.
+        assert!(hide[rise..].starts_with("rise_held(app);\n            after_kept_panel(app);"));
         for path in ["fn show_when(", "fn show_card_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
@@ -1376,19 +1521,42 @@ mod tests {
         assert!(body(runtime, "pub fn card_draft_typed(").contains("draft.typed = true"));
     }
 
+    /// Spec 507 AC-62, AC-63 (R-45), its wiring: every path that takes a deep draft's card away
+    /// goes through what gives the quick draft back.
+    #[test]
+    fn ac62_507_every_path_gives_the_quick_draft_back() {
+        let runtime = include_str!("runtime.rs");
+        let arm = body(runtime, "fn arm_command_card(");
+        let busy = arm.find("deep_draft::interrupted(step, view)").unwrap();
+        assert!(arm[busy..].contains("Ok((step, quick)) => park(app, &mut shared, step, quick"));
+        assert!(arm.contains("replaced.and_then(|step| leaves(app, &mut shared, step, parked"));
+        assert!(
+            body(runtime, "fn take_step(").ends_with("leaves(app, shared, step, parked, quietly)")
+        );
+        let closed = body(runtime, "fn dismiss_card_when(");
+        assert!(closed.contains("None => return true"));
+        assert!(closed.contains("deep_draft::gives_back(step)"));
+        assert!(closed.contains("quick.stopped(said)"));
+        let run = body(runtime, "pub fn quick_draft_back(");
+        assert!(run.contains("if wanted {\n        parked_back("));
+        // The mail is read only while drafts are on (AC-64), and the user's own words reach what
+        // decides whether "no reply" is an answer (R-44).
+        let deep = include_str!("deep_draft/app.rs");
+        let read = body(deep, "async fn prepare(");
+        assert!(read.contains("go_on = || mail_draft::may_draft_now(app, &target.account)"));
+        assert!(read.contains("WhileAllowed::new(&caller, &go_on)"));
+        let words = deep.find("let words = target.chat.as_ref().map(");
+        assert!(words.is_some() && deep.contains("drive(spec, words, &project"));
+    }
+
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
     /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
-    /// named site: the done card's timer (serial-checked) and a second Draft asked for (the open
-    /// one shown again). A new raw take elsewhere fails here.
+    /// named site: a second Draft asked for (the open one shown again). A new raw take elsewhere fails here.
     #[test]
     fn ac7_577_the_command_step_is_taken_only_where_it_cannot_drop_a_draft() {
         let squash = |text: &str| text.split_whitespace().collect::<String>();
         let runtime = include_str!("runtime.rs");
-        let allowed = [
-            ("fn take_step(", 1),
-            ("fn arm_command_card(", 1),
-            ("pub fn draft_asked(", 1),
-        ];
+        let allowed = [("fn take_step(", 1), ("pub fn draft_asked(", 1)];
         let total = squash(runtime).matches("command.take()").count();
         let mut named = 0;
         for (head, count) in allowed {
@@ -1436,6 +1604,62 @@ mod tests {
         assert!(squash(restore).contains(".is_some_and(|(restoring,_)|*restoring==serial)"));
     }
 
+    /// #1583 AC-1, its wiring: a click on Undo asks for the words and holds what waits under one lock,
+    /// then closes that notice and no other view; no held card tries to rise while a dictation runs,
+    /// and one that waited rises when it ends.
+    #[test]
+    fn ac1_1583_undo_is_asked_for_before_anything_rises() {
+        let runtime = include_str!("runtime.rs");
+        let clicked = body(runtime, "pub fn pill_clicked(");
+        let undo = &clicked[clicked.find("if let Some(id) = undo {").expect("Undo")..];
+        let sent = undo.find("try_send(Event::Undo(id))").expect("asked for");
+        let busy = undo.find("shared.busy = true").expect("held");
+        let closed = undo.find("settle_when(&app, ").expect("closed");
+        assert!(sent < busy && busy < closed);
+        assert_eq!(undo[..closed].matches("lock(&app)").count(), 1);
+        assert!(undo[closed..].contains("v.undo == Some(id)"));
+        assert!(body(runtime, "fn rise_held_when_free(").contains("!shared.busy &&"));
+        let idle = &runtime[runtime
+            .find("Change::Keep if status == Status::Idle =>")
+            .expect("the Keep branch at Idle")..];
+        let idle = &idle[..idle.find("Change::Keep => {}").unwrap()];
+        assert!(idle.contains("rise_held_when_free(&app)"));
+    }
+
+    /// #1583, its wiring: a command's card that comes while Undo is offered, one that waited for
+    /// the cancelled dictation included, waits too, and shows before what else the notice held.
+    #[test]
+    fn a_commands_card_waits_until_undo_is_over() {
+        let runtime = include_str!("runtime.rs");
+        let arm = body(runtime, "fn arm_command_card(");
+        // A Draft is parked, whether a write's result or shown again; any other card waits.
+        assert!(arm.contains("filter(|_| result.is_some() || undo)"));
+        let waits = arm.find("if undo {").expect("Undo is asked");
+        assert!(arm.find("if shared.busy").unwrap() < waits);
+        assert!(waits < arm.find("command.arm(step)").unwrap());
+        assert!(arm[waits..].contains("command_pending.replace((step, Some(view)))"));
+        // Dropped by a new dictation or a newer command, it leaves its Draft parked.
+        assert!(arm[waits..].contains("pending_leaves(app, &mut shared, earlier)"));
+        assert!(body(runtime, "pub fn set_command(").contains("pending_leaves("));
+        let recording = &runtime[runtime
+            .find("if status == Status::Recording {")
+            .expect("a new dictation")..];
+        let recording = &recording[..recording.find("FieldWatcher::stop").unwrap()];
+        assert!(recording.contains("pending_leaves(&app, &mut shared, waited)"));
+        assert!(body(runtime, "fn pending_leaves(").contains("leaves(app, shared, step, "));
+        let after = body(runtime, "fn command_after_undo(");
+        let dictating = after.find("if shared.busy").expect("a dictation");
+        assert!(dictating < after.find("command_pending.take()").unwrap());
+        for (closes, then) in [
+            ("fn hide_as(", "pill::panel_freed("),
+            ("fn settle_when(app: &AppHandle", "rise_held_when_free(app)"),
+        ] {
+            let closes = body(runtime, closes);
+            let first = closes.find("command_after_undo(app)").expect("it shows");
+            assert!(first < closes.find(then).unwrap());
+        }
+    }
+
     /// Spec 577 AC-14 (R-15c): closing "Writing a draft…" cancels its write and drops a result
     /// already parked behind it.
     #[test]
@@ -1443,7 +1667,7 @@ mod tests {
         let runtime = include_str!("runtime.rs");
         let dismiss = body(runtime, "fn dismiss_card_when(");
         assert!(dismiss.contains("writing_shown(shared)"));
-        assert!(dismiss.contains("draft_writes.cancel()"));
+        assert!(dismiss.contains("draft_writes.close()"));
         assert!(dismiss.contains("parked_draft.take()"));
     }
 
@@ -1460,5 +1684,36 @@ mod tests {
         let close = body(runtime, "pub fn card_draft_close(");
         assert!(close.contains("dismiss_card_when("));
         assert!(close.contains("pill::shows_command(shared.card.card(), serial)"));
+    }
+
+    /// Spec 1291 R-23 (review of slice 4): once a put-off or its undo is written, nothing that fails
+    /// after it says it was not.
+    #[test]
+    fn a_written_put_off_is_never_called_not_put_off() {
+        let source = include_str!("tasks/put_off.rs");
+        for (head, write) in [
+            (
+                "pub async fn put_off(",
+                "store.revert(steps, false).await.map_err(e)?;",
+            ),
+            (
+                "pub async fn put_back(",
+                "undo_all(back.undo, store).await?;",
+            ),
+        ] {
+            let (_, after) = body(source, head).split_once(write).expect(write);
+            for leaves in [".await?", "map_err(", "n)?;", "return Err"] {
+                assert!(!after.contains(leaves), "{head} {leaves}");
+            }
+        }
+    }
+
+    /// #1361 AC-6: the done card's clock closes only the card it saw, under the lock that changes
+    /// the panel, so never an alert or another command's card.
+    #[test]
+    fn ac6_1361_the_clock_closes_only_what_it_saw() {
+        let watch = body(include_str!("runtime.rs"), "fn watch_done_card(");
+        assert!(watch.contains("settle_when(app, |shared| !shared.busy && card(shared) =="));
+        assert!(!watch.contains("settle(&app)") && !watch.contains("settle(app)"));
     }
 }
