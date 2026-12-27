@@ -170,6 +170,9 @@ pub struct MeetingSettings {
     pub who_reads: String,
     /// Somebody may read it with no press. Without it nothing of `after` runs by itself.
     pub by_itself: bool,
+    /// The service outside this Mac that writes the notes, for the Privacy page (#1578). Empty when
+    /// the notes are off or made on this Mac.
+    pub notes_go_to: String,
     /// What can be done after a meeting, in order.
     pub after: Vec<AfterSetting>,
     /// The apps whose calls bring "Transcribe?" by themselves (R-46).
@@ -357,6 +360,10 @@ fn settings(config: &Config, too_old: bool, ready: &dyn Fn(&str) -> bool) -> Mee
         cleanup: config.meetings.cleanup,
         who_reads,
         by_itself: matches!(may, MayRead::ByItself(_)),
+        notes_go_to: match &may {
+            MayRead::ByItself(task) if !too_old && !on_this_mac(&task.endpoint) => name(task),
+            _ => String::new(),
+        },
         after: after.collect(),
         ask_in: ASK_IN
             .iter()
@@ -1931,6 +1938,28 @@ mod tests {
             let shown = settings(&config(cleanup, more), false, &|_| true);
             assert_eq!(shown.who_reads, says, "{cleanup}, {more}");
             assert_eq!(shown.by_itself, by_itself, "{cleanup}, {more}");
+        }
+    }
+
+    /// #1578 AC-1 to AC-3: the Privacy page names the service that writes the notes, also when they
+    /// are only made by a press, and none when they are off, made on this Mac, or there are no meetings.
+    #[test]
+    fn privacy_names_the_service_of_the_notes() {
+        const LOCAL: &str = "[models.meeting_notes]\nprovider = \"local\"\nmodel = \"tiny\"\n";
+        const CLAUDE: &str =
+            "[models.meeting_notes]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n";
+        for (cleanup, more, too_old, goes_to) in [
+            ("cloud", "", false, "Groq"),
+            ("cloud", "make_notes = false", false, "Groq"),
+            ("cloud", CLAUDE, false, "Anthropic"),
+            ("cloud", LOCAL, false, ""),
+            ("this-mac", LOCAL, false, ""),
+            ("this-mac", "", false, ""),
+            ("off", "", false, ""),
+            ("cloud", "", true, ""),
+        ] {
+            let shown = settings(&config(cleanup, more), too_old, &|_| true);
+            assert_eq!(shown.notes_go_to, goes_to, "{cleanup}, {more}, {too_old}");
         }
     }
 

@@ -553,6 +553,32 @@ test('settings-privacy-providers', async ({ page }) => {
   await expect(providers).toHaveScreenshot('settings-privacy-providers.png');
 });
 
+// #1578: Privacy names the service that writes the notes of a meeting, and says what it gets. With the
+// notes off or made on this Mac, and with no Meetings at all, there is no such line.
+test('settings-privacy-meetings', async ({ page }) => {
+  await page.addInitScript(() => {
+    const groq = { name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false };
+    const speech = { ...groq, role: 'speech', name: 'Speechmatics', model: 'melia-1' };
+    window.__mockSettingsPatch = { destinations: [speech, { ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
+  });
+  await openMeetingSettings(page, { notes_go_to: 'Anthropic' });
+  await page.evaluate(() => window.openSettings('privacy'));
+  const providers = page.locator('#privacy [data-words^="providers speech"]');
+  await expect(providers.locator('.row')).toHaveCount(4);
+  const line = page.locator('#privacy-meetings');
+  await expect(line).toContainText('Anthropic');
+  await expect(line).toContainText("If a service writes a meeting's notes, it gets the meeting's text, never its sound.");
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(providers).toHaveScreenshot('settings-privacy-meetings.png');
+});
+
+test('settings-privacy-no-meeting-service', async ({ page }) => {
+  await openMeetingSettings(page, { cleanup: 'off', by_itself: false, notes_go_to: '' });
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy')).toContainText('Audio and text go only to the providers listed here');
+  await expect(page.locator('#privacy-meetings')).toHaveCount(0);
+});
+
 // #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
 // command takes any selected text, whatever its words. A question may go to the commands provider
 // first, as a command does; the answer's provider gets no selection, but the chat's earlier

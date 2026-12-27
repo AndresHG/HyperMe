@@ -3053,6 +3053,11 @@ export type MeetingSettings = {
 	who_reads: string,
 	/**  Somebody may read it with no press. Without it nothing of `after` runs by itself. */
 	by_itself: boolean,
+	/**
+	 *  The service outside this Mac that writes the notes, for the Privacy page (#1578). Empty when
+	 *  the notes are off or made on this Mac.
+	 */
+	notes_go_to: string,
 	/**  What can be done after a meeting, in order. */
 	after: AfterSetting[],
 	/**  The apps whose calls bring "Transcribe?" by themselves (R-46). */
