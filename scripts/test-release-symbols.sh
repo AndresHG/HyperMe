@@ -68,6 +68,8 @@ expect fail "the key of the real streams" "$cpal" \
   '0000000100abe600 t __ZN5serde12real_streams17h0123456789abcdefE'
 expect fail "what holds the real streams" "$v0" \
   '0000000100abe610 t __RNvXs_NtB4_7meetingINtB4_10OnlyHostedpE4open'
+expect fail "what holds the meeting's loop" "$v0" \
+  '0000000100abe620 t __RNvMNtB4_7meetingNtB4_8LoopHold11stand_still'
 # In the binary's own bytes: nm says nothing of a string.
 named=$(mktemp -d)
 printf '#!/bin/sh\necho "%s"\n' "$cpal" > "$named/nm"
@@ -83,6 +85,9 @@ bytes() { # <want> <what the binary holds>
 }
 bytes pass "real_time"
 bytes fail "real_streams"
+bytes pass "loop/held"
+bytes fail "loop/holds"
+bytes fail "the meeting's loop is held once in a run"
 rm -rf "$named"
 # Spec 1291, slice 1a: the clock a test moves, the wake it posts and the task store that fails.
 expect fail "the rig's clock" "$v0" \

@@ -12,7 +12,7 @@
 //! gives a yes**: that is the card's own button. Stop, Delete and the rest are pressed too.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
@@ -56,10 +56,40 @@ static TAUGHT: LazyLock<(FakeReader, HashMap<&'static str, i16>)> = LazyLock::ne
 static READER: LazyLock<FakeReader> = LazyLock::new(|| TAUGHT.0.clone());
 static RUN: OnceLock<Run> = OnceLock::new();
 static SIGN_FAILS: AtomicBool = AtomicBool::new(false);
-/// AC-9 (#1630): how long the meeting's loop stands still, once, the next time it would tell the real
-/// streams to stay open, in ms: longer than their own deadline of 5 s.
-static LOOP_HELD: AtomicU64 = AtomicU64::new(0);
-const LOOP_HOLD: Duration = Duration::from_secs(12);
+static LOOP: LoopHold = LoopHold::new(Duration::from_secs(12));
+
+/// AC-9 (#1630): the recorder's loop stands still, once in a run, the next time it would tell the real
+/// streams to stay open, for longer than their own deadline of 5 s. That deadline is not on this loop:
+/// the streams' keeper, a thread of `meeting_capture.rs`, looks at it, and nothing here reaches it.
+struct LoopHold {
+    asked: AtomicBool,
+    held: AtomicBool,
+    length: Duration,
+}
+
+impl LoopHold {
+    const fn new(length: Duration) -> Self {
+        LoopHold {
+            asked: AtomicBool::new(false),
+            held: AtomicBool::new(false),
+            length,
+        }
+    }
+
+    fn ask(&self) -> Result<(), Error> {
+        match self.asked.swap(true, Ordering::Relaxed) {
+            false => Ok(()),
+            true => Err(failed("the meeting's loop is held once in a run")),
+        }
+    }
+
+    /// On the recorder's loop.
+    fn stand_still(&self) {
+        if self.asked.load(Ordering::Relaxed) && !self.held.swap(true, Ordering::Relaxed) {
+            std::thread::sleep(self.length);
+        }
+    }
+}
 
 /// What the routes act on.
 struct Run {
@@ -99,8 +129,7 @@ impl<C: MeetingCapture> MeetingCapture for OnlyHosted<C> {
         self.streams.close(session);
     }
     fn keep_open(&mut self, session: &Session) {
-        // The recorder's loop asks this, on its own thread.
-        std::thread::sleep(Duration::from_millis(LOOP_HELD.swap(0, Ordering::Relaxed)));
+        LOOP.stand_still();
         self.streams.keep_open(session);
     }
     fn is_open(&self) -> bool {
@@ -325,7 +354,7 @@ impl Run {
             "starts/late" => self.made_up()?.act(Act::Wait),
             "starts/now" => self.made_up()?.act(Act::Answer),
             "loop/holds" => match self.made_up {
-                None => LOOP_HELD.store(LOOP_HOLD.as_millis() as u64, Ordering::Relaxed),
+                None => LOOP.ask()?,
                 Some(_) => return Err(failed("only with macOS's own streams")),
             },
             "sign/fails" => SIGN_FAILS.store(true, Ordering::Relaxed),
@@ -504,19 +533,22 @@ mod tests {
         assert_eq!(opened(None), if here { (2, true) } else { (0, false) });
     }
 
-    /// #1630, AC-9: the loop is held once, before the streams hear that they are to stay open.
+    /// #1630, AC-9: the loop is held once in a run, when asked, and no second time. The streams' deadline
+    /// runs on their keeper's thread (`meeting_capture.rs`), which this does not hold.
     #[test]
     fn the_loop_is_held_once() {
-        let mut guarded = OnlyHosted::new(FakeCapture::default());
-        let session = a_yes();
-        let mut takes = || {
+        let hold = LoopHold::new(Duration::from_millis(200));
+        let takes = || {
             let start = std::time::Instant::now();
-            guarded.keep_open(&session);
+            hold.stand_still();
             start.elapsed()
         };
-        LOOP_HELD.store(200, Ordering::Relaxed);
-        assert!(takes() >= Duration::from_millis(200));
-        assert!(takes() < Duration::from_millis(200), "held again");
+        assert!(takes() < hold.length, "held with nobody asking");
+        hold.ask().unwrap();
+        assert!(takes() >= hold.length);
+        assert!(takes() < hold.length, "held again");
+        hold.ask().unwrap_err();
+        assert!(takes() < hold.length, "held at a second request");
     }
 
     fn ask(line: &str, body: &str) -> (&'static str, Value) {
@@ -596,8 +628,9 @@ mod tests {
         });
         assert!(ready, "the recorder has no reading");
 
-        // Without the app there is no menu, and there are never words to say in no body.
-        for route in ["start", "say/me", "icon/gone"] {
+        // Without the app there is no menu, there are never words to say in no body, and the loop is held
+        // beside macOS's own streams only.
+        for route in ["start", "say/me", "icon/gone", "loop/holds"] {
             let line = format!("POST /rig/meeting/{route}");
             assert_eq!(ask(&line, "").0, "503 Service Unavailable");
         }

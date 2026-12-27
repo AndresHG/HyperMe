@@ -145,6 +145,7 @@ jobs:
           for t in tasks::tests::alerts_rise_from_memory_while_the_store_fails \
             rig::meeting::tests::a_real_stream_opens_only_on_a_hosted_mac \
             rig::meeting::tests::the_real_streams_only_when_the_scenario_asks \
+            rig::meeting::tests::the_loop_is_held_once \
             runtime::tests::the_rig_gets_an_answer_while_it_blocks_its_worker; do
             grep -q "^test $t ... ok$" target/rig-reports/rig-build/app-rig.cargo.txt \
               || { echo "::error::$t did not run and pass"; missing=1; }

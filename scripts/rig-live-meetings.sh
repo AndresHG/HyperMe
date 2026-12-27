@@ -133,6 +133,8 @@ killed_recording_verdict() {
   done
   live_none "$d" killed-after "2 s after it was killed" || bad=1
   live_none "$d" held-after "7 s after its loop stood still" || bad=1
+  # The loop still stood, and it was not the meeting's own end that closed them.
+  jq -e '.recording == true and .meeting != null' "$d/held.json" > /dev/null 2>&1 || { echo "held: the meeting had ended by itself: '$(head -c 200 "$d/held.json" 2> /dev/null)'"; bad=1; }
   return "$bad"
 }
 
@@ -388,9 +390,11 @@ meetings_with_real_streams() {
       live_stretch held-before "$from"
       from=$(live_now)
       meet loop/holds > /dev/null
-      # The hold is of 12 s and begins within one turn of the loop.
-      sleep 11
+      # The hold is of 12 s and begins within one turn of the loop. Looked at while it lasts: once the loop
+      # goes on it asks for the streams again.
+      sleep 10
       live_stretch held-after "$(awk -v f="$from" 'BEGIN { print f + 7 }')"
+      meet_keep "$live_dir" held
     fi
     sleep 4
     stop
