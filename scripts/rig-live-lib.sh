@@ -1077,6 +1077,11 @@ later_elsewhere_verdict() {
   local d=$1 bad=0
   [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
   if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  # Without it the choices rightly stay, and what follows would say nothing of the app.
+  if [ "$(cat "$d/clicked" 2> /dev/null)" != yes ]; then
+    echo "the check made no click into the fixture: $(cat "$d/clicked" 2> /dev/null)"
+    return 1
+  fi
   if grep -q "In 1 hour" "$d/after.txt" 2> /dev/null; then echo "the choices are still open after the click"; bad=1; fi
   alert_keys_kept "$d" after || bad=1
   if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "the click put the to-do off"; bad=1; fi

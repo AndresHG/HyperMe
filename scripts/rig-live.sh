@@ -313,6 +313,20 @@ field_centre() {
   sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1 \
     | awk '{ print $1 + int($3 / 2), $2 + int($4 / 2) }'
 }
+# click_beside <file> <from>: a real click in a free part of the fixture's field, for a card that covers its
+# middle: the first one from <from> points right of its left edge. "yes" in <file> only once it was made.
+click_beside() {
+  local x y w h at
+  read -r x y w h < <(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
+  echo "no part of the fixture's field is free" > "$1"
+  for ((at = x + $2; at < x + w; at += 20)); do
+    if fixture_under "$at" "$((y + h / 2))"; then
+      if "$gesture" click "$at" "$((y + h / 2))"; then echo yes; else echo "the click at $at failed"; fi > "$1"
+      sleep 1
+      return
+    fi
+  done
+}
 # fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
 fixture_state() {
   local tag="$2-$RANDOM"
@@ -2146,22 +2160,16 @@ text = \"$cleaned\""; then
   put_off_by=$(remind_at "$title")
   if is_number "$put_off_by"; then echo $((put_off_by - from)) > "$d/moved"; fi
   clear_pill
-  # The field has at least the letter and the digits of above: a click in its middle moves the caret.
+  # The field has at least the letter and the digits of above: a click inside them moves the caret.
   d="$alert_keys/elsewhere"
   title="Task 4"
   fx "select 0 0"
   alert_at $((at + 1202)) "$title"
   alert_press "$d" opened cmd_k
   fixture_state "$d" before
-  point=$(field_centre)
-  # shellcheck disable=SC2086 # the point's "x y"
-  if fixture_under $point; then
-    "$gesture" click $point
-  else
-    say "#   run 2j: under the fixture's field at $point is $(window_at "$work/front-windows.tsv" $point), not the fixture's window"
-  fi
+  # Inside the text, not at its left edge, where the caret already is.
+  click_beside "$d/clicked" 44
   # Well before the 15 s that close the choices by themselves, which leave the alert its keys.
-  sleep 1
   up_now "$title" > "$d/after.txt"
   fixture_state "$d" after
   if remind_is "$title" $((at + 1200)); then echo yes > "$d/kept"; fi
@@ -2287,19 +2295,6 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     "$gesture" click $at
     if until_n 5 ask_held; then echo yes > "$ask_keys/$1"; else echo "a click at $at" > "$ask_keys/$1"; fi
   }
-  # ask_click_back <name>: a real click in the fixture's field beside the card, which covers its middle.
-  ask_click_back() {
-    local x y w h at
-    read -r x y w h < <(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
-    echo "no part of the fixture's field is free" > "$ask_keys/$1"
-    for ((at = x + 4; at < x + w; at += 20)); do
-      if fixture_under "$at" "$((y + h / 2))"; then
-        if "$gesture" click "$at" "$((y + h / 2))"; then echo yes; else echo "the click at $at failed"; fi > "$ask_keys/$1"
-        sleep 1
-        return
-      fi
-    done
-  }
   # esc_check <check>: it, with the fixture in front, and what the fixture received meanwhile.
   esc_check() {
     local d="$ask_keys/$1" from
@@ -2344,7 +2339,7 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
       ask_at next
       ask_real_click clicked-2
       # A click back into the fixture: the card lets go, and the letter is the fixture's.
-      ask_click_back clicked-back
+      click_beside "$ask_keys/clicked-back" 4
       ask_at back
       "$gesture" type a hid
       sleep 1

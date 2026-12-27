@@ -1291,7 +1291,7 @@ good_folder() {
       echo 3608 > "$d/moved"
       ;;
     pick | elsewhere)
-      echo yes | tee "$d/started" > "$d/kept"
+      echo yes | tee "$d/started" "$d/clicked" > "$d/kept"
       echo '"Task 3 Back now 1 In 30 minutes 2 In 1 hour Back"' > "$d/opened.txt"
       echo '"Task 4 Back now Open Today Later Close Click to confirm"' > "$d/after.txt"
       s5_state 1 1 0,0 4 > "$d/before.state"
@@ -1550,6 +1550,7 @@ s5_case 1 "1291 AC-20: a click on a choice that takes the focus is red" pick lat
 s5_case 0 "1291 AC-20: a click elsewhere closes the choices and reaches the fixture" elsewhere later_elsewhere_verdict
 s5_case 3 "1291 AC-20: a click elsewhere in an app that did not start is not measured" elsewhere later_elsewhere_verdict 'rm started'
 s5_case 1 "1291 AC-20: choices that never opened before the click elsewhere are red" elsewhere later_elsewhere_verdict 'cp after.txt opened.txt'
+s5_case 1 "1291 AC-20: a click elsewhere that was not made is red" elsewhere later_elsewhere_verdict 'rm clicked'
 s5_case 1 "1291 AC-20: choices open after the click elsewhere are red" elsewhere later_elsewhere_verdict 'cat opened.txt >> after.txt'
 s5_case 1 "1291 AC-20: an alert that keeps its keys after the click elsewhere is red" elsewhere later_elsewhere_verdict 'echo Task 4 > after.txt'
 s5_case 1 "1291 AC-20: a to-do put off by the click elsewhere is red" elsewhere later_elsewhere_verdict 'rm kept'
