@@ -115,8 +115,16 @@ keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", 
         "attendees[].self", "attendees[].responseStatus", "eventType", "useDefaultReminders",
         "overrideReminders[].method", "overrideReminders[].minutes"]
 list = "events"
-fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource", attendee_self = "self", attendee_response = "responseStatus", kind = "eventType", default_reminders = "defaultReminders", default_reminders_used = "useDefaultReminders", reminders = "overrideReminders", reminder_method = "method", reminder_minutes = "minutes" }
+fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", page = "htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource", attendee_self = "self", attendee_response = "responseStatus", kind = "eventType", default_reminders = "defaultReminders", default_reminders_used = "useDefaultReminders", reminders = "overrideReminders", reminder_method = "method", reminder_minutes = "minutes" }
 into = "events"
+# What the agent's reads add when it looks for words (spec 922, R-16): an event holds every word in
+# its title, description, location or attendees (Google's list_events reference, read
+# 24 December 2026). The sync never sends it.
+search = { fullText = "{words}" }
+# And the order they ask for, since only the first pages are read: orderBy takes "startTime" and
+# "startTimeDesc"; without it the order is only "deterministic" (the same reference and day).
+soonest_first = { orderBy = "startTime" }
+newest_first = { orderBy = "startTimeDesc" }
 
 # The inbox of the last 7 days outside Gmail's four categories (R-26). Threads to answer are
 # those whose last message is not SENT by the account; each is mirrored as a task (R-27). Bodies

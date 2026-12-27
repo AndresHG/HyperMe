@@ -415,9 +415,12 @@ pub struct Event {
 
 impl Event {
     pub(crate) fn cancelled(&self) -> bool {
-        self.status.as_deref() == Some("cancelled")
+        self.status.as_deref() == Some(CANCELLED)
     }
 }
+
+/// The status of an event that was called off.
+const CANCELLED: &str = "cancelled";
 
 /// The events cache (design.md, "Storage").
 pub trait EventStore: Send + Sync {
@@ -612,6 +615,11 @@ fn time_at(text: &str, zone: &dyn Zone) -> Option<(UtcDateTime, bool)> {
     if let Ok(at) = OffsetDateTime::parse(text, &Rfc3339) {
         return Some((at.to_utc(), false));
     }
+    Some((local_midnight(day_of(text)?, zone).to_utc(), true))
+}
+
+/// The day of `YYYY-MM-DD`.
+pub(crate) fn day_of(text: &str) -> Option<Date> {
     let mut parts = text.splitn(3, '-').map(str::parse::<i32>);
     let (Some(Ok(year)), Some(Ok(month)), Some(Ok(day))) =
         (parts.next(), parts.next(), parts.next())
@@ -619,8 +627,7 @@ fn time_at(text: &str, zone: &dyn Zone) -> Option<(UtcDateTime, bool)> {
         return None;
     };
     let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
-    let day = Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()?;
-    Some((local_midnight(day, zone).to_utc(), true))
+    Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()
 }
 
 /// A mailbox from two fields of `item`, or `None` when both are missing.
@@ -888,6 +895,19 @@ async fn event_items<C: ToolCaller>(
     pull: &Pull,
     args: Value,
 ) -> Result<Vec<Value>, SyncError> {
+    let listed = event_pages(caller, pull, args).await?;
+    if !listed.whole {
+        return Err(incomplete(pull));
+    }
+    Ok(listed.items)
+}
+
+/// As [`event_items`], with what a partial list held.
+async fn event_pages<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    args: Value,
+) -> Result<Listed, SyncError> {
     let read = |answer: &Value| {
         items(answer, pull)
             .map(|page| {
@@ -897,21 +917,115 @@ async fn event_items<C: ToolCaller>(
             })
             .map_err(SyncError::Failed)
     };
-    let listed = match &pull.cursor {
-        Some(cursor) => cursor_pages(caller, pull, cursor, args, MAX_PAGES, read).await?,
+    match &pull.cursor {
+        Some(cursor) => cursor_pages(caller, pull, cursor, args, MAX_PAGES, read).await,
         None => {
             let answer = caller.call(&pull.server, &pull.tool, args).await?;
-            Listed {
+            Ok(Listed {
                 items: read(&answer)?.unwrap_or_default(),
                 whole: true,
                 total: None,
-            }
+            })
         }
-    };
-    if !listed.whole {
-        return Err(incomplete(pull));
     }
-    Ok(listed.items)
+}
+
+/// An event a search found, and the page that shows it (not its meeting link).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundEvent {
+    pub event: Event,
+    pub page: Option<String>,
+}
+
+/// What a search of a calendar found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundEvents {
+    pub events: Vec<FoundEvent>,
+    /// False when more follow that were not read.
+    pub whole: bool,
+    /// How many could not be read, for want of a field an event needs.
+    pub unreadable: usize,
+}
+
+/// Searches one account's events from the start of `from` to `to` (spec 922, R-16): the calendar
+/// pull's own tool, every page within MAX_PAGES, with `pull.search` holding `words` when there
+/// are any, in the order `newest_first` says. Unlike a sync, a partial list is returned and says
+/// so (R-14), and so is an item without the fields an event needs. Cancelled events and those the
+/// user declined are left out. Nothing is written anywhere.
+pub async fn search_events<C: ToolCaller>(
+    caller: &C,
+    account: &str,
+    pull: &Pull,
+    words: Option<&str>,
+    (from, to): (Date, OffsetDateTime),
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+) -> Result<FoundEvents, SyncError> {
+    let first = local_midnight(from, zone);
+    let mut args = fill_args(&pull.args, first, first, to, now, zone);
+    if let Some(map) = args.as_object_mut() {
+        let order = match newest_first(first, to, now) {
+            true => &pull.newest_first,
+            false => &pull.soonest_first,
+        };
+        map.extend(
+            order
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+    }
+    if let (Some(words), Some(map)) = (words, args.as_object_mut()) {
+        if pull.search.is_empty() {
+            return Err(SyncError::Failed(format!("{}: has no search", pull.tool)));
+        }
+        map.extend(with_words(&pull.search, words));
+    }
+    let listed = event_pages(caller, pull, args).await?;
+    let mut found = FoundEvents {
+        events: Vec::new(),
+        whole: listed.whole,
+        unreadable: 0,
+    };
+    for item in &listed.items {
+        // First, since a cancelled one may come with no more than its id.
+        if text_at(item, &pull.fields, "status").as_deref() == Some(CANCELLED)
+            || response_at(item, &pull.fields).as_deref() == Some("declined")
+        {
+            continue;
+        }
+        let Some(event) = map_event(item, pull, account, zone) else {
+            found.unreadable += 1;
+            continue;
+        };
+        if !found.events.iter().any(|f| f.event.id == event.id) {
+            let page = text_at(item, &pull.fields, "page");
+            found.events.push(FoundEvent { event, page });
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a search from `from` to `to` lists the newest events first: when most of it has gone
+/// by, so a list cut short loses the oldest ("the last time", though it ends today); else the
+/// soonest first.
+pub(crate) fn newest_first(from: OffsetDateTime, to: OffsetDateTime, now: UtcDateTime) -> bool {
+    now - from.to_utc() >= to.to_utc() - now
+}
+
+/// `args` with `{words}` filled in: the arguments of a pull's own search.
+fn with_words<'a>(
+    args: impl IntoIterator<Item = (&'a String, &'a Value)>,
+    words: &str,
+) -> Map<String, Value> {
+    args.into_iter()
+        .map(|(key, value)| {
+            let value = match value {
+                Value::String(text) => Value::String(text.replace("{words}", words)),
+                other => other.clone(),
+            };
+            (key.clone(), value)
+        })
+        .collect()
 }
 
 /// What a pull whose list was partial fails with: nothing changed.
@@ -2059,18 +2173,7 @@ pub async fn search_mail<C: ToolCaller>(
         return Ok(Vec::new());
     }
     let said = words.join(" ");
-    let args: Map<String, Value> = pull
-        .args
-        .iter()
-        .chain(&pull.search)
-        .map(|(key, value)| {
-            let value = match value {
-                Value::String(text) => Value::String(text.replace("{words}", &said)),
-                other => other.clone(),
-            };
-            (key.clone(), value)
-        })
-        .collect();
+    let args = with_words(pull.args.iter().chain(&pull.search), &said);
     let answer = caller
         .call(&pull.server, &pull.tool, Value::Object(args))
         .await?;

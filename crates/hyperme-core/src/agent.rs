@@ -9,6 +9,10 @@
 //! (Esc, or the card closed) starts nothing new and drops a late answer (R-13).
 
 pub mod access;
+pub mod calendar;
+pub mod door;
+pub mod label;
+pub mod request;
 
 use std::time::Duration;
 

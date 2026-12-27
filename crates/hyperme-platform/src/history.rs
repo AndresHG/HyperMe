@@ -17,7 +17,9 @@ mod chats;
 mod commands;
 mod usage;
 
-pub use chats::{ChatSettings, MAIL_KEPT_MS, MailRef, Thread, ThreadId, Turn, TurnId, TurnState};
+pub use chats::{
+    ChatSettings, MAIL_KEPT_MS, MailRef, Thread, ThreadId, Turn, TurnId, TurnState, with_note,
+};
 pub use commands::{CommandGroup, CommandOutcome, CommandRow, NewCommand, UndoEnd, UndoTake};
 pub use hyperme_core::usage::UsageDay;
 pub use usage::DictationUsage;
@@ -311,6 +313,7 @@ impl SqliteHistory {
             held_undo: HashMap::new(),
         };
         store.recover()?;
+        store.recover_turns()?;
         if !store.settings.enabled {
             // No Undo outlives a quit (#1486), so a cancelled dictation left by one goes now.
             for id in store.ids(

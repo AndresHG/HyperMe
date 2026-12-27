@@ -153,9 +153,14 @@ finish() {
 # app again on the same folder. Spec 507's `deep`, no press: the small stand-in for Claude Code
 # (fake_agent, built beside the app) in deep/agent, an invented project in deep/project, and Gmail
 # saving without asking. `deepred`, no press: the same with the invented mails, project and agent of
-# the red team (rig/deep/attacks.json). Every start scripts the two add_tasks calls of #1027.
+# the red team (rig/deep/attacks.json). Spec 922's `agent`, no timed press: its config gets a
+# model that may run the agent after its first launch (agent_config); its tests press in the order
+# of AGENT_SPOKEN, one transcript a press; the models' calls and words are the lib's
+# (agent_script), and its calendar is rig/google/agent.toml; a test that reads a step holds the
+# calendar or the model until it has (hold_back, let_go). Every start scripts the two add_tasks
+# calls of #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead label hour
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -214,7 +219,7 @@ scenario() {
       echo "day_start = \"$(python3 -c 'import sys, time; print(time.strftime("%H:%M", time.localtime(int(sys.argv[1]))))' "$turn")\""
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
-    if [ "$1" = auto ]; then echo 'selection = ""'; fi
+    if [ "$1" = auto ] || [ "$1" = agent ]; then echo 'selection = ""'; fi
     if [ "$1" = giveway ]; then echo 'selection = "Thank you for the kind invitation, Thursday at one works well for me."'; fi
     if [ "$1" = selected ]; then echo "selection = \"$SELECTED_TEXT\""; fi
     echo "[speech]"
@@ -223,6 +228,7 @@ scenario() {
       printf 'transcripts = ["the lighthouse keeper waved", "%s"]\n' \
         "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
     fi
+    if [ "$1" = agent ]; then echo "transcripts = $AGENT_SPOKEN"; fi
     if [ "$1" = selected ]; then
       printf 'transcripts = ["Hyper, add a task to %s", "Hyper, add a task to %s", "Hyper, add a task to %s"]\n' \
         "$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_LOST"
@@ -256,6 +262,7 @@ scenario() {
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
     fi
+    if [ "$1" = agent ]; then agent_script; fi
     if [ "$1" = languages ]; then
       printf '[[keys]]\nat_ms = 110000\nhold_ms = 1600\n'
     fi
@@ -341,16 +348,19 @@ scenario() {
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
+      agent) echo "seed = \"$root/rig/google/agent.toml\"" ;;
       deepred) echo "seed = \"$dir/seed.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
+    # Spec 922 AC-16: `agent`'s account has a name of its own, which no model may get.
+    if [ "$1" = agent ]; then label=$AGENT_LABEL; else label=rig; fi
     # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own.
     case "$1" in
       giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
-      *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
+      *) printf '[[google.accounts]]\nlabel = "%s"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' "$label" ;;
     esac
     if [ "$1" != main ] && [ "$1" != deep ] && [ "$1" != deepred ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
@@ -417,6 +427,14 @@ start_app() {
     keep_keychain "$1"
     stop
     history_off_seeded "$data_dir" || { say "#   the failed dictations were not seeded in $data_dir"; return 1; }
+    launch "$file" || return 1
+  fi
+  # Spec 922 (slice 1c-3): `agent`, the same way, gets a model that may run the agent.
+  if [ "$1" = agent ]; then
+    keep_keychain "$1"
+    stop
+    agent_config "$data_dir/config.toml" || { say "#   no commands model of the rig's in $data_dir/config.toml"; return 1; }
+    date +%s > "$work/$1/dated.at"
     launch "$file" || return 1
   fi
 }

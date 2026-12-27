@@ -20,6 +20,11 @@
 //! command runs today's split on the rescue model: the classifier on cleanup, then stage 3 on the
 //! cleanup fallback or the cleanup model (R-5).
 //!
+//! The door to the agent (specs/922-hyper-agent, R-2 to R-5): where the Commands model has a
+//! measured score and the registry holds `work_it_out`, the requests to that model offer it too,
+//! after a stage 1 hit and in the joined call. The fallback's retry, the rescue and the split
+//! path send the requests they always sent.
+//!
 //! The models sit behind [`CommandModel`]; the HTTP client lives in `hyperme-providers`.
 
 use std::future::Future;
@@ -30,6 +35,7 @@ use time::{Date, PrimitiveDateTime};
 use super::dates::{CheckedDate, Said, check_dates};
 use super::keywords::{Confidence, KeywordTable, Stage1};
 use super::tools::{Refusal, Tool, ToolCall, ToolRegistry, ValidCall, validate_call};
+use crate::agent::door::WORK_IT_OUT;
 use crate::tasks::DayRules;
 use crate::traits::Error;
 
@@ -329,6 +335,8 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             model: self.fields,
             fallback: self.fallback,
             by: ReadBy::Commands,
+            // Spec 922 R-4: only a Commands model with a measured score has the door.
+            door: hit && self.joined.is_some(),
         };
         self.fields_span(stage3, command, context, tools, sure, None)
             .await
@@ -361,6 +369,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             model: self.fields,
             fallback: None,
             by: ReadBy::Commands,
+            door: true,
         };
         // R-4: the router counts as sure, as after a classifier's row.
         let understood = self
@@ -387,6 +396,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             model: rescue.model,
             fallback: None,
             by: rescue.by,
+            door: false,
         };
         self.fields_span(stage3, command, context, tools, true, None)
             .await
@@ -416,9 +426,10 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         thread: Option<&str>,
     ) -> Understood<'a> {
         use tracing::Instrument;
+        let door = stage3.door && self.registry.get(WORK_IT_OUT).is_some();
         let fields = tracing::info_span!(
             "fields",
-            tools_offered = tools.len() as u64,
+            tools_offered = (tools.len() + usize::from(door)) as u64,
             attempts = tracing::field::Empty,
             fallback = tracing::field::Empty
         );
@@ -435,7 +446,8 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
     /// Stage 3 (R-9): one tool call over `tools` to `stage3.model`, its fallback if the model
     /// fails and one is given, and one more ask of the model that answered when the answer is
     /// invalid. Records its attempts on the `fields` span it runs in. `thread` is the joined
-    /// call's line in a mail thread (spec 1037, R-1b).
+    /// call's line in a mail thread (spec 1037, R-1b). With `stage3.door`, `stage3.model` is
+    /// offered `work_it_out` too, and nobody else is (spec 922, R-2, R-4).
     async fn call(
         &self,
         stage3: Stage3<'a, F>,
@@ -446,23 +458,33 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         thread: Option<&str>,
     ) -> Understood<'a> {
         let span = tracing::Span::current();
-        let tools: Vec<&Tool> = tools.iter().filter_map(|n| self.registry.get(n)).collect();
-        let offered: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        // A row of the user's own config cannot open the door by naming the tool.
+        let tools: Vec<&Tool> = tools
+            .iter()
+            .filter(|name| name.as_str() != WORK_IT_OUT)
+            .filter_map(|n| self.registry.get(n))
+            .collect();
+        let mut asked = tools.clone();
+        if stage3.door {
+            asked.extend(self.registry.get(WORK_IT_OUT));
+        }
         let system = fields_prompt(context, thread);
         let user = data(command, context.selection.as_deref());
 
         let mut attempts = 1_u64;
         let mut answered: &F = stage3.model;
         let mut read_by = stage3.by;
-        let mut model_answer = stage3.model.call_tool(&system, &user, &tools).await;
+        let mut model_answer = stage3.model.call_tool(&system, &user, &asked).await;
         if let (Err(_), Some(fallback)) = (&model_answer, stage3.fallback) {
             attempts += 1;
             if let Ok(answer) = fallback.call_tool(&system, &user, &tools).await {
                 answered = fallback;
+                asked = tools;
                 read_by = ReadBy::Fallback;
                 model_answer = Ok(answer);
             }
         }
+        let offered: Vec<&str> = asked.iter().map(|t| t.name.as_str()).collect();
         let by_fallback = read_by == ReadBy::Fallback;
         let record = |attempts: u64| {
             span.record("attempts", attempts);
@@ -478,7 +500,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         if checked.is_err() {
             // One more ask of the model that answered; never a repeated write (R-16).
             attempts += 1;
-            checked = match answered.call_tool(&system, &user, &tools).await {
+            checked = match answered.call_tool(&system, &user, &asked).await {
                 Ok(answer) => self.check(&offered, answer),
                 Err(error) => {
                     record(attempts);
@@ -549,6 +571,8 @@ struct Stage3<'a, F> {
     model: &'a F,
     fallback: Option<&'a F>,
     by: ReadBy,
+    /// `model` is offered `work_it_out` too, when the registry has it (spec 922, R-2).
+    door: bool,
 }
 
 /// The call of a lone `draft_reply`, with no model asked (spec 381 R-23b).

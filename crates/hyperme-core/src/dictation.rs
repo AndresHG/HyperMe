@@ -15,6 +15,7 @@
 use std::future::Future;
 use std::pin::{Pin, pin};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
@@ -244,7 +245,8 @@ pub enum Status {
     /// ("Action") while it works out what was meant.
     Action,
     /// Spec 27: the command handler took the command; its card follows once the dictation has
-    /// ended.
+    /// ended. Also the question handler with a request for the agent (spec 922, R-2): its card
+    /// is up, and the answer goes on there.
     Acted,
 }
 
@@ -1052,6 +1054,14 @@ where
             // when the app cannot say what is selected, so no ⌘C is spent on them.
             let is_question = |text: &str| questions.as_ref().is_some_and(|q| q.is_question(text));
             let reads_as_edit = |text: &str| edit::reads_as_edit(text, &edits.config.verbs);
+            // Spec 922 R-2a: where the agent's door is open, a question meets the router first.
+            // One that comes to no command is asked in Chat, as below.
+            let door = match (&routed, commands.as_ref()) {
+                (Route::Command { text } | Route::Edit { instruction: text }, Some(c)) => {
+                    is_question(text) && c.handler.routes_question(text)
+                }
+                _ => false,
+            };
             // Spec 27 R-30, #1567: the selection goes with a command or a question only when its
             // words refer to it; when they may, it stays here, held apart.
             let referred = |text: &str| match &probe {
@@ -1065,6 +1075,9 @@ where
                 _ => (None, None),
             };
             let early = match (&routed, commands.as_ref()) {
+                (Route::Command { text } | Route::Edit { instruction: text }, Some(c)) if door => {
+                    Some((c, text.clone(), referred(text)))
+                }
                 // Spec 381 R-21, R-23: with nothing selected, words a 0.3 row names reach the
                 // router even when they open with an edit's verb ("summarize …").
                 (Route::Command { text }, Some(c))
@@ -1085,6 +1098,7 @@ where
             };
             let handed = early.is_some();
             let mut handed_question = None;
+            let mut work_it_out = false;
             if let Some((c, text, (selection, left_out))) = early {
                 let command = Command {
                     text: text.clone(),
@@ -1094,6 +1108,7 @@ where
                     selection,
                     left_out,
                     trace_key: Some(trace.key()),
+                    question: door,
                 };
                 match hand_over(
                     c,
@@ -1110,7 +1125,10 @@ where
                 .await
                 {
                     Handed::Ended(flow) => return flow,
-                    Handed::Question => handed_question = Some(text),
+                    Handed::Question { agent } => {
+                        handed_question = Some(text);
+                        work_it_out = agent;
+                    }
                 }
             }
             // Spec 27, R-13 "Read": a question goes to the question handler, which answers it
@@ -1131,6 +1149,7 @@ where
                     q,
                     text,
                     selection,
+                    work_it_out,
                     id,
                     &app,
                     history,
@@ -1232,6 +1251,7 @@ where
                             selection: None,
                             left_out: None,
                             trace_key: Some(trace.key()),
+                            question: false,
                         };
                         match hand_over(
                             c,
@@ -1248,12 +1268,13 @@ where
                         .await
                         {
                             Handed::Ended(flow) => return flow,
-                            Handed::Question => {
+                            Handed::Question { agent } => {
                                 if let Some(q) = questions.as_ref() {
                                     return ask_question(
                                         q,
                                         command,
                                         None,
+                                        agent,
                                         id,
                                         &app,
                                         history,
@@ -1940,15 +1961,16 @@ fn probe_selection(selection: Arc<dyn Selection>) -> tokio::task::JoinHandle<(Pr
 enum Handed {
     /// The dictation is over: the handler took it, it failed, or it was cancelled.
     Ended(Flow),
-    /// A question: ask the question handler.
-    Question,
+    /// A question, or a request for the agent (spec 922, R-2): ask the question handler.
+    Question { agent: bool },
 }
 
 /// Hands `command` to the command handler (spec 27, slice 6) and ends the dictation by what it
 /// says. The words are never lost (R-15, R-21): a command taken waits for its card with the
 /// dictation kept in History, marked not finished (the app removes it once the command is done
 /// or pasted as text); a failure or Esc keeps it with its audio for Retry, which pastes the
-/// words; and with no history entry to keep them, the words go to the clipboard.
+/// words; and with no history entry to keep them, the words go to the clipboard. A question
+/// (`Command::question`) is still asked when the handler failed or ran late (spec 922, R-2a).
 #[allow(clippy::too_many_arguments)]
 async fn hand_over<I: Inserter, H: History>(
     commands: &Commands,
@@ -1963,10 +1985,11 @@ async fn hand_over<I: Inserter, H: History>(
     trace: &mut DictationTrace,
 ) -> Handed {
     emit(Status::Action);
-    let (id, app, words) = (
+    let (id, app, words, question) = (
         command.dictation,
         command.app.clone(),
         command.words.clone(),
+        command.question,
     );
     // The handler's stages open their spans inside this one (R-29).
     let ran = wait(
@@ -1989,7 +2012,11 @@ async fn hand_over<I: Inserter, H: History>(
             emit(Status::Acted);
             return Handed::Ended(Flow::Ended);
         }
-        Waited::Done(Ok(Ran::Question)) => return Handed::Question,
+        Waited::Done(Ok(Ran::Question)) => return Handed::Question { agent: false },
+        Waited::Done(Ok(Ran::WorkItOut)) => return Handed::Question { agent: true },
+        Waited::Done(Ok(Ran::Failed(_)) | Err(_)) if question => {
+            return Handed::Question { agent: false };
+        }
         Waited::Done(Ok(Ran::Failed(message))) => Some(message),
         Waited::Done(Err(_)) => Some("Took too long".to_owned()),
         Waited::Cancelled => None,
@@ -2032,12 +2059,14 @@ pub const NOT_FINISHED: &str = "Command not finished";
 
 /// Asks `text` of the question handler (spec 27, R-13 "Read"; spec 271) and ends the dictation:
 /// discards the entry only if the handler kept the question, else keeps it for Retry (R-15,
-/// R-21, R-28 as amended).
+/// R-21, R-28 as amended). One kept with [`questions::Kept::set_and_go_on`] (the agent's; spec 922)
+/// ends the dictation at once: the answer goes on without the engine, which records again.
 #[allow(clippy::too_many_arguments)]
 async fn ask_question<H: History>(
     questions: &Questions,
     text: String,
     selection: Option<String>,
+    work_it_out: bool,
     id: Option<DictationId>,
     app: &Option<String>,
     history: &mut H,
@@ -2056,27 +2085,51 @@ async fn ask_question<H: History>(
         selection,
         app: app.clone(),
         kept: kept.clone(),
+        work_it_out,
     };
+    let handler = Arc::clone(&questions.handler);
+    let mut asking =
+        Box::pin(
+            async move { tokio::time::timeout(questions::BACKSTOP, handler.ask(question)).await },
+        );
+    // `None`: the question is kept and its answer goes on without the engine. The handler says
+    // so while it is polled, so looking after each poll misses nothing.
     let asked = wait(
-        pin!(tokio::time::timeout(
-            questions::BACKSTOP,
-            questions.handler.ask(question)
-        )),
+        pin!(std::future::poll_fn(|cx| match asking.as_mut().poll(cx) {
+            Poll::Ready(asked) => Poll::Ready(Some(asked)),
+            Poll::Pending if kept.goes_on() => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        })),
         events,
         warm,
         warming,
         emit,
     )
     .await;
-    let asked = match asked {
-        Waited::Done(Ok(asked)) => asked,
-        // The handler's future is dropped: what it holds is what it said it holds.
-        Waited::Done(Err(_)) => Asked::Failed {
+    let ended = match asked {
+        Waited::Done(None) => {
+            tokio::spawn(asking);
+            if let Some(id) = id {
+                let _ = history.discard(id);
+            }
+            trace.end(Outcome::Acted);
+            emit(Status::Acted);
+            return Flow::Ended;
+        }
+        Waited::Done(Some(asked)) => Some(asked),
+        Waited::Cancelled => None,
+        Waited::Closed => return Flow::Closed,
+    };
+    // The handler's future goes before anything is said, since it closes its own card as it is
+    // dropped: what it holds is what it said it holds.
+    drop(asking);
+    let asked = match ended {
+        Some(Ok(asked)) => asked,
+        Some(Err(_)) => Asked::Failed {
             message: "Took too long".to_owned(),
             kept: kept.get(),
         },
-        Waited::Cancelled => Asked::Cancelled { kept: kept.get() },
-        Waited::Closed => return Flow::Closed,
+        None => Asked::Cancelled { kept: kept.get() },
     };
     let kept_here = if asked.kept() {
         if let Some(id) = id {
