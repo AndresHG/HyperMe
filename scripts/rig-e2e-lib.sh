@@ -1841,7 +1841,7 @@ undo_page_verdict() {
 # when_of <title>: that task's day, due date and due time, "none" for each it does not have.
 when_of() {
   task_db "SELECT coalesce(day, 'none') || ' ' || coalesce(due_date, 'none') || ' ' || coalesce(due_time, 'none')
-    FROM task WHERE title = '$1'"
+    FROM task WHERE title = '$1' ORDER BY id DESC LIMIT 1"
 }
 has_due_time() { case "$(when_of "$1")" in "" | *" none") return 1 ;; esac; }
 # command_ended <words>: how the newest command said with them ended; its row is written when its
@@ -2138,7 +2138,7 @@ again_why=""
 # The copy that came back runs under the scenario: it wrote the scenario's config anew.
 in_the_scenario() { grep -qx '\[providers.rig-speech\]' "$data_dir/config.toml" 2> /dev/null; }
 opens_again() {
-  local old=$pid
+  local old=$pid waited=0
   again_why=""
   if [ -z "$old" ]; then again_why="no app runs"; return 1; fi
   # The copy that comes back starts under the same scenario while this one may still hold its
@@ -2146,6 +2146,14 @@ opens_again() {
   rm -f "$data_dir/config.toml"
   "$@"
   session=""
+  # The copy that ends reads its config again, as at the end of a meeting, and writes the default for the
+  # missing one, which the scenario refuses. The scenario's own is the next copy's, which may start
+  # while this one still ends.
+  while [ "$waited" -lt 1200 ] && kill -0 "$old" 2> /dev/null; do
+    [ ! -e "$data_dir/config.toml" ] || in_the_scenario || rm -f "$data_dir/config.toml"
+    sleep 0.1
+    waited=$((waited + 1))
+  done
   if ! until_n 120 came_back "$old"; then
     if kill -0 "$old" 2> /dev/null; then again_why="it never ended"; else again_why="it ended and nothing opened it again in 120 s"; fi
     return 1
@@ -8304,15 +8312,15 @@ a_call_holds_todos() {
   remind_begin
   due=$(alert_due 12)
   start=$((due - 240))
-  why=$(alert_task "Send forms" "$due"; alert_put_off "Pack bag" $((due - 480)); alert_meeting "Board" "$start")
+  why=$(alert_task "Send forms" "$due"; alert_put_off "Pack bag" $((due - 480)); alert_meeting "Board call" "$start")
   if [ -z "$why" ] && ! call_on 40; then why="the rig did not start the call"; fi
   if [ -z "$why" ]; then
     alert_at $((due - 598)) "Send forms"; held=$saw
     alert_at $((due - 478)) "Pack bag"; asked=$saw
     lit=$(ring_lit)
-    alert_at $((start - 118)) "Board"; board=$saw
+    alert_at $((start - 118)) "Board call"; board=$saw
     clear_pill
-    until_n 5 alert_down "Board"
+    until_n 5 alert_down "Board call"
     call_off || why="the rig did not end the call"
     ended=$(alert_reads "Send forms")
     clear_pill
@@ -8358,7 +8366,7 @@ a_call_holds_todos() {
   [ -n "$why" ] || why=$(alert_verdict \
       "in a call, 10 minutes before" nothing "$held" \
       "in a call, a reminder" nothing "$asked" \
-      "in a call, a meeting" "Board in 2 min" "$board" \
+      "in a call, a meeting" "Board call in 2 min" "$board" \
       "the call over" "2 to-dos" "$ended" \
       "the call over, the reminder too" "Pack bag" "$ended" \
       "before the second call" "Call Ana" "$up" \
@@ -8404,6 +8412,13 @@ no_morning_card() {
   grep -q '^workdays = ' "$file" || return 1
   sed "s/^workdays = .*/workdays = [\"$day\"]/" "$file" > "$file.new" && mv "$file.new" "$file"
 }
+# pause_kept: waits for the pause just pressed. The menu acts once it has closed, and the clock moved or
+# the app stopped before that is a time without a pause.
+pause_kept() {
+  # shellcheck disable=SC2329 # called through until_n
+  pause_is_kept() { [ "$(task_db "SELECT count(*) FROM alert_pause")" = 1 ]; }
+  until_n 5 pause_is_kept || echo "the menu's line kept no pause"
+}
 # pause_restart: the app stopped and started again in the `pause` start, on the Mac's own clock.
 pause_restart() {
   keep_keychain pause
@@ -8423,7 +8438,7 @@ pause_alerts() {
   clear_pill
   at=$(alert_due 5)
   why=$(alert_put_off "Water palm" "$at" && alert_put_off "Ring bank" $((at + 60)))
-  if [ -z "$why" ]; then why=$(hyper_menu "$t-pause" "$PAUSE_ITEM"); fi
+  if [ -z "$why" ]; then why=$(hyper_menu "$t-pause" "$PAUSE_ITEM"; pause_kept); fi
   over=$(($(alert_now) + 3600))
   if [ -z "$why" ] && ! pause_restart; then why="the app did not start again"; fi
   if [ -z "$why" ]; then
@@ -8435,7 +8450,7 @@ pause_alerts() {
     at=$(alert_due 5)
     why=$(alert_put_off "Feed cat" "$at")
   fi
-  if [ -z "$why" ]; then why=$(hyper_menu "$t-again" "$PAUSE_ITEM"); fi
+  if [ -z "$why" ]; then why=$(hyper_menu "$t-again" "$PAUSE_ITEM"; pause_kept); fi
   if [ -z "$why" ]; then
     alert_at $((at + 2)) "Feed cat"; again=$saw
     why=$(hyper_menu "$t-resume" "$RESUME_ITEM")
@@ -10619,6 +10634,8 @@ deep_draft_picks_the_second_project() {
   fi
   shot pill deep-draft-projects
   if [ -z "$why" ]; then
+    # A click just after the card came is let go, as the second of a double click.
+    sleep 1
     js pill "const b = [...document.querySelectorAll('[role=radio]')][1]; if (b) b.click(); return !!b" > /dev/null
     if ! until_n 5 page_has pill "Deep task · Handbook"; then
       why="the second project is not chosen: $(pill_text)"
@@ -11571,10 +11588,10 @@ a_deleted_meeting_is_neither_read_nor_sent() {
   meet_report a_deleted_meeting_is_neither_read_nor_sent "$(a_deleted_meeting_is_neither_read_nor_sent_fault)"
 }
 meet_rows() { # <id>: its rows in every table of the meetings, and in meeting_gone
-  task_db "SELECT (SELECT count(*) FROM meeting WHERE id = '$1') + (SELECT count(*) FROM meeting_step WHERE meeting = '$1')
+  task_db "SELECT ((SELECT count(*) FROM meeting WHERE id = '$1') + (SELECT count(*) FROM meeting_step WHERE meeting = '$1')
     + (SELECT count(*) FROM meeting_reading WHERE meeting = '$1') + (SELECT count(*) FROM meeting_side WHERE meeting = '$1')
     + (SELECT count(*) FROM meeting_gap WHERE meeting = '$1') + (SELECT count(*) FROM meeting_turn WHERE meeting = '$1')
-    + (SELECT count(*) FROM meeting_item WHERE meeting = '$1') + (SELECT count(*) FROM meeting_person WHERE meeting = '$1')
+    + (SELECT count(*) FROM meeting_item WHERE meeting = '$1') + (SELECT count(*) FROM meeting_person WHERE meeting = '$1'))
     || ' ' || (SELECT count(*) FROM meeting_gone WHERE id = '$1')"
 }
 meet_is_gone() { [ "$(meet_rows "$1")" = "0 1" ]; }

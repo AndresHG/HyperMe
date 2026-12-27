@@ -199,6 +199,18 @@ for t in $relaunch $setting $update; do
   reads 0 "$t: the copy that opened is outside the scenario" "$t" 'scenario() { :; }'
   reads 0 "$t: the copy that opened ended at once" "$t" 'opens() { command sleep 60 & next=$!; scenario; }; sleep() { [ "$1" != 5 ] || { command kill "$next"; wait "$next"; }; }'
 done
+# The old copy ends 0.3 s after the next one began, or wrote a default config first. `sleep` and `kill`
+# by their paths: bash 3.2 runs neither through `command` in a group in the background.
+slow='sleep() { [ "$1" != 0.1 ] || /bin/sleep 0.1; }'
+reads 1 "the next copy's config stays while the old one still ends" $relaunch "$slow"'
+  press_relaunch() { ran exit "$pid"; opens; { /bin/sleep 0.3; /bin/kill "$pid"; } & }'
+reads 1 "a default config the old copy writes as it ends is gone before the next copy starts" $relaunch "$slow"'
+  installed_pids() { echo "$pid"; cat "$work/next" 2> /dev/null; }
+  press_relaunch() {
+    echo "[speech]" > "$data_dir/config.toml"
+    ran exit "$pid"
+    { /bin/sleep 0.3; [ -e "$data_dir/config.toml" ] || { /bin/sleep 20 & ran start $!; echo $! > "$work/next"; scenario; }; /bin/kill "$pid"; } &
+  }'
 reads 0 "a restart into the old version is no update" $update 'installed_version() { echo 0.3.4; }'
 # Spec 1049 AC-16: the way back. A start takes the panel its variables ask for, and a click on
 # Hyper shows it or takes it away.
