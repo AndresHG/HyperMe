@@ -11320,7 +11320,7 @@ meet_got() {
   is_number "$port" || return 1
   rig_get /rig/said | jq -er --arg p "$port" --arg w "$2" '[.[$p] // {} | .[][] | select(contains($w))] | length' 2> /dev/null
 }
-meet_buttons() { js home "return [...document.querySelectorAll('.make-notes button')].map(b => b.textContent.trim()).join(', ')"; }
+meet_buttons() { js home "return [...document.querySelectorAll('.make-notes button')].map(b => b.textContent.trim()).join(', ')" | jq -r .; }
 meet_buttons_are() { [ "$(meet_buttons)" = "$1" ]; }
 meet_cleanup() { # <off|cloud|this-mac>: who may read the text of the meetings that begin from now.
   invoke meet_cleanup settings_set '{"section":"meetings","key":"cleanup","value":"'"$1"'"}'
