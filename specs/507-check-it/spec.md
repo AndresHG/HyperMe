@@ -270,7 +270,7 @@ check". The non-goal "running the contract check from the app". The rest stands,
 - **AC-11.** Claude Code updated between the start card and Enter: no program starts. (R-19) [check: e2e::deep_task_updated_at_enter]
 - **AC-12.** A folder is added, removed and refused as R-8 says; hand-written lines and comments stay, byte for byte, in both ways of writing a project; a project's own tables go with it.
   The end to end test gives the path to the command that the panel's answer goes to.
-  (R-8, R-9) [check: config::edit::tests::deep_projects, e2e::deep_folders]
+  (R-8, R-9) [check: deep_folders::a_folder_is_added_at_the_end, deep_folders::a_folder_that_must_not_be_read_is_refused, deep_folders::a_project_written_by_hand_is_removed_whole, e2e::deep_folders]
 - **AC-12a.** Add folder opens macOS's panel, and the folder chosen there appears. (R-8) [check: live::deep_folder_panel]
 - **AC-13.** A marked copy: the page says macOS may ask. When it answers, the check goes on, whatever the mark says then. When it does not, one program was started, the words are R-4's, and the
   mark is unchanged. (R-17) [check: e2e::deep_check_marked_answers, deep_check::tests::a_silent_program_is_asked_once]
