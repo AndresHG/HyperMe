@@ -169,6 +169,8 @@ pub struct Pull {
     /// the agent's reads with words (spec 922, R-16).
     #[serde(default)]
     pub search: BTreeMap<String, Value>,
+    /// Mail: how the agent looks for mails (spec 922, R-16). Without it, it does not.
+    pub look: Option<Look>,
     /// Calendar: what the agent's reads add over `args` for the soonest events first, and for the
     /// newest first (spec 922, R-14). Empty: the service's own order.
     #[serde(default)]
@@ -247,10 +249,25 @@ pub struct Pull {
     pub into: String,
 }
 
+/// How the agent looks for mails with a pull's own tool (spec 922, R-16): the argument that takes
+/// the query, its parts besides the words, and what is sent over the pull's `args`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    pub arg: String,
+    /// With `{from}`, a name or an address, which our code puts between quotes.
+    pub from: String,
+    /// With `{days}`: only mail of the last ones.
+    pub since: String,
+    #[serde(default)]
+    pub args: BTreeMap<String, Value>,
+}
+
 /// How a mail pull's body tool reads one thread (spec 381 R-14, design "Reading a thread"):
 /// `args` are sent with the thread's id, `list` is where the messages are in the answer, and
 /// `fields` maps what is read (`id`, `sender`, `to`, `cc`, `date`, `subject`, `body`) to its
-/// path in a message. Nothing else is read.
+/// path in a message; only the agent reads `attachments`, a list, and `attachment_name` in each,
+/// and `names`, a list of addresses with their names (spec 922). Nothing else is read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadRead {
@@ -1279,6 +1296,11 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             && access(&me.tool) != ToolAccess::Read
         {
             return Err(fail(format!("me.tool {} is not a read tool", me.tool)));
+        }
+        if let Some(look) = &pull.look
+            && !(look.from.contains("{from}") && look.since.contains("{days}"))
+        {
+            return Err(fail("look needs its {from} and {days}".to_owned()));
         }
         if pull.inbox_label.is_some() && pull.thread.is_none() {
             return Err(fail("inbox_label needs a thread read".to_owned()));

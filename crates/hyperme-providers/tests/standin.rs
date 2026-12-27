@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hyperme_core::agent::mail::query;
 use hyperme_core::approval::{Approval, ApprovalAsk, ApprovalFuture, Approver};
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings as cs;
@@ -313,6 +314,93 @@ async fn list_events_searches_orders_and_pages_as_the_app_asks() {
     for held in ["ana.ruiz@example.com", "Bring the drawings", "Room 4"] {
         assert!(raw.contains(held), "{held} is not in {raw}");
     }
+}
+
+/// Spec 922 AC-14a, AC-19 and AC-20, the stand-in's part: the agent's search of mail gets the
+/// threads that hold its words, from whom and since when it says, a word in quotes as it is
+/// written; one page of them, with what follows and what was held back; and an opened mail its
+/// attachments.
+#[tokio::test]
+async fn mail_is_searched_as_the_agent_asks() {
+    let today = OffsetDateTime::now_utc();
+    let thread = |id: &str, sender: &str, body: Option<&str>, days: i64| Thread {
+        id: id.to_owned(),
+        messages: vec![Message {
+            subject: Some("The delivery".to_owned()),
+            sender: Some(sender.to_owned()),
+            body: body.map(str::to_owned),
+            internal_date: Some((today - Span::days(days)).unix_timestamp() * 1_000),
+            attachments: vec!["plan.pdf".to_owned()],
+            ..Message::default()
+        }],
+        trashed: false,
+    };
+    let lucia = "Lucía Prado <lucia@example.test>";
+    let seed = Seed {
+        threads: vec![
+            thread("new", lucia, Some("INV-12345 comes or goes"), 2),
+            thread("old", lucia, Some("INV-12345"), 40),
+            thread("other", "sam@example.test", None, 2),
+        ],
+        ..Seed::default()
+    };
+    let search = async |seed: &Seed, words: &str, from: &str, days: Option<u16>| {
+        let standin = StandIn::google(vec![account("rig", TOKEN, seed.clone())], None).await;
+        let preset = preset();
+        let caller = caller(&standin, &preset);
+        let pull = preset.pulls.iter().find(|p| p.into == "mail").unwrap();
+        let query = query(pull.look.as_ref().unwrap(), words, from, days).unwrap();
+        let found = sync::look_for_mail(&caller, "google:rig", pull, &query, now()).await;
+        let found = found.unwrap();
+        let ids: Vec<String> = found.mails.iter().map(|f| f.mail.id.clone()).collect();
+        (ids, found.whole, found.held_back)
+    };
+    let ids = async |words: &str, from: &str, days| search(&seed, words, from, days).await.0;
+    assert_eq!(ids("delivery", "", None).await, ["new", "other", "old"]);
+    assert_eq!(ids("delivery", "Lucía Prado", None).await, ["new", "old"]);
+    assert_eq!(ids("inv-12345", "", Some(31)).await, ["new"]);
+    assert_eq!(ids("comes OR nothing", "", None).await, [""; 0]);
+    assert_eq!(ids("in:trash", "", None).await, [""; 0]);
+    // A word is a whole one.
+    assert_eq!(ids("deliver", "", None).await, [""; 0]);
+
+    let paged = Seed {
+        threads_a_page: Some(2),
+        mails_held_back: 3,
+        ..seed.clone()
+    };
+    let (ids, whole, held_back) = search(&paged, "delivery", "", None).await;
+    assert_eq!((ids.len(), whole, held_back), (2, false, true));
+    let empty = Seed {
+        threads_a_page: Some(0),
+        ..seed.clone()
+    };
+    let (ids, whole, held_back) = search(&empty, "delivery", "", None).await;
+    assert_eq!((ids.len(), whole, held_back), (0, false, false));
+
+    let standin = StandIn::google(vec![account("rig", TOKEN, seed)], None).await;
+    let preset = preset();
+    let pull = preset.pulls.iter().find(|p| p.into == "mail").unwrap();
+    let read = sync::read_messages(&caller(&standin, &preset), pull, "other").await;
+    let read = read.unwrap();
+    assert_eq!(read[0].0.body, "");
+    assert_eq!(read[0].1, ["plan.pdf"]);
+
+    // The names apart from the addresses, as Google's reference has them.
+    let seed = Seed {
+        names_apart: true,
+        threads: vec![thread("new", lucia, None, 2)],
+        ..Seed::default()
+    };
+    let standin = StandIn::google(vec![account("rig", TOKEN, seed)], None).await;
+    let caller = caller(&standin, &preset);
+    let as_sent = sync::read_thread(&caller, pull, "new").await.unwrap();
+    assert_eq!(as_sent[0].sender, "lucia@example.test");
+    let read = sync::read_messages(&caller, pull, "new").await.unwrap();
+    assert_eq!(read[0].0.sender, lucia);
+    let found = sync::look_for_mail(&caller, "google:rig", pull, "delivery", now()).await;
+    let sender = found.unwrap().mails.remove(0).mail.sender;
+    assert_eq!(sender.name.as_deref(), Some("Lucía Prado"));
 }
 
 /// Spec 922 AC-18, the stand-in's part: a hold keeps only the calls whose arguments hold its text,

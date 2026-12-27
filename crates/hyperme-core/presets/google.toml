@@ -152,6 +152,11 @@ body_path = "messages.-1.plaintextBody"
 # every inbox tab, the last 14 days, and the user's words, which Gmail matches against sender,
 # subject and text. Read-only; nothing it answers is stored.
 search = { query = "in:inbox newer_than:14d {words}" }
+# How the agent looks for mail (spec 922, R-16): all of it, received, sent and archived, of any date
+# unless days are asked for; Google leaves out drafts, spam and trash. One page. from:, newer_than:
+# and pageSize (50 at most) are in Google's Gmail MCP search_threads reference, read 27 December
+# 2026.
+look = { arg = "query", from = "from:{from}", since = "newer_than:{days}d", args = { pageSize = 25 } }
 # Issues #608 and #651 (owner, by button, 8 December 2026: "Yes, within 30 minutes"): when open
 # Reply tasks have threads this search did not return, each pull runs search_threads once more
 # with these arguments over the ones above: every inbox tab, back to the oldest such task plus
@@ -198,14 +203,18 @@ into = "mail"
 # Spec 381 R-14: a draft or a summary reads the thread's last three messages with the same
 # get_thread, as plain text, and only these fields of each (get_thread's message has no
 # Reply-To; docs/results/2026-12-03-mail-draft-summary.md). labelIds marks the messages the
-# account sent (SENT), for the recipients the app sets (R-17). Nothing is kept.
+# account sent (SENT), for the recipients the app sets (R-17). Nothing is kept. Only the agent
+# reads the attachments' names (spec 922): attachments [{id, mimeType, filename, partId}] (Google's
+# Gmail MCP get_thread reference, read 27 December 2026).
+# And only the agent reads the senders' names: that page and search_threads' say that sender is an
+# address, and that addressDisplayNames [{emailAddress, displayName}] has the names (same day).
 [pull.thread]
 args = { messageFormat = "PLAIN_TEXT" }
 # Issue #704: the recheck's reads only need labels, ids and dates; a lighter format waits for
 # live check L-5 (issue #749, AC-9), which changes this line and no code.
 recheck_args = { messageFormat = "PLAIN_TEXT" }
 list = "messages"
-fields = { id = "id", sender = "sender", to = "toRecipients", cc = "ccRecipients", date = "date|internalDate", subject = "subject", body = "plaintextBody", labels = "labelIds" }
+fields = { id = "id", sender = "sender", to = "toRecipients", cc = "ccRecipients", date = "date|internalDate", subject = "subject", body = "plaintextBody", labels = "labelIds", attachments = "attachments", attachment_name = "filename", names = "addressDisplayNames" }
 
 # R-23: what the preview card shows before a draft is saved; drafts need their switch (G-2).
 [[actions]]

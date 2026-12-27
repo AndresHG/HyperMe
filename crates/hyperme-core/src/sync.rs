@@ -18,7 +18,7 @@ use time::{Date, Duration, OffsetDateTime, Time, UtcDateTime};
 use crate::config::Connectors;
 use crate::connector_settings::AccountEntry;
 use crate::people::Mailbox;
-use crate::registry::{Connector, Pull, Registry, ToolAccess};
+use crate::registry::{Connector, Pull, Registry, ThreadRead, ToolAccess};
 use crate::schedule::{Schedule, Zone, local_instant};
 use crate::scheduler::{Job, JobKind};
 use crate::tasks::{NewTask, Source, TaskStore};
@@ -1012,6 +1012,68 @@ pub(crate) fn newest_first(from: OffsetDateTime, to: OffsetDateTime, now: UtcDat
     now - from.to_utc() >= to.to_utc() - now
 }
 
+/// A mail thread that [`look_for_mail`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundMail {
+    pub mail: MailMeta,
+    /// False when the service gave no date: `received_at` is then the time of the search.
+    pub dated: bool,
+}
+
+/// What [`look_for_mail`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundMails {
+    pub mails: Vec<FoundMail>,
+    /// False when more follow that were not read, or one came with no id.
+    pub whole: bool,
+    /// The service held some back until the user approves it.
+    pub held_back: bool,
+}
+
+/// Looks for one account's mail threads with `query`, which `agent::mail::query` writes (spec 922,
+/// R-16): the mail pull's own tool, one call and one page, which says whether it is all of it
+/// (R-14). Unlike [`search_mail`], over all the mail. Nothing is stored.
+pub async fn look_for_mail<C: ToolCaller>(
+    caller: &C,
+    account: &str,
+    pull: &Pull,
+    query: &str,
+    now: UtcDateTime,
+) -> Result<FoundMails, SyncError> {
+    let look = pull.look.as_ref().ok_or("this connector has no search")?;
+    let args = pull.args.iter().chain(&look.args);
+    let mut args: Map<String, Value> = args.map(|(k, v)| (k.clone(), v.clone())).collect();
+    args.insert(look.arg.clone(), Value::String(query.to_owned()));
+    let answer = caller
+        .call(&pull.server, &pull.tool, Value::Object(args))
+        .await?;
+    let listed = items(&answer, pull)?;
+    let mails: Vec<FoundMail> = listed
+        .iter()
+        .filter_map(|item| {
+            let id = text_at(item, &pull.fields, "id")?;
+            let date = text_at(item, &pull.fields, "date");
+            let mut mail = mail_meta(id, item, pull, account, now);
+            // A thread is listed with its messages, as it is read.
+            if let Some(read) = &pull.thread
+                && let Some(last) = lookup(item, &format!("{}.-1", read.list))
+            {
+                mail.sender = Mailbox::parse(&named_sender(last, read));
+            }
+            Some(FoundMail {
+                mail,
+                dated: date.is_some_and(|date| mail_date(&date).is_some()),
+            })
+        })
+        .collect();
+    let last = |cursor| more_follows(cursor, &answer) == Some(false);
+    Ok(FoundMails {
+        whole: pull.cursor.as_ref().is_some_and(last) && mails.len() == listed.len(),
+        mails,
+        held_back: held_back(&answer) > 0,
+    })
+}
+
 /// `args` with `{words}` filled in: the arguments of a pull's own search.
 fn with_words<'a>(
     args: impl IntoIterator<Item = (&'a String, &'a Value)>,
@@ -1427,7 +1489,7 @@ fn listed(value: &Value) -> Option<String> {
 }
 
 /// A mail date: RFC 3339, an RFC 2822 header, or Unix milliseconds as text.
-fn mail_date(text: &str) -> Option<UtcDateTime> {
+pub(crate) fn mail_date(text: &str) -> Option<UtcDateTime> {
     use time::format_description::well_known::Rfc2822;
     if let Ok(at) = OffsetDateTime::parse(text, &Rfc3339) {
         return Some(at.to_utc());
@@ -2544,14 +2606,65 @@ pub async fn read_thread<C: ToolCaller>(
     pull: &Pull,
     thread: &str,
 ) -> Result<Vec<ThreadMessage>, SyncError> {
-    let read = pull
-        .thread
-        .as_ref()
-        .ok_or("this connector cannot read a thread")?;
-    let tool = pull
-        .body_tool
-        .as_deref()
-        .ok_or("this connector cannot read a thread")?;
+    let answer = ask_thread(caller, pull, thread).await?;
+    let mut messages = messages_in(&answer, pull)?;
+    let last = messages.split_off(messages.len().saturating_sub(THREAD_MESSAGES));
+    Ok(last.into_iter().map(|(message, _)| message).collect())
+}
+
+/// All the messages of a thread, the oldest first, each with its sender's name and the names of its
+/// attachments, read as [`read_thread`] does. Those names are the agent's alone (spec 922): a
+/// draft, a summary and a deep task get what [`read_thread`] gives.
+pub async fn read_messages<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    thread: &str,
+) -> Result<Vec<(ThreadMessage, Vec<String>)>, SyncError> {
+    let answer = ask_thread(caller, pull, thread).await?;
+    let read = pull.thread.as_ref().ok_or(NO_THREADS)?;
+    let attachments = |m: &Value| -> Vec<String> {
+        let path = read.fields.get("attachments");
+        let list = path.and_then(|path| lookup(m, path));
+        let list = list.and_then(Value::as_array).into_iter().flatten();
+        // One with no name is still one he is told of.
+        list.map(|a| text_at(a, &read.fields, "attachment_name").unwrap_or_else(|| "?".to_owned()))
+            .collect()
+    };
+    let messages = messages_in(&answer, pull)?.into_iter();
+    Ok(messages
+        .map(|(message, m)| {
+            let sender = named_sender(m, read);
+            (ThreadMessage { sender, ..message }, attachments(m))
+        })
+        .collect())
+}
+
+/// The sender of a message with the name that the service sends apart from the address, in the
+/// thread read's `names`; as it came when it holds a name itself, or when none was sent.
+fn named_sender(message: &Value, read: &ThreadRead) -> String {
+    let sender = text_at(message, &read.fields, "sender").unwrap_or_default();
+    let Mailbox { address, name } = Mailbox::parse(&sender);
+    let (Some(address), None) = (address, name) else {
+        return sender;
+    };
+    let same = |one: &String| {
+        let known = Mailbox::parse(one).address;
+        known.is_some_and(|known| known.eq_ignore_ascii_case(&address))
+    };
+    let mut names = list_at(message, &read.fields, "names").into_iter();
+    names.find(same).unwrap_or(sender)
+}
+
+const NO_THREADS: &str = "this connector cannot read a thread";
+
+/// The answer of the pull's body tool for one thread.
+async fn ask_thread<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    thread: &str,
+) -> Result<Value, SyncError> {
+    let read = pull.thread.as_ref().ok_or(NO_THREADS)?;
+    let tool = pull.body_tool.as_deref().ok_or(NO_THREADS)?;
     let arg = pull.body_arg.as_deref().unwrap_or("id");
     let mut args: Map<String, Value> = read
         .args
@@ -2559,26 +2672,33 @@ pub async fn read_thread<C: ToolCaller>(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     args.insert(arg.to_owned(), Value::String(thread.to_owned()));
-    let answer = caller.call(&pull.server, tool, Value::Object(args)).await?;
-    let list = lookup(&answer, &read.list)
+    caller.call(&pull.server, tool, Value::Object(args)).await
+}
+
+/// The messages in that answer, the oldest first, each beside what it was read from.
+fn messages_in<'a>(
+    answer: &'a Value,
+    pull: &Pull,
+) -> Result<Vec<(ThreadMessage, &'a Value)>, SyncError> {
+    let read = pull.thread.as_ref().ok_or(NO_THREADS)?;
+    let tool = pull.body_tool.as_deref().unwrap_or_default();
+    let list = lookup(answer, &read.list)
         .and_then(Value::as_array)
         .filter(|list| !list.is_empty())
         .ok_or_else(|| format!("{tool}: no messages in the answer"))?;
     let fields = &read.fields;
-    Ok(list[list.len().saturating_sub(THREAD_MESSAGES)..]
-        .iter()
-        .map(|m| ThreadMessage {
-            id: text_at(m, fields, "id"),
-            sender: text_at(m, fields, "sender").unwrap_or_default(),
-            to: list_at(m, fields, "to"),
-            cc: list_at(m, fields, "cc"),
-            date: text_at(m, fields, "date"),
-            subject: text_at(m, fields, "subject"),
-            body: text_at(m, fields, "body").unwrap_or_default(),
-            reply_to: text_at(m, fields, "reply_to"),
-            labels: list_at(m, fields, "labels"),
-        })
-        .collect())
+    let message = |m: &Value| ThreadMessage {
+        id: text_at(m, fields, "id"),
+        sender: text_at(m, fields, "sender").unwrap_or_default(),
+        to: list_at(m, fields, "to"),
+        cc: list_at(m, fields, "cc"),
+        date: text_at(m, fields, "date"),
+        subject: text_at(m, fields, "subject"),
+        body: text_at(m, fields, "body").unwrap_or_default(),
+        reply_to: text_at(m, fields, "reply_to"),
+        labels: list_at(m, fields, "labels"),
+    };
+    Ok(list.iter().map(|m| (message(m), m)).collect())
 }
 
 /// The most pages a pull reads: 1,000 issues at GitHub's 100 a page, 2,500 events at Google's

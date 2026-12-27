@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use time::{Date, OffsetDateTime, PrimitiveDateTime, UtcDateTime};
+use time::{Date, OffsetDateTime, PrimitiveDateTime, Time, UtcDateTime};
 
 use super::access::{Cleared, Piece, READ_LIMIT, Source};
 use super::label::Used;
@@ -25,6 +25,25 @@ pub const READ_CALENDAR: &str = "read_calendar";
 /// The longest one account may take, so a slow one never costs what the others found: a read as a
 /// whole ends when the request's reads do (R-9).
 const ACCOUNT_LIMIT: Duration = Duration::from_secs(8);
+
+/// A read of one account, of its calendar or its mail, which ends in its time.
+pub(super) async fn in_time<T>(
+    read: impl Future<Output = Result<T, SyncError>>,
+) -> Result<T, SyncError> {
+    let read = tokio::time::timeout(ACCOUNT_LIMIT, read).await;
+    read.unwrap_or_else(|_| Err(TOOK_TOO_LONG.into()))
+}
+
+/// `Thu 2026-12-17`, as the model gets a day.
+pub(super) fn day(at: Date) -> String {
+    let weekday = at.weekday().to_string();
+    format!("{} {at}", &weekday[..3])
+}
+
+/// `10:05`, as the model gets a time.
+pub(super) fn clock(at: Time) -> String {
+    format!("{:02}:{:02}", at.hour(), at.minute())
+}
 
 /// The periods the model may choose, each with the days it starts before today and the days it ends
 /// after it; `None`: it ends now. A choice of ours costs no word in the check (R-19); a date is one.
@@ -221,35 +240,29 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
             self.now,
             self.zone,
         );
-        tokio::time::timeout(ACCOUNT_LIMIT, search)
-            .await
-            .unwrap_or_else(|_| Err(TOOK_TOO_LONG.into()))
+        in_time(search).await
     }
 
     /// When an event is, in the user's time zone, as the model gets it.
     fn when(&self, found: &FoundEvent) -> String {
         let local = |at: UtcDateTime| at.to_offset(self.zone.offset_at(at));
         let (start, end) = (local(found.event.start), local(found.event.end));
-        let day = |at: OffsetDateTime| {
-            let weekday = at.weekday().to_string();
-            format!("{} {}", &weekday[..3], at.date())
-        };
         if found.event.all_day {
             // The end of an all-day event is the midnight after its last day.
             let last = end - time::Duration::SECOND;
             return if last.date() > start.date() {
-                format!("{} to {}, all day", day(start), day(last))
+                format!("{} to {}, all day", day(start.date()), day(last.date()))
             } else {
-                format!("{}, all day", day(start))
+                format!("{}, all day", day(start.date()))
             };
         }
-        let clock = |at: OffsetDateTime| format!("{:02}:{:02}", at.hour(), at.minute());
         let until = if end.date() == start.date() {
-            clock(end)
+            clock(end.time())
         } else {
-            format!("{} {}", day(end), clock(end))
+            format!("{} {}", day(end.date()), clock(end.time()))
         };
-        format!("{} {} to {until}", day(start), clock(start))
+        let starts = clock(start.time());
+        format!("{} {starts} to {until}", day(start.date()))
     }
 
     /// When an event is, and when it starts, in the user's time zone, as he reads them.

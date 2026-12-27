@@ -102,7 +102,7 @@ Core only: no screen, and nothing in the app calls it.
 
 ## Slice 6
 
-**Status (27 December 2026):** A, the check in use with several accounts, is built and waits for its merge; A2, the to-dos, is written on top of it, not compiled yet. This is their design and that of mail (B, C). Read against master at 59f7b43 and Google's
+**Status (27 December 2026):** A, the check in use with several accounts, is built and waits for its merge; A2, the to-dos, and B, mail in the core, are written on top of it, not compiled yet; mail is offered to no request. This is their design and that of mail (B, C). Read against master at 59f7b43 and Google's
 [`search_threads`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/search_threads) and [`get_thread`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/get_thread) references, read that day. Line counts are estimates.
 
 ### What it does
@@ -187,7 +187,7 @@ So a rule by look is **not needed before mail**: the only other place is his own
 
 ### The reads
 
-**`search_mail`**: `words` (1 to 100 characters), `from` (a name or an address), `period` (the past week, month, 3 months, year). At least `words` or `from`.
+**`search_mail`**: `words` (1 to 100 characters), `from` (a name or an address; both together 100 characters at most), `period` (the past week, month, 3 months, year). At least `words` or `from`.
 
 - Our code writes the query from the preset. `"` is taken out of what the model wrote and the rest goes in small letters, so `OR` and `AROUND` are words; then a word with any other mark (`in:trash`, `INV-12345`) goes between quotes of ours, so it is never an operator. A name in `from` goes between quotes too.
 - With no `period`, mail of any date; the tool's text says so.
@@ -200,6 +200,16 @@ So a rule by look is **not needed before mail**: the only other place is his own
 
 - `today` is `order_today`, so a to-do put off is not in it until it is back; one that waits on another says so. `open` also holds `order_later`'s, with the day each comes back.
 - The agent writes its own line for each: its title, the day, the due date, "overdue", whether it waits, and the service it comes from ("from github", "from a mail"), never the account's name. Nothing is shared with `chat::day_context`: a read is fenced whole and holds only open to-dos, so there was no code in common to take out.
+
+What B built differently (27 December 2026, not compiled yet):
+
+- `sync::read_messages` gives the whole thread, each message with its attachments' names, and `read_thread` keeps its last three: no number is passed. `ThreadMessage` has no place for attachments, so a draft, a summary and a deep task cannot get them.
+- Of an opened thread only the newest message is cut; an older one that does not fit whole is left out, and so are those before it.
+- Each line of a mail's own text starts with `>`, and each header is one line, so no mail writes a line of ours.
+- "More mails", held back, cut, no text, attachments, failed and approval are in `Seen::mail`, for HyperMe's lines in C. So is the link of a used mail: until then it has none.
+- Google's reference (the pages of `get_thread` and `search_threads`, read 27 December 2026) says that `sender` is an address, and that `addressDisplayNames` has the names. The agent alone reads them; a draft, a summary and a deep task get the sender as it comes. The live check says whether `sender` holds a name.
+- An id is free only in the field it goes back in: `m2` is free as a mark, and costs as a word or a sender.
+- `google.toml` gets `look` and three names in the thread's `fields`. A deep task reads none: of a preset it takes the connector's id, `forbidden_tools`, `[tools]` and the tools of `[[actions]]` (`deep::policy::no_pull_of_a_preset_changes_a_deep_task`, which takes every pull away and compares). The bytes of both files are in the contract check, which runs again.
 
 **14 days**, from A2 on. `read_from` gets a flag, *from mail*. It comes from `Source`, by a method beside `goes_to` that says it for each place, false unless a source has mail: `#todos:google:work` does not tell a mail from an event. `Cleared` carries it, and `read_from` in the same statement sets `expires_ms` to 14 days from then when it is empty. The flag is set for a search of mail, before it is sent and whatever it finds, for an opened mail, and for a to-do that came from a mail. `tie_mail` counts from the start of the chat, which would shorten an old one, so it is not used. *Tests:* `chats::a_read_of_mail_starts_the_14_days` (a later read does not move them, his own to-do starts none), `agent_calendar::a_todo_from_a_mail_starts_the_14_days`; for a search of mail, in B.
 

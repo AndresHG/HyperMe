@@ -92,6 +92,9 @@ pub enum Stopped {
     TooManySearches,
 }
 
+/// An id that a source gave, after the one field it goes back in: anywhere else it is a word.
+pub type Id = (&'static str, String);
+
 /// A read the model asks for.
 #[derive(Clone, Copy)]
 pub struct ReadCall<'a> {
@@ -175,8 +178,8 @@ pub struct Request {
     /// The first spelling of each word that was read with accents, and with marks, by its [`key`].
     accented: HashMap<String, String>,
     marked: HashMap<String, String>,
-    /// Each id with the source that returned it.
-    ids: HashSet<(String, String)>,
+    /// Each id's source, field and text.
+    ids: HashSet<(String, &'static str, String)>,
     left: Left,
 }
 
@@ -350,11 +353,12 @@ impl Request {
     /// The model is given `text`, an error included. `source` is None when it cannot be told, as for
     /// an earlier answer. `ids` are those the source gave in it (an event's id, a guest's address), taken
     /// by our code from the fields that hold them, never found in what someone wrote.
-    pub fn read(&mut self, source: Option<&str>, text: &str, ids: &[String]) {
+    pub fn read(&mut self, source: Option<&str>, text: &str, ids: &[Id]) {
         let source = source.map(str::to_owned);
         if let Some(source) = &source {
-            let ids = ids.iter().map(|id| (source.clone(), id.clone()));
-            self.ids.extend(ids);
+            for (field, id) in ids {
+                self.ids.insert((source.clone(), *field, id.clone()));
+            }
         }
         let before = self.read.texts.len();
         let tool = source.clone().unwrap_or_default();
@@ -400,7 +404,7 @@ impl Request {
             return Err(Stopped::TooMuchRead);
         }
         let mut sent = Sent::default();
-        let arguments = self.rewritten(call.written, call.schema, call.source, &mut sent)?;
+        let arguments = self.rewritten(call.written, call.schema, (call.source, ""), &mut sent)?;
         // A read with only fixed choices and ids of the source is no search.
         let search = !sent.words.is_empty();
         if search && self.left.searches >= SEARCHES {
@@ -440,17 +444,20 @@ impl Request {
         Ok(Allowed(arguments))
     }
 
-    /// The arguments written again. Ids of the source, choices of the tool's own lists, switches and
-    /// figures have one spelling already; a list holds each thing once.
+    /// The arguments written again. Ids of the source in their own field, choices of the tool's own
+    /// lists, switches and figures have one spelling already; a list holds each thing once.
     fn rewritten(
         &self,
         value: &Value,
         schema: &Value,
-        source: &str,
+        (source, field): (&str, &str),
         sent: &mut Sent,
     ) -> Result<Value, Stopped> {
         let choices = schema["enum"].as_array();
-        let id = |id: &str| self.ids.contains(&(source.to_owned(), id.to_owned()));
+        let id = |id: &str| {
+            let mut ids = self.ids.iter();
+            ids.any(|(of, goes, known)| of == source && *goes == field && known == id)
+        };
         match value {
             _ if choices.is_some_and(|choices| choices.contains(value)) => {}
             Value::Null | Value::Bool(_) => {}
@@ -471,7 +478,7 @@ impl Request {
             Value::Array(items) => {
                 let mut once = Vec::new();
                 for item in items {
-                    let item = self.rewritten(item, &schema["items"], source, sent)?;
+                    let item = self.rewritten(item, &schema["items"], (source, field), sent)?;
                     if !once.contains(&item) {
                         once.push(item);
                     }
@@ -485,7 +492,8 @@ impl Request {
                     if schema.is_null() {
                         return Err(Stopped::Field);
                     }
-                    known.insert(name.clone(), self.rewritten(item, schema, source, sent)?);
+                    let item = self.rewritten(item, schema, (source, name.as_str()), sent)?;
+                    known.insert(name.clone(), item);
                 }
                 return Ok(Value::Object(known));
             }
