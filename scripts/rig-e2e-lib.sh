@@ -6263,7 +6263,7 @@ alert_task() {
   answer plan | jq -r 'if has("ok") then empty else "tasks_act: \(.)" end' 2>&1
 }
 # no_todos: the to-dos of the tests before are dropped, so that no alert of theirs joins this one's.
-# Home is closed first: these drops are Home's own command, after which only its own page reads again.
+# Home is closed first: an open one would keep the old list (#1628).
 no_todos() {
   local id
   gone_home
