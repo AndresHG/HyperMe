@@ -51,6 +51,8 @@ setup() {
   . "$root/scripts/rig-live-lib.sh"
   # shellcheck source=scripts/sample-lib.sh
   . "$root/scripts/sample-lib.sh"
+  # shellcheck source=scripts/rig-live-meetings.sh
+  . "$root/scripts/rig-live-meetings.sh"
 }
 setup
 
@@ -913,7 +915,7 @@ sense_by_hand() {
   ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 3 ]
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 4 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 # shellcheck disable=SC2016 # a workflow's expression, written as is
@@ -1410,12 +1412,77 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys
 # thing in a fresh copy.
 s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
 s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s secureinput=%s\n' "$1" "${2:-1}"; }
+# live_side <440 by the second> <880 by the second>: what tones.py says of a file of 33 s.
+live_side() { echo "{\"seconds\":33.0,\"with\":{\"880\":\"$2\",\"440\":\"$1\",\"1320\":\"000000000000000000000000000000000\",\"660\":\"000000000000000000000000000000000\"},\"other\":\"000000000000000000000000000000000\"}"; }
+live_ten() { for _ in 1 2 3 4 5 6 7 8 9 10; do echo "$1"; done; } # <ms>: ten dictations of it
+# live_folder <folder>: a run that had its permissions to the end.
+live_folder() { echo yes > "$1/bundle.txt"; printf 'ready none\nstarted none\nend none\n' > "$1/looks.txt"; }
 good_folder() {
   local d=$2 n
   rm -rf "$d"
   mkdir -p "$d"
   printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
   case "$1" in
+    meetcard)
+      echo yes > "$d/started"
+      for n in typed dictated returned; do
+        echo '{"state":"Asked","card":"Transcribe","recording":false,"open":false,"asked":4}' | tee "$d/$n-before.json" > "$d/$n-after.json"
+        echo 1 > "$d/$n-sent"
+        echo 'keydown code=36' > "$d/$n-keys.txt"
+      done
+      echo 2 > "$d/typed-sent"
+      printf 'keydown code=36\nkeydown code=36\n' > "$d/typed-keys.txt"
+      echo pasted > "$d/outcome.txt"
+      echo '{"state":"Recording","card":null,"recording":true,"open":true,"asked":6}' > "$d/yes-after.json"
+      : > "$d/yes-keys.txt"
+      echo '{"state":"Closing","card":"CallEnded","recording":true,"open":true,"asked":6}' | tee "$d/ended-before.json" > "$d/ended-after.json"
+      printf 'keydown code=36\nkeydown code=53\n' > "$d/ended-keys.txt"
+      echo '{"state":"Idle","card":null,"recording":false,"open":false,"meeting":null}' > "$d/ended-closed.json" ;;
+    streams)
+      live_folder "$d"; echo yes > "$d/started"
+      : > "$d/own-sound"; : > "$d/ended-card"; : > "$d/started-again"
+      for n in alone closed; do : > "$d/$n-card"; : > "$d/$n-gone"; echo "0 0" > "$d/$n-kept"; done
+      for n in alone closed after-32 killed-after held-after; do echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
+      for n in recording killed-before held-before; do echo '{"open": 31.2, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
+      echo '{"open": 4.9, "others": ["com.brave.Browser"]}' > "$d/held-closing.json"
+      echo 33.4 > "$d/yes-to-end"
+      live_side 000000000000000000000000000000000 011111111111000000111111111111110 > "$d/me.json"
+      live_side 001111111111111111111111111111110 000000000000000000000000000000000 > "$d/them.json"
+      printf 'false\ntrue\ntrue\nfalse\n' > "$d/mute-without.txt"
+      for n in 1 2 3 4 5 6; do echo false; done > "$d/mute-inside.txt"
+      echo pasted > "$d/dictated.txt"
+      echo '{"recording":false,"meeting":null}' > "$d/ended.json"
+      echo '{"recording":true,"meeting":"1"}' > "$d/held.json"; : > "$d/held-asked"
+      echo "me.wav them.wav" > "$d/files"
+      echo 2 > "$d/late-tones"
+      ;;
+    reallock)
+      live_folder "$d"; echo yes > "$d/started"; echo yes > "$d/locked"; echo 1 > "$d/rows"
+      echo '{"open": 11.2, "others": ["com.brave.Browser"]}' > "$d/recording.json"
+      echo '{"open": 1.0, "others": ["com.brave.Browser"]}' > "$d/lock-before.json"
+      echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/after-lock.json"
+      echo '{"recording":false,"meeting":null}' > "$d/ended.json"
+      ;;
+    realbudgets)
+      live_folder "$d"; echo yes > "$d/started"; echo yes > "$d/whole"
+      echo '{"open": 1199.0, "others": ["com.brave.Browser"]}' > "$d/recording.json"
+      for n in before inside after; do live_ten 40 > "$d/$n-key.txt"; live_ten 300 > "$d/$n-text.txt"; done
+      printf 'idle 90000\nminute-5 100000\nminute-20 104000\nafter 92000\n' > "$d/memory.txt"
+      printf 'idle 0.10\ninside 5.10\nafter 0.10\n' > "$d/cpu.txt"
+      ;;
+    meetsign)
+      echo yes | tee "$d/started" "$d/sign-none" "$d/sign-gone" "$d/icon-gone" > "$d/window-over"
+      echo hidden > "$d/hyper"
+      echo fullscreen > "$d/fullscreen.txt"
+      for n in window full; do
+        echo '{"state":"Recording","recording":true,"open":true}' | tee "$d/$n.json" > "$d/$n-after.json"
+        echo yes | tee "$d/$n-over" > "$d/$n-opened"
+        echo 400 > "$d/$n-reds"
+        echo red > "$d/$n-icon"
+        echo 'keydown code=53' > "$d/$n-keys.txt"
+        s5_state 1 1 4,0 4 | tee "$d/$n.state" > "$d/$n-clicked.state"
+      done
+      echo '{"state":"Idle","recording":false,"open":false}' > "$d/end.json" ;;
     asks)
       : > "$d/asked"
       echo yes > "$d/clicked-1"
@@ -1569,6 +1636,391 @@ s5_case 1 "AC-9: a ↵ that reached the fixture is red" focus panel_focus_stays_
 s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=53' > keys.txt"
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
+
+s5_case 0 "1293 AC-4: each stray ↵ reached the fixture and the card's own did not" meetcard meeting_return_verdict
+s5_case 3 "1293 AC-4: an app that did not start is not measured" meetcard meeting_return_verdict 'rm started'
+for n in typed dictated returned; do
+  s5_case 1 "1293 AC-4: a ↵ that the card kept is red ($n)" meetcard meeting_return_verdict ": > $n-keys.txt"
+  s5_case 1 "1293 AC-4: a ↵ that began a meeting is red ($n)" meetcard meeting_return_verdict "cp yes-after.json $n-after.json"
+  s5_case 1 "1293 AC-4: a stream asked for and let go is red ($n)" meetcard meeting_return_verdict "sed -i.b s/:4}/:6}/ $n-after.json"
+  s5_case 1 "1293 AC-4: a ↵ with no card up is red ($n)" meetcard meeting_return_verdict "cp ended-closed.json $n-before.json"
+  s5_case 1 "1293 AC-4: no ↵ sent is red ($n)" meetcard meeting_return_verdict "echo 0 > $n-sent; : > $n-keys.txt"
+  s5_case 1 "1293 AC-4: nothing read is red ($n)" meetcard meeting_return_verdict "rm $n-before.json $n-after.json"
+done
+s5_case 1 "1293 AC-4: a dictation that was not pasted is red" meetcard meeting_return_verdict 'echo copied > outcome.txt'
+s5_case 1 "1293 AC-4: a card that takes no ↵ at all is red, since the rest then proves nothing" meetcard meeting_return_verdict 'cp typed-after.json yes-after.json'
+s5_case 1 "1293 AC-4: the card's own ↵ in the fixture too is red" meetcard meeting_return_verdict 'cp typed-keys.txt yes-keys.txt'
+s5_case 1 "1293 AC-4: Call ended kept its ↵ is red" meetcard meeting_return_verdict "echo 'keydown code=53' > ended-keys.txt"
+s5_case 1 "1293 AC-4: Call ended kept its Esc is red" meetcard meeting_return_verdict "echo 'keydown code=36' > ended-keys.txt"
+s5_case 1 "1293 AC-4: a ↵ that kept the recording going is red" meetcard meeting_return_verdict 'cp yes-after.json ended-after.json'
+s5_case 1 "1293 AC-4: no Call ended is red" meetcard meeting_return_verdict 'cp yes-after.json ended-before.json'
+s5_case 1 "1293 AC-4: a meeting that never closed is red" meetcard meeting_return_verdict 'cp yes-after.json ended-closed.json'
+
+# #1630: the meetings with real streams, on the files of a run that went well, and with each fault.
+# Each check without its permissions, or with macOS asking on the screen: not measured.
+while read -r folder verdict; do
+  s5_case 3 "#1630: no bundle is not measured ($verdict)" "$folder" "$verdict" 'rm bundle.txt'
+  s5_case 3 "#1630: a bundle that did not hear is not measured ($verdict)" "$folder" "$verdict" 'echo "440 Hz was not heard" > bundle.txt'
+  s5_case 3 "#1630: a question on the screen is not measured ($verdict)" "$folder" "$verdict" 'printf "started macOS asks for a permission: 1 questions, 0 warnings\nend none\n" > looks.txt'
+  s5_case 3 "#1630: a screen that could not be read is not measured ($verdict)" "$folder" "$verdict" "printf \"started none\nend could not be read: '' and ''\n\" > looks.txt"
+  s5_case 3 "#1630: nobody looked at the end is not measured ($verdict)" "$folder" "$verdict" 'echo "started none" > looks.txt'
+  s5_case 3 "#1630: nobody looked at all is not measured ($verdict)" "$folder" "$verdict" 'rm looks.txt'
+done << 'LIST'
+streams nothing_before_yes_verdict
+streams own_file_verdict
+streams dictation_inside_verdict
+streams after_hang_up_verdict
+streams killed_recording_verdict
+reallock lock_ends_verdict
+realbudgets meeting_budgets_verdict
+LIST
+s5_case 0 "1293 AC-3: nothing before the yes" streams nothing_before_yes_verdict
+s5_case 3 "1293 AC-3: an app that did not start is not measured" streams nothing_before_yes_verdict 'rm started'
+s5_case 1 "1293 AC-3: a recording the witness did not see is red" streams nothing_before_yes_verdict 'echo "{\"open\": 0.0, \"others\": [\"com.brave.Browser\"]}" > recording.json'
+for n in alone closed; do
+  s5_case 1 "1293 AC-3: a stream before the yes is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.2, \"others\": [\"com.brave.Browser\"]}' > $n.json"
+  s5_case 1 "1293 AC-3: a witness that saw nobody is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n.json"
+  s5_case 1 "1293 AC-3: no answer of the witness is red ($n)" streams nothing_before_yes_verdict ": > $n.json"
+  s5_case 1 "1293 AC-3: a file before the yes is red ($n)" streams nothing_before_yes_verdict "echo '1 0' > $n-kept"
+  s5_case 1 "1293 AC-3: a row before the yes is red ($n)" streams nothing_before_yes_verdict "echo '0 1' > $n-kept"
+  s5_case 1 "1293 AC-3: files that could not be counted are red ($n)" streams nothing_before_yes_verdict "echo ' 0' > $n-kept"
+  s5_case 1 "1293 AC-3: no card is red ($n)" streams nothing_before_yes_verdict "rm $n-card"
+  s5_case 1 "1293 AC-3: a card that stays is red ($n)" streams nothing_before_yes_verdict "rm $n-gone"
+done
+s5_case 1 "1293 AC-3: sound from before the yes in the file is red" streams nothing_before_yes_verdict 'echo 20 > yes-to-end'
+s5_case 1 "1293 AC-3: a file that cannot be read is red" streams nothing_before_yes_verdict ': > them.json'
+s5_case 0 "1293 AC-35: each tone in its own file" streams own_file_verdict
+s5_case 3 "1293 AC-35: no sound of HyperMe's own is not measured" streams own_file_verdict 'rm own-sound'
+s5_case 1 "1293 AC-35: the call's tone in the user's file is red" streams own_file_verdict 'live_side 000111111111000000111111111111110 000000000000111111000000000000000 > me.json'
+s5_case 1 "1293 AC-35: the user's tone in the call's file is red" streams own_file_verdict 'live_side 000001111111111111111111111111110 011111111111111111111111111111110 > them.json'
+s5_case 1 "1293 AC-35: a silent file is red" streams own_file_verdict 'live_side 000000000000000000000000000000000 000000000000000000000000000000000 > them.json'
+s5_case 1 "1293 AC-35: a sound that is neither tone is red" streams own_file_verdict 'sed -i.b "s/\"other\":\"0*\"/\"other\":\"000000000000110000000000000000000\"/" them.json'
+s5_case 1 "1293 AC-35: a file that cannot be read is red" streams own_file_verdict ': > me.json'
+s5_case 0 "1293 AC-14: a dictation in the middle" streams dictation_inside_verdict
+s5_case 3 "1293 AC-14: a Mac that is never muted is not measured" streams dictation_inside_verdict 'sed -i.b s/true/false/ mute-without.txt'
+s5_case 1 "1293 AC-14: a dictation that was not pasted is red" streams dictation_inside_verdict 'echo copied > dictated.txt'
+s5_case 1 "1293 AC-14: the call muted once is red" streams dictation_inside_verdict 'echo true >> mute-inside.txt'
+s5_case 1 "1293 AC-14: a mute that was not looked at is red" streams dictation_inside_verdict ': > mute-inside.txt'
+s5_case 1 "1293 AC-14: a mute that could not be read is red" streams dictation_inside_verdict 'echo missing value >> mute-inside.txt'
+s5_case 1 "1293 AC-14: the dictated words in the user's file are red" streams dictation_inside_verdict 'live_side 000000000000000000000000000000000 011111111111111111111111111111110 > me.json'
+s5_case 1 "1293 AC-14: a user's side that does not come back is red" streams dictation_inside_verdict 'live_side 000000000000000000000000000000000 011111111111000000000000000000000 > me.json'
+s5_case 1 "1293 AC-14: a call's side that stops meanwhile is red" streams dictation_inside_verdict 'live_side 011111111111000000111111111111110 000000000000000000000000000000000 > them.json'
+s5_case 0 "1293 AC-6: closed after the hang-up" streams after_hang_up_verdict
+s5_case 1 "1293 AC-6: no Call ended is red" streams after_hang_up_verdict 'rm ended-card'
+s5_case 1 "1293 AC-6: a stream 32 s later is red" streams after_hang_up_verdict 'echo "{\"open\": 3.0, \"others\": [\"com.brave.Browser\"]}" > after-32.json'
+s5_case 1 "1293 AC-6: a witness that saw nobody is red" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-32.json'
+s5_case 1 "1293 AC-6: a meeting still open is red" streams after_hang_up_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
+s5_case 1 "1293 AC-6: the held sound left behind is red" streams after_hang_up_verdict 'echo "held-me.wav me.wav them.wav" > files'
+s5_case 1 "1293 AC-6: words of after the hang-up in the file are red" streams after_hang_up_verdict 'sed -i.b "s/\"1320\":\"0*\"/\"1320\":\"000000000000000000000000000000011\"/" me.json'
+s5_case 1 "1293 AC-6: tones of after the hang-up that were not played are red" streams after_hang_up_verdict 'echo 1 > late-tones'
+s5_case 0 "1293 AC-9: killed, and its loop held" streams killed_recording_verdict
+s5_case 1 "1293 AC-9: a meeting that ended by itself proves no deadline" streams killed_recording_verdict 'cp ended.json held.json'
+s5_case 1 "1293 AC-9: streams closed half a second before the kill are red" streams killed_recording_verdict 'echo "{\"open\": 0.5, \"others\": [\"com.brave.Browser\"]}" > killed-before.json'
+s5_case 1 "1293 AC-9: streams lost before the hold prove no deadline" streams killed_recording_verdict 'echo "{\"open\": 0.5, \"others\": [\"com.brave.Browser\"]}" > held-closing.json'
+s5_case 1 "1293 AC-9: another program than the call app does not vouch for the witness" streams killed_recording_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > held-after.json'
+s5_case 0 "1293 AC-6: after the hang-up any other program does" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > after-32.json'
+s5_case 3 "1293 AC-9: a second start that never came is not measured" streams killed_recording_verdict 'rm started-again killed-before.json killed-after.json'
+s5_case 1 "1293 AC-9: nor does it hide a stream left by the loop held" streams killed_recording_verdict 'rm started-again killed-before.json killed-after.json; echo "{\"open\": 1.0, \"others\": [\"com.brave.Browser\"]}" > held-after.json'
+s5_case 1 "1293 AC-9: a loop that was not held is red" streams killed_recording_verdict 'rm held-asked'
+s5_case 1 "1293 AC-9: an app that did not answer while held is red" streams killed_recording_verdict ': > held.json'
+for n in killed held; do
+  s5_case 1 "1293 AC-9: a stream left is red ($n)" streams killed_recording_verdict "echo '{\"open\": 1.0, \"others\": [\"com.brave.Browser\"]}' > $n-after.json"
+  s5_case 1 "1293 AC-9: a witness that saw nobody is red ($n)" streams killed_recording_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n-after.json"
+  s5_case 1 "1293 AC-9: not recording before is red ($n)" streams killed_recording_verdict "rm $n-before.json"
+done
+s5_case 0 "1293 AC-8: a real lock closes it" reallock lock_ends_verdict
+s5_case 3 "1293 AC-8: a screen that was not locked is not measured" reallock lock_ends_verdict 'echo "macOS does not say so" > locked'
+s5_case 1 "1293 AC-8: a meeting that had ended before the lock is red" reallock lock_ends_verdict 'cp after-lock.json lock-before.json'
+s5_case 1 "1293 AC-8: a stream after the lock is red" reallock lock_ends_verdict 'echo "{\"open\": 9.0, \"others\": [\"com.brave.Browser\"]}" > after-lock.json'
+s5_case 1 "1293 AC-8: a witness that saw nobody is red" reallock lock_ends_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-lock.json'
+s5_case 1 "1293 AC-8: a meeting still open is red" reallock lock_ends_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
+s5_case 1 "1293 AC-8: another that starts by itself is red" reallock lock_ends_verdict 'echo 2 > rows'
+s5_case 1 "1293 AC-8: a meeting that was not recorded is red" reallock lock_ends_verdict 'rm recording.json'
+s5_case 0 "1293 AC-15: within its budgets" realbudgets meeting_budgets_verdict
+s5_case 3 "1293 AC-15: a meeting that ended early is not measured" realbudgets meeting_budgets_verdict 'echo no > whole'
+for n in before-key inside-key after-text; do
+  s5_case 3 "1293 AC-15: too few times are not measured ($n)" realbudgets meeting_budgets_verdict "echo 40 > $n.txt"
+done
+s5_case 3 "1293 AC-15: a memory not read is not measured" realbudgets meeting_budgets_verdict 'sed -i.b "s/minute-20.*/minute-20 /" memory.txt'
+s5_case 3 "1293 AC-15: a processor not read is not measured" realbudgets meeting_budgets_verdict 'sed -i.b "/inside/d" cpu.txt'
+s5_case 1 "1293 AC-15: a dictation 6 ms later is red" realbudgets meeting_budgets_verdict 'live_ten 46 > inside-key.txt'
+s5_case 0 "1293 AC-15: a dictation 5 ms later is green" realbudgets meeting_budgets_verdict 'live_ten 45 > inside-key.txt'
+s5_case 1 "1293 AC-15: a text after 801 ms is red" realbudgets meeting_budgets_verdict 'live_ten 801 > inside-text.txt'
+s5_case 1 "1293 AC-15: over 400 MB is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 409000\nminute-20 409601\nafter 90000\n" > memory.txt'
+s5_case 1 "1293 AC-15: memory that grows is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 100000\nminute-20 110241\nafter 90000\n" > memory.txt'
+s5_case 1 "1293 AC-15: memory that stays after it is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 100000\nminute-20 100000\nafter 95121\n" > memory.txt'
+s5_case 1 "1293 AC-15: over 15% of a core is red" realbudgets meeting_budgets_verdict 'printf "idle 0.10\ninside 15.10\nafter 0.10\n" > cpu.txt'
+s5_case 1 "1293 AC-15: a processor that stays busy after it is red" realbudgets meeting_budgets_verdict 'printf "idle 0.10\ninside 5.10\nafter 2.10\n" > cpu.txt'
+# The lock's line in the night's report: red, not measured or missing, the night is not green.
+lock_night() { # <the lock's line> <word>
+  printf '# live\nok one\nok two\n# exit 0\n' > "$scratch/lock-night.tap"
+  printf '# live\n%s\n' "$1" > "$scratch/lock.tap"
+  : > "$scratch/lock-none.txt"
+  with_lock "$scratch/lock.tap" "$scratch/lock-night.tap" \
+    && [ "$(tail -1 "$scratch/lock-night.tap")" = "# exit 0" ] \
+    && [ "$(night_word "$scratch/checks.txt" "$scratch/lock-night.tap" "$scratch/lock-none.txt" "")" = "$2" ]
+}
+expect 0 "1293 AC-8: a lock that closed the meeting leaves the night green" lock_night "ok sleep_ends_a_meeting" green
+expect 0 "1293 AC-8: a red lock makes the night red" lock_night "not ok sleep_ends_a_meeting" red
+expect 0 "1293 AC-8: a lock not measured is not green" lock_night "ok sleep_ends_a_meeting # SKIP not measured" red
+expect 0 "1293 AC-8: a lock that said nothing makes the night red" lock_night "#   nothing" red
+# `|| true` in live.yml hides how the lock's run ended, so a run that died leaves no report at all.
+lock_night_without_report() {
+  printf '# live\nok one\nok two\n# exit 0\n' > "$scratch/lock-night.tap"
+  : > "$scratch/lock-none.txt"
+  with_lock "$scratch/no-such-lock.tap" "$scratch/lock-night.tap" \
+    && grep -qx "not ok sleep_ends_a_meeting" "$scratch/lock-night.tap" \
+    && [ "$(night_word "$scratch/checks.txt" "$scratch/lock-night.tap" "$scratch/lock-none.txt" "")" = red ]
+}
+expect 0 "1293 AC-8: a lock's run that died without a report makes the night red" lock_night_without_report
+# By hand, or after everything else: on no list, and each reported once.
+alone_checks() {
+  ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets)$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -cE '^    report_check (sleep_ends_a_meeting lock_ends|meeting_budgets meeting_budgets)_verdict ' "$here/scripts/rig-live.sh")" -eq 2 ] \
+    && [ "$(grep -c -- '--lock ||' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] \
+    && [ "$(grep -n -- '--lock ||' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
+}
+expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only" alone_checks
+# The script takes the arguments the workflow gives it, and no others.
+live_takes() {
+  bash -c "$(sed -n '/^case "\$# /,/^esac/p' "$here/scripts/rig-live.sh"); exit 0" rig-live "$@" 2> /dev/null
+}
+for n in --no-soak --sense-starts --lock --meeting-budgets; do expect 0 "#1630: rig-live.sh takes $n" live_takes a b c d "$n"; done
+expect 0 "#1630: rig-live.sh takes four arguments" live_takes a b c d
+expect 1 "#1630: rig-live.sh refuses another flag" live_takes a b c d --look
+expect 1 "#1630: rig-live.sh refuses three arguments" live_takes a b c
+expect 1 "#1630: rig-live.sh refuses six arguments" live_takes a b c d --lock x
+# What the two runs of one check use of rig-live.sh is defined before they leave it.
+alone_defined() {
+  local branch name line kind used late=""
+  # shellcheck disable=SC2016 # the script's own text
+  branch=$(grep -n '^if \[ -n "\$meeting_only" \]' "$here/scripts/rig-live.sh" | cut -d: -f1)
+  is_count "$branch" || return 1
+  while IFS=: read -r line name kind; do
+    # A function by its word outside comments, a variable by its $.
+    if [ "$kind" = "=" ]; then used="\\\$\\{?$name([^A-Za-z0-9_]|\$)"; else used="(^|[^A-Za-z0-9_\$])$name([^A-Za-z0-9_=]|\$)"; fi
+    if [ "$line" -gt "$branch" ] && sed 's/^ *#.*//; s/ # .*//' "$here/scripts/rig-live-meetings.sh" | grep -qE -- "$used" \
+      && ! head -n "$branch" "$here/scripts/rig-live.sh" | grep -qE "^ *$name(=|\(\))" \
+      && ! grep -qE "^ *$name(=|\(\))|^ *local .*$name" "$here/scripts/rig-live-meetings.sh"; then late="$late $name"; fi
+  done < <(grep -nE '^[A-Za-z_][A-Za-z0-9_]*(=|\(\))' "$here/scripts/rig-live.sh" | sed -E 's/^([0-9]+):([A-Za-z0-9_]+)(=|\().*/\1:\2:\3/')
+  [ -z "$late" ] || { echo "defined too late:$late"; return 1; }
+}
+expect 0 "#1630: what the lock and the 20 minutes use is there when they run" alone_defined
+# The permissions of the bundle (#1630). The costly mistake: writing them on a person's Mac. Nothing real can run:
+# `sudo` here only notes what it was asked, the path is made up, and PATH has no program at all.
+allow_as() ( # <user> <model> <databases> [VAR=value…]
+  local user=$1 model=$2 databases=$3
+  shift 3
+  unset GITHUB_ACTIONS RUNNER_ENVIRONMENT ImageOS
+  # shellcheck disable=SC2163 # each is VAR=value
+  [ $# -eq 0 ] || export "$@"
+  : > "$scratch/sudo-asked"
+  # shellcheck disable=SC2123 # on purpose
+  PATH=/nonexistent
+  id() { echo "$user"; }
+  sysctl() { echo "$model"; }
+  sudo() { echo "$*" >> "$scratch/sudo-asked"; }
+  # shellcheck disable=SC2086 # one argument per database
+  live_allow $databases
+)
+hosted_env="GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26"
+refuses_to_allow() { # as allow_as: refused, said so, nothing asked of sudo and nothing at the path
+  local said status=0
+  said=$(allow_as "$1" "$2" "$scratch/made-up/TCC.db" "${@:3}") || status=$?
+  [ "$status" = 2 ] && [[ "$said" == REFUSED:* ]] && [ ! -s "$scratch/sudo-asked" ] && [ ! -e "$scratch/made-up" ]
+}
+# shellcheck disable=SC2086 # one argument per variable
+{
+  expect 0 "#1630: no permission is written with no variables" refuses_to_allow runner VirtualMac2,1
+  expect 0 "#1630: nor for another user" refuses_to_allow owner VirtualMac2,1 $hosted_env
+  expect 0 "#1630: nor on a real Mac that has the variables and the user" refuses_to_allow runner Mac16,1 $hosted_env
+  expect 0 "#1630: nor when the machine does not say what it is" refuses_to_allow runner "" $hosted_env
+  expect 0 "#1630: nor on a self-hosted runner" refuses_to_allow runner VirtualMac2,1 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted ImageOS=macos26
+  expect 0 "#1630: nor on another image" refuses_to_allow runner VirtualMac2,1 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24
+}
+# On a hosted Mac: these five, for this identifier alone, in each database.
+allows_five() {
+  local service db
+  # shellcheck disable=SC2086
+  allow_as runner VirtualMac2,1 "$scratch/made-up/a.db $scratch/made-up/b.db" $hosted_env || return 1
+  [ "$(grep -c . "$scratch/sudo-asked")" = 10 ] && [ "$(grep -cF "', 'org.hyperme.rig.meetings', 0, 2, " "$scratch/sudo-asked")" = 10 ] || return 1
+  for db in a b; do
+    for service in Microphone AudioCapture Accessibility PostEvent ListenEvent; do
+      [ "$(grep -F "made-up/$db.db" "$scratch/sudo-asked" | grep -cF "values ('kTCCService$service', ")" = 1 ] || return 1
+    done
+  done
+  [ ! -e "$scratch/made-up" ]
+}
+expect 0 "#1630: a hosted Mac gets the five, for the bundle's identifier alone" allows_five
+# Asked before each write, not once: a guard that says no from the third on leaves two.
+allow_asks_each_time() (
+  asked=0
+  : > "$scratch/sudo-asked"
+  live_hosted() { asked=$((asked + 1)); [ "$asked" -le 2 ]; }
+  sudo() { echo "$*" >> "$scratch/sudo-asked"; }
+  ! live_allow "$scratch/made-up/TCC.db" && [ "$(grep -c . "$scratch/sudo-asked")" = 2 ]
+)
+expect 0 "#1630: the guard is asked before each write" allow_asks_each_time
+# live_allowed: one that is missing, refused or cannot be read is a missing permission.
+allowed_with() ( # <what the record of system sound says>
+  answer=$1
+  live_hosted() { return 0; }
+  sudo() { case "$*" in *kTCCServiceAudioCapture*) echo "$answer" ;; *) echo 2 ;; esac; }
+  live_allowed "$scratch/made-up/TCC.db"
+)
+expect 0 "#1630: the five are there" allowed_with 2
+expect 1 "#1630: one that is not there is missing" allowed_with ""
+expect 1 "#1630: one refused is missing" allowed_with 0
+expect 1 "#1630: records that cannot be read are missing" allowed_with "Error: unable to open database file"
+# What the bundle heard before the app starts.
+ear_log() { # <times the call's tone> <its dB> <times the user's> <its dB>
+  local n
+  for n in $(seq 1 "$1"); do echo "{\"ev\":\"tones\",\"side\":\"system\",\"db\":{\"440\":$2,\"880\":-160}}"; done
+  for n in $(seq 1 "$3"); do echo "{\"ev\":\"tones\",\"side\":\"mic\",\"db\":{\"440\":-160,\"880\":$4}}"; done
+  echo '{"ev":"end"}'
+}
+heard_with() { ear_log "$@" > "$scratch/ear.jsonl"; live_heard "$scratch/ear.jsonl"; }
+expect 0 "#1630: both sides heard" heard_with 5 -32 5 -38
+expect 1 "#1630: the probe's answer, no system sound at all, is not heard" heard_with 0 0 26 -32
+expect 1 "#1630: a refusal's zeros are not heard" heard_with 5 -160 5 -38
+expect 1 "#1630: two seconds are too few" heard_with 2 -32 5 -38
+expect 1 "#1630: a microphone that hears nothing" heard_with 5 -32 5 -90
+expect 1 "#1630: no log of what it heard" live_heard "$scratch/no-such-ear.jsonl"
+# What macOS shows.
+asking_is() { [ "$(live_asking "$1" "$2")" = "$3" ]; }
+expect 0 "#1630: nothing on the screen" asking_is 0 0 none
+expect 1 "#1630: a question is told" asking_is 1 0 none
+expect 1 "#1630: a warning is told" asking_is 0 1 none
+expect 1 "#1630: an error of System Events is not none" asking_is "execution error: not allowed (-1743)" 0 none
+expect 1 "#1630: no answer of System Events is not none" asking_is "" 0 none
+expect 1 "#1630: no window list is not none" asking_is 0 "" none
+warnings_are() { [ "$(printf '%b' "$1" | live_warnings)" = "$2" ]; }
+expect 0 "#1630: a window of macOS's question counts" warnings_are '9\t4\tUserNotificationCenter\t8\t1\t380\t118\t260\t208\t\n8\t5\tFinder\t0\t1\t0\t0\t9\t9\t\n' 1
+expect 0 "#1630: so does its Accessibility window (#855)" warnings_are '9\t4\tuniversalAccessAuthWarn\t8\t1\t380\t118\t260\t208\tKeystroke Receiving\n' 1
+expect 0 "#1630: one that is off the screen does not" warnings_are '9\t4\tUserNotificationCenter\t8\t0\t380\t118\t260\t208\t\n' 0
+expect 0 "#1630: no window list gives no number" warnings_are '' ''
+# live_launch: what `open` is told, with nothing started.
+# shellcheck disable=SC2329 # called by live_launch
+opened_with() (
+  work="$scratch" port=4444 binary=/x/target/debug/hyperme live_app="$scratch/made-up/HyperMe Rig.app"
+  export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26
+  live_gone() { return 0; }
+  start_find_pid() { [ "$1" = "$live_app/Contents/MacOS/hyperme" ] && echo 77; }
+  open() { printf '%s\n' "$@" > "$scratch/opened"; }
+  live_launch real-streams && [ "$pid" = 77 ] && [ "$(tail -1 "$scratch/opened")" = "$live_app" ] || return 1
+  for n in HYPERME_REQUIRE_TEST_COPY=1 "HYPERME_RIG=$scratch/real-streams.toml" TAURI_WEBDRIVER_PORT=4444 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26; do
+    grep -A1 -xF -- --env "$scratch/opened" | grep -qxF -- "$n" || return 1
+  done
+)
+expect 0 "#1630: the bundle gets the scenario, the port and GitHub's variables" opened_with
+# shellcheck disable=SC2329 # called by live_launch
+not_opened() (
+  RIG_E2E_TICK=0 tick=0 work="$scratch" binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app"
+  rm -f "$scratch/opened"
+  live_gone() { return 1; }
+  open() { : > "$scratch/opened"; }
+  ! live_launch again && [ ! -e "$scratch/opened" ] && [ "$(live_not_started)" = "the app before it had not ended after 10 s" ]
+)
+expect 0 "#1630: no second start while the first has not ended" not_opened
+# Why it did not start is what failed, and the driver only when the app was there.
+# shellcheck disable=SC2329 # called by live_launch
+says_why() ( # <status of open> <the pid found> <the words>
+  tick=0 work="$scratch" port=1 binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app" status=$1 found=$2
+  export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26
+  live_why="of an earlier start"
+  live_gone() { return 0; }
+  open() { return "$status"; }
+  start_find_pid() { echo "$found"; }
+  live_launch x
+  live_not_started | grep -qF "$3"
+)
+expect 0 "#1630: a bundle that macOS did not open is told" says_why 1 "" "macOS did not open the bundle"
+expect 0 "#1630: an app that never came up is told" says_why 0 "" "no process of the bundle"
+expect 0 "#1630: with the app there, it is the driver" says_why 0 77 "the driver of the rig build did not answer"
+# One that came up too late is ended by its full path, and no other program is. The processes are made up.
+# shellcheck disable=SC2329 # called by live_end_app
+late_app_ends() ( # <what the app does when asked to end: ends or stays>
+  tick=0 binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app" how=$1
+  printf '%s\n' "  71 $live_app/Contents/MacOS/hyperme" "  72 /Applications/HyperMe.app/Contents/MacOS/hyperme" "  73 $scratch/made-up/other/hyperme" > "$scratch/processes"
+  : > "$scratch/killed"
+  ps() { cat "$scratch/processes"; }
+  # shellcheck disable=SC2032 # never through sudo
+  kill() {
+    echo "$*" >> "$scratch/killed"
+    if [ "$how" = ends ] || [ "$1" = -9 ]; then sed -i.b '/^  71 /d' "$scratch/processes"; fi
+  }
+  live_end_app
+  if [ "$how" = ends ]; then want="71"; else want="71 -9 71"; fi
+  [ "$(tr '\n' ' ' < "$scratch/killed")" = "$want " ] && [ "$(grep -c . "$scratch/processes")" = 2 ] || return 1
+  : > "$scratch/killed"
+  live_app=""
+  live_end_app && [ ! -s "$scratch/killed" ]
+)
+expect 0 "#1630: an app that came up late is ended, and no other" late_app_ends ends
+expect 0 "#1630: one that does not end when asked is killed, and no other" late_app_ends stays
+# The files are read into one shell: a name defined twice would quietly be another function.
+names_once() {
+  local twice
+  twice=$(sed -nE 's/^([a-z_]+)\(\).*/\1/p' "$here"/scripts/rig-{e2e-lib,live-lib,live,live-meetings,live-bundle}.sh "$here/rig/probe/start-lib.sh" | sort | uniq -d | grep -E '^(live|start)_')
+  [ -z "$twice" ] || { echo "defined twice: $twice"; return 1; }
+}
+expect 0 "#1630: no function of the meetings' runs is defined twice" names_once
+# The bundle is for the meetings alone, and the writing for the one place behind the guard.
+bundle_alone() {
+  [ "$(grep -c 'live_app' "$here/scripts/rig-live.sh")" = 1 ] \
+    && [ "$(grep -rlE 'live_(allow|ready) ' "$here/scripts" "$here/rig" "$here/.github" | grep -v test-rig-live.sh | sed 's|.*/||' | sort | tr '\n' ' ')" = "rig-live-bundle.sh rig-live-meetings.sh " ] \
+    && [ "$(grep -c '^ *live_begin ' "$here/scripts/rig-live-meetings.sh")" = 3 ] && ! grep -q 'live_begin' "$here/scripts/rig-live.sh"
+}
+expect 0 "#1630: only the three runs of meetings use the bundle" bundle_alone
+# No sound among the evidence: neither the data folder nor a .wav of any run.
+no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
+expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
+# The two tools: a stream by another program, one that began before the stretch, and a tone in a file.
+streams_tool() (
+  d="$scratch/streams-tool"
+  mkdir -p "$d"
+  printf '%s\n' '{"ev":"begin","t":1.0}' '{"ev":"poll","pid":9,"app":"call","mic":true,"t":2}' \
+    '{"ev":"poll","pid":7,"app":"hyperme","mic":true,"t":5}' '{"ev":"gone","pid":7,"app":"hyperme","t":9}' > "$d/w"
+  t() { python3 -I "$root/rig/live/streams.py" "$d/w" "$@"; }
+  t 7 2 4 | jq -e '.open == 0 and .others == ["call"]' > /dev/null && t 7 6 20 | jq -e '.open == 3' > /dev/null \
+    && t 7 9 20 | jq -e '.open == 0' > /dev/null && ! t 7 0 4 2> /dev/null
+)
+expect 0 "#1630: the witness's lines give the seconds with a stream open" streams_tool
+tones_tool() (
+  d="$scratch/tones-tool"
+  mkdir -p "$d"
+  python3 -I - "$d/a.wav" << 'PY'
+import array, math, sys, wave
+def at(t):
+    hz = 440 if t < 3 else 880 if t < 5 else 0
+    return .1 * math.sin(2 * math.pi * hz * t) + (.1 * math.sin(2 * math.pi * 1000 * t) if t >= 6 else 0)
+with wave.open(sys.argv[1], "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+    w.writeframes(array.array("h", (int(32767 * at(i / 16000)) for i in range(16000 * 7))).tobytes())
+PY
+  [ "$(python3 -I "$root/rig/live/tones.py" "$d/a.wav" 440 880 | jq -c '[.with["440"],.with["880"],.other]')" = '["1110000","0001100","0000001"]' ] \
+    && : > "$d/bad.wav" && ! python3 -I "$root/rig/live/tones.py" "$d/bad.wav" 440 2> /dev/null
+)
+expect 0 "#1630: a file's tones, by the second, and what is none of them" tones_tool
+s5_case 0 "1293 AC-5: the sign and the icon are red over the fixture and in full screen" meetsign recording_sign_verdict
+s5_case 3 "1293 AC-5: an app that did not start is not measured" meetsign recording_sign_verdict 'rm started'
+s5_case 1 "1293 AC-5: a Hyper that shows is red" meetsign recording_sign_verdict 'rm hyper'
+s5_case 1 "1293 AC-5: a sign before the yes is red" meetsign recording_sign_verdict 'rm sign-none'
+s5_case 1 "1293 AC-5: no full screen is red" meetsign recording_sign_verdict 'rm fullscreen.txt'
+for n in window full; do
+  s5_case 1 "1293 AC-5: nothing recorded is red ($n)" meetsign recording_sign_verdict "cp end.json $n.json"
+  s5_case 1 "1293 AC-5: a sign that is not over the fixture is red ($n)" meetsign recording_sign_verdict "rm $n-over"
+  s5_case 1 "1293 AC-5: a sign with no red is red ($n)" meetsign recording_sign_verdict "echo 3 > $n-reds"
+  s5_case 1 "1293 AC-5: no picture of the sign is red ($n)" meetsign recording_sign_verdict "rm $n-reds"
+  s5_case 1 "1293 AC-5: an icon that is not red is red ($n)" meetsign recording_sign_verdict "rm $n-icon"
+  s5_case 1 "1293 AC-5: a sign that a click does not open is red ($n)" meetsign recording_sign_verdict "rm $n-opened"
+  s5_case 1 "1293 AC-5: an Esc kept from the fixture is red ($n)" meetsign recording_sign_verdict ": > $n-keys.txt"
+  s5_case 1 "1293 AC-5: an Esc that stops it is red ($n)" meetsign recording_sign_verdict "cp end.json $n-after.json"
+  s5_case 1 "1293 AC-5: a focus lost to the sign is red ($n)" meetsign recording_sign_verdict "s5_state 0 1 4,0 4 > $n.state"
+  s5_case 1 "1293 AC-5: a focus lost to the click is red ($n)" meetsign recording_sign_verdict "s5_state 1 0 4,0 4 > $n-clicked.state"
+done
+s5_case 1 "1293 AC-5: a sign that stays after the end is red" meetsign recording_sign_verdict 'rm sign-gone'
+s5_case 1 "1293 AC-5: an icon red after the end is red" meetsign recording_sign_verdict 'rm icon-gone'
 
 s5_case 0 "507 AC-75: the card's keys answer only after a click, and the letters reach the fixture" asks ask_keys_verdict
 s5_case 3 "507 AC-75: no question card is not measured" asks ask_keys_verdict 'rm asked'
@@ -2185,6 +2637,13 @@ verdict_for() {
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;
+    meeting_card_takes_no_stray_return) echo meeting_return_verdict ;;
+    nothing_recorded_before_yes) echo nothing_before_yes_verdict ;;
+    each_side_in_its_own_file) echo own_file_verdict ;;
+    dictation_inside_a_meeting) echo dictation_inside_verdict ;;
+    stops_after_hang_up) echo after_hang_up_verdict ;;
+    killed_while_recording) echo killed_recording_verdict ;;
+    recording_sign_is_always_there) echo recording_sign_verdict ;;
     enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
     digits_reach_the_app) echo later_digits_verdict ;;
     click_on_a_choice_puts_off) echo later_pick_verdict ;;

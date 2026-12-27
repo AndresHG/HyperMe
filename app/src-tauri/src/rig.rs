@@ -110,6 +110,11 @@ pub struct Scenario {
     /// (`rig/meeting.rs`). Without it a yes is answered that recording is not ready.
     #[serde(default)]
     pub meetings: bool,
+    /// #1630: words the made-up recognizer knows from the start, each by its place here, so an app
+    /// started again after a crash can still read what was said before it. Not with `real_streams`:
+    /// real sound could be taken for one of them.
+    #[serde(default)]
+    pub meeting_phrases: Vec<String>,
     /// #1498 AC-4: how long the app's end takes, as when it has traces to send or a meeting to
     /// close ([`hold_exit`]).
     #[serde(default)]
@@ -118,6 +123,11 @@ pub struct Scenario {
     /// (`rig/call.rs`), so the live job can time a dictation's start beside it.
     #[serde(default)]
     pub real_call_sense: bool,
+    /// #1630: with `meetings`, they are recorded from macOS's own microphone and system sound, still
+    /// read by the made-up recognizer (`rig/meeting.rs`). Asked again at every opening whether this
+    /// is a hosted runner ([`on_this_hosted_runner`]).
+    #[serde(default)]
+    pub real_streams: bool,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -1236,6 +1246,32 @@ pub fn on_hosted_runner(var: impl Fn(&str) -> Option<String>, user: &str) -> boo
         && user == "runner"
 }
 
+/// Whether this process is on one, asked now; and on a virtual Mac, as all of them are
+/// (`VirtualMac2,1` in docs/results), which no variable and no user name can make of a real one.
+pub(crate) fn on_this_hosted_runner() -> bool {
+    may_open_real(&hardware(), |name| std::env::var(name).ok(), &login_user())
+}
+
+/// The same for a Mac whose `hw.model` is `model`.
+fn may_open_real(model: &str, var: impl Fn(&str) -> Option<String>, user: &str) -> bool {
+    model.starts_with("VirtualMac") && on_hosted_runner(var, user)
+}
+
+/// This Mac's model, from the system; empty when it does not say.
+fn hardware() -> String {
+    #[cfg(test)]
+    if let Some(model) = forced::model() {
+        return model.to_owned();
+    }
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Sysctl)
+        .args(["-n", "hw.model"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
 /// The login user, from the system (`id -un`), not from `USER`.
 fn login_user() -> String {
     hyperme_core::tools::command(hyperme_core::tools::Tool::Id)
@@ -1279,6 +1315,9 @@ pub fn load(
     let scenario: Scenario =
         toml::from_str(&text).map_err(|e| format!("the scenario {}: {e}", path.display()))?;
     check_folders(&scenario, &crate::install::real_folders(home))?;
+    if scenario.real_streams && !scenario.meeting_phrases.is_empty() {
+        return Err("meeting_phrases stand for made-up sound, not for real_streams".to_owned());
+    }
     Ok(scenario)
 }
 
@@ -2243,6 +2282,19 @@ pub mod forced {
 
     thread_local! {
         static FORCED: Cell<Option<&'static Scenario>> = const { Cell::new(None) };
+        static MODEL: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn model() -> Option<&'static str> {
+        MODEL.with(Cell::get)
+    }
+
+    /// What `during` answers on a Mac of this `model`, as this thread sees it.
+    pub fn on_a<T>(model: &'static str, during: impl FnOnce() -> T) -> T {
+        MODEL.with(|m| m.set(Some(model)));
+        let answer = during();
+        MODEL.with(|m| m.set(None));
+        answer
     }
 
     pub(super) fn get() -> Option<&'static Scenario> {
@@ -2322,8 +2374,10 @@ mod tests {
             max_length_s: None,
             old_max_length: false,
             meetings: false,
+            meeting_phrases: Vec::new(),
             exit_ms: 0,
             real_call_sense: false,
+            real_streams: false,
         }
     }
 
@@ -2334,6 +2388,18 @@ mod tests {
             "ImageOS" => Some("macos26".to_owned()),
             _ => None,
         }
+    }
+
+    /// #1630: no person's Mac is a virtual one, whatever its variables and its user say.
+    #[test]
+    fn a_real_stream_needs_a_virtual_mac() {
+        assert!(may_open_real("VirtualMac2,1", hosted, "runner"));
+        for model in ["MacBookPro18,3", "Mac16,10", ""] {
+            assert!(!may_open_real(model, hosted, "runner"), "{model}");
+        }
+        assert!(!may_open_real("VirtualMac2,1", |_| None, "runner"));
+        assert!(!may_open_real("VirtualMac2,1", hosted, "owner"));
+        assert!(!hardware().is_empty(), "this Mac does not say what it is");
     }
 
     /// AC-27: a scenario runs only on a GitHub-hosted macOS runner, by both variables, the
@@ -2460,6 +2526,28 @@ mod tests {
         for real in crate::install::real_folders(&home.0) {
             assert!(!real.exists(), "{real:?} was made");
         }
+    }
+
+    /// #1630: real sound could be taken for a phrase, so a scenario has one or the other.
+    #[test]
+    fn meeting_phrases_are_not_for_real_streams() {
+        let home = Home::new("phrases");
+        let read = |keys: &str| {
+            let own = home.0.join("rig");
+            let path = home.0.join("scenario.toml");
+            let text = format!(
+                "data_dir = {:?}\nlogs_dir = {:?}\nmeetings = true\n{keys}\n\
+                 [speech]\ntranscript = \"\"\n[cleanup]\ntext = \"\"\n",
+                own.join("data"),
+                own.join("logs")
+            );
+            std::fs::write(&path, text).unwrap();
+            load(&path, hosted, "runner", &home.0).map(|_| ())
+        };
+        assert_eq!(read("real_streams = true"), Ok(()));
+        assert_eq!(read("meeting_phrases = [\"harbour\"]"), Ok(()));
+        let why = read("real_streams = true\nmeeting_phrases = [\"harbour\"]").unwrap_err();
+        assert!(why.contains("meeting_phrases"), "{why}");
     }
 
     /// R-27: the scenario file reads as written in the module's documentation, and an unknown

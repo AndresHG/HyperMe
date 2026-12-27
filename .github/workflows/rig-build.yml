@@ -137,11 +137,15 @@ jobs:
           for t in a_scenario_needs_a_hosted_runner a_real_folder_is_refused a_scenario_is_sealed \
             a_scenario_reads_as_documented the_stand_ins_answer_through_the_real_clients \
             a_restart_finds_the_stand_ins_ports the_rig_config_keeps_every_capability \
-            the_driver_needs_a_scenario the_sealed_run_compares_every_real_place; do
+            the_driver_needs_a_scenario the_sealed_run_compares_every_real_place \
+            a_real_stream_needs_a_virtual_mac meeting_phrases_are_not_for_real_streams; do
             grep -q "^test rig::tests::$t ... ok$" target/rig-reports/rig-build/app-rig.cargo.txt \
               || { echo "::error::rig::tests::$t did not run and pass"; missing=1; }
           done
           for t in tasks::tests::alerts_rise_from_memory_while_the_store_fails \
+            rig::meeting::tests::a_real_stream_opens_only_on_a_hosted_mac \
+            rig::meeting::tests::the_real_streams_only_when_the_scenario_asks \
+            rig::meeting::tests::the_loop_is_held_once \
             runtime::tests::the_rig_gets_an_answer_while_it_blocks_its_worker; do
             grep -q "^test $t ... ok$" target/rig-reports/rig-build/app-rig.cargo.txt \
               || { echo "::error::$t did not run and pass"; missing=1; }
@@ -154,6 +158,13 @@ jobs:
           cargo build -p hyperme-app --features rig,custom-protocol --locked
           echo "Rig build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # What scripts/release-symbols.sh looks for in a release's bytes is there in a real rig binary, or its
+      # silence would prove nothing (#1630).
+      - name: The rig's names are in the rig binary
+        run: |
+          for name in real_streams 'loop is held once in a run'; do
+            grep -aq "$name" target/debug/hyperme || { echo "::error::the rig binary does not hold '$name'"; exit 1; }
+          done
       - name: Guards (spec 671, AC-27)
         env:
           RIG_BINARY: target/debug/hyperme

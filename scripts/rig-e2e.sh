@@ -209,6 +209,8 @@ scenario() {
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
     if [ "$1" = meetings ] || [ "$1" = deep ]; then echo 'meetings = true'; fi
+    # AC-6, AC-9: words that a recognizer started again after a crash still knows.
+    if [ "$1" = meetings ]; then printf 'meeting_phrases = ["%s", "%s", "%s"]\n' "$MEET_KEPT" "$MEET_HELD" "$MEET_HELD_ME"; fi
     if [ "$1" = stall ]; then printf 'hide_hyper = true\nmax_length_s = 18\n'; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.

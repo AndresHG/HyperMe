@@ -3,18 +3,20 @@
 //! [`FakeCapture`]'s and the recognizer is [`FakeReader`]; the recorder, the rules, the store, the
 //! steps and the page are the app's own.
 //!
-//! **A rig build has no other streams**: `wiring::capture` answers [`capture`] or nothing, so none
-//! can open the real microphone, with a scenario or without one. In a release this file is not
-//! compiled.
+//! **A rig build records a meeting from the real microphone and system sound only on a GitHub-hosted
+//! Mac**, and only when its scenario says `real_streams = true` as well (#1630): `wiring::capture` answers [`capture`] or nothing, and
+//! macOS's own streams are behind [`OnlyHosted`], which asks where it is at every opening. In a
+//! release this file is not compiled.
 //!
 //! The routes ([`request`]) stand for what a runner does not have, a call app and voices. **None
 //! gives a yes**: that is the card's own button. Stop, Delete and the rest are pressed too.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
-use hyperme_core::meeting::Side;
+use hyperme_core::meeting::{Session, Side};
 use hyperme_core::meeting_recorder::{Input, MeetingCapture, News, What};
 use hyperme_core::meeting_steps::{Heard, MeetingReader, Pieces};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -42,20 +44,125 @@ fn call_app(body: &str) -> &str {
 /// How much sound the streams give at a time.
 const STEP: Duration = Duration::from_millis(100);
 
-static READER: LazyLock<FakeReader> = LazyLock::new(FakeReader::default);
+/// The recognizer, and the sound that stands for each phrase it knew from the start.
+static TAUGHT: LazyLock<(FakeReader, HashMap<&'static str, i16>)> = LazyLock::new(|| {
+    let reader = FakeReader::default();
+    let known = phrases()
+        .iter()
+        .filter_map(|words| Some((words.as_str(), reader.learn(words)?)))
+        .collect();
+    (reader, known)
+});
+static READER: LazyLock<FakeReader> = LazyLock::new(|| TAUGHT.0.clone());
 static RUN: OnceLock<Run> = OnceLock::new();
 static SIGN_FAILS: AtomicBool = AtomicBool::new(false);
+static LOOP: LoopHold = LoopHold::new(Duration::from_secs(12));
+
+/// AC-9 (#1630): the recorder's loop stands still, once in a run, the next time it would tell the real
+/// streams to stay open, for longer than their own deadline of 5 s. That deadline is not on this loop:
+/// the streams' keeper, a thread of `meeting_capture.rs`, looks at it, and nothing here reaches it.
+struct LoopHold {
+    asked: AtomicBool,
+    held: AtomicBool,
+    length: Duration,
+}
+
+impl LoopHold {
+    const fn new(length: Duration) -> Self {
+        LoopHold {
+            asked: AtomicBool::new(false),
+            held: AtomicBool::new(false),
+            length,
+        }
+    }
+
+    fn ask(&self) -> Result<(), Error> {
+        match self.asked.swap(true, Ordering::Relaxed) {
+            false => Ok(()),
+            true => Err(failed("the meeting's loop is held once in a run")),
+        }
+    }
+
+    /// On the recorder's loop.
+    fn stand_still(&self) {
+        if self.asked.load(Ordering::Relaxed) && !self.held.swap(true, Ordering::Relaxed) {
+            std::thread::sleep(self.length);
+        }
+    }
+}
 
 /// What the routes act on.
 struct Run {
     inbox: Inbox,
-    streams: FakeCapture,
+    /// `None` when they are macOS's own, of which nothing is known here.
+    made_up: Option<FakeCapture>,
     dictating: Dictating,
+}
+
+type Streams = Box<dyn MeetingCapture + Send>;
+
+/// macOS's own streams, which open nothing unless `hosted` says so at that moment.
+struct OnlyHosted<C> {
+    streams: C,
+    hosted: fn() -> bool,
+}
+
+impl<C> OnlyHosted<C> {
+    /// Behind the real question.
+    fn new(streams: C) -> Self {
+        OnlyHosted {
+            streams,
+            hosted: super::on_this_hosted_runner,
+        }
+    }
+}
+
+impl<C: MeetingCapture> MeetingCapture for OnlyHosted<C> {
+    fn open(&mut self, session: &Session, side: Side) {
+        if (self.hosted)() {
+            self.streams.open(session, side);
+        } else {
+            eprintln!("rig: no real stream is opened outside a GitHub-hosted Mac");
+        }
+    }
+    fn close(&mut self, session: Session) {
+        self.streams.close(session);
+    }
+    fn keep_open(&mut self, session: &Session) {
+        LOOP.stand_still();
+        self.streams.keep_open(session);
+    }
+    fn is_open(&self) -> bool {
+        self.streams.is_open()
+    }
+}
+
+/// macOS's own streams (#1630); none in a test, wherever it runs.
+fn macs_own(dictating: &Dictating, inbox: &Inbox) -> Option<OnlyHosted<Streams>> {
+    if cfg!(test) {
+        return None;
+    }
+    let news = inbox.clone();
+    let streams =
+        hyperme_platform::meeting_capture::macos::capture(dictating.clone(), move |heard| {
+            let _ = news.give(Input::Capture(heard));
+        });
+    streams.map(OnlyHosted::new)
 }
 
 /// Whether this run's meetings are made up.
 fn on() -> bool {
     super::scenario().is_some_and(|scenario| scenario.meetings)
+}
+
+/// What the recognizer knows from the start.
+fn phrases() -> &'static [String] {
+    super::scenario().map_or(&[], |scenario| &scenario.meeting_phrases)
+}
+
+/// Whether they are recorded from macOS's own streams.
+fn real_streams() -> bool {
+    on() && super::scenario().is_some_and(|scenario| scenario.real_streams)
 }
 
 /// Whether the red sign is to fail, as if macOS did not show it: `meetings::sign` asks.
@@ -72,10 +179,20 @@ fn kept(dictating: &Dictating, side: Side, what: What) -> Vec<What> {
 }
 
 /// What records in a rig build: made-up streams that give their sound to `inbox` as time goes on,
-/// both sides quiet, or nothing at all.
-pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Box<dyn MeetingCapture + Send>> {
+/// both sides quiet; macOS's own where the scenario asks for them; or nothing at all.
+pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Streams> {
     if !on() {
         return None;
+    }
+    if real_streams() {
+        let streams = macs_own(&dictating, inbox)?;
+        let run = Run {
+            inbox: inbox.clone(),
+            made_up: None,
+            dictating,
+        };
+        RUN.set(run).ok()?;
+        return Some(Box::new(streams));
     }
     let streams = FakeCapture::default();
     for side in [Side::Me, Side::Them, Side::Room] {
@@ -86,7 +203,7 @@ pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Box<dyn MeetingCap
     streams.pass(at);
     let run = Run {
         inbox: inbox.clone(),
-        streams: streams.clone(),
+        made_up: Some(streams.clone()),
         dictating: dictating.clone(),
     };
     RUN.set(run).ok()?;
@@ -202,6 +319,7 @@ impl Run {
         let shown = self.inbox.shown();
         let shown = shown.as_ref();
         let up = crate::meetings::ask::card_up();
+        let made_up = self.made_up.as_ref();
         json!({
             "state": shown.map(|s| format!("{:?}", s.state)),
             "recording": shown.is_some_and(|s| s.recording),
@@ -209,11 +327,11 @@ impl Run {
             "serial": up.map(|(serial, _)| serial),
             "keys": up.map(|(_, keys)| keys),
             "meeting": shown.and_then(|s| s.meeting.as_ref()).map(|m| m.id.0.clone()),
-            "open": self.streams.is_open(),
-            "asked": self.streams.asked(),
-            "answered_late": self.streams.answered_late(),
+            "open": made_up.map(MeetingCapture::is_open),
+            "asked": made_up.map(FakeCapture::asked),
+            "answered_late": made_up.map(FakeCapture::answered_late),
             // After `open`: a deadline that closed a stream is counted by the time it reads closed.
-            "expired": self.streams.expired(),
+            "expired": made_up.map(FakeCapture::expired),
             "readings": READER.readings(),
             "dictating": self.dictating.ended_ago(now()) == Some(Duration::ZERO),
         })
@@ -231,10 +349,14 @@ impl Run {
             "hang-up" => super::call::talk(call_app(body), false),
             "say/me" => self.say(Side::Me, body)?,
             "say/them" => self.say(Side::Them, body)?,
-            "lose/me" => self.streams.act(Act::Lose(Side::Me)),
-            "lose/them" => self.streams.act(Act::Lose(Side::Them)),
-            "starts/late" => self.streams.act(Act::Wait),
-            "starts/now" => self.streams.act(Act::Answer),
+            "lose/me" => self.made_up()?.act(Act::Lose(Side::Me)),
+            "lose/them" => self.made_up()?.act(Act::Lose(Side::Them)),
+            "starts/late" => self.made_up()?.act(Act::Wait),
+            "starts/now" => self.made_up()?.act(Act::Answer),
+            "loop/holds" => match self.made_up {
+                None => LOOP.ask()?,
+                Some(_) => return Err(failed("only with macOS's own streams")),
+            },
             "sign/fails" => SIGN_FAILS.store(true, Ordering::Relaxed),
             "sign/shows" => SIGN_FAILS.store(false, Ordering::Relaxed),
             "icon/gone" => icon(app, false)?,
@@ -247,14 +369,22 @@ impl Run {
         Ok(Some(self.state()))
     }
 
+    /// The streams that do as a route says.
+    fn made_up(&self) -> Result<&FakeCapture, Error> {
+        let made_up = self.made_up.as_ref();
+        made_up.ok_or_else(|| failed("the streams are macOS's own"))
+    }
+
     fn say(&self, side: Side, words: &str) -> Result<(), Error> {
+        let streams = self.made_up()?;
         let words = words.trim();
         if words.is_empty() {
             return Err(failed("no words to say"));
         }
-        let value = READER.learn(words);
+        let known = TAUGHT.1.get(words).copied();
+        let value = known.or_else(|| READER.learn(words));
         let value = value.ok_or_else(|| failed("too many phrases"))?;
-        self.streams.act(Act::Says(side, value));
+        streams.act(Act::Says(side, value));
         Ok(())
     }
 }
@@ -267,7 +397,8 @@ impl Run {
 ///   opened; `asked`, how often one was asked for; `answered_late`, how many starts came after
 ///   their meeting had closed; `expired`, how often the streams' deadline closed them because the
 ///   app had not; `readings`, how often a side was read; `dictating`, whether the dictation's
-///   microphone is on. Each `POST` answers the same, 200, once it was carried out.
+///   microphone is on. With macOS's own streams (`real_streams`) the four about the streams are
+///   null, and the routes that move them are refused. Each `POST` answers the same, 200, once it was carried out.
 /// - `POST /rig/meeting/start`: "Start meeting", as the menu's event gives it. Its card comes later.
 /// - `POST /rig/meeting/call`: a call app, by its bundle id in the body or else Zoom, takes the
 ///   microphone and plays sound, on the app's one sensor
@@ -279,6 +410,8 @@ impl Run {
 /// - `POST /rig/meeting/starts/<late|now>`: macOS does not answer the starts from now on; or it
 ///   answers all that wait.
 /// - `POST /rig/meeting/hang-up`: that call app, named as for `call`, lets both go.
+/// - `POST /rig/meeting/loop/holds`: with macOS's own streams only, the recorder's loop stands still
+///   once for 12 s, longer than their own deadline (AC-9).
 /// - `POST /rig/meeting/sign/<fails|shows>`: the red sign cannot be put on the screen; or it can.
 /// - `POST /rig/meeting/icon/<gone|shows>`: the menu-bar icon is taken away; or put back.
 /// - `POST /rig/meeting/reader/<well|fails|no-model>`: how the recognizer does from now on.
@@ -317,25 +450,105 @@ mod tests {
 
     use hyperme_core::call_sense::{AppKey, At};
     use hyperme_core::config::Config;
+    use hyperme_core::config_file::ConfigFile;
     use hyperme_core::lang::Lang;
-    use hyperme_core::meeting::Hearing;
+    use hyperme_core::meeting::{Do, Event, Hearing, Kind, Meeting};
     use hyperme_core::meeting_card::TranscribeCard;
-    use hyperme_core::meeting_recorder::{Recorder, SignSeen};
+    use hyperme_core::meeting_recorder::SignSeen;
     use hyperme_core::meeting_store::{MeetingId, StartedBy};
-    use hyperme_platform::meeting_files::SoundFiles;
-    use hyperme_platform::meeting_loop::{follow, inbox};
-    use hyperme_platform::meeting_store::SqliteMeetingStore;
+    use hyperme_platform::meeting_loop::inbox;
     use hyperme_platform::task_store::SqliteTaskStore;
+    use tauri::Manager;
 
     use super::super::{Scenario, forced};
     use super::*;
+    use crate::meetings::{inbox_of, open_beside};
 
-    fn scenario(meetings: bool) -> forced::Guard {
+    fn parsed(meetings: bool) -> Scenario {
         let text = format!(
             "data_dir = \"/tmp/none\"\nlogs_dir = \"/tmp/none\"\nmeetings = {meetings}\n\
              [speech]\ntranscript = \"\"\n[cleanup]\ntext = \"\"\n"
         );
-        forced::scenario(toml::from_str::<Scenario>(&text).unwrap())
+        toml::from_str(&text).unwrap()
+    }
+
+    fn scenario(meetings: bool) -> forced::Guard {
+        forced::scenario(parsed(meetings))
+    }
+
+    /// #1630: with `meetings` alone the streams are the made-up ones; macOS's own only with the key.
+    #[test]
+    fn the_real_streams_only_when_the_scenario_asks() {
+        let with = |meetings: bool, real: bool| {
+            let mut asked = parsed(meetings);
+            asked.real_streams = real;
+            let _scenario = forced::scenario(asked);
+            real_streams()
+        };
+        assert!(!real_streams(), "with no scenario");
+        assert!(!with(true, false), "without the key");
+        assert!(!with(false, true), "without meetings");
+        assert!(with(true, true));
+    }
+
+    /// A yes to "Transcribe?": there is no other way to a session.
+    fn a_yes() -> Session {
+        let at = At::from_secs;
+        let mut meeting = Meeting::new(Hearing::Words);
+        let Some(Do::Show(card)) = meeting.handle(at(1), Event::Ask { app: None }).pop() else {
+            panic!("a card")
+        };
+        let yes = Event::Yes {
+            card: card.id,
+            kind: Kind::Call,
+        };
+        let consent = meeting
+            .handle(at(2), yes)
+            .into_iter()
+            .find_map(|order| match order {
+                Do::Open(consent) => Some(consent),
+                _ => None,
+            });
+        consent.expect("a consent").into_session()
+    }
+
+    /// #1630: outside a GitHub-hosted Mac nothing is opened, whatever built the streams.
+    #[test]
+    fn a_real_stream_opens_only_on_a_hosted_mac() {
+        let opened = |hosted: Option<fn() -> bool>| {
+            let streams = FakeCapture::default();
+            let mut guarded = OnlyHosted::new(streams.clone());
+            guarded.hosted = hosted.unwrap_or(guarded.hosted);
+            let session = a_yes();
+            guarded.open(&session, Side::Me);
+            guarded.open(&session, Side::Them);
+            (streams.asked(), guarded.is_open())
+        };
+        assert_eq!(opened(Some(|| false)), (0, false));
+        assert_eq!(opened(Some(|| true)), (2, true));
+        // The question the app asks: on a person's Mac no, also where this test runs on a hosted one.
+        let asked = forced::on_a("MacBookPro18,3", || opened(None));
+        assert_eq!(asked, (0, false));
+        let here = super::super::on_this_hosted_runner();
+        assert_eq!(opened(None), if here { (2, true) } else { (0, false) });
+    }
+
+    /// #1630, AC-9: the loop is held once in a run, when asked, and no second time. The streams' deadline
+    /// runs on their keeper's thread (`meeting_capture.rs`), which this does not hold.
+    #[test]
+    fn the_loop_is_held_once() {
+        let hold = LoopHold::new(Duration::from_millis(200));
+        let takes = || {
+            let start = std::time::Instant::now();
+            hold.stand_still();
+            start.elapsed()
+        };
+        assert!(takes() < hold.length, "held with nobody asking");
+        hold.ask().unwrap();
+        assert!(takes() >= hold.length);
+        assert!(takes() < hold.length, "held again");
+        hold.ask().unwrap_err();
+        assert!(takes() < hold.length, "held at a second request");
     }
 
     fn ask(line: &str, body: &str) -> (&'static str, Value) {
@@ -381,7 +594,7 @@ mod tests {
     }
 
     /// Spec 1293, section 9 (row 1b-3): the routes run a meeting on the app's recorder, and none of
-    /// them gives a yes.
+    /// them gives a yes. AC-6 (#1588): the app's own wiring tells the recorder of the hang-up.
     #[test]
     fn the_routes_run_a_meeting() {
         let clock = &crate::rig::clock::MOVING;
@@ -392,23 +605,22 @@ mod tests {
         let sound = dir.join("meetings");
         std::fs::create_dir_all(&sound).unwrap();
         let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
-        let store = SqliteMeetingStore::open(Arc::new(tasks), sound.clone()).unwrap();
-        let store = Arc::new(store);
-        let files = SoundFiles::after_the_last_run(sound, &*store).unwrap();
-        let (news, waiting) = inbox();
-        let dictating = Dictating::default();
-        let streams = capture(dictating.clone(), &news).expect("the made-up streams");
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        app.manage(ConfigFile::new(dir.join("config.toml")));
         let sense = crate::call_sense::make();
         let readings = sense.subscribe();
+        app.manage(sense);
         let in_a_call = || {
             let app = AppKey::Bundle(APP.to_owned());
             let uses = readings.borrow().app(&app).and_then(|a| a.microphone);
             uses.is_some()
         };
-        // As the app does it (`meetings::wiring`).
-        tauri::async_runtime::spawn(follow(sense.subscribe(), news.clone()));
-        let recorder = Recorder::new(Hearing::Nothing, streams, files, store, sense);
-        waiting.start(recorder, dictating, now, |_, _| {}).unwrap();
+        // The app's own wiring: what tells the recorder of a hang-up is in it (#1630).
+        let dictating = Some(Dictating::default());
+        let launch = open_beside(app.handle(), Arc::new(tasks), sound, dictating);
+        launch.expect("the store opened").join().unwrap();
+        let news = inbox_of(app.handle());
         // The reading from before the call is in, as it is in the app long before a yes.
         let ready = (0..100).any(|_| {
             std::thread::sleep(Duration::from_millis(50));
@@ -416,8 +628,9 @@ mod tests {
         });
         assert!(ready, "the recorder has no reading");
 
-        // Without the app there is no menu, and there are never words to say in no body.
-        for route in ["start", "say/me", "icon/gone"] {
+        // Without the app there is no menu, there are never words to say in no body, and the loop is held
+        // beside macOS's own streams only.
+        for route in ["start", "say/me", "icon/gone", "loop/holds"] {
             let line = format!("POST /rig/meeting/{route}");
             assert_eq!(ask(&line, "").0, "503 Service Unavailable");
         }

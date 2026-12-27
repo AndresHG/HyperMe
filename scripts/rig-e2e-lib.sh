@@ -283,6 +283,8 @@ tests="$tests notes_too_long_for_a_service another_service_makes_the_notes"
 tests="$tests notes_say_that_the_second_request_failed"
 # AC-17 (R-21): the app is killed and started again in the middle of it.
 tests="$tests a_question_left_open_is_asked_again"
+# AC-6 and AC-9 (#1630): HyperMe ends inside the 30 seconds after a hang-up, and in the middle of a call.
+tests="$tests killed_inside_the_hold meeting_survives_a_crash"
 # AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
 # last, since its card and its row are nobody else's.
 tests="$tests a_whole_meeting close_on_the_card_is_a_no live_text_is_not_stored no_sign_no_recording"
@@ -10974,6 +10976,10 @@ MEET_AFTER="Nobody told the lighthouse keeper"
 MEET_AFTER_ME="Now I can say it was a dull call"
 MEET_ME_LATER="The kettle belongs to my neighbour"
 MEET_BEFORE="The harbour cat is asleep"
+# What the recognizer knows from the start (rig-e2e.sh, `meeting_phrases`), so also after a crash.
+MEET_KEPT="The ferry sails before breakfast"
+MEET_HELD="The baker keeps a parrot upstairs"
+MEET_HELD_ME="My umbrella has a hole in it"
 MEET_DICTATED="Write to the baker about the bread"
 MEET_DELETED="The blue kettle is broken again"
 MEET_DECISION="Sail out at the start of the week"
@@ -11952,6 +11958,127 @@ a_question_is_asked_again_fault() { # <id>
   if page_has home "Delete this meeting?"; then echo "the page still asks after Keep"; fi
 }
 
+# meet_ended <kill|quit>: ends the app that way and starts it again on the same data. Not in a
+# subshell: the new app's pid and session are this shell's. Fails when it did not end or start.
+meet_ended() {
+  keep_keychain meetings
+  if [ "$1" = quit ]; then
+    # A test copy that is asked to restart quits (restart_quits_a_test_copy).
+    invoke meet_quit app_restart '{}'
+    until_n 15 gone || return 1
+  else
+    kill -9 "$pid"
+  fi
+  wait "$pid" 2> /dev/null
+  pid=""
+  session=""
+  echo 0 > "$work/meet.expired"
+  launch "$work/meetings/scenario.toml"
+}
+
+# AC-6 (R-13): 20 seconds after a hang-up HyperMe is killed, quits, is told to stop, or the Mac is
+# locked. What was said since the hang-up is in no file, row, page or request, and what was said
+# before it is on the page. The recognizer knows all the words also after the start, so those that
+# were kept would be read. The lock is the rig's event; live::sleep_ends_a_meeting has a real one.
+killed_inside_the_hold() {
+  local how id why=""
+  for how in killed quit stopped locked; do
+    rm -f "$work/meet.held"
+    why=$(a_hold_is_open_fault)
+    if [ -z "$why" ]; then
+      id=$(cat "$work/meet.held")
+      case "$how" in
+        killed) meet_ended kill || why="HyperMe did not start again" ;;
+        quit) meet_ended quit || why="HyperMe did not quit and start again" ;;
+        stopped) meet_stop "$id" || why="Stop did not end it: $(rig_get /rig/meeting)" ;;
+        locked)
+          presence locked && until_n 5 meet_closed || why="the lock did not end it: $(rig_get /rig/meeting)"
+          presence unlocked
+          ;;
+      esac
+    fi
+    [ -n "$why" ] || why=$(a_hold_is_gone_fault "$id")
+    if [ -n "$why" ]; then why="$how: $why"; break; fi
+  done
+  meet_report killed_inside_the_hold "$why"
+}
+a_hold_is_open_fault() {
+  local id end words
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_KEPT"
+  meet hang-up > /dev/null
+  end=$SECONDS
+  until_n 3 meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
+  meet_says them "$MEET_HELD"
+  meet_says me "$MEET_HELD_ME"
+  while [ $((SECONDS - end)) -lt 20 ]; do sleep 1; done
+  if ! meet_is '.state == "Closing" and .open' || [ "$(meet_held "$id")" -lt 1 ]; then
+    echo "20 s after the hang-up nothing is recorded apart, so nothing can be seen to go: $(rig_get /rig/meeting)"
+    return
+  fi
+  for words in "$MEET_HELD" "$MEET_HELD_ME"; do
+    if [ "$(meet_sent "$words")" != 0 ]; then echo "'$words' was sent"; return; fi
+  done
+  echo "$id" > "$work/meet.held"
+}
+a_hold_is_gone_fault() { # <id>
+  local id=$1 words
+  meet_is '.open == false and .recording == false and .meeting == null' || { echo "it still records: $(rig_get /rig/meeting)"; return; }
+  if [ "$(meet_held "$id")" != 0 ]; then echo "what was recorded apart is still there"; return; fi
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 20 meet_text_is "Others: $MEET_KEPT" || { echo "the page shows as said: '$(meet_text)'"; return; }
+  until_n 10 meet_steps_over || { echo "its steps do not end"; return; }
+  for words in "$MEET_HELD" "$MEET_HELD_ME"; do
+    if [ -n "$(meet_in_files "$words")" ]; then echo "'$words' is in $(meet_in_files "$words")"; return; fi
+    if [ "$(meet_sent "$words")" != 0 ]; then echo "'$words' was sent"; return; fi
+  done
+}
+
+# AC-9 (R-16): HyperMe is killed in the middle of a call. Started again it records nothing by itself;
+# the meeting is there, closed, with its sound but for the last 5 s at most, and it is read.
+meeting_survives_a_crash() {
+  local why at
+  rm -f "$work/meet.crashed"
+  why=$(a_call_is_recorded_fault)
+  if [ -z "$why" ]; then
+    at=$(date +%s)
+    meet_ended kill || why="HyperMe did not start again"
+  fi
+  if [ -z "$why" ]; then why=$(a_crash_is_survived_fault "$(cat "$work/meet.crashed")" "$at"); fi
+  meet_report meeting_survives_a_crash "$why"
+}
+a_call_is_recorded_fault() {
+  local id
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_KEPT"
+  # Longer ago than what may be lost.
+  sleep 10
+  meet_recording || { echo "it does not record any more: $(rig_get /rig/meeting)"; return; }
+  if [ -n "$(task_db "SELECT ended_ms FROM meeting WHERE id = '$id'")" ]; then echo "it has an end while it is recorded"; return; fi
+  echo "$id" > "$work/meet.crashed"
+}
+a_crash_is_survived_fault() { # <id> <second it was killed in>
+  local id=$1 at=$2 ended started sound
+  meet_is '.open == false and .recording == false and .asked == 0 and .meeting == null' \
+    || { echo "it records by itself after the start: $(rig_get /rig/meeting)"; return; }
+  # shellcheck disable=SC2016 # eval expands it at each look
+  until_n 15 eval 'is_number "$(task_db "SELECT ended_ms FROM meeting WHERE id = '"'$id'"'")"' || { echo "it was not closed"; return; }
+  started=$(task_db "SELECT started_ms FROM meeting WHERE id = '$id'")
+  ended=$(task_db "SELECT ended_ms FROM meeting WHERE id = '$id'")
+  if [ $((at * 1000 - ended)) -gt 5000 ]; then echo "its last $((at * 1000 - ended)) ms are lost"; return; fi
+  # Both sides, 16 000 samples of 2 bytes a second, each up to 5 s short of the end.
+  sound=$(meet_bytes "$id")
+  if ! is_number "$sound" || [ "$sound" -lt $(((ended - started - 5000) * 64)) ]; then
+    echo "there are ${sound:-no} bytes of sound for $((ended - started)) ms of call"
+    return
+  fi
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 20 meet_text_is "Others: $MEET_KEPT" || { echo "the page shows as said: '$(meet_text)'"; return; }
+  until_n 10 meet_steps_over && [ "$(meet_step "$id" read)" = "done" ] || echo "its steps did not run: reading is '$(meet_step "$id" read)'"
+}
+
 # AC-2, AC-5 (R-5, R-7, R-8, R-25): a whole meeting as its user has it. "Start meeting" is pressed in
 # the menu-bar menu; the card says its words, and until Transcribe is pressed there is no stream, no
 # meeting, no sound and nothing red. Then the sign is on the screen, red, with a time that goes on,
@@ -12330,6 +12457,7 @@ start_of() {
     meeting_needs_a_yes | meeting_is_read_after | meeting_sound_never_leaves) echo meetings ;;
     meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
     a_deleted_meeting_is_neither_read_nor_sent | a_question_left_open_is_asked_again) echo meetings ;;
+    killed_inside_the_hold | meeting_survives_a_crash) echo meetings ;;
     a_call_still_running_is_asked_again | transcribe_card_by_itself | meeting_todos_wait_apart) echo meetings ;;
     a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
     old_meeting_sound_goes_and_a_failure_is_said | live_text_is_not_stored) echo meetings ;;

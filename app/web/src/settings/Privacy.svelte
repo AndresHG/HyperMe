@@ -64,13 +64,20 @@
     Audio and text go only to the providers listed here, under your keys. Connected accounts follow the rules at the bottom of this page. There is no
     telemetry. A dictation's audio stays on this Mac so a dropped connection never loses it.
   </p>
-  <div data-words="providers speech cleanup fallback where audio text goes privacy">
+  <div data-words="providers speech cleanup fallback where audio text goes privacy meetings notes">
     {#each s.view?.destinations ?? [] as d (d.role + d.name + d.fallback_for)}
       <div class="row">
         <div class="what">{d.name}{d.fallback_for ? ' (fallback)' : ''}<small>{when(d)} · {d.model}</small></div>
         <span class="faint">{what(d)}</span>
       </div>
     {/each}
+    <!-- Named by the rule a new meeting follows (#1578; spec 1293, R-27). -->
+    {#if s.meetings?.notes_go_to}
+      <div class="row" id="privacy-meetings">
+        <div class="what">{s.meetings.notes_go_to}<small>Meeting notes</small></div>
+        <span class="faint">If a service writes a meeting's notes, it gets the meeting's text, never its sound.</span>
+      </div>
+    {/if}
   </div>
   <div class="row" data-words="history dictation audio keep">
     <div class="what">Dictation history<small>Keeps each dictation's audio and text on this Mac.</small></div>

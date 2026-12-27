@@ -50,7 +50,7 @@ fn capture(dictating: Dictating, news: &Inbox) -> Option<Capture> {
     })
 }
 
-/// A rig build never opens the real ones, whatever its scenario says.
+/// A rig build opens the real ones only on a GitHub-hosted Mac, when its scenario asks (#1630).
 #[cfg(feature = "rig")]
 use crate::rig::meeting::capture;
 
@@ -133,6 +133,16 @@ fn open<R: Runtime>(
     tasks: Arc<SqliteTaskStore>,
     sound: PathBuf,
 ) -> Option<JoinHandle<()>> {
+    open_beside(app, tasks, sound, dictating())
+}
+
+/// [`open`] beside these dictations; with `None` nothing records.
+pub(crate) fn open_beside<R: Runtime>(
+    app: &AppHandle<R>,
+    tasks: Arc<SqliteTaskStore>,
+    sound: PathBuf,
+    dictating: Option<Dictating>,
+) -> Option<JoinHandle<()>> {
     let store = match SqliteMeetingStore::open(tasks, sound.clone()) {
         Ok(store) => Arc::new(store),
         Err(e) => {
@@ -155,7 +165,7 @@ fn open<R: Runtime>(
     let steps = Arc::new(Steps::new(store.clone(), Arc::new(reader()), host));
     let (inbox, waiting) = meeting_loop::inbox();
     // With nothing that records, the inbox has no other end from here on.
-    let recording = dictating().and_then(|dictating| {
+    let recording = dictating.and_then(|dictating| {
         let capture = capture(dictating.clone(), &inbox)?;
         Some((inbox.clone(), waiting, capture, dictating))
     });
