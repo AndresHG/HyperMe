@@ -5,7 +5,9 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use hyperme_core::agent::access;
 use hyperme_core::agent::calendar::{Account, Calendar, Seen, read_of};
+use hyperme_core::agent::label::Mark;
 use hyperme_core::agent::request::{Reply, Request, work_it_out};
 use hyperme_core::chat::AnswerOutcome;
 use hyperme_core::config::{AgentModel, Config, Task};
@@ -20,6 +22,7 @@ use hyperme_providers::mcp::McpCaller;
 use tauri::AppHandle;
 
 use crate::chats::{Pending, Setup, Threads, TurnKept, earlier_or_asking, setup, thread_message};
+use crate::his_words::HisWords;
 use crate::runtime::{with_history, with_history_mut};
 
 /// A follow-up in the agent's thread with the switch off, or no fit model: nothing is sent, to
@@ -27,10 +30,10 @@ use crate::runtime::{with_history, with_history_mut};
 pub(crate) const OFF: &str =
     "Hyper cannot go on with this chat: working things out is off, or has no model";
 
-/// A follow-up in a thread that read an account whose calendar is not on any more, or that is not
-/// known: what it holds could go to another account (R-19).
-const ANOTHER_ACCOUNT: &str =
-    "Hyper cannot go on with this chat: it read a calendar that is not on now";
+/// A follow-up in a thread that read an account whose calendar is not on any more, that was signed in
+/// again since, or that is not known: what it holds could go to another account (R-19).
+const ANOTHER_ACCOUNT: &str = "Hyper cannot go on with this chat: a calendar it read is not on now, \
+or was signed in again";
 
 /// What a request runs with.
 struct Ready {
@@ -38,6 +41,35 @@ struct Ready {
     prices: TokenPrices,
     connector: Connector,
     accounts: Vec<Account<McpCaller>>,
+}
+
+/// The chat a request is answered in, as it is stored.
+struct Kept<'a> {
+    app: &'a AppHandle,
+    thread: i64,
+}
+
+impl access::Thread for Kept<'_> {
+    fn mark(&self) -> Result<Mark, String> {
+        with_history(self.app, |h| h.mark(self.thread))
+    }
+
+    fn left(&self) -> Result<access::Stored, String> {
+        with_history(self.app, |h| {
+            Ok(access::Stored {
+                words: h.words_left(self.thread)?,
+                questions: h.questions(self.thread)?,
+            })
+        })
+    }
+
+    fn reserve(&self, saw: &[String], new: &[String]) -> Result<bool, String> {
+        with_history_mut(self.app, |h| h.reserve_words(self.thread, saw, new))
+    }
+
+    fn read_from(&self, source: &str) -> Result<(), String> {
+        with_history_mut(self.app, |h| h.read_from(self.thread, source))
+    }
 }
 
 /// The agent's model as `config` stands, or why nothing may be asked of it.
@@ -76,7 +108,7 @@ pub(crate) async fn answer(
     app: &AppHandle,
     thread: Option<i64>,
     except: Option<i64>,
-    question: &str,
+    question: HisWords<'_>,
     from: Option<DictationId>,
     on_thread: impl FnOnce(TurnKept),
     on_text: impl FnMut(&str) + Send,
@@ -89,7 +121,7 @@ pub(crate) async fn answer(
         Some(id) => earlier_or_asking(with_history(app, |h| h.turns(id))?, except),
         None => Vec::new(),
     };
-    let (thread, turn) = Threads::ask(app, thread, question, from)?;
+    let (thread, turn) = Threads::ask(app, thread, question.as_str(), from)?;
     if is_new && let Err(why) = with_history_mut(app, |h| h.mark_agent(thread)) {
         let _ = app.failed(turn, "The chat could not be kept");
         return Err(why);
@@ -141,30 +173,36 @@ pub(crate) async fn answer(
         let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
         (*on_text)(&format!("{line}\n"));
     };
-    let keep = |account: &str| with_history_mut(app, |h| h.read_from(thread, account));
     let reply = match read_of(&connector) {
         None => Reply::Failed(Error {
             kind: ErrorKind::Other,
             message: "This calendar cannot be read".to_owned(),
         }),
-        Some((pull, _)) => {
+        Some((pull, tool)) => {
             let calendar = Calendar {
                 pull,
+                tool,
                 accounts,
                 now: MacClock.now(),
                 zone: &MacClock,
-                keep: &keep,
                 step: &step,
                 seen: Seen::default(),
             };
             let request = Request {
-                text: question,
+                text: question.as_str(),
                 earlier: &earlier,
                 context: &setup.context,
             };
-            work_it_out(&setup.model, prices, &connector, &calendar, &request)
-                .instrument(span.clone())
-                .await
+            work_it_out(
+                &setup.model,
+                prices,
+                &connector,
+                &calendar,
+                &Kept { app, thread },
+                &request,
+            )
+            .instrument(span.clone())
+            .await
         }
     };
     pending.settled = true;

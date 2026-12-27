@@ -1046,13 +1046,17 @@ async fn seeder_google<'a>(
     Ok(google)
 }
 
-/// The exact subject of `check`'s draft and summary of its event: the seeder removes an item
-/// only when its title is exactly this.
+/// The exact subject of `check`'s draft: the seeder removes it only when its title is exactly this.
 fn check_title() -> String {
     format!("{MARK}: {CHECK_WORDS}")
 }
 
-/// The words of [`check_title`] the calendar is searched for.
+/// The exact summary of `check`'s event, by the same rule: with a name to look for without its accent.
+fn event_title() -> String {
+    format!("{} Lucía", check_title())
+}
+
+/// The words of [`event_title`] the calendar is searched for.
 const CHECK_WORDS: &str = "connector check";
 
 /// The calendar in UTC, for the check's own pulls.
@@ -1345,7 +1349,7 @@ async fn run_check(
     let end = format!("{tomorrow}T12:15:00");
     let arguments = json!({
         "calendarId": "primary",
-        "summary": check_title(),
+        "summary": event_title(),
         "startTime": start,
         "endTime": end,
         "notificationLevel": "NONE",
@@ -1386,11 +1390,25 @@ async fn run_check(
                 found = wait < 8;
             }
         }
+        // No failure when it does not: a fact of Google's search, for how the agent spells a name.
+        let words = Some("lucia");
+        let plain = sync::search_events(
+            &calendar,
+            account,
+            events,
+            words,
+            (tomorrow, end),
+            now,
+            &Utc,
+        )
+        .await
+        .is_ok_and(|list| list.events.iter().any(|f| f.event.id == id));
         step(&mut out, "event found by its words, in both orders", found);
+        out.yes_no("event with \"Lucía\" found by \"lucia\"", plain);
         let marked = seeder
             .event_summary(id)
             .await
-            .is_ok_and(|summary| summary == check_title());
+            .is_ok_and(|summary| summary == event_title());
         step(
             &mut out,
             "event found with its exact title (seeder's grant)",
@@ -2325,14 +2343,15 @@ exit 0
                 &google::create_draft("draft-check-1").to_string(),
             );
             let title = check_title();
-            calendar.set_answer(&google::list_events(&[("event-check-1", &title)]).to_string());
+            let event = event_title();
+            calendar.set_answer(&google::list_events(&[("event-check-1", &event)]).to_string());
             calendar.answer_tool(
                 "create_event",
-                &google::create_event("event-check-1", &title).to_string(),
+                &google::create_event("event-check-1", &event).to_string(),
             );
             rig.google.add_draft("draft-check-1", &title);
             rig.google
-                .add_event_with_id("event-check-1", json!({ "summary": title }));
+                .add_event_with_id("event-check-1", json!({ "summary": event }));
             let endpoints = Endpoints {
                 auth_url: rig.oauth.auth_url(),
                 token_url: rig.oauth.token_url(),
@@ -2441,6 +2460,7 @@ exit 0
             "event made: yes",
             "event found by the calendar pull: yes",
             "event found by its words, in both orders: yes",
+            "event with \"Lucía\" found by \"lucia\": yes",
             "event found with its exact title (seeder's grant): yes",
             "event removed (seeder's grant): yes",
             "answers compared with the committed shapes: 4",
@@ -2477,6 +2497,7 @@ exit 0
                 "create_event",
                 "list_events",
                 "list_events",
+                "list_events",
                 "list_events"
             ]
         );
@@ -2490,6 +2511,8 @@ exit 0
         assert_eq!(asked[2], (Value::Null, Value::Null));
         assert_eq!(asked[3], (json!(CHECK_WORDS), json!("startTimeDesc")));
         assert_eq!(asked[4], (json!(CHECK_WORDS), json!("startTime")));
+        assert_eq!(asked[5].0, "lucia");
+        assert!(rig.calendar.arguments()[1]["summary"] == event_title());
         let connector = google_connector(&rig.endpoints).unwrap();
         let mail = pull_into(&connector, "mail").unwrap();
         let pulled = &rig.gmail.arguments()[0];

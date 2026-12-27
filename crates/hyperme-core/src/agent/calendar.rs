@@ -7,12 +7,12 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use time::{Date, OffsetDateTime, PrimitiveDateTime, UtcDateTime};
 
-use super::access::READ_LIMIT;
+use super::access::{Cleared, Piece, READ_LIMIT, Source};
 use super::label::Used;
-use crate::chat::ToolRunner;
 use crate::commands::event::{open_link, past_or_coming_text, start_text};
 use crate::commands::tools::Tool;
 use crate::registry::{Connector, Pull};
@@ -32,28 +32,45 @@ const AROUND: usize = 600;
 /// The longest title kept and sent, so one never takes the place of the events after it.
 const TITLE_LIMIT: usize = 200;
 
+/// The periods the model may choose, each with the days it starts before today and the days it ends
+/// after it; `None`: it ends now. A choice of ours costs no word in the check (R-19); a date is one.
+const PERIODS: [(&str, i64, Option<i64>); 9] = [
+    ("today", 0, Some(0)),
+    ("past_week", 7, None),
+    ("next_week", 0, Some(7)),
+    ("past_month", 31, None),
+    ("next_month", 0, Some(31)),
+    ("past_3_months", 92, None),
+    ("next_3_months", 0, Some(92)),
+    ("past_2_years", 731, None),
+    ("next_year", 0, Some(366)),
+];
+
 /// The calendar pull of `connector`, and the read the model is offered over its tool.
 pub fn read_of(connector: &Connector) -> Option<(&Pull, Tool)> {
     let pull = connector.pulls.iter().find(|p| p.into == "events")?;
     let day = |what: &str, pattern: &str| json!({"type": "string", "pattern": pattern, "description": what});
+    let periods = PERIODS.map(|(name, ..)| name);
     let tool = Tool::read_over(
         &connector.id,
         &pull.tool,
         READ_CALENDAR,
         "The user's calendar: the events of a range of days, with their titles and times. With \
 words, only the events that hold every one of them in their title, description, place or \
-guests. An invitation the user declined is left out. For the last time something happened, give \
-words, start about two years back and end now; the newest comes first.",
+guests. An invitation the user declined is left out. Give a period, or from and to only for days \
+the user names. For the last time something happened, give words and past_2_years; the newest comes \
+first.",
         json!({
             "type": "object",
             "properties": {
                 "words": {"type": "string", "minLength": 1, "maxLength": 100,
                     "description": "The fewest words that find it, such as a person's name. Leave it out for every event of the days."},
+                "period": {"type": "string", "enum": periods,
+                    "description": "The days, counted from today, which is in all of them."},
                 "from": day("The first day, as YYYY-MM-DD.", r"^\d{4}-\d{2}-\d{2}$"),
-                "to": day("The last day, included, as YYYY-MM-DD, or \"now\" for events that have started already.",
+                "to": day("The last day, included, as YYYY-MM-DD, or \"now\" for events that have started already. Leave it out for one day.",
                     r"^(now|\d{4}-\d{2}-\d{2})$"),
             },
-            "required": ["from", "to"],
             "additionalProperties": false,
         }),
     )?;
@@ -71,15 +88,14 @@ pub struct Account<C> {
     pub caller: Option<C>,
 }
 
-/// The runner of [`READ_CALENDAR`] for one request, and what its reads found.
+/// The calendar as a [`Source`] for one request, and what its reads found.
 pub struct Calendar<'a, C> {
+    /// Both from [`read_of`].
     pub pull: &'a Pull,
+    pub tool: Tool,
     pub accounts: Vec<Account<C>>,
     pub now: UtcDateTime,
     pub zone: &'a (dyn Zone + Sync),
-    /// Stores, before an account's first read, that the thread holds something of it (R-22).
-    /// What cannot be stored is not read.
-    pub keep: &'a (dyn Fn(&str) -> Result<(), String> + Sync),
     /// Hears each step as it starts, with the exact words searched for (R-21).
     pub step: &'a (dyn Fn(&str) + Sync),
     pub seen: Seen,
@@ -125,7 +141,9 @@ struct Unread {
 impl Unread {
     /// Whether an answer to `asked` holds all that this read asked for.
     fn covered(&self, asked: &Asked) -> bool {
-        self.words == asked.words && asked.from <= self.from && self.to <= asked.to
+        let words = |words: &Option<String>| words.as_deref().map(str::to_lowercase);
+        // The check may have written the same words in small letters.
+        words(&self.words) == words(&asked.words) && asked.from <= self.from && self.to <= asked.to
     }
 }
 
@@ -239,20 +257,43 @@ struct Asked {
 }
 
 impl<C: ToolCaller + Sync> Calendar<'_, C> {
-    fn asked(&self, arguments: &Value) -> Result<Asked, String> {
-        let day = |name: &str| {
-            let text = arguments[name].as_str().unwrap_or_default();
-            sync::day_of(text).ok_or_else(|| format!("{name} is not a day that exists"))
+    fn asked(&self, arguments: &Value) -> Result<Asked, &'static str> {
+        let day = |name: &str| sync::day_of(arguments[name].as_str().unwrap_or_default());
+        let now = self.now.to_offset(self.zone.offset_at(self.now));
+        let given = |name: &str| !arguments[name].is_null();
+        // The check may write it as he did (R-19).
+        let is_now = |to: &str| to.eq_ignore_ascii_case("now");
+        let period = PERIODS.iter().find(|p| arguments["period"] == p.0);
+        // `None` ends now.
+        let (from, last) = match period {
+            Some(_) if given("from") || given("to") => {
+                return Err("give a period, or from and to, not both");
+            }
+            Some((_, before, after)) => {
+                let days = time::Duration::days;
+                let last = after.map(|after| now.date() + days(after));
+                (now.date() - days(*before), last)
+            }
+            None if !given("from") => return Err("give a period, or from"),
+            None => {
+                let from = day("from").ok_or("from is not a day that exists")?;
+                let last = match given("to") {
+                    false => Some(from),
+                    true if arguments["to"].as_str().is_some_and(is_now) => None,
+                    true => Some(day("to").ok_or("to is not a day that exists")?),
+                };
+                (from, last)
+            }
         };
-        let from = day("from")?;
-        let to = if arguments["to"] == "now" {
-            self.now.to_offset(self.zone.offset_at(self.now))
-        } else {
-            let after = day("to")?.next_day().ok_or("to is too far away")?;
-            sync::local_midnight(after, self.zone)
+        let to = match last {
+            None => now,
+            Some(last) => {
+                let after = last.next_day().ok_or("to is too far away")?;
+                sync::local_midnight(after, self.zone)
+            }
         };
         if sync::local_midnight(from, self.zone) >= to {
-            return Err("from is after to".to_owned());
+            return Err("from is after to");
         }
         let words = arguments["words"].as_str().map(one_line);
         Ok(Asked {
@@ -323,9 +364,9 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
     }
 
     /// The list for the model, each event with its mark, and whether it is all of them.
-    fn list(&self, events: &[FoundEvent]) -> (String, bool) {
+    fn list(&self, events: &[FoundEvent]) -> (Vec<Piece>, bool) {
         let mut found = self.seen.found();
-        let (mut list, mut length) = (String::new(), 0);
+        let (mut list, mut length) = (Vec::new(), 0);
         for event in events {
             let (when, starts) = self.shown_when(event);
             let item = Used {
@@ -351,43 +392,58 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
             if length > READ_LIMIT - AROUND {
                 return (list, false);
             }
+            list.push(Piece::Read {
+                source: item.source.clone(),
+                text: line,
+                // The model gets the mark, never an id of the calendar's.
+                ids: Vec::new(),
+            });
             if known.is_none() {
                 found.items.push(item);
             }
-            list.push_str(&line);
         }
         (list, true)
     }
-}
 
-impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
-    async fn run(&self, _: &str, arguments: &Value) -> Result<String, String> {
-        let asked = self.asked(arguments)?;
-        for account in &self.accounts {
-            (self.keep)(&account.id)
-                .map_err(|_| "the read could not be noted, so it did not run".to_owned())?;
+    async fn look(&self, places: Vec<Cleared>) -> Result<Vec<Piece>, &'static str> {
+        const NONE: &str = "no calendar could be read";
+        let mut reads: Vec<(&Account<C>, Asked)> = Vec::with_capacity(places.len());
+        for place in &places {
+            if let Some(account) = self.accounts.iter().find(|a| a.id == place.source()) {
+                reads.push((account, self.asked(place.arguments())?));
+            }
         }
-        (self.step)(&match &asked.words {
-            Some(words) => format!("Looking at your calendar: {words}"),
-            None => "Looking at your calendar".to_owned(),
-        });
+        // The days are the same in every account; the words may be spelled in another way.
+        let days = reads.first().map(|(_, asked)| (asked.from, asked.to));
+        let (from, to) = days.ok_or(NONE)?;
+        let mut shown: Vec<String> = Vec::new();
+        for (_, asked) in &reads {
+            let words = asked.words.as_deref().unwrap_or_default().to_lowercase();
+            if !shown.contains(&words) {
+                (self.step)(&match &asked.words {
+                    Some(words) => format!("Looking at your calendar: {words}"),
+                    None => "Looking at your calendar".to_owned(),
+                });
+                shown.push(words);
+            }
+        }
         // Unread until it answers: a read dropped at the request's limit is named too (R-14).
-        let unread = self.accounts.iter().map(|account| Unread {
+        let unread = reads.iter().map(|(account, asked)| Unread {
             account: account.label.clone(),
             words: asked.words.clone(),
             from: asked.from,
             to: asked.to,
         });
         self.seen.found().unread.extend(unread);
-        let mut searches = Vec::with_capacity(self.accounts.len());
-        for account in &self.accounts {
-            searches.push(self.search(account, &asked));
+        let mut searches = Vec::with_capacity(reads.len());
+        for (account, asked) in &reads {
+            searches.push(self.search(account, asked));
         }
         let results = futures_util::future::join_all(searches).await;
 
         let (mut events, mut whole, mut failed) = (Vec::new(), true, 0);
         let mut unreadable = 0;
-        for (account, result) in self.accounts.iter().zip(results) {
+        for ((account, asked), result) in reads.iter().zip(results) {
             match result {
                 Ok(found) => {
                     whole &= found.whole;
@@ -397,7 +453,7 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
                     seen.answered = true;
                     seen.unreadable |= found.unreadable > 0;
                     seen.unread
-                        .retain(|u| u.account != account.label || !u.covered(&asked));
+                        .retain(|u| u.account != account.label || !u.covered(asked));
                 }
                 Err(error) => {
                     failed += 1;
@@ -407,44 +463,61 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
                 }
             }
         }
-        if failed == self.accounts.len() {
-            return Err("no calendar could be read".to_owned());
+        if failed == reads.len() {
+            return Err(NONE);
         }
         // As each account was asked, so a list too long to send loses the same end.
-        let from = sync::local_midnight(asked.from, self.zone);
+        let from = sync::local_midnight(from, self.zone);
         events.sort_by_key(|e: &FoundEvent| e.event.start);
-        if sync::newest_first(from, asked.to, self.now) {
+        if sync::newest_first(from, to, self.now) {
             events.reverse();
         }
         let (list, all) = self.list(&events);
         whole &= all;
         tracing::info!(
-            accounts = self.accounts.len(),
+            accounts = reads.len(),
             failed,
             events = events.len(),
             whole,
             "the agent read the calendar"
         );
-        let mut text = match (events.is_empty(), &asked.words) {
-            (true, _) => {
-                "No event found. Only the main calendar of each account was searched.\n".to_owned()
+        let searched = reads.iter().any(|(_, asked)| asked.words.is_some());
+        let mut pieces = vec![Piece::Ours(match (events.is_empty(), searched) {
+            (true, _) => "No event found. Only the main calendar of each account was searched.\n",
+            (false, false) => "Events:\n",
+            (false, true) => {
+                "Events with those words in their title, description, place or guests (which one \
+                 is not said):\n"
             }
-            (false, None) => "Events:\n".to_owned(),
-            (false, Some(_)) => "Events with those words in their title, description, place or \
-guests (which one is not said):\n"
-                .to_owned(),
-        };
-        text.push_str(&list);
+        })];
+        pieces.extend(list);
         if !whole {
             self.seen.found().part = true;
-            text.push_str("There are more events than these.\n");
+            pieces.push(Piece::Ours("There are more events than these.\n"));
         }
         if unreadable > 0 {
-            text.push_str("Some events could not be read.\n");
+            pieces.push(Piece::Ours("Some events could not be read.\n"));
         }
         if failed > 0 {
-            text.push_str("Another calendar of the user's could not be read.\n");
+            pieces.push(Piece::Ours(
+                "Another calendar of the user's could not be read.\n",
+            ));
         }
-        Ok(text)
+        Ok(pieces)
+    }
+}
+
+impl<C: ToolCaller + Sync> Source for Calendar<'_, C> {
+    fn tool(&self) -> &Tool {
+        &self.tool
+    }
+
+    fn goes_to(&self, arguments: &Value) -> Result<Vec<String>, &'static str> {
+        self.asked(arguments)?;
+        Ok(self.accounts.iter().map(|a| a.id.clone()).collect())
+    }
+
+    fn read(&self, places: Vec<Cleared>) -> BoxFuture<'_, Result<Vec<Piece>, &'static str>> {
+        Box::pin(self.look(places))
     }
 }

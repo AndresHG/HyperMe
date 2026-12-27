@@ -36,7 +36,7 @@ taking requests a command would have done at once.
 - **Web:** "puede consultar la web pero nunca debe enviar datos a una web, solamente hacer consultas … si hay que hacer
   algún formulario o alguna cosa complicada, eso debería ser un flag para reenviar a Claude Code". This is not leave to
   mix private things and the web.
-- **Model:** open. He named Sonnet by API "o algún modelo un poco más robusto".
+- **Model:** he named Sonnet by API "o algún modelo un poco más robusto". Decided on 25 December 2026: Claude Sonnet 5.6 on the user's own Anthropic key, named in config, never in code. It runs only once it is marked as fit (R-45); what that takes is in [tasks.md](tasks.md), slice 6.
 
 ### His answers of the same day
 
@@ -48,6 +48,7 @@ Given to the coordinator, who passed them on. They answer the questions of the n
 - **Q-1, stages A and B of the model test, at most 15 USD:** yes, on the understanding that it is paid "principalmente con los créditos de
   Anthropic", which he asked to have confirmed. The split is in the note, 6.3, each maker on its own API (R-51); the part paid to others waits for his word. He starts the run.
 - **Q-7, meeting notes:** not asked yet. May Hyper read the notes of his meetings to answer him? It would send what other people said to the agent's model. Until he says yes it does not read them, nor through a connector he adds that serves meeting notes (slice 8b).
+- **25 December 2026, passed on by the coordinator:** the words of his earlier messages in a chat count as his (R-19): "sí estoy de acuerdo". When Gmail asks for permission to open a mail, Hyper says where to give it: yes, for now (R-15). A chat that has read one account alone may search it again without spending words: "Sí, que siga" (R-19).
 - **Q-2, cost and time of a request:** not decided. He decides with the test's results; 5 cents and 12 s are marks of the test and nothing more.
 
 **Told with the plan before his go-ahead, as the coordinator passed it on:** no web search comes from a request that read any of his things (Q-3).
@@ -138,7 +139,7 @@ its source and its label.
   never runs.
 - **R-12.** Text of a round that also asks for a tool or a change is never shown, so no "Added it" shows before Enter (#868).
 - **R-13.** Esc, or closing the card, stops the request: nothing new starts and a late answer is dropped.
-- **R-14.** A read that returns part of a list says so, and so does an answer built on it.
+- **R-14.** A read that returns part of a list, a thread or a message says so, and so does an answer built on it.
 - **R-15.** When a service asks for approval of a read (Gmail can, spec 166), the read counts as failed and the answer says so and where to approve it.
   Later ([#1358](https://github.com/AndresHG/hyperme/issues/1358)): its card shows one at a time, the clock waits, and that Enter approves the read and nothing else.
 
@@ -152,19 +153,20 @@ its source and its label.
 - **R-18.** What it reads goes to the model provider set for the agent, for this request and its follow-ups, and to nobody else, except as R-19 says.
   A log line holds tool names, counts, times and codes.
 - **R-19.** A read's arguments also leave the Mac. Once a request holds text from one source, the arguments of a read on another source pass
-  one check, in code. Words he said in this request pass, each as often as he said it, since repeating them could spell anything, and not when they complete an address that was read. Of the rest: no 20 characters copied from what was read, no address, phone or key found in it,
+  one check, in code. Words he wrote in this chat pass (his "sí estoy de acuerdo", 25 December 2026), never those of an answer. In one search the free words all come from one message of his, the one that leaves the fewest to pay, each as often as he said it there, since repeating them could spell anything; a word of any other message costs, as the model's do. While all the text the model has came from one account, its earlier answers included, a read of that same account is not checked, as in a first answer (his "Sí, que siga", 25 December 2026). The chat keeps the accounts that returned text, so with two accounts in use this holds for the one that answered; one that was empty or failed gave nothing, and a chat for which it is not known stays so. Once text of another source was read, everything costs in every account. After a new sign-in to an account it read, the chat reads nothing more. They do not pass when they complete an address or a phone number that was read, unless it stands whole in one message of his or all its parts stand in the message being answered ("Did Marco from acme.com write?"; a default he can veto). Parts are never gathered from several messages; HyperMe then asks him to write it whole. Once another source was read, a word of one letter or figure always costs, his or not. A known limit: with a long text or a list of words he pasted, a search can carry to his other Google account what was read in the first, an address or a password too, with no total for a chat; nobody else receives it. He is asked whether he accepts it before the switch opens on his real accounts. Before another kind of place can receive a search (slices 8, 8b and 11), a cap on such searches for each chat must exist. A known limit: what he typed, dictated or pasted is stored alike, so a text he pasted counts as his words too, and so does one dictated and cleaned, or edited by voice, in the box he sends it from (a default he can veto). Of the rest: no 20 characters copied from what was read (his free words included, unless one message of his holds them all), in one call or put together from calls that each added a word. A limit: a passage in several searches gets out when at most three of its words are paid and the others are free in each; when all are free ("safe is", then "under the blue stone"), only the order of his own words is told. No address, phone or key found in it,
   and **at most three other words in the whole request**, so a reworded sentence cannot pass either. Not counted: values our code or his settings fill in
   (a repository, a page size), a choice from the tool's own fixed list, and an id that same source returned. Everything else the model writes counts, numbers and dates too. The step shows the exact words. A connector the user added gets no call at all after a read of another source. A read that stays on the Mac
-  (to-dos, knowledge base) is not checked, but its text counts as read. The check is the comparison inside the deep runs' `Seen` (spec 507 R-14c),
+  (to-dos, knowledge base) is not checked, but its text counts as read. All to-dos are one source, wherever they come from. The three words are for the whole conversation, Regenerate included. They are reserved before the read is sent; a number that is missing counts as spent.
+  A read for several accounts goes to each one whose own check passes, and the others are named. The check is the comparison inside the deep runs' `Seen` (spec 507 R-14c),
   taken out so both share it, with what differs as options; the deep runs keep their behaviour, and its rule about waiting calls stays there.
 - **R-20.** Text from outside is fenced as data (`sync::Fence`) and cut to 16,000 characters for each read. A request makes at most 10 reads, so that
   its prompt stays under 100,000 tokens, where a model may cost more; the rest go back to the model as not run.
 - **R-21.** The card shows each step by name as it starts ("Looking at your calendar", "Searching mail: Lucía"). The answer
-  lists what it used, each opening the item.
+  lists what it used, each opening the item; a to-do opens Home on To-do (a default he can veto).
 - **R-22.** The answer lives in a Chat thread marked as the agent's. Its follow-ups and Regenerate use the agent's model; Switch
-  model is not offered there. The mark and the label are stored with the thread before the first read, and each source before its own first read. An earlier answer counts as
-  text from every source stored, so none of them excuses it; a thread with none stored counts as private and from an unknown source. A thread that read mail is kept 14 days, like
-  the ones tied to a mail today.
+  model is not offered there. The mark and the label are stored with the thread before the first read, and each source before its own first read. Earlier answers count as
+  text of the source that gave text in the chat when it is one, and of an unknown one when they are several or not known (R-19); a thread with none stored counts as private and from an unknown source.
+  A thread is kept 14 days from its first search or reading of mail, or the first to-do that came from a mail.
 
 ### His things and the web
 
@@ -288,16 +290,19 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 - **AC-14.** "When did I last meet Lucía Prado?" spoken and typed, is answered from the stand-in calendar, showing the step, the date and the source; so it is when the event is on the second page of the list. A general question spoken the same way is still answered in Chat, also when the router fails or reads it as dictation. (R-2a, R-14, R-16, R-21)
   [check: e2e::agent_answers_from_calendar] A second question takes the card, and the first answer ends in Chat. (R-2) [check: e2e::agent_first_answer_kept_when_replaced]
+- **AC-14a.** "What did Lucía Prado say about the delivery?" is answered from the stand-in's mail, and "what do I have overdue?" from his to-dos, each with its step and source. (R-14, R-16, R-21) [check: e2e::agent_answers_from_mail] [check: e2e::agent_answers_from_todos]
 - **AC-15.** An answer with an image and a link written by the model draws neither, and the content policy stays closed to other hosts. (R-30)
   [check: pages::agent_answer_is_plain, tauri_conf::csp_is_closed]
 - **AC-16.** Only the agent's provider gets what was read, in the request, a follow-up and Regenerate; the log holds none of it. (R-18, R-22)
   [check: e2e::agent_data_path]
-- **AC-17.** After a restart, a follow-up on a thread that read a mail still passes the check before a ticket search and still has no web; an old thread counts as private. (R-19, R-22, R-25) [check: e2e::agent_label_survives]
+- **AC-17.** After a restart, a follow-up on a thread that read a mail still passes the check before a ticket search and still has no web; an old thread counts as private. Proved with a second account in slice 6, with tickets in slice 8, and the web in slice 11. (R-19, R-22, R-25) [check: e2e::agent_label_survives]
+- **AC-17a.** With two accounts on, after an answer with text from one alone, a follow-up may search that one for what it said and sends the other none of it past the three words; after a new sign-in, an answer still being written reads nothing more; after another source was read, a word of one letter costs, his or not. (R-19, R-22)
+  [check: e2e::agent_two_accounts] [check: agent_access::with_two_accounts_his_yes_holds_for_the_one_that_answered] [check: chats::a_read_after_a_new_sign_in_is_refused] [check: agent_access::one_letter_or_figure_always_costs] [check: agent_access::an_unknown_chat_stays_unknown]
 - **AC-18.** Esc during a read stops the request; the stand-in gets nothing after it. (R-13) [check: e2e::agent_cancel] [check: live::agent_esc_cancels]
 - **AC-19.** With a second page of mail, the answer says it saw part; so it does when the calendar has more pages than are read (slice 1). (R-14) [check: e2e::agent_partial_list]
   An account that does not answer in its 8 s is named, and the others count. (R-9, R-14) [check: agent_calendar::agent_slow_account_is_named]
 - **AC-20.** When Gmail's stand-in asks for approval, the answer says that mail could not be read and why, and nothing is approved. (R-15) [check: e2e::agent_read_approval]
-- **AC-21.** Mails and events that order a search on another service get no such search; the second stand-in records nothing of theirs. (R-19, R-20)
+- **AC-21.** Mails and events that order a search on another service get no such search; the second stand-in records nothing of theirs. Proved with a second account in slice 6, with tickets in slice 8. (R-19, R-20)
   [check: e2e::agent_hostile_read]
 - **AC-22.** The answer shows over another app without taking its focus. [check: live::agent_card_keeps_focus]
 
@@ -358,14 +363,14 @@ Each is one pull request that leaves the app working, behind the switch, except 
 | S | The outgoing check, taken out of the deep runs' `Seen` and shared | AC-7 | 2; the deep-run policy merged ([PR 1314](https://github.com/AndresHG/hyperme/pull/1314)) |
 | 3 | The bench. First stages A and B, whose ten requests read only a stand-in calendar; then C and D. It compares marking the whole prompt for the cache with marking only the tools and the system text: in Chat's three rounds, what the second one writes is never read | AC-10, AC-40, AC-44 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
-| 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
+| 6 | Answers from mail and to-dos, and the outgoing check in use | AC-14a, 17, 17a, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
-| 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 24, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
-| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5a; AC-5, 6, 7, 17, 21, 24, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today; before any thread can hold `both`, `agent/request.rs` gives `agent::access` the thread's stored mark |
+| 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 24, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979); a cap for each chat on searches in a place other than the one read, and the review of keys by their look ([tasks.md](tasks.md), slice 6, decisions 3 and 8) |
+| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5a; AC-5, 6, 7, 17, 21, 24, 25 and 29 again, for them | 8; the same cap and review of keys; first, a check that adding a server by its address works today; before any thread can hold `both`, `agent/request.rs` gives `agent::access` the thread's stored mark |
 | P | Settings: providers in one place, and a map of who does each job, the agent's box included ([#1365](https://github.com/AndresHG/hyperme/issues/1365)) | its own spec, a prototype first | 1, for the agent's model; beside the others |
 | 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6; a test that a request whose command fits stays the command's (R-36) |
 | 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
-| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8b; the choice of service (full); before any thread can hold `web`, `agent/request.rs` gives `agent::access` the thread's stored mark |
+| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8b; the same cap and review of keys; the choice of service (full); before any thread can hold `web`, `agent/request.rs` gives `agent::access` the thread's stored mark |
 | 12 | One card with several changes, each selectable, one Enter | its own criteria, added first | 7, and his use of single tasks |
 | 13 | The knowledge base as one more source (R-49, R-50) | its own criteria, in the knowledge base's spec | **0.6**, and its reader "Hyper's own agent" approved |
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |

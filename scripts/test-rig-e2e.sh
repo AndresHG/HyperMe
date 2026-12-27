@@ -2053,7 +2053,7 @@ print(len(s["speech"]["transcripts"]), len(s["commands"]), len(s["cleanup"]["rep
 EOF
 )
 presses=$(sed -n '/^agent_door_closed()/,/^# These tests run in three starts/p' "$root/scripts/rig-e2e-lib.sh" | grep -cE '! say_(next|over)')
-if [ "$agent_said" = "9 9 9" ] && [ "$presses" = 8 ]; then # one press is in a loop of two
+if [ "$agent_said" = "9 12 10" ] && [ "$presses" = 8 ]; then # one press is in a loop of two
   pass "the agent's start has its calls, its words and a transcript for each press"
 else
   fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"

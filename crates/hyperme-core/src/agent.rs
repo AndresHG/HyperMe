@@ -10,6 +10,7 @@
 
 pub mod access;
 pub mod calendar;
+mod check;
 pub mod door;
 pub mod handoff;
 pub mod label;

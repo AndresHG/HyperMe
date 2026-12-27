@@ -5,6 +5,8 @@ use hyperme_platform::history::{Thread, Turn, TurnState};
 use serde::Serialize;
 use tauri::AppHandle;
 
+use crate::his_words::HisWords;
+
 /// The most threads one call returns.
 const MAX_LIMIT: usize = 200;
 
@@ -345,7 +347,7 @@ async fn answer_any(
     app: &AppHandle,
     thread: Option<i64>,
     except: Option<i64>,
-    question: &str,
+    question: HisWords<'_>,
     from: Option<hyperme_core::traits::DictationId>,
     model: Option<&str>,
     about: Option<About>,
@@ -360,7 +362,15 @@ async fn answer_any(
         }
         Some(About::Mail(asked)) => {
             return crate::mail_summary::answer(
-                app, thread, except, question, from, model, asked, on_thread, on_text,
+                app,
+                thread,
+                except,
+                question.as_str(),
+                from,
+                model,
+                asked,
+                on_thread,
+                on_text,
             )
             .await;
         }
@@ -372,7 +382,7 @@ async fn answer_any(
         || setup(app, hyperme_core::config::Task::Chat, model),
         thread,
         except,
-        question,
+        question.as_str(),
         from,
         &tools,
         on_thread,
@@ -703,7 +713,7 @@ impl hyperme_core::commands::questions::QuestionHandler for ChatQuestions {
             use hyperme_core::commands::questions::Asked;
             let asked = ask_from_voice(
                 &self.0,
-                &question.text,
+                HisWords::said(&question),
                 question.dictation,
                 &question.kept,
                 question.work_it_out,
@@ -745,7 +755,9 @@ pub(crate) struct Slot {
     /// The card's answer in the slot ends in Chat when another card takes its place, instead of
     /// stopping: the agent's, once its turn is kept (spec 922, R-2).
     goes_on: bool,
-    /// The answers whose card was replaced and which end in Chat.
+    /// The answer holding the slot is the agent's, on the card or the Chat page.
+    agent: bool,
+    /// The answers whose card was replaced and which end in Chat: the agent's alone.
     going_on: Vec<std::sync::Arc<tokio::sync::Notify>>,
 }
 
@@ -775,7 +787,13 @@ impl Slot {
         self.card = card;
         self.page_thread = page_thread;
         self.goes_on = false;
+        self.agent = false;
         mine
+    }
+
+    /// The answer `mine`, if it still holds the slot, is the agent's.
+    pub(crate) fn is_agents(&mut self, mine: &std::sync::Arc<tokio::sync::Notify>) {
+        self.agent = self.agent || self.holds(mine);
     }
 
     /// The answer `mine`, if it still holds the slot, ends in Chat once its card is replaced.
@@ -818,6 +836,18 @@ impl Slot {
     /// Cancels every answer, those that go on without a card too.
     pub(crate) fn cancel_all(&mut self) {
         self.cancel();
+        self.cancel_going_on();
+    }
+
+    /// Cancels the agent's answers, and never one of Chat's own.
+    pub(crate) fn cancel_agents(&mut self) {
+        if self.agent {
+            self.cancel();
+        }
+        self.cancel_going_on();
+    }
+
+    fn cancel_going_on(&mut self) {
         for answer in self.going_on.drain(..) {
             answer.notify_one();
         }
@@ -871,6 +901,7 @@ static IN_FLIGHT: std::sync::Mutex<Slot> = std::sync::Mutex::new(Slot {
     card: false,
     page_thread: None,
     goes_on: false,
+    agent: false,
     going_on: Vec::new(),
 });
 
@@ -1030,6 +1061,12 @@ pub fn cancel_every_answer() {
     slot().cancel_all();
 }
 
+/// Stops the agent's answers, those that go on without a card too: an account they may read is
+/// signed in again.
+pub fn cancel_agent_answers() {
+    slot().cancel_agents();
+}
+
 /// The answer card closed: an answer still streaming into the card stops, kept as cancelled; one
 /// the Chat page streams goes on (#707).
 pub fn cancel_card_answer() {
@@ -1055,9 +1092,9 @@ pub(crate) fn paste_allowed(target: Option<i32>, front: Option<i32>, secure: boo
 /// answer card on screen when there is one (R-5). The answer and any failure are kept in the
 /// thread either way. One the router gave to the agent (`agent`; spec 922, R-2) goes on in that
 /// thread only when it is the agent's, and starts one of its own otherwise.
-pub async fn ask_from_voice(
+pub(crate) async fn ask_from_voice(
     app: &AppHandle,
-    question: &str,
+    question: HisWords<'_>,
     from: Option<hyperme_core::traits::DictationId>,
     kept: &hyperme_core::commands::questions::Kept,
     agent: bool,
@@ -1069,8 +1106,8 @@ pub async fn ask_from_voice(
         let (open, about) = (agents_thread(app, open), Some(About::Agent));
         return stream_into_card(app, open, None, question, from, kept, about, None).await;
     }
-    if open.is_none() && rows.is_day_question(question) {
-        let answered = answer_day(app, question, from).await;
+    if open.is_none() && rows.is_day_question(question.as_str()) {
+        let answered = answer_day(app, question.as_str(), from).await;
         if answered.is_ok() {
             kept.set();
         }
@@ -1101,7 +1138,7 @@ pub async fn summary_into_card(
         app,
         None,
         None,
-        words,
+        HisWords::typed(words),
         from,
         &Default::default(),
         Some(About::Mail(asked)),
@@ -1118,6 +1155,7 @@ pub async fn summary_into_page(
     words: &str,
     asked: crate::mail_summary::Asked,
 ) -> Result<(i64, bool), String> {
+    let words = HisWords::typed(words);
     ask_in_page(app, None, None, words, None, Some(About::Mail(asked))).await
 }
 
@@ -1133,6 +1171,7 @@ pub async fn work_it_out(
     if let Some(id) = thread {
         turn_limit(crate::runtime::with_history(app, |h| h.turns(id))?.len())?;
     }
+    let request = HisWords::typed(request);
     ask_in_page(app, thread, None, request, None, Some(About::Agent))
         .await
         .map(|(thread, _)| thread)
@@ -1141,6 +1180,7 @@ pub async fn work_it_out(
 /// A follow-up typed in a mail thread that the router read as a question (spec 381, R-23):
 /// answered in the page from the mail read again.
 pub async fn ask_in_thread(app: &AppHandle, thread: i64, question: &str) -> Result<i64, String> {
+    let question = HisWords::typed(question);
     ask_in_page(app, Some(thread), None, question, None, None)
         .await
         .map(|(thread, _)| thread)
@@ -1402,13 +1442,14 @@ async fn stream_into_card(
     app: &AppHandle,
     thread: Option<i64>,
     except: Option<i64>,
-    question: &str,
+    question: HisWords<'_>,
     from: Option<hyperme_core::traits::DictationId>,
     kept_question: &hyperme_core::commands::questions::Kept,
     about: Option<About>,
     serial: Option<u64>,
 ) -> Result<Spoken, String> {
-    let Some(stream) = CardStream::begin(app, &IN_FLIGHT, &CARD_TURNS, thread, question, serial)
+    let title = question.as_str();
+    let Some(stream) = CardStream::begin(app, &IN_FLIGHT, &CARD_TURNS, thread, title, serial)
     else {
         return Err("No answer is showing".to_owned());
     };
@@ -1419,6 +1460,9 @@ async fn stream_into_card(
     // Spec 922 R-2: the agent's answer may take 20 s, so the engine is free once the turn is
     // kept. With Keep chats off no thread outlives its card, so a replaced card stops it.
     let agent = matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some();
+    if agent {
+        slot().is_agents(&stream.cancel);
+    }
     let ends_in_chat =
         agent && crate::runtime::config(app).is_ok_and(|config| config.history.keep_chats);
     let answer = answer_any(
@@ -1547,7 +1591,7 @@ async fn ask_in_page(
     app: &AppHandle,
     thread: Option<i64>,
     except: Option<i64>,
-    question: &str,
+    question: HisWords<'_>,
     model: Option<&str>,
     about: Option<About>,
 ) -> Result<(i64, bool), String> {
@@ -1555,6 +1599,9 @@ async fn ask_in_page(
     // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
     // still streaming, and the other way round.
     let cancel = slot().take_page(thread);
+    if matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some() {
+        slot().is_agents(&cancel);
+    }
     let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
     let mut text = String::new();
     let answering = answer_any(
@@ -1632,6 +1679,7 @@ pub(crate) async fn ask(
             return crate::mail_summary::ask_typed(app, in_mail, question).await;
         }
     }
+    let question = HisWords::typed(question);
     ask_in_page(app, thread, None, question, None, None)
         .await
         .map(|(thread, _)| thread)
@@ -1662,7 +1710,7 @@ pub async fn chat_regenerate(
         &app,
         Some(thread),
         Some(last.id),
-        &last.question,
+        HisWords::again(&last),
         model.as_deref(),
         None,
     )
@@ -1898,7 +1946,7 @@ pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
         &app,
         thread,
         None,
-        &view.title,
+        HisWords::on_card(&view),
         None,
         &Default::default(),
         None,
@@ -1926,7 +1974,7 @@ pub(crate) async fn regenerate_answer(app: AppHandle, serial: Option<u64>) -> Re
         &app,
         Some(view.thread),
         Some(last.id),
-        &last.question,
+        HisWords::again(&last),
         None,
         &Default::default(),
         None,
@@ -2930,6 +2978,35 @@ mod tests {
         assert_eq!(slot.why_stopped(), "Stopped: another answer started");
     }
 
+    /// Spec 922 R-19: a new sign-in stops the agent's answers, those without a card too, and never
+    /// Chat's own.
+    #[test]
+    fn a_new_sign_in_stops_only_the_agents_answers() {
+        let mut slot = super::Slot::default();
+        for page in [true, false] {
+            let mut take = || match page {
+                true => slot.take_page(None),
+                false => slot.take_card(),
+            };
+            let chats = take();
+            slot.cancel_agents();
+            assert!(slot.holds(&chats));
+
+            let agents = slot.take_page(None);
+            slot.is_agents(&agents);
+            slot.cancel_agents();
+            assert!(!slot.holds(&agents));
+        }
+        let replaced = slot.take_card();
+        slot.is_agents(&replaced);
+        slot.let_go_on(&replaced);
+        let chats = slot.take_card();
+        assert!(slot.goes_on(&replaced));
+        slot.is_agents(&replaced);
+        slot.cancel_agents();
+        assert!(!slot.goes_on(&replaced) && slot.holds(&chats));
+    }
+
     /// Spec 922 R-2 (review of PR 1413): a request for the agent goes on in the open thread only
     /// when that thread is the agent's; Chat's, one gone, or none, starts a new one.
     #[test]
@@ -2943,6 +3020,40 @@ mod tests {
         for open in [Some(chat), Some(0), None] {
             assert_eq!(super::agents_of(&store, open), None, "{open:?}");
         }
+    }
+
+    /// Spec 922, R-19: only the question is his. Said over a selection it is the words alone, and asked
+    /// again, from the thread or from its card, it is never the answer that was kept with it.
+    #[test]
+    fn spec922_only_the_question_is_his() {
+        use crate::his_words::HisWords;
+        let question = "When did I last meet Lucía Prado?";
+        let said = hyperme_core::commands::questions::Question {
+            text: question.to_owned(),
+            dictation: None,
+            selection: Some("The selected text".to_owned()),
+            app: None,
+            kept: Default::default(),
+            work_it_out: true,
+        };
+        assert_eq!(HisWords::said(&said).as_str(), question);
+
+        let answer = "You met Lucía Prado in March.";
+        let threads = store("spec922-his-words");
+        let (thread, turn) = threads.ask(None, question, None).unwrap();
+        let mut store = threads.lock().unwrap();
+        store.mark_agent(thread).unwrap();
+        store.agent_answered(turn, answer, "m", &[], None).unwrap();
+        let kept = store.turns(thread).unwrap();
+        assert_eq!(HisWords::again(&kept[0]).as_str(), question);
+        assert_eq!(store.questions(thread).unwrap(), [question]);
+
+        let done = crate::pill::AnswerState::Done(answer.to_owned());
+        let crate::pill::Card::Answer(card) = crate::pill::answer_card(thread, question, done)
+        else {
+            panic!("no answer card");
+        };
+        assert_eq!(HisWords::on_card(&card).as_str(), question);
     }
 
     /// Spec 922 R-22, R-48 (review of PR 1413): what is asked in the agent's thread goes to the
@@ -2968,7 +3079,13 @@ mod tests {
             })
         };
         assert!(matches!(about(agents, None), Ok(Some(About::Agent))));
+        // Refused before anything else, so the words that have left stay as they were (R-19).
+        let ana = ["ana".to_owned()];
+        let kept = threads.lock().unwrap().reserve_words(agents, &[], &ana);
+        assert!(kept.unwrap());
         assert!(about(agents, Some("another-model")).is_err());
+        let left = threads.lock().unwrap().words_left(agents).unwrap();
+        assert_eq!(left.as_deref(), Some(&ana[..]));
         assert!(matches!(about(chat, Some("another-model")), Ok(None)));
         assert!(matches!(about(mails, None), Ok(Some(About::Mail(_)))));
 
