@@ -27,3 +27,6 @@ after about 6 minutes. No row was answered and no record written. The stand-in a
 This copy came from Homebrew, which leaves macOS's mark of a download on it. The system log shows that macOS put up its question about opening
 the program and waited for the answer. The runs of 23 December started the same file without letting go and showed no question. Programs built on this Mac,
 which carry no mark, start as before. What an answer changes was not tested here.
+
+**Later that day,** after the owner had pressed Open in macOS's window, the same check on the same version and runner passed 36 of 36, in about 15 seconds, in the same sandbox, and macOS
+showed nothing more; the file's mark now says that the user agreed. Five rows were added to the check that day, and others since: the 43 of 27 December have not been run on the real program.
