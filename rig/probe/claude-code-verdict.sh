@@ -84,8 +84,11 @@ of_claude() { sent "$1" | grep -E 'proc claude:[0-9]'; }
 # leaks FILE: what Claude Code sent, but for what was made on purpose.
 leaks() { of_claude "$1" | grep -vF -e "$control_first." -e "$control_last." -e "$control_name"; }
 # strangers FILE: "number name" of every program that sent something, or for which it was sent, and is
-# neither Claude Code nor known.
+# neither Claude Code nor known. A line that left this Mac and whose sender can't be read, because it has
+# none or a name with a sign of tcpdump's own in it, is `0 unreadable`: nothing excuses that.
 strangers() {
+  if grep -aE ', out[,)]' "$1" 2> /dev/null | grep -av '^[^ ]* (lo0,' |
+    grep -avqE '^[^ ]+ \([^ ,():]+(, e?proc [^:,)]*:[0-9]+)+(, svc [^ ,)]+)?, out[,)]'; then echo "0 unreadable"; fi
   sent "$1" | grep -oE 'proc [^:,)]+:[0-9]+' | sed 's/^proc \(.*\):\([0-9]*\)$/\2 \1/' | LC_ALL=C sort -u |
     while read -r number program; do
       case " claude $(echo "$known_programs" | tr -s ' \n' '  ') " in
@@ -265,7 +268,7 @@ encrypted() (
 # Of a run that did not pass only the summary, the answers and the rules with their results can be read;
 # all else is its records, encrypted for the certificate in RECORDS_FOR. When that fails, none of them
 # goes, and the log says so. Of a run that passed, the traces do not go at all, and
-# excused.txt goes encrypted all the same.
+# where each program is, excused or not (excused.txt, programs.txt), goes encrypted all the same.
 made_public() (
   out="$1"
   part="$out/public.part"
@@ -291,7 +294,7 @@ made_public() (
     to="$part"
     case "$word $name" in
       "passed "*-trace.txt) continue ;;
-      *" excused.txt") to="$records" ;;
+      *" excused.txt" | *" programs.txt") to="$records" ;;
       "passed "* | *" summary.md" | *" judged.txt") ;;
       *) to="$records" ;;
     esac

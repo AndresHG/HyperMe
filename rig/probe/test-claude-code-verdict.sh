@@ -97,6 +97,11 @@ watch holds "tcpdump says more of the first one" "$work/kept" "$asks_on_purpose"
 watch broken "tcpdump says more of its connection" "$work/kept" "$asks_on_purpose" "$first" "$own_more" "$last"
 watch broken "it asked for a name" "$work/kept" "$asks_on_purpose" "$first" "$asks" "$last"
 watch broken "a helper connected for it" "$work/kept" "$asks_on_purpose" "$first" "$helps" "$last"
+for sender in 'svc BE' 'proc a:b:81, svc BE' 'proc a)b:81, svc BE' 'proc a,b:81, svc BE' 'proc curl, svc BE'; do
+  watch unlisted "a sender that can't be read: $sender" "$work/kept" "$asks_on_purpose" "$first" "$(line "en0, $sender, out" '203.0.113.7.443: Flags [S], length 0')" "$last"
+done
+watch holds "the system itself, and what stays on this Mac" "$work/kept" "$asks_on_purpose" "$first" \
+  "$(line 'en0, proc :0, eproc :0, svc CTL, out' '203.0.113.7: ICMP')" "$(line 'lo0, svc BE, out' '10.0.0.2.80: Flags [S]')" "$last"
 watch unlisted "a program it may have started went out" "$work/kept" "$asks_on_purpose" "$first" "$child" "$last"
 watch void "the watch missed the first one made on purpose" "$work/kept" "$asks_on_purpose" "$runner" "$last"
 watch void "the watch had ended before the last" "$work/kept" "$asks_on_purpose" "$first" "$runner"
@@ -180,6 +185,7 @@ expect "exception: provjobd92459995 78: $helper < sudo < /opt/hca/hosted-compute
 excuses unlisted "its name, started after Claude Code" provjobd92459995:78 "$agent" "$sudo" "12:00:09 78 77 70 then $helper"
 excuses unlisted "its name and number, but another start" provjobd92459995:78 "$agent" "$sudo" "12:00:00 78 77 70 then $helper" "12:00:09 78 77 70 later $helper"
 excuses unlisted "its name, with another starter" provjobd92459995:78 "$agent" "12:00:00 77 70 70 then sudo" "12:00:00 78 77 70 then $helper"
+excuses unlisted "its name, started by another of the agent's" provjobd92459995:78 "$agent" '12:00:00 77 75 70 then other' "12:00:00 78 77 70 then $helper"
 excuses unlisted "its name, started by the agent itself" provjobd92459995:78 "$agent" "12:00:00 78 75 70 then $helper"
 excuses unlisted "its name, started by Claude Code" provjobd92459995:78 "$agent" "12:00:00 78 80 70 then $helper"
 excuses unlisted "its name, and a starter that was not seen" provjobd92459995:78 "$agent" "12:00:00 78 77 70 then $helper"
@@ -278,6 +284,8 @@ fresh
 echo "remindd 90: /usr/libexec/remindd < /sbin/launchd" > "$open/excused.txt"
 expect 0 "a run that passed with one excused" ends
 expect no "who was excused is not in clear, though it passed" is_public excused.txt
+expect no "nor where each program is" is_public programs.txt
+expect "$(cat "$open/programs.txt")" "the other half opens that too" opened programs.txt.enc
 expect "$(cat "$open/excused.txt")" "the other half opens who was excused" opened excused.txt.enc
 expect "**passed**" "the run's page has the summary" page
 fresh void

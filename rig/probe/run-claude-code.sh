@@ -246,8 +246,8 @@ verdict="$(whole_word < "$out/judged.txt")"
   echo
   echo "The name looked up on purpose was seen $(of_claude "$out/network.txt" | grep -cF "$control_name") times."
   echo "Programs that are not on the list and were excused, by where they are and what started them: $(sed '/^exception: /d; s/.* \([0-9]*\): .*/\1/' "$out/excused.txt" | sort -u | grep -c .)."
-  echo "One exception beside them, GitHub's own helper (provjobd), there before Claude Code was first started: $(if grep -q '^exception: ' "$out/excused.txt"; then echo seen; else echo "not seen"; fi)."
-  echo "Known limit: a program of macOS that Claude Code asked for through the system would be among them."
+  echo "One exception beside them, GitHub's own helper (provjobd), there before Claude Code was first started: $(if grep -q '^exception: ' "$out/excused.txt"; then echo excused; else echo "not excused"; fi)."
+  echo "Known limit: a program of macOS that Claude Code asked for through the system would be among them, and so would one it started itself that let go of it between two looks."
   if [ -n "$(unlisted "$out/network.txt" "$out/programs.txt")" ]; then printf '\nA program not on the list, and not excused, used the network.\n'; fi
   printf '\nVerdict: **%s**\n' "$verdict"
 } >> "$summary"
