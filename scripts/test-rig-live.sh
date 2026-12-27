@@ -971,7 +971,7 @@ busy_starts() {
         one="1960 1 0 0"
         if [ "$i$kind$k" = "${busy_where:-3with4}" ]; then one=${9:-$one}; fi
         # shellcheck disable=SC2086 # four columns
-        printf '%s\t%d\t%s\t%d000\t2000\t%s\t%s\t%s\t%s\t0\t%d\n' "$kind" "$i" "$([ "$k" = 1 ] && echo first || echo later)" "$ms" $one "$cores"
+        printf '%s\t%d\t%s\t%d000\t2000\t%s\t%s\t%s\t%s\t0\t%s\t%d\n' "$kind" "$i" "$([ "$k" = 1 ] && echo first || echo later)" "$ms" $one "${busy_whose:-unknown}" "$cores"
       done
     done
   done > "$scratch/busy.tsv"
@@ -995,11 +995,11 @@ busy_history() { # <what is wrong with the third dictation>
         INSERT INTO span VALUES (10$i, 'dictation', 9000000, '$wait'), (10$i, 'mic_start', 45678, '$sound'), (10$i, 'capture', 2001234, '{}');"
     done
   } | sqlite3 "$data_dir/history/history.sqlite3"
-  busy_rows | while read -r _ start held; do printf '%s\t%s\t1960\t1\t0\t0\t0\n' "$start" "$held"; done | busy_join with 3 290 6
+  busy_rows | while read -r _ start held; do printf '%s\t%s\t1960\t1\t0\t0\t0\t-\n' "$start" "$held"; done | busy_join with 3 290 6
 }
 busy_history_is() { [ "$(busy_history "$1" | sed -n "$2p")" = "$(printf %b "$3")" ]; }
-expect 0 "#1293: a start's rows have the press's wait in both times" busy_history_is good 3 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t290'
-expect 0 "#1293: a press the engine took 150 ms late is a late start" busy_history_is late 3 'with\t3\tlater\t197178\t2152\t1960\t1\t0\t0\t0\t290'
+expect 0 "#1293: a start's rows have the press's wait in both times" busy_history_is good 3 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: a press the engine took 150 ms late is a late start" busy_history_is late 3 'with\t3\tlater\t197178\t2152\t1960\t1\t0\t0\t0\t-\t290'
 expect 0 "#1293: a dictation with no sound is lost, not left out" busy_history_is no-sound 1 'with\t3\tlost\t1'
 expect 0 "#1293: a dictation that failed is lost, not left out" busy_history_is failed 1 'with\t3\tlost\t1'
 expect 0 "#1293: a dictation without its press's wait is not counted as good" busy_history_is no-wait 1 'with\t3\tlost\t1'
@@ -1014,8 +1014,8 @@ expect 0 "#1293: one dictation lost beside 8 good launches is red" busy_with_row
 expect 0 "#1293: one dictation lost without the busy programs is not measured" busy_with_row 3 'without\t17\tlost\t1\n'
 busy_ends() { printf %b "$1" > "$scratch/over.tsv"; busy_over "$scratch/over.tsv"; }
 expect 0 "#1293: a lost dictation ends the run" busy_ends 'with\t2\tlost\t1\n'
-expect 0 "#1293: a recording without the tone ends the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t0\t0\t0\t0\t290\n'
-expect 1 "#1293: a good start does not end the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t1\t0\t0\t0\t290\n'
+expect 0 "#1293: a recording without the tone ends the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t0\t0\t0\t0\t-\t290\n'
+expect 1 "#1293: a good start does not end the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290\n'
 expect 0 "#1293: a dictation as good on a busy Mac is green" busy_starts 8 290 60 40 50 62 45 60
 expect 0 "#1293: exactly at each limit is green" busy_starts 8 200 60 40 50 110 60 100 "1860 1 0 0"
 expect 1 "#1293: a median 21 ms longer is red" busy_starts 8 290 60 40 50 60 61 70
@@ -1033,7 +1033,39 @@ expect 0 "#1293: 7 launches are not measured" busy_not_measured 7 290 60 40 50 6
 busy_no_rows() { local got=0; busy_starts_verdict "$scratch/nothing.tsv" || got=$?; [ "$got" -eq 3 ]; }
 expect 0 "#1293: no rows are not measured" busy_no_rows
 busy_rig_holes() { local busy_where=3without4; busy_not_measured 8 290 60 40 50 60 40 50 "1960 1 0 1"; }
-expect 0 "#1293: holes without the busy programs are the rig's" busy_rig_holes
+expect 0 "#1293: holes without the busy programs that nobody else heard for are not measured" busy_rig_holes
+busy_tone_hole() { local busy_whose=test; busy_starts 8 290 60 40 50 60 40 50 "1960 1 0 1" > /dev/null; }
+expect 0 "#1293: a hole the other program heard too is the tone's" busy_tone_hole
+busy_tone_hole_short() { local busy_whose=test; busy_red 8 290 60 40 50 60 40 50 "1859 1 0 1"; }
+expect 0 "#1293: the tone's own hole excuses no lost beginning" busy_tone_hole_short
+busy_app_hole() { local busy_whose=app busy_where=$1; busy_red 8 290 60 40 50 60 40 50 "1960 1 0 1"; }
+expect 0 "#1293: a hole only HyperMe has is red" busy_app_hole 3with4
+expect 0 "#1293: a hole only HyperMe has is red without the busy programs too" busy_app_hole 3without4
+# Two recordings of the same tone at two rates, as HyperMe and the other program make them. The recording begins
+# 1 s into the other. <hole in the recording, ms> <holes in the other, ms from the recording's start>...
+heard_twice() {
+  python3 - "$scratch" "$@" << 'PY' && python3 "$here/scripts/rig-tone.py" whose "$scratch/cut.wav" "$scratch/heard.pcm" 48000 "${heard_at:-1000}"
+import math, struct, sys, wave
+folder, *holes = sys.argv[1:]
+def tone(rate, ms, silent):
+    pcm = [int(8000 * math.sin(2 * math.pi * 409.1 * i / rate)) for i in range(rate * ms // 1000)]
+    for at in silent:
+        pcm[at * rate // 1000 : (at + 11) * rate // 1000] = [0] * ((at + 11) * rate // 1000 - at * rate // 1000)
+    return struct.pack(f"<{len(pcm)}h", *pcm)
+with wave.open(folder + "/cut.wav", "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+    w.writeframes(tone(24000, 2000, [int(holes[0])]))
+open(folder + "/heard.pcm", "wb").write(tone(48000, 4000, [1000 + int(h) for h in holes[1:]]))
+PY
+}
+heard_is() { local want=$1; shift; [ "$(heard_twice "$@")" = "$want" ]; }
+expect 0 "#1293: a hole at the same place in both is the tone's" heard_is test 900 900
+expect 0 "#1293: a hole 80 ms apart in both is the tone's" heard_is test 900 980
+expect 0 "#1293: a hole near the start in both is the tone's" heard_is test 40 0
+expect 0 "#1293: a hole the other program has not is HyperMe's" heard_is app 900
+expect 0 "#1293: a hole the other program has elsewhere is HyperMe's" heard_is app 900 1200
+heard_short() { local heard_at=2500; heard_is unknown 900 900; }
+expect 0 "#1293: a recording the other program did not hear to the end is unknown" heard_short
 busy_by_hand() {
   ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \

@@ -955,11 +955,11 @@ busy_rows() {
     WHERE d.state = 'done' AND w.wait IS NOT NULL ORDER BY t.started_ms, d.id"
 }
 # busy_join <with|without> <start> <hundredths of a core> <dictations>: the rows of one start for
-# busy_starts_verdict, from its recordings: start, held and the five of rig-tone.py. With fewer than all of
+# busy_starts_verdict, from its recordings: start, held, the five of rig-tone.py and whose the holes are. With fewer than all of
 # them, one row `lost`: a dictation that is not there is never left out in silence.
 busy_join() {
   awk -F'\t' -v s="$1" -v n="$2" -v c="$3" -v want="$4" '
-    NF == 7 { row[++r] = s "\t" n "\t" (r == 1 ? "first" : "later") "\t" $0 "\t" c }
+    NF == 8 { row[++r] = s "\t" n "\t" (r == 1 ? "first" : "later") "\t" $0 "\t" c }
     END { if (r != want) print s "\t" n "\tlost\t" want - r; else for (i = 1; i <= r; i++) print row[i] }'
 }
 # busy_over <rows>: a dictation was lost, or the tone is not in a recording.
@@ -968,14 +968,16 @@ busy_over() { awk -F'\t' '$3 == "lost" || $7 != 1 { over = 1 } END { exit !over 
 # on time. Three busy programs stand in for Apple's recognizer, which no hosted Mac has: they take the
 # processor as it does, and nothing else it may take. A row, tab separated: `with` or `without` them, the
 # start of the app, `first` after that launch or `later`, the press to recording in microseconds, how long the
-# key was held in ms, the five of `scripts/rig-tone.py read`, and the hundredths of a core the busy
-# programs used. Written before the first run:
+# key was held in ms, the five of `scripts/rig-tone.py read`, whose the holes are (its `whose`, or `-` with
+# none), and the hundredths of a core the busy programs used. Written before the first run:
 #   - every dictation done and with sound;
 #   - no hole in any recording beside them, and no beginning over 100 ms shorter than it usually is without
 #     them: less than a short syllable, by estimate;
 #   - the median start at most 20 ms longer, the 90th percentile 50, the median first after a launch 50.
 # It needs as many starts as the sensor's comparison, the tone in every recording, no hole without the busy
 # programs (or the holes are the rig's own), and two cores used in every start beside them.
+# Since its first run, which had one hole on each side, another program hears the same tone: a hole both have
+# is the tone's and is only counted, and one that only HyperMe's recording has is red, busy programs or not.
 BUSY_LATER_MS=20
 BUSY_TAIL_MS=50
 BUSY_FIRST_MS=50
@@ -992,7 +994,7 @@ busy_starts_verdict() {
       return list[int(count / 2) + 1]
     }
     $3 == "lost" { gone[$1] += $4; next }
-    NF == 11 && $4 ~ /^[0-9]+$/ {
+    NF == 12 && $4 ~ /^[0-9]+$/ {
       k = $1 " " $3
       v[k, ++n[k]] = $4
       said[k] = said[k] sprintf(" %.1f", $4 / 1000)
@@ -1001,15 +1003,18 @@ busy_starts_verdict() {
       # What the key was held for and the recording has not: it begins late, or with silence.
       lost = $5 - $6 + $8
       if ($1 == "with") beside[++b] = lost; else alone[++a] = lost
-      if ($9 > 0) { holed[$1]++; holes[$1] += $9; silent[$1] += $10 }
-      if ($1 == "with" && (idle == "" || $11 < idle)) idle = $11
+      if ($9 > 0) {
+        marked[$1]++; holes[$1] += $9; silent[$1] += $10
+        if ($11 == "app") ours++; else if ($11 == "test") tones++; else holed[$1]++
+      }
+      if ($1 == "with" && (idle == "" || $12 < idle)) idle = $12
     }
     END {
       print "the press to recording in ms, beside three busy programs on this Mac"
       split("without with", kinds, " ")
       for (i = 1; i <= 2; i++) {
         k = kinds[i]
-        printf "%s them: first after a launch%s; later%s; %d of %d recordings with a hole, %d holes, %d ms of silence in them\n", k, said[k " first"], said[k " later"], holed[k], all[k], holes[k], silent[k]
+        printf "%s them: first after a launch%s; later%s; %d of %d recordings with a hole, %d holes, %d ms of silence in them\n", k, said[k " first"], said[k " later"], marked[k], all[k], holes[k], silent[k]
       }
       if (gone["without"]) { printf "not measured: %d dictations were lost without the busy programs\n", gone["without"]; exit 3 }
       if (gone["with"]) { printf "a dictation suffers on a busy Mac: %d were lost whole\n", gone["with"]; exit 1 }
@@ -1018,12 +1023,14 @@ busy_starts_verdict() {
         printf "not measured: it needs %d launches and %d later dictations of each kind\n", launches, rows
         exit 3
       }
+      printf "recordings with a hole: %d where the tone itself had stopped, %d where only HyperMe has it, %d not known\n", tones, ours, holed["without"] + holed["with"]
       printf "the busy programs used at least %.1f cores in each start\n", idle / 100
       usual = middle_of(alone, a)
       printf "held and not recorded, ms: median %d and at most %d without", usual, largest
       printf ", median %d", middle_of(beside, b)
       printf " and at most %d with\n", largest
       if (largest - usual > most) bad = bad sprintf("; a recording lost over %d ms of its beginning", most)
+      if (ours) bad = bad sprintf("; %d recordings have a hole where another program heard the tone whole", ours)
       if (holed["with"] && !holed["without"]) bad = bad sprintf("; %d recordings have a hole (they are kept: hear whether the tone itself stopped)", holed["with"])
       longer("the median", middle("without later"), middle("with later"), later)
       longer("the 90th percentile", ninetieth("without later"), ninetieth("with later"), tail)

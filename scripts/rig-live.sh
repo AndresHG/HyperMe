@@ -196,6 +196,8 @@ sense_clients=""
 sampler_pid=""
 # The busy programs of a dictation on a busy Mac (#1293).
 busy_pids=""
+# And the one that hears the same tone beside HyperMe.
+hear_pid=""
 fx() { echo "$*" >> "$ctl"; }
 # The selection of a state line already written, `loc,len`.
 sel_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* sel=\([^ ]*\).*/\1/p'; }
@@ -296,7 +298,7 @@ finish() {
 stop_all() {
   local p
   stop
-  for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients $busy_pids; do kill "$p" 2> /dev/null; done
+  for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients $busy_pids $hear_pid; do kill "$p" 2> /dev/null; done
 }
 trap stop_all EXIT
 
@@ -517,7 +519,8 @@ fi
 # for it, on a Mac with three cores: harder than the owner's, with more, and not the same, since they
 # touch no sound. The app is started 16 times, by turns with and without them, each time with the same 6
 # dictations. Its own sounds and its muting are off: both would be in the tone that says whether a
-# recording is whole.
+# recording is whole. Another program, `call-app hear`, records the same tone all along, on both sides alike:
+# a hole that it has too is the tone's.
 # busy_used: the hundredths of a second of processor the busy programs have used.
 # shellcheck disable=SC2329 # called by busy_start
 busy_used() {
@@ -537,10 +540,21 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\""
 }
+# busy_whose <n> <recording>: whose the holes of a recording of that start are (rig-tone.py). `unknown` when
+# the other program lost a piece itself.
+# shellcheck disable=SC2329 # called by busy_start
+busy_whose() {
+  local rate from at log="$work/heard-$1.tsv"
+  read -r rate from <<< "$(sed -n 's/^hearing \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$log")"
+  at=$(sql "SELECT t.started_ms + m.duration_us / 1000 FROM trace t JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start'
+    WHERE t.history_id = $2 AND t.kind = 'dictation'")
+  if [ -z "$from" ] || [ -z "$at" ] || grep -q '^lost ' "$log"; then echo unknown; return; fi
+  python3 "$root/scripts/rig-tone.py" whose "$data_dir/history/audio/$2.wav" "$log.pcm" "$rate" $((at - from)) 2>> "$work/busy-tone.txt" || echo unknown
+}
 # busy_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
 # shellcheck disable=SC2329 # called through by_turns
 busy_start() {
-  local n=$1 kind=$2 p from=0 used=0 cores=0 id held start whole rows="$work/busy-$1.tsv" heard="$work/busy-$1-heard.tsv"
+  local n=$1 kind=$2 p from=0 used=0 cores=0 id held start whole whose rows="$work/busy-$1.tsv" heard="$work/busy-$1-heard.tsv"
   # What is lost or cannot be read once ends the run: 16 starts more would say nothing else.
   if busy_over "$sense_starts"; then return; fi
   : > "$heard"
@@ -548,9 +562,13 @@ busy_start() {
   data_dir="$work/busy-$n/data"
   mkdir -p "$data_dir"
   cp "$work/busy-config.toml" "$data_dir/config.toml"
+  "$work/call-app" "$work/heard-$n.tsv" hear 3600 2>> "$work/busy-tone.txt" &
+  hear_pid=$!
+  sudo -n renice -n -20 -p "$hear_pid" > /dev/null 2>&1
   if ! start_app "busy-$n" "$(busy_scenario "$n")$busy_keys"; then
     say "#   start $n, $kind the busy programs: the rig build's driver did not answer in 60 s"
     stop
+    kill "$hear_pid" 2> /dev/null
     return
   fi
   if [ "$kind" = with ]; then
@@ -568,10 +586,15 @@ busy_start() {
     for p in $busy_pids; do kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; done
     busy_pids=""
   fi
+  kill "$hear_pid" 2> /dev/null
+  wait "$hear_pid" 2> /dev/null
+  hear_pid=""
   busy_rows > "$rows"
   while read -r id start held; do
     whole=$(python3 "$root/scripts/rig-tone.py" read "$data_dir/history/audio/$id.wav" 2>> "$work/busy-tone.txt") || continue
-    printf '%s\t%s\t%s\n' "$start" "$held" "$whole" >> "$heard"
+    whose=-
+    [ "$(cut -f4 <<< "$whole")" = 0 ] || whose=$(busy_whose "$n" "$id")
+    printf '%s\t%s\t%s\t%s\n' "$start" "$held" "$whole" "$whose" >> "$heard"
     # A recording with a hole or no tone is kept, to hear whether the tone itself had stopped. It holds only that.
     case "$(cut -f2,4 <<< "$whole" | tr '\t' ' ')" in "1 0") ;; *) cp "$data_dir/history/audio/$id.wav" "$work/busy-$n-$id.wav" ;; esac
   done < "$rows"
