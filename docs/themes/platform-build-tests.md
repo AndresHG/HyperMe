@@ -559,43 +559,39 @@ closes, twice; a setting changed in the page reaches the scenario's `config.toml
 typed after the name reaches Chat without it, read in the store and on the page; a scripted
 dictation reaches History; Restart in Settings quits the test copy.
 
-**Its two halves** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026): the
-job took up to 34 of its 45 minutes, so it is two jobs, each on a Mac of its own, that build the
-same and run one half of the tests each; a red or lost half does not stop the other. The unit is a
+**Its three parts** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026; the
+third on 27 December 2026): the job took up to 34 of its 45 minutes, so it became two jobs, and with 0.4's
+alerts (24 minutes by themselves) three, each on a Mac of its own, that build the same and run one part of
+the tests each (the script calls a part a half); a red or lost part does not stop the others. The unit is a
 start of the app, never cut: `half_of_start` in `scripts/rig-e2e-lib.sh` is the one place that says
-which half a start is in. A test on an existing start needs nothing more; a new start needs its line
+which part a start is in. A test on an existing start needs nothing more; a new start needs its line
 there, and without it `scripts/test-rig-e2e.sh` and `scripts/test-e2e-workflow.sh` are red on Linux.
 `scripts/ci-wiring.sh` is red when the workflow's matrix and the script's halves differ. By hand,
 `scripts/rig-e2e.sh` with no half runs everything.
 
-What each half runs, counted in the script's list, its closing checks included:
+Balanced by time, from the log of one green run of PR 1484 (25 December 2026, macos-26), before the third part:
 
-| Half | Starts | Tests | The most in one start |
-| --- | --- | --- | --- |
-| 1 | 19 | 141 | `deep` 51, `main` 30, `panel` 21, `meetings` 14 |
-| 2 | 20 | 97 | `cards` 35, `chat` 11, `deepred` 9 |
-
-Balanced by time when it was cut, from the log of one green run of PR 1484 (25 December 2026,
-macos-26), with fewer tests than now:
-
-| Half | Starts then | Tests then | Their time | The job, estimated |
+| Part | Starts | Tests | Their time | The job, estimated |
 | --- | --- | --- | --- | --- |
 | 1 | `main` to `dayturn` | 66 | 14.0 min, and 1.1 for "HyperMe opens itself again" | 19 min |
 | 2 | `tabturn` to `stall` | 45 | 15.3 min | 19 min |
 
 The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); setting up and building
 take about 4 minutes in each job. A new start goes in the half with less time.
-Not in those times: `giveway` (spec 1291), `meetings` (spec 1293) and `deep` (spec 507) in half 1; `rebuild`
-(#1429), `deepred` (spec 507), `pause` and `calendar` (spec 1291) and most of `cards` in half 2.
+Not in those times: `giveway` (spec 1291) and `deep` (spec 507) in part 1; `rebuild` (#1429), `deepred`
+(spec 507), `meetings` (spec 1293), `pause` and `calendar` (spec 1291) in part 2. Part 3 holds `cards` (0.4's
+alerts, 24 minutes) and `websheet`, whose Google account gives the end check a record. Part 1 took 28
+minutes with `deep` and `giveway` (0.4's row 4, 27 December 2026); `meetings`, 8 minutes, is in part 2,
+which is the shortest.
 
-What read the whole run is read in each half: its Google record, its Keychain count, its packets and
-the tools the app started. The first half's check is `the_first_half_saw_nothing_forbidden`, the
-second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
-A lost half is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of2` and
-`rig-reports-e2e-2of2`: download each into a folder of its own under `<reports>` (as `gh run download`
-does) for `rig-ledger.sh --reports <reports>`. Each report says its half in its second line
-(`# part 1 of 2`), so whatever the folders are called, every end-to-end test fails when one half is
-missing, or when a report and its folder name different halves.
+What read the whole run is read in each part: its Google record, its Keychain count, its packets and
+the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
+third's `the_alerts_part_saw_nothing_forbidden`, the second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
+A lost part is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of3` to
+`rig-reports-e2e-3of3`: download each into a folder of its own under `<reports>` (as `gh run download`
+does) for `rig-ledger.sh --reports <reports>`. Each report says its part in its second line
+(`# part 1 of 3`), so whatever the folders are called, every end-to-end test fails when one part is
+missing, or when a report and its folder name different parts.
 
 Of the 11 December hands-on steps:
 - M-14 is proven for the test copy;
@@ -1098,7 +1094,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   is red in R-3 until it does. The
   budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
   morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
-- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of2` and `-2of2`) are not read by `rig-ledger.sh --from-ci`,
+- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of3` to `-3of3`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - Look is not under the CI gate ([#940](https://github.com/AndresHG/hyperme/issues/940)): the gate is a job of `ci.yml` and cannot wait on

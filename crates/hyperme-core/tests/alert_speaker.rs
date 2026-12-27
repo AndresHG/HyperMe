@@ -602,7 +602,7 @@ fn a_look_at_today_lets_go_what_was_shown() {
         mac.set(|c| c.panel_open = true);
         assert!(mac.up.is_empty());
         if looks {
-            for key in mac.speaker.looked() {
+            for key in mac.speaker.looked(None) {
                 mac.rows = close(&mac.rows, &key, State::LetGo, mac.now);
             }
         }
@@ -615,7 +615,7 @@ fn a_look_at_today_lets_go_what_was_shown() {
             assert!(mac.up.is_empty());
         }
         assert!(
-            mac.speaker.looked().is_empty(),
+            mac.speaker.looked(None).is_empty(),
             "nothing it no longer shows"
         );
     }
@@ -1066,9 +1066,11 @@ fn today_lets_go_what_only_a_call_holds() {
     mac.microphone(Some(true));
     mac.wait(900);
     mac.set(|c| c.busy = true);
-    assert!(mac.speaker.looked().is_empty());
+    assert!(mac.speaker.looked(None).is_empty());
     mac.set(|c| c.busy = false);
     // The quick panel's To do is Today too: it takes the place first.
     mac.set(|c| c.panel_open = true);
-    assert_eq!(mac.speaker.looked().len(), 1);
+    // What a press on Open Today keeps until Today is on screen.
+    assert_eq!(mac.speaker.shown().len(), 1);
+    assert_eq!(mac.speaker.looked(None).len(), 1);
 }

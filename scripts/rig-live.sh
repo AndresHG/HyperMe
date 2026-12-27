@@ -2153,8 +2153,9 @@ report_check ending_pastes_nothing ending_pastes_nothing_verdict "$ending" "$cle
 #   pointer/    the Done card of a put-off (#1361): with the pointer moved onto it, it is up 13 s later,
 #               its line stopped, and ⌘Z is the fixture's; the pointer off, it leaves. Another one, that
 #               rises under a pointer that rests there, leaves in its 10 s
+#   undo/       a Done card that holds ⌘Z, then a dictation (#1361, AC-5): ⌘Z after it is the fixture's
 alert_keys="$work/alert-keys"
-mkdir -p "$alert_keys"/{first,dictation,later,pick,elsewhere,pointer}
+mkdir -p "$alert_keys"/{first,dictation,later,pick,elsewhere,pointer,undo}
 data_dir="$work/alert-keys/data"
 # alert_press <folder> <moment> <key…>: those real keys, the fixture's log of them and the alert's
 # words after them. 3 s first and last: a card that rises as somebody types holds no keys.
@@ -2194,6 +2195,8 @@ done_by_keys() {
 }
 # shellcheck disable=SC2329 # called through until_n
 later_done_gone() { ! later_done; }
+# shellcheck disable=SC2329 # called through until_n
+one_more_done() { [ "$(done_count)" -gt "$count" ]; }
 if HYPERME_NO_WALKTHROUGH=1 start_app alert-keys "data_dir = \"$data_dir\"
 logs_dir = \"$work/alert-keys/logs\"
 [speech]
@@ -2258,11 +2261,11 @@ text = \"$cleaned\""; then
   d="$alert_keys/later"
   front
   at=$(alert_due 3)
-  said=$(for n in 0 1 2 3 4 5 6; do alert_put_off "Task $n" $((at + n * 300)); done)
+  said=$(for n in 0 1 2 3 4 5 6 7; do alert_put_off "Task $n" $((at + n * 300)); done)
   if [ -n "$said" ]; then
     say "#   run 2j: $said"
   else
-    echo yes | tee "$d/started" "$alert_keys/pick/started" "$alert_keys/pointer/started" > "$alert_keys/elsewhere/started"
+    echo yes | tee "$d/started" "$alert_keys/pick/started" "$alert_keys/pointer/started" "$alert_keys/undo/started" > "$alert_keys/elsewhere/started"
   fi
   title="Task 0"
   alert_at $((at + 2)) "$title"
@@ -2359,6 +2362,28 @@ text = \"$cleaned\""; then
   fi
   "$gesture" move 5 5
   clear_pill
+  # #1361, AC-5: ⌘Z after a dictation.
+  d="$alert_keys/undo"
+  title="Task 7"
+  front
+  if done_by_keys $((at + 2102)) "$title"; then
+    put_off_by=$(remind_at "$title")
+    if until_n 3 keys_on_card; then echo yes > "$d/held"; fi
+    count=$(done_count)
+    rig_post /rig/press > "$d/press.json"
+    until_n 20 one_more_done || say "#   run 2j: no dictation 20 s after the press"
+    sleep 3
+    if keys_on_card; then echo yes > "$d/shown"; fi
+    from=$(wc -l < "$flog")
+    "$gesture" key cmd_z hid
+    sleep 1
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/after-keys.txt" || true
+    if later_done; then echo yes > "$d/up"; fi
+    if remind_is "$title" "$put_off_by"; then echo yes > "$d/kept"; fi
+    until_n 5 newest_traced || say "#   run 2j: the dictation's trace was not written"
+    outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+  fi
+  clear_pill
   stop
 else
   stop
@@ -2372,6 +2397,7 @@ report_check digits_reach_the_app later_digits_verdict "$alert_keys/later"
 report_check click_on_a_choice_puts_off later_pick_verdict "$alert_keys/pick"
 report_check click_elsewhere_closes_the_choices later_elsewhere_verdict "$alert_keys/elsewhere"
 report_check pointer_holds_the_done_card done_card_held_verdict "$alert_keys/pointer"
+report_check undo_key_after_a_dictation_goes_to_the_app undo_after_dictation_verdict "$alert_keys/undo"
 
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
 

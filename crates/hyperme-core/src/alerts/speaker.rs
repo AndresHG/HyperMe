@@ -297,10 +297,20 @@ impl Speaker {
         Some(CARD_LATE.saturating_sub(waited))
     }
 
-    /// The user opened Today: what the alert shows, or showed until the quick panel took its place,
-    /// or would show but for a call, is let go (R-9). The caller writes it down.
-    pub fn looked(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.shown)
+    /// What the alert shows, or showed until the quick panel took its place, and the to-dos only a call
+    /// holds.
+    pub fn shown(&self) -> &[String] {
+        &self.shown
+    }
+
+    /// The user looks at Today: what was [`Speaker::shown`] when they asked for it, or is now with
+    /// `None`, is let go (R-9). The caller writes it down.
+    pub fn looked(&mut self, asked: Option<Vec<String>>) -> Vec<String> {
+        let Some(asked) = asked else {
+            return std::mem::take(&mut self.shown);
+        };
+        self.shown.retain(|key| !asked.contains(key));
+        asked
     }
 }
 
