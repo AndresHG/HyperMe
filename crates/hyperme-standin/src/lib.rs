@@ -8,8 +8,16 @@
 //! one or more accounts, each answering from its own [`google::Seed`] (R-1 to R-4, R-10). Both
 //! keep a record of every request ([`StandIn::record`], R-5, R-6).
 
+#[cfg(all(unix, feature = "contract"))]
+pub mod contract;
+#[cfg(all(unix, feature = "contract"))]
+pub mod fake_agent;
 pub mod github;
 pub mod google;
+#[cfg(all(unix, feature = "contract"))]
+pub mod mcp_program;
+#[cfg(all(unix, feature = "contract"))]
+pub mod model;
 pub mod oauth;
 mod record;
 mod script;

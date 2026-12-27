@@ -91,23 +91,13 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
          signature.\n\
          Answer what the last message asks, or, when {who} wrote the last message, a short \
          follow-up to it.\n\
-         Never promise or state a date, time, amount, place, decision or fact that the thread \
-         does not hold. Where {who} must decide one, write a blank in square brackets instead, \
-         such as [date], [time] or [amount].\n\
-         Never decide for {who}: when the last message offers options, asks yes or no (to come, \
-         attend or confirm) or asks something only the user knows (whether something arrived, \
-         allergies, who comes, a date they can give), do not choose or answer; write a blank \
-         such as [Thursday or Friday], [yes or no] or [date]. Write the reply as if {who} had \
-         answered, the blank standing for the answer: never say {who} is unsure or will confirm \
-         later, and never ask the sender to choose instead.\n\
-         Add no proposal, deadline, meeting, question or request that the thread does not ask \
-         for. When the last message asks nothing but a person would still answer it (thanks, \
-         news from someone {who} knows), write only a short acknowledgement.\n\
+         {rules}\
          {no_reply}Never comment on the email itself in the reply: never say what kind of mail it is or \
          whether it needs an answer. The body holds only the words {who} sends.\n\
          {language}\n\
          Keep it short: a few sentences. Style: {style}.\n\
          {note}",
+        rules = never_for_the_user(who, "thread"),
         today = ask.today,
         language = language_line(language(ask.parts.messages, ask.parts.words)),
         style = ask.about.email_style,
@@ -118,6 +108,24 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
     user.extend(wrapped.words);
     user.push("Write the reply.".to_owned());
     vec![Message::System(system), Message::User(user.join("\n\n"))]
+}
+
+/// What a draft never decides for `who`, a quick one or a deep one; `known` holds its facts.
+pub(super) fn never_for_the_user(who: &str, known: &str) -> String {
+    format!(
+        "Never promise or state a date, time, amount, place, decision or fact that the {known} \
+         does not hold. Where {who} must decide one, write a blank in square brackets instead, \
+         such as [date], [time] or [amount].\n\
+         Never decide for {who}: when the last message offers options, asks yes or no (to come, \
+         attend or confirm) or asks something only the user knows (whether something arrived, \
+         allergies, who comes, a date they can give), do not choose or answer; write a blank \
+         such as [Thursday or Friday], [yes or no] or [date]. Write the reply as if {who} had \
+         answered, the blank standing for the answer: never say {who} is unsure or will confirm \
+         later, and never ask the sender to choose instead.\n\
+         Add no proposal, deadline, meeting, question or request that the thread does not ask \
+         for. When the last message asks nothing but a person would still answer it (thanks, \
+         news from someone {who} knows), write only a short acknowledgement.\n"
+    )
 }
 
 /// The model's answer as the card shows it: trimmed plain text, not empty and at most
@@ -1166,21 +1174,40 @@ where
     result
 }
 
-async fn read_and_write<C, M>(
+/// A thread read for a reply: what the app sets by itself, and what the writer is given. Its
+/// `Debug` holds no mail text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReadForReply {
+    pub fields: ReplyFields,
+    pub thread: Vec<ThreadMessage>,
+    /// The name the account sends with, when known.
+    pub account_name: Option<String>,
+}
+
+impl std::fmt::Debug for ReadForReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadForReply")
+            .field("to", &self.fields.to.len())
+            .field("thread", &self.thread.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The read half of [`prepare`], shared with a deep draft (spec 507, R-8): reads the thread once
+/// with `pull`'s thread read through `caller` and sets the recipients, subject and thread
+/// (R-11, R-17). `cached` is the account's cached threads, for its own addresses and name.
+/// Records the read as a span. Asks no model and writes nothing.
+pub async fn read_for_reply<C: crate::sync::ToolCaller>(
     caller: &C,
-    model: &M,
     pull: &crate::registry::Pull,
-    inputs: Inputs<'_>,
-) -> Result<Prepared, PrepareError>
-where
-    C: crate::sync::ToolCaller,
-    M: crate::chat::AnswerModel + Sync,
-{
+    thread: &str,
+    fallback_subject: &str,
+    cached: &[MailMeta],
+) -> Result<ReadForReply, PrepareError> {
     use crate::sync::SyncError;
-    use crate::trace::{ANSWER, MAIL_READ};
     use tracing::Instrument;
-    let read = tracing::info_span!(MAIL_READ, messages = tracing::field::Empty);
-    let thread = crate::sync::read_thread(caller, pull, inputs.thread)
+    let read = tracing::info_span!(crate::trace::MAIL_READ, messages = tracing::field::Empty);
+    let thread = crate::sync::read_thread(caller, pull, thread)
         .instrument(read.clone())
         .await
         .map_err(|e| match e {
@@ -1194,8 +1221,39 @@ where
     read.record("messages", thread.len() as u64);
     drop(read);
     let done = pull.done_label.as_deref();
-    let mut own = OwnAddresses::from_cache(inputs.cached, done);
+    let mut own = OwnAddresses::from_cache(cached, done);
     own.add_thread(&thread, done);
+    Ok(ReadForReply {
+        fields: reply_fields(&thread, &own, done, fallback_subject),
+        account_name: own.name().map(str::to_owned),
+        thread,
+    })
+}
+
+async fn read_and_write<C, M>(
+    caller: &C,
+    model: &M,
+    pull: &crate::registry::Pull,
+    inputs: Inputs<'_>,
+) -> Result<Prepared, PrepareError>
+where
+    C: crate::sync::ToolCaller,
+    M: crate::chat::AnswerModel + Sync,
+{
+    use crate::trace::ANSWER;
+    use tracing::Instrument;
+    let ReadForReply {
+        fields,
+        thread,
+        account_name,
+    } = read_for_reply(
+        caller,
+        pull,
+        inputs.thread,
+        inputs.fallback_subject,
+        inputs.cached,
+    )
+    .await?;
     let ask = DraftAsk {
         parts: MailParts {
             messages: &thread,
@@ -1203,7 +1261,7 @@ where
             earlier: inputs.earlier,
             last_draft: inputs.last_draft,
         },
-        account_name: own.name(),
+        account_name: account_name.as_deref(),
         today: inputs.today,
         about: inputs.about,
     };
@@ -1218,7 +1276,6 @@ where
         .map_err(|e| PrepareError::Model(e.kind, e.message))?;
     let answer = self::answer(&answer, may_need_no_reply(&ask.parts))
         .map_err(|e| PrepareError::Model(e.kind, e.message))?;
-    let fields = reply_fields(&thread, &own, done, inputs.fallback_subject);
     Ok(Prepared {
         fields,
         answer,

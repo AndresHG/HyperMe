@@ -430,7 +430,7 @@ const MAX_DATE_WORDS: usize = 8;
 
 /// A length said, in minutes: "for an hour", "45 minutes", "half an hour", "una hora y media",
 /// "media hora".
-fn length(words: &str) -> Option<i64> {
+pub(super) fn length(words: &str) -> Option<i64> {
     let tokens: Vec<String> = fold(words)
         .into_iter()
         .filter(|t| !matches!(t.as_str(), "for" | "durante" | "de"))
@@ -489,13 +489,13 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// "Thu 3 Dec".
-fn day_text(date: Date) -> String {
+pub(super) fn day_text(date: Date) -> String {
     let weekday = WEEKDAYS[date.weekday().number_days_from_monday() as usize];
     let month = MONTHS[u8::from(date.month()) as usize - 1];
     format!("{weekday} {} {month}", date.day())
 }
 
-fn clock_text(time: Time) -> String {
+pub(super) fn clock_text(time: Time) -> String {
     format!("{:02}:{:02}", time.hour(), time.minute())
 }
 

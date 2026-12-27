@@ -134,6 +134,7 @@ fn task(id: i64, title: &str, source: Source) -> Task {
         status: Status::Open,
         day: Some(date!(2026 - 12 - 02)),
         due: None,
+        remind: None,
         source,
         created_at: 0,
         arrived_day: date!(2026 - 12 - 02),
@@ -188,7 +189,7 @@ fn day_context_wraps_every_outside_title() {
             link: None,
         }],
     )];
-    let value = day_context("today", date!(2026 - 12 - 02), &tasks, &meetings);
+    let value = day_context("today", date!(2026 - 12 - 02), 0, &tasks, &meetings);
     let note = note_of(&value);
     let tag = note
         .split('<')
@@ -226,7 +227,7 @@ fn day_context_wraps_every_outside_title() {
 #[test]
 fn day_context_without_outside_titles_adds_no_note() {
     let tasks = vec![task(2, "Send the report", Source::HyperMe)];
-    let value = day_context("today", date!(2026 - 12 - 02), &tasks, &[]);
+    let value = day_context("today", date!(2026 - 12 - 02), 0, &tasks, &[]);
     assert!(value.get("note").is_none(), "{value}");
     assert_eq!(value["days"][0]["tasks"][0]["title"], "Send the report");
 }

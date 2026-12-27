@@ -11,7 +11,7 @@
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundleVersion</key><string>@VERSION@</string>
   <key>HyperMeGitCommit</key><string>@COMMIT@</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>14.2</string>
   <!-- A menu-bar app: no Dock icon (spec R-22). -->
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>

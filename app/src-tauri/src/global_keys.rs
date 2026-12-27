@@ -1,6 +1,7 @@
 //! The one way this app listens to keys pressed in other apps (#841 AC-7, card #842, #845, T-1
 //! AC-3): the dictation key, the command key and the quick-sheet shortcut start only through
-//! [`listen`], and a card's Enter and Esc are held only through [`CardTap`]. Both need a
+//! [`listen`], the shortcut is kept from the app in front only through [`hold_back`] (#1493), and
+//! a card's Enter and Esc are held only through [`CardTap`]. All need a
 //! [`Permit`], made only in this file from this process's verdict, around the platform's own
 //! permit, without which the platform's listener does not start; the listener's type is private
 //! to this file ([`Listener`]). A test copy
@@ -8,12 +9,14 @@
 //! hold a key. No other file of the app names the listener, the permit's check or the tap
 //! (`only_this_file_starts_a_listener_or_holds_a_key`).
 
+use std::time::Instant;
+
 use hyperme_core::config::Hotkey;
 use hyperme_core::dictation::Event;
 use hyperme_core::traits::Error;
 use hyperme_platform::card_keys::{CardKeyTap, Held, KeyGate, Sink, macos::MacCardKeyTap};
-use hyperme_platform::hotkey::ListenPermit;
-use hyperme_platform::hotkey::macos::HotkeyListener;
+use hyperme_platform::hotkey::macos::{HeldChord, HotkeyListener};
+use hyperme_platform::hotkey::{HeldPress, ListenPermit, Presses};
 use tokio::sync::mpsc;
 
 use crate::install::{DEV_KEYS_SWITCH, Kind};
@@ -62,6 +65,67 @@ pub fn listen(
     HotkeyListener::start(&permit.0, key, events).map(Listener)
 }
 
+/// Keeps `key` from the app in front (#1493): only with a permit, and beside its listener. Each
+/// press macOS reports comes out of the receiver; nothing does where macOS does not hold the key,
+/// which is logged, and the key then also reaches the app, as before.
+pub fn hold_back(
+    permit: &Permit,
+    app: &tauri::AppHandle,
+    key: &Hotkey,
+) -> mpsc::Receiver<HeldPress> {
+    let (held, presses) = mpsc::channel(8);
+    let Some(chord) = HeldChord::new(&permit.0, key) else {
+        tracing::info!(
+            "the quick-sheet shortcut also reaches the app in front: macOS cannot hold it"
+        );
+        return presses;
+    };
+    // macOS takes it on the main thread only; never waited for.
+    let sent = app.run_on_main_thread(move || {
+        let pressed = move |press| {
+            let _ = held.try_send(press);
+        };
+        if let Err(error) = chord.register(pressed) {
+            tracing::warn!(
+                "the quick-sheet shortcut also reaches the app in front: {}",
+                error.message
+            );
+        }
+    });
+    if let Err(error) = sent {
+        tracing::warn!("the quick-sheet shortcut also reaches the app in front: {error}");
+    }
+    presses
+}
+
+/// Runs `act` once for each press of a key both listened to (`heard`, [`listen`]'s events) and held
+/// back (`held`, from [`hold_back`]), whichever of the two tells of it (#1493). Ends with both.
+///
+/// The listener has a thread of its own and tells at once, so its press was made when it arrives
+/// here: `act` must not wait for anything. macOS's report comes when the main thread is free, and
+/// [`Presses`] matches it however late. With both waiting here the listener's is taken first, as it
+/// was told first.
+pub async fn each_press(
+    mut heard: mpsc::Receiver<Event>,
+    mut held: mpsc::Receiver<HeldPress>,
+    mut act: impl FnMut(),
+) {
+    let mut presses = Presses::default();
+    loop {
+        let first = tokio::select! {
+            biased;
+            Some(event) = heard.recv() => {
+                event == Event::KeyDown && presses.heard(Instant::now())
+            }
+            Some(press) = held.recv() => presses.held(press),
+            else => return,
+        };
+        if first {
+            act();
+        }
+    }
+}
+
 /// The global key listeners `start` makes with this process's permit, or none, without calling
 /// it, where this process has no permit.
 pub fn listeners<L>(start: impl FnOnce(&Permit) -> Result<L, String>) -> Result<Option<L>, String> {
@@ -106,6 +170,55 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    /// #1493 AC-1, AC-6, AC-9: the shortcut acts once at a press both tell of, at one only the
+    /// listener hears (the registration refused: its end is closed), and at one only macOS tells of
+    /// (a password field, or a listener that gets no keys).
+    #[tokio::test]
+    async fn the_shortcut_acts_once_whoever_tells_of_the_press() {
+        for (listener, system) in [(true, true), (true, false), (false, true)] {
+            let (heard_tx, heard) = mpsc::channel(8);
+            let (held_tx, held) = mpsc::channel(8);
+            let at = Instant::now();
+            if listener {
+                // The event's own time is of no use here, however wrong it is.
+                let long_ago = at.checked_sub(Duration::from_secs(5)).unwrap();
+                for event in [
+                    Event::KeyDown,
+                    Event::PressedAt(long_ago),
+                    Event::KeyUp,
+                    Event::Esc,
+                ] {
+                    heard_tx.send(event).await.unwrap();
+                }
+            }
+            if system {
+                held_tx.send(HeldPress { at, secure: false }).await.unwrap();
+            }
+            drop((heard_tx, held_tx));
+            let mut acted = 0;
+            each_press(heard, held, || acted += 1).await;
+            assert_eq!(acted, 1, "listener {listener}, system {system}");
+        }
+    }
+
+    /// #1493 AC-1: one press acts once however late the main thread, and so macOS's report, is.
+    /// Measured on 26 December 2026: 406 to 477 ms late behind a thread busy for 400 ms.
+    #[tokio::test]
+    async fn a_press_the_main_thread_is_late_for_acts_once() {
+        for late in [0, 400, 5_000] {
+            let (heard_tx, heard) = mpsc::channel(8);
+            let (held_tx, held) = mpsc::channel(8);
+            heard_tx.send(Event::KeyDown).await.unwrap();
+            let at = Instant::now() + Duration::from_millis(late);
+            held_tx.send(HeldPress { at, secure: false }).await.unwrap();
+            drop((heard_tx, held_tx));
+            let mut acted = 0;
+            each_press(heard, held, || acted += 1).await;
+            assert_eq!(acted, 1, "{late} ms late");
+        }
+    }
 
     /// #841 AC-7, #842, T-1: the switch decides for every test copy, the dev app and a build
     /// alike: a permit with `HYPERME_DEV_KEYS=1` and with nothing else. The installed app
@@ -183,7 +296,7 @@ mod tests {
 
     /// T-1 AC-3, the costly case of 10 December 2026, a second net: the platform's listener
     /// already starts only with a permit, and no other file of the app names the listener, the
-    /// permit's check or the card-key tap, so `wire` cannot start the dictation key, the command
+    /// permit's check, the card-key tap or the held chord (#1493 AC-7), so `wire` cannot start the dictation key, the command
     /// key or the sheet shortcut past the check.
     #[test]
     fn only_this_file_starts_a_listener_or_holds_a_key() {
@@ -192,13 +305,20 @@ mod tests {
             if name == "global_keys.rs" {
                 continue;
             }
-            for word in ["HotkeyListener", "ListenPermit", "MacCardKeyTap"] {
+            for word in [
+                "HotkeyListener",
+                "ListenPermit",
+                "MacCardKeyTap",
+                "HeldChord",
+                "RegisterEventHotKey",
+            ] {
                 assert!(!code.contains(word), "{name} names `{word}`");
             }
         }
         let (_, here) = files.iter().find(|(n, _)| n == "global_keys.rs").unwrap();
         assert_eq!(here.matches("HotkeyListener::start(").count(), 1);
         assert_eq!(here.matches("ListenPermit::check(").count(), 1);
+        assert_eq!(here.matches("HeldChord::new(").count(), 1);
     }
 
     /// The Rust files under `dir`, `target` folders left out.
@@ -246,9 +366,14 @@ mod tests {
                 .filter(|l| !l.trim_start().starts_with("//"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            if ["ListenPermit", "HotkeyListener"]
-                .iter()
-                .any(|w| code.contains(w))
+            if [
+                "ListenPermit",
+                "HotkeyListener",
+                "HeldChord",
+                "RegisterEventHotKey",
+            ]
+            .iter()
+            .any(|w| code.contains(w))
             {
                 assert!(
                     allowed.contains(&name.as_str()),

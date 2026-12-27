@@ -84,7 +84,7 @@ async fn sync_at(gmail: &Gmail, tasks: &MemoryTaskStore, store: &MemoryMail, at:
 }
 
 async fn reply_task(tasks: &MemoryTaskStore) -> Task {
-    let all = tasks.snapshot(start().date(), 0).await.unwrap();
+    let all = tasks.snapshot(start().date(), 0, 0).await.unwrap();
     assert_eq!(all.len(), 1, "one Reply task: {all:?}");
     all.into_iter().next().unwrap()
 }
@@ -116,6 +116,7 @@ async fn a_thread_that_waits_again_after_his_reply_reopens_as_new() {
     let now = brief::Now {
         today: start().date(),
         day_began_ms: ms(start()),
+        now_ms: ms(start()),
         rules: Default::default(),
         morning_shown_ms: None,
         today_seen_ms: Some(ms(start() + Duration::minutes(40))),

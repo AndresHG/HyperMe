@@ -18,6 +18,8 @@
   let hash = $state(location.hash);
   // A new value redraws the section from scratch (`home://refresh`).
   let generation = $state(0);
+  // The generation the app asked for, not the user: Today does not count it as opened.
+  let redrawn = $state(-1);
   let dictError = $state('');
   let scroller = $state<HTMLElement>();
 
@@ -74,7 +76,7 @@
   // Commands reloads its own rows in place, keeping its filter, search and open sheet; Calendar
   // likewise keeps the day shown (spec 232, R-19).
   on('home://refresh', (target) => {
-    if (target === route.id && target !== 'commands' && target !== 'calendar') generation++;
+    if (target === route.id && target !== 'commands' && target !== 'calendar') redrawn = ++generation;
   });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {
@@ -110,7 +112,7 @@
   });
 </script>
 
-<svelte:window {onkeydown} onhashchange={() => (hash = location.hash)} />
+<svelte:window {onkeydown} onhashchange={() => { hash = location.hash; redrawn = -1; }} />
 
 <div id="titlebar" data-tauri-drag-region></div>
 <Sidebar {sections} current={route.id} {attention} dictationKey={info.dictation_key} />
@@ -160,7 +162,7 @@
           <Dictionary say={(m) => (dictError = m)} />
         </section>
       {:else}
-        <TodayPage block={route.block} />
+        <TodayPage block={route.block} redrawn={generation === redrawn} />
       {/if}
     {/key}
   {/if}

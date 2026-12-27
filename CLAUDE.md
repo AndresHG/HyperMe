@@ -1,6 +1,6 @@
 # HyperMe
 
-HyperMe is a lightweight, open-source copilot for your daily work on the desktop. One
+HyperMe is a lightweight, open-source personal assistant for your daily work on the desktop. One
 always-on-top overlay that takes voice in and gets work done ("voice to done"): dictation, quick
 commands ("create a ticket for this in GitHub"), short answers, a daily task list, email drafts
 and meeting notes. Mac first; Linux and Windows later.
@@ -49,7 +49,7 @@ the gates check them.
 
 ## Current phase
 
-0.3.4 is the last release (23 December 2026). What is in hand, what each version brought and what
+0.3.5 is the last release (25 December 2026). What is in hand, what each version brought and what
 comes next are in `docs/RELEASES.md`; the coordinator keeps it true. The owner's feedback list was
 started by him on 17 December 2026 and goes out in the 0.3.x versions.
 
@@ -93,6 +93,11 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   provider, only when a briefing, summary, triage, question or a reply draft the user asks for needs it (owner, 26 November 2026; reply drafts added by the owner, 2 December 2026, spec 381).
   The text of a meeting the user chose to transcribe, other people's words included, may go to the user's own cleanup and notes
   providers, only when cleanup for meetings is in the cloud or they press Make notes; its sound never leaves the Mac (owner, 24 December 2026, spec 1293).
+  When the user asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos,
+  tickets, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web
+  search holds only its query, and never comes from a request that read any of it, or from its follow-ups. In a whole request, at most three words of what
+  was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone
+  numbers or keys, and never in a connector the user added themselves (owner, 24 December 2026, spec 922; 0.5, off by default).
 - The versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
   (0.4), agents (0.5) and the personal knowledge base (0.6), all before 1.0 (owner, 27 November,
   21 and 22 December 2026). The knowledge base holds memory ("Hyper, remember …"), facts, people,
@@ -296,6 +301,14 @@ screen. And without exception:
 - Check external API shapes against the provider's current docs before coding against
   them. Speech and model names changed more than once in 2026.
 - API keys come from environment variables or the keychain. Never print, log or commit them.
+- Our own tests, benchmarks and tools use OpenRouter only for open-weight models (Mistral, Qwen,
+  DeepSeek, GLM, Gemma, gpt-oss and similar). Claude always runs on Anthropic's own API or in a
+  Claude session, with no exception. OpenAI's closed models run on OpenAI's own API; through
+  OpenRouter only when the owner has said yes for that one run. Google's closed models run on
+  Google's own API. A model whose own key is missing is left out of the run, never moved to
+  OpenRouter. What a user picks in Settings is not restricted (owner, 24 December 2026).
+  Our tools refuse any OpenRouter model not listed by exact id in
+  `crates/hyperme-core/src/own_runs.rs`; add one only after checking that its weights are public.
 - Measure before optimising. Write numbers to `docs/results/` with date, machine and
   network.
 - Reuse before building (owner, 3 December 2026). Before writing new code, look in this

@@ -1116,7 +1116,7 @@ impl TaskStore for NoTasks {
     async fn roll_over(&self, _: Date) -> Result<Vec<TaskId>, TaskError> {
         no_task()
     }
-    async fn snapshot(&self, _: Date, _: i64) -> Result<Vec<Task>, TaskError> {
+    async fn snapshot(&self, _: Date, _: i64, _: i64) -> Result<Vec<Task>, TaskError> {
         no_task()
     }
 }

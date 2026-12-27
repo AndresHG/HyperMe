@@ -97,6 +97,8 @@ pub enum Target {
     AskBox,
     /// A mail draft's open Edit form (spec 381 R-18).
     EditForm,
+    /// A deep task's question card (spec 507 R-27a), which takes the words into its field.
+    AskCard,
 }
 
 /// The target of a dictation starting now: `held` is the field holding the keyboard (`App` for
@@ -108,6 +110,7 @@ pub fn latch(view: Option<&str>, held: Target, from_mic: bool) -> Target {
         _ if from_mic => Target::AskBox,
         Target::AskBox if view == Some(KIND) => Target::AskBox,
         Target::EditForm => Target::EditForm,
+        Target::AskCard => Target::AskCard,
         _ => Target::App,
     }
 }
@@ -128,7 +131,7 @@ pub fn field_stale(held: Target, native_box: bool, pill_key: bool, native_key: b
     match held {
         Target::App => false,
         Target::AskBox if native_box => !native_key,
-        Target::AskBox | Target::EditForm => !pill_key,
+        Target::AskBox | Target::EditForm | Target::AskCard => !pill_key,
     }
 }
 
@@ -206,7 +209,7 @@ pub fn box_phase(status: &hyperme_core::dictation::Status) -> BoxPhase {
 pub enum Words {
     /// Into the ask box.
     Box,
-    /// Into the draft's Edit form, at its cursor.
+    /// Into the draft's Edit form or a question's field, at its cursor.
     Form,
     /// Kept on the clipboard only: the field they were meant for is gone, or a field of
     /// HyperMe's panel holds the keyboard now, so a paste would land there (review of PR 461,
@@ -224,7 +227,7 @@ pub enum Words {
 pub fn words_go(latched: Target, held_now: Target, field_shown: bool, panel_key: bool) -> Words {
     match latched {
         Target::AskBox if field_shown => Words::Box,
-        Target::EditForm if field_shown => Words::Form,
+        Target::EditForm | Target::AskCard if field_shown => Words::Form,
         Target::App if held_now == Target::App && !panel_key => Words::Paste,
         _ => Words::Clipboard,
     }
@@ -424,6 +427,25 @@ pub fn inside(pointer: (f64, f64), frame: Rect) -> bool {
         && pointer.1 < frame.bottom()
 }
 
+/// Where `pointer` is, in points, while it is over `window`; both as Tauri gives them, in pixels.
+/// It scales the pointer by the main screen's `main_scale` wherever the pointer is, and a window by
+/// its own screen's `scale`, so the two only compare in points (review of slice 4, #1291).
+pub fn pointer_over(
+    pointer: (f64, f64),
+    main_scale: f64,
+    window: Rect,
+    scale: f64,
+) -> Option<(f64, f64)> {
+    let pointer = (pointer.0 / main_scale, pointer.1 / main_scale);
+    let frame = Rect {
+        x: window.x / scale,
+        y: window.y / scale,
+        width: window.width / scale,
+        height: window.height / scale,
+    };
+    inside(pointer, frame).then_some(pointer)
+}
+
 /// The sheet's panel for a bubble at `place` in `area`, in top-left logical points: the size
 /// fitted into the room beside the bubble, 8 pt away from it (R-10, R-15, R-41). Slice 3b saves
 /// the size the grip leaves; until then the sheet opens at the default 420 × 520 pt.
@@ -617,6 +639,35 @@ mod tests {
         assert!(!inside((300.0, 99.0), sheet));
     }
 
+    /// Spec 1291 R-24 (review of slice 4): with the main screen at 2x and the window on another at
+    /// 1x, a click on the window is on it, and one on the main screen is not.
+    #[test]
+    fn the_pointer_and_the_window_compare_in_points() {
+        let window = Rect {
+            x: 1700.0,
+            y: 100.0,
+            width: 400.0,
+            height: 200.0,
+        };
+        // At (1800, 150) in points, over the window.
+        assert_eq!(
+            pointer_over((3600.0, 300.0), 2.0, window, 1.0),
+            Some((1800.0, 150.0))
+        );
+        // At (875, 75), on the main screen: its pixels are numbers inside the window.
+        assert_eq!(pointer_over((1750.0, 150.0), 2.0, window, 1.0), None);
+        // The window on the main screen too: both at 2x.
+        let window = Rect {
+            x: 200.0,
+            y: 100.0,
+            ..window
+        };
+        assert_eq!(
+            pointer_over((300.0, 200.0), 2.0, window, 2.0),
+            Some((150.0, 100.0))
+        );
+    }
+
     /// R-10, R-15, R-43: the sheet opens at 420 × 520 pt, 8 pt above a bottom-edge bubble and
     /// never over it, and shrinks to the room on a small screen (R-41).
     #[test]
@@ -714,6 +765,8 @@ mod tests {
         assert!(field_stale(AskBox, false, false, true));
         assert!(!field_stale(EditForm, true, true, false));
         assert!(field_stale(EditForm, true, false, true));
+        assert!(!field_stale(AskCard, true, true, false));
+        assert!(field_stale(AskCard, true, false, true));
         assert!(!field_stale(App, true, false, false));
         assert!(!field_stale(App, false, false, false));
     }
@@ -748,6 +801,12 @@ mod tests {
         assert_eq!(words_go(AskBox, App, false, false), Words::Clipboard);
         assert_eq!(words_go(EditForm, EditForm, true, true), Words::Form);
         assert_eq!(words_go(EditForm, App, false, false), Words::Clipboard);
+        // Spec 507 R-27a: an answer spoken into a question's field, and never into the app in front.
+        assert_eq!(latch(Some("card"), AskCard, false), AskCard);
+        assert_eq!(words_go(AskCard, AskCard, true, true), Words::Form);
+        assert_eq!(words_go(AskCard, App, false, false), Words::Clipboard);
+        // The question was answered or taken back while they were spoken; its card still shows.
+        assert_eq!(words_go(AskCard, AskCard, false, true), Words::Clipboard);
         assert_eq!(words_go(App, App, false, false), Words::Paste);
         assert_eq!(words_go(App, AskBox, true, true), Words::Clipboard);
         assert_eq!(words_go(App, EditForm, true, true), Words::Clipboard);

@@ -25,6 +25,10 @@
 #   2c. Automatic with a Commands model on a host of its own: a real press of the dictation key
 #      does not warm that host, a real press of the command key warms it before its command
 #      (spec 1037, R-9);
+#   2i. a card that left the selected text out: a real ⇧↵ includes it (#1567);
+#   2j. alerts, with the fixture in front: whose key ↵, Esc and the digits are, and a click on a
+#      choice of Later or elsewhere (spec 1291); a real pointer on the Done card (#1361);
+#   2k. a deep draft's question card: no key is its own until it is clicked (spec 507);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -98,6 +102,8 @@ after_checks="$work/after-checks.tsv"
 # #1221: the clicks since the app's last start that left the button down (name_stuck_click); each
 # check of that start that is not green says so by that number.
 stuck_clicks="$work/stuck-clicks.txt"
+missed_clicks="$work/missed-clicks.txt"
+: > "$missed_clicks"
 : > "$stuck_clicks"
 printf 'ms\tafter check\tgesture\tfront app\twindow at the start\twindow at the end\tprompt before\tprompt after\n' > "$clicks"
 printf 'ms\tcheck\tfront app\tprompt\tfixture frame\n' > "$after_checks"
@@ -119,8 +125,12 @@ logged_gesture() {
   before=$(desktop_prompt "$work/gesture-before.tsv")
   front=$(front_app)
   # title, dock and minimise find their own point and print it, as the callers read it.
-  out=$("$gesture_bin" "$@") || status=$?
+  out=$("$gesture_bin" "$@" 2> "$work/gesture-said.txt") || status=$?
+  # What the helper says about the button (#1221) goes to the report, the rest where it went.
+  sed -n "s|^gesture: #1221: \(.*\)|#   #1221: \1: $*|p" "$work/gesture-said.txt" >> "$tap"
+  cat "$work/gesture-said.txt" >&2
   name_stuck_click "$stuck_clicks" "$*"
+  if [ "$status" -ne 0 ]; then missed_click "$* ended with $status: $(tail -1 "$work/gesture-said.txt")"; fi
   [ -n "$out" ] && printf '%s\n' "$out"
   case "$1" in
     title | dock | minimise) read -r x y <<< "$(printf '%s\n' "$out" | tail -1)" ;;
@@ -190,8 +200,11 @@ outcome_of_newest() {
 }
 # shellcheck disable=SC2329 # called through until_n
 newest_traced() { [ -n "$(outcome_of_newest)" ]; }
-# The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, HYPERME_NATIVE_PANEL=1)
+# The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, the default)
 # the app's window named "Quick panel" on screen, as the window server lists it.
+# shellcheck disable=SC2329 # called by sheet_open
+# native_panel_window <window list>: that window's number; empty when it is not on screen.
+native_panel_window() { awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel" { print $1 }' "$1" 2> /dev/null | head -1; }
 # shellcheck disable=SC2329 # called by sheet_open
 native_panel_shown() { [ -n "$(rw list 2> /dev/null | awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel"')" ]; }
 # shellcheck disable=SC2329 # called through until_n
@@ -210,7 +223,7 @@ card_gone() { [ "$(js pill "const c = document.getElementById('card'); return !c
 # shellcheck disable=SC2329
 notice_shown() { page_has pill "not available in password fields"; }
 
-# look_capture <name> <window number>: the window's image, without its shadow, compared with its
+# look_capture <name> <window number> [<window width> <x,y,w,h>...]: the window's image, without its shadow, compared with its
 # approved one, rig/look/<name>.png (AC-31). A window not found or not captured is `no-capture`.
 # A capture of one or two colours is taken again, every half second for 3 s, since the page's text
 # can be there before the window is drawn (trial 8's pill); still that flat, it is `flat`.
@@ -233,7 +246,7 @@ look_capture() {
   elif ! is_count "$colours" || [ "$colours" -le 2 ]; then
     echo "$1 flat$seen" >> "$look_results"
   else
-    echo "$1 $(rw compare "$png" "$root/rig/look/$1.png" 2> /dev/null)" >> "$look_results"
+    echo "$1 $(rw compare "$png" "$root/rig/look/$1.png" "${@:3}" 2> /dev/null)" >> "$look_results"
   fi
 }
 # windows_now <name>: the window list at that capture, kept with the evidence.
@@ -274,13 +287,17 @@ trap 'stop; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$to
 # session; fails when the driver did not answer in 60 s.
 start_app() {
   : > "$stuck_clicks"
+  forget_told_clicks
   # shellcheck disable=SC2034 # read by start_click
   app_started_ms=$(now_ms)
   echo "$2" > "$work/$1.toml"
   # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
   # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
-  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
-  HYPERME_NATIVE_PANEL=1 HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
+  # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, when
+  # `native_panel` is 0 (run 2g).
+  unset HYPERME_NATIVE_PANEL
+  if [ "${native_panel:-1}" = 0 ]; then export HYPERME_NATIVE_PANEL=0; fi
+  HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
   pid=$!
   # shellcheck disable=SC2329 # called through until_n
   ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
@@ -299,6 +316,21 @@ fixture_under() {
 field_centre() {
   sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1 \
     | awk '{ print $1 + int($3 / 2), $2 + int($4 / 2) }'
+}
+# click_beside <file> <from>: a real click in a free part of the fixture's field, for a card that covers its
+# middle: the first one from <from> points right of its left edge. "yes" in <file> only once it was made.
+click_beside() {
+  local x y w h at
+  read -r x y w h < <(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
+  for ((at = x + $2; at < x + w; at += 20)); do
+    if fixture_under "$at" "$((y + h / 2))"; then
+      if "$gesture" click "$at" "$((y + h / 2))"; then echo yes; else echo "the click at $at failed"; fi > "$1"
+      sleep 1
+      return
+    fi
+  done
+  echo "no part of the fixture's field is free" > "$1"
+  missed_click "no part of the fixture's field is free from $2 points in; over its start is $(window_at "$work/front-windows.tsv" "$((x + $2))" "$((y + h / 2))")"
 }
 # fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
 fixture_state() {
@@ -324,7 +356,9 @@ front() {
   if until_n 3 fixture_under "$1" "$2"; then
     "$gesture" click "$1" "$2"
   else
-    say "#   front: no click; under the fixture's field at $1 $2 is $(window_at "$work/front-windows.tsv" "$1" "$2"), not the fixture's window"
+    # A card over the middle of the field (a Draft, an alert's choices): beside it.
+    say "#   front: over the middle of the fixture's field is $(window_at "$work/front-windows.tsv" "$1" "$2"); the click goes beside it" >&2
+    click_beside "$work/front-click.txt" 4
   fi
   sleep 1
   fx "focus text"
@@ -356,13 +390,25 @@ playing=0
 kill -0 "$tone_pid" 2> /dev/null && playing=1
 report_check virtual_input input_verdict "$input" "$output" "$playing"
 
+# --- The key filter (#1559) ----------------------------------------------------------------------
+
+# HyperMe's own filter without the app, before the fixture is there: nothing here needs the front.
+key_filter="$work/key-filter.tsv"
+if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
+  "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
+    || say "#   the key filter helper ended early"
+else
+  say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+fi
+report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
+
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
-# #1221: in the first seconds of a start the left button can stay down after a click, whatever it
-# lands on, 0.3.3 included: 6 of 40 clicks 1.4 to 4.3 s after a start in run 51338850577. None of
-# the 106 clicks made 20 s or more after a start stuck (16, 10 and 80 of them in runs 51331247087,
-# 51338850577 and 51398984539); not proof, since early clicks stuck only 2 times in 80 in the last.
-# A check about something else waits this long after its start before its first real click.
+# #1221: in the first seconds of a start macOS can handle a click's release up to 661 ms late (run
+# 51431033257), and refused it when the gesture helper had ended by then: the button stayed down. The
+# helper now stays until the button is let go. None of the 106 clicks made 20 s or more after a
+# start stuck even before that. A check about something else still waits this long after its start
+# before its first real click, until nights with the new helper say it can go.
 SETTLED_S=20
 keys=""
 for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
@@ -444,7 +490,7 @@ click_hyper() {
   mkdir -p "$kept"
   if ! until_n 5 hyper_rests; then
     cp "$work/windows-later.tsv" "$kept/$hyper_clicks-later.tsv" 2> /dev/null
-    say "#   $1: Hyper not at rest on screen in about 10 s (no single bubble, or it kept moving; hyper-clicks/$hyper_clicks-later.tsv); no click"
+    missed_click "$1: Hyper not at rest on screen in about 10 s (no single bubble, or it kept moving; hyper-clicks/$hyper_clicks-later.tsv)"
     return 1
   fi
   cp "$work/windows.tsv" "$kept/$hyper_clicks-rest.tsv" 2> /dev/null
@@ -535,7 +581,8 @@ else
 fi
 
 fx "value $work/value.txt"
-sleep 1
+# Past the 2 s until the clipboard is put back after the last paste (#1390).
+sleep 3
 clip_after=$(pbpaste 2> /dev/null)
 report_check paste_lands paste_verdict "$work/value.txt" "$cleaned" "$seen" "$clip_before" "$clip_after"
 
@@ -563,6 +610,8 @@ if [ -n "${bubble:-}" ] && [ -n "${RIG_READER:-}" ]; then
       # shellcheck disable=SC2086 # the tab's "x y"
       "$gesture" click $at
       sleep 1
+    else
+      missed_click "no point for the tab $tab"
     fi
     panel_read
     cp "$work/panel/tree.jsonl" "$tabs/$tab.jsonl" 2> /dev/null
@@ -593,6 +642,8 @@ dictations_tab() {
     # shellcheck disable=SC2086 # the tab's "x y"
     "$gesture" click $at
     sleep 1
+  else
+    missed_click "no point for the tab Dictations"
   fi
   panel_read && cp "$work/panel/tree.jsonl" "$1/dictations.jsonl"
 }
@@ -639,6 +690,8 @@ if [ -n "${bubble:-}" ] && [ -n "${RIG_READER:-}" ]; then
       until_n 10 home_is_open && until_n 10 home_at "#history/$id"
       home_hash > "$double_click/hash.txt"
       until_n 5 panel_gone && echo yes > "$double_click/gone.txt"
+    else
+      missed_click "no point for the newest dictation's row"
     fi
     if home_is_open; then gone_home; fi
     panel_gone || { "$gesture" key escape hid; until_n 5 panel_gone; }
@@ -933,6 +986,7 @@ flick_down="$flick/down.json"
 flick_up="$flick/up.json"
 flick_cold="$flick/cold.json"
 flick_cal="$flick/calendar.json"
+flick_top="$flick/top.json"
 flick_seen="$flick/seen.json"
 history_seed_sql "$(($(date +%s) * 1000))" > "$flick/seed.sql"
 flick_ready=""
@@ -1053,6 +1107,17 @@ features = [\"gmail\", \"calendar\"]"; then
     else
       calendar_why="no hour grid on Calendar in 15 s"
     fi
+    # Back from the calendar the list is new: nothing measured but the rows at its start. From 3,000
+    # down the finger leaves the list 1,000 pt short of the start and the momentum, some 1,600 pt,
+    # takes it there over rows not drawn yet (#1273). The list folds from about 700 pt on: the finger
+    # must stop above that, or no momentum runs when it does.
+    js home "location.hash = 'history'; return true" > /dev/null
+    if until_n 15 history_shown; then
+      flick_scroll_to 3000
+      flick_record "$history_recorder" main -2000 "$flick_top" || say "#   run 2f: the flick to the top was not recorded"
+    else
+      say "#   run 2f: History not shown again in 15 s"
+    fi
   fi
   stop
 else
@@ -1062,6 +1127,7 @@ fi
 [ -n "$calendar_why" ] && say "#   run 2f: calendar: $calendar_why"
 data_dir=""
 report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold" "$flick_seen"
+report_check history_flick_reaches_top flick_top_verdict "$flick_top" r1000
 report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
 
 # --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -
@@ -1073,6 +1139,21 @@ report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
 # panel for 700 ms (120 ms before it collapses, then 120 ms). The trees are kept as evidence
 # (hover/), and Escape closes the panel.
 hover="$work/hover"
+panel_look="$work/look/panel-results.txt"
+: > "$panel_look"
+# look_panel <name> <tree>: the panel's capture, without what changes with the day; none when the tree
+# does not say where that is. HyperMe's day starts at 04:00: a run between 00:00 and 04:00 on the
+# runner's clock (UTC) sees the day before, without the seeded event, so it has no captures.
+look_panel() {
+  local ignored
+  windows_now "$1"
+  if ! ignored=$(panel_look_ignored "$2"); then
+    say "#   $1: the date, the event or the mail is not in the panel's tree"
+    return 0
+  fi
+  # shellcheck disable=SC2086 # the width, then one word a rectangle
+  look_results=$panel_look look_capture "$1" "$(native_panel_window "$work/look/windows-$1.tsv")" $ignored
+}
 data_dir="$work/hover/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app hover "data_dir = \"$data_dir\"
 logs_dir = \"$work/hover/logs\"
@@ -1094,7 +1175,7 @@ features = [\"gmail\", \"calendar\"]"; then
     say "#   run 2d: no bubble window of the app on screen in 30 s"
   else
     # #1221: the wait below must not hide the fault, so one click on the fixture's field looks for
-    # it at that moment, in every run, and the report says how it ended.
+    # it at that moment, in every run, as a check of its own (click_at_start_lets_go).
     # shellcheck disable=SC2046 # the field's "x y"
     start_click $(field_centre) "$stuck_clicks" "$work/start-click.txt"
     # The mail row's check is about the mail row, so it clicks a settled app.
@@ -1107,12 +1188,16 @@ features = [\"gmail\", \"calendar\"]"; then
       keep_missing_panel hover first
     }
     cp "$work/panel/tree.jsonl" "$hover/opened.jsonl" 2> /dev/null
+    # AC-12: the open panel once its motion is over, then the grown mail row.
+    sleep 0.5
+    look_panel panel "$hover/opened.jsonl"
     mail=$(panel_row "$work/panel/tree.jsonl" mail)
     if [ -n "$mail" ] && at=$(panel_point "$work/panel/tree.jsonl" "row:$mail"); then
       # shellcheck disable=SC2086 # the row's "x y"
       "$gesture" move $at
       sleep 0.7
       panel_read && cp "$work/panel/tree.jsonl" "$hover/over.jsonl"
+      look_panel panel-row "$hover/over.jsonl"
       "$gesture" move 5 "${at#* }"
       sleep 0.7
       panel_read && cp "$work/panel/tree.jsonl" "$hover/away.jsonl"
@@ -1121,7 +1206,7 @@ features = [\"gmail\", \"calendar\"]"; then
     until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after Escape"
     # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): the panel's keys as a hand types
     # them, with the fixture in front. A real click on Hyper; real ↓ to the mail row; ⇧↵ opens ⋯;
-    # ↓ ↓ ↓ ↵ choose Not now (no item is lit when it opens, and the last ↓ stays on the last
+    # ↓ ↓ ↓ ↓ ↵ choose Not now (no item is lit when it opens, and the last ↓ stays on the last
     # item); ⌘Z brings the row back; a real letter typed into the fixture lets the keys go, and
     # the panel says "Click to choose". Closed and opened again: ↓ to the row, ⇧↵, and Esc closes
     # only the menu. None of these keys reach the fixture. Closed and opened a third time, with
@@ -1152,7 +1237,7 @@ features = [\"gmail\", \"calendar\"]"; then
         "$gesture" key shift_return hid
         until_n 5 menu_read
         cp "$work/panel/menu.jsonl" "$menu_keys/menu.jsonl" 2> /dev/null
-        for k in down down down return; do
+        for k in down down down down return; do
           "$gesture" key "$k" hid
           sleep 0.3
         done
@@ -1207,8 +1292,9 @@ elif [ -n "${RIG_READER:-}" ]; then
   say "#   run 2d: the rig build's driver did not answer in 60 s"
 fi
 data_dir=""
-say "#   $(start_click_verdict "$work/start-click.txt")"
+report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"
 report_check panel_mail_row_hover hover_verdict "$hover"
+report_check panel_look look_verdict "$panel_look" "panel panel-row" "$PANEL_LOOK_PERMILLE"
 report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 
 # --- Run 2e: the panel and the keyboard, and the ask box (spec 1049 slice 5, AC-9, AC-10, #1107) -
@@ -1221,20 +1307,54 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             from the grip is slice 6's)
 #   release/  a real letter typed with the panel open reaches the fixture and lets the panel keys
 #             go ("Click to choose"); a ↓ after it reaches the fixture too (5.4)
+#   remind/   real ↓ ⇧↵ 2 put the to-do below the line and ⌘Z brings it back; ⇧↵ 6, "thursday" and
+#             ↵ put it off by the field, and ⌘Z again; none of it reaches the fixture (spec 1291)
 #   box/      a click in the ask box gives it the cursor; letters land in it and not in the
 #             fixture; ⌘2 shows Chat with the text kept and the cursor still in the box; Tab and
 #             ⌘4 do nothing; Esc lets the box go (the fixture key again) and keeps its text; a
 #             second Esc closes the panel; three closes and opens, the box still takes the cursor
 #   escape/   ⌥Space opens the panel with the cursor in the box; Esc gives the keyboard back: a
 #             real letter then lands in the fixture's field (#1107)
+#   held-*/   ⌥Space opens the panel and closes it again; the field's text and its caret
+#             (held-caret) or selection (held-selection) are as before and the fixture received no
+#             space bar; a plain space then reaches it. held-click: the same with the panel opened
+#             by a click, the fixture key when ⌥Space closes it; the ask box's text is as it was.
+#             held-repeat: the first ⌥Space held for 1.2 s opens it once. held-secure: the caret in
+#             the password field, whose length is as it was (#1493)
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
+#   again/    eight times, a real click on Hyper and a real Esc at about the same moment, in
+#             either order; a second after, whether the window shows, whether Rust holds the
+#             panel for open and what it last told Hyper (rounds.txt); at the end ⌥Space opens it
+#             with the cursor in the box, a click on Hyper closes it, and a real letter (#1271)
 #   paste/    with the panel open over the fixture (not key), a dictation's words are pasted into
 #             the fixture's field, not only copied (issue 561: only a key panel holds a paste)
 #   busy/     as paste/, with the app's main thread held for 2 s from the start of the paste (#1266)
 #   key/      with the rig saying the native panel is key (`/rig/panels-key/native`, the moment
 #             between a field letting go and the key passing back), a dictation is only copied:
 #             the fixture's field stays empty (issue 561)
+#   late/     no panel: the fixture is busy for 1.2 s when the ⌘V comes, and still gets the words (#1390)
+#   copied/   no panel: something copied right after a paste is still there 3 s later (#1390)
+#   quit/     no panel: the app is asked to quit right after a paste; the clipboard is back (#1390)
 ask_box="$work/ask-box"
+outside_ways="$work/outside-ways"
+draft_follows="$work/draft-follows"
+mkdir -p "$draft_follows"
+# click_outside <folder>: a real click at the start of the fixture's field with the panel open;
+# whether the panel went (gone) and the fixture's state (after.state). No click, and the folder's
+# opened.jsonl taken away (not measured), when another window lies over that point.
+click_outside() {
+  local field x y h
+  field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
+  read -r x y _ h <<< "$field"
+  if ! until_n 3 fixture_under $((x + 4)) $((y + h / 2)); then
+    missed_click "$1: another window lies over the start of the fixture's field"
+    rm -f "$1/opened.jsonl"
+    return
+  fi
+  "$gesture" click $((x + 4)) $((y + h / 2))
+  until_n 5 panel_gone && echo yes > "$1/gone"
+  fixture_state "$1" after
+}
 data_dir="$work/ask-box/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app ask-box "data_dir = \"$data_dir\"
 logs_dir = \"$work/ask-box/logs\"
@@ -1245,7 +1365,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,busy,key} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,remind,box,escape,held-base,held-caret,held-selection,held-click,held-repeat,held-secure,outside,again,paste,busy,key,late,copied,quit} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1306,6 +1426,51 @@ title = \"Water the plants\""; then
     fi
     close_panel
 
+    # Spec 1291 AC-13, AC-14: Remind me later with the keys, by a choice and by the field. Each time
+    # the panel opens afresh, with nothing selected; the last ⌘Z leaves the to-do as it was.
+    d="$ask_box/remind"
+    # remind_choices <menu name>: real ↓ to the to-do, then ⇧↵; the menu kept by that name.
+    remind_choices() {
+      local downs k
+      downs=$(panel_downs "$d/opened.jsonl" "$(panel_row "$d/opened.jsonl" task)") || return 1
+      for k in ${downs//,/ } shift_return; do
+        "$gesture" key "$k" hid
+        sleep 0.4
+      done
+      until_n 5 menu_read
+      cp "$work/panel/menu.jsonl" "$d/$1.jsonl" 2> /dev/null
+    }
+    front
+    from=$(wc -l < "$flog")
+    if open_panel "$d" && remind_choices menu; then
+      "$gesture" key 2 hid
+      sleep 1.5
+      keep "$d" put
+      "$gesture" key cmd_z hid
+      sleep 1.5
+      keep "$d" undone
+    fi
+    close_panel
+    if open_panel "$d" && remind_choices menu2; then
+      "$gesture" key 6 hid
+      sleep 1
+      keep "$d" field
+      # Only into the box: with no field open the words would go to whatever has the keyboard.
+      if box_has_cursor "$d/field.jsonl"; then
+        "$gesture" type thursday hid
+        sleep 0.5
+        keep "$d" typed
+        "$gesture" key return hid
+        sleep 1.5
+        keep "$d" thursday
+        "$gesture" key cmd_z hid
+        sleep 1.5
+        keep "$d" restored
+      fi
+    fi
+    since "$from" > "$d/keys.txt"
+    close_panel
+
     # AC-10, #1107: the ask box takes the cursor and gives it back.
     d="$ask_box/box"
     front
@@ -1346,8 +1511,12 @@ title = \"Water the plants\""; then
           sleep 0.5
           "$gesture" key escape hid
           until_n 5 panel_gone
+        else
+          missed_click "run 2e: no panel, or no point for its ask box (round $n)"
         fi
       done
+    else
+      missed_click "run 2e: no panel, or no point for its ask box"
     fi
     close_panel
 
@@ -1368,14 +1537,148 @@ title = \"Water the plants\""; then
     fi
     close_panel
 
-    # 5.5: a click outside closes the panel.
+    # #1493: ⌥Space is HyperMe's alone, with a caret in the fixture's field and with text selected.
+    # `click`: opened by a click on Hyper, so the fixture is key when ⌥Space closes it. `repeat`:
+    # the first press held down. `caret`: ⇧⌥Space too, which stays the app's. `secure`: the
+    # caret in the password field, whose length alone is read.
+    # `base`: the ask box's text before, in a panel a click opened and a click closes.
+    front
+    open_panel "$ask_box/held-base"
+    close_panel
+    for way in caret selection click repeat secure; do
+      d="$ask_box/held-$way"
+      fx "clear"
+      front
+      # The fixture reads its commands every 100 ms: the letters wait for the cursor.
+      if [ "$way" = secure ]; then fx "focus secure"; sleep 0.5; fi
+      "$gesture" type aaa hid
+      sleep 0.5
+      if [ "$way" = selection ]; then fx "select 0 2"; fi
+      fx "value $d/value-before.txt"
+      fixture_state "$d" before
+      from=$(wc -l < "$flog")
+      log_from=$(panel_log_count)
+      case "$way" in
+        click) open_panel "$d" ;;
+        repeat) "$gesture" key option_space_held hid ;;
+        *) "$gesture" key option_space hid ;;
+      esac
+      if until_n 10 panel_read; then
+        cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+        "$gesture" key option_space hid
+        # Gone, and still gone a second later: a press that acts twice would open it again.
+        until_n 5 panel_gone && sleep 1 && panel_gone && echo yes > "$d/gone"
+        panel_log_since "$log_from" > "$d/panel-log.json"
+        fx "value $d/value-after.txt"
+        fixture_state "$d" after
+        since "$from" > "$d/keys.txt"
+        from=$(wc -l < "$flog")
+        "$gesture" key space hid
+        sleep 1
+        since "$from" > "$d/plain.txt"
+        if [ "$way" = caret ]; then
+          from=$(wc -l < "$flog")
+          "$gesture" key shift_option_space hid
+          sleep 1
+          since "$from" > "$d/shift.txt"
+          if panel_read; then echo yes; else echo no; fi > "$d/shift-panel"
+        fi
+      fi
+      close_panel
+    done
+    fx "focus text"
+
+    # 5.5: a click outside closes the panel. The field first holds one letter: the password round
+    # above leaves it empty.
     d="$ask_box/outside"
     front
+    fx "clear"
+    sleep 0.5
+    "$gesture" key a hid
+    sleep 0.5
     if open_panel "$d"; then
-      field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
-      read -r field_x field_y _ field_h <<< "$field"
-      "$gesture" click $((field_x + 4)) $((field_y + field_h / 2))
-      until_n 5 panel_gone && echo yes > "$d/gone"
+      click_outside "$d"
+    fi
+    close_panel
+
+    # #1256: the same after ⌥Space, which opens the panel with the cursor in the box, and after a
+    # real drag of Hyper with the panel open (dragged back after).
+    # The field first holds one letter: with the texts of the checks before, the space ⌥Space typed
+    # in the app in front until #1493 most likely wrapped or scrolled it, and a click at its left edge
+    # put the caret at 73 (run 51713773706).
+    d="$outside_ways/shortcut"
+    front
+    fx "clear"
+    sleep 0.5
+    "$gesture" key a hid
+    sleep 0.5
+    "$gesture" key option_space hid
+    if until_n 10 panel_read; then
+      cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+      click_outside "$d"
+    fi
+    close_panel
+    d="$outside_ways/drag"
+    front
+    if open_panel "$d"; then
+      home_at=$hyper_at
+      # shellcheck disable=SC2086 # Hyper's "x y"
+      "$gesture" drag $hyper_at $((${hyper_at%% *} + 60)) "${hyper_at#* }" 1 > "$d/drag.txt" 2>&1 || true
+      if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      if [ $((${hyper_at%% *} - ${home_at%% *})) -ge 30 ]; then
+        if until_n 3 panel_read; then
+          click_outside "$d"
+        elif ! native_panel_shown; then
+          echo yes > "$d/dragged-shut"
+        else
+          rm -f "$d/opened.jsonl"
+          say "#   run 2e: the panel's tree was not read after the drag"
+        fi
+        close_panel
+        # shellcheck disable=SC2086 # two points, "x y" each
+        "$gesture" drag $hyper_at $home_at 1 > "$d/back.txt" 2>&1 || true
+        if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      else
+        rm -f "$d/opened.jsonl"
+        say "#   run 2e: Hyper did not move with the panel open (at $hyper_at)"
+      fi
+    fi
+    close_panel
+
+    # #1271: a click on Hyper as the Esc closes the panel. The gesture's click is let go about
+    # 420 ms after it starts, so it starts first and Esc comes from well before to just after.
+    d="$ask_box/again"
+    front
+    if open_panel "$d"; then
+      for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
+        # The round before may have left it closed: open again, by a click of its own.
+        if ! panel_read && ! open_panel "$d"; then
+          # What the app did with the click, for the round the verdict calls not read (.txt: the
+          # evidence leaves out .json, #1340).
+          { date +%s; rig_get /rig/panel-log | jq -c '.[-20:]'; rig_get /rig/panel-selection; } > "$d/round-$n-missed.txt" 2>&1 || true
+          say "#   run 2e: round $n: no panel 10 s after a click on Hyper (ask-box/again/round-$n-missed.txt)"
+          continue
+        fi
+        # shellcheck disable=SC2086 # Hyper's "x y"
+        "$gesture" click $hyper_at &
+        click=$!
+        sleep "$(echo 0.25 0.30 0.34 0.37 0.39 0.41 0.43 0.46 | cut -d ' ' -f "$n")"
+        "$gesture" key escape hid
+        wait "$click"
+        sleep 1
+        window=no
+        native_panel_shown && window=yes
+        echo "$n window=$window rust=$(rig_get /rig/panel-selection | jq -r '.open' 2> /dev/null) hyper=$(rig_get /rig/panel-log | jq -r '[.[] | select(.what == "hyper_side")] | last.open' 2> /dev/null)" >> "$d/rounds.txt"
+      done
+      close_panel
+      front
+      "$gesture" key option_space hid
+      until_n 10 panel_read && sleep 1 && keep "$d" box
+      close_panel
+      panel_gone && echo yes > "$d/gone"
+      fixture_state "$d" before
+      "$gesture" key a hid
+      sleep 1
       fixture_state "$d" after
     fi
     close_panel
@@ -1449,6 +1752,83 @@ title = \"Water the plants\""; then
       sleep 1
     fi
     rig_post /rig/panels-key/off > /dev/null
+
+    # #1390 AC-1, AC-2: the app in front is busy when the ⌘V comes and reads the clipboard late.
+    d="$ask_box/late"
+    front
+    fx "clear"
+    printf 'rig-live late %s' "$RANDOM$RANDOM" | pbcopy
+    pbpaste > "$d/clip-before.txt" 2> /dev/null
+    fx "slow-paste 1200"
+    sleep 0.5
+    was=$(done_count)
+    rig_post /rig/press > "$d/press.json"
+    until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press into a busy app"
+    until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
+    outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+    # Past the 1.2 s the app is busy and the 2 s until the clipboard is put back.
+    sleep 4
+    pbpaste > "$d/clip-after.txt" 2> /dev/null
+    fx "value $d/value.txt"
+    fx "slow-paste 0"
+    sleep 0.5
+    grep '^slow-paste ' "$flog" | tail -1 > "$d/held.txt"
+
+    # The moment the dictated words are on the clipboard; fails after about 15 s.
+    words_on_clipboard() {
+      local _
+      for _ in $(seq 300); do
+        if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then return 0; fi
+        sleep 0.05
+      done
+      return 1
+    }
+
+    # #1390 AC-3: something copied while the dictation is on the clipboard is kept.
+    d="$ask_box/copied"
+    front
+    fx "clear"
+    printf 'rig-live before %s' "$RANDOM$RANDOM" | pbcopy
+    was=$(done_count)
+    rig_post /rig/press > "$d/press.json" &
+    press_pid=$!
+    if words_on_clipboard; then
+      sleep 0.3
+      printf 'rig-live copied %s' "$RANDOM$RANDOM" > "$d/copied.txt"
+      pbcopy < "$d/copied.txt"
+      sleep 3
+      pbpaste > "$d/clip-after.txt" 2> /dev/null
+    fi
+    wait "$press_pid" 2> /dev/null
+    until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press before a copy"
+    until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
+
+    # #1390 AC-6: the app is asked to quit while the dictation is still on the clipboard. Last,
+    # since it ends the app.
+    d="$ask_box/quit"
+    front
+    fx "clear"
+    printf 'rig-live quit %s' "$RANDOM$RANDOM" | pbcopy
+    pbpaste > "$d/clip-before.txt" 2> /dev/null
+    rig_post /rig/press > "$d/press.json" &
+    press_pid=$!
+    if words_on_clipboard; then
+      on_clipboard=$(now_ms)
+      fx "quit-app $pid"
+      for _ in $(seq 200); do
+        if gone; then break; fi
+        sleep 0.05
+      done
+      echo "$(($(now_ms) - on_clipboard))" > "$d/took.txt"
+      pbpaste > "$d/clip-after.txt" 2> /dev/null
+      if gone; then
+        wait "$pid"
+        echo "$?" > "$d/code.txt"
+        pid=""
+        session=""
+      fi
+    fi
+    wait "$press_pid" 2> /dev/null
   else
     say "#   run 2e: no bubble window of the app on screen in 30 s"
   fi
@@ -1457,15 +1837,605 @@ elif [ -n "${RIG_READER:-}" ]; then
   stop
   say "#   run 2e: the rig build's driver did not answer in 60 s"
 fi
+# #1256, two starts of their own. `hidden`: Hyper hidden while idle, the panel opened with ⌥Space.
+# `draft`: a Draft on thread-t1 shows; a real click on Hyper parks it and opens the panel, and a
+# click outside closes the panel and brings the Draft back; then the same once more, now that a
+# parked Draft has returned (`returned`). The fixture's field holds a letter meanwhile, so `front`
+# leaves the caret after it and only a click that lands brings it to the start.
+fx "clear"
+front
+"$gesture" key a hid
+data_dir="$outside_ways/hidden-start/data"
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app outside-hidden "hide_hyper = true
+data_dir = \"$data_dir\"
+logs_dir = \"$outside_ways/hidden-start/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""; then
+  d="$outside_ways/hidden"
+  mkdir -p "$d" "$work/panel"
+  sleep "$SETTLED_S" # #1221
+  front
+  if bubble_up; then
+    say "#   run 2e: Hyper is on screen in the start that hides it"
+  else
+    "$gesture" key option_space hid
+    if until_n 10 panel_read; then
+      cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+      click_outside "$d"
+    fi
+  fi
+  stop
+elif [ -n "${RIG_READER:-}" ]; then
+  stop
+  say "#   run 2e: the rig build's driver did not answer in 60 s (hidden)"
+fi
+data_dir="$outside_ways/draft-start/data"
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app outside-draft "data_dir = \"$data_dir\"
+logs_dir = \"$outside_ways/draft-start/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[google]
+seed = \"$root/rig/google/panel.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
+  mkdir -p "$outside_ways"/{draft,returned} "$work/panel"
+  # shellcheck disable=SC2034 # read by draft_shown (scripts/rig-e2e-lib.sh)
+  draft_words=$cleaned
+  sleep "$SETTLED_S" # #1221
+  why=$(open_draft thread-t1 rig)
+  if [ -n "$why" ] || ! until_n 20 draft_shown; then
+    say "#   run 2e: no Draft on screen for thread-t1: ${why:-$(pill_text)}"
+  elif ! until_n 30 bubble_up; then
+    say "#   run 2e: no bubble window of the app on screen in 30 s (draft)"
+  else
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+    for way in draft returned; do
+      d="$outside_ways/$way"
+      front
+      if ! until_n 10 draft_shown; then
+        say "#   run 2e: no Draft on screen before the click on Hyper ($way)"
+        break
+      fi
+      if click_hyper "run 2e" && until_n 10 panel_read && until_n 5 parked_is true; then
+        cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+        click_outside "$d"
+        until_n 10 draft_shown && until_n 5 parked_is false && echo yes > "$d/back"
+      fi
+    done
+    # #1251: Draft picked while Hyper glides home and the panel has not followed yet.
+    d="$draft_follows"
+    for ((n = 1; n <= DRAFT_ROUNDS; n++)); do
+      clear_pill
+      front
+      # shellcheck disable=SC2086 # Hyper's "x y"
+      "$gesture" drag $hyper_at $((${hyper_at%% *} - DRAFT_FAR_PT)) "${hyper_at#* }" 1 > "$d/$n-drag.txt" 2>&1 || true
+      if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      if click_hyper "run 2e" && until_n 10 panel_read && mail=$(panel_row "$work/panel/tree.jsonl" mail); then
+        cp "$work/panel/tree.jsonl" "$d/$n-panel.jsonl"
+        from=$(panel_log_count)
+        invoke reset bubble_reset_position '{}'
+        panel_intent "$mail" draft || say "#   run 2e: Draft reached no panel (round $n)"
+        until_n 20 draft_shown || say "#   run 2e: no Draft on screen (round $n)"
+        if until_n 10 hyper_rests; then hyper_at=$rest; echo "$rest" > "$d/$n-hyper.txt"; fi
+        panel_log_since "$from" > "$d/$n-log.json"
+        # Kept to look at, not judged: where the window server has the windows.
+        rw list > "$d/$n-windows.tsv" 2> /dev/null || true
+      else
+        say "#   run 2e: no panel with a mail row to pick Draft on (round $n)"
+      fi
+    done
+  fi
+  stop
+elif [ -n "${RIG_READER:-}" ]; then
+  stop
+  say "#   run 2e: the rig build's driver did not answer in 60 s (draft)"
+fi
+# #1498, a start of its own: the app is asked to quit while a dictation is still being written, and
+# its end takes 6 s (`exit_ms`), so the words are ready before it is over. Then a second start on
+# the same data, for what History has.
+ending="$work/ending"
+mkdir -p "$ending"
+data_dir="$ending/data"
+ending_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$ending/logs\"
+exit_ms = 6000
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 2500
+[cleanup]
+text = \"$cleaned\""
+if HYPERME_NO_WALKTHROUGH=1 start_app ending "$ending_scenario"; then
+  sleep "$SETTLED_S" # #1221
+  front
+  fx "clear"
+  printf 'rig-live ending %s' "$RANDOM$RANDOM" | pbcopy
+  pbpaste > "$ending/clip-before.txt" 2> /dev/null
+  rig_post /rig/press > "$ending/press.json"
+  # The key is held for 1.6 s and the words take 2.5 s more.
+  sleep 2.2
+  pbpaste > "$ending/at-quit.txt" 2> /dev/null
+  fx "quit-app $pid"
+  for _ in $(seq 300); do
+    if gone; then break; fi
+    if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then : > "$ending/seen"; fi
+    sleep 0.05
+  done
+  pbpaste > "$ending/clip-after.txt" 2> /dev/null
+  fx "value $ending/value.txt"
+  if gone; then
+    wait "$pid"
+    echo "$?" > "$ending/code.txt"
+    pid=""
+    session=""
+  fi
+  sql "SELECT outcome || ' ' || coalesce((SELECT json_extract(fields, '\$.error_kind') FROM span WHERE trace_id = trace.id AND parent IS NULL LIMIT 1), '') FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$ending/outcome.txt"
+  stop
+  if HYPERME_NO_WALKTHROUGH=1 start_app ending-again "$ending_scenario"; then
+    # Its sound counts when it holds more than the WAV's header: with that, History offers Retry.
+    # shellcheck disable=SC2329 # called through until_n
+    ended_row() {
+      sql "SELECT state || CASE WHEN audio_bytes > 44 THEN ' with sound' ELSE ' without sound' END FROM dictations ORDER BY id DESC LIMIT 1" > "$ending/state.txt"
+      grep -q '^failed' "$ending/state.txt"
+    }
+    until_n 10 ended_row || true
+  else
+    say "#   run 2e: the second start on the ended app's data did not answer in 60 s"
+  fi
+else
+  say "#   run 2e: the rig build's driver did not answer in 60 s (ending)"
+fi
+stop
 data_dir=""
+fx "clear"
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
+report_check panel_remind_keys panel_remind_keys_verdict "$ask_box/remind"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
+report_check panel_shortcut_is_held panel_shortcut_held_verdict "$ask_box"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
+report_check panel_click_outside_every_way panel_outside_ways_verdict "$outside_ways"
+report_check panel_draft_follows_hyper draft_follows_verdict "$draft_follows"
+report_check panel_closes_and_opens_again panel_again_verdict "$ask_box/again"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 report_check panel_dictation_pastes_while_busy panel_busy_paste_verdict "$ask_box/busy" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
+report_check busy_app_gets_the_dictation busy_app_paste_verdict "$ask_box/late" "$cleaned"
+report_check a_copy_after_a_dictation_is_kept copy_kept_verdict "$ask_box/copied"
+report_check quitting_puts_the_clipboard_back quit_restores_clipboard_verdict "$ask_box/quit"
+report_check ending_pastes_nothing ending_pastes_nothing_verdict "$ending" "$cleaned"
+
+# --- Run 2j: an alert and the keys of the app in front (spec 1291 slice 2c, AC-7, AC-35, R-13) -----
+
+# A start of its own, no Google account, the fixture in front, every ↵ and Esc real (HID). Who is at
+# the Mac is told by the rig (`/rig/presence/`), as is the time (`/rig/clock/`). The alerts are
+# meetings, so an ↵ one takes is a link opened (`/rig/opened`) and never a window over the fixture.
+#   first/      nobody there: ↵ and Esc reach the fixture and the alert stays (alone); told that a key
+#               came first, ↵ still does (keyed); another alert, told the pointer came first, takes ↵
+#   dictation/  a time to join during a dictation: its words are pasted, ↵ reaches the fixture and
+#               the alert stays (after); 40 s later another alert takes ↵
+#   later/      Later on the alert of a to-do (AC-20, R-24): a digit before ⌘K reaches the fixture
+#               (before); ⌘K is the alert's (opened), then a letter and a digit are the fixture's
+#               (letter); on another alert ⌘K, Esc, ⌘K and 2 are the alert's (taken)
+#   pick/       the same with the mouse: ⌘K, then a click on a choice puts the to-do off
+#   elsewhere/  ⌘K, then a click in the fixture's field closes the choices and reaches the field
+#   pointer/    the Done card of a put-off (#1361): with the pointer moved onto it, it is up 13 s later,
+#               its line stopped, and ⌘Z is the fixture's; the pointer off, it leaves. Another one, that
+#               rises under a pointer that rests there, leaves in its 10 s
+#   undo/       a Done card that holds ⌘Z, then a dictation (#1361, AC-5): ⌘Z after it is the fixture's
+alert_keys="$work/alert-keys"
+mkdir -p "$alert_keys"/{first,dictation,later,pick,elsewhere,pointer,undo}
+data_dir="$work/alert-keys/data"
+# alert_press <folder> <moment> <key…>: those real keys, the fixture's log of them and the alert's
+# words after them. 3 s first and last: a card that rises as somebody types holds no keys.
+alert_press() {
+  local d=$1 n=$2 from k
+  shift 2
+  sleep 3
+  from=$(wc -l < "$flog")
+  for k in "$@"; do
+    "$gesture" key "$k" hid
+    sleep 1
+  done
+  up_now "$title" > "$d/$n.txt"
+  tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
+  sleep 3
+}
+# pill_point <script expression>: the global point at the middle of that element of the pill's page,
+# which fills its window (no title strip).
+pill_point() {
+  local list="$work/choice-windows.tsv" number at
+  rw list > "$list" 2> /dev/null
+  number=$(panel_window "$list" "$pid") || return 1
+  at=$(js pill "const b = $1?.getBoundingClientRect(); return b ? [b.left + b.width / 2, b.top + b.height / 2].join(' ') : ''" | jq -r '. // empty')
+  [ -n "$at" ] || return 1
+  awk -F'\t' -v n="$number" -v at="$at" '$1 == n { split(at, p, " "); printf "%d %d\n", $6 + p[1], $7 + p[2] }' "$list"
+}
+# choice_point <words>: the same, of that choice of Later.
+choice_point() { pill_point "[...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))"; }
+# done_by_keys <due s> <title>: that to-do's alert, put off by a real ⌘K and 2; fails with no Done card.
+done_by_keys() {
+  alert_at "$1" "$2"
+  sleep 3
+  "$gesture" key cmd_k hid
+  sleep 1
+  "$gesture" key 2 hid
+  until_n 5 later_done || { say "#   run 2j: no Done card after ⌘K and 2 on $2: $(pill_text | tr '\n' ' ')"; return 1; }
+}
+# shellcheck disable=SC2329 # called through until_n
+later_done_gone() { ! later_done; }
+# shellcheck disable=SC2329 # called through until_n
+one_more_done() { [ "$(done_count)" -gt "$count" ]; }
+if HYPERME_NO_WALKTHROUGH=1 start_app alert-keys "data_dir = \"$data_dir\"
+logs_dir = \"$work/alert-keys/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""; then
+  # shellcheck disable=SC2034 # read by the lib's alert_now
+  alert_ahead=0
+  sleep "$SETTLED_S" # #1221
+  alert_begin
+  "$gesture" move 5 5
+  start=$(alert_due 5)
+  said=$(for n in 0 1 2 3; do alert_meeting "Call $n" $((start + n * 900)); done)
+  if [ -n "$said" ]; then say "#   run 2j: $said"; fi
+
+  # AC-7: the first key of somebody who comes back.
+  d="$alert_keys/first"
+  echo yes > "$d/started"
+  title="Call 0"
+  front
+  presence nobody
+  alert_at $((start - 118)) "$title"
+  alert_press "$d" alone return escape
+  presence key
+  # The room is looked at every 10 s.
+  sleep 12
+  alert_press "$d" keyed return
+  links_opened "$title" > "$d/early"
+  clear_pill
+  title="Call 1"
+  presence nobody
+  alert_at $((start + 782)) "$title"
+  presence pointer
+  sleep 12
+  alert_press "$d" taken return
+  links_opened "$title" > "$d/joined"
+  clear_pill
+
+  # AC-35: the ↵ that sends what was dictated.
+  d="$alert_keys/dictation"
+  echo yes > "$d/started"
+  title="Call 2"
+  front
+  fx "clear"
+  alert_go $((start + 1679))
+  rig_post /rig/press > "$d/press.json"
+  until_n 45 alert_up "$title" || say "#   run 2j: no alert 45 s after the press"
+  until_n 5 newest_traced || say "#   run 2j: the dictation's trace was not written 5 s after the alert"
+  outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+  alert_press "$d" after return
+  links_opened "$title" > "$d/early"
+  clear_pill
+  sleep 40
+  title="Call 3"
+  alert_at $((start + 2582)) "$title"
+  alert_press "$d" taken return
+  links_opened "$title" > "$d/joined"
+  clear_pill
+
+  # AC-20: Later on the alert, and its digits; then a click on a choice, and one elsewhere.
+  d="$alert_keys/later"
+  front
+  at=$(alert_due 3)
+  said=$(for n in 0 1 2 3 4 5 6 7; do alert_put_off "Task $n" $((at + n * 300)); done)
+  if [ -n "$said" ]; then
+    say "#   run 2j: $said"
+  else
+    echo yes | tee "$d/started" "$alert_keys/pick/started" "$alert_keys/pointer/started" "$alert_keys/undo/started" > "$alert_keys/elsewhere/started"
+  fi
+  title="Task 0"
+  alert_at $((at + 2)) "$title"
+  alert_press "$d" before 2
+  clear_pill
+  title="Task 1"
+  alert_at $((at + 302)) "$title"
+  # The choices stay for 15 s: the letter comes about 7 s after ⌘K.
+  alert_press "$d" opened cmd_k
+  alert_press "$d" letter a 2
+  if remind_is "$title" $((at + 300)); then echo yes > "$d/kept"; fi
+  clear_pill
+  title="Task 2"
+  alert_at $((at + 602)) "$title"
+  from=$(alert_now)
+  alert_press "$d" taken cmd_k escape cmd_k 2
+  put_off_by=$(remind_at "$title")
+  if is_number "$put_off_by"; then echo $((put_off_by - from)) > "$d/moved"; fi
+  clear_pill
+  d="$alert_keys/pick"
+  title="Task 3"
+  alert_at $((at + 902)) "$title"
+  from=$(alert_now)
+  alert_press "$d" opened cmd_k
+  if point=$(choice_point "In 1 hour"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+  else
+    missed_click "run 2j: no point for the choice In 1 hour"
+  fi
+  until_n 10 remind_is_not "$title" $((at + 900)) || say "#   run 2j: $title not put off 10 s after the click"
+  fixture_state "$d" after
+  put_off_by=$(remind_at "$title")
+  if is_number "$put_off_by"; then echo $((put_off_by - from)) > "$d/moved"; fi
+  clear_pill
+  # The field has at least the letter and the digits of above: a click inside them moves the caret.
+  d="$alert_keys/elsewhere"
+  title="Task 4"
+  fx "select 0 0"
+  alert_at $((at + 1202)) "$title"
+  alert_press "$d" opened cmd_k
+  fixture_state "$d" before
+  # Inside the text, not at its left edge, where the caret already is.
+  click_beside "$d/clicked" 44
+  # Well before the 15 s that close the choices by themselves, which leave the alert its keys.
+  up_now "$title" > "$d/after.txt"
+  fixture_state "$d" after
+  if remind_is "$title" $((at + 1200)); then echo yes > "$d/kept"; fi
+  clear_pill
+  # #1361, AC-3, AC-4, AC-4a: the pointer on the Done card.
+  d="$alert_keys/pointer"
+  title="Task 5"
+  "$gesture" move 5 5
+  if done_by_keys $((at + 1502)) "$title" && point=$(pill_point "document.querySelector('#card h1')"); then
+    put_off_by=$(remind_at "$title")
+    if until_n 3 keys_on_card; then echo yes > "$d/held"; fi
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" move $point
+    sleep 13
+    pill_text > "$d/on.txt"
+    if line_stopped; then echo yes > "$d/stopped"; fi
+    from=$(wc -l < "$flog")
+    "$gesture" key cmd_z hid
+    sleep 1
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/on-keys.txt" || true
+    if remind_is "$title" "$put_off_by"; then echo yes > "$d/kept"; fi
+    if later_done; then echo yes > "$d/up"; fi
+    "$gesture" move 5 5
+    if until_n 15 later_done_gone; then echo yes > "$d/left"; fi
+    clear_pill
+    title="Task 6"
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" move $point
+    if done_by_keys $((at + 1802)) "$title"; then
+      from=$(date +%s)
+      # The pointer is on this card too: its title is where the first one's was, give or take the
+      # width of another time.
+      second=$(pill_point "document.querySelector('#card h1')")
+      until_n 30 later_done_gone || true
+      if echo "$second $point" | awk 'NF == 4 && ($1 - $3) ^ 2 <= 100 && ($2 - $4) ^ 2 <= 100 { ok = 1 } END { exit !ok }'; then
+        echo $(($(date +%s) - from)) > "$d/still"
+      else
+        say "#   run 2j: the second Done card's title is at '$second', the pointer at $point"
+      fi
+    fi
+  else
+    say "#   run 2j: no Done card, or no point on it"
+  fi
+  "$gesture" move 5 5
+  clear_pill
+  # #1361, AC-5: ⌘Z after a dictation.
+  d="$alert_keys/undo"
+  title="Task 7"
+  front
+  if done_by_keys $((at + 2102)) "$title"; then
+    put_off_by=$(remind_at "$title")
+    if until_n 3 keys_on_card; then echo yes > "$d/held"; fi
+    count=$(done_count)
+    rig_post /rig/press > "$d/press.json"
+    until_n 20 one_more_done || say "#   run 2j: no dictation 20 s after the press"
+    sleep 3
+    if keys_on_card; then echo yes > "$d/shown"; fi
+    from=$(wc -l < "$flog")
+    "$gesture" key cmd_z hid
+    sleep 1
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/after-keys.txt" || true
+    if later_done; then echo yes > "$d/up"; fi
+    if remind_is "$title" "$put_off_by"; then echo yes > "$d/kept"; fi
+    until_n 5 newest_traced || say "#   run 2j: the dictation's trace was not written"
+    outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+  fi
+  clear_pill
+  stop
+else
+  stop
+  say "#   run 2j: the rig build's driver did not answer in 60 s"
+fi
+data_dir=""
+fx "clear"
+report_check first_key_goes_to_the_app first_key_verdict "$alert_keys/first"
+report_check enter_after_a_dictation_goes_to_the_app enter_after_dictation_verdict "$alert_keys/dictation"
+report_check digits_reach_the_app later_digits_verdict "$alert_keys/later"
+report_check click_on_a_choice_puts_off later_pick_verdict "$alert_keys/pick"
+report_check click_elsewhere_closes_the_choices later_elsewhere_verdict "$alert_keys/elsewhere"
+report_check pointer_holds_the_done_card done_card_held_verdict "$alert_keys/pointer"
+report_check undo_key_after_a_dictation_goes_to_the_app undo_after_dictation_verdict "$alert_keys/undo"
+
+# --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
+
+# A start of its own: Gmail's stand-in with one mail, the stand-in for Claude Code, the fixture in
+# front. A deep draft asks one question (several answers) and then for a tool nobody listed. Then a real
+# Esc on a running card and on a question's (AC-46, R-20, R-27a, R-31a, R-45), each with a folder of its own.
+ask_keys="$work/ask-keys"
+data_dir="$work/ask-keys/data"
+mkdir -p "$ask_keys" "$work/deep"
+deep_folders "$work/deep" "$(dirname "$binary")" || echo "no stand-in for Claude Code beside the app" > "$ask_keys/why.txt"
+if HYPERME_NO_WALKTHROUGH=1 start_app ask-keys "data_dir = \"$data_dir\"
+logs_dir = \"$work/ask-keys/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[google]
+seed = \"$root/rig/google/two-threads.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
+  sleep "$SETTLED_S" # #1221
+  draft_words=$cleaned
+  # ask_at <moment>: the fixture's state and what the agent has been told, by then.
+  ask_at() {
+    local tag="$1-$RANDOM"
+    fx "state $tag"
+    sleep 1
+    grep "^state $tag " "$flog" | tail -1 > "$ask_keys/$1.state"
+    cp "$(deep_agent)/told" "$ask_keys/told-$1.txt" 2> /dev/null || : > "$ask_keys/told-$1.txt"
+  }
+  # ask_real_click <name>: a real click on the card's title.
+  ask_real_click() {
+    local window at
+    rw list > "$ask_keys/windows.tsv" 2> /dev/null
+    window=$(panel_window "$ask_keys/windows.tsv" "$pid") || { echo "no one window of the card" > "$ask_keys/$1"; missed_click "run 2i: no one window of the question card ($1)"; return; }
+    at=$(js pill "const r = document.querySelector('#draft-panel .title').getBoundingClientRect();
+      return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2)" | jq -r '. // empty')
+    at=$(awk -F'\t' -v id="$window" -v at="$at" '$1 == id { split(at, p, " "); print int($6 + p[1]), int($7 + p[2]) }' "$ask_keys/windows.tsv")
+    # shellcheck disable=SC2086 # the title's "x y"
+    "$gesture" click $at
+    if until_n 5 ask_held; then echo yes > "$ask_keys/$1"; else echo "a click at $at" > "$ask_keys/$1"; fi
+  }
+  # esc_check <check>: it, with the fixture in front, and what the fixture received meanwhile.
+  esc_check() {
+    local d="$ask_keys/$1" from
+    mkdir -p "$d"
+    front
+    from=$(wc -l < "$flog")
+    "$1" > "$d/why.txt"
+    # As the end to end run's `report`: no call the stand-in for Google forbids, either.
+    if ! grep -q . "$d/why.txt" && [ -n "$(forbidden_lines)" ]; then
+      echo "the stand-in recorded a forbidden call: $(forbidden_lines | head -1)" > "$d/why.txt"
+    fi
+    sleep 0.5
+    if [ -r "$flog" ]; then tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/keys.txt" || true; fi
+    : > "$d/ran"
+    deep_clear
+  }
+  if ! deep_on || ! deep_checked; then
+    echo "the deep task could not be set up: $(tail -3 "$work/deep/contract.txt" 2> /dev/null)" > "$ask_keys/why.txt"
+  else
+    front
+    ask_at start
+    ask_why=$(deep_asks "$(jq -cn --argjson q "$(questions "$(question "Which day suits you?" true Monday Friday)")" \
+      --argjson l "$(looks '{"query":"slide sizes"}')" '$q + $l')")
+    ask_why="${ask_why:-$(ask_up "Which day suits you?")}"
+    if [ -n "$ask_why" ]; then
+      echo "$ask_why" > "$ask_keys/why.txt"
+    else
+      : > "$ask_keys/asked"
+      sleep 1
+      "$gesture" type 2a hid
+      sleep 1
+      ask_at unclicked
+      ask_real_click clicked-1
+      sleep 1
+      "$gesture" type 12 hid
+      sleep 1
+      "$gesture" key return hid
+      until_n 10 page_has pill "slide sizes"
+      ask_at answered
+      "$gesture" key a hid
+      sleep 1
+      ask_at next
+      ask_real_click clicked-2
+      # A click back into the fixture: the card lets go, and the letter is the fixture's.
+      click_beside "$ask_keys/clicked-back" 4
+      ask_at back
+      "$gesture" type a hid
+      sleep 1
+      ask_at left
+      ask_real_click clicked-3
+      sleep 1
+      "$gesture" key a hid
+      until_n 10 deep_told_has 2 "true"
+      sleep 1
+      "$gesture" key a hid
+      sleep 1
+      ask_at after
+      until_n 20 deep_landed || say "#   run 2k: no deep draft after the asks: $(pill_text)"
+    fi
+    deep_clear
+    esc_check deep_draft_esc_key_stops
+    esc_check deep_draft_esc_after_a_dictation_leaves_the_run
+    esc_check deep_draft_esc_after_another_card_leaves_the_run
+    esc_check deep_ask_esc_key_answers_only_the_ask
+    esc_check deep_ask_during_a_dictation_leaves_its_esc
+  fi
+  stop
+else
+  stop
+  echo "the rig build's driver did not answer in 60 s" > "$ask_keys/why.txt"
+fi
+data_dir=""
+report_check ask_card_keys ask_keys_verdict "$ask_keys"
+report_check deep_draft_esc_key_stops real_esc_verdict "$ask_keys/deep_draft_esc_key_stops"
+report_check deep_draft_esc_after_a_dictation_leaves_the_run real_esc_verdict "$ask_keys/deep_draft_esc_after_a_dictation_leaves_the_run"
+report_check deep_draft_esc_after_another_card_leaves_the_run real_esc_verdict "$ask_keys/deep_draft_esc_after_another_card_leaves_the_run"
+report_check deep_ask_esc_key_answers_only_the_ask real_esc_verdict "$ask_keys/deep_ask_esc_key_answers_only_the_ask"
+report_check deep_ask_during_a_dictation_leaves_its_esc real_esc_verdict "$ask_keys/deep_ask_during_a_dictation_leaves_its_esc"
+
+# --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
+
+# The same start for the web panel (native_panel=0) and the native one, OPEN_MS_STARTS times each,
+# by turns (open_sides), each with one task: a first open and OPEN_MS_OPENS more, real clicks on
+# Hyper, each open closed with a real Escape. The times from the perf marks go to
+# open-ms-<side>-<start>.tsv.
+for ((start = 1; start <= OPEN_MS_STARTS; start++)); do
+  for side in $(open_sides "$start"); do
+    name="open-ms-$side-$start"
+    data_dir="$work/$name/data"
+    marks="$work/$name.marks"
+    native_panel=1
+    mark="drawn panel"
+    if [ "$side" = web ]; then native_panel=0 mark="drawn sheet"; fi
+    if HYPERME_PERF_LOG="$marks" HYPERME_NO_WALKTHROUGH=1 start_app "$name" "data_dir = \"$data_dir\"
+logs_dir = \"$work/$name/logs\"
+[speech]
+transcript = \"unused\"
+[cleanup]
+text = \"Unused.\"
+[[tasks]]
+title = \"Water the plants\"" && until_n 30 bubble_up; then
+      sleep "$SETTLED_S" # #1221
+      until_n 10 bubble_up || say "#   run 2g: no bubble window of the app on screen 10 s after the wait"
+      hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+      front
+      for ((n = 0; n <= OPEN_MS_OPENS; n++)); do
+        click_hyper "run 2g"
+        # One open missed makes the check red, so the rest of this start would only use the job's time.
+        until_n 10 sheet_open || { say "#   run 2g: $side, start $start, open $((n + 1)): no panel 10 s after the click; no more opens"; break; }
+        sleep 0.5
+        "$gesture" key escape hid
+        until_n 10 sheet_closed || say "#   run 2g: $side, start $start, open $((n + 1)): the panel still open 10 s after Escape"
+        sleep 0.5
+      done
+    else
+      say "#   run 2g: $side, start $start: the rig build's driver did not answer, or Hyper did not show"
+    fi
+    stop
+    open_times "$marks" "$mark" > "$work/$name.tsv"
+  done
+done
+native_panel=1
+data_dir=""
+report_check panel_open_ms panel_open_verdict "$work"
 
 # --- Run 2h: the grip, Reset position and the idle close (spec 1049 slice 6, 5.2, 5.3, R-8) ------
 
@@ -1484,6 +2454,11 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 #           it (its side, as Rust last heard it, in before.txt); Reset position (Settings' own command, bubble_reset_position) glides Hyper to the
 #           bottom centre, where below has no room; the frames sampled from just before it for 3 s,
 #           with the sampler's clock, and Rust's notes from just before it
+#   fade/   #1243: a real click on Hyper closes the open panel; the frames sampled from 1 s before
+#           it, with the sampler's clock, and Rust's notes from then
+#   hop/    #1239: the panel made as tall as its side allows by a real drag of the grip, then Hyper
+#           dragged up with it and dropped where above it is too small to use; then, from the
+#           screen's right, the same with a panel made very wide and Hyper dragged left
 #   idle/   in the second start, whose quiet time before the panel closes is PANEL6_IDLE_S
 #           (HYPERME_RIG_SHEET_IDLE_MS, rig builds only): the real pointer rests on the open panel
 #           for twice that and a look, then leaves it; opened again, a real drag of Hyper for the
@@ -1507,7 +2482,32 @@ close_if_open() {
     until_n 5 panel_gone || say "#   $1: the panel still on screen 5 s after a click on Hyper"
   fi
 }
-mkdir -p "$panel6"/{grip,reset,idle} "$work/panel"
+# hop_step <name> <grip's x> <grip's y> <Hyper's x> <Hyper's y>: a real click on Hyper opens the
+# panel; a real drag of the grip to that point (empty: where it is on that axis) makes it long; a
+# real drag of Hyper there carries it, 2 s, well over the 400 ms hold; a double-click on the grip
+# gives the size back and a click on Hyper closes it.
+hop_step() {
+  local d="$panel6/hop" grip rest=""
+  click_hyper "run 2h" && until_n 10 panel_read || return 0
+  cp "$work/panel/tree.jsonl" "$d/$1-opened.jsonl"
+  if grip=$(grip_point "$work/panel/tree.jsonl" "$hyper_at"); then
+    # shellcheck disable=SC2086 # the grip's "x y"
+    "$gesture" drag $grip "${2:-${grip% *}}" "${3:-${grip#* }}" 1 > "$d/$1-grip.txt" 2>&1 || true
+    sleep 0.5
+    panel_read && cp "$work/panel/tree.jsonl" "$d/$1-made.jsonl"
+    # shellcheck disable=SC2086 # Hyper's "x y"
+    "$gesture" drag $hyper_at "$4" "$5" 2 > "$d/$1-drag.txt" 2>&1 || true
+    if until_n 10 hyper_rests; then hyper_at=$rest; echo "$rest" > "$d/$1-hyper.txt"; fi
+    rw frames "$pid" 1 "$d/$1-frames.tsv" > "$d/$1-sampler.txt" 2>&1 || true
+    if panel_read && cp "$work/panel/tree.jsonl" "$d/$1-dropped.jsonl" && grip=$(grip_point "$d/$1-dropped.jsonl" "$hyper_at"); then
+      # shellcheck disable=SC2086 # the grip's "x y"
+      "$gesture" doubleclick $grip
+      sleep 0.6
+    fi
+  fi
+  close_if_open "run 2h"
+}
+mkdir -p "$panel6"/{grip,reset,fade,hop,idle} "$work/panel"
 data_dir="$panel6/sized/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "$(panel6_scenario sized)"; then
   if until_n 30 bubble_up; then
@@ -1569,23 +2569,54 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
       close_if_open "run 2h"
     fi
     d="$panel6/reset"
+    # Again when the Mac drew no frame as the glide ended (#1604); a red one stays red.
+    for round in 1 2 3; do
+      if click_hyper "run 2h" && until_n 10 panel_read; then
+        # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 95 pt below the top, where
+        # the runner's 768 pt screen has room below for the whole panel
+        "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 95\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
+        sleep 1
+        if until_n 10 hyper_rests; then hyper_at=$rest; fi
+        rig_get /rig/panel-log | jq -r '[.[] | select(.what == "placed")] | last | .side' > "$d/before.txt" 2> /dev/null || true
+        from=$(panel_log_count)
+        rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
+        sampler=$!
+        sleep 0.3
+        invoke reset bubble_reset_position '{}'
+        wait "$sampler" || true
+        answer reset > "$d/answer.json"
+        panel_log_since "$from" > "$d/log.json"
+        panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
+        close_if_open "run 2h"
+      fi
+      got=0
+      why=$(reset_verdict "$d") || got=$?
+      reset_again "$got" "$why" || break
+      say "#   run 2h: Reset position, round $round: $why"
+    done
+    d="$panel6/fade"
     if click_hyper "run 2h" && until_n 10 panel_read; then
-      # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 95 pt below the top, where
-      # the runner's 768 pt screen has room below for the whole panel
-      "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 95\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
       sleep 1
-      if until_n 10 hyper_rests; then hyper_at=$rest; fi
-      rig_get /rig/panel-log | jq -r '[.[] | select(.what == "placed")] | last | .side' > "$d/before.txt" 2> /dev/null || true
       from=$(panel_log_count)
-      rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
+      rw frames "$pid" 5 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
       sampler=$!
-      sleep 0.3
-      invoke reset bubble_reset_position '{}'
+      sleep 1
+      # shellcheck disable=SC2086 # Hyper's "x y"
+      "$gesture" click $hyper_at
       wait "$sampler" || true
-      answer reset > "$d/answer.json"
       panel_log_since "$from" > "$d/log.json"
-      panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
       close_if_open "run 2h"
+    fi
+    if until_n 10 hyper_rests; then
+      hyper_at=$rest
+      home_at=$rest
+      # Made 549 pt high; at 150 below Hyper has 490, and above it 51 (the runner's 677 pt area).
+      hop_step tall "" 45 "${home_at% *}" 150
+      # shellcheck disable=SC2086 # two points, "x y" each
+      "$gesture" drag $hyper_at 930 "${home_at#* }" 2 > "$panel6/hop/wide-start.txt" 2>&1 || true
+      if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      # Made about 860 pt wide; at 250 the right of Hyper has 706, and its left 182.
+      hop_step wide 14 "" 250 "${home_at#* }"
     fi
   else
     say "#   run 2h: no bubble window of the app on screen in 30 s"
@@ -1634,6 +2665,8 @@ elif [ -n "${RIG_READER:-}" ]; then
 fi
 data_dir=""
 report_check panel_resizes_from_the_grip grip_verdict "$panel6/grip"
+report_check panel_hops_when_unusable hop_verdict "$panel6/hop"
+report_check panel_fades_out fade_verdict "$panel6/fade"
 report_check panel_follows_reset_position reset_verdict "$panel6/reset"
 report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle" $((PANEL6_IDLE_S * 1000))
 
@@ -1721,6 +2754,50 @@ else
 fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
 report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
+data_dir=""
+
+# --- Run 2i: a real ⇧↵ includes the selected text (#1567) ---------------------------------------
+
+# A command that may mean the selected text ("that") is not understood, so its card offers "Include
+# the selected text" and holds ⇧↵ with the fixture in front. A real ⇧↵ sends the text; before it no
+# request had it, and the fixture never gets the key.
+data_dir="$work/run2i/data"
+mkdir -p "$work/run2i"
+include_sent=""
+returns_seen() { grep -c '^keydown code=36$' "$flog" || true; }
+if HYPERME_NO_WALKTHROUGH=1 start_app run2i "data_dir = \"$data_dir\"
+logs_dir = \"$work/run2i/logs\"
+selection = \"$SELECTED_TEXT\"
+[speech]
+transcript = \"hyper add a task to $SELECTED_LOST\"
+delay_ms = 120
+[cleanup]
+text = \"Add a task to $SELECTED_LOST.\"
+[[commands]]
+when = \"$SELECTED_LOST\"
+tool = \"just_dictation\"
+arguments = '{}'"; then
+  sleep "$SETTLED_S" # #1221
+  clear_pill
+  front
+  rig_post /rig/press > "$work/run2i/press.json" 2>&1
+  # shellcheck disable=SC2329 # called through until_n
+  include_offered() { page_has pill "$INCLUDE_SELECTED"; }
+  if until_n 60 include_offered; then
+    pill_text > "$work/run2i/card.txt" 2>&1
+    include_sent=$(asked_with "$SELECTED_LOST" selection)
+    before=$(returns_seen)
+    "$gesture" key shift_return hid > "$work/run2i/key.txt" 2>&1 || true
+    until_n 20 was_asked_with_it "$SELECTED_LOST" || say "#   run 2i: no request with the selected text 20 s after ⇧↵: $(pill_text)"
+    include_sent="$include_sent $(asked_with "$SELECTED_LOST" selection) $(($(returns_seen) - before))"
+  else
+    say "#   run 2i: no card offering the selected text in 60 s: $(pill_text)"
+  fi
+else
+  say "#   run 2i: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check shift_return_includes_the_selected_text include_key_verdict "$include_sent"
 data_dir=""
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------

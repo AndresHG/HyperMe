@@ -185,15 +185,8 @@ if [ "$signed" = yes ]; then
 fi
 # The fallback for an app bundle: SIP is off on the image, which grants its own tools by writing
 # TCC's databases; grant the two probe bundles the same way and ask again as "bundle-granted".
-grant() { # bundle-identifier
-  local now
-  now=$(date +%s)
-  for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
-    for service in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent kTCCServiceScreenCapture kTCCServiceMicrophone; do
-      sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$1', 0, 2, 4, 1, 'UNUSED', 0, $now);" 2>&1
-    done
-  done
-}
+# shellcheck source=rig/probe/grant.sh
+. "$here/grant.sh"
 launchers="shell bundle"
 [ "$signed" = yes ] && launchers="shell signed bundle"
 launchers="$launchers bundle-granted"

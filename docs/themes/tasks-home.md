@@ -36,9 +36,12 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - No telemetry: traces stay on the Mac, with a Diagnostics view and a report bundle the user
   previews (owner, PRD Q-18, [spec 200](../../specs/200-diagnostics/spec.md)).
 - Insights are computed on the Mac.
+- With history off, History lists the failed dictations with audio in pages of 50, as every
+  dictation with it on ([#1333](https://github.com/AndresHG/hyperme/issues/1333)). A short page tells
+  the page that nothing is left, so a filter belongs in the store's `scan`, never on a page after it.
 - History's correction box fits its text, 4 to 10 lines, then scrolls, and keeps a height set by
   hand (owner, 17 December 2026, [#1050](https://github.com/AndresHG/hyperme/issues/1050)). The
-  sizing is `fitText` in `app/web/src/lib/ui`, since macOS 13's web view has no `field-sizing`;
+  sizing is `fitText` in `app/web/src/lib/ui`, since macOS 14's web view has no `field-sizing`;
   Chat's field grows with code of its own and can move to it.
 
 - Task rows (feedback theme C, owner's notepad of 6 December 2026 and his words of 17 December
@@ -68,16 +71,32 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   as the mail icon. The owner accepted the word ("Open", the tooltip "Open in GitHub" or "Open in
   Linear") and the marks as proposed, "Sí, así vale" (20 December 2026, through the coordinator).
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
-  [spec 1291](../../specs/1291-alerts/spec.md), approved, no slice built yet;
+  [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
+  first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run;
+  Remind me later is built in Home, the quick panel (3a, 3b) and on the alert itself (slice 4), not yet run
+  on a Mac, and the voice is not;
+  so are the reading, storage and rules of Google's reminders (6a), whose card is still to do; the rest
+  is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
   - a to-do with a time alerts 10 minutes before, and again at its time if the first got no answer;
-  - Later opens the times to put it off, and Esc closes that alert;
+  - Later (⌘K) opens the times to put it off, in the alert, and Esc closes that alert;
   - meetings alert when Google Calendar's reminders say, and 2 minutes before;
   - what came due with the Mac closed comes together on return;
   - in a call to-dos wait and meetings do not;
   - "for Thursday", with no hour, alerts at 9:00.
 
-  Put-off to-dos sit below the active ones with a small separation and no sections. An alert is
+  What one alert shows, who may speak and each moment's 60 seconds are rules in
+  `crates/hyperme-core/src/alerts/` (`view.rs`, `speaker.rs`, `words.rs`). The app follows them in one
+  place, `keep_the_alert`: anything that may change what is up calls `tasks::alerts_changed()` and
+  decides nothing itself. What came with the lid shut, during a dictation or with nobody there waits,
+  and speaks when it can.
+  An edit's text left alone for 2 minutes gives its place to the alert, a Draft only to a meeting that is
+  about to start, and both come back as they were. The morning card is the alert of the to-dos on it.
+
+  Put-off to-dos sit below the active ones with a small separation and no sections. What a row can do
+  to its reminder is in one place, `app/src-tauri/src/tasks/put_off.rs`, which Home's `tasks_act` and the
+  quick panel both call, and an alert's Later for all its to-dos at once; each of its changes keeps what
+  undoes it, for ⌘Z. An alert is
   always Hyper's own, never a macOS notification. How it looks and moves is
   [spec 1276](../../specs/1276-hyper-moves/spec.md). Taken in the spec and not named in the
   question he answered, so his to overrule: no sound, declined events stay silent, "Remind me
@@ -111,10 +130,14 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   ([#1191](https://github.com/AndresHG/hyperme/issues/1191)): the viewport is read at most once a
   frame; the day cards are built when the items change and each day's label is formatted once,
   never when a row is measured; the rows in view come from a binary search over their tops; a row
-  above the viewport whose measured height differs from its estimate scrolls by the difference, so
-  what is in view stays put (a small jump that comes back is left on a fast flick up, #1273); rows
-  sit on a `translateY`. Page checks count the reads and labels
+  above the viewport whose measured height differs from its estimate never moves what is in view;
+  rows sit on a `translateY`. The list never writes the scroll position while a scroll runs, as one
+  of the two is lost ([#1273](https://github.com/AndresHG/hyperme/issues/1273)): the difference
+  waits in `shift` until the scroll stops or nears the top. A row's estimate follows the list's
+  width (`lineLength`, from the row's columns and the body font): change it with either, so little
+  is left to correct. Page checks count the reads and labels
   (`history-scroll-*`), and a real trackpad flick runs it nightly (`live::history_flick_keeps_place`,
+  and `live::history_flick_reaches_top` for the list's start,
   `scripts/rig-live.sh` run 2f); keep them when changing the list.
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
@@ -139,7 +162,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 ## Open questions
 
 - Alerts (spec 1291), to prove while building: Google's reminders have not been seen in a real
-  `list_events` answer (slice 6 looks first), and which macOS version tells which app is using the
+  `list_events` answer (6b looks first; without them only the 2-minute alert comes), and which macOS version tells which app is using the
   microphone (slice 8).
 - State on 9 December 2026, after 0.3.0 was published: #400, #374, #634 and #740 are in the 0.3.1
   milestone; #490, #228 and #349 have no milestone.

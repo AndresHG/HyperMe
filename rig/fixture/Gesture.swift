@@ -8,7 +8,7 @@
 //   gesture doubleclick <x> <y>
 //                              the pointer there, then two left clicks as a double-click: the
 //                              second press and release carry click state 2 (spec 1049 AC-7)
-//   gesture key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return|a|tab|cmd_2|cmd_4|option_space hid|session
+//   gesture key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return|a|2|6|tab|cmd_2|cmd_4|cmd_k|option_space|option_space_held|shift_option_space|space hid|session
 //                              one press of that key, with its modifier when it has one, at that
 //                              level (spec 1049 slice 3: the panel's keys as a hand types them;
 //                              slice 4: ⌘↵, paste again; slice 5: Tab, ⌘2 and ⌘4 in the ask box,
@@ -17,7 +17,8 @@
 //   gesture type <text> hid|session
 //                              that text typed one character at a time, each a key press and
 //                              release carrying the character, as a keyboard's keys do (spec 1049
-//                              AC-10: the ask box's text typed as a hand types it, run 50668125428)
+//                              AC-10: the ask box's text typed as a hand types it, run 50668125428);
+//                              a line break is ↵, the character after it posted at once (#1176)
 //   gesture dock <pid>         one left click on that app's tile in the Dock (#1028), found
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
@@ -53,6 +54,9 @@
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
+// Each press and release of the mouse button is waited for (#1221, below): the helper ends when the
+// system has taken them. When it has not in 2 s, it says so and ends with status 3: posted, not taken.
+//
 // It is not part of any product.
 
 import AppKit
@@ -85,7 +89,56 @@ func post(_ event: CGEvent?) {
     event?.flags = []
     event?.post(tap: .cghidEventTap)
     usleep(60_000)
+    stayFor(event?.type)
 }
+
+// #1221: macOS refuses an event whose sender has ended by the time it handles it ("Sender is
+// prohibited from synthesizing events"), and while HyperMe starts it handled a release up to 661 ms
+// late: the button then stayed down (run 51431033257: 27 of 240 clicks with this helper gone within
+// 60 ms of the release, 0 of 160 with it there for 2 s). So after each press and release it stays
+// until the button reads as posted, at the HID level and in the login session. The press too: a
+// button not yet down reads as let go. Keys, moves and scrolls are not waited for.
+// BUTTON-WAIT begin
+/// What the system did not take in 2 s: the first press or release, said at the end.
+var untaken: String?
+
+func say(_ why: String) {
+    FileHandle.standardError.write("gesture: #1221: \(why)\n".data(using: .utf8)!)
+}
+
+func buttonReads(_ down: Bool) -> Bool {
+    [CGEventSourceStateID.hidSystemState, .combinedSessionState].allSatisfy { CGEventSource.buttonState($0, button: .left) == down }
+}
+
+/// Stays until the button reads as an event of this type leaves it; other events need no wait.
+func stayFor(_ type: CGEventType?, reads: (Bool) -> Bool = buttonReads,
+             clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 },
+             pause: () -> Void = { usleep(5_000) }) {
+    let down: Bool
+    switch type {
+    case .leftMouseDown: down = true
+    case .leftMouseUp: down = false
+    default: return
+    }
+    let from = clock()
+    while !reads(down) {
+        if clock() - from >= 2000 {
+            untaken = untaken ?? (down ? "press" : "release")
+            return
+        }
+        pause()
+    }
+    let waited = clock() - from
+    if waited > 100 { say("the system took the \(down ? "press" : "release") at least \(Int(waited)) ms late") }
+}
+
+/// The helper's status at its end: 3 when an event was posted and not taken.
+func status() -> Int32 {
+    guard let untaken else { return 0 }
+    say("the button's \(untaken) was posted, and the system had not taken it 2 s later")
+    return 3
+}
+// BUTTON-WAIT end
 
 // Option with the right Option key's device bit (NX_DEVICERALTKEYMASK, 0x40), as a keyboard's
 // right Option sends it.
@@ -265,6 +318,7 @@ case "drag":
     send(.mouseMoved, from)
     usleep(300_000)
     send(.leftMouseDown, from)
+    stayFor(.leftMouseDown)
     usleep(100_000)
     let n = max(1, Int(seconds * 120))
     let start = Date()
@@ -279,6 +333,7 @@ case "drag":
     let took = Date().timeIntervalSince(start)
     usleep(200_000)
     send(.leftMouseUp, to)
+    stayFor(.leftMouseUp)
     print(String(format: "posted %d drag events over %.1f s (%.0f a second; paced for 120)", n, took, Double(n) / took))
 case "cursor":
     guard args.count == 2 else { usage() }
@@ -358,10 +413,13 @@ case "key":
     // Virtual key codes as a US keyboard sends them; the flags are written out on the line before
     // each post (issue 960), Shift or Command on the press of ⇧↵, ⌘Z and ⌘↵ only.
     // `a`: a plain letter, typing into the app in front (spec 1049 5.4: it lets the panel keys go).
+    // `2` and `6`: the digits of a menu's choices (spec 1291 R-20). ⌘K: Later on an alert (R-24).
     // Slice 5: Tab, ⌘2 and ⌘4 typed in the ask box; ⌥Space, the panel's shortcut (Option on the
-    // press of the space bar).
+    // press of the space bar), the same held down for 1.2 s with its repeats, ⇧⌥Space, and the
+    // space bar alone (#1493).
     let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "left": 123, "return": 36, "shift_return": 36, "cmd_z": 6, "cmd_a": 0,
-                                      "cmd_return": 36, "a": 0, "tab": 48, "cmd_2": 19, "cmd_4": 21, "option_space": 49]
+                                      "cmd_return": 36, "a": 0, "2": 19, "6": 22, "tab": 48, "cmd_2": 19, "cmd_4": 21, "cmd_k": 40, "option_space": 49, "option_space_held": 49,
+                                      "shift_option_space": 49, "space": 49]
     guard args.count == 3, let code = codes[args[1]], ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for down in [true, false] {
@@ -369,14 +427,30 @@ case "key":
             FileHandle.standardError.write("gesture: the \(args[1]) event could not be made\n".data(using: .utf8)!)
             exit(1)
         }
+        // As a keyboard's event carries it; one made in code has none (#1224 AC-10, #1493).
+        event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         if down && args[1] == "shift_return" {
             event.flags = .maskShift
             event.post(tap: at)
-        } else if down && ["cmd_z", "cmd_a", "cmd_return", "cmd_2", "cmd_4"].contains(args[1]) {
+        } else if down && ["cmd_z", "cmd_a", "cmd_return", "cmd_2", "cmd_4", "cmd_k"].contains(args[1]) {
             event.flags = .maskCommand
             event.post(tap: at)
         } else if down && args[1] == "option_space" {
             event.flags = .maskAlternate
+            event.post(tap: at)
+        } else if down && args[1] == "option_space_held" {
+            event.flags = .maskAlternate
+            event.post(tap: at)
+            // Repeats as a held key sends them: after 400 ms, one each 40 ms.
+            usleep(400_000)
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            for _ in 0..<20 {
+                event.flags = .maskAlternate
+                event.post(tap: at)
+                usleep(40_000)
+            }
+        } else if down && args[1] == "shift_option_space" {
+            event.flags = [.maskShift, .maskAlternate]
             event.post(tap: at)
         } else {
             event.flags = []
@@ -391,6 +465,14 @@ case "type":
     guard args.count == 3, !args[1].isEmpty, ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for character in args[1] {
+        if character == "\n" {
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: down)
+                event?.flags = []
+                event?.post(tap: at)
+            }
+            continue
+        }
         let units = Array(String(character).utf16)
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
@@ -435,3 +517,5 @@ case "hold":
 default:
     usage()
 }
+
+exit(status())

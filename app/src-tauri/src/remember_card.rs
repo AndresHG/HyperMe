@@ -149,7 +149,9 @@ fn paste(said: &Said) -> Option<String> {
 }
 
 fn not_saved(app: &impl Ends, said: &Said, why: &str) -> Next {
-    voice_commands::failed(app, said, "Not saved", why)
+    let (step, view) = voice_commands::failed(app, said, "Not saved", why);
+    let lines = why.lines().map(str::to_owned).collect();
+    (step, CommandView { lines, ..view })
 }
 
 /// Saves a sure one, or asks whose it is.

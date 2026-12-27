@@ -39,6 +39,15 @@ fn find(tasks: &mut [Task], id: TaskId) -> Result<&mut Task, TaskError> {
         .ok_or(TaskError::NotFound(id))
 }
 
+fn change_fields(task: &mut Task, change: TaskUpdate) {
+    task.title = change.title.unwrap_or_else(|| task.title.clone());
+    task.notes = change.notes.unwrap_or_else(|| task.notes.clone());
+    task.day = change.day.unwrap_or(task.day);
+    task.due = change.due.unwrap_or(task.due);
+    task.remind = change.remind.unwrap_or(task.remind);
+    task.rolled = change.rolled.unwrap_or(task.rolled);
+}
+
 /// What identifies a mirrored item: source name, account and reference.
 fn mirror_key(source: &Source) -> Option<(&str, Option<&str>, &str)> {
     match source {
@@ -77,19 +86,7 @@ impl TaskStore for MemoryTaskStore {
 
     async fn update(&self, id: TaskId, change: TaskUpdate) -> Result<(), TaskError> {
         self.with(|tasks| {
-            let task = find(tasks, id)?;
-            if let Some(title) = change.title {
-                task.title = title;
-            }
-            if let Some(notes) = change.notes {
-                task.notes = notes;
-            }
-            if let Some(day) = change.day {
-                task.day = day;
-            }
-            if let Some(due) = change.due {
-                task.due = due;
-            }
+            change_fields(find(tasks, id)?, change);
             Ok(())
         })
     }
@@ -181,6 +178,7 @@ impl TaskStore for MemoryTaskStore {
             task.finished_at = None;
             task.created_at = at_ms;
             task.arrived_day = day;
+            task.remind = None;
             Ok(true)
         })
         .inspect(|&opened| {
@@ -325,18 +323,7 @@ impl TaskStore for MemoryTaskStore {
                         unblock,
                     } => {
                         let t = find(&mut copy, task.id)?;
-                        if let Some(title) = before.title {
-                            t.title = title;
-                        }
-                        if let Some(notes) = before.notes {
-                            t.notes = notes;
-                        }
-                        if let Some(day) = before.day {
-                            t.day = day;
-                        }
-                        if let Some(due) = before.due {
-                            t.due = due;
-                        }
+                        change_fields(t, before);
                         if let Some(b) = unblock {
                             t.blocked_by.retain(|x| *x != b);
                         }
@@ -357,9 +344,14 @@ impl TaskStore for MemoryTaskStore {
         self.with(|tasks| Ok(roll_over(tasks, today)))
     }
 
-    async fn snapshot(&self, today: Date, day_began_ms: i64) -> Result<Vec<Task>, TaskError> {
+    async fn snapshot(
+        &self,
+        today: Date,
+        day_began_ms: i64,
+        now_ms: i64,
+    ) -> Result<Vec<Task>, TaskError> {
         // Small enough to hand back everything; the rules pick what belongs to Today.
-        let _ = (today, day_began_ms);
+        let _ = (today, day_began_ms, now_ms);
         self.with(|tasks| Ok(tasks.clone()))
     }
 }

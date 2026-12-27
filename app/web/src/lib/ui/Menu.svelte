@@ -6,6 +6,8 @@
     /** A destructive action (Delete), drawn in red with a separator above it unless it comes first. */
     danger?: boolean;
     key?: string;
+    /** A digit that picks it while the menu is open, shown before its label. */
+    digit?: string;
   }
 </script>
 
@@ -87,7 +89,10 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (!open || !placed) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const digit = e.metaKey || e.ctrlKey || e.altKey ? -1 : items.findIndex((i) => i.digit === e.key);
+    if (digit >= 0) {
+      pick(digit);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       at = (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % Math.max(1, items.length);
     } else if (e.key === 'Enter') {
       pick(at);
@@ -118,7 +123,7 @@
           pick(i);
         }}
       >
-        <span class="label">{item.label}</span>{#if item.key}<kbd>{item.key}</kbd>{/if}
+        {#if item.digit}<span class="digit">{item.digit}</span>{/if}<span class="label">{item.label}</span>{#if item.key}<kbd>{item.key}</kbd>{/if}
       </div>
     {/each}
   </div>
@@ -135,7 +140,8 @@
     display: flex; justify-content: space-between; gap: var(--space-5);
     padding: var(--space-2) var(--space-2); border-radius: var(--radius-control);
   }
-  .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .digit { flex: none; margin-right: calc(-1 * var(--space-3)); color: var(--color-label-secondary); font-variant-numeric: tabular-nums; }
+  .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   [role='menuitem'].on { background: var(--color-accent-selected); }
   /* A separator sits between items only: a destructive item that comes first gets none (#1098). */
   [role='menuitem'].danger { color: var(--color-red-text); position: relative; }

@@ -19,7 +19,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    // WebKit on macOS 13 and later (Safari 16.4 features), no older engine to support.
+    // WebKit on macOS 14.2 and later has these features and more; no older engine to support.
     target: 'safari16.4',
     sourcemap: false,
     rollupOptions: { input: pages },

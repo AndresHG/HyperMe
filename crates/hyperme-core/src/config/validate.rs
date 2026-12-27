@@ -12,14 +12,14 @@ impl Config {
                 message,
             })
         };
-        let range = |key, value: u64, min: u64, max: u64| {
+        let range = |key: &str, value: u64, min: u64, max: u64| {
             if (min..=max).contains(&value) {
                 Ok(())
             } else {
                 invalid(key, format!("is {value}: it must be from {min} to {max}"))
             }
         };
-        let named = |key, value: &str| {
+        let named = |key: &str, value: &str| {
             if value.trim().is_empty() {
                 invalid(key, "is empty".to_owned())
             } else {
@@ -254,6 +254,47 @@ impl Config {
         }
         let a = &self.answers;
         range("answers.deadline_ms", a.deadline_ms, 1000, 30_000)?;
+        let projects = &self.deep_runs.projects;
+        if projects.len() > MOST_PROJECTS {
+            invalid(
+                "deep_runs.projects",
+                format!("holds {}: at most {MOST_PROJECTS}", projects.len()),
+            )?;
+        }
+        for (i, project) in projects.iter().enumerate() {
+            let key = |field: &str| format!("deep_runs.projects.{i}.{field}");
+            named(&key("name"), &project.name)?;
+            named(&key("model"), &project.model)?;
+            if projects[..i].iter().any(|other| other.name == project.name) {
+                invalid(&key("name"), "is the name of another project".to_owned())?;
+            }
+            if project.agent != CLAUDE_CODE {
+                invalid(
+                    &key("agent"),
+                    format!("is {:?}: only {CLAUDE_CODE:?} for now", project.agent),
+                )?;
+            }
+            for (field, paths) in [
+                ("folders", &project.folders),
+                ("mcp_config", &project.mcp_config),
+            ] {
+                let whole = |path: &String| path.starts_with('/') || path.starts_with("~/");
+                if !paths.iter().all(whole) || (field == "folders" && paths.is_empty()) {
+                    invalid(
+                        &key(field),
+                        "must hold whole paths, from / or ~/".to_owned(),
+                    )?;
+                }
+            }
+            if !(project.budget_usd > 0.0 && project.budget_usd <= 20.0) {
+                invalid(
+                    &key("budget_usd"),
+                    format!("is {}: more than 0 and at most 20", project.budget_usd),
+                )?;
+            }
+            range(&key("max_turns"), project.max_turns.into(), 1, 200)?;
+            range(&key("time_limit_min"), project.time_limit_min.into(), 1, 60)?;
+        }
         let mut commands = HashSet::new();
         for row in &self.commands.keywords {
             let name = row.command.trim();

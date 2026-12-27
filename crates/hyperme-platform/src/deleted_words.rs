@@ -68,6 +68,8 @@ pub(crate) fn rebuild_once(db: &Connection) -> rusqlite::Result<bool> {
     // On a Mac, wait until the disk itself has each step. The dictionary has no log, so its file is
     // written over in place.
     db.pragma_update(None, "fullfsync", "ON")?;
+    #[cfg(feature = "rig")]
+    hold_for_the_rig();
     let built = db.execute_batch("VACUUM");
     // Also after a failure: a half-written rebuild gives its space back.
     let emptied = empty_log(db);
@@ -78,6 +80,16 @@ pub(crate) fn rebuild_once(db: &Connection) -> rusqlite::Result<bool> {
     }
     db.pragma_update(None, "application_id", REBUILT)?;
     Ok(true)
+}
+
+/// The end to end run makes the rebuild long (`HYPERME_RIG_REBUILD_HOLD_MS`), the store held
+/// meanwhile, to see that the app goes on. A build without the rig feature has none of it.
+#[cfg(feature = "rig")]
+fn hold_for_the_rig() {
+    let ms = std::env::var("HYPERME_RIG_REBUILD_HOLD_MS").ok();
+    if let Some(ms) = ms.and_then(|ms| ms.parse().ok()) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
 }
 
 /// Runs a store's rebuild on a thread of its own, once the app has long started. A failure is only

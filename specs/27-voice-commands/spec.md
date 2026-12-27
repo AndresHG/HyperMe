@@ -137,7 +137,8 @@ EARS form. "The app" is HyperMe on macOS.
 
 - R-13. Every tool shall have one class, which sets what the card does:
   - **Local:** changes only HyperMe's own data (add, change or finish a task). It runs at once and
-    shows a done card with what was understood and ⌘Z to undo for 5 seconds (spec 92, T-3).
+    shows a done card with what was understood and ⌘Z to undo for 10 seconds (spec 92, T-3;
+    5 seconds until 24 December 2026, issue 1361).
   - **Outside:** creates or changes something outside the Mac (a GitHub issue, a calendar event, an
     email draft). It shows a preview card; ↵ runs it, Esc drops it, ⌘K offers edit and more (PRD
     7.2; the gate in `crates/hyperme-core/src/actions.rs`). Email stays draft-only.
@@ -179,6 +180,15 @@ EARS form. "The app" is HyperMe on macOS.
   reports it through Accessibility. In apps that do not (Slack, VS Code, many browsers, or a probe
   that times out), "this" is not read, and the command uses the spoken words alone. Reading it
   there with the copy fallback, as voice edits do, is [#359](https://github.com/AndresHG/hyperme/issues/359).
+  *As built, 25 December 2026 ([#1567](https://github.com/AndresHG/hyperme/issues/1567)):* the
+  selection goes only when a plain word rule (`commands::refers`) says the words refer to it. When
+  they may ("that", "it", "this meeting", "here"), nothing is sent and the command's first card
+  says "Selected text not used. To use it, say “this text”"; not so a mail summary or draft, nor a
+  command that failed, whose steps on the Commands page say it. A voice edit still always takes the
+  selection. Where nothing was created yet (a ticket's or an event's preview, "Didn't understand"),
+  that card offers "Include the selected text" (⇧↵, not ⌘R, which reloads the page the text may be
+  selected on): the same command again, with it, ending in a card that waits for ↵. Until then the
+  text is held in memory, only while that card is up. A to-do, saved at once, does not offer it.
 
 ### Cards, states and failure
 
@@ -343,7 +353,7 @@ EARS form. "The app" is HyperMe on macOS.
   5 December 2026, spec 92 Day start). Said at 01:00 on Saturday, "today at 2" and "hoy a las 2"
   are Saturday 02:00, "today at 10" is Saturday 10:00 and "tomorrow at 1am" is Sunday 01:00;
   said at 15:00 on Thursday, "tomorrow at 1am" is Friday 01:00.
-- AC-7. A task command saves at once and shows the done card; ⌘Z within 5 s removes the task and
+- AC-7. A task command saves at once and shows the done card; ⌘Z within 10 s removes the task and
   offers Paste as text, which pastes the original words. (R-13, R-15)
 - AC-7a. (5 December 2026) The done card shows Undo as a plain button with ⌘Z; no button on it is
   the highlighted one. (R-15)
@@ -422,7 +432,7 @@ For the owner (interview of 28 November 2026):
 | C-2 | How intent is classified | Keyword pre-filter, then one tool-calling request [rules only; a nano classifier then a second model] | Decided 28 November 2026 (owner): three stages. Keywords first; a tiny classifier only when they do not decide; a small model fills the fields |
 | C-3 | Which model runs commands | A new Commands row in AI models [one row shared with answers; reuse cleanup] | Owner, 28 November 2026: a small model of the Luna or Haiku class fills the fields; the Commands row (A) confirmed by approving this spec. **Amended by the owner, 29 November 2026**, after the measurement in [`docs/results/2026-11-29-command-stages.md`](../../docs/results/2026-11-29-command-stages.md) (Luna missed AC-15 at 1134 ms median): Groq `openai/gpt-oss-20b` is the default (585 ms median), an invalid tool call is asked again once automatically, and Luna- and Haiku-class models stay selectable in Settings. **Amended by the owner, 5 December 2026:** accuracy before speed ("I'm fine with taking even one more second"); reasoning models are selectable through the Responses and Messages APIs (R-25, issue #547), and the default changes only on a measured run with price beside it |
 | C-4 | What Hyper does when it isn't sure | Best guess on a card that waits for ↵, Paste as text [paste as dictation; words only] | Decided 28 November 2026 (owner): as recommended |
-| C-5 | Undo | ⌘Z for 5 s, plus Undo in the Commands page until the end of the day [5 s only] | Decided 28 November 2026 (owner): as recommended |
+| C-5 | Undo | ⌘Z for 10 s, plus Undo in the Commands page until the end of the day [5 s only] | Decided 28 November 2026 (owner): as recommended, with 5 s; 10 s since 24 December 2026 (owner, issue 1361) |
 | C-6 | Which commands ship in 0.2 | Tasks, task changes, what's on today, questions, voice edits, GitHub tickets | Decided 28 November 2026 (owner): tasks and task changes; questions and "what's on today" go to a Chat tab (#271); GitHub tickets, and Linear after research (#270); calendar events in 0.3 |
 | C-7 | Changing an open card by voice ("make the title shorter") in 0.2 or later | After 0.2; in 0.2 a card is fixed with ⌘K, Edit | Decided 28 November 2026 (owner): as recommended |
 | C-8 | Which model runs the classifier stage | The cleanup model, already warm, no new row [its own row; the Commands model for both] | Decided 28 November 2026 (owner): as recommended |
