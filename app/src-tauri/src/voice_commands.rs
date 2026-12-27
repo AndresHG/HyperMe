@@ -36,6 +36,7 @@ use hyperme_platform::task_store::SqliteTaskStore;
 use tauri::AppHandle;
 
 use crate::pill::{CommandStep, CommandView};
+use crate::tasks::AppClock;
 
 /// The command handler the engine is given.
 pub struct AppCommands(pub AppHandle);
@@ -1188,7 +1189,6 @@ async fn work_out_in<H: CommandHost>(
 ) -> Found {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
-    use hyperme_platform::presence::MacClock;
 
     let config = host.config()?;
     // Built once per provider change, on the cleanup host (review of PR 355): no keychain read
@@ -1212,8 +1212,8 @@ async fn work_out_in<H: CommandHost>(
         registry
     };
     let table = KeywordTable::new(&config.commands.keywords);
-    let now = MacClock.now();
-    let local = now.to_offset(MacClock.offset_at(now));
+    let now = AppClock.now();
+    let local = now.to_offset(AppClock.offset_at(now));
     let context = Context {
         now: time::PrimitiveDateTime::new(local.date(), local.time()),
         // Spec 92, Day start: at 00:25 "tomorrow" is the date the clock already shows.
@@ -1492,8 +1492,7 @@ async fn apply(
     today: time::Date,
     rules: &hyperme_core::tasks::DayRules,
 ) -> Result<Applied, String> {
-    let zone = &hyperme_platform::presence::MacClock;
-    task_actions::apply(plan, store, now_ms, today, zone, rules)
+    task_actions::apply(plan, store, now_ms, today, &AppClock, rules)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1981,11 +1980,10 @@ fn is_off(config: &hyperme_core::config::Config, tool: &str) -> bool {
 /// counts it.
 fn now(rules: &hyperme_core::tasks::DayRules) -> (i64, time::Date) {
     use hyperme_core::scheduler::Clock;
-    use hyperme_platform::presence::MacClock;
-    let now = MacClock.now();
+    let now = AppClock.now();
     (
         (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64,
-        crate::tasks::today_of(&MacClock, rules, now).0,
+        crate::tasks::today_of(&AppClock, rules, now).0,
     )
 }
 
