@@ -15,7 +15,7 @@ on:
       part:
         description: "Which probe to run: slice 5's, the meetings', or let-go.yml's check and a downloaded program (issue 507)"
         type: choice
-        options: [app, meetings, let-go]
+        options: [app, meetings, let-go, shell]
         default: app
 
 permissions:
@@ -60,6 +60,46 @@ jobs:
           path: |
             ${{ runner.temp }}/meet
             !${{ runner.temp }}/meet/bin
+          retention-days: 7
+
+  # Issue 1630: what a program of the job's shell hears and is told, before the live checks of meetings rest on it.
+  shell:
+    name: Probe a program of the job's shell (macos-26)
+    if: inputs.part == 'shell'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash rig/probe/meet/run-shell.sh "$RUNNER_TEMP/shell"
+      - if: always()
+        run: cat "$RUNNER_TEMP/shell/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-shell
+          path: |
+            ${{ runner.temp }}/shell
+            !${{ runner.temp }}/shell/bin
+          retention-days: 7
+
+  # Apart, since the sleep may cut the runner off; if it is lost, that is the answer.
+  sleep:
+    name: Probe a real sleep (macos-26)
+    if: inputs.part == 'shell'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash rig/probe/meet/run-sleep.sh "$RUNNER_TEMP/sleep"
+      - if: always()
+        run: cat "$RUNNER_TEMP/sleep/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-sleep
+          path: |
+            ${{ runner.temp }}/sleep
+            !${{ runner.temp }}/sleep/bin
           retention-days: 7
 
   # Issue 507: the nightly check of let-go.yml, and what macOS asks about a downloaded program.
