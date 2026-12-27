@@ -3,7 +3,13 @@
 # mistake: "it holds", said by a run that could not have seen the fault.
 #
 #   sh rig/probe/test-claude-code-verdict.sh
+#
+# It runs twice: the second time with bash and the options of run-claude-code.sh, which reads the same functions.
 set -eu
+if [ -z "${AS_THE_RUN:-}" ]; then
+  AS_THE_RUN=no sh "$0"
+  AS_THE_RUN=yes exec /bin/bash -uo pipefail "$0"
+fi
 # shellcheck source=rig/probe/claude-code-verdict.sh
 . "$(dirname "$0")/claude-code-verdict.sh"
 work=$(mktemp -d)
@@ -97,9 +103,16 @@ watch holds "tcpdump says more of the first one" "$work/kept" "$asks_on_purpose"
 watch broken "tcpdump says more of its connection" "$work/kept" "$asks_on_purpose" "$first" "$own_more" "$last"
 watch broken "it asked for a name" "$work/kept" "$asks_on_purpose" "$first" "$asks" "$last"
 watch broken "a helper connected for it" "$work/kept" "$asks_on_purpose" "$first" "$helps" "$last"
-for sender in 'svc BE' 'proc a:b:81, svc BE' 'proc a)b:81, svc BE' 'proc a,b:81, svc BE' 'proc curl, svc BE'; do
+for sender in 'proc :81, svc BE' 'proc :0, eproc :81, svc BE' 'svc BE' 'proc a:b:81, svc BE' 'proc a)b:81, svc BE' 'proc a,b:81, svc BE' 'proc curl, svc BE'; do
   watch unlisted "a sender that can't be read: $sender" "$work/kept" "$asks_on_purpose" "$first" "$(line "en0, $sender, out" '203.0.113.7.443: Flags [S], length 0')" "$last"
 done
+# More than a pipe holds, with the line in question first.
+{
+  printf '%s\n' "$asks_on_purpose" "$first" "$(line 'en0, proc a:b:81, svc BE, out' '203.0.113.7.443: Flags [S], length 0')"
+  awk -v line="$runner" 'BEGIN { for (i = 0; i < 9000; i++) print line }'
+  echo "$last"
+} > "$work/long"
+expect unlisted "a sender that can't be read, in a long record" network_word "$work/long" "$work/kept"
 watch holds "the system itself, and what stays on this Mac" "$work/kept" "$asks_on_purpose" "$first" \
   "$(line 'en0, proc :0, eproc :0, svc CTL, out' '203.0.113.7: ICMP')" "$(line 'lo0, svc BE, out' '10.0.0.2.80: Flags [S]')" "$last"
 watch unlisted "a program it may have started went out" "$work/kept" "$asks_on_purpose" "$first" "$child" "$last"

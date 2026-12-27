@@ -87,8 +87,9 @@ leaks() { of_claude "$1" | grep -vF -e "$control_first." -e "$control_last." -e 
 # neither Claude Code nor known. A line that left this Mac and whose sender can't be read, because it has
 # none or a name with a sign of tcpdump's own in it, is `0 unreadable`: nothing excuses that.
 strangers() {
-  if grep -aE ', out[,)]' "$1" 2> /dev/null | grep -av '^[^ ]* (lo0,' |
-    grep -avqE '^[^ ]+ \([^ ,():]+(, e?proc [^:,)]*:[0-9]+)+(, svc [^ ,)]+)?, out[,)]'; then echo "0 unreadable"; fi
+  # Read to its end: a grep that stops at the first one breaks the pipe, which `pipefail` takes for a no.
+  if [ "$(grep -aE ', out[,)]' "$1" 2> /dev/null | grep -av '^[^ ]* (lo0,' |
+    grep -avcE '^[^ ]+ \([^ ,():]+(, e?proc ([^:,)]+:[0-9]+|:0))+(, svc [^ ,)]+)?, out[,)]')" != 0 ]; then echo "0 unreadable"; fi
   sent "$1" | grep -oE 'proc [^:,)]+:[0-9]+' | sed 's/^proc \(.*\):\([0-9]*\)$/\2 \1/' | LC_ALL=C sort -u |
     while read -r number program; do
       case " claude $(echo "$known_programs" | tr -s ' \n' '  ') " in
