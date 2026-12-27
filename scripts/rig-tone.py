@@ -93,11 +93,16 @@ def whose(path, heard, heard_rate, at_ms, kept):
     print(f"  (ms, silence in ms, jump) here {ours}, there {theirs}", file=sys.stderr)
     # The two clocks are apart by one amount for the whole recording: the one that pairs most of the holes.
     apart = [t[0] - o[0] for o in ours for t in theirs if abs(t[0] - o[0] - before) <= SAME_MS]
-    left, unused = min((pair(ours, theirs, a) for a in apart), key=lambda p: len(p[0]), default=(ours, theirs))
+    left, unused, by = min(((*pair(ours, theirs, a), a) for a in apart), key=lambda p: len(p[0]), default=(ours, theirs, before))
     if not left:
         return "test"
     # A hole at about the same place that is not alike is nobody's; one with nothing near it is HyperMe's.
     near = all(any(abs(t[0] - o[0] - before) <= SAME_MS for t in unused) for o in left)
+    # Several stops of the tone in a row may be one hole here and two there: no more silence here than there.
+    several = len(theirs) > 1 or any(t[1] > 2 * ALIKE_MS for t in theirs) or len(ours) > 1
+    row = [o for o in left if several and any(abs(t[0] - o[0] - by) <= t[1] + 2 * ALIKE_MS for t in theirs)]
+    if len(row) == len(left) and sum(o[1] for o in ours) <= sum(t[1] for t in theirs) + ALIKE_SILENCE_MS:
+        return "unknown"
     return "unknown" if near and len(left) <= len(unused) else "app"
 
 
@@ -122,25 +127,33 @@ def alike(ours, theirs, apart):
 
 
 def mark(pcm, rate, hole):
-    """A hole's place in ms, its longest silence in ms, and how far the wave jumps over it, from its own samples."""
+    """A hole's place in ms, its silence in ms, and how far the wave jumps over it, from its own samples.
+
+    Holes a few ms apart are one to `look`: the silence is the sum of theirs, so that one more shows.
+    """
     hop = rate * HOP_MS // 1000
     begin, end = max(0, (hole[0] - WINDOW_HOPS - 1) * hop), min(len(pcm), (hole[1] + WINDOW_HOPS) * hop)
-    longest = at = run = 0
-    for i in range(begin, end):
-        run = run + 1 if abs(pcm[i]) < QUIET else 0
-        if run > longest:
-            longest, at = run, i - run + 1
-    if longest * 1000 < QUIET_MS * rate:
-        longest, at = 0, hole[0] * hop
+    silent = run = 0
+    at = None
+    for i in range(begin, end + 1):
+        if i < end and abs(pcm[i]) < QUIET:
+            run += 1
+            continue
+        if run * 1000 >= QUIET_MS * rate:
+            silent += run
+            at = i - run if at is None else at
+        run = 0
+    if at is None:
+        at = hole[0] * hop
     sides = []
     for first in (begin - 4 * hop, end):
         if first < 0 or first + 4 * hop > len(pcm):
-            return round(at * 1000 / rate), round(longest * 1000 / rate), None
+            return round(at * 1000 / rate), round(silent * 1000 / rate), None
         turn = 2 * math.pi * TONE_HZ / rate
         a = sum(pcm[i] * math.cos(turn * i) for i in range(first, first + 4 * hop))
         b = sum(pcm[i] * math.sin(turn * i) for i in range(first, first + 4 * hop))
         sides.append(math.atan2(a, b))
-    return round(at * 1000 / rate), round(longest * 1000 / rate), round(math.remainder(sides[1] - sides[0], 2 * math.pi), 2)
+    return round(at * 1000 / rate), round(silent * 1000 / rate), round(math.remainder(sides[1] - sides[0], 2 * math.pi), 2)
 
 
 def look(pcm, rate):

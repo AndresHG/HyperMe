@@ -1096,6 +1096,11 @@ expect 0 "#1293: HyperMe's silence 60 ms after the tone's is HyperMe's" heard_is
 expect 0 "#1293: a piece HyperMe left out 80 ms after the tone's hole is HyperMe's" heard_is app 900:11 980x20
 expect 1 "#1293: a longer silence at the tone's hole is not the tone's" heard_is test 900:11 900:100
 expect 1 "#1293: a piece left out at the tone's hole is not the tone's" heard_is test 900:11 895x40
+expect 1 "#1293: one more silent buffer just after the tone's hole is not the tone's" heard_is test 900:11 916:11
+heard_not_ours() { [ "$(heard_twice "$1" "")" != app ]; }
+expect 0 "#1293: a tone that stops twice in a row is not called HyperMe's" heard_not_ours "900:11 914:11"
+heard_sample() { heard_twice 900:11 "" > /dev/null && grep -q 'begins 1000 ms into' "$scratch/heard/busy-tone.txt"; }
+expect 0 "#1293: a recording begins with its first sample, not when the engine heard of it" heard_sample
 heard_short() { local heard_ms=2500; heard_is unknown 900:11 ""; }
 expect 0 "#1293: a recording the other program did not hear to the end is unknown" heard_short
 heard_lost() { local heard_log='lost 512\t124\n'; heard_is unknown 900:11 ""; }
