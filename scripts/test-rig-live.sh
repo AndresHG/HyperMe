@@ -1440,7 +1440,7 @@ good_folder() {
       echo '{"state":"Idle","card":null,"recording":false,"open":false,"meeting":null}' > "$d/ended-closed.json" ;;
     streams)
       live_folder "$d"; echo yes > "$d/started"
-      : > "$d/own-sound"; : > "$d/ended-card"
+      : > "$d/own-sound"; : > "$d/ended-card"; : > "$d/started-again"
       for n in alone closed; do : > "$d/$n-card"; : > "$d/$n-gone"; echo "0 0" > "$d/$n-kept"; done
       for n in alone closed after-32 killed-after held-after; do echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
       for n in recording killed-before held-before; do echo '{"open": 31.2, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
@@ -1719,6 +1719,8 @@ s5_case 1 "1293 AC-9: streams closed half a second before the kill are red" stre
 s5_case 1 "1293 AC-9: streams lost before the hold prove no deadline" streams killed_recording_verdict 'echo "{\"open\": 0.5, \"others\": [\"com.brave.Browser\"]}" > held-closing.json'
 s5_case 1 "1293 AC-9: another program than the call app does not vouch for the witness" streams killed_recording_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > held-after.json'
 s5_case 0 "1293 AC-6: after the hang-up any other program does" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > after-32.json'
+s5_case 3 "1293 AC-9: a second start that never came is not measured" streams killed_recording_verdict 'rm started-again killed-before.json killed-after.json'
+s5_case 1 "1293 AC-9: nor does it hide a stream left by the loop held" streams killed_recording_verdict 'rm started-again killed-before.json killed-after.json; echo "{\"open\": 1.0, \"others\": [\"com.brave.Browser\"]}" > held-after.json'
 s5_case 1 "1293 AC-9: a loop that was not held is red" streams killed_recording_verdict 'rm held-asked'
 s5_case 1 "1293 AC-9: an app that did not answer while held is red" streams killed_recording_verdict ': > held.json'
 for n in killed held; do
@@ -1917,9 +1919,45 @@ not_opened() (
   rm -f "$scratch/opened"
   live_gone() { return 1; }
   open() { : > "$scratch/opened"; }
-  ! live_launch again && [ ! -e "$scratch/opened" ]
+  ! live_launch again && [ ! -e "$scratch/opened" ] && [ "$(live_not_started)" = "the app before it had not ended after 10 s" ]
 )
 expect 0 "#1630: no second start while the first has not ended" not_opened
+# Why it did not start is what failed, and the driver only when the app was there.
+# shellcheck disable=SC2329 # called by live_launch
+says_why() ( # <status of open> <the pid found> <the words>
+  tick=0 work="$scratch" port=1 binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app" status=$1 found=$2
+  export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26
+  live_why="of an earlier start"
+  live_gone() { return 0; }
+  open() { return "$status"; }
+  start_find_pid() { echo "$found"; }
+  live_launch x
+  live_not_started | grep -qF "$3"
+)
+expect 0 "#1630: a bundle that macOS did not open is told" says_why 1 "" "macOS did not open the bundle"
+expect 0 "#1630: an app that never came up is told" says_why 0 "" "no process of the bundle"
+expect 0 "#1630: with the app there, it is the driver" says_why 0 77 "the driver of the rig build did not answer"
+# One that came up too late is ended by its full path, and no other program is. The processes are made up.
+# shellcheck disable=SC2329 # called by live_end_app
+late_app_ends() ( # <what the app does when asked to end: ends or stays>
+  tick=0 binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app" how=$1
+  printf '%s\n' "  71 $live_app/Contents/MacOS/hyperme" "  72 /Applications/HyperMe.app/Contents/MacOS/hyperme" "  73 $scratch/made-up/other/hyperme" > "$scratch/processes"
+  : > "$scratch/killed"
+  ps() { cat "$scratch/processes"; }
+  # shellcheck disable=SC2032 # never through sudo
+  kill() {
+    echo "$*" >> "$scratch/killed"
+    if [ "$how" = ends ] || [ "$1" = -9 ]; then sed -i.b '/^  71 /d' "$scratch/processes"; fi
+  }
+  live_end_app
+  if [ "$how" = ends ]; then want="71"; else want="71 -9 71"; fi
+  [ "$(tr '\n' ' ' < "$scratch/killed")" = "$want " ] && [ "$(grep -c . "$scratch/processes")" = 2 ] || return 1
+  : > "$scratch/killed"
+  live_app=""
+  live_end_app && [ ! -s "$scratch/killed" ]
+)
+expect 0 "#1630: an app that came up late is ended, and no other" late_app_ends ends
+expect 0 "#1630: one that does not end when asked is killed, and no other" late_app_ends stays
 # The files are read into one shell: a name defined twice would quietly be another function.
 names_once() {
   local twice

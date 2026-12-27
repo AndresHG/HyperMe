@@ -20,6 +20,8 @@ LIVE_BUNDLE_ID=org.hyperme.rig.meetings
 LIVE_SERVICES="kTCCServiceMicrophone kTCCServiceAudioCapture kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent"
 # The bundle that start_app opens, instead of the program itself; empty for every other run.
 live_app=""
+# Why live_launch failed; empty when it did not.
+live_why=""
 
 # live_hosted: whether this is a GitHub-hosted Mac, by the variables, the user and the machine itself.
 live_hosted() {
@@ -27,13 +29,13 @@ live_hosted() {
   case "$(sysctl -n hw.model 2> /dev/null)" in VirtualMac*) return 0 ;; *) return 1 ;; esac
 }
 
-# live_allow <database…>: LIVE_SERVICES for LIVE_BUNDLE_ID, in each.
+# live_allow <database…>: LIVE_SERVICES for LIVE_BUNDLE_ID, in each; 5 s for one that macOS holds.
 live_allow() {
   local db service
   for db in "$@"; do
     for service in $LIVE_SERVICES; do
       live_hosted || { echo "REFUSED: permissions are written only on a GitHub-hosted Mac"; return 2; }
-      sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$LIVE_BUNDLE_ID', 0, 2, 4, 1, 'UNUSED', 0, strftime('%s', 'now'));" 2>&1 || return 1
+      sudo sqlite3 -cmd ".timeout 5000" "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$LIVE_BUNDLE_ID', 0, 2, 4, 1, 'UNUSED', 0, strftime('%s', 'now'));" 2>&1 || return 1
     done
   done
 }
@@ -43,7 +45,7 @@ live_allowed() {
   live_hosted || { echo "REFUSED: permissions are read only on a GitHub-hosted Mac"; return 2; }
   for db in "$@"; do
     for service in $LIVE_SERVICES; do
-      [ "$(sudo sqlite3 -readonly "$db" "select auth_value from access where service = '$service' and client = '$LIVE_BUNDLE_ID' and client_type = 0;" 2>&1)" = 2 ] \
+      [ "$(sudo sqlite3 -readonly -cmd ".timeout 5000" "$db" "select auth_value from access where service = '$service' and client = '$LIVE_BUNDLE_ID' and client_type = 0;" 2>&1)" = 2 ] \
         || { echo "$service is not in $db"; return 1; }
     done
   done
@@ -71,19 +73,37 @@ PLIST
   codesign --force --sign - "$app" 2>&1
 }
 
-# live_gone <program>: no process runs it.
-live_gone() { ! grep -qxF -- "$1" <<< "$(ps -axo comm=)"; }
+# live_pids <program>: the processes that run it, by its full path.
+live_pids() { ps -axo pid=,comm= | awk -v exe="$1" '{ p = $1; $1 = ""; sub(/^ /, ""); if ($0 == exe) print p }'; }
+live_gone() { [ -z "$(live_pids "$1")" ]; }
+# live_exe: the program that live_launch starts.
+live_exe() { echo "$live_app/Contents/MacOS/$(basename "$binary")"; }
 # live_launch <name>: starts live_app outside the shell's process tree, as start_app starts the program; `pid`
 # is the app's own. `open` hands over none of the shell's variables: without the three of GitHub's the app
 # opens no stream. The app before it must have ended, since it is found by its path.
 live_launch() {
   local exe
-  exe="$live_app/Contents/MacOS/$(basename "$binary")"
-  pid=""
-  until_n 10 live_gone "$exe" || { say "#   the app before $1 has not ended"; return 1; }
-  open -g -n --stdout "$work/app-$1.out" --stderr "$work/app-$1-err.out" --env HYPERME_REQUIRE_TEST_COPY=1 --env HYPERME_NO_WALKTHROUGH=1 --env "HYPERME_RIG=$work/$1.toml" --env "TAURI_WEBDRIVER_PORT=$port" --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$live_app" || return 1
+  exe=$(live_exe)
+  pid="" live_why=""
+  until_n 10 live_gone "$exe" || { live_why="the app before it had not ended after 10 s"; return 1; }
+  open -g -n --stdout "$work/app-$1.out" --stderr "$work/app-$1-err.out" --env HYPERME_REQUIRE_TEST_COPY=1 --env HYPERME_NO_WALKTHROUGH=1 --env "HYPERME_RIG=$work/$1.toml" --env "TAURI_WEBDRIVER_PORT=$port" --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$live_app" || { live_why="macOS did not open the bundle"; return 1; }
   pid=$(start_find_pid "$exe")
-  [ -n "$pid" ]
+  [ -n "$pid" ] || { live_why="no process of the bundle 20 s after it was opened"; return 1; }
+}
+# live_not_started: what start_app failed at.
+live_not_started() { echo "${live_why:-the driver of the rig build did not answer in 60 s}"; }
+# live_end_app: ends an app of the bundle that came up too late to be found, by its full path.
+live_end_app() {
+  local exe left
+  [ -n "$live_app" ] || return 0
+  exe=$(live_exe)
+  left=$(live_pids "$exe")
+  [ -n "$left" ] || return 0
+  # shellcheck disable=SC2086 # one argument per pid
+  kill $left 2> /dev/null
+  until_n 10 live_gone "$exe" && return 0
+  # shellcheck disable=SC2046 # one argument per pid
+  kill -9 $(live_pids "$exe") 2> /dev/null
 }
 
 # live_heard <log of `meet record`>: whether that program heard the call's tone in the Mac's sound and the
@@ -143,7 +163,7 @@ live_prepare() {
   live_look ready
   # With a question on the screen it never ends by itself.
   local left
-  left=$(ps -axo pid=,comm= | awk -v exe="$ear/Contents/MacOS/meet" '{ p = $1; $1 = ""; sub(/^ /, ""); if ($0 == exe) print p }')
+  left=$(live_pids "$ear/Contents/MacOS/meet")
   # shellcheck disable=SC2086 # one argument per pid
   [ -z "$left" ] || kill $left
   live_call_off

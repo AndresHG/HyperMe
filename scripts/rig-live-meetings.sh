@@ -134,15 +134,17 @@ after_hang_up_verdict() {
 # AC-9 (R-16): killed while it records, no stream from 2 s on; with its loop held, none from 7 s on.
 # Only the half with the loop held can be shown red on a Mac: no fault in the app keeps a stream open once
 # macOS has killed it, so the other half is shown red offline alone (scripts/test-rig-live.sh).
+# Killed needs a start of its own: when that never came, its half is not measured, and the other is still judged.
 killed_recording_verdict() {
-  local d=$1 bad=0 n got
+  local d=$1 bad=0 n got halves="killed held"
   live_recorded "$d" || return $?
-  for n in killed held; do
+  [ -e "$d/started-again" ] || halves=held
+  for n in $halves; do
     got=$(jq -er .open "$d/$n-before.json" 2> /dev/null)
     # The last second before it, all of it.
     if ! awk -v g="${got:-0}" 'BEGIN { exit !(g >= 0.95) }'; then echo "$n: it was not recording just before: '$(head -c 200 "$d/$n-before.json" 2> /dev/null)'"; bad=1; fi
   done
-  live_none "$d" killed-after "2 s after it was killed" || bad=1
+  if [ -e "$d/started-again" ]; then live_none "$d" killed-after "2 s after it was killed" || bad=1; fi
   live_none "$d" held-after "7 s after its loop stood still" || bad=1
   # It was the deadline that closed them: they were open when the hold began, and for some 4 to 6 s of it.
   got=$(live_open "$d/held-closing.json")
@@ -150,6 +152,7 @@ killed_recording_verdict() {
   [ -e "$d/held-asked" ] || { echo "held: the rig refused to hold the loop"; bad=1; }
   # Nor was it the meeting's own end.
   jq -e '.recording == true and .meeting != null' "$d/held.json" > /dev/null 2>&1 || { echo "held: the meeting had ended by itself: '$(head -c 200 "$d/held.json" 2> /dev/null)'"; bad=1; }
+  if [ "$bad" = 0 ] && ! [ -e "$d/started-again" ]; then echo "not measured: the app did not start again, to be killed while it records"; return 3; fi
   return "$bad"
 }
 
@@ -344,6 +347,7 @@ live_end() {
   live_speak
   kill "$live_witness" 2> /dev/null
   [ -n "${live_input:-}" ] && SwitchAudioSource -t input -s "$live_input" > /dev/null 2>&1
+  live_end_app
   data_dir="" live_app=""
 }
 
@@ -438,6 +442,7 @@ meetings_with_real_streams() {
 
     # Killed while it records.
     if HYPERME_NO_WALKTHROUGH=1 start_app real-streams-killed "$(live_scenario)"; then
+      : > "$live_dir/started-again"
       sleep "$SETTLED_S"
       live_call_on
       sleep 1
@@ -450,9 +455,11 @@ meetings_with_real_streams() {
         sleep 7
         live_stretch killed-after "$(awk -v f="$from" 'BEGIN { print f + 2 }')"
       fi
+    else
+      say "#   real streams, the second start: $(live_not_started)"
     fi
   else
-    say "#   real streams: the rig build's driver did not answer in 60 s"
+    say "#   real streams: $(live_not_started)"
   fi
   live_look end
   stop
@@ -486,7 +493,7 @@ meeting_ends_at_a_lock() {
     meet_keep "$live_dir" ended
     task_db 'SELECT count(*) FROM meeting' > "$live_dir/rows"
   else
-    say "#   real lock: the rig build's driver did not answer in 60 s"
+    say "#   real lock: $(live_not_started)"
   fi
   stop
   live_end
@@ -579,7 +586,7 @@ meeting_within_budgets() {
     front
     live_times after
   else
-    say "#   real budgets: the rig build's driver did not answer in 60 s"
+    say "#   real budgets: $(live_not_started)"
   fi
   unset RIG_GESTURE
   live_look end
