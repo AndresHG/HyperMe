@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use hyperme_core::deep::Private;
 use hyperme_core::deep::asks::{Answer, Asked, Reply};
-use hyperme_core::deep::claude::Claude;
+use hyperme_core::deep::claude::{Claude, SignIn};
 use hyperme_core::deep::policy::{Refusal, RunPolicy};
 use hyperme_core::deep::result::ResultSchema;
 use hyperme_core::deep::run::{
@@ -894,7 +894,7 @@ impl Bench<'_> {
         let spec = self.spec(input, servers)?;
         let lines = Arc::default();
         let agent = Watched {
-            agent: Claude::new(spec).map_err(|error| error.to_string())?,
+            agent: Claude::new(spec, SignIn::Key).map_err(|error| error.to_string())?,
             host,
             lines: Arc::clone(&lines),
             model: model.address(),

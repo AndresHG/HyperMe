@@ -453,7 +453,7 @@ async fn an_agent_that_ends_at_once_needs_no_note() {
 /// HyperMe has no right to read it.
 #[tokio::test]
 async fn a_run_works_with_a_servers_file_nobody_can_read() {
-    use hyperme_core::deep::claude::Claude;
+    use hyperme_core::deep::claude::{Claude, SignIn};
     use hyperme_core::deep::policy::RunPolicy;
     use hyperme_core::deep::result::ResultSchema;
     use hyperme_core::deep::run::{Account, Part, RunSpec};
@@ -478,31 +478,34 @@ async fn a_run_works_with_a_servers_file_nobody_can_read() {
     );
     let program = folder.file("claude", &script);
     std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
-    let agent = Claude::new(RunSpec {
-        program,
-        version: "2.1.352".to_owned(),
-        account: Account {
-            home: folder.0.clone(),
-            user: "user".to_owned(),
-            language: "en_US.UTF-8".to_owned(),
-            temporary: folder.0.clone(),
+    let agent = Claude::new(
+        RunSpec {
+            program,
+            version: "2.1.352".to_owned(),
+            account: Account {
+                home: folder.0.clone(),
+                user: "user".to_owned(),
+                language: "en_US.UTF-8".to_owned(),
+                temporary: folder.0.clone(),
+            },
+            mcp_config: vec![servers.clone()],
+            project: Default::default(),
+            model: "sonnet".to_owned(),
+            max_usd: 1.0,
+            max_turns: 10,
+            keep_thread: false,
+            schema: ResultSchema::new(json!({
+                "type": "object",
+                "properties": {"body": {"type": "string"}},
+                "required": ["body"],
+                "additionalProperties": false,
+            }))
+            .unwrap(),
+            input: vec![Part::Task("Write a reply.".to_owned())],
+            policy: RunPolicy::new(vec![folder.0.clone()], Default::default(), &[]).unwrap(),
         },
-        mcp_config: vec![servers.clone()],
-        project: Default::default(),
-        model: "sonnet".to_owned(),
-        max_usd: 1.0,
-        max_turns: 10,
-        keep_thread: false,
-        schema: ResultSchema::new(json!({
-            "type": "object",
-            "properties": {"body": {"type": "string"}},
-            "required": ["body"],
-            "additionalProperties": false,
-        }))
-        .unwrap(),
-        input: vec![Part::Task("Write a reply.".to_owned())],
-        policy: RunPolicy::new(vec![folder.0.clone()], Default::default(), &[]).unwrap(),
-    })
+        SignIn::Key,
+    )
     .unwrap();
     let (_say, mut say) = mpsc::channel(1);
     let mut told = Vec::new();

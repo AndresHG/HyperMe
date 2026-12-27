@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use hyperme_core::config::{Config, DeepProject};
 use hyperme_core::deep::asks::{AskRequest, Asked, Reply};
-use hyperme_core::deep::claude::{self, Claude};
+use hyperme_core::deep::claude::{self, Claude, SignIn};
 use hyperme_core::deep::policy::RunPolicy;
 use hyperme_core::deep::run::{Account, Action, Failure, RunSpec};
 use hyperme_core::deep::servers::Server;
@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 use super::servers::{self, Found, RunFile};
 use super::{
     ALREADY_RUNNING, NOT_LET_GO, Next, Quick, Ready, Step, Told, Watch, failure_view,
-    no_reply_view, start_view, stopped_view,
+    no_reply_view, other_account, start_view, stopped_view,
 };
 use crate::mail_draft::{self, DraftCard, Target, failed_view, label_of};
 use crate::pill::CommandView;
@@ -41,6 +41,10 @@ static ONE_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Held while Claude Code is asked a short question: two at once would share one note.
 static ONE_QUESTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What Claude Code answered when it was asked who is signed in, and what the start after it said a
+/// task uses instead: the next cards say that one from the start. Each start still compares.
+static LEARNED: Mutex<Option<(SignIn, SignIn)>> = Mutex::new(None);
 
 /// At launch: ends the run a crash left behind (R-43). No run starts until that is done.
 pub fn launch(app: &AppHandle) {
@@ -210,12 +214,14 @@ fn told(
     servers: Vec<Found>,
     said: Said,
 ) -> Next {
-    let view = start_view(&projects, chosen, ready);
-    match *ready {
-        Ready::Yes(sign_in) if view.main.is_some() => {
+    let shown = as_learned(ready, *locked(&LEARNED));
+    let view = start_view(&projects, chosen, &shown);
+    match (ready, shown) {
+        (&Ready::Yes(asked), Ready::Yes(sign_in)) if view.main.is_some() => {
             let told = Told {
                 projects,
                 chosen,
+                asked,
                 sign_in,
                 servers,
             };
@@ -224,6 +230,14 @@ fn told(
         }
         // Nothing to start: the card only says why.
         _ => (deep(Step::Says(quick), said), view),
+    }
+}
+
+/// `ready`, with the account a start is known to use after that answer.
+fn as_learned(ready: &Ready, learned: Option<(SignIn, SignIn)>) -> Ready {
+    match (ready, learned) {
+        (Ready::Yes(asked), Some((answer, uses))) if *asked == answer => Ready::Yes(uses),
+        _ => ready.clone(),
     }
 }
 
@@ -306,7 +320,7 @@ async fn as_told(
     told: &Told,
 ) -> Result<(PathBuf, String), Not> {
     let (ready, program) = look(record, account, given).await;
-    let same = project == told.project() && ready == Ready::Yes(told.sign_in);
+    let same = project == told.project() && ready == Ready::Yes(told.asked);
     program.filter(|_| same).ok_or(Not::Changed(ready))
 }
 
@@ -343,6 +357,8 @@ enum Not {
     View(Box<CommandView>),
     /// It is no longer as the start card told: that card again.
     Changed(Ready),
+    /// Claude Code would have used this account, which is not the one the card told of.
+    Pays(SignIn),
     /// In a line, before Claude Code was started.
     Before(String),
 }
@@ -392,7 +408,7 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said, agai
                 asked: &|| runtime::deep_run_asked(app, id),
                 servers,
             };
-            drive(spec, words, &project, &data, card, &mut heard)
+            drive(spec, was.sign_in, words, &project, &data, card, &mut heard)
                 .await
                 .map(|result| (result, connector, read))
         }
@@ -440,6 +456,21 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said, agai
         Err(Not::Changed(ready)) => {
             let servers = servers_of(app, &projects, &ready).await;
             told(quick, projects, chosen, &ready, servers, said)
+        }
+        Err(Not::Pays(SignIn::Unknown)) => {
+            let line = other_account(was.sign_in, SignIn::Unknown);
+            let view = failed_view("No draft from the deep task", &line, true);
+            failed(quick, view)
+        }
+        Err(Not::Pays(uses)) => {
+            // Nobody is not learned: the user signs in, and the answer may stay the same.
+            let nobody = uses == SignIn::Nobody;
+            *locked(&LEARNED) = (!nobody).then_some((was.asked, uses));
+            let ready = Ready::Yes(if nobody { uses } else { was.asked });
+            let servers = servers_of(app, &projects, &ready).await;
+            let (step, mut view) = told(quick, projects, chosen, &ready, servers, said);
+            view.lines.insert(0, other_account(was.sign_in, uses));
+            (step, view)
         }
         Err(Not::View(view)) => failed(quick, *view),
         Err(Not::Before(why)) => failed(
@@ -594,9 +625,11 @@ struct RunCard<'a> {
 }
 
 /// The run itself, once the one before is gone. That the mail needs no reply is an answer (R-44),
-/// but not to a user who asked for one in `words` of their own. `data` is HyperMe's data folder.
+/// but not to a user who asked for one in `words` of their own. `pays`: who does, as the card told.
+/// `data` is HyperMe's data folder.
 async fn drive(
     spec: RunSpec,
+    pays: SignIn,
     words: Option<&str>,
     project: &DeepProject,
     data: &Path,
@@ -604,7 +637,8 @@ async fn drive(
     heard: &mut mpsc::Receiver<Say>,
 ) -> Result<deep::Answer, Not> {
     let program = (spec.program.clone(), spec.version.clone());
-    let claude = Claude::new(spec).map_err(|error| Not::Before(error.to_string()))?;
+    let claude = Claude::new(spec, pays).map_err(|error| Not::Before(error.to_string()))?;
+    let other_account = claude.other_account();
     let _one = tokio::select! {
         biased;
         _ = heard.recv() => return Err(Not::Stopped),
@@ -651,6 +685,9 @@ async fn drive(
         let (kind, words) = not_started(&error);
         tracing::warn!("deep task: not started, {kind}");
         return Err(Not::Before(words.to_owned()));
+    }
+    if let Some(&uses) = other_account.get() {
+        return Err(Not::Pays(uses));
     }
     last.unwrap_or(Err(Not::Stopped))
 }
@@ -733,8 +770,8 @@ impl Drop for Running {
     }
 }
 
-fn locked(watch: &Mutex<Watch>) -> std::sync::MutexGuard<'_, Watch> {
-    watch.lock().unwrap_or_else(PoisonError::into_inner)
+fn locked<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

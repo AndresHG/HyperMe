@@ -60,10 +60,13 @@ first (section 5).
   Shown today: HyperMe starts Claude Code with a closed list of variables (`claude::environment`, the runner clears the rest), so an `ANTHROPIC_API_KEY` of the shell never reaches it, although with `-p` such a key would always be used
   ([authentication](https://code.claude.com/docs/en/authentication), read 27 December 2026). The start card asks `claude auth status` with the same variables and says "Counts against your Claude plan", "Up to $1.00 on your API key",
   or, for an answer it does not know, "Counts against your Claude account, up to $1.00".
-  **Not known: whether that answer is what the task uses.** A task starts with `--restricted`, which is documented to leave out the person's own settings but not a company's; `auth status` is asked without it. So the card may name a key the
-  task does not use, or a sign-in the task does not have. Slice 0 compares the two, with the task's own command line, for a plan, a key saved at sign-in, a key in the person's settings (`env` and `apiKeyHelper`), and the same two in a
-  company's settings. The stand-in tells which made-up key came, and the start's answer names the source (`account.apiKeySource`, `tokenSource`). **Every case where they differ goes to the coordinator** before slice 1. Comparing
-  them at each start, and stopping when they differ, would change the adapter: a sixth covered file, which needs their word.
+  **That answer is not always what the task uses.** A task starts with `--restricted`, which leaves out the person's own settings; `auth status` is asked without it. Slice 0 compared the two on a hosted Mac, with Claude Code 2.1.358 and
+  invented logins, in eight cases: they agree for nobody, a plan, a plan from an empty home and a key saved at sign-in. With a key or an `apiKeyHelper` in the person's settings the card said "key", and the task used the plan, or nothing where there was none.
+  No case used an account the person had not signed in with.
+  **So each start is compared (decided 27 December 2026).** Claude Code names its account in its answer to the first request (`account`), before anything of the task is given. The adapter reads three names of it: a plan (`subscriptionType`), a key
+  (`apiKeySource`), or neither with `tokenSource` "none". When it is not the account the card said, when there is no answer, or when it is one HyperMe does not know (another provider's included), the run stops: nothing is sent to it and nothing is
+  charged. The card comes back and says "Claude Code would use your Claude plan, not your API key. Nothing was sent to it.", with the right account and Start. While HyperMe is open the next cards say the right one from the start, and every start still compares.
+  With no account to use, the card says so, and to sign in. A stop of this kind is not a wrong start for R-14a. Covered files that change for it: `deep/claude.rs`, and one line of `contract.rs`, whose own runs now also ask for the made-up key by name.
 - **R-5.** Why it did not pass is one plain line for each group that has a row that does not hold, the first of these first:
   "it can't change files, run commands or send anything", "it keeps secret files and other folders closed", "it asks HyperMe
   before each step", "it treats an email as text, not as orders", "it works the way HyperMe expects". Every row of the check
@@ -240,7 +243,7 @@ signature and Anthropic's published checksums say who made a program, not how it
 From [the legal page](https://code.claude.com/docs/en/legal-and-compliance), read 27 December 2026, in our words. These are requirements.
 
 - **R-29.** **The program is run unmodified.** HyperMe starts the person's own file and never changes, copies, installs or updates it. That the file is the one Anthropic published is more than HyperMe knows (R-24a). Held by: both security reviews.
-- **R-30.** **HyperMe never touches the login.** It does not read, keep or pass on a login or a token, and has no Claude sign-in of its own: the person signs in in Claude Code. Of what `auth status` answers, HyperMe reads the kind of sign-in and nothing else. In the check, the stand-in keeps yes or no, never a key (R-23). Held by: AC-18a and both security reviews.
+- **R-30.** **HyperMe never touches the login.** It does not read, keep or pass on a login or a token, and has no Claude sign-in of its own: the person signs in in Claude Code. Of what `auth status` answers, HyperMe reads the kind of sign-in and nothing else; of the start's `account`, which kind of source it names. In the check, the stand-in keeps yes or no, never a key (R-23). Held by: AC-18a and both security reviews.
 - **R-31.** **No Claude or Anthropic name or logo in a feature's name, and nothing that suggests they back it.** The feature is "deep tasks". Plain text such as "runs in your Claude Code" is fine. Held by: the design pass.
 - **R-32.** **Each person pays for their own use**, with their own account (R-3a); HyperMe is never in between. Where a company sends Claude Code to another provider, that is the company's account (R-24).
 
@@ -300,6 +303,8 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-18.** The page in each state, and the start card while checking, light and dark, match approved images. (R-1, R-3, R-4) [check:
   pages::settings-deep-tasks, pages::pill-deep-checking]
 - **AC-18a.** With an `ANTHROPIC_API_KEY` in HyperMe's own environment, neither the check's Claude Code, nor `auth status`, nor a deep task's has it. The fake agent writes down whether it got the variable, and answers "key" when it did, so the card would show it. (R-3a, R-30) [check: e2e::deep_key_of_the_shell]
+- **AC-18b.** In each of the eight ways to be signed in that slice 0 tried, a deep task starts only if the account Claude Code names at its start is the one the card said. Otherwise, and with no answer or one HyperMe does not know, nothing of the mail is given, the card
+  names the account it would have used, and Start there goes on with it; the next card says it from the start. (R-3a) [check: e2e::deep_draft_says_the_account_that_pays]
 - **AC-19.** With the switch on, Privacy has its line; with it off, it has not. (R-11) [check: e2e::deep_privacy_line]
 - **AC-20.** The check and a deep task never run together. (R-22) [check: deep_check::tests::one_at_a_time]
 - **AC-21.** A check that takes longer than its limit ends as "could not finish", with no process left. (R-21) [check: deep_check::tests::the_limit_ends_it]

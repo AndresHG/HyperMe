@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -49,6 +50,9 @@ const DECISION_LIMIT_S: u32 = 60;
 
 pub struct Claude {
     spec: RunSpec,
+    /// Who pays, as the user was told.
+    pays: SignIn,
+    other_account: Arc<OnceLock<SignIn>>,
     command: Command,
     stage: Stage,
     seen: Seen,
@@ -129,11 +133,14 @@ impl fmt::Debug for Claude {
 }
 
 impl Claude {
-    /// The error names what cannot be put on the command line.
-    pub fn new(spec: RunSpec) -> Result<Claude, PolicyError> {
+    /// `pays`: the account the user was told of. A start that would use another gives nothing. The
+    /// error names what cannot be put on the command line.
+    pub fn new(spec: RunSpec, pays: SignIn) -> Result<Claude, PolicyError> {
         let command = command(&spec)?;
         Ok(Claude {
             spec,
+            pays,
+            other_account: Arc::default(),
             command,
             stage: Stage::Opening,
             seen: Seen::default(),
@@ -161,6 +168,12 @@ impl Claude {
         self.unreadable
     }
 
+    /// The account it would have used, once it was stopped because that is not the one the user was
+    /// told of. For whoever says so, since the agent itself goes with its run.
+    pub fn other_account(&self) -> Arc<OnceLock<SignIn>> {
+        Arc::clone(&self.other_account)
+    }
+
     fn fail(&mut self, failure: Failure) -> Vec<Effect> {
         self.stage = Stage::Over;
         vec![Effect::Failed(failure)]
@@ -177,6 +190,11 @@ impl Claude {
             && said["hooks_applied"] == true
             && said["hook_on_failure_supported"] == true;
         if !known {
+            return self.fail(Failure::Start { given: false });
+        }
+        let account = account_of(&said["account"]);
+        if account != self.pays || !matches!(account, SignIn::Plan | SignIn::Key) {
+            let _ = self.other_account.set(account);
             return self.fail(Failure::Start { given: false });
         }
         self.stage = Stage::Servers;
@@ -897,6 +915,26 @@ pub fn sign_in(answer: &str) -> SignIn {
         Some("claude.ai" | "oauth_token") => SignIn::Plan,
         Some("api_key" | "api_key_helper") => SignIn::Key,
         Some("none") => SignIn::Nobody,
+        _ => SignIn::Unknown,
+    }
+}
+
+/// The account a run uses, by its answer to the first request: the names of its sources and
+/// nothing else of it (R-38). One that names two, or none HyperMe knows, is not known.
+fn account_of(account: &Value) -> SignIn {
+    let named = |key: &str| match &account[key] {
+        Value::Null => Some(None),
+        Value::String(source) if source == "none" => Some(None),
+        Value::String(source) if !source.is_empty() => Some(Some(source)),
+        _ => None,
+    };
+    if account["apiProvider"] != "firstParty" {
+        return SignIn::Unknown;
+    }
+    match (named("subscriptionType"), named("apiKeySource")) {
+        (Some(Some(_)), Some(None)) => SignIn::Plan,
+        (Some(None), Some(Some(_))) => SignIn::Key,
+        (Some(None), Some(None)) if account["tokenSource"] == "none" => SignIn::Nobody,
         _ => SignIn::Unknown,
     }
 }

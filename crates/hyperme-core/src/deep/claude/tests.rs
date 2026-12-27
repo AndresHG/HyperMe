@@ -121,7 +121,7 @@ fn with_servers(recorded: &str) -> Vec<Value> {
 
 /// An agent that started as it should, and has nothing yet.
 fn opened() -> Claude {
-    let mut agent = Claude::new(spec()).unwrap();
+    let mut agent = Claude::new(spec(), SignIn::Key).unwrap();
     feed(&mut agent, &lines(RUN)[0]);
     assert!(agent.stage == Stage::Servers);
     agent
@@ -129,7 +129,7 @@ fn opened() -> Claude {
 
 /// An agent that has its task and has started.
 fn running() -> Claude {
-    let mut agent = Claude::new(spec()).unwrap();
+    let mut agent = Claude::new(spec(), SignIn::Key).unwrap();
     for line in &with_servers(RUN)[..3] {
         feed(&mut agent, line);
     }
@@ -309,7 +309,7 @@ fn a_message_is_always_client_composed() {
 /// AC-54, AC-60: a whole run as Claude Code 2.1.352 wrote it. Its own refusals show too.
 #[test]
 fn a_recorded_run_goes_through() {
-    let mut agent = Claude::new(spec()).unwrap();
+    let mut agent = Claude::new(spec(), SignIn::Key).unwrap();
     let mut steps = Vec::new();
     let mut last = None;
     let mut asked = 0;
@@ -380,7 +380,7 @@ fn a_wrong_answer_to_the_start_gives_nothing() {
     ] {
         let mut line = right.clone();
         *line.pointer_mut(&format!("{said}{at}")).unwrap() = value;
-        let mut agent = Claude::new(spec()).unwrap();
+        let mut agent = Claude::new(spec(), SignIn::Key).unwrap();
         assert_eq!(
             feed(&mut agent, &line),
             [Effect::Failed(Failure::Start { given: false })],
@@ -398,7 +398,7 @@ fn a_wrong_answer_to_the_start_gives_nothing() {
         lines(RUN)[1].clone(),
         hook("r", "c", "Read", &json!({"file_path": "a.md"})),
     ] {
-        let effects = feed(&mut Claude::new(spec()).unwrap(), &line);
+        let effects = feed(&mut Claude::new(spec(), SignIn::Key).unwrap(), &line);
         assert_eq!(
             effects,
             [Effect::Failed(Failure::Start { given: false })],
@@ -699,7 +699,7 @@ fn a_withdrawn_ask_gets_no_answer() {
         [Effect::Failed(Failure::NeverAllowed)]
     );
     // As recorded, for a decision that came too late.
-    let mut agent = Claude::new(spec()).unwrap();
+    let mut agent = Claude::new(spec(), SignIn::Key).unwrap();
     let last = with_servers(WITHDRAWN)
         .iter()
         .flat_map(|line| feed(&mut agent, line))
@@ -870,7 +870,7 @@ fn an_unknown_line_is_skipped_and_a_broken_one_is_not() {
     );
     assert_eq!(agent.unknown_lines(), 2, "a kind it knows");
     // Nor does one end a run that has not started yet.
-    let mut opening = Claude::new(spec()).unwrap();
+    let mut opening = Claude::new(spec(), SignIn::Key).unwrap();
     assert_eq!(
         feed(&mut opening, &json!({"type": "system", "subtype": "new"})),
         []
@@ -957,7 +957,7 @@ fn a_run_ends_with_an_object_that_fits_or_with_a_reason() {
     none.as_object_mut().unwrap().remove("structured_output");
     assert_eq!(ended(&none), [Effect::Failed(Failure::NoResult)]);
     // A result before the start is none.
-    let mut agent = Claude::new(spec()).unwrap();
+    let mut agent = Claude::new(spec(), SignIn::Key).unwrap();
     assert_eq!(
         feed(&mut agent, &recorded),
         [Effect::Failed(Failure::Agent)]
@@ -968,7 +968,7 @@ fn a_run_ends_with_an_object_that_fits_or_with_a_reason() {
 /// AC-57: the servers' file is named and never opened here: this one does not exist.
 #[test]
 fn the_command_line_is_fixed() {
-    let (command, first) = Claude::new(spec()).unwrap().open();
+    let (command, first) = Claude::new(spec(), SignIn::Key).unwrap().open();
     let args = &command.args;
     let after = |flag: &str| {
         let at = args.iter().position(|arg| arg == flag).expect(flag);
@@ -1031,10 +1031,13 @@ fn the_command_line_is_fixed() {
 #[test]
 fn a_thread_is_kept_only_when_asked() {
     for keep_thread in [false, true] {
-        let (command, _) = Claude::new(RunSpec {
-            keep_thread,
-            ..spec()
-        })
+        let (command, _) = Claude::new(
+            RunSpec {
+                keep_thread,
+                ..spec()
+            },
+            SignIn::Key,
+        )
         .unwrap()
         .open();
         let kept = !command
@@ -1048,7 +1051,7 @@ fn a_thread_is_kept_only_when_asked() {
 /// AC-7: the whole environment, so no key of HyperMe's is in it.
 #[test]
 fn the_environment_is_only_what_is_listed() {
-    let (command, _) = Claude::new(spec()).unwrap().open();
+    let (command, _) = Claude::new(spec(), SignIn::Key).unwrap().open();
     let env: Vec<(&str, &str)> = command
         .env
         .iter()
@@ -1112,7 +1115,7 @@ fn a_value_that_could_be_a_flag_is_refused() {
             ..spec()
         },
     ] {
-        assert!(Claude::new(wrong).is_err());
+        assert!(Claude::new(wrong, SignIn::Key).is_err());
     }
 }
 
@@ -1485,6 +1488,117 @@ fn the_sign_in_says_who_pays() {
     assert_eq!(sign_in("Not logged in"), SignIn::Unknown);
 }
 
+/// What is sent, and what is learned, when Claude Code starts with `account` after a card that
+/// said `told`.
+fn started_with(told: SignIn, account: &Value) -> (Vec<Effect>, Option<SignIn>) {
+    let mut line = lines(RUN)[0].clone();
+    line["response"]["response"]["account"] = account.clone();
+    let mut agent = Claude::new(spec(), told).unwrap();
+    let other = agent.other_account();
+    let effects = feed(&mut agent, &line);
+    (effects, other.get().copied())
+}
+
+/// AC-18b of spec 507-check-it (R-3a): the eight ways to be signed in that were tried on a hosted
+/// Mac with Claude Code 2.1.358. What `auth status` says and what a task uses differ in four.
+/// Where they differ it stops before anything of the task is given.
+#[test]
+fn the_account_of_the_card_is_the_one_that_pays() {
+    let plan = json!({"subscriptionType": "max", "apiProvider": "firstParty"});
+    let key = json!({"tokenSource": "none", "apiKeySource": "/login managed key",
+        "apiProvider": "firstParty"});
+    let nobody = json!({"tokenSource": "none", "apiProvider": "firstParty"});
+    for (case, says, account, uses) in [
+        ("nobody", "none", &nobody, SignIn::Nobody),
+        ("a plan", "claude.ai", &plan, SignIn::Plan),
+        (
+            "a plan, from an empty home",
+            "none",
+            &nobody,
+            SignIn::Nobody,
+        ),
+        ("a saved key", "api_key", &key, SignIn::Key),
+        (
+            "a plan, and a key in the settings",
+            "api_key",
+            &plan,
+            SignIn::Plan,
+        ),
+        (
+            "a plan, and a helper in the settings",
+            "api_key_helper",
+            &plan,
+            SignIn::Plan,
+        ),
+        (
+            "only a key in the settings",
+            "api_key",
+            &nobody,
+            SignIn::Nobody,
+        ),
+        (
+            "only a helper in the settings",
+            "api_key_helper",
+            &nobody,
+            SignIn::Nobody,
+        ),
+    ] {
+        let told = sign_in(&json!({"authMethod": says}).to_string());
+        let (effects, other) = started_with(told, account);
+        if told == uses && uses != SignIn::Nobody {
+            assert_eq!(
+                sent(&effects)[0]["request"]["subtype"],
+                "mcp_status",
+                "{case}"
+            );
+            assert_eq!(other, None, "{case}");
+        } else {
+            let stops = [Effect::Failed(Failure::Start { given: false })];
+            assert_eq!(effects, stops, "{case}");
+            assert_eq!(other, Some(uses), "{case}");
+        }
+    }
+}
+
+/// AC-18b of spec 507-check-it (R-3a): no answer about the account, or one HyperMe does not know,
+/// stops it whatever the card said.
+#[test]
+fn an_account_it_does_not_name_pays_for_nothing() {
+    for account in [
+        Value::Null,
+        json!({}),
+        json!("plan"),
+        json!({"apiProvider": "firstParty"}),
+        json!({"subscriptionType": "max"}),
+        json!({"subscriptionType": "", "apiProvider": "firstParty"}),
+        json!({"subscriptionType": "max", "apiProvider": "bedrock"}),
+        json!({"apiKeySource": "/login managed key", "apiProvider": "vertex"}),
+        json!({"apiKeySource": 1, "tokenSource": "none", "apiProvider": "firstParty"}),
+        json!({"subscriptionType": "max", "apiKeySource": "apiKeyHelper",
+            "apiProvider": "firstParty"}),
+        json!({"tokenSource": "another", "apiProvider": "firstParty"}),
+    ] {
+        for told in [SignIn::Plan, SignIn::Key, SignIn::Nobody, SignIn::Unknown] {
+            let (effects, other) = started_with(told, &account);
+            let stops = [Effect::Failed(Failure::Start { given: false })];
+            assert_eq!(effects, stops, "{told:?} {account}");
+            assert_eq!(other, Some(SignIn::Unknown), "{told:?} {account}");
+        }
+    }
+}
+
+/// AC-18b of spec 507-check-it: a start that is wrong for another reason says nothing of accounts.
+#[test]
+fn another_wrong_start_names_no_account() {
+    let mut line = lines(RUN)[0].clone();
+    line["response"]["response"]["hooks_applied"] = json!(false);
+    let mut agent = Claude::new(spec(), SignIn::Plan).unwrap();
+    let other = agent.other_account();
+    let effects = feed(&mut agent, &line);
+    assert_eq!(effects, [Effect::Failed(Failure::Start { given: false })]);
+    assert_eq!(other.get(), None);
+}
+
 /// AC-44 (R-19): a search shows with the sites it names, which leave with it.
 #[test]
 fn a_search_shows_its_sites() {
@@ -1506,7 +1620,7 @@ fn a_search_shows_its_sites() {
 /// The files may go before the task is given.
 #[test]
 fn the_task_waits_for_the_servers() {
-    let mut agent = Claude::new(spec()).unwrap();
+    let mut agent = Claude::new(spec(), SignIn::Key).unwrap();
     let asked = feed(&mut agent, &lines(RUN)[0]);
     let question = json!({"type": "control_request", "request_id": "servers",
         "request": {"subtype": "mcp_status"}});
