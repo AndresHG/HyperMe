@@ -12144,10 +12144,10 @@ half_of_start() {
   case "$1" in
     main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
     paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
-    giveway | deep) echo 1 ;;
+    giveway | deep | countdown | stall) echo 1 ;;
     rebuild | selected | deepred) echo 2 ;;
     tabturn | panel-twelve | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
-    idle | size | update | meetings | pause | calendar | hidden | countdown | stall) echo 2 ;;
+    idle | size | update | meetings | pause | calendar | hidden) echo 2 ;;
     # The alerts take 24 minutes. They have no Google account, and the end check needs a record of one.
     cards | websheet) echo 3 ;;
     *) return 1 ;;

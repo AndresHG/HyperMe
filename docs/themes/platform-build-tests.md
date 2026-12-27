@@ -580,9 +580,10 @@ The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); se
 take about 4 minutes in each job. A new start goes in the half with less time.
 Not in those times: `giveway` (spec 1291) and `deep` (spec 507) in part 1; `rebuild` (#1429), `deepred`
 (spec 507), `meetings` (spec 1293), `pause` and `calendar` (spec 1291) in part 2. Part 3 holds `cards` (0.4's
-alerts, 24 minutes) and `websheet`, whose Google account gives the end check a record. Part 1 took 28
-minutes with `deep` and `giveway` (0.4's row 4, 27 December 2026); `meetings`, 8 minutes, is in part 2,
-which is the shortest.
+alerts, 24 minutes) and `websheet`, whose Google account gives the end check a record. With 0.4's
+three rows together (run 52053218171, 27 December 2026) the parts took 30, 41 and 30 minutes; `countdown` and
+`stall`, 4 minutes, then moved from part 2 to part 1, which leaves about 28 minutes of tests in each and 5 to 7
+to set up. The next group of long tests needs a fourth part.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
