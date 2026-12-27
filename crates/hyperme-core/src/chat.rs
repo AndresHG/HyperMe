@@ -117,6 +117,19 @@ pub trait ToolRunner {
         tool: &str,
         arguments: &Value,
     ) -> impl Future<Output = Result<String, String>> + Send;
+
+    /// Whether what was read since took `tool` away: it is left out of the next requests (spec
+    /// 922, R-24).
+    fn closed(&self, tool: &Tool) -> bool {
+        let _ = tool;
+        false
+    }
+
+    /// Hears the reads of one reply, by name, before any of them runs, since they run at the same
+    /// time (spec 922, R-24).
+    fn together(&self, tools: &[&str]) {
+        let _ = tools;
+    }
 }
 
 /// The runner of a request that offers no tool: nothing to run.
@@ -312,7 +325,7 @@ did. When a question needs current facts and you have no search tool, say so.{}\
 /// The rules' last line (#971): the question's language named, as a mail draft names its
 /// thread's (spec 381 R-16), so earlier turns, the dictionary or a tool's titles in the other
 /// language never set it. Last, so it is the rule the model read most recently.
-fn language_line(language: Option<Lang>) -> &'static str {
+pub(crate) fn language_line(language: Option<Lang>) -> &'static str {
     match language {
         Some(Lang::En) => {
             "The question is in English: answer in English, even when earlier turns, names or \
@@ -329,7 +342,7 @@ language, not the language of earlier turns, names or tool results."
     }
 }
 
-fn data(question: &str, selection: Option<&str>) -> String {
+pub(crate) fn data(question: &str, selection: Option<&str>) -> String {
     let clean = |t: &str| t.replace('<', "‹");
     let mut user = format!("<question>{}</question>", clean(question));
     if let Some(selection) = selection {

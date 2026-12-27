@@ -20,6 +20,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hyperme_core::agent::door::{self, WORK_IT_OUT};
 use hyperme_core::commands::event::CREATE_EVENT;
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
 use hyperme_core::commands::keywords::{KeywordTable, Stage1};
@@ -50,6 +51,32 @@ impl CommandHandler for AppCommands {
     fn in_mail_thread(&self) -> bool {
         crate::mail_summary::open_in_mail(&self.0).is_some()
     }
+
+    /// Spec 922 R-2a: only with the agent's door open, and never a whole day question, which
+    /// needs no model.
+    fn routes_question(&self, question: &str) -> bool {
+        !self.in_mail_thread() && door_open(&self.0) && !is_day_question(&self.0, question)
+    }
+}
+
+/// Whether the agent's door is open (spec 922, R-4, R-7): the switch is on, the agent has a fit
+/// model, and the Commands model has a measured score.
+fn door_open<H: CommandHost>(host: &H) -> bool {
+    host.config().is_ok_and(|config| config.agent().is_some())
+        && host
+            .command_models()
+            .is_ok_and(|models| models.joined().is_some())
+}
+
+/// "Let Hyper work things out" is on with no model to run it (spec 922, R-7).
+fn needs_model<H: CommandHost>(host: &H) -> bool {
+    host.config().is_ok_and(|config| config.agent_needs_model())
+}
+
+fn is_day_question<H: CommandHost>(host: &H, question: &str) -> bool {
+    host.config().is_ok_and(|config| {
+        hyperme_core::commands::day::DayRows::new(&config.commands.day).is_day_question(question)
+    })
 }
 
 /// What was said, carried through a command's cards: the words for Paste as text, the process
@@ -476,10 +503,15 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
     let mut pending = Pending::new(Said::of(&command), move |said, end| {
         dropped.ended(end, said);
     });
-    let result = work_out(&host, &command, &mut pending.said).await;
+    let mut result = work_out(&host, &command, &mut pending.said).await;
     pending.disarm();
+    // Spec 922 R-2a: a question that comes to no command is asked in Chat, never shown as an
+    // error or as not understood.
+    if command.question && matches!(result, Ok(None) | Err(Handed::Failed(_))) {
+        result = Err(Handed::Question);
+    }
     let said = &pending.said;
-    match spoken(result, &command, said) {
+    match spoken(result, &command, said, needs_model(&host)) {
         Ok((step, card)) => {
             // A notice ("no task matches") is the end of the command.
             if matches!(step, Step::Notice(_)) {
@@ -489,6 +521,7 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
             Ran::Taken
         }
         Err(Handed::Question) => Ran::Question,
+        Err(Handed::WorkItOut) => Ran::WorkItOut,
         // Its message is the pill's reason (issue 868: "Commands have no key: …").
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
@@ -587,6 +620,7 @@ fn spoken(
     found: Result<Option<(Step, Option<CommandView>)>, Handed>,
     command: &Command,
     said: &Said,
+    needs_model: bool,
 ) -> Result<(Step, Option<CommandView>), Handed> {
     match found? {
         Some((mut step, mut card)) => {
@@ -597,7 +631,7 @@ fn spoken(
             Ok((step, card))
         }
         None => {
-            let (mut step, mut card) = unclear(command.clone(), said.clone());
+            let (mut step, mut card) = unclear(command.clone(), said.clone(), needs_model);
             offer_text(&mut step, &mut card, command);
             // Its quiet line holds the words, so this one goes above it.
             if left_out(said) {
@@ -621,6 +655,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
         selection: None,
         left_out: None,
         trace_key: None,
+        question: false,
     };
     let mut said = Said::of(&command);
     // HyperMe's own Home is in front: Paste as text copies instead of pasting into it.
@@ -630,6 +665,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
     let found = match work_out(app, &command, &mut said).await {
         Ok(found) => found,
         Err(Handed::Question) => return Err("That reads as a question: ask it in Chat".into()),
+        Err(Handed::WorkItOut) => return Err(ASK_AGAIN.into()),
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
                 End::TooLong
@@ -667,6 +703,8 @@ pub enum Typed {
     Card(Box<Step>, Option<Box<CommandView>>),
     /// A question, or words that are no command: asked in Chat.
     Chat,
+    /// A request for the agent (spec 922, R-2).
+    WorkItOut,
     /// The router failed; the message says why (the provider, the deadline).
     Failed(String),
 }
@@ -676,6 +714,7 @@ fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Ty
     match found {
         Ok(Some((step, card))) => Typed::Card(Box::new(step), card.map(Box::new)),
         Ok(None) | Err(Handed::Question) => Typed::Chat,
+        Err(Handed::WorkItOut) => Typed::WorkItOut,
         Err(Handed::Failed(message)) => Typed::Failed(message),
     }
 }
@@ -691,6 +730,7 @@ pub(crate) fn typed_command(text: &str) -> Command {
         selection: None,
         left_out: None,
         trace_key: None,
+        question: false,
     }
 }
 
@@ -881,6 +921,7 @@ fn typed_end(
         }
         Typed::Card(..) => (None, "card", None),
         Typed::Chat => (None, "chat", None),
+        Typed::WorkItOut => (None, "agent", None),
         Typed::Failed(message) if message == TOO_LONG => {
             (Some(End::TooLong), "failed", Some("deadline"))
         }
@@ -1023,8 +1064,13 @@ fn read_by(keyed: bool, by: ReadBy, stand_in: bool) -> &'static str {
     }
 }
 
+/// A question for the agent on a card that only retries a command (spec 922).
+const ASK_AGAIN: &str = "That is a question for Hyper: ask it again";
+
 pub(crate) enum Handed {
     Question,
+    /// The Commands model called `work_it_out` (spec 922, R-2).
+    WorkItOut,
     Failed(String),
 }
 
@@ -1291,6 +1337,9 @@ async fn work_out_in<H: CommandHost>(
             if matches!(call.tool.name.as_str(), "answer" | "today") {
                 return Err(Handed::Question);
             }
+            if call.tool.name == WORK_IT_OUT {
+                return Err(Handed::WorkItOut);
+            }
             Act::Call { call, dates, sure }
         }
     };
@@ -1462,7 +1511,8 @@ fn ready_connectors(
 /// in `ready` (or, with none ready, to be refused on a card when the words say a ticket word:
 /// #748, #869), the mail tools (spec 381; a
 /// reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
-/// events; those switched off in Settings never.
+/// events; those switched off in Settings never. With the agent ready, and outside a mail thread,
+/// the door to it too (spec 922, R-2, R-6), which `commands::stages` offers only where it may.
 fn command_tools(
     connectors: &hyperme_core::registry::Registry,
     config: &hyperme_core::config::Config,
@@ -1471,7 +1521,7 @@ fn command_tools(
     words: &str,
 ) -> ToolRegistry {
     let table = KeywordTable::new(&config.commands.keywords);
-    crate::mail_summary::with_tools(
+    let tools = crate::mail_summary::with_tools(
         ToolRegistry::built_in()
             .with_tickets_said(
                 connectors,
@@ -1482,7 +1532,12 @@ fn command_tools(
             .with_events(connectors, &config.connectors),
         in_mail,
     )
-    .without(&config.commands.off)
+    .without(&config.commands.off);
+    if in_mail.is_none() && config.agent().is_some() {
+        door::offer(tools)
+    } else {
+        tools
+    }
 }
 
 async fn apply(
@@ -1772,8 +1827,9 @@ fn tried(
     command: &Command,
     said: &Said,
     open: &[Task],
+    needs_model: bool,
 ) -> Tried {
-    match spoken(found, command, said) {
+    match spoken(found, command, said, needs_model) {
         Ok(found) => match for_retry(Some(found), open, false) {
             Retried::Card(mut card) => {
                 // A change gets a card of its own here, built after `spoken`.
@@ -1789,6 +1845,7 @@ fn tried(
             End::Dropped,
             "That reads as a question: ask it in Chat".to_owned(),
         ),
+        Err(Handed::WorkItOut) => Tried::Ended(End::Dropped, ASK_AGAIN.to_owned()),
         Err(Handed::Failed(message)) if message == TOO_LONG => Tried::Ended(End::TooLong, message),
         Err(Handed::Failed(message)) => Tried::Ended(End::Failed, message),
     }
@@ -1855,7 +1912,7 @@ async fn try_again(
         },
         _ => Vec::new(),
     };
-    let tried = tried(found, &command, &said, &open);
+    let tried = tried(found, &command, &said, &open, needs_model(app));
     if !crate::runtime::card_still_shown(app, shown) {
         said.steps.push(DISMISSED.to_owned());
         ended(app, End::Dropped, &said, None);
@@ -2405,13 +2462,18 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
 
 /// The "didn't understand" card (R-23 as amended 5 December 2026): the words as heard, as its
 /// quiet line (the note: secondary colour, cut at the card's width; style coordinator), Try
-/// again (↵) and Paste as text (⌘↵), which pastes only when asked.
-fn unclear(command: Command, said: Said) -> (Step, CommandView) {
+/// again (↵) and Paste as text (⌘↵), which pastes only when asked. With "Let Hyper work things
+/// out" on and no model for it, it names the setting (spec 922, R-7).
+fn unclear(command: Command, said: Said, needs_model: bool) -> (Step, CommandView) {
+    let setting = "\u{201c}Let Hyper work things out\u{201d} has no model yet";
     let view = CommandView {
         serial: 0,
         step: CommandStep::Confirm,
         title: "Didn\u{2019}t understand".to_owned(),
-        lines: vec![],
+        lines: needs_model
+            .then(|| setting.to_owned())
+            .into_iter()
+            .collect(),
         options: vec![],
         main: Some("Try again".to_owned()),
         second: Some("Paste as text".to_owned()),
@@ -2987,6 +3049,7 @@ mod tests {
         let host = stand_in::Host::new(Ok(stand_in::Models {
             fields: stand_in::Model(Some(answer)),
             fields_by_fallback: false,
+            joined: false,
         }));
         let command = typed_command("what is due today?");
         let mut said = Said::of(&command);
@@ -3015,6 +3078,7 @@ mod tests {
             let host = stand_in::Host::new(Ok(stand_in::Models {
                 fields: stand_in::Model(Some(answer)),
                 fields_by_fallback: by_fallback,
+                joined: false,
             }));
             let command = typed_command("add buy oat milk to my list");
             let mut said = Said::of(&command);
@@ -3100,6 +3164,7 @@ mod tests {
             selection: None,
             left_out: None,
             trace_key: Some(1),
+            question: false,
         }
     }
 
@@ -3113,7 +3178,7 @@ mod tests {
         let command = spoken_command();
         let mut heard = said(Some(7));
         heard.words = command.words.clone();
-        let Ok((step, Some(card))) = spoken(Ok(None), &command, &heard) else {
+        let Ok((step, Some(card))) = spoken(Ok(None), &command, &heard, false) else {
             panic!("no card for words not understood");
         };
         let Step::Unclear {
@@ -3149,17 +3214,48 @@ mod tests {
         // A card, a question and a failure pass through unchanged.
         let (notice_step, notice_view) = notice_for(Some(&heard), "No task", "");
         assert!(matches!(
-            spoken(Ok(Some((notice_step, Some(notice_view)))), &command, &heard),
+            spoken(
+                Ok(Some((notice_step, Some(notice_view)))),
+                &command,
+                &heard,
+                false
+            ),
             Ok((Step::Notice(_), Some(_)))
         ));
         assert!(matches!(
-            spoken(Err(Handed::Question), &command, &heard),
+            spoken(Err(Handed::Question), &command, &heard, false),
             Err(Handed::Question)
         ));
         assert!(matches!(
-            spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard),
+            spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard, false),
             Err(Handed::Failed(m)) if m == "Groq: offline"
         ));
+    }
+
+    /// Spec 922 AC-13 (R-7): with "Let Hyper work things out" on and no fit model, the "didn't
+    /// understand" card names the setting, and the rest of it stays; with a fit model, or the
+    /// switch off, it is today's.
+    #[test]
+    fn spec922_words_not_understood_name_the_setting() {
+        let command = spoken_command();
+        let heard = said(Some(7));
+        let card = |needs_model| match spoken(Ok(None), &command, &heard, needs_model) {
+            Ok((_, Some(card))) => card,
+            _ => panic!("no card"),
+        };
+        let named = card(true);
+        assert_eq!(
+            named.lines,
+            ["\u{201c}Let Hyper work things out\u{201d} has no model yet"]
+        );
+        assert!(named.lines[0].chars().count() <= 46, "one line of the card");
+        assert_eq!(
+            CommandView {
+                lines: vec![],
+                ..named
+            },
+            card(false)
+        );
     }
 
     /// #1567 (spec 27 R-30): when the words may mean the selected text and it was not sent, the
@@ -3171,7 +3267,8 @@ mod tests {
             let heard = Said::of_said(command, None);
             let (step, mut view) = notice_for(Some(&heard), "No task", "");
             view.note = note.map(str::to_owned);
-            let Ok((_, Some(view))) = spoken(Ok(Some((step, Some(view)))), command, &heard) else {
+            let Ok((_, Some(view))) = spoken(Ok(Some((step, Some(view)))), command, &heard, false)
+            else {
                 panic!("no card");
             };
             (view.note, heard.steps)
@@ -3189,7 +3286,7 @@ mod tests {
         );
         // "Didn't understand": the words keep the quiet line, and this one stands above it.
         let heard = Said::of_said(&command, None);
-        let Ok((_, Some(view))) = spoken(Ok(None), &command, &heard) else {
+        let Ok((_, Some(view))) = spoken(Ok(None), &command, &heard, false) else {
             panic!("no card");
         };
         assert_eq!(view.lines, [line.as_str()]);
@@ -3201,7 +3298,8 @@ mod tests {
             title: "Done",
             lines: vec![],
         };
-        let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
+        let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[], false)
+        else {
             panic!("no best-guess card");
         };
         assert_eq!(again.1.note, Some(line));
@@ -3224,7 +3322,7 @@ mod tests {
             Ok(Some((step, Some(ticket_card(&ticket_plan(), &heard)))))
         };
         for found in [ticket(), Ok(None)] {
-            let Ok((step, Some(view))) = spoken(found, &command, &heard) else {
+            let Ok((step, Some(view))) = spoken(found, &command, &heard, false) else {
                 panic!("no card");
             };
             assert_eq!(view.third.as_deref(), Some(INCLUDE_SELECTION));
@@ -3247,26 +3345,26 @@ mod tests {
             assert_eq!(again.left_out, None);
             assert_eq!(said.steps, ["Selected text included, by your key"]);
             // What comes of it neither says the text was left out nor offers it again.
-            let Tried::Card(after) = tried(Ok(None), &again, &said, &[]) else {
+            let Tried::Card(after) = tried(Ok(None), &again, &said, &[], false) else {
                 panic!("no card");
             };
             assert!(after.1.third.is_none() && after.1.lines.is_empty());
             assert!(with_text(after.0).is_err());
         }
         // Another card over it ("Writing a draft…") lets go of the text, the command's own too.
-        let Ok((mut under, _)) = spoken(Ok(None), &command, &heard) else {
+        let Ok((mut under, _)) = spoken(Ok(None), &command, &heard, false) else {
             panic!("no card");
         };
         forget_text(&mut under);
         assert!(matches!(&under, Step::Unclear { command, .. } if command.left_out.is_none()));
         assert!(with_text(under).is_err());
         // Any other answer to the card lets go of the text.
-        let Ok((step, _)) = spoken(ticket(), &command, &heard) else {
+        let Ok((step, _)) = spoken(ticket(), &command, &heard, false) else {
             panic!("no card");
         };
         assert!(with_text(without_text(step)).is_err());
         // Try again on "Didn't understand" keeps offering it.
-        let Tried::Card(again) = tried(Ok(None), &command, &heard, &[]) else {
+        let Tried::Card(again) = tried(Ok(None), &command, &heard, &[], false) else {
             panic!("no card");
         };
         assert_eq!(again.1.third.as_deref(), Some(INCLUDE_SELECTION));
@@ -3277,12 +3375,13 @@ mod tests {
             title: "Done",
             lines: vec![],
         };
-        let Tried::Card(guess) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
+        let Tried::Card(guess) = tried(Ok(Some((apply, None))), &command, &heard, &[], false)
+        else {
             panic!("no best-guess card");
         };
         assert_eq!(guess.1.third, None);
         // Nothing was left out: nothing to offer.
-        let Ok((_, Some(plain))) = spoken(ticket(), &spoken_command(), &heard) else {
+        let Ok((_, Some(plain))) = spoken(ticket(), &spoken_command(), &heard, false) else {
             panic!("no card");
         };
         assert_eq!(plain.third, None);
@@ -3326,11 +3425,11 @@ mod tests {
             lines: vec![],
         };
         assert!(matches!(
-            card(tried(Ok(Some((apply, None))), &command, &heard, &[])),
+            card(tried(Ok(Some((apply, None))), &command, &heard, &[], false)),
             Step::Confirm { .. }
         ));
         assert!(matches!(
-            card(tried(Ok(None), &command, &heard, &[])),
+            card(tried(Ok(None), &command, &heard, &[], false)),
             Step::Unclear { .. }
         ));
         let ticket = Step::Ticket {
@@ -3339,14 +3438,20 @@ mod tests {
         };
         let view = ticket_card(&ticket_plan(), &heard);
         assert!(matches!(
-            card(tried(Ok(Some((ticket, Some(view)))), &command, &heard, &[])),
+            card(tried(
+                Ok(Some((ticket, Some(view)))),
+                &command,
+                &heard,
+                &[],
+                false
+            )),
             Step::Ticket { .. }
         ));
         let offline = Step::Offline {
             task: task_actions::offline("check the mark", 0, date!(2026 - 12 - 05)),
             said: heard.clone(),
         };
-        let ends = |found| match tried(found, &command, &heard, &[]) {
+        let ends = |found| match tried(found, &command, &heard, &[], false) {
             Tried::Ended(end, _) => end,
             Tried::Card(_) => panic!("a card"),
         };
@@ -3365,7 +3470,7 @@ mod tests {
     #[test]
     fn the_unclear_card_ends_dropped_whichever_way_it_goes() {
         use hyperme_platform::history::CommandOutcome as O;
-        let unclear_step = || unclear(spoken_command(), said(Some(7))).0;
+        let unclear_step = || unclear(spoken_command(), said(Some(7)), false).0;
         assert!(matches!(
             pasting(unclear_step()),
             Ok((_, Some(End::Dropped)))
@@ -4349,6 +4454,81 @@ mod tests {
         ));
     }
 
+    /// Spec 922 AC-11, AC-13 (R-7, R-48): with the switch off, or on with no fit model, the
+    /// router's tools are exactly today's and no question meets it, though the Commands model
+    /// has a measured score. With both, the door opens; with no such score it stays closed.
+    #[test]
+    fn with_no_agent_the_door_is_closed() {
+        let names = |config: &hyperme_core::config::Config| -> Vec<String> {
+            let registry =
+                hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+            command_tools(&registry, config, &config.connectors, None, "")
+                .tools()
+                .iter()
+                .map(|t| t.name.clone())
+                .collect()
+        };
+        let off = hyperme_core::config::Config::default();
+        let mut on = off.clone();
+        on.commands.work_it_out = true;
+        assert!(!names(&off).iter().any(|n| n == WORK_IT_OUT));
+        assert_eq!(names(&on), names(&off));
+        let mut host = stand_in::Host::giving_to_the_agent();
+        assert!(door_open(&host));
+        for closed in [off.clone(), on, stand_in::with_agent(false)] {
+            assert_eq!(names(&closed), names(&off));
+            host.config = Arc::new(closed);
+            assert!(!door_open(&host));
+        }
+
+        let open = stand_in::with_agent(true);
+        let mut offered = names(&off);
+        offered.push(WORK_IT_OUT.to_owned());
+        assert_eq!(names(&open), offered, "only the door is new");
+        host.config = Arc::new(open);
+        let models = Arc::get_mut(host.models.as_mut().unwrap());
+        models.unwrap().joined = false;
+        assert!(!door_open(&host), "no measured score");
+        host.models = Err(no_commands_model(ErrorKind::Auth));
+        assert!(!door_open(&host));
+    }
+
+    /// Spec 922 AC-12 (R-2, R-7): a spoken request the Commands model gives to the agent comes to
+    /// it, with no card, no row and nothing planned; the same words and the same model with the
+    /// switch off never do.
+    #[tokio::test]
+    async fn a_spoken_request_goes_to_the_agent_only_with_the_door_open() {
+        let mut host = stand_in::Host::giving_to_the_agent();
+        let command = typed_command("find my last lunch with Alex");
+        assert_eq!(run(host.clone(), command.clone()).await, Ran::WorkItOut);
+        assert!(host.shown.lock().unwrap().is_empty());
+        assert!(host.ended.lock().unwrap().is_empty());
+        assert!(host.acted.lock().unwrap().is_empty());
+
+        host.config = Arc::new(stand_in::with_agent(false));
+        assert_ne!(run(host, command).await, Ran::WorkItOut);
+    }
+
+    /// Spec 922 AC-14 (R-2a): a question that met the router and came to no command, here one
+    /// whose models could not be built, is asked in Chat: no card, no reason and no row. The
+    /// same words as a command still fail as today.
+    #[tokio::test]
+    async fn a_question_the_router_cannot_read_is_asked_in_chat() {
+        for (question, ran) in [
+            (true, Ran::Question),
+            (false, Ran::Failed(no_commands_model(ErrorKind::Auth))),
+        ] {
+            let host = stand_in::Host::new(Err(no_commands_model(ErrorKind::Auth)));
+            let command = Command {
+                question,
+                ..spoken_command()
+            };
+            assert_eq!(run(host.clone(), command).await, ran);
+            assert!(host.shown.lock().unwrap().is_empty());
+            assert_eq!(host.ended.lock().unwrap().is_empty(), question);
+        }
+    }
+
     /// Issue 869, AC-1 and AC-3: with no tracker, the router is offered the ticket tool for
     /// words that say a ticket word: alone ("create a ticket for the export button") it is a
     /// keyword hit, to be refused on its card; beside a tasks word ("remind me to raise the
@@ -4515,6 +4695,8 @@ pub(crate) mod stand_in {
     pub struct Models {
         pub fields: Model,
         pub fields_by_fallback: bool,
+        /// The Commands model has a measured score, so a miss is one joined call (spec 1037).
+        pub joined: bool,
     }
 
     impl StageModels<Model> for Models {
@@ -4531,8 +4713,25 @@ pub(crate) mod stand_in {
             self.fields_by_fallback
         }
         fn joined(&self) -> Option<hyperme_core::commands::stages::Joined<'_, Model>> {
-            None
+            self.joined
+                .then_some(hyperme_core::commands::stages::Joined { rescue: None })
         }
+    }
+
+    /// A config whose agent has a fit model, with its switch `on` or off (spec 922, R-7).
+    pub fn with_agent(on: bool) -> hyperme_core::config::Config {
+        let base = hyperme_core::config::DEFAULT_CONFIG
+            .replace("# work_it_out = true", &format!("work_it_out = {on}"));
+        let text = format!(
+            "{base}\n[models.agent]\nprovider = \"example\"\nmodel = \"m\"\nreasoning = \"low\"\n\n\
+             [providers.example]\nname = \"Example\"\nprotocol = \"openai-chat\"\n\
+             endpoint = \"https://example.test/v1\"\nroles = [\"tasks\"]\n\n\
+             [[providers.example.models]]\nid = \"m\"\ntools = true\nreasoning = [\"low\"]\n\
+             price_input_per_million_usd = 1.0\nprice_output_per_million_usd = 5.0\n\n\
+             [[providers.example.models.agent]]\nreasoning = \"low\"\n\
+             measured = \"2026-12-24\"\nsource = \"docs/results/example.md\"\n"
+        );
+        hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml")).unwrap()
     }
 
     /// Each command ended, with its steps.
@@ -4561,6 +4760,22 @@ pub(crate) mod stand_in {
                 shown: Arc::default(),
                 acted: Arc::default(),
                 notice: false,
+            }
+        }
+
+        /// The agent's door open, and a Commands model that gives every request to it.
+        pub fn giving_to_the_agent() -> Host {
+            let call = hyperme_core::commands::tools::ToolCall {
+                name: super::WORK_IT_OUT.to_owned(),
+                arguments: serde_json::json!({}),
+            };
+            Host {
+                config: Arc::new(with_agent(true)),
+                ..Host::new(Ok(Models {
+                    fields: Model(Some(ModelAnswer::Calls(vec![call]))),
+                    fields_by_fallback: false,
+                    joined: true,
+                }))
             }
         }
     }

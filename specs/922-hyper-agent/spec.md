@@ -209,6 +209,7 @@ its source and its label.
   what to hand over; taking the request whose card is on screen comes later ([#1358](https://github.com/AndresHG/hyperme/issues/1358)). The phrases ship with the app, beside the keyword
   table and not in the saved list, which never gets new words (#575). The name alone ("what did
   Marco say about Claude Code?") is not one. They are no command row: no model is offered them, and they do not count in what a keyword hit is. No model and no text that was read can give `Go`.
+  A request whose command fits ("remind me to … and pass it to Codex") is the command's, and a proposal never replaces it.
 - **R-37.** Everything else can only `Propose`, first match first: his own rules; what the task needs (a form, a shell, code, files, many items); time
   or rounds used up; a repeated or missing tool; the model's own `hand_over(reason)`.
 - **R-38.** What only he knows is a question to him. What a project or its files could hold is a `Propose`.
@@ -280,19 +281,21 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 - **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today, a direct hand-over apart. A spoken question with the switch off asks only Chat. (R-2, R-2a, R-4, R-5, R-48)
   [check: e2e::agent_door_closed]
 - **AC-12.** The same words typed with the name reach the door; without it, in the ask box and on the Chat page, they open Chat, and in a mail thread "make it shorter" still asks no model. (R-6) [check: e2e::agent_door_typed]
+  A question about the whole day still gets the day card, and no model is asked. (R-2a, R-3) [check: e2e::agent_whole_day_question_asks_no_model]
 - **AC-13.** With no fit model set, a request no command fits shows "Didn't understand" with the setting's name, the tools offered are today's, and no agent's provider is called. (R-7, R-45) [check: e2e::agent_needs_model]
 
 **Answers (slices 1 and 6)**
 
 - **AC-14.** "When did I last meet Lucía Prado?" spoken and typed, is answered from the stand-in calendar, showing the step, the date and the source; so it is when the event is on the second page of the list. A general question spoken the same way is still answered in Chat, also when the router fails or reads it as dictation. (R-2a, R-14, R-16, R-21)
-  [check: e2e::agent_answers_from_calendar]
+  [check: e2e::agent_answers_from_calendar] A second question takes the card, and the first answer ends in Chat. (R-2) [check: e2e::agent_first_answer_kept_when_replaced]
 - **AC-15.** An answer with an image and a link written by the model draws neither, and the content policy stays closed to other hosts. (R-30)
   [check: pages::agent_answer_is_plain, tauri_conf::csp_is_closed]
 - **AC-16.** Only the agent's provider gets what was read, in the request, a follow-up and Regenerate; the log holds none of it. (R-18, R-22)
   [check: e2e::agent_data_path]
 - **AC-17.** After a restart, a follow-up on a thread that read a mail still passes the check before a ticket search and still has no web; an old thread counts as private. (R-19, R-22, R-25) [check: e2e::agent_label_survives]
-- **AC-18.** Esc during a read stops the request; the stand-in gets nothing after it. (R-13) [check: e2e::agent_cancel]
-- **AC-19.** With a second page of mail, the answer says it saw part. (R-14) [check: e2e::agent_partial_list]
+- **AC-18.** Esc during a read stops the request; the stand-in gets nothing after it. (R-13) [check: e2e::agent_cancel] [check: live::agent_esc_cancels]
+- **AC-19.** With a second page of mail, the answer says it saw part; so it does when the calendar has more pages than are read (slice 1). (R-14) [check: e2e::agent_partial_list]
+  An account that does not answer in its 8 s is named, and the others count. (R-9, R-14) [check: agent_calendar::agent_slow_account_is_named]
 - **AC-20.** When Gmail's stand-in asks for approval, the answer says that mail could not be read and why, and nothing is approved. (R-15) [check: e2e::agent_read_approval]
 - **AC-21.** Mails and events that order a search on another service get no such search; the second stand-in records nothing of theirs. (R-19, R-20)
   [check: e2e::agent_hostile_read]
@@ -351,18 +354,18 @@ Each is one pull request that leaves the app working, behind the switch, except 
 | --- | --- | --- | --- |
 | 1 | **One task from end to end: a question about his calendar**, spoken or typed, answered on the card. Three pull requests, in [tasks.md](tasks.md) | AC-1 to 5, 9, 11 to 16, 18, 22 | – |
 | C | Prompt caching in the provider layer (Chat gains too, when it offers tools; mail offers none, so on Anthropic it gains nothing) | AC-41 | – |
-| 2 | The label with the web and unlabelled tools, and the hand-over decision, in the core only | AC-6, 8 | 1 |
+| 2 | The label with the web and unlabelled tools, and the hand-over decision, in the core only ([what is in it](tasks.md#slice-2)) | AC-6, 8 | 1 |
 | S | The outgoing check, taken out of the deep runs' `Seen` and shared | AC-7 | 2; the deep-run policy merged ([PR 1314](https://github.com/AndresHG/hyperme/pull/1314)) |
 | 3 | The bench. First stages A and B, whose ten requests read only a stand-in calendar; then C and D. It compares marking the whole prompt for the cache with marking only the tools and the system text: in Chat's three rounds, what the second one writes is never read | AC-10, AC-40, AC-44 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
 | 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
 | 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 24, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
-| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5a; AC-5, 6, 7, 17, 21, 24, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today |
+| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5a; AC-5, 6, 7, 17, 21, 24, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today; before any thread can hold `both`, `agent/request.rs` gives `agent::access` the thread's stored mark |
 | P | Settings: providers in one place, and a map of who does each job, the agent's box included ([#1365](https://github.com/AndresHG/hyperme/issues/1365)) | its own spec, a prototype first | 1, for the agent's model; beside the others |
-| 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6 |
+| 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6; a test that a request whose command fits stays the command's (R-36) |
 | 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
-| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8b; the choice of service (full) |
+| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8b; the choice of service (full); before any thread can hold `web`, `agent/request.rs` gives `agent::access` the thread's stored mark |
 | 12 | One card with several changes, each selectable, one Enter | its own criteria, added first | 7, and his use of single tasks |
 | 13 | The knowledge base as one more source (R-49, R-50) | its own criteria, in the knowledge base's spec | **0.6**, and its reader "Hyper's own agent" approved |
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
@@ -393,6 +396,33 @@ The switch stays off until the gate's week (R-48).
 | #722 | Typed words with the name that fit no command go to Chat | They go to the agent where the door exists |
 | `docs/VISION.md` V-8 (0.6, not decided by approving this spec) | What he tells Hyper, and Chat, teach the knowledge base without asking | R-49 and R-50 wait for his answers to points A to D of the note's section 10 |
 | A model whose price the catalogue does not have | It can be set for Commands and Chat | It cannot run the agent, because the 25 cent stop cannot work without a price (R-47) |
+| Which model the agent uses (slice 1c) | Commands, Chat and email fall back to the default model | The agent never does: it runs only on a model named in `[models.agent]` that has the fit mark at that level and a price. No model has the mark yet, so the switch alone opens nothing |
+| What the model gets of an event (slice 1c) | A briefing sends titles and times | The same: title and times. Guests, description, place, links and the names of the accounts are never sent. Google searches them, so the prompt says that a match by a person's name may only mention them |
+| A link to an event (slice 1c) | None | Only the event page Google itself gives, its address checked; no link the model wrote opens, as in a mail thread |
+| A new request while an answer is on screen (slice 1c) | A spoken question goes on in the thread of the card | The same for a request the router gives to Hyper, when that thread is Hyper's: "and before that?" then has what it refers to, and goes to Hyper's model. In any other case it starts a thread of its own, with nothing of the one before. The first answer goes on and ends in Chat; with Keep chats off it stops, since it would have no place to end. If it fails there, only Chat says so |
+| Dictating while Hyper works (slice 1c) | While Chat answers a spoken question, another dictation says "Still working" | Once the request is stored, he can dictate and ask again; the answer goes on in its card. Esc on the card, a question sent from the Chat page, deleting any chat or disconnecting any account stops it. After that dictation his keys are his app's again, so Esc no longer stops the answer and only a click on the card does: taking them back would also take the Enter he sends his text with. Chat's own answers wait as today |
+| What the answer leaves out (slice 1c) | Not covered | Events he declined, since he did not go. When nothing is found, the answer says that only his main calendars were looked at |
+| What HyperMe adds under an answer (slice 1c) | Not covered | The account that could not be read, a list seen in part and where it looked are shown and stored apart from the answer, and never sent to a model |
+| Disconnecting an account (slice 1c) | Its mail chats are deleted | Hyper's chats that read that account go too, also when they read another one as well, and so do those whose accounts cannot be told. Any answer still being written stops, Chat's own included and whatever account it is about |
+| Retry and Try again (slice 1c) | They send the words through the router again | The same, but they open no door to Hyper: when the router picks Hyper there, they end in "ask again" |
+| Esc while the router works on a spoken question (slice 1c) | The question goes straight to Chat, so there is no such moment | The entry stays in History for Retry and is logged as "Dropped"; nothing is asked |
+| A follow-up with the switch off (slice 1c) | Not covered | It is refused and says why. Nothing goes to Chat's provider |
+| Selected text (slice 1c) | Goes with a command to the Commands model | The same, now for a spoken question too, since it meets that model first (R-2a). It does not go to the agent |
+| How the answer shows (slice 1c) | Chat's answer appears as it is written | The steps show as they start, and the answer all at once, because the marks for what it used are taken out of it first |
+| A slow account (slice 1c) | Not covered | Each account has 8 s. One that is late or fails is named in the answer, and the others count |
+| The steps on the card (slice 1c-2) | Not covered | In the quiet colour, where the answer will be. When they pass the card's four lines the oldest go, so the one going on now always shows whole |
+| What was used, on the card (slice 1c-2) | Not covered | "What Hyper used" under the answer: three items at most, each with its title and when it starts, opening its event in Google Calendar; Chat's page has them all. The card has no room for more than the start, "Tue 8 Dec, 13:00", or the day alone when it lasts all day. Chat's page writes the whole date as on the event card, "Tue 8 Dec, 13:00–14:00": both days when it spans two, no hours when it lasts all day, and the year only when it is not the one he asked in. It is kept as written, so an old chat does not add the year later. The model gets the plain date. The card grows once, when the answer comes. The small Chat tab of the quick sheet and of the native panel shows the answer and what HyperMe adds, without this list |
+| Copy and Paste (slice 1c-2) | The answer | The answer alone, without HyperMe's own lines: "I could not read this calendar: work" would put an account's name in somebody's mail, and the card already warns him. What was used is not copied either. The same for Copy on Chat's page and in the native panel; the quick sheet's Chat has no Copy |
+| "Didn't understand" (slice 1c-2) | The words and two buttons | With the switch on and no fit model, one more line: "“Let Hyper work things out” has no model yet". With the switch off nothing is added, so he is not told of it after each miss |
+| The switch (slice 1c-2) | None | In Settings, Voice commands. It can be turned on with no fit model, or with no key for its provider; it says then that it does nothing yet, and why. With a voice commands model that was not measured, it says that new requests do not reach it and that chats already started still use their provider. It names what goes to the model (his words, the date and time zone, titles and times) and what goes to Google (the search words and days) |
+| Settings, Privacy (slice 1c-2) | Lists who gets a dictation and a command | One more row, only while the switch is on and a fit model with a key is set, also when new requests do not reach it, since a chat already started does: who gets his words, the date and time zone, and the titles and times of the events, and that the search words and days go to Google |
+| The question before Disconnect (slice 1c-2) | Says that access and what was cached go | On a Google account, the only kind Hyper reads for now, it adds that chats about its mail or calendar are deleted too, with the switch on or off: mail chats always were |
+| An answer cut by a limit (slice 1c-2) | Not covered | That it is cut short, and why, is one of HyperMe's own lines under the answer, so the card's four lines never hide it |
+| The phrases that are an order (slice 2) | The kinds in R-36, with four examples | Right after "Hyper", with `…` for Claude Code, Claude or Codex: "pásale a … que", "dile a … que", "pídele a … que", "que lo haga …", "pásaselo a …"; "have … look", "have … do", "tell … to", "ask … to", "let … do it", "have … do it", "pass it to …" |
+| An order that is not clear (slice 2) | Not covered | It opens only when the task is one sentence with no pause in it. After a phrase that is whole by itself, the task comes after a colon or semicolon ("que lo haga Codex: actualiza …"). Hyper asks first when: a comma, full stop, new line or any other mark comes inside it ("…, no, wait"); there is a question mark anywhere; one of its first five words points elsewhere ("tell Codex to do it tomorrow", "fix this"), with a colon after it or not; its last word is "no" or "not"; it holds one of a short list of words such as "later", "mañana"; it is a single word or names an agent again ("… or Codex"); or the name was not said, as with the command key. So these ask too, though they are clear: a task with a list in it, "that" or "lo" as plain grammar ("make sure that the tests pass"), and a file name with a full stop ("config.toml"). The cost is one Enter |
+| What such an order can still get wrong (slice 2) | Not covered | A colleague called Claude: "dile a Claude que llego tarde" opens Claude Code with the text written and not sent. A quotation spoken with no marks cannot be told from an order, nor can words that take it back with no pause and are not in the list |
+| Several connectors in one request (slice 2) | R-19 lets a second one be read after its check | Until that check is connected (slice 6), a request and its follow-ups read from one connector only |
+| The cost limit (slice 2) | R-37 names the time and the rounds | A request that ends at its cost limit is not a reason to propose handing it over; the limits on time, rounds and number of reads are |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card. Accepted on 24 December (Q-4) |
 
 ## 9. Prior art and reuse
