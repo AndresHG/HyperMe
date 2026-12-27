@@ -99,6 +99,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         max_length_s: None,
         old_max_length: false,
         meetings: false,
+        meeting_phrases: Vec::new(),
         exit_ms: 0,
         real_call_sense: false,
         real_streams: false,

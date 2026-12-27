@@ -11,6 +11,7 @@
 //! The routes ([`request`]) stand for what a runner does not have, a call app and voices. **None
 //! gives a yes**: that is the card's own button. Stop, Delete and the rest are pressed too.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
@@ -43,7 +44,16 @@ fn call_app(body: &str) -> &str {
 /// How much sound the streams give at a time.
 const STEP: Duration = Duration::from_millis(100);
 
-static READER: LazyLock<FakeReader> = LazyLock::new(FakeReader::default);
+/// The recognizer, and the sound that stands for each phrase it knew from the start.
+static TAUGHT: LazyLock<(FakeReader, HashMap<&'static str, i16>)> = LazyLock::new(|| {
+    let reader = FakeReader::default();
+    let known = phrases()
+        .iter()
+        .filter_map(|words| Some((words.as_str(), reader.learn(words)?)))
+        .collect();
+    (reader, known)
+});
+static READER: LazyLock<FakeReader> = LazyLock::new(|| TAUGHT.0.clone());
 static RUN: OnceLock<Run> = OnceLock::new();
 static SIGN_FAILS: AtomicBool = AtomicBool::new(false);
 
@@ -61,6 +71,16 @@ type Streams = Box<dyn MeetingCapture + Send>;
 struct OnlyHosted<C> {
     streams: C,
     hosted: fn() -> bool,
+}
+
+impl<C> OnlyHosted<C> {
+    /// Behind the real question.
+    fn new(streams: C) -> Self {
+        OnlyHosted {
+            streams,
+            hosted: super::on_this_hosted_runner,
+        }
+    }
 }
 
 impl<C: MeetingCapture> MeetingCapture for OnlyHosted<C> {
@@ -83,19 +103,26 @@ impl<C: MeetingCapture> MeetingCapture for OnlyHosted<C> {
 }
 
 /// macOS's own streams (#1630); none in a test, wherever it runs.
-fn macs_own(dictating: &Dictating, inbox: &Inbox) -> Option<Streams> {
+fn macs_own(dictating: &Dictating, inbox: &Inbox) -> Option<OnlyHosted<Streams>> {
     if cfg!(test) {
         return None;
     }
     let news = inbox.clone();
-    hyperme_platform::meeting_capture::macos::capture(dictating.clone(), move |heard| {
-        let _ = news.give(Input::Capture(heard));
-    })
+    let streams =
+        hyperme_platform::meeting_capture::macos::capture(dictating.clone(), move |heard| {
+            let _ = news.give(Input::Capture(heard));
+        });
+    streams.map(OnlyHosted::new)
 }
 
 /// Whether this run's meetings are made up.
 fn on() -> bool {
     super::scenario().is_some_and(|scenario| scenario.meetings)
+}
+
+/// What the recognizer knows from the start.
+fn phrases() -> &'static [String] {
+    super::scenario().map_or(&[], |scenario| &scenario.meeting_phrases)
 }
 
 /// Whether they are recorded from macOS's own streams.
@@ -130,10 +157,7 @@ pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Streams> {
             dictating,
         };
         RUN.set(run).ok()?;
-        return Some(Box::new(OnlyHosted {
-            streams,
-            hosted: super::on_this_hosted_runner,
-        }));
+        return Some(Box::new(streams));
     }
     let streams = FakeCapture::default();
     for side in [Side::Me, Side::Them, Side::Room] {
@@ -318,7 +342,8 @@ impl Run {
         if words.is_empty() {
             return Err(failed("no words to say"));
         }
-        let value = READER.learn(words);
+        let known = TAUGHT.1.get(words).copied();
+        let value = known.or_else(|| READER.learn(words));
         let value = value.ok_or_else(|| failed("too many phrases"))?;
         streams.act(Act::Says(side, value));
         Ok(())
@@ -449,19 +474,20 @@ mod tests {
     /// #1630: outside a GitHub-hosted Mac nothing is opened, whatever built the streams.
     #[test]
     fn a_real_stream_opens_only_on_a_hosted_mac() {
-        let opened = |hosted: fn() -> bool| {
+        let opened = |hosted: Option<fn() -> bool>| {
             let streams = FakeCapture::default();
-            let mut guarded = OnlyHosted {
-                streams: streams.clone(),
-                hosted,
-            };
+            let mut guarded = OnlyHosted::new(streams.clone());
+            guarded.hosted = hosted.unwrap_or(guarded.hosted);
             let session = a_yes();
             guarded.open(&session, Side::Me);
             guarded.open(&session, Side::Them);
             (streams.asked(), guarded.is_open())
         };
-        assert_eq!(opened(|| false), (0, false));
-        assert_eq!(opened(|| true), (2, true));
+        assert_eq!(opened(Some(|| false)), (0, false));
+        assert_eq!(opened(Some(|| true)), (2, true));
+        // The question the app asks, wherever this test runs.
+        let here = super::super::on_this_hosted_runner();
+        assert_eq!(opened(None), if here { (2, true) } else { (0, false) });
     }
 
     fn ask(line: &str, body: &str) -> (&'static str, Value) {

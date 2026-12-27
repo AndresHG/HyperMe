@@ -110,6 +110,10 @@ pub struct Scenario {
     /// (`rig/meeting.rs`). Without it a yes is answered that recording is not ready.
     #[serde(default)]
     pub meetings: bool,
+    /// #1630: words the made-up recognizer knows from the start, each by its place here, so an app
+    /// started again after a crash can still read what was said before it.
+    #[serde(default)]
+    pub meeting_phrases: Vec<String>,
     /// #1498 AC-4: how long the app's end takes, as when it has traces to send or a meeting to
     /// close ([`hold_exit`]).
     #[serde(default)]
@@ -1241,9 +1245,26 @@ pub fn on_hosted_runner(var: impl Fn(&str) -> Option<String>, user: &str) -> boo
         && user == "runner"
 }
 
-/// Whether this process is on one, asked now.
+/// Whether this process is on one, asked now; and on a virtual Mac, as all of them are
+/// (`VirtualMac2,1` in docs/results), which no variable and no user name can make of a real one.
 pub(crate) fn on_this_hosted_runner() -> bool {
-    on_hosted_runner(|name| std::env::var(name).ok(), &login_user())
+    is_virtual(&hardware()) && on_hosted_runner(|name| std::env::var(name).ok(), &login_user())
+}
+
+/// Whether `model` (`hw.model`) is a virtual Mac's.
+fn is_virtual(model: &str) -> bool {
+    model.starts_with("VirtualMac")
+}
+
+/// This Mac's model, from the system; empty when it does not say.
+fn hardware() -> String {
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Sysctl)
+        .args(["-n", "hw.model"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default()
 }
 
 /// The login user, from the system (`id -un`), not from `USER`.
@@ -2332,6 +2353,7 @@ mod tests {
             max_length_s: None,
             old_max_length: false,
             meetings: false,
+            meeting_phrases: Vec::new(),
             exit_ms: 0,
             real_call_sense: false,
             real_streams: false,
@@ -2345,6 +2367,16 @@ mod tests {
             "ImageOS" => Some("macos26".to_owned()),
             _ => None,
         }
+    }
+
+    /// #1630: no person's Mac is a virtual one, whatever its variables and its user say.
+    #[test]
+    fn a_real_stream_needs_a_virtual_mac() {
+        assert!(is_virtual("VirtualMac2,1"));
+        for model in ["MacBookPro18,3", "Mac16,10", ""] {
+            assert!(!is_virtual(model), "{model}");
+        }
+        assert!(!hardware().is_empty(), "this Mac does not say what it is");
     }
 
     /// AC-27: a scenario runs only on a GitHub-hosted macOS runner, by both variables, the
