@@ -12,7 +12,7 @@
 //! gives a yes**: that is the card's own button. Stop, Delete and the rest are pressed too.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
@@ -56,6 +56,10 @@ static TAUGHT: LazyLock<(FakeReader, HashMap<&'static str, i16>)> = LazyLock::ne
 static READER: LazyLock<FakeReader> = LazyLock::new(|| TAUGHT.0.clone());
 static RUN: OnceLock<Run> = OnceLock::new();
 static SIGN_FAILS: AtomicBool = AtomicBool::new(false);
+/// AC-9 (#1630): how long the meeting's loop stands still, once, the next time it would tell the real
+/// streams to stay open, in ms: longer than their own deadline of 5 s.
+static LOOP_HELD: AtomicU64 = AtomicU64::new(0);
+const LOOP_HOLD: Duration = Duration::from_secs(12);
 
 /// What the routes act on.
 struct Run {
@@ -95,6 +99,8 @@ impl<C: MeetingCapture> MeetingCapture for OnlyHosted<C> {
         self.streams.close(session);
     }
     fn keep_open(&mut self, session: &Session) {
+        // The recorder's loop asks this, on its own thread.
+        std::thread::sleep(Duration::from_millis(LOOP_HELD.swap(0, Ordering::Relaxed)));
         self.streams.keep_open(session);
     }
     fn is_open(&self) -> bool {
@@ -318,6 +324,10 @@ impl Run {
             "lose/them" => self.made_up()?.act(Act::Lose(Side::Them)),
             "starts/late" => self.made_up()?.act(Act::Wait),
             "starts/now" => self.made_up()?.act(Act::Answer),
+            "loop/holds" => match self.made_up {
+                None => LOOP_HELD.store(LOOP_HOLD.as_millis() as u64, Ordering::Relaxed),
+                Some(_) => return Err(failed("only with macOS's own streams")),
+            },
             "sign/fails" => SIGN_FAILS.store(true, Ordering::Relaxed),
             "sign/shows" => SIGN_FAILS.store(false, Ordering::Relaxed),
             "icon/gone" => icon(app, false)?,
@@ -371,6 +381,8 @@ impl Run {
 /// - `POST /rig/meeting/starts/<late|now>`: macOS does not answer the starts from now on; or it
 ///   answers all that wait.
 /// - `POST /rig/meeting/hang-up`: that call app, named as for `call`, lets both go.
+/// - `POST /rig/meeting/loop/holds`: with macOS's own streams only, the recorder's loop stands still
+///   once for 12 s, longer than their own deadline (AC-9).
 /// - `POST /rig/meeting/sign/<fails|shows>`: the red sign cannot be put on the screen; or it can.
 /// - `POST /rig/meeting/icon/<gone|shows>`: the menu-bar icon is taken away; or put back.
 /// - `POST /rig/meeting/reader/<well|fails|no-model>`: how the recognizer does from now on.
@@ -490,6 +502,21 @@ mod tests {
         assert_eq!(asked, (0, false));
         let here = super::super::on_this_hosted_runner();
         assert_eq!(opened(None), if here { (2, true) } else { (0, false) });
+    }
+
+    /// #1630, AC-9: the loop is held once, before the streams hear that they are to stay open.
+    #[test]
+    fn the_loop_is_held_once() {
+        let mut guarded = OnlyHosted::new(FakeCapture::default());
+        let session = a_yes();
+        let mut takes = || {
+            let start = std::time::Instant::now();
+            guarded.keep_open(&session);
+            start.elapsed()
+        };
+        LOOP_HELD.store(200, Ordering::Relaxed);
+        assert!(takes() >= Duration::from_millis(200));
+        assert!(takes() < Duration::from_millis(200), "held again");
     }
 
     fn ask(line: &str, body: &str) -> (&'static str, Value) {

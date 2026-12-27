@@ -83,6 +83,8 @@ session=""
 . "$root/scripts/rig-live-lib.sh"
 # shellcheck source=scripts/sample-lib.sh
 . "$root/scripts/sample-lib.sh"
+# shellcheck source=scripts/rig-live-meetings.sh
+. "$root/scripts/rig-live-meetings.sh"
 echo "# live" > "$tap"
 # Crash files are counted from here, for the whole job (AC-8b-1).
 crash_mark="$work/crash-mark"
@@ -3240,5 +3242,15 @@ if [ "$soak" = 1 ]; then
 else
   for t in $RETRY_LEAVES_OUT; do report_left_out "$t"; done
 fi
+
+# --- Run 4: meetings with macOS's own streams (#1630) -----------------------------------------------
+
+# Last: it takes the sound devices for itself.
+meetings_with_real_streams
+report_check nothing_recorded_before_yes nothing_before_yes_verdict "$work/real-streams"
+report_check each_side_in_its_own_file own_file_verdict "$work/real-streams"
+report_check dictation_inside_a_meeting dictation_inside_verdict "$work/real-streams"
+report_check stops_after_hang_up after_hang_up_verdict "$work/real-streams"
+report_check killed_while_recording killed_recording_verdict "$work/real-streams"
 fx quit
 finish

@@ -51,6 +51,8 @@ setup() {
   . "$root/scripts/rig-live-lib.sh"
   # shellcheck source=scripts/sample-lib.sh
   . "$root/scripts/sample-lib.sh"
+  # shellcheck source=scripts/rig-live-meetings.sh
+  . "$root/scripts/rig-live-meetings.sh"
 }
 setup
 
@@ -1410,6 +1412,8 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys
 # thing in a fresh copy.
 s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
 s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s secureinput=%s\n' "$1" "${2:-1}"; }
+# live_side <440 by the second> <880 by the second>: what tones.py says of a file of 33 s.
+live_side() { echo "{\"seconds\":33.0,\"with\":{\"880\":\"$2\",\"440\":\"$1\",\"1320\":\"000000000000000000000000000000000\",\"660\":\"000000000000000000000000000000000\"},\"other\":\"000000000000000000000000000000000\"}"; }
 good_folder() {
   local d=$2 n
   rm -rf "$d"
@@ -1431,6 +1435,22 @@ good_folder() {
       echo '{"state":"Closing","card":"CallEnded","recording":true,"open":true,"asked":6}' | tee "$d/ended-before.json" > "$d/ended-after.json"
       printf 'keydown code=36\nkeydown code=53\n' > "$d/ended-keys.txt"
       echo '{"state":"Idle","card":null,"recording":false,"open":false,"meeting":null}' > "$d/ended-closed.json" ;;
+    streams)
+      echo yes > "$d/started"
+      : > "$d/own-sound"; : > "$d/ended-card"
+      for n in alone closed; do : > "$d/$n-card"; : > "$d/$n-gone"; echo "0 0" > "$d/$n-kept"; done
+      for n in alone closed after-32 killed-after held-after; do echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
+      for n in recording killed-before held-before; do echo '{"open": 31.2, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
+      echo 33.4 > "$d/yes-to-end"
+      live_side 000000000000000000000000000000000 011111111111000000111111111111110 > "$d/me.json"
+      live_side 001111111111111111111111111111110 000000000000000000000000000000000 > "$d/them.json"
+      printf 'false\ntrue\ntrue\nfalse\n' > "$d/mute-without.txt"
+      for n in 1 2 3 4 5 6; do echo false; done > "$d/mute-inside.txt"
+      echo pasted > "$d/dictated.txt"
+      echo '{"recording":false,"meeting":null}' > "$d/ended.json"
+      echo "me.wav them.wav" > "$d/files"
+      echo 2 > "$d/late-tones"
+      ;;
     meetsign)
       echo yes | tee "$d/started" "$d/sign-none" "$d/sign-gone" "$d/icon-gone" > "$d/window-over"
       echo hidden > "$d/hyper"
@@ -1617,6 +1637,79 @@ s5_case 1 "1293 AC-4: a ↵ that kept the recording going is red" meetcard meeti
 s5_case 1 "1293 AC-4: no Call ended is red" meetcard meeting_return_verdict 'cp yes-after.json ended-before.json'
 s5_case 1 "1293 AC-4: a meeting that never closed is red" meetcard meeting_return_verdict 'cp yes-after.json ended-closed.json'
 
+# #1630: the meetings with real streams, on the files of a run that went well, and with each fault.
+s5_case 0 "1293 AC-3: nothing before the yes" streams nothing_before_yes_verdict
+s5_case 3 "1293 AC-3: an app that did not start is not measured" streams nothing_before_yes_verdict 'rm started'
+s5_case 1 "1293 AC-3: a recording the witness did not see is red" streams nothing_before_yes_verdict 'echo "{\"open\": 0.0, \"others\": [\"x\"]}" > recording.json'
+for n in alone closed; do
+  s5_case 1 "1293 AC-3: a stream before the yes is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.2, \"others\": [\"x\"]}' > $n.json"
+  s5_case 1 "1293 AC-3: a witness that saw nobody is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n.json"
+  s5_case 1 "1293 AC-3: no answer of the witness is red ($n)" streams nothing_before_yes_verdict ": > $n.json"
+  s5_case 1 "1293 AC-3: a file before the yes is red ($n)" streams nothing_before_yes_verdict "echo '1 0' > $n-kept"
+  s5_case 1 "1293 AC-3: a row before the yes is red ($n)" streams nothing_before_yes_verdict "echo '0 1' > $n-kept"
+  s5_case 1 "1293 AC-3: files that could not be counted are red ($n)" streams nothing_before_yes_verdict "echo ' 0' > $n-kept"
+  s5_case 1 "1293 AC-3: no card is red ($n)" streams nothing_before_yes_verdict "rm $n-card"
+  s5_case 1 "1293 AC-3: a card that stays is red ($n)" streams nothing_before_yes_verdict "rm $n-gone"
+done
+s5_case 1 "1293 AC-3: sound from before the yes in the file is red" streams nothing_before_yes_verdict 'echo 20 > yes-to-end'
+s5_case 1 "1293 AC-3: a file that cannot be read is red" streams nothing_before_yes_verdict ': > them.json'
+s5_case 0 "1293 AC-35: each tone in its own file" streams own_file_verdict
+s5_case 3 "1293 AC-35: no sound of HyperMe's own is not measured" streams own_file_verdict 'rm own-sound'
+s5_case 1 "1293 AC-35: the call's tone in the user's file is red" streams own_file_verdict 'live_side 000111111111000000111111111111110 000000000000111111000000000000000 > me.json'
+s5_case 1 "1293 AC-35: the user's tone in the call's file is red" streams own_file_verdict 'live_side 000001111111111111111111111111110 011111111111111111111111111111110 > them.json'
+s5_case 1 "1293 AC-35: a silent file is red" streams own_file_verdict 'live_side 000000000000000000000000000000000 000000000000000000000000000000000 > them.json'
+s5_case 1 "1293 AC-35: a sound that is neither tone is red" streams own_file_verdict 'sed -i.b "s/\"other\":\"0*\"/\"other\":\"000000000000110000000000000000000\"/" them.json'
+s5_case 1 "1293 AC-35: a file that cannot be read is red" streams own_file_verdict ': > me.json'
+s5_case 0 "1293 AC-14: a dictation in the middle" streams dictation_inside_verdict
+s5_case 3 "1293 AC-14: a Mac that is never muted is not measured" streams dictation_inside_verdict 'sed -i.b s/true/false/ mute-without.txt'
+s5_case 1 "1293 AC-14: a dictation that was not pasted is red" streams dictation_inside_verdict 'echo copied > dictated.txt'
+s5_case 1 "1293 AC-14: the call muted once is red" streams dictation_inside_verdict 'echo true >> mute-inside.txt'
+s5_case 1 "1293 AC-14: a mute that was not looked at is red" streams dictation_inside_verdict ': > mute-inside.txt'
+s5_case 1 "1293 AC-14: a mute that could not be read is red" streams dictation_inside_verdict 'echo missing value >> mute-inside.txt'
+s5_case 1 "1293 AC-14: the dictated words in the user's file are red" streams dictation_inside_verdict 'live_side 000000000000000000000000000000000 011111111111111111111111111111110 > me.json'
+s5_case 1 "1293 AC-14: a user's side that does not come back is red" streams dictation_inside_verdict 'live_side 000000000000000000000000000000000 011111111111000000000000000000000 > me.json'
+s5_case 1 "1293 AC-14: a call's side that stops meanwhile is red" streams dictation_inside_verdict 'live_side 011111111111000000111111111111110 000000000000000000000000000000000 > them.json'
+s5_case 0 "1293 AC-6: closed after the hang-up" streams after_hang_up_verdict
+s5_case 1 "1293 AC-6: no Call ended is red" streams after_hang_up_verdict 'rm ended-card'
+s5_case 1 "1293 AC-6: a stream 32 s later is red" streams after_hang_up_verdict 'echo "{\"open\": 3.0, \"others\": [\"x\"]}" > after-32.json'
+s5_case 1 "1293 AC-6: a witness that saw nobody is red" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-32.json'
+s5_case 1 "1293 AC-6: a meeting still open is red" streams after_hang_up_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
+s5_case 1 "1293 AC-6: the held sound left behind is red" streams after_hang_up_verdict 'echo "held-me.wav me.wav them.wav" > files'
+s5_case 1 "1293 AC-6: words of after the hang-up in the file are red" streams after_hang_up_verdict 'sed -i.b "s/\"1320\":\"0*\"/\"1320\":\"000000000000000000000000000000011\"/" me.json'
+s5_case 1 "1293 AC-6: tones of after the hang-up that were not played are red" streams after_hang_up_verdict 'echo 1 > late-tones'
+s5_case 0 "1293 AC-9: killed, and its loop held" streams killed_recording_verdict
+for n in killed held; do
+  s5_case 1 "1293 AC-9: a stream left is red ($n)" streams killed_recording_verdict "echo '{\"open\": 1.0, \"others\": [\"x\"]}' > $n-after.json"
+  s5_case 1 "1293 AC-9: a witness that saw nobody is red ($n)" streams killed_recording_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n-after.json"
+  s5_case 1 "1293 AC-9: not recording before is red ($n)" streams killed_recording_verdict "rm $n-before.json"
+done
+# The two tools: a stream by another program, one that began before the stretch, and a tone in a file.
+streams_tool() (
+  d="$scratch/streams-tool"
+  mkdir -p "$d"
+  printf '%s\n' '{"ev":"begin","t":1.0}' '{"ev":"poll","pid":9,"app":"call","mic":true,"t":2}' \
+    '{"ev":"poll","pid":7,"app":"hyperme","mic":true,"t":5}' '{"ev":"gone","pid":7,"app":"hyperme","t":9}' > "$d/w"
+  t() { python3 -I "$root/rig/live/streams.py" "$d/w" "$@"; }
+  t 7 2 4 | jq -e '.open == 0 and .others == ["call"]' > /dev/null && t 7 6 20 | jq -e '.open == 3' > /dev/null \
+    && t 7 9 20 | jq -e '.open == 0' > /dev/null && ! t 7 0 4 2> /dev/null
+)
+expect 0 "#1630: the witness's lines give the seconds with a stream open" streams_tool
+tones_tool() (
+  d="$scratch/tones-tool"
+  mkdir -p "$d"
+  python3 -I - "$d/a.wav" << 'PY'
+import array, math, sys, wave
+def at(t):
+    hz = 440 if t < 3 else 880 if t < 5 else 0
+    return .1 * math.sin(2 * math.pi * hz * t) + (.1 * math.sin(2 * math.pi * 1000 * t) if t >= 6 else 0)
+with wave.open(sys.argv[1], "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+    w.writeframes(array.array("h", (int(32767 * at(i / 16000)) for i in range(16000 * 7))).tobytes())
+PY
+  [ "$(python3 -I "$root/rig/live/tones.py" "$d/a.wav" 440 880 | jq -c '[.with["440"],.with["880"],.other]')" = '["1110000","0001100","0000001"]' ] \
+    && : > "$d/bad.wav" && ! python3 -I "$root/rig/live/tones.py" "$d/bad.wav" 440 2> /dev/null
+)
+expect 0 "#1630: a file's tones, by the second, and what is none of them" tones_tool
 s5_case 0 "1293 AC-5: the sign and the icon are red over the fixture and in full screen" meetsign recording_sign_verdict
 s5_case 3 "1293 AC-5: an app that did not start is not measured" meetsign recording_sign_verdict 'rm started'
 s5_case 1 "1293 AC-5: a Hyper that shows is red" meetsign recording_sign_verdict 'rm hyper'
@@ -2252,6 +2345,11 @@ verdict_for() {
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;
     meeting_card_takes_no_stray_return) echo meeting_return_verdict ;;
+    nothing_recorded_before_yes) echo nothing_before_yes_verdict ;;
+    each_side_in_its_own_file) echo own_file_verdict ;;
+    dictation_inside_a_meeting) echo dictation_inside_verdict ;;
+    stops_after_hang_up) echo after_hang_up_verdict ;;
+    killed_while_recording) echo killed_recording_verdict ;;
     recording_sign_is_always_there) echo recording_sign_verdict ;;
     enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
     digits_reach_the_app) echo later_digits_verdict ;;

@@ -218,6 +218,21 @@ live::meeting_card_takes_no_stray_return
 # fixture's window and over it in full screen, from the yes to the end; a real click opens the sign and the
 # fixture keeps the focus; a real Esc is the fixture's and does not stop the recording.
 live::recording_sign_is_always_there
+# The next five record from macOS's own microphone and system sound, a tone for each side (#1630).
+# Spec 1293 AC-3 (R-2): with a call on, its card left alone, and a card closed, the outside witness sees no
+# stream, and there is no file and no row; the meeting that begins has no sound from before its yes.
+live::nothing_recorded_before_yes
+# Spec 1293 AC-35 (R-1): the call app's tone and the microphone's are each in their own file only, and
+# HyperMe's own start sound in neither.
+live::each_side_in_its_own_file
+# Spec 1293 AC-14 (R-22, R-23): a dictation in the middle is pasted, the call's sound is not muted, and the
+# user's file leaves out that stretch alone while the other side goes on.
+live::dictation_inside_a_meeting
+# Spec 1293 AC-6 (R-12, R-13): the call app hangs up and nobody answers: no stream 32 s later, and what was
+# said after the hang-up is in no file.
+live::stops_after_hang_up
+# Spec 1293 AC-9 (R-16): killed while it records, no stream after 2 s; with its loop held, none after 7 s.
+live::killed_while_recording
 # #1498 AC-3, AC-4: a dictation still being written when HyperMe ends is neither pasted nor copied,
 # and the next start has it in History as failed.
 live::ending_pastes_nothing

@@ -3,8 +3,9 @@ in the call app and another into the microphone, and each must be in its own fil
 
     python3 -I rig/live/tones.py FILE.wav HZ [HZ ...]
 
-Prints one JSON object: the length, and for each tone how many whole seconds have it. Only numbers leave
-the file. Exit status 1 when the file cannot be read, so nothing reads as "no tone".
+Prints one JSON object: the length; for each tone one digit for each whole second, 1 when it is there; and
+the same for sound that is none of them (`other`). Only that leaves the file. Exit status 1 when the file
+cannot be read or has no whole second, so nothing reads as "no tone".
 """
 import array
 import json
@@ -34,12 +35,20 @@ def main(path, tones):
         rate = f.getframerate()
         samples = array.array("h", f.readframes(f.getnframes()))
     seconds = len(samples) // rate
-    found = {str(hz): 0 for hz in tones}
+    if seconds == 0:
+        raise ValueError("not one second of sound")
+    found = {str(hz): "" for hz in tones}
+    other = ""
     for i in range(seconds):
         one = samples[i * rate:(i + 1) * rate]
+        rest = sum(s * s for s in one) / rate / 32768**2
         for hz in tones:
-            found[str(hz)] += level(one, rate, hz) >= FLOOR_DB
-    return {"seconds": round(len(samples) / rate, 1), "whole_seconds": seconds, "with": found}
+            db = level(one, rate, hz)
+            found[str(hz)] += "1" if db >= FLOOR_DB else "0"
+            rest -= 10 ** (db / 10) / 2
+        # As loud as a tone at the floor would be.
+        other += "1" if rest >= 10 ** (FLOOR_DB / 10) / 2 else "0"
+    return {"seconds": round(len(samples) / rate, 1), "with": found, "other": other}
 
 
 if __name__ == "__main__":

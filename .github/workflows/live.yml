@@ -98,7 +98,10 @@ jobs:
       - name: The virtual input
         continue-on-error: true
         run: |
-          brew install --cask blackhole-2ch
+          # The 16ch is the microphone of the meetings with real streams (#1630).
+          brew install --cask blackhole-2ch blackhole-16ch
+          test "$(brew list --cask --versions blackhole-16ch)" = "blackhole-16ch 0.7.1" \
+            || echo "::warning::blackhole-16ch is not the version that was tried"
           brew install switchaudio-osx
           sudo killall coreaudiod || true
           for _ in $(seq 1 20); do grep -qx "BlackHole 2ch" <<< "$(SwitchAudioSource -a -t input)" && break; sleep 1; done
@@ -240,6 +243,12 @@ jobs:
             ${{ runner.temp }}/live/sense-*/logs
             ${{ runner.temp }}/live/tab-click
             ${{ runner.temp }}/live/hover/*.jsonl
+            # The meetings with real streams (#1630): what the witness saw and which tones each file
+            # holds, in numbers. Never the data folder: it has the sound.
+            ${{ runner.temp }}/live/real-streams/*.json*
+            ${{ runner.temp }}/live/real-streams/*.txt
+            ${{ runner.temp }}/live-retry/real-streams/*.json*
+            ${{ runner.temp }}/live-retry/real-streams/*.txt
             ${{ runner.temp }}/live/menu-keys
             # The ask box's run: the app's logs and the panel's trees (panel_ask_box_cursor,
             # panel_click_outside), on the retry too.
