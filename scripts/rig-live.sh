@@ -2169,6 +2169,7 @@ text = \"$cleaned\""; then
   "$gesture" move 5 5
   if done_by_keys $((at + 1502)) "$title" && point=$(pill_point "document.querySelector('#card h1')"); then
     put_off_by=$(remind_at "$title")
+    if until_n 3 keys_on_card; then echo yes > "$d/held"; fi
     # shellcheck disable=SC2086 # the point's "x y"
     "$gesture" move $point
     sleep 13
@@ -2188,8 +2189,14 @@ text = \"$cleaned\""; then
     "$gesture" move $point
     if done_by_keys $((at + 1802)) "$title"; then
       from=$(date +%s)
+      # The pointer is on this card too: its title is where the first one's was.
+      at=$(pill_point "document.querySelector('#card h1')")
       until_n 30 later_done_gone || true
-      echo $(($(date +%s) - from)) > "$d/still"
+      if [ "$at" = "$point" ]; then
+        echo $(($(date +%s) - from)) > "$d/still"
+      else
+        say "#   run 2j: the second Done card's title is at $at, the pointer at $point"
+      fi
     fi
   else
     say "#   run 2j: no Done card, or no point on it"

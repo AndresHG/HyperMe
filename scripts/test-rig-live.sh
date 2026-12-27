@@ -1298,7 +1298,7 @@ good_folder() {
       echo 3612 > "$d/moved"
       ;;
     pointer)
-      echo yes | tee "$d/started" "$d/stopped" "$d/kept" "$d/up" > "$d/left"
+      echo yes | tee "$d/started" "$d/held" "$d/stopped" "$d/kept" "$d/up" > "$d/left"
       echo '"Put off to 16:50 Undo Close Click to confirm"' > "$d/on.txt"
       echo 'keydown code=6' > "$d/on-keys.txt"
       echo 10 > "$d/still"
@@ -1518,6 +1518,7 @@ s5_case 1 "1291 AC-20: no log of the fixture's keys is red" digits later_digits_
 s5_case 0 "1361 AC-4: a pointer holds the Done card, and one that rests does not" pointer done_card_held_verdict
 s5_case 3 "1361 AC-4: an app that did not start is not measured" pointer done_card_held_verdict 'rm started'
 s5_case 1 "1361 AC-4: a card gone under the pointer is red" pointer done_card_held_verdict 'echo nothing > on.txt'
+s5_case 1 "1361 AC-3: a card that never held ⌘Z is red" pointer done_card_held_verdict 'rm held'
 s5_case 1 "1361 AC-4: a line that runs on is red" pointer done_card_held_verdict 'rm stopped'
 s5_case 1 "1361 AC-3: a ⌘Z the card kept after 10 s is red" pointer done_card_held_verdict ': > on-keys.txt'
 s5_case 1 "1361 AC-3: a ⌘Z that undid after 10 s is red" pointer done_card_held_verdict 'rm kept'

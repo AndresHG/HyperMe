@@ -1087,13 +1087,15 @@ later_elsewhere_verdict() {
   return "$bad"
 }
 
-# done_card_held_verdict <folder>: #1361, AC-3, AC-4, AC-4a. With a real pointer on it the Done card is up
+# done_card_held_verdict <folder>: #1361, AC-3, AC-4, AC-4a. The Done card shows its keys (held). With a real
+# pointer on it, it is up
 # 13 s later (on), its line stopped (stopped); a real ⌘Z then reaches the fixture (on-keys) and undoes
 # nothing (kept, up); the pointer off, it leaves (left). One that rises under a pointer that rests there
 # leaves in its 10 s (still, in seconds). Says each fault.
 done_card_held_verdict() {
   local d=$1 bad=0 still
   [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
+  if [ "$(cat "$d/held" 2> /dev/null)" != yes ]; then echo "the card never held ⌘Z, so nothing shows that it let it go"; bad=1; fi
   if ! grep -q "Put off to" "$d/on.txt" 2> /dev/null; then echo "the card did not wait for the pointer on it: '$(head -c 200 "$d/on.txt" 2> /dev/null)'"; bad=1; fi
   if [ "$(cat "$d/stopped" 2> /dev/null)" != yes ]; then echo "its line did not stop"; bad=1; fi
   if ! got_key "$d/on-keys.txt" 6; then echo "after 10 s a real ⌘Z did not reach the fixture"; bad=1; fi
@@ -1101,7 +1103,7 @@ done_card_held_verdict() {
   if [ "$(cat "$d/up" 2> /dev/null)" != yes ]; then echo "the card went with that ⌘Z, the pointer still on it"; bad=1; fi
   if [ "$(cat "$d/left" 2> /dev/null)" != yes ]; then echo "the card did not leave 15 s after the pointer"; bad=1; fi
   still=$(cat "$d/still" 2> /dev/null)
-  case "$still" in "" | *[!0-9]*) echo "no second Done card, under a pointer that rests"; return 1 ;; esac
+  case "$still" in "" | *[!0-9]*) echo "no second Done card under the pointer that rests"; return 1 ;; esac
   if [ "$still" -lt 7 ] || [ "$still" -gt 14 ]; then echo "under a pointer that rests the card left after $still s, not 10"; bad=1; fi
   return "$bad"
 }
