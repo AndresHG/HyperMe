@@ -3,7 +3,7 @@
 **Draft, 27 December 2026. Design only: nothing here is built.** Part of [the spec](spec.md). How a source becomes facts is in [intake.md](intake.md), and its rules hold here; this page says
 what each source hands over, what stays out, and what the user sees. Why these sources: [learning from sources](../../docs/research/2026-12-24-learning-from-sources.md).
 
-**An architect and a critic read it in clean contexts on 27 December 2026: CHANGE FIRST with ten findings, FIX FIRST with ten.** This is the text after them; section 11 says what changed.
+**An architect and a critic read it in clean contexts on 27 December 2026: CHANGE FIRST with ten findings, FIX FIRST with ten.** A second pass the same day closed them and asked for nine more lines, all here. This is the text after them; section 11 says what changed.
 
 ## 1. What waits for the owner
 
@@ -15,7 +15,7 @@ what each source hands over, what stays out, and what the user sees. Why these s
 >
 > Answers put to him: yes, counting first (recommended) · yes, but show me each fact first · no, only when I ask.
 >
-> **OPEN 2 (K-7). May a fact, and the one sentence it came from, stay when the conversation it was said in is not kept?** Answers: yes (recommended) · only from the kept ones.
+> **OPEN 2 (K-7). May a fact, and the one sentence it came from, stay when the conversation it was said in is not kept, or is deleted later?** Answers: yes (recommended) · only from the kept ones.
 
 - R-91. **Before a yes to OPEN 1, HyperMe shall not look at mail for this in any way: it shall read none, list none and count none.** The count of R-99 is itself a look at his mailbox. What HyperMe already does with mail for Today and for what the user asks does not change.
 
@@ -27,7 +27,7 @@ what each source hands over, what stays out, and what the user sees. Why these s
 | 2: yes | Learning from chats that are not kept is designed then: today they are not in History, so there is nothing to read them from |
 | 2: only from the kept ones | As built |
 
-Whatever 2 is, a saved fact stays when a kept chat is deleted later, marked as a meeting's is (R-15). The first step of slice C is to write his answer in `CLAUDE.md` and V-8.
+A saved fact stays when a kept chat is deleted later, marked as a meeting's is (*default, put to him inside OPEN 2; R-15 is his answer for meetings only*). The first step of slice C is to write his answer in `CLAUDE.md` and V-8.
 
 ## 2. The sources, in order
 
@@ -44,13 +44,13 @@ Whatever 2 is, a saved fact stays when a kept chat is deleted later, marked as a
 
 ### Two states of an account
 
-- R-92. An account is **chosen** or **on**. *Chosen*: named by the user in Settings; nothing is asked of Google until they press **Count**, and then only the count runs. *On*: it has the moment it was turned on. No other account is ever asked anything for this.
+- R-92. An account is **chosen** or **on**. *Chosen*: named by the user in Settings; nothing is asked of Google until they press **Count**, and then only the count runs. *On*: it has the moment it was turned on **and** a finished count is noted in `knowledge.sqlite3`: a moment written by hand in the settings file turns nothing on. No other account is ever asked anything for this.
   **A message older than that moment is not sent**, and one whose date cannot be read counts as older. What a new mail repeats of an old one is cut by R-98; what it repeats with no mark at all may go along, and the words the user reads before turning it on say so.
 
 ### What is looked at
 
 - R-93. **The search brings no words.** HyperMe asks Gmail for the threads of the last days, archived and sent ones included, in the view that has only who, when and labels: no subject and no text. It is a search of its own, since Today's sees only the inbox.
-  Code decides from that list (R-94). The text is fetched only for a thread that passes **and** has a message that was not read before, by its id.
+  A search reads 40 pages at most. Code decides from that list (R-94). The text is fetched only for a thread that passes **and** has a message that was not read before, by its id.
 - R-94. **What passes**, by `mail::filter::what` (R-72), the first that fits:
 
 | The thread | Learning |
@@ -66,15 +66,15 @@ Whatever 2 is, a saved fact stays when a kept chat is deleted later, marked as a
 - R-95. **Decided twice.** A search gives five messages of a thread at most, so somebody excluded may be further back. When the text has been fetched, the filter runs again over all its messages, before anything else is done with it. If the answer is no, the text is dropped and nothing was sent.
 - R-96. **An address is compared without its dots, its `+tag` and its capitals**, on both sides, in exclusions, in "writes with" and between the search and the thread, since Google's search leaves out the dots before the @. An exclusion can then
   only catch more than was written, never less. For linking a person (R-20) the address is taken from the thread, whole.
-- **"Writes with"** is whoever is in a thread he wrote in during the last 12 months. The first Count fills it with the same search over sent mail, 2,000 threads at most (40 requests); if there are more, the count says "from your last 2,000". Each look adds to it.
+- **"Writes with"** is whoever is in a thread he wrote in during the last 12 months. The first Count fills it with the same search over sent mail, 2,000 threads at most (40 requests), and the count itself has the same limit; if there are more, it says "from your last 2,000". Each look adds to it.
 
 ### What is sent
 
 - R-97. **A thread is one source.** Its id has the account in it, its people are all who are in it, and each message is a piece, *mine* when it has the label of sent mail. **Its title is "Mail" and its day, never the subject**, because a title is sent and is kept in the log.
   The subject goes as the first line of the thread's first message, and only when that message is itself new. Attachments are not fetched.
-- R-98. From each message is cut, in this order: **the original under it**, from its mark to the end; every line that starts with `>`; what is already in an earlier message, compared whole (R-74); secrets (R-76). The mark is found by its shape, in any language: three or more lines in a row of the form "label: value", one with an address, or a row of dashes with words in it. No list of words.
+- R-98. From each message is cut, in this order: **the original under it**, from its mark to the end; every line that starts with `>`; what is already in an earlier message, compared whole (R-74); secrets (R-76). The mark is found by its shape, in any language: three or more lines in a row of the form "label: value", one with an address or with a date and an hour, or a row of dashes with words in it. No list of words.
   What was forwarded was written by somebody else (R-77) and goes too. A message with nothing left is noted as read. Learned says "part of this mail was left out". Answers written between the lines of an original are lost: known.
-- **When.** One look an hour while an account is on, and one 10 minutes after the start. A thread is read when its last message is 4 hours old (R-69). A look asks for the days since the last **whole** look, 30 at most. A look is whole when every thread that passes was read, given up or is not yet quiet; a limit reached or no connection leaves it unwhole. What falls out of the 30 days unread is counted in Settings.
+- **When.** One look an hour while an account is on, and one 10 minutes after the start. A thread is read when its last message is 4 hours old (R-69). A look asks for the days since the last **whole** look and one more, 30 at most, so that a thread that was not quiet then is found now. A look is whole when every thread that passes was read, given up or is not yet quiet; a limit reached, 40 pages of the search included, or no connection leaves it unwhole. A thread that Google holds back does not. What falls out of the 30 days unread is counted in Settings.
   The loop, the busy check, the network check, the money and the three steps are the ones questions use (R-85, R-87, R-88). With no account on there is no timer and no request.
 - **Asked again before the call and before saving** (R-59), from what is on the Mac and with no request, since the folder is held: the account is on, and nobody and no label of the thread is excluded. The text is fetched just before the call, outside that turn. A mail deleted in the minutes between is learned from, and can be undone: known.
 - **No card in the background.** When Google holds a thread back until the user approves, or a tool is off, the thread is left out and Settings says so. HyperMe never asks for that approval by itself.
@@ -83,11 +83,11 @@ Whatever 2 is, a saved fact stays when a kept chat is deleted later, marked as a
 
 | In `knowledge.sqlite3` | Erased |
 | --- | --- |
-| Who he writes with, by account | The account is turned off or disconnected; or it was only counted and not turned on by the end of that day |
+| Who he writes with, by account | The account is turned off or disconnected; or it was counted and not turned on when the user leaves that page of Settings, or at the next start |
 | Of each thread with something waiting: its addresses and labels | Nothing waits from it any more |
 | Ids of messages read, and the last look | With the account |
 
-- R-104. **What waits goes with its cause.** Excluding a person, domain or label, or turning an account off, deletes what waits from it at once, and nothing waiting can be accepted against an exclusion (*default; the third row of intake.md, section 5*). A thread put in the trash loses what waits from it at the next look, by the one search of the trash that Today has already; it is made only when something of mail waits.
+- R-104. **What waits goes with its cause.** Excluding a person, domain or label, or turning an account off, deletes what waits from it at once, and nothing waiting can be accepted against an exclusion (*default; the third row of intake.md, section 5*). A thread put in the trash loses what waits from it at the next look, by the search of the trash that Today has already, here back to the oldest thread that waits and with every page up to R-93's limit; it is made only when something of mail waits. If that list is not whole, Learned says beside what waits: "could not check whether its mail was deleted".
   What was saved stays (R-70), with Undo of the whole mail.
 - No address, subject or word of a mail, nor the text of a connector's error, goes to a log or a trace: only counts and the kind of error (R-79).
 
@@ -95,7 +95,8 @@ Whatever 2 is, a saved fact stays when a kept chat is deleted later, marked as a
 
 - R-99. **To turn it on**, in Settings, in this order: the model; the accounts; "Leave out" (people, domains, labels), asked even if left empty; **Count**; the month's limit; the switch. The switch cannot be turned on without the count. A change in "Leave out" counts again.
   - **Count** runs R-93 and R-94 over the last 30 days, with no text and no model, and says: "I would read 40 of 900 threads, about 2 dollars a month" *(invented figures)*, and a line for each reason a thread stays out. The money is threads times the mean of a read, so "about"; the limit is what protects him.
-  - **Beside the switch, always in sight:** "The text of these mails goes to *(the provider)*, private matters in them included. What comes of those waits for your yes."
+  - **Beside the switch, always in sight:** "The text of these mails goes to *(the provider)*, private matters in them included. What comes of those waits for your yes. An older mail copied into a new one with no mark may go too."
+  - **Beside Count:** "Looks at who is in your sent mail of the last 12 months, not at what it says."
 - Under the switch: *show me first* (the default) or *save directly*, as OPEN 1 allows. Private facts and new people wait in both.
 - Each account shows its last look, what it read this month and what it cost. Words and look are checked against [DESIGN.md](../../docs/DESIGN.md) with the screens, in their slice.
 
@@ -141,11 +142,11 @@ Google's own description of its two mail tools, read on 27 December 2026 (in thi
 - AC-61. The search asks for the view without words; no text is asked for of a thread that does not pass, nor again when it has no new message. Of invented threads, one for each row of R-94, only the two *Read* rows are fetched. (R-93, R-94) [check: kb_mail::only_what_passes]
 - AC-62. Somebody excluded who is only in the sixth message from the end of a thread that passed: its text reaches no request to the model, no file and no log. (R-95) [check: kb_mail::excluded_further_back]
 - AC-63. `alex.example@acme.test` excluded: a thread with `alexexample@acme.test`, `Alex.Example+x@ACME.test` or any of them in copy stays out. (R-96) [check: mail_filter::dots_and_tags]
-- AC-64. In none of these does a planted word reach the request, or the log after a fact is saved: a message before the switch or with no date, its subject, one that quotes it, one that forwards it, as Gmail, Apple Mail and Outlook write them, in English, Spanish and German; an attachment's name. The new words above them do. (R-92, R-97, R-98) [check: mail_filter::originals_are_cut, kb_mail::only_since_the_switch]
+- AC-64. In none of these does a planted word reach the request, or the log after a fact is saved: a message before the switch or with no date, its subject, one that quotes it, one that forwards it, as Gmail, Apple Mail and Outlook write them, with names only and no address too, in English, Spanish and German; an attachment's name. The new words above them do. (R-92, R-97, R-98) [check: mail_filter::originals_are_cut, kb_mail::only_since_the_switch]
 - AC-65. While the model answers, the account is turned off or somebody of the thread is excluded: nothing is saved. "Remember" works meanwhile, and no request to Google is made while the folder is held. (R-59, R-87) [check: kb_mail::excluded_meanwhile]
-- AC-72. A fact waits; then its sender, or its label, is excluded, or its thread is in the trash at the next look: the fact is gone and no "accept all" saves it; what waits from other threads stays. (R-104) [check: kb_mail::what_waits_goes_with_its_cause]
+- AC-72. A fact waits; then its sender, or its label, is excluded, or its thread is in the trash at the next look, the last of 51 there: the fact is gone and no "accept all" saves it; what waits from other threads stays. (R-104) [check: kb_mail::what_waits_goes_with_its_cause]
 - AC-66. An account turned off, disconnected, or counted and not turned on leaves none of its addresses, labels, ids or waiting facts in `knowledge.sqlite3`, by a search of the file's bytes; those of another account stay. [check: kb_mail::nothing_is_left]
-- AC-67. The count gives the figures of an invented mailbox of 900 threads, by reason, with no text asked and no model called; the switch cannot be turned on before it, and the line about private matters names the provider. (R-99) [check: kb_mail::the_count, e2e::learn_from_mail_counts_first]
+- AC-67. The count gives the figures of an invented mailbox of 900 threads, by reason, with no text asked and no model called; the switch cannot be turned on before it, the line beside the switch and the one beside Count are there, and the first names the provider. (R-99) [check: kb_mail::the_count, e2e::learn_from_mail_counts_first]
 - AC-68. A thread with a message 3 hours old is not read, at 4 hours it is. After 5 days off, or 5 with the month's limit reached, those days are looked at and no piece is sent twice; a message left empty is not fetched again. [check: kb_mail::when_quiet]
 - AC-69. A thread held back for approval shows no card, is not read, and Settings says it. An error that quotes a mail leaves none of it in the log. [check: kb_mail::held_back]
 - AC-70. In the app, on the test rig: a thread he wrote in gives a fact with its mail as source. A no-reply notice, an excluded sender, a newsletter from a known address, and three automatic notices in a thread he once answered send nothing to the model's stand-in. (R-94) [check: e2e::learn_from_mail]
@@ -178,4 +179,4 @@ The criteria of meetings and deep tasks come with their slices, from sections 4 
 OPEN 1 now says all that he would agree to. The subject is not a title any more: it would have been sent and logged even when older than the switch. What waits can be found again by person and label. Google is never asked while the folder is held. Automatic notices inside a thread he answered cost nothing.
 Marks of an original are found by shape and not by words of two languages. The account has two states, so the count is before the switch and after the yes. The first fill of "writes with", the whole look and the order in Settings were not said.
 
-**Follow-ups, not blocking:** `googlemail.com` and `gmail.com` are the same address; excluding one's own address leaves out everything, which the count should say; a saved fact does not show that its mail was deleted since.
+**Follow-ups, not blocking:** `googlemail.com` and `gmail.com` are the same address; excluding one's own address leaves out everything, which the count should say; a saved fact does not show that its mail was deleted since; mail deleted for good is not in the trash, so what waits from it stays, in sight and refusable.
