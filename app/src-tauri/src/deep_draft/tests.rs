@@ -87,7 +87,7 @@ fn another_account_is_said_by_name() {
         (
             Plan,
             Unknown,
-            "Claude Code did not say which account it would use",
+            "HyperMe does not know which account Claude Code would use",
         ),
     ] {
         let line = format!("{words}. Nothing was sent to it.");

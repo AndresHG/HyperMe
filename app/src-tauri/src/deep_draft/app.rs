@@ -19,8 +19,8 @@ use tokio::sync::mpsc;
 
 use super::servers::{self, Found, RunFile};
 use super::{
-    ALREADY_RUNNING, NOT_LET_GO, Next, Quick, Ready, Step, Told, Watch, failure_view,
-    no_reply_view, other_account, start_view, stopped_view,
+    ALREADY_RUNNING, NOT_LET_GO, Next, Quick, Ready, SIGN_IN_THERE, Step, Told, Watch,
+    failure_view, no_reply_view, other_account, start_view, stopped_view,
 };
 use crate::mail_draft::{self, DraftCard, Target, failed_view, label_of};
 use crate::pill::CommandView;
@@ -469,6 +469,9 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said, agai
             let ready = Ready::Yes(if nobody { uses } else { was.asked });
             let servers = servers_of(app, &projects, &ready).await;
             let (step, mut view) = told(quick, projects, chosen, &ready, servers, said);
+            if nobody {
+                view.lines = vec![SIGN_IN_THERE.to_owned()];
+            }
             view.lines.insert(0, other_account(was.sign_in, uses));
             (step, view)
         }

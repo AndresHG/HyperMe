@@ -1577,6 +1577,11 @@ fn an_account_it_does_not_name_pays_for_nothing() {
         json!({"subscriptionType": "max", "apiKeySource": "apiKeyHelper",
             "apiProvider": "firstParty"}),
         json!({"tokenSource": "another", "apiProvider": "firstParty"}),
+        json!({"subscriptionType": "max", "tokenSource": "another", "apiProvider": "firstParty"}),
+        json!({"apiKeySource": "/login managed key", "tokenSource": "another",
+            "apiProvider": "firstParty"}),
+        json!({"apiKeySource": "/login managed key", "tokenSource": 1,
+            "apiProvider": "firstParty"}),
     ] {
         for told in [SignIn::Plan, SignIn::Key, SignIn::Nobody, SignIn::Unknown] {
             let (effects, other) = started_with(told, &account);

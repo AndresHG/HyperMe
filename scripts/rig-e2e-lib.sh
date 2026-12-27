@@ -9803,8 +9803,15 @@ deep_draft_says_the_account_that_pays() {
     press_pill "Start"
     until_n 30 page_has pill "Claude Code has no account it can use for a deep task" || why="no word that nobody pays: $(pill_text)"
   fi
+  if [ -z "$why" ] && ! page_has pill "type /login there"; then why="no way on with no account: $(pill_text)"; fi
   if [ -z "$why" ] && pill_button "Start"; then why="the card with no account offers Start"; fi
-  if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="the agent was given the mail with no account"; fi
+  deep_clear
+  if [ -z "$why" ]; then
+    echo '{"subscriptionType":"max","apiProvider":"bedrock"}' > "$(deep_agent)/account"
+    why=$(deep_run "[$deep_reply]")
+    [ -n "$why" ] || until_n 30 page_has pill "HyperMe does not know which account Claude Code would use" || why="no word of an account it does not know: $(pill_text)"
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="the agent was given the mail with no account, or one HyperMe does not know"; fi
   rm -f "$(deep_agent)/sign_in" "$(deep_agent)/account"
   deep_clear
   report deep_draft_says_the_account_that_pays "$why"

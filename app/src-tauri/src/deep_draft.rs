@@ -288,6 +288,10 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
     }
 }
 
+/// How to go on when a task has no account to use. A key in Claude Code's settings opens it with no
+/// question, so to run it is not enough.
+const SIGN_IN_THERE: &str = "Open Terminal, run claude, type /login there and sign in";
+
 /// The line when a task would have used the account `uses`, and the card had said `told` (spec
 /// 507-check-it, R-3a).
 fn other_account(told: SignIn, uses: SignIn) -> String {
@@ -302,7 +306,7 @@ fn other_account(told: SignIn, uses: SignIn) -> String {
         (None, _) if uses == SignIn::Nobody => {
             "Claude Code has no account it can use for a deep task".to_owned()
         }
-        (None, _) => "Claude Code did not say which account it would use".to_owned(),
+        (None, _) => "HyperMe does not know which account Claude Code would use".to_owned(),
     };
     format!("{why}. Nothing was sent to it.")
 }

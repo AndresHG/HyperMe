@@ -920,7 +920,8 @@ pub fn sign_in(answer: &str) -> SignIn {
 }
 
 /// The account a run uses, by its answer to the first request: the names of its sources and
-/// nothing else of it (R-38). One that names two, or none HyperMe knows, is not known.
+/// nothing else of it (R-38). One that names two sources, a token's included, or none HyperMe knows,
+/// is not known.
 fn account_of(account: &Value) -> SignIn {
     let named = |key: &str| match &account[key] {
         Value::Null => Some(None),
@@ -929,6 +930,9 @@ fn account_of(account: &Value) -> SignIn {
         _ => None,
     };
     if account["apiProvider"] != "firstParty" {
+        return SignIn::Unknown;
+    }
+    if named("tokenSource") != Some(None) {
         return SignIn::Unknown;
     }
     match (named("subscriptionType"), named("apiKeySource")) {
