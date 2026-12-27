@@ -41,6 +41,11 @@ pub struct LineRow {
     /// The issue's page at its source, for a task mirrored from an issue pull (GitHub's,
     /// Linear's): the row's Open button (#1167, AC-1). Always `https://`.
     pub link: Option<String>,
+    /// Put off and back today: it is first in the list (specs/1291-alerts, R-33).
+    pub returned: bool,
+    /// Below the thin line, when it comes into today's list: "15:30", "Thu 24, 09:00", or the day
+    /// it is planned for (specs/1291-alerts, R-31).
+    pub back: Option<String>,
 }
 
 /// A row's source tag (#1029, AC-4): `key` picks its colour on the page, `label` is its word.
@@ -111,6 +116,8 @@ impl RowLabels {
             },
             sender: None,
             link: None,
+            returned: false,
+            back: None,
         };
         let Some(m) = mirror else { return row };
         match self.pulls.iter().find(|(server, _, _)| server == m.name) {
@@ -205,19 +212,7 @@ pub struct WaitingRow {
     pub new: bool,
 }
 
-/// One day under "Later" (#531): its label and its tasks, as Home's rows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-pub struct LaterDay {
-    /// `YYYY-MM-DD`.
-    pub day: String,
-    /// "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec".
-    pub label: String,
-    /// Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
-    /// `after <blocker>` while waiting.
-    pub lines: Vec<LineRow>,
-}
-
-/// The Today block: meetings, then the tasks in order, then "Waiting on", then "Later".
+/// The Today block: meetings, then the tasks in order, then "Waiting on", then what comes later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct TodayPage {
     /// `YYYY-MM-DD`, today and tomorrow, for the day picker.
@@ -230,9 +225,9 @@ pub struct TodayPage {
     /// Something arrived that the user has not seen (R-21): Today's part of the mark, which Home's
     /// dot shows.
     pub has_new: bool,
-    /// The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
-    /// quick sheet leaves it empty for now.
-    pub later: Vec<LaterDay>,
+    /// The open to-dos that are not for now, put off or planned for a later day, the next to come
+    /// back first (specs/1291-alerts, R-30). Home and the quick panel fill it ([`later_rows`]).
+    pub later: Vec<LineRow>,
 }
 
 pub(super) fn hhmm(at: UtcDateTime, zone: &dyn Zone) -> String {
@@ -290,6 +285,7 @@ pub fn today_page(
                 marks,
                 stale: l.stale,
                 rolled: l.rolled,
+                returned: l.group == Group::Back,
                 ..labels.row(l.id, &l.title, l.mirror.as_ref().map(Mirrored::of_line))
             }
         })
@@ -317,11 +313,17 @@ pub fn today_page(
     }
 }
 
-/// Later's days from [`order_later`]'s lines, which are in day order (#531), each row labelled
-/// by `labels` (#1029).
-pub fn later_days(lines: &[LaterLine<'_>], today: Date, labels: &RowLabels) -> Vec<LaterDay> {
-    let mut days: Vec<LaterDay> = Vec::new();
-    for line in lines {
+/// The rows below the thin line from [`order_later`]'s lines (specs/1291-alerts, R-30, R-31), each
+/// labelled by `labels` (#1029). Marks: `by 10:00` or `deadline` for a due date the day it comes
+/// back, `by Friday` for another, `after <blocker>` while waiting.
+pub fn later_rows(
+    lines: &[LaterLine<'_>],
+    today: Date,
+    now: UtcDateTime,
+    zone: &dyn Zone,
+    labels: &RowLabels,
+) -> Vec<LineRow> {
+    let row = |line: &LaterLine<'_>| {
         let task = line.task;
         let mut marks = Vec::new();
         // "by", not "due": a deadline days away is not a warning (review of PR 531).
@@ -335,28 +337,24 @@ pub fn later_days(lines: &[LaterLine<'_>], today: Date, labels: &RowLabels) -> V
         if let Some(on) = line.on {
             marks.push(format!("after {}", on.title));
         }
-        let row = LineRow {
+        LineRow {
             marks,
             rolled: task.rolled,
+            back: Some(task.remind.as_ref().map_or_else(
+                || later_label(line.day, today),
+                |reminder| hyperme_core::commands::remind::shown(reminder, now, zone),
+            )),
             ..labels.row(task.id, &task.title, Mirrored::of_source(&task.source))
-        };
-        let key = line.day.to_string();
-        match days.last_mut() {
-            Some(last) if last.day == key => last.lines.push(row),
-            _ => days.push(LaterDay {
-                day: key,
-                label: later_label(line.day, today),
-                lines: vec![row],
-            }),
         }
-    }
-    days
+    };
+    lines.iter().map(row).collect()
 }
 
-/// "Tomorrow", the weekday name up to six days ahead, then the short date, with the year when
-/// it is not this year's.
+/// "today", "Tomorrow", the weekday name up to six days ahead, then the short date, with the year
+/// when it is not this year's.
 fn later_label(day: Date, today: Date) -> String {
     match (day - today).whole_days() {
+        0 => "today".to_owned(),
         1 => "Tomorrow".to_owned(),
         2..=6 => day.weekday().to_string(),
         _ if day.year() != today.year() => {
@@ -399,8 +397,6 @@ pub fn parse_day(text: &str) -> Option<Date> {
 pub enum Act {
     Done,
     Drop,
-    /// Plan it for tomorrow.
-    Tomorrow,
     /// Plan it for this day.
     Move(Date),
     Rename(String),
@@ -449,12 +445,6 @@ pub async fn act(
 ) -> Result<(), String> {
     use hyperme_platform::task_store::DayCounter;
     let e = |e: hyperme_core::tasks::TaskError| e.to_string();
-    // A day the user gives ends the reminder (specs/1291-alerts, R-23).
-    let day = |day: Date| TaskUpdate {
-        day: Some(Some(day)),
-        remind: Some(None),
-        ..TaskUpdate::default()
-    };
     match action {
         Act::Done | Act::Drop => {
             let (how, counter) = match action {
@@ -466,15 +456,17 @@ pub async fn act(
             }
             store.count(today, counter, 1).map_err(e)?;
         }
-        Act::Tomorrow | Act::Move(_) => {
-            let to = match action {
-                Act::Move(to) => to,
-                _ => today.next_day().ok_or("no tomorrow")?,
-            };
+        Act::Move(to) => {
             if to < today {
                 return Err("Pick today or a later day".to_owned());
             }
-            store.update(id, day(to)).await.map_err(e)?;
+            // A day the user gives ends the reminder (specs/1291-alerts, R-23).
+            let change = TaskUpdate {
+                day: Some(Some(to)),
+                remind: Some(None),
+                ..TaskUpdate::default()
+            };
+            store.update(id, change).await.map_err(e)?;
             if to > today {
                 store.count(today, DayCounter::Moved, 1).map_err(e)?;
             }

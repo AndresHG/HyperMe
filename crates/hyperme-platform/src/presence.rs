@@ -103,6 +103,22 @@ pub fn seconds_since_input() -> u64 {
     }
 }
 
+/// How long ago the user last touched the Mac, and how long ago with a key: a counter, as
+/// [`seconds_since_input`] (specs/1291-alerts, R-13).
+pub fn last_input() -> hyperme_core::alerts::Input {
+    // `kCGEventKeyDown`.
+    const KEY_DOWN: u32 = 10;
+    let since = |event| {
+        let seconds = ffi::CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, event);
+        // Over a year, or no number: as long as it gets.
+        Duration::try_from_secs_f64(seconds.clamp(0.0, 4e7)).unwrap_or(Duration::MAX)
+    };
+    hyperme_core::alerts::Input {
+        any: since(ANY_INPUT_EVENT),
+        key: since(KEY_DOWN),
+    }
+}
+
 /// Whether Low Power Mode is on (R-33a).
 pub fn low_power_mode() -> bool {
     NSProcessInfo::processInfo().isLowPowerModeEnabled()
@@ -181,6 +197,8 @@ impl MacPresence {
     /// Starts observing. The first event is always `Launched` (R-15).
     pub fn start() -> (MacPresence, Observers) {
         let (tx, events) = mpsc::unbounded_channel();
+        #[cfg(feature = "rig")]
+        let _ = RIG_EVENTS.set(tx.clone());
         let _ = tx.send(PresenceEvent::Launched);
         let mut observers = Observers {
             tokens: Vec::new(),
@@ -423,6 +441,19 @@ pub fn rig_post_wake() {
             .notificationCenter()
             .postNotificationName_object(NSWorkspaceDidWakeNotification, None);
     }
+}
+
+/// The presence stream's sender, for [`rig_event`].
+#[cfg(feature = "rig")]
+static RIG_EVENTS: std::sync::OnceLock<mpsc::UnboundedSender<PresenceEvent>> =
+    std::sync::OnceLock::new();
+
+/// Puts `event` on the one presence stream as if macOS had sent it: a lock is a notification every
+/// app on the Mac hears, so a test never posts a real one (`POST /rig/presence/<event>`, spec 1291
+/// slice 2c). Returns whether the stream was there.
+#[cfg(feature = "rig")]
+pub fn rig_event(event: PresenceEvent) -> bool {
+    RIG_EVENTS.get().is_some_and(|tx| tx.send(event).is_ok())
 }
 
 /// Runs the current thread's run loop for `duration`, so notifications on the main queue are

@@ -239,6 +239,7 @@ fn sources(mail: Option<MailSource>) -> Sources {
         yesterday: None,
         mail,
         mail_off: false,
+        alerting: vec![],
     }
 }
 

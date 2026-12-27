@@ -46,6 +46,11 @@ struct PanelModel: Decodable, Equatable {
     var offer: PanelOffer?
     /// A row whose ⋯ menu shows now (⇧↵ on a selected mail row), or null.
     var menu: String?
+    /// The row whose "Remind me later" choices show now, or null (specs/1291-alerts, R-20).
+    var remind: PanelRemind?
+    /// The row "6 Pick a day and time" asks about, or null: the ask box is its field, and its
+    /// calendar shows beside the microphone (R-21).
+    var pick: String?
     /// True while the panel keys are held (5.4); false once a key typed elsewhere released them.
     var held: Bool
     /// The line shown when the tab has no rows.
@@ -63,7 +68,7 @@ struct PanelModel: Decodable, Equatable {
     var chat: PanelChat?
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case v, tab, date, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, retry, info, ask, chat
+        case v, tab, date, tabs, rows, more, doneLine = "done_line", selected, offer, menu, remind, pick, held, empty, note, retry, info, ask, chat
     }
 
     init(from decoder: Decoder) throws {
@@ -81,6 +86,8 @@ struct PanelModel: Decodable, Equatable {
         selected = try c.decode(String?.self, forKey: .selected)
         offer = try c.decode(PanelOffer?.self, forKey: .offer)
         menu = try c.decode(String?.self, forKey: .menu)
+        remind = try c.decode(PanelRemind?.self, forKey: .remind)
+        pick = try c.decode(String?.self, forKey: .pick)
         held = try c.decode(Bool.self, forKey: .held)
         empty = try c.decode(String.self, forKey: .empty)
         note = try c.decode(String?.self, forKey: .note)
@@ -242,14 +249,17 @@ struct PanelRow: Decodable, Equatable {
     /// The note is a warning (a task due today or overdue): drawn in the warning colour. On a
     /// dictation, it failed: its title is drawn in the warning colour instead.
     var warn: Bool
-    /// The row's buttons, in order: `join`, `review`, `done` (the circle), `draft`, `reply`, `more`,
-    /// `retry` (a failed dictation).
+    /// The row's buttons, in order: `join`, `review`, `done` (the circle), `remind`, `draft`,
+    /// `reply`, `more`, `retry` (a failed dictation).
     var actions: [String]
     /// The done circle drawn filled.
     var done: Bool
+    /// When a put-off to-do comes back ("15:30"), drawn at the row's end, or null. Such rows are
+    /// the last, under a thin line (specs/1291-alerts, R-30, R-31).
+    var back: String?
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, kind, icon, title, sender, note, soon, warn, actions, done
+        case id, kind, icon, title, sender, note, soon, warn, actions, done, back
     }
 
     init(from decoder: Decoder) throws {
@@ -265,6 +275,43 @@ struct PanelRow: Decodable, Equatable {
         warn = try c.decode(Bool.self, forKey: .warn)
         actions = try c.decode([String].self, forKey: .actions)
         done = try c.decode(Bool.self, forKey: .done)
+        back = try c.decode(String?.self, forKey: .back)
+    }
+}
+
+/// The choices of "Remind me later" on a row (specs/1291-alerts, R-20): Rust's words and times;
+/// "Pick a day and time" is always the last, by 6.
+struct PanelRemind: Decodable, Equatable {
+    var rowId: String
+    /// The row is put off: Bring back now is the first.
+    var bringBack: Bool
+    var choices: [PanelRemindItem]
+
+    private enum CodingKeys: String, CodingKey, CaseIterable { case rowId = "row_id", bringBack = "bring_back", choices }
+
+    init(from decoder: Decoder) throws {
+        try refuseUnknown(decoder, CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rowId = try c.decode(String.self, forKey: .rowId)
+        bringBack = try c.decode(Bool.self, forKey: .bringBack)
+        choices = try c.decode([PanelRemindItem].self, forKey: .choices)
+    }
+}
+
+/// One choice: the digit that picks it, its words and when that is.
+struct PanelRemindItem: Decodable, Equatable {
+    var key: Int
+    var label: String
+    var at: String
+
+    private enum CodingKeys: String, CodingKey, CaseIterable { case key, label, at }
+
+    init(from decoder: Decoder) throws {
+        try refuseUnknown(decoder, CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(Int.self, forKey: .key)
+        label = try c.decode(String.self, forKey: .label)
+        at = try c.decode(String.self, forKey: .at)
     }
 }
 

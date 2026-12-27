@@ -12,7 +12,8 @@ use serde_json::Value;
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
-use super::web::{self, Carried, Outgoing, Own, Seen};
+use super::web::{self, Carried, Own, Seen};
+use crate::outgoing;
 use crate::registry::{Connector, Registry, ToolAccess, glob, send_like};
 
 /// Words that make a tool a write, anywhere in its own name (R-16).
@@ -151,6 +152,8 @@ pub struct ToolCall<'a> {
     /// paths taken as the agent takes them, and a part that does not exist kept as written.
     /// [`decide`] touches no disk; a path missing here is refused.
     pub real: &'a BTreeMap<String, PathBuf>,
+    /// Its server said, before the task was given, that this tool only reads (R-69).
+    pub only_reads: bool,
 }
 
 /// The arguments may be private, so only the name shows (R-37).
@@ -174,7 +177,7 @@ pub enum Decision {
 pub enum Ask {
     /// The agent's own question.
     Question,
-    /// A tool of a server that is no preset's read: only the user can tell. When its arguments
+    /// A tool that is no preset's read and that its server says only reads: only the user can tell. When its arguments
     /// carry something private, the card shows it and offers no way to allow it (R-24).
     UnknownTool { carries: Option<Carried> },
 }
@@ -192,6 +195,8 @@ pub enum Refusal {
     RunsThings,
     /// A connector whose unlisted tools are off (Linear).
     Unlisted,
+    /// Its server did not say that it only reads (R-70).
+    Undeclared,
     SecretFile,
     OutsideFolders,
     TooManyAsks,
@@ -210,11 +215,12 @@ impl Refusal {
     /// What the agent is told and the running line shows.
     pub fn words(self) -> &'static str {
         match self {
-            Refusal::NotOffered => "this tool is not part of a deep run",
+            Refusal::NotOffered => "this tool is not part of a deep task",
             Refusal::Unreadable => "HyperMe can't read this call",
-            Refusal::NeedsPreview | Refusal::Write => "a deep run only reads",
-            Refusal::RunsThings => "a deep run never runs a program or a browser",
+            Refusal::NeedsPreview | Refusal::Write => "a deep task only reads",
+            Refusal::RunsThings => "a deep task never runs a program or a browser",
             Refusal::Unlisted => "HyperMe doesn't know this tool",
+            Refusal::Undeclared => "it doesn't say that it only reads",
             Refusal::SecretFile => "this file may hold secrets",
             Refusal::OutsideFolders => "outside the project's folders",
             Refusal::TooManyAsks => "the run has asked too many times",
@@ -272,7 +278,7 @@ impl RunPolicy {
                 && !folder.components().any(|c| c == Component::ParentDir);
             if !(plain && real) {
                 return Err(PolicyError(format!(
-                    "{}: a deep run can't guard this folder",
+                    "{}: a deep task can't guard this folder",
                     folder.display()
                 )));
             }
@@ -660,7 +666,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
             if !sites.into_iter().flatten().all(words) {
                 return Err(Refusal::Hidden);
             }
-            web::check(&Outgoing::new(call.input)?, seen, Own::Nothing)?;
+            web::check(&web::outgoing(call.input)?, seen, Own::Nothing)?;
             web::shows(call.input)?;
             return Ok(Decision::Allow);
         }
@@ -695,8 +701,11 @@ fn answer_mcp(
     tool: &str,
 ) -> Result<Decision, Refusal> {
     let kind = kind(policy, call.name, server, tool)?;
-    let outgoing = Outgoing::new(call.input)?;
+    let outgoing = web::outgoing(call.input)?;
     if matches!(kind, Kind::Unknown) {
+        if !call.only_reads {
+            return Err(Refusal::Undeclared);
+        }
         // It may open files on this Mac, and only the user can say yes. Nothing here proves a text
         // harmless: what plainly names a secret or a place outside is refused before the card.
         for path in named(call.input) {
@@ -706,7 +715,10 @@ fn answer_mcp(
             return Err(Refusal::TooMuchRead);
         }
         outgoing.seen_whole()?;
-        let carries = seen.carried(&outgoing, Own::Nothing);
+        // A program can pass an address on as a site can (R-71).
+        let carries = seen
+            .carried(&outgoing, Own::Nothing)
+            .or_else(|| seen.contact(&outgoing).then_some(Carried::Contact));
         return Ok(Decision::Ask(Ask::UnknownTool { carries }));
     }
     let addresses = outgoing.addresses();
@@ -914,7 +926,7 @@ fn both_match(a: &str, b: &str) -> bool {
 /// path or a file's name. There are other spellings; the card shows them to the user.
 fn named(input: &Value) -> Vec<String> {
     let mut named = Vec::new();
-    for text in web::texts(input) {
+    for text in outgoing::texts(input) {
         let words = text
             .split(|c: char| c.is_whitespace() || "\"'`,;=()<>[]{}|".contains(c))
             .filter(|word| word.contains(['/', '.', '~']))

@@ -420,7 +420,7 @@ else
     need "checks out only the default branch" '! grep -q "ref:" "$workflow"'
     need "leaves no token in the checkout" 'grep -q "persist-credentials: false" "$workflow"'
     need "uses actions by commit, not tag" '! grep -E "uses: [^ ]+@" "$workflow" | grep -vqE "@[0-9a-f]{40}( |$)"'
-    need "follows CI, End to end, Look, Rig build, the nightly App start and Live rig (#977 AC-3, #1008), and the other Mac workflows of a pull request" 'grep -q "workflows: \[App start, CI, End to end, Live rig, Look, Release rehearsal, Rig build, Update test, Upgrade fixtures\]" "$workflow"'
+    need "follows CI, End to end, Look, Rig build, the nightly App start, Let go and Live rig (#977 AC-3, #1008), and the other Mac workflows of a pull request" 'grep -q "workflows: \[App start, CI, End to end, Let go, Live rig, Look, Release rehearsal, Rig build, Update test, Upgrade fixtures\]" "$workflow"'
     need "waits for CI to finish" 'grep -q "types: \[completed\]" "$workflow"'
     need "can be started by hand" 'grep -q "workflow_dispatch:" "$workflow"'
     need "acts once per CI run at a time" 'grep -q "^concurrency:" "$workflow"'

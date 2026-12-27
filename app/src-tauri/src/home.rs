@@ -582,6 +582,11 @@ mod window {
 
     /// Opens Home at a resolved hash, or brings it to the front there.
     fn open_at(app: &AppHandle, resolved: String) {
+        // Home's own page holds Today: an alert that rises before it shows is not let go
+        // (specs/1291-alerts, R-9).
+        if resolved.split('/').next() == Some("home") {
+            crate::tasks::today_opens(app);
+        }
         if let Some(window) = app.get_webview_window(HOME) {
             // Already in front: the app in front is Home itself, so keep the one recorded.
             if !window.is_focused().unwrap_or(false) {

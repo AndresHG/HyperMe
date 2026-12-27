@@ -8,7 +8,7 @@
 # runs on push to master, on a schedule (a nightly runs on master too; issue 1008) or when a pull
 # request is marked ready (issue 1240).
 # shellcheck disable=SC2034 # read by the scripts that source this file
-RERUN_WORKFLOWS="app-start.yml ci.yml e2e.yml live.yml pages-look.yml release-rehearsal.yml rig-build.yml update-test.yml upgrade-fixtures.yml"
+RERUN_WORKFLOWS="app-start.yml ci.yml e2e.yml let-go.yml live.yml pages-look.yml release-rehearsal.yml rig-build.yml update-test.yml upgrade-fixtures.yml"
 
 # job_kinds: reads a run attempt's jobs as GitHub lists them (pages as separate objects) on
 # stdin and prints one line per job: its kind, a tab, its name. Kinds: `unrun` (a Mac job, a

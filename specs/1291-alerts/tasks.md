@@ -147,6 +147,102 @@ HyperMe was opened again.
 - The check: `e2e::a_slow_sync_does_not_hold_alerts`, in the start `slow`, whose calendar answers after
   25 seconds. It has not run on a Mac yet.
 
+### 2c, in two pull requests
+
+**2c-i, built on `feat/1291-missed-alerts` (25 December 2026): one alert that is never lost.** Before it, a
+reminder came and showed nothing (its card had no words), and a card refused during a dictation, or up for
+its minute under a locked screen, was let go for good.
+
+- `crates/hyperme-core/src/alerts/speaker.rs`: `Speaker::say` decides what is up, what is let go, what is
+  marked, whether it takes clicks only, and when to ask again. `words.rs`: what the alert says (R-10).
+- `app/src-tauri/src/tasks/mod.rs`, `keep_the_alert`: the one task that asks it, woken by
+  `alerts_changed()` (a plan, a moment that comes, the lock and the lid, the panel, a dictation) and by its
+  own wait only while an alert is up, or while one waits for a work of Hyper's to end.
+  `runtime::say_alert` reads what is on the panel and does what it says.
+- An alert is never in the queue of held cards. Its moments stay open in the store until they are answered or
+  have had their minute, so a quit or a crash loses none.
+- `POST /rig/presence/<event>` (`rig/clock.rs`): the lock, the lid and an empty room, told to the app alone.
+- Checks: `crates/hyperme-core/tests/alert_speaker.rs`, `app/src-tauri/src/tasks/tests.rs`, and in the start
+  `cards`: `missed_alerts_come_back_as_one`, `a_missed_reminder_comes_back`, `alert_waits_for_someone`,
+  `everything_held_rises_as_one`, `alert_time_adds_up`. They have not run on a Mac yet.
+- The button that closes an alert answers it as Esc does. It said Later until slice 4, and says Close since.
+
+**2c-ii, built on `feat/1291-alerts-give-way` (25 December 2026): what gives way, and what comes back.**
+Nothing of it has been compiled or run on a Mac yet, but for the rules in `hyperme-core`.
+
+- A meeting has one mark, and joining it takes the mark away, whichever of its moments lit it (#1532).
+- An edit's text left alone for 2 minutes gives its place to the alert, and a Draft to a *join* (R-6). Each is
+  back after it as it was, with no keys. `Speaker::say` says when to ask again, so nothing polls.
+- The morning card is the alert of the to-dos on it (R-12, AC-9): the ones that wait come first, they have
+  their minute there, a meeting takes its place, and it is back after with what was left of that minute.
+- Dragging Hyper counts as busy: the time stops and nothing new rises.
+- AC-34's rule, `idle_reads_nothing` in `crates/hyperme-core/tests/scheduler.rs`.
+- End to end, in the start `cards`: `a_mixed_alert`, `alerts_at_once`, `a_joining_moment_takes_no_old_press`,
+  `alert_answers_the_first_key`, `keys_after_a_dictation`, `an_alert_outlives_a_restart` and
+  `morning_card_counts_as_the_alert`; in a new start, `giveway`: `an_alert_never_covers_an_answer` and
+  `a_join_passes_a_draft_and_no_word_is_lost`. In the start `slow`: `a_redraw_of_home_keeps_the_alert`, where
+  a calendar sync redraws an open Home while an alert is up (AC-6, R-9). Live: `first_key_goes_to_the_app` and
+  `enter_after_a_dictation_goes_to_the_app`.
+- For them, in `rig/clock.rs`: `POST /rig/untouched/<s>`, so no test waits 2 minutes, and
+  `POST /rig/card-return/<keep|send>`, a late ↵ for a card that has changed.
+
+Readings taken where the spec left a choice open:
+
+- What counts as a touch is a key, a click, or the pointer on the card while somebody uses the Mac. The
+  2 minutes start again when the user answered the alert over a card or a Draft, and not when that alert
+  was cut short or had its minute, nor when a Draft was parked by the quick panel: it gives its place
+  again as soon as something waits.
+- A card that goes by itself after 30 or 60 seconds (an answer, a preview, a fault) never reaches 2 minutes.
+  It keeps its place, and the alert rises when it goes.
+- A Draft that is being written or saved, or that failed, never gives way; nor does a second Draft while one
+  is parked, or a second edited text while one waits.
+- The morning card is the alert only of the to-dos it draws; one it only counts, or has no room for, keeps
+  its own alert, and so does one that an update of the card takes off it.
+  The answer to "what is on today?" looks the same and is an ordinary card.
+- With such to-dos the card stays for their minute with somebody there, not for its usual time. Back after a
+  meeting, it holds no keys.
+- A morning card that comes while an alert names a meeting waits behind it. It takes the place of an alert of
+  to-dos only.
+- A morning card is late one minute after it could have risen: nothing in its place, no dictation, no drag,
+  no panel, somebody at the Mac. A card left alone for 2 minutes counts as nothing in its place. Then it
+  holds nothing back.
+- An alert that rises after a drag keeps its keys: a drag is not a dictation.
+
+Known and left, each rare:
+
+- When its to-dos are all answered, or let go, while a meeting has its place, the morning card comes back and
+  goes at once.
+- When a dictation or a command takes the place while the morning card waits, the card is not shown again;
+  its mark stays, and its to-dos alert by themselves.
+- The text of an edit that gave way is kept in memory: quitting HyperMe then loses it, as it does on screen.
+- A second edited text left open while a first one waits holds the alerts and the morning card back until the
+  user closes it; what waits lights Hyper's mark.
+- A Draft that finished out of sight more than 2 minutes ago can be covered by a *join* as soon as it first
+  shows; it is back after it, whole.
+
+Left for later, from the reviews:
+
+- The wheel over a card, and VoiceOver on it, are not touches.
+- A click carries no serial, as a key does (#545), so one meant for the card before acts on the next.
+- A morning card that rises over an edit's text takes its place, and the text is not kept.
+- An *ahead* moment on the morning card whose time comes: the *on-time* one waits until the card has gone.
+- Reply on the morning card's mail answers its to-dos too. To decide: whether R-12's "its press" means that.
+- A drag whose end is lost keeps alerts from rising until the next click or drag of Hyper.
+- A workday with no unlock (the Mac left open overnight) has no morning card until 09:30, and its first
+  reminder after 06:00 can be 60 seconds late.
+
+**Left of slice 2:**
+
+- The Mac: compiling, the tests of `app/src-tauri`, `pages::pill-card-touched`, the end to end and live checks.
+- AC-10, on a Mac that really sleeps, and AC-34's idle measurement in `docs/results`.
+- Parts of AC-9 and AC-11 have only a rule's test and no end to end one: a morning card a dictation held
+  back, or that rose with nobody there, or was cut short; an alert over a Draft that was parked by the
+  panel; a ticket's preview; and a drag.
+- A live check of the real last input (`presence::last_input`) and of the lost-unlock guard
+  (`native_bubble`'s `check_away`). The rig cannot reach them: a rig build reads a pretend hand and returns
+  early from the guard. The missing piece is a switch that gives one start the real input and the real state
+  of the lock, and, for the guard, a way to drop one unlock.
+
 ## Slice 3: Remind me later
 
 Two pull requests, so the rules can be reviewed while the panel's files are busy. Neither ships before
@@ -177,7 +273,7 @@ Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_
 
 ### 3b, its rules, built on `feat/1291-later-choices` (24 December 2026)
 
-Nothing in the app uses them yet; the pages, the keys and the list below the line come with the rest of 3b.
+The rest of 3b, below, uses them.
 
 - `crates/hyperme-core/src/commands/remind.rs`: `read` (the words of R-21 and R-43, for the field and for
   slice 5's voice), `choices` (1 to 5 of R-20, each with its time) and `shown` (how a time is written).
@@ -189,9 +285,9 @@ Nothing in the app uses them yet; the pages, the keys and the list below the lin
   Hours are written "09:00", as everywhere in the app, not "9:00" as in the spec's examples.
 - From its review: twelve or a small hour said with "night" ("tonight at 12", "a la 1 de la noche"), and
   "12 de la mañana", are not guessed: `NotRead`. An hour written "05:30" is that hour, not 17:30.
-- "0 At 16:00" is the alert's own (slice 4), and the hour of a day with none stays 9:00 until slice 7.
+- "0 At 16:00" is the alert's own (built in slice 4), and the hour of a day with none stays 9:00 until slice 7.
 
-For 3b, from the review of 3a:
+From the review of 3a, for 3b (what is still open of them is in the next section):
 
 - `later_days` in `tasks/today.rs` still groups by day under the Later heading, and has no words for a
   to-do that comes back today.
@@ -203,6 +299,104 @@ For 3b, from the review of 3a:
   guard compares the instant.
 - A reminder answered at 15:55 also silences a due time then changed to 16:03, as R-2 is written. Decide
   whether a due time just given should alert.
+
+### 3b, what the user sees, built on `feat/1291-remind-me-later` (25 December 2026)
+
+- `app/src-tauri/src/tasks/put_off.rs`: what `tasks_act` does with `remind` (a digit), `remind_words`,
+  `remind_day`, `bring_back` and `put_back`, and `tasks_remind_choices`. One undo for each change, kept
+  while the app runs; it is refused, "Edited since", when the to-do changed after it.
+- Home: `TaskRow.svelte` (the choices in ⋯'s place, the field, a row below the line), `Today.svelte` (the
+  list below the line), `lib/remind.ts` (⌘Z). Calendar's rows have it too.
+- Quick panel: `panel_todo.rs`, `quick_panel.rs` and the Swift package. A to-do's row grows to show
+  "Remind me later" and ⇧↵ opens it; the choices are a menu; "Pick a day and time" uses the ask box, whose
+  own words come back after, with a small calendar. The model gains `back`, `remind` and `pick`
+  ([interface](../1049-quick-panel-native/interface.md)).
+- Today's numbers, the morning card and Chat's day leave out what is put off; a to-do that is back keeps
+  its due mark on the morning card.
+- Chosen here because the spec does not say: a day of the calendar is 9:00 at once; ⌘Z in Home takes back
+  only what this menu did, the latest first; "n more" in the panel counts both parts of the list; Not now
+  on a mail does not hide its reminder.
+- Checks: `tasks/tests.rs`, `panel_todo.rs`, `quick_panel.rs`, `QuickPanelTests.swift`, the pages
+  `home-today-remind-me-later` and `today with put-off to-dos`, and in the start `cards`:
+  `put_off_from_home`, `put_off_to_a_chosen_day`, `put_off_from_the_panel`, `put_off_below_the_line`,
+  `put_off_comes_back_once`, `a_due_time_by_voice_brings_it_back`. The Rust, the Swift and the E2E tests
+  have not run yet.
+- **Open until a night run is green:** `live::panel_remind_keys`, the menu and the field with real keys. The
+  E2E tests press the menu through accessibility. A real click on a day of the small calendar has no check:
+  the calendar sits inside a menu, and where its days are on screen is not known until a Mac has shown it.
+- Left: the approved images (`today-put-off`, `panel-todo-put-off`), made on a hosted Mac; by voice (slice 5).
+- Known and left, rare: after a change of zone ⌘Z may say "Edited since"; a reminder answered at 15:55 also
+  silences a due time then changed to 16:03; the undo does not outlive a restart of the app.
+- To do later, from its reviews:
+  - Holding ↵ on a row below the line in the panel can pick Bring back now by the key's own repeat.
+  - While HyperMe is paused, an open Home shows a to-do that came back only at the next plan.
+  - Home's ⌘Z, after a later put-off of the same to-do in the panel, undoes the panel's first.
+- A sync, the roll-over or a voice command redraws an open Home from scratch, so what is being typed there is lost,
+  and Hyper's mark for what waited clears, as before this slice. The alert that is up stays (`today-redrawn`).
+
+## Slice 4: Later on the alert itself
+
+Built on `feat/1291-later-on-the-alert` (25 December 2026), AC-20 to AC-22. Nothing of it has been compiled,
+formatted by `cargo fmt` or run yet.
+
+- `alerts/view.rs`: `only_ahead`, when "0 At 16:00" is offered, and `Conditions::choosing`: while the choices
+  are open the alert's time stops and nothing joins it.
+- `tasks/put_off.rs`: `put_off` and `put_back` take several to-dos, all or none, in the one transaction an
+  undo already had (`TaskStore::revert`). `alert_choices` adds 0 and 6 to slice 3's five.
+- `card_keys`: the digit 0, and a click that is told to the card and still goes where it was going.
+- `pill.rs`, `runtime.rs`: the card names its to-dos and a click sends them back, so a Later pressed on one
+  alert puts off only what that card showed and the alert still has. The Done card is the voice commands'.
+- `quick_panel.rs`, `panel_todo.rs`: the field of slice 3 for one or several to-dos; the panel opens with it.
+- Checks: `alerts.rs` and `alert_speaker.rs` in `crates/hyperme-core/tests`, `card_keys`, `pill.rs`,
+  `panel_todo.rs`, `quick_panel.rs`, `tasks/tests.rs`, the page `pill-alert-later`; in the start `cards`:
+  `later_on_an_alert`, `pick_a_day_from_an_alert`, `later_at_its_time`, `later_on_several`, `later_done_card`,
+  by clicks, since that run holds no keys. **Open until a night run is green:** `live::digits_reach_the_app`,
+  the real ⌘K, digits, letter and Esc, and with a real mouse `live::click_on_a_choice_puts_off` and
+  `live::click_elsewhere_closes_the_choices`. A runner has one screen: two of different scales are checked
+  by `the_pointer_and_the_window_compare_in_points` in `sheet_panel.rs` only.
+- AC-6's "Later then puts off the to-dos and the running meeting stays" is in `later_on_several` and
+  `later_done_card`, not in `a_mixed_alert`: its to-dos would alert again inside the tests after it.
+
+Readings taken where the spec left a choice open:
+
+- ⌘Z brings the to-dos back as they were and does not raise their alert again: their moments have passed
+  (AC-17). Only a meeting that was up comes back.
+- 0 changes nothing in the to-do, so there is no Done card and no ⌘Z.
+- The Done card is #1361's: 10 seconds, and again in full after a dictation. A meeting that waits behind it
+  does not make it leave sooner: #1361's AC-5 names the dictation's own message and a parked Draft, and here the
+  meeting is back after both (AC-22), so the click on Undo is still there after the dictation.
+- After any other key, or a click elsewhere, the alert takes clicks only until it leaves (R-13). After Esc or
+  the 15 seconds it holds its keys anew.
+- ⌘K with the choices open does nothing. A choice that arrives just after they closed still counts; a second
+  one before the card has changed does nothing.
+- A to-do finished while its alert was up is left out of a Later on several. If one of them changes during
+  the Done card, ⌘Z changes none and says so.
+- 6 with no native panel closes the choices, leaves the alert up and opens Home's Today, which lets nothing go.
+  With a dictation just begun, or every to-do finished, it does nothing.
+- In the panel opened by 6, going to another tab and back to To do is a look at it, and lets the alert go (R-9).
+- With several to-dos the Done card names them in one line, as the alert does.
+- Every alert's Esc button says Close, also on those with no to-do, and so does the morning card's: it only
+  closes, and the card does not come back that day. The day's answer ("Today") is that same card. By default;
+  the owner may veto it.
+- With the choices open, a dictation leaves them on screen, by clicks only. A choice clicked then puts the
+  to-dos off, and its card shows after the dictation, as information, with no Undo.
+- ⌘Z after a to-do's first time has passed brings it back as it was, with no alert (R-14).
+- A click on a choice in the first half second after the choices open does nothing: it is the second of a
+  double click on Later. A key counts at once.
+- If the day's count or the read for the undo fails after the to-dos were written, the card still says they
+  were put off, and Diagnostics has the failure.
+
+Known and left, each rare:
+
+- An alert that holds no keys does not hear a click elsewhere: its choices close after the 15 seconds.
+- ⌘K or a digit held down past the change of card can reach the app in front, and a digit held so leaves the
+  Done card on clicks only. Counting its repeats as no typing would let a card take the user's next ↵.
+- The times shown beside the choices are those of when they opened; the to-do is put off from the press.
+- When the alert takes clicks only, the digits still show on the choices.
+- To a screen reader an alert's card is named "Morning card".
+- To do: approved images that change with the word Close, and need approving again, made on a hosted Mac:
+  `pill-permission-card-*`, `pill-card`, `pill-card-mail`, `pill-card-mail-off` and `pill-day-mail-off`, light
+  and dark.
 
 ## Slice 6: meetings with Google's reminders
 
@@ -256,9 +450,7 @@ go and the join stays (R-53). A day Google withholds keeps its cached events who
 1. First, one real `list_events` answer of the test account, with a default reminder and an event of its own
    (AC-29): `examples/test_account.rs check` asserts it, and `docs/results/` records it. The committed shape
    (`tests/fixtures/live-shapes/list_events.json`) gains the new keys from that run.
-2. `tasks/nudges.rs`: `nudge_card` finds a meeting by `join_key` only, so today a calendar moment comes and **shows
-   nothing**. Use `alerts::is_about`, with "In 30 min · 10:00" and Open Today, never Join, for one that is not
-   the join. If 2b has moved the app to `view`, the words are what is left.
+2. Done in 2c-i: a calendar moment shows its meeting, with Open Today and never Join.
 3. The stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
    `e2e::calendar_reminder_alerts` is written on them.
 4. Slice 7's Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The store keeps

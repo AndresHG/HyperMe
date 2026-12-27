@@ -471,8 +471,8 @@ fn outside(task: &Task) -> bool {
 }
 
 /// What `day_context` returns (R-15): for each day of `range`, its meetings (title, start, end)
-/// and the tasks planned or due that day (title, state, due time); for today, also every open
-/// task of Today (#902), so `tasks` holds the Today snapshot as well. Never notes, accounts, links,
+/// and the tasks planned or due that day (title, state, due time); for today, the open ones are
+/// those of Today (#902), so `tasks` holds the Today snapshot as well. Never notes, accounts, links,
 /// attendees or mail. Every title from outside the app (meetings and mirrors) goes inside one
 /// wrapper made for this call, and a `note` says once that it holds data (#389); a task added in
 /// HyperMe stays plain.
@@ -490,11 +490,13 @@ pub fn day_context(
             .filter(move |(d, _)| *d == date)
             .flat_map(|(_, list)| list);
         // Today is the list Home shows (#902): also the open tasks with no day and those
-        // planned or due before it, not rolled over yet.
+        // planned or due before it, not rolled over yet; never one put off, until it is back
+        // (specs/1291-alerts, R-34).
         let tasks = tasks.iter().filter(move |t| {
-            t.day == Some(date)
-                || t.due.is_some_and(|due| due.date == date)
-                || (date == today && crate::tasks::belongs_to(t, today, now_ms))
+            if date == today && t.status == Status::Open {
+                return crate::tasks::belongs_to(t, today, now_ms);
+            }
+            t.day == Some(date) || t.due.is_some_and(|due| due.date == date)
         });
         (meetings, tasks)
     };

@@ -14,8 +14,12 @@ use crate::scheduler::Clock;
 use crate::sync::{Event, Meeting};
 use crate::tasks::{Reminder, Status, Task, TaskId};
 
+mod speaker;
 mod view;
+mod words;
+pub use speaker::*;
 pub use view::*;
+pub use words::*;
 
 /// A to-do with a time speaks this long before it (R-1).
 pub const DUE_LEAD: SignedDuration = SignedDuration::minutes(10);

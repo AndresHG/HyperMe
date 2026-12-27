@@ -115,8 +115,8 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
 - **Hover is minimal** (Evil Martians): a faint `--color-hover` fill on rows and borderless buttons, nothing that
   moves. One exception, the owner's (#1048, 17 December 2026): a task row in Today grows on hover
   or keyboard focus to show its actions on a line under its text, and the rows below move down;
-  nothing on the row itself moves and no button ever covers its text. A mail row in the native
-  quick panel does the same (spec 1049, 5.6). **Pressed** (`--color-pressed`) and **selected** (`--color-accent-selected`, or
+  nothing on the row itself moves and no button ever covers its text. A mail row and an open to-do
+  in the native quick panel do the same (spec 1049, 5.6; spec 1291, R-20). **Pressed** (`--color-pressed`) and **selected** (`--color-accent-selected`, or
   `--color-selected` when the window is not key) are always clear.
 - **Disabled:** a disabled control shows its label in `--color-label-tertiary`, has no accent fill
   (a disabled primary button looks like a disabled default button) and shows no hover or pressed change.

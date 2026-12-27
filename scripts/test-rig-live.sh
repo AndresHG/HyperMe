@@ -1107,6 +1107,62 @@ expect 0 "#1221: the click's own line is written by the real gesture wrapper" gr
 # shellcheck disable=SC2016 # the script's own line, written as is
 forgets() { sed -n '/^start_app() {/,/^}/p' "$root/scripts/rig-live.sh" | grep -qxF '  : > "$stuck_clicks"'; }
 expect 0 "#1221: a new start of the app forgets the last one's stuck clicks" forgets
+# --- A click asked for and not made (runs 52054337583, 52064110191) ----------------------------
+from_live() { sed -n "/^$1() {/,/^}/p" "$root/scripts/rig-live.sh"; }
+missed_begin() {
+  tap="$scratch/miss.tap" missed_clicks="$scratch/missed.txt" stuck_clicks="" failures=0 work="$scratch"
+  : > "$tap"; : > "$missed_clicks"; rm -f "$missed_clicks.told"
+}
+miss_reported() ( # a green verdict after a missed click is red and says so; so is the next check
+  missed_begin
+  report_check before true > /dev/null
+  missed_click "over the field" 2> /dev/null
+  forget_told_clicks # a start of the app before any report
+  report_check first true > /dev/null
+  report_check second true > /dev/null
+  forget_told_clicks # the next start, once reported
+  report_check after true > /dev/null
+  [ "$(grep -E '^(not )?ok ' "$tap" | tr '\n' ' ')" = "ok before not ok first not ok second ok after " ] \
+    && [ "$(grep -c '^#   a click was asked for and not made: over the field; *$' "$tap")" = 2 ]
+)
+expect 0 "a click not made turns its run's checks red, green verdicts too, and no later run's" miss_reported
+miss_after_report() ( # a miss after a report, in the same start, names itself only
+  missed_begin
+  missed_click one 2> /dev/null
+  report_check first true > /dev/null
+  missed_click two 2> /dev/null
+  report_check second true > /dev/null
+  grep -A1 '^not ok second$' "$tap" | grep -q 'not made: two;' && ! grep -A1 '^not ok second$' "$tap" | grep -q 'one'
+)
+expect 0 "a click not made after a report is told without the ones already told" miss_after_report
+miss_unmeasured() ( missed_begin; missed_click x 2> /dev/null; report_check c eval 'echo "not measured: y"; (exit 3)' > /dev/null; grep -qx 'not ok c' "$tap" )
+expect 0 "a check not measured after a click not made is red" miss_unmeasured
+# shellcheck disable=SC2329 # called by the script's own functions
+fixture_clicks() { # <points right of the field's edge that are free, from> <gesture's status>
+  free=$1 ends=$2
+  flog="$scratch/miss-flog"; echo "ready pid=1 field=240,330,520,28" > "$flog"; : > "$scratch/miss-clicked"
+  fixture_under() { [ "$1" -ge $((240 + free)) ]; }
+  window_at() { echo "hyperme (1) layer 25 'Tauri App'"; }
+  posted() { echo "$*" >> "$scratch/miss-clicked"; return "$ends"; }
+  sleep() { :; }
+  until_n() { shift; "$@"; }
+  fx() { :; }
+  gesture=posted
+  eval "$(from_live field_centre)"; eval "$(from_live click_beside)"; eval "$(from_live front)"
+}
+beside_free() ( missed_begin; fixture_clicks 400 0; click_beside "$scratch/beside" 44; [ "$(cat "$scratch/beside")" = yes ] && [ "$(cat "$scratch/miss-clicked")" = "click 644 344" ] && [ ! -s "$missed_clicks" ] )
+expect 0 "a click beside a card is made in the first free part of the field" beside_free
+beside_covered() ( missed_begin; fixture_clicks 900 0; click_beside "$scratch/beside" 44 2> /dev/null; [ "$(cat "$scratch/beside")" != yes ] && [ ! -s "$scratch/miss-clicked" ] && [ -s "$missed_clicks" ] )
+expect 0 "with the whole field covered no click is made, and that is a missed one" beside_covered
+front_beside() ( missed_begin; fixture_clicks 300 0; front > /dev/null 2>&1; [ "$(cat "$scratch/miss-clicked")" = "click 544 344" ] && [ ! -s "$missed_clicks" ] )
+expect 0 "front clicks beside a card that covers the middle of the field" front_beside
+front_covered() ( missed_begin; fixture_clicks 900 0; front > /dev/null 2>&1; [ -s "$missed_clicks" ] )
+expect 0 "front that finds no free part of the field is a missed click" front_covered
+expect 1 "no gesture's skip is only a line in the report" grep -nE 'say .*no click' "$root/scripts/rig-live.sh" "$root/scripts/rig-live-lib.sh"
+# shellcheck disable=SC2016 # the script's own line, written as is
+start_forgets_told() { from_live start_app | grep -qxF '  forget_told_clicks'; }
+expect 0 "a new start of the app forgets the missed clicks already told" start_forgets_told
+
 # The real wrapper, with stand-ins for what it calls: a gesture that failed is still a failure.
 wrapper_status() {
   (
@@ -1135,6 +1191,8 @@ gesture_said() ( # what the helper said about #1221 goes to the report; the call
 expect 0 "#1221: a release the system took late is in the report" gesture_said
 status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
 expect 0 "#1221: a click that was not posted is told to its caller" status_kept
+wrapper_misses() { : > "$scratch/missed.txt"; missed_clicks="$scratch/missed.txt" wrapper_status 2> /dev/null; grep -q '^click 1 2 ended with 4' "$scratch/missed.txt"; }
+expect 0 "a click whose gesture failed is a missed one, whatever its caller does with the status" wrapper_misses
 # shellcheck disable=SC2016 # the script's own words, written as is
 start_click_checked() { [ "$(grep -cxF 'report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"' "$1")" = 1 ]; }
 expect 0 "#1221: how the click in a start ended is a check, reported once" start_click_checked "$root/scripts/rig-live.sh"
@@ -1186,7 +1244,7 @@ menu_keys_files() {
   local d=$1 row='{"depth":2,"id":"row:mail:14","selected":false,"frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
   local task='{"depth":2,"id":"row:task:3","selected":false,"frame":[520,312,400,28]}'
   local drawn='{"depth":2,"id":"row:mail:14","selected":true,"frame":[520,340,400,28]}'
-  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
+  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Remind me later"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
   mkdir -p "$d"
   printf '%s\n%s\n' "$task" "$row" > "$d/opened.jsonl"
   printf '%s\n%s\n%s\n' "$task" "$drawn" "$more" > "$d/selected.jsonl"
@@ -1235,7 +1293,7 @@ menu_keys_status() { # <want status> [fault]
   menu_keys_verdict "$scratch/menu-keys" > "$scratch/menu-keys.out" 2>&1 || got=$?
   [ "$got" = "$1" ]
 }
-expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
+expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
 for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail not_drawn two_drawn drawn_at_open drawn_after_letgo; do
   expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
 done
@@ -1252,6 +1310,25 @@ good_folder() {
   mkdir -p "$d"
   printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
   case "$1" in
+    asks)
+      : > "$d/asked"
+      echo yes > "$d/clicked-1"
+      echo yes > "$d/clicked-2"
+      echo yes > "$d/clicked-3"
+      echo yes > "$d/clicked-back"
+      for n in start:4 unclicked:6 answered:6 next:7 back:7 left:8 after:9; do s5_state 1 1 0,0 "${n#*:}" > "$d/${n%:*}.state"; done
+      : > "$d/told-unclicked.txt"
+      printf '%s\n' '["AskUserQuestion",true,"Your questions have been answered: {\"Which day suits you?\":\"Monday\"}"]' > "$d/told-answered.txt"
+      cp "$d/told-answered.txt" "$d/told-next.txt"
+      cp "$d/told-answered.txt" "$d/told-left.txt"
+      cp "$d/told-answered.txt" "$d/told-after.txt"
+      echo '["mcp__own__look",true,"ran with {}"]' >> "$d/told-after.txt"
+      ;;
+    esc)
+      : > "$d/ran"
+      echo > "$d/why.txt"
+      printf 'keydown code=9\nkeydown code=53\n' > "$d/keys.txt"
+      ;;
     focus)
       for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
       echo yes > "$d/gone"
@@ -1260,6 +1337,55 @@ good_folder() {
     release)
       printf 'keydown code=0\nkeydown code=125\n' > "$d/keys.txt"
       printf '{"id":"click-to-choose","value":"Click to choose"}\n' > "$d/letgo.jsonl"
+      ;;
+    digits)
+      echo yes | tee "$d/started" > "$d/kept"
+      for n in before letter; do echo '"Task 1 Back now Open Today Later Close Click to confirm"' > "$d/$n.txt"; done
+      echo '"Task 1 Back now 1 In 30 minutes 2 In 1 hour Back"' > "$d/opened.txt"
+      echo 'keydown code=19' > "$d/before-keys.txt"
+      printf 'keydown code=0\nkeydown code=19\n' > "$d/letter-keys.txt"
+      : > "$d/opened-keys.txt"
+      : > "$d/taken-keys.txt"
+      echo 3608 > "$d/moved"
+      ;;
+    pick | elsewhere)
+      echo yes | tee "$d/started" "$d/clicked" > "$d/kept"
+      echo '"Task 3 Back now 1 In 30 minutes 2 In 1 hour Back"' > "$d/opened.txt"
+      echo '"Task 4 Back now Open Today Later Close Click to confirm"' > "$d/after.txt"
+      s5_state 1 1 0,0 4 > "$d/before.state"
+      s5_state 1 1 4,0 4 > "$d/after.state"
+      echo 3612 > "$d/moved"
+      ;;
+    undo)
+      echo yes | tee "$d/started" "$d/held" "$d/kept" > "$d/up"
+      echo pasted > "$d/outcome.txt"
+      echo 'keydown code=6' > "$d/after-keys.txt"
+      ;;
+    pointer)
+      echo yes | tee "$d/started" "$d/held" "$d/stopped" "$d/kept" "$d/up" > "$d/left"
+      echo '"Put off to 16:50 Undo Close Click to confirm"' > "$d/on.txt"
+      echo 'keydown code=6' > "$d/on-keys.txt"
+      echo 10 > "$d/still"
+      ;;
+    remind)
+      printf '{"id":"row:task:3"}\n' | tee -a "$d/opened.jsonl" "$d/undone.jsonl" > "$d/restored.jsonl"
+      printf '{"role":"AXMenuItem","title":"In 1 hour · 11:30"}\n' | tee "$d/menu.jsonl" > "$d/menu2.jsonl"
+      printf '{"id":"row:task:3"}\n{"id":"back:task:3","value":"11:30"}\n' > "$d/put.jsonl"
+      printf '{"id":"row:task:3"}\n{"id":"back:task:3","value":"Thu 24, 09:00"}\n' > "$d/thursday.jsonl"
+      printf '{"id":"ask","value":"","focused":true}\n' > "$d/field.jsonl"
+      printf '{"id":"ask","value":"thursday","focused":true}\n' > "$d/typed.jsonl"
+      : > "$d/keys.txt"
+      ;;
+    first | dictation)
+      echo yes > "$d/started"
+      for n in alone keyed after; do
+        echo '"Call 0 in 2 min Join Click to confirm"' > "$d/$n.txt"
+        printf 'keydown code=36\nkeydown code=53\n' > "$d/$n-keys.txt"
+      done
+      echo pasted > "$d/outcome.txt"
+      echo 0 > "$d/early"
+      echo 1 > "$d/joined"
+      : > "$d/taken-keys.txt"
       ;;
     box)
       printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"","focused":true}\n' > "$d/focused.jsonl"
@@ -1338,12 +1464,167 @@ s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
 
+s5_case 0 "507 AC-75: the card's keys answer only after a click, and the letters reach the fixture" asks ask_keys_verdict
+s5_case 3 "507 AC-75: no question card is not measured" asks ask_keys_verdict 'rm asked'
+s5_case 1 "507 AC-34: keys typed into the fixture that answered are red" asks ask_keys_verdict 'cp told-answered.txt told-unclicked.txt'
+s5_case 1 "507 AC-34: a letter the card kept from the fixture is red" asks ask_keys_verdict 's5_state 1 1 0,0 5 > unclicked.state'
+s5_case 1 "507 AC-34: a digit for the card that reached the fixture is red" asks ask_keys_verdict 's5_state 1 1 0,0 7 > answered.state'
+s5_case 1 "507 AC-33: a second digit at once that counted is red" asks ask_keys_verdict "sed 's/Monday/Monday, Friday/' told-next.txt > told-answered.txt"
+s5_case 1 "507 AC-33: a key that answered the next card is red" asks ask_keys_verdict 'cp told-after.txt told-next.txt'
+s5_case 1 "507 AC-75: a click that gave no keyboard is red" asks ask_keys_verdict 'echo no > clicked-2'
+s5_case 1 "507 AC-34: a click back into the fixture that was not made is red" asks ask_keys_verdict 'rm clicked-back'
+s5_case 1 "507 AC-34: a card that kept the keyboard after a real click in the fixture is red" asks ask_keys_verdict 's5_state 1 0 0,0 7 > back.state'
+s5_case 1 "507 AC-75: an A that did not allow is red" asks ask_keys_verdict 'cp told-next.txt told-after.txt'
+s5_case 1 "507 AC-75: a fixture not key after the ask is red" asks ask_keys_verdict 's5_state 1 0 0,0 9 > after.state'
+s5_case 1 "507 AC-34: a card that kept the keyboard after a click elsewhere is red" asks ask_keys_verdict 'cp told-after.txt told-left.txt'
+s5_case 1 "507 AC-34: a letter the card took after a click elsewhere is red" asks ask_keys_verdict 's5_state 1 1 0,0 7 > left.state'
+
+s5_case 0 "507 R-45: one Esc in the fixture and nothing said is ok" esc real_esc_verdict
+s5_case 1 "507 R-45: no Esc in the fixture is red, whatever the check saw" esc real_esc_verdict "echo 'keydown code=9' > keys.txt"
+s5_case 1 "507 AC-46: an Esc the card should have taken is red" esc real_esc_verdict "echo 'keydown code=53' >> keys.txt"
+s5_case 1 "507 R-45: no log of the fixture's keys is red" esc real_esc_verdict 'rm keys.txt'
+s5_case 1 "507 AC-46: what the check said is red" esc real_esc_verdict 'echo "Esc stopped the run" > why.txt'
+s5_case 1 "507 AC-46: a check that did not run is red" esc real_esc_verdict 'rm ran'
+esc_set_up_failed() { # the reason is a folder up, and the check's own folder was never made
+  mkdir -p "$scratch/esc-none" && echo "the driver did not answer" > "$scratch/esc-none/why.txt"
+  real_esc_verdict "$scratch/esc-none/deep_draft_esc_key_stops" | grep -q "the driver did not answer"
+}
+expect 0 "507 AC-46: a set-up that failed says why" esc_set_up_failed
+# With a card that holds no Esc, as in a copy without the keys switch, each check says so and presses none.
+# Not the fifth, deep_ask_during_a_dictation_leaves_its_esc: its Esc is the dictation's, not a card's.
+# esc_not_the_dictations below is its own.
+esc_needs_keys() {
+  local c said
+  for c in deep_draft_esc_key_stops deep_draft_esc_after_a_dictation_leaves_the_run \
+    deep_draft_esc_after_another_card_leaves_the_run deep_ask_esc_key_answers_only_the_ask; do
+    rm -f "$scratch/esc-pressed"
+    said=$(
+      # shellcheck disable=SC2329 # these are called by the check, "$c"
+      {
+        until_n() { shift; "$@"; }
+        deep_running() { :; }
+        deep_run() { :; }
+        ask_up() { :; }
+        record_count() { echo 0; }
+        deep_agent() { echo "$scratch"; }
+        pill_text() { echo "Keys need Accessibility"; }
+        js() { echo false; }
+        real_esc() { : > "$scratch/esc-pressed"; }
+      }
+      "$c"
+    )
+    if [[ "$said" != *"holds no Esc"* ]] || [ -e "$scratch/esc-pressed" ]; then echo "$c: $said"; return 1; fi
+  done
+}
+expect 0 "507 R-45: a copy that holds no keys is red in each check of a real Esc" esc_needs_keys
+# esc_not_the_dictations <y|n>: what the fifth says when everything else went well and the dictation was
+# written (y), as when it ended by itself and no Esc reached it, or was not (n).
+esc_not_the_dictations() {
+  local written=$1
+  # shellcheck disable=SC2329 # these are called by the check
+  {
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    until_fast() { shift; "$@"; }
+    record_count() { echo 0; }
+    newest_done() { echo 1; }
+    newer_done() { [ "$written" = y ]; }
+    deep_agent() { echo "$scratch"; }
+    deep_run_begins() { :; }
+    deep_hold() { :; }
+    dictating() { :; }
+    not_dictating() { :; }
+    ask_gone() { :; }
+    ask_up() { :; }
+    deep_quiet() { return 1; }
+    deep_told() { :; }
+    deep_told_has() { :; }
+    press_pill() { :; }
+    real_esc() { :; }
+    ask_ends() { echo "$1"; }
+  }
+  deep_ask_during_a_dictation_leaves_its_esc
+}
+esc_written() { [ "$(esc_not_the_dictations y)" = "the cancelled dictation was written" ] && [ -z "$(esc_not_the_dictations n)" ]; }
+expect 0 "507 R-31a: a dictation that ended by itself, and not by the Esc, is red" esc_written
+
 s5_case 0 "5.4: a letter reaches the fixture, the panel says Click to choose, a ↓ after it reaches the fixture" release panel_keys_release_verdict
 s5_case 3 "5.4: no panel opened is not measured" release panel_keys_release_verdict 'rm opened.jsonl'
 s5_case 1 "5.4: the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=125' > keys.txt"
 s5_case 1 "5.4: the ↓ after the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=0' > keys.txt"
 s5_case 1 "5.4: no Click to choose after the letter is red" release panel_keys_release_verdict ': > letgo.jsonl'
 s5_case 1 "5.4: no log of the fixture's keys is red" release panel_keys_release_verdict 'rm keys.txt'
+
+s5_case 0 "1291 AC-7: the first keys reach the fixture, and after the pointer ↵ joins" first first_key_verdict
+s5_case 3 "1291 AC-7: an app that did not start is not measured" first first_key_verdict 'rm started'
+s5_case 1 "1291 AC-7: an Esc the alert took is red" first first_key_verdict "echo 'keydown code=36' > alone-keys.txt"
+s5_case 1 "1291 AC-7: an alert the keys put away is red" first first_key_verdict 'echo nothing > alone.txt'
+s5_case 1 "1291 AC-7: an alert with keys after a first key is red" first first_key_verdict 'echo Call 0 > keyed.txt'
+s5_case 1 "1291 AC-7: a meeting joined with nobody there is red" first first_key_verdict 'echo 1 > early'
+s5_case 1 "1291 AC-7: an ↵ that never joins is red" first first_key_verdict 'echo 0 > joined'
+s5_case 1 "1291 AC-7: an ↵ that joins and reaches the fixture is red" first first_key_verdict "echo 'keydown code=36' > taken-keys.txt"
+s5_case 0 "1291 AC-35: the ↵ after a dictation reaches the fixture, and 40 s later joins" dictation enter_after_dictation_verdict
+s5_case 3 "1291 AC-35: an app that did not start is not measured" dictation enter_after_dictation_verdict 'rm started'
+s5_case 1 "1291 AC-35: a dictation only copied is red" dictation enter_after_dictation_verdict 'echo copied > outcome.txt'
+s5_case 1 "1291 AC-35: an ↵ the alert took is red" dictation enter_after_dictation_verdict ': > after-keys.txt'
+s5_case 1 "1291 AC-35: a meeting joined by that ↵ is red" dictation enter_after_dictation_verdict 'echo 1 > early'
+s5_case 1 "1291 AC-35: no alert that takes ↵ later is red" dictation enter_after_dictation_verdict 'rm taken-keys.txt'
+s5_case 0 "1291 AC-20: digits are the alert's only while Later is open" digits later_digits_verdict
+s5_case 3 "1291 AC-20: an app that did not start is not measured" digits later_digits_verdict 'rm started'
+s5_case 1 "1291 AC-20: a digit taken before ⌘K is red" digits later_digits_verdict ': > before-keys.txt'
+s5_case 1 "1291 AC-20: a ⌘K that opens nothing is red" digits later_digits_verdict 'cp letter.txt opened.txt'
+s5_case 1 "1291 AC-20: a ⌘K that reaches the fixture is red" digits later_digits_verdict "echo 'keydown code=40' > opened-keys.txt"
+s5_case 1 "1291 AC-20: a letter the alert took is red" digits later_digits_verdict "echo 'keydown code=19' > letter-keys.txt"
+s5_case 1 "1291 AC-20: a digit taken after the letter is red" digits later_digits_verdict "echo 'keydown code=0' > letter-keys.txt"
+s5_case 1 "1291 AC-20: choices open after the letter are red" digits later_digits_verdict 'cat opened.txt >> letter.txt'
+s5_case 1 "1291 AC-20: a to-do put off after the letter is red" digits later_digits_verdict 'rm kept'
+s5_case 1 "1291 AC-20: the alert's digit in the fixture is red" digits later_digits_verdict "echo 'keydown code=19' > taken-keys.txt"
+s5_case 1 "1291 AC-20: a to-do not put off is red" digits later_digits_verdict 'echo 0 > moved'
+s5_case 1 "1291 AC-20: no log of the fixture's keys is red" digits later_digits_verdict 'rm taken-keys.txt'
+s5_case 0 "1361 AC-4: a pointer holds the Done card, and one that rests does not" pointer done_card_held_verdict
+s5_case 3 "1361 AC-4: an app that did not start is not measured" pointer done_card_held_verdict 'rm started'
+s5_case 1 "1361 AC-4: a card gone under the pointer is red" pointer done_card_held_verdict 'echo nothing > on.txt'
+s5_case 1 "1361 AC-3: a card that never held ⌘Z is red" pointer done_card_held_verdict 'rm held'
+s5_case 1 "1361 AC-4: a line that runs on is red" pointer done_card_held_verdict 'rm stopped'
+s5_case 1 "1361 AC-3: a ⌘Z the card kept after 10 s is red" pointer done_card_held_verdict ': > on-keys.txt'
+s5_case 1 "1361 AC-3: a ⌘Z that undid after 10 s is red" pointer done_card_held_verdict 'rm kept'
+s5_case 1 "1361 AC-4: a card that goes with that ⌘Z is red" pointer done_card_held_verdict 'rm up'
+s5_case 1 "1361 AC-4: a card that never leaves is red" pointer done_card_held_verdict 'rm left'
+s5_case 1 "1361 AC-4a: a card held by a pointer that rests is red" pointer done_card_held_verdict 'echo 30 > still'
+s5_case 1 "1361 AC-4a: no second card is red" pointer done_card_held_verdict 'rm still'
+s5_case 0 "1361 AC-5: ⌘Z after a dictation is the fixture's" undo undo_after_dictation_verdict
+s5_case 3 "1361 AC-5: an app that did not start is not measured" undo undo_after_dictation_verdict 'rm started'
+s5_case 1 "1361 AC-5: a card that never held ⌘Z is red" undo undo_after_dictation_verdict 'rm held'
+s5_case 1 "1361 AC-5: a dictation only copied is red" undo undo_after_dictation_verdict 'echo copied > outcome.txt'
+s5_case 1 "1361 AC-5: a card that still shows ⌘Z is red" undo undo_after_dictation_verdict 'echo yes > shown'
+s5_case 1 "1361 AC-5: a ⌘Z the card took is red" undo undo_after_dictation_verdict ': > after-keys.txt'
+s5_case 1 "1361 AC-5: a put-off undone is red" undo undo_after_dictation_verdict 'rm kept'
+s5_case 1 "1361 AC-5: a card gone is red" undo undo_after_dictation_verdict 'rm up'
+s5_case 0 "1291 AC-20: a click on a choice puts the to-do off" pick later_pick_verdict
+s5_case 3 "1291 AC-20: a click on a choice in an app that did not start is not measured" pick later_pick_verdict 'rm started'
+s5_case 1 "1291 AC-20: a click on choices that never opened is red" pick later_pick_verdict 'cp after.txt opened.txt'
+s5_case 1 "1291 AC-20: a click that puts nothing off is red" pick later_pick_verdict 'rm moved'
+s5_case 1 "1291 AC-20: a click on a choice that takes the focus is red" pick later_pick_verdict 's5_state 0 0 4,0 4 > after.state'
+s5_case 0 "1291 AC-20: a click elsewhere closes the choices and reaches the fixture" elsewhere later_elsewhere_verdict
+s5_case 3 "1291 AC-20: a click elsewhere in an app that did not start is not measured" elsewhere later_elsewhere_verdict 'rm started'
+s5_case 1 "1291 AC-20: choices that never opened before the click elsewhere are red" elsewhere later_elsewhere_verdict 'cp after.txt opened.txt'
+s5_case 1 "1291 AC-20: a click elsewhere that was not made is red" elsewhere later_elsewhere_verdict 'rm clicked'
+s5_case 1 "1291 AC-20: choices open after the click elsewhere are red" elsewhere later_elsewhere_verdict 'cat opened.txt >> after.txt'
+s5_case 1 "1291 AC-20: an alert that keeps its keys after the click elsewhere is red" elsewhere later_elsewhere_verdict 'echo Task 4 > after.txt'
+s5_case 1 "1291 AC-20: a to-do put off by the click elsewhere is red" elsewhere later_elsewhere_verdict 'rm kept'
+s5_case 1 "1291 AC-20: a click that does not reach the fixture is red" elsewhere later_elsewhere_verdict 'cp before.state after.state'
+s5_case 1 "1291 AC-20: a caret already away from the start proves nothing" elsewhere later_elsewhere_verdict 'cp after.state before.state'
+s5_case 0 "1291: ⇧↵ 2 and ⇧↵ 6 thursday ↵ put a to-do off, ⌘Z brings it back, none in the fixture" remind panel_remind_keys_verdict
+s5_case 3 "1291: no panel opened is not measured" remind panel_remind_keys_verdict 'rm opened.jsonl'
+s5_case 1 "1291: no choices after ⇧↵ is red" remind panel_remind_keys_verdict ': > menu2.jsonl'
+s5_case 1 "1291: a to-do 2 did not put off is red" remind panel_remind_keys_verdict 'cp undone.jsonl put.jsonl'
+s5_case 1 "1291: a to-do in neither list after ⌘Z is red" remind panel_remind_keys_verdict ': > undone.jsonl'
+s5_case 1 "1291: a to-do ⌘Z left put off is red" remind panel_remind_keys_verdict 'cp thursday.jsonl restored.jsonl'
+s5_case 1 "1291: a field without the cursor is red" remind panel_remind_keys_verdict 'sed -i.bak s/true/false/ field.jsonl'
+s5_case 1 "1291: a day that landed elsewhere is red" remind panel_remind_keys_verdict 'cp field.jsonl typed.jsonl'
+s5_case 1 "1291: a day ↵ did not take is red" remind panel_remind_keys_verdict 'cp undone.jsonl thursday.jsonl'
+s5_case 1 "1291: a digit that reached the fixture is red" remind panel_remind_keys_verdict "echo 'keydown code=19' > keys.txt"
+s5_case 1 "1291: no log of the fixture's keys is red" remind panel_remind_keys_verdict 'rm keys.txt'
 
 s5_case 0 "AC-10: the box takes the cursor, keeps its text through ⌘2, Tab and ⌘4, and lets go on Esc" box panel_ask_box_cursor_verdict
 s5_case 3 "AC-10: no panel opened is not measured" box panel_ask_box_cursor_verdict 'rm opened.jsonl'
@@ -1794,6 +2075,14 @@ verdict_for() {
     closing_keys_lose_no_click) echo key_filter_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
+    first_key_goes_to_the_app) echo first_key_verdict ;;
+    enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
+    digits_reach_the_app) echo later_digits_verdict ;;
+    click_on_a_choice_puts_off) echo later_pick_verdict ;;
+    click_elsewhere_closes_the_choices) echo later_elsewhere_verdict ;;
+    pointer_holds_the_done_card) echo done_card_held_verdict ;;
+    undo_key_after_a_dictation_goes_to_the_app) echo undo_after_dictation_verdict ;;
+    panel_remind_keys) echo panel_remind_keys_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
     panel_shortcut_is_held) echo panel_shortcut_held_verdict ;;
@@ -1806,6 +2095,8 @@ verdict_for() {
     busy_app_gets_the_dictation) echo busy_app_paste_verdict ;;
     a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
+    ask_card_keys) echo ask_keys_verdict ;;
+    deep_draft_esc_* | deep_ask_esc_* | deep_ask_during_a_dictation_leaves_its_esc) echo real_esc_verdict ;;
     ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;
@@ -2327,7 +2618,9 @@ reset_case() { # <want status> <mode>
   rm -rf "$d"
   mkdir -p "$d"
   echo below > "$d/before.txt"
-  case "$2" in early) at=1000100 ;; above) echo above > "$d/before.txt" ;; esac
+  # The glide's last step is seen in frame 11 (183.7 ms); without frames 7 to 10, Hyper is seen on
+  # its way at 100.2 ms and then at rest.
+  case "$2" in early) at=1000100 ;; gapearly) at=1000060 ;; gap) at=1000150 ;; above) echo above > "$d/before.txt" ;; esac
   [ "$2" = nofolder ] && rm -rf "$d"
   if [ -d "$d" ]; then
     awk -v mode="$2" -v at="$at" 'BEGIN {
@@ -2335,6 +2628,7 @@ reset_case() { # <want status> <mode>
       if (mode != "noclock") print "# clock 1000000"
       print "# usable 0 33 1512 884"
       for (i = 0; i < 60; i++) {
+        if (mode ~ /^gap/ && i >= 7 && i <= 10) continue
         t = i * 16.7
         hy = (mode == "still" || i >= 11) ? 800 : 100 + 70 * i
         if (mode == "still") hy = 100
@@ -2357,12 +2651,49 @@ expect 0 "AC-6a: placed once, after the glide, and inside the usable area from t
 expect 0 "AC-6a: no place after the glide (today's app), the panel left past the bottom, is red" reset_case 1 none
 expect 0 "AC-6a: placed twice after one glide is red" reset_case 1 twice
 expect 0 "AC-6a: placed before the glide ended is red" reset_case 1 early
+expect 0 "#1604: placed after the glide, with frames missing before its end, is green" reset_case 0 gapgood
+expect 0 "#1604: placed where frames are missing, so before or after the glide's end, is not measured" reset_case 3 gap
+expect 0 "#1604: placed while a later frame still shows Hyper on its way is red, frames missing or not" reset_case 1 gapearly
 expect 0 "AC-6a: placed once but still outside the usable area is red" reset_case 1 outside
 expect 0 "AC-6a: an unreadable log is red" reset_case 1 unread
 expect 0 "AC-6a: frames without the sampler's clock are not measured" reset_case 3 noclock
 expect 0 "AC-6a: Hyper that never glided is not measured" reset_case 3 still
 expect 0 "AC-6a: a panel that lay above Hyper before it had nothing to hop: not measured" reset_case 3 above
 expect 0 "AC-6a: no folder (no panel opened) is not measured" reset_case 3 nofolder
+# Whether the scene makes another round: only for frames the Mac did not draw as the glide ended. A
+# Reset position that did nothing, or a click that opened no panel, stays not measured.
+reset_round() { # <mode, already made by reset_case>
+  local why got=0
+  why=$(reset_verdict "$scratch/reset-$1") || got=$?
+  reset_again "$got" "$why"
+}
+expect 0 "#1604: no frame as the glide ended makes another round" reset_round gap
+for mode in good early still above noclock nofolder; do
+  expect 1 "#1604: no other round after the case '$mode'" reset_round "$mode"
+done
+# The scene's own lines after a round, run on the cases above: how many rounds it makes.
+# shellcheck disable=SC2016 # the scene's own text, and a line for the file
+sed -n '/d="\$panel6\/reset"$/,/d="\$panel6\/fade"$/p' "$root/scripts/rig-live.sh" > "$scratch/reset-scene.sh"
+{
+  grep -x '    for round in 1 2 3; do' "$scratch/reset-scene.sh"
+  # shellcheck disable=SC2016 # as above
+  echo '      rounds=$round'
+  sed -n '/^      got=0$/,/^    done$/p' "$scratch/reset-scene.sh"
+} > "$scratch/reset-loop.sh"
+reset_rounds() { # <want rounds> <mode, already made by reset_case>
+  # shellcheck disable=SC2034,SC2329 # both used by the lines read from the scene
+  (
+    d="$scratch/reset-$2" rounds=0
+    say() { :; }
+    # shellcheck source=/dev/null
+    . "$scratch/reset-loop.sh"
+    [ "$rounds" = "$1" ]
+  )
+}
+expect 0 "#1604: a green Reset position is made once" reset_rounds 1 good
+expect 0 "#1604: a red one is made once, and stays red" reset_rounds 1 early
+expect 0 "#1604: one that did nothing is made once" reset_rounds 1 still
+expect 0 "#1604: one with no frame as the glide ended is made three times at most" reset_rounds 3 gap
 
 # R-8 (5.2): the idle close waits for the pointer resting on the panel and for a drag, and counts
 # from the drop. <folder>: opened.jsonl (the panel opened), rest-open (still open after the pointer

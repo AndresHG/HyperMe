@@ -99,7 +99,7 @@ Queries that matter:
   blockers of `blocker`. If it reaches `blocked`, the insert is refused and the path is returned
   for the message.
 - **Undo (R-3).** The done card holds the new task's id; ⌘Z deletes it and its links in one
-  transaction. After 5 seconds the card goes and the id is forgotten.
+  transaction. After 10 seconds the card goes and the id is forgotten.
 
 Day and due are stored as local civil dates, not instants, because "Friday" means Friday
 wherever the Mac is. Due times are local too; a nudge is computed from them with the zone at

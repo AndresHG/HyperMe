@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "tab": 0,
+  "date": "Thursday 17 December",
+  "tabs": [
+    {"id": "tab:todo", "title": "To do", "count": 1},
+    {"id": "tab:chat", "title": "Chat", "count": null},
+    {"id": "tab:dictations", "title": "Dictations", "count": null}
+  ],
+  "rows": [
+    {"id": "task:12", "kind": "task", "icon": "you", "title": "Send the invoice", "sender": null, "note": null, "soon": null, "warn": false, "actions": ["done", "remind"], "done": false, "back": null},
+    {"id": "task:21", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "due 16:00", "soon": null, "warn": true, "actions": ["done"], "done": false, "back": "15:30"},
+    {"id": "task:22", "kind": "task", "icon": "you", "title": "Water the plants", "sender": null, "note": null, "soon": null, "warn": false, "actions": ["done"], "done": false, "back": "Thu 24, 09:00"}
+  ],
+  "more": null,
+  "done_line": null,
+  "selected": "task:21",
+  "offer": null,
+  "menu": null,
+  "remind": {"row_id": "task:21", "bring_back": true, "choices": [{"key": 1, "label": "In 30 minutes", "at": "11:00"}, {"key": 2, "label": "In 1 hour", "at": "11:30"}, {"key": 3, "label": "In 3 hours", "at": "13:30"}, {"key": 4, "label": "Tomorrow", "at": "Fri 18, 09:00"}, {"key": 5, "label": "Monday", "at": "Mon 21, 09:00"}]},
+  "pick": "task:21",
+  "held": true,
+  "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
+  "note": null,
+  "retry": false,
+  "info": null,
+  "chat": null,
+  "ask": {"placeholder": "Thursday at 5, in 2 days", "text": "", "caret": 0, "phase": "idle", "line": "When to remind you of Call the bank", "rev": 0, "seen": 0}
+}

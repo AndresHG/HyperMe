@@ -37,7 +37,7 @@
     loading: boolean;
     pick: (item: GridItem, day: string) => void;
     open: (item: GridItem, day: string) => void;
-    act: (id: number, action: TaskAction, value?: string) => void;
+    act: (id: number, action: TaskAction, value?: string) => Promise<string>;
     shift: (n: number) => void;
     reveal: (item: GridItem) => void;
     /** Shows `day` in Day view. */

@@ -192,6 +192,14 @@
       ],
       speech: ['Speechmatics'], cleanup: ['Groq', 'Llama 3.3'], outcome: 'pasted',
     },
+    // Specs/1291-alerts, R-20: "Remind me later" at the checks' fixed time, Friday 9:30.
+    tasks_remind_choices: [
+      { key: 1, label: 'In 30 minutes', at: '10:00' },
+      { key: 2, label: 'In 1 hour', at: '10:30' },
+      { key: 3, label: 'In 3 hours', at: '12:30' },
+      { key: 4, label: 'Tomorrow', at: 'Sat 28, 09:00' },
+      { key: 5, label: 'Monday', at: 'Mon 30, 09:00' },
+    ],
     home_today: {
       lines: [
         // #1029: a mail task (sender, then subject, Reply and Draft), a GitHub and a Linear
@@ -313,6 +321,8 @@
   window.__mockCalls = [];
   // Every command with its arguments, for checks that look at what a page saved.
   window.__mockInvokes = [];
+  // Every event the page sent, for checks that look at what it told the app.
+  window.__mockEmitted = [];
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args) => {
@@ -350,6 +360,7 @@
         listeners.set(args.event, [...(listeners.get(args.event) || []), args.handler]);
         return args.handler;
       }
+      if (cmd === 'plugin:event|emit') window.__mockEmitted.push({ event: args.event, payload: args.payload });
       if (cmd.startsWith('plugin:event|')) return null;
       return window.__TAURI__.core.invoke(cmd, args);
     },

@@ -551,7 +551,7 @@ its answers.
 - R-31. A card that rose on its own and was not answered shall shrink back into the bubble (beside
   the native bubble, slide back into its side) as its ring, and its item stays in the sheet (UX.md,
   "Alerts").
-  *Note (slice 5):* "answered" includes Later and ✕. A connector's "Needs your OK" leaves no
+  *Note (slice 5):* "answered" includes Close (Later until 25 December 2026, #1291) and ✕. A connector's "Needs your OK" leaves no
   mark of its own (its item already waits in Waiting), and the alert that a job failed twice
   leaves none (it has no item in the sheet; Settings shows it).
 - R-53. While the sheet is open, a card that would rise on its own (R-30) shall not show: it rings

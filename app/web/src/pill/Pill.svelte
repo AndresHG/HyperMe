@@ -3,7 +3,7 @@
   // each state as the `pill` event and sizes the panel; this page draws it. Nothing runs while
   // the pill is hidden or at rest.
   import { onMount, type Component } from 'svelte';
-  import { commands, on, type Card, type PillView } from '../lib/ipc';
+  import { commands, on, type Card, type Payload, type PillView } from '../lib/ipc';
   import CardView from './Card.svelte';
   import { Voice, type Motion } from './voice';
 
@@ -12,6 +12,8 @@
   let card = $state<Card | null>(null);
   // Card keys: whether the card on screen answers to its keys, or to a click only.
   let keys = $state<string | null>(null);
+  // The time the card on screen has left, from Rust (issue 1361).
+  let time = $state<Payload<'card-time'> | null>(null);
   let canvas: HTMLCanvasElement;
   let voice: Voice;
   // The quick sheet (spec 391): its code loads when it first opens, not at rest (R-34); each
@@ -86,8 +88,11 @@
 
   function showCard(view: Card) {
     // Spec 382 R-29 (review of PR 437): the similar issues filling in update the same command
-    // card, whose keys Rust still holds and sends no new event for, so they stay shown.
-    const same = card?.kind === 'command' && view.kind === 'command' && card.serial === view.serial;
+    // card, whose keys Rust still holds and sends no new event for, so they stay shown. So with an
+    // alert whose words change (spec 1291); a new one's event comes right after it.
+    const same =
+      (card?.kind === 'command' && view.kind === 'command' && card.serial === view.serial) ||
+      (card?.kind === 'alert' && view.kind === 'alert');
     const wasDraft = card?.kind === 'command' && card.sheet_frame;
     const held = keys;
     hide();
@@ -129,6 +134,7 @@
         showCard(view);
       }),
       on('card-keys', (state) => (keys = state)),
+      on('card-time', (left) => (time = left)),
       on('level', (level) => voice.level(level ?? 0)),
     ])
       .then(() => commands.pillView())
@@ -150,7 +156,7 @@
   <button class="hf cancel" aria-label="Cancel dictation" title="Cancel (Esc)" onclick={(e) => handsFree(e, false)}>✕</button>
   <button class="hf stop" aria-label="Done, paste" title="Done, paste" onclick={(e) => handsFree(e, true)}>✓</button>
 </div>
-<CardView {card} {keys} />
+<CardView {card} {keys} {time} />
 {#if kind === 'sheet' && Sheet}
   {#key opening}<Sheet {keys} {ask} onclose={closeSheet} />{/key}
 {/if}

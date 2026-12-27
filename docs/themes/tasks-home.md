@@ -72,22 +72,31 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   Linear") and the marks as proposed, "Sí, así vale" (20 December 2026, through the coordinator).
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
   [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, and the
-  first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run; the
-  rules and storage of Remind me later (3a) are built too, with nothing on screen that uses them yet;
+  first part of slice 2, syncs beside the scheduler's loop, are built and wait for their Mac run;
+  Remind me later is built in Home, the quick panel (3a, 3b) and on the alert itself (slice 4), not yet run
+  on a Mac, and the voice is not;
   so are the reading, storage and rules of Google's reminders (6a), whose card is still to do; the rest
   is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
   - a to-do with a time alerts 10 minutes before, and again at its time if the first got no answer;
-  - Later opens the times to put it off, and Esc closes that alert;
+  - Later (⌘K) opens the times to put it off, in the alert, and Esc closes that alert;
   - meetings alert when Google Calendar's reminders say, and 2 minutes before;
   - what came due with the Mac closed comes together on return;
   - in a call to-dos wait and meetings do not;
   - "for Thursday", with no hour, alerts at 9:00.
 
   What one alert shows, who may speak and each moment's 60 seconds are rules in
-  `crates/hyperme-core/src/alerts/view.rs`; the app does not use them yet.
+  `crates/hyperme-core/src/alerts/` (`view.rs`, `speaker.rs`, `words.rs`). The app follows them in one
+  place, `keep_the_alert`: anything that may change what is up calls `tasks::alerts_changed()` and
+  decides nothing itself. What came with the lid shut, during a dictation or with nobody there waits,
+  and speaks when it can.
+  An edit's text left alone for 2 minutes gives its place to the alert, a Draft only to a meeting that is
+  about to start, and both come back as they were. The morning card is the alert of the to-dos on it.
 
-  Put-off to-dos sit below the active ones with a small separation and no sections. An alert is
+  Put-off to-dos sit below the active ones with a small separation and no sections. What a row can do
+  to its reminder is in one place, `app/src-tauri/src/tasks/put_off.rs`, which Home's `tasks_act` and the
+  quick panel both call, and an alert's Later for all its to-dos at once; each of its changes keeps what
+  undoes it, for ⌘Z. An alert is
   always Hyper's own, never a macOS notification. How it looks and moves is
   [spec 1276](../../specs/1276-hyper-moves/spec.md). Taken in the spec and not named in the
   question he answered, so his to overrule: no sound, declined events stay silent, "Remind me

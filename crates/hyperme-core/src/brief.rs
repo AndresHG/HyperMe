@@ -73,6 +73,8 @@ pub struct Sources {
     pub mail: Option<MailSource>,
     /// The mail pull is off because a tool is switched Off in Settings (issue #745).
     pub mail_off: bool,
+    /// The to-dos the card is the alert of: it lists them first (specs/1291-alerts, R-12).
+    pub alerting: Vec<TaskId>,
 }
 
 /// The mail part's input (spec 381 R-7): the threads waiting, already in
@@ -272,6 +274,7 @@ pub fn morning(snapshot: &[Task], now: &Now, sources: &Sources) -> MorningCard {
         }
         None => MORNING_TOP,
     };
+    top.sort_by_key(|l| !sources.alerting.contains(&l.id));
     let more = top.len().saturating_sub(cap);
     top.truncate(cap);
     let meetings = match &sources.meetings {

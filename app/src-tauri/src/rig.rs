@@ -728,7 +728,7 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 ///   many milliseconds ahead of the real one, as a Mac that slept sees it on waking, while the
 ///   timers' own clock does not move; 0 sets it back. 200, `{"ahead": <ms>}`; 400 when `<ms>` is
 ///   not a whole number of milliseconds up to a day.
-/// - `POST /rig/clock/<ms>` and `POST /rig/task-store-fault/<on|off>` (spec 1291): [`clock::request`].
+/// - `POST /rig/clock/<ms>` and the other routes of spec 1291: [`clock::request`].
 /// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row
 ///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
 ///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id

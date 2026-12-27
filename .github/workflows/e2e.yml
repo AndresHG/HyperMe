@@ -10,12 +10,12 @@ name: End to end
 #     without it; a scripted dictation reaches History. Speech and cleanup are loopback stand-ins,
 #     the Keychain is in memory, and the folders are the scenario's own (spec 671, R-27).
 #
-# Two jobs, each with a Mac of its own, build the same and run one half of the tests each (issue
-# 1496); scripts/rig-e2e-lib.sh says which half a test is in (tests_of).
+# Three jobs, each with a Mac of its own, build the same and run one part of the tests each (issue
+# 1496); scripts/rig-e2e-lib.sh says which part ("half") a test is in (tests_of).
 #
 # A workflow of its own: ci.yml has one writer in this version (T-2). Its reports go to the
-# artifacts `rig-reports-e2e-1of2` and `rig-reports-e2e-2of2` in the ledger's format (tests named
-# `e2e::<test>`), which reads one without the other as a failed run;
+# artifacts `rig-reports-e2e-1of3` to `rig-reports-e2e-3of3` in the ledger's format (tests named
+# `e2e::<test>`), which reads a run with one missing as failed;
 # `scripts/rig-ledger.sh --from-ci` reads ci.yml's runs only, so until ci.yml calls this file
 # (`workflow_call`) the ledger reads it by hand.
 #
@@ -52,6 +52,8 @@ on:
       - "rig/google/**"
       # Spec 1049 slice 3: the stand-in GitHub server's seed for the panel's starts.
       - "rig/github/**"
+      # Spec 507 slice 8: the red team's mails, project and calls.
+      - "rig/deep/**"
       - ".github/workflows/e2e.yml"
   push:
     branches: [master]
@@ -73,21 +75,21 @@ env:
 
 jobs:
   e2e:
-    name: End to end, half ${{ matrix.half }} of 2 (macos-26)
+    name: End to end, part ${{ matrix.half }} of 3 (macos-26)
     if: github.event.pull_request.draft != true
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): the embedded driver
     # answers, and a binary started from the job's shell has the runner's grants.
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
-      # A red or lost half says nothing about the other, which runs to its end.
+      # A red or lost part says nothing about the others, which run to their end.
       fail-fast: false
       matrix:
         # The halves of scripts/rig-e2e-lib.sh, held to it by scripts/ci-wiring.sh.
-        half: [1, 2]
+        half: [1, 2, 3]
     env:
       HALF: ${{ matrix.half }}
-      REPORTS: e2e-${{ matrix.half }}of2
+      REPORTS: e2e-${{ matrix.half }}of3
     defaults:
       run:
         shell: bash
@@ -122,6 +124,10 @@ jobs:
           app/web/node_modules/.bin/tauri signer generate --ci --password "" -w "$RUNNER_TEMP/rig-update.key" > /dev/null
           TAURI_CONFIG="$(jq --rawfile key "$RUNNER_TEMP/rig-update.key.pub" '.plugins.updater.pubkey = ($key | gsub("\\s"; ""))' app/src-tauri/rig/tauri.rig.json)" \
             cargo build -p hyperme-app --features rig,custom-protocol --locked
+          # Spec 507 slice 5: the stand-in for Claude Code, and the contract check that lets the app
+          # run it.
+          cargo build -p hyperme-standin --features contract --bin fake_agent \
+            --example agent_contract --locked
           echo "Rig build with the driver: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Spec 1049, slice 1: the end to end checks of the native quick panel read it through
@@ -186,7 +192,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-evidence-${{ matrix.half }}of2
+          name: e2e-evidence-${{ matrix.half }}of3
           path: |
             ${{ runner.temp }}/e2e/*.tap
             ${{ runner.temp }}/e2e/*.json
@@ -212,8 +218,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rig-reports-e2e-${{ matrix.half }}of2
-          path: target/rig-reports/e2e-${{ matrix.half }}of2
+          name: rig-reports-e2e-${{ matrix.half }}of3
+          path: target/rig-reports/e2e-${{ matrix.half }}of3
           retention-days: 14
           if-no-files-found: error
           overwrite: true
