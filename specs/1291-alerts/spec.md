@@ -109,7 +109,8 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
   them start together, and in any other case, ↵ shall be Open Today, where each meeting has its own Join.
 - R-9. Each moment has 60 seconds on screen with someone there, which add up when the alert is cut short and comes back. When they are used, the moment shall be let go and leave its mark; the alert goes with the last of them. An alert cut
   short lets nothing go before that. One exception: opening Today, or To do in the quick panel, while an alert is up, or while only a call holds it,
-  lets go what it showed or would show, since the user is looking at it. Whenever what ↵ would do changes, the keys are held anew, as on a new alert, so
+  lets go what it showed or would show, since the user is looking at it. That is only what was up, or waited behind that call, when the user asked for Today,
+  whichever way they did: an alert that rises after the press, while Today is still opening, stays as any other (coordinator, 27 December 2026). Whenever what ↵ would do changes, the keys are held anew, as on a new alert, so
   a press, or a second one, meant for what was there before does not act.
 - R-10. The words: a meeting comes first, the one ↵ joins or else the next to start, and the rest under "Also"; to-dos alone read as in section 3. "While you were away" is the title of several to-dos that waited for a return. No alert shall make a sound, take the
   focus, or be a macOS notification.

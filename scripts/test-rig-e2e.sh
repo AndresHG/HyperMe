@@ -645,11 +645,11 @@ verdict_is 1 "#1361: a done card with no line is red" done_card yes false yes ye
 verdict_is 1 "#1361: a done card that never leaves is red" done_card yes true yes no "" open
 verdict_is 1 "#1361: no done card is red (nothing measured)" done_card no "" no no "" ""
 after_dictation() { setup s3 > /dev/null && after_dictation_verdict "$@"; }
-verdict_is 0 "#1361: a card that starts again after a dictation, its keys gone and Undo working, is green" after_dictation true yes yes false true undone
-verdict_is 1 "#1361: a card that never showed its keys is red (nothing measured)" after_dictation false yes yes false true undone
-verdict_is 1 "#1361: a line that ran on during the dictation is red" after_dictation true no yes false true undone
-verdict_is 1 "#1361: a card gone too soon after the dictation is red" after_dictation true yes no "" "" "done"
-verdict_is 1 "#1361: keys taken again after the dictation are red" after_dictation true yes yes true true undone
+verdict_is 0 "#1361: a card that starts again after a dictation, Undo working, is green" after_dictation yes yes true undone
+verdict_is 1 "#1361: a line that ran on during the dictation is red" after_dictation no yes true undone
+verdict_is 1 "#1361: a card gone too soon after the dictation is red" after_dictation yes no "" "done"
+verdict_is 1 "#1361: no Undo after the dictation is red" after_dictation yes yes false "done"
+verdict_is 1 "#1361: an Undo that undid nothing is red" after_dictation yes yes true "done"
 undo_late() { setup s3 > /dev/null && undo_late_verdict "$@"; }
 verdict_is 0 "#1361: Undo pressed at 7 s that took the task away is green" undo_late true undone dropped
 verdict_is 1 "#1361: no Undo at 7 s is red" undo_late false "done" open
@@ -1674,8 +1674,8 @@ else
   fail "rig/awaiting-checks.txt reads, and its e2e names are listed tests ($(tr '\n' ' ' < "$scratch/names.out"))"
 fi
 
-# Issue 1496: the run in two halves, one hosted Mac each. halves_of <list> <case body>: that list's
-# two halves with those cases in front of the starts' own table, or `refused`.
+# Issue 1496: the run in three parts, one hosted Mac each. halves_of <list> <case body>: that list's
+# parts with those cases in front of the starts' own table, or `refused`.
 halves_of() {
   (
     setup halves > /dev/null
@@ -1687,7 +1687,7 @@ halves_of() {
 }
 listed=$(setup list > /dev/null && echo "$tests")
 both=$(halves_of "" "")
-if [ "$(echo "$both" | grep -c .)" = 2 ] \
+if [ "$(echo "$both" | grep -c .)" = 3 ] \
   && [ "$(echo "$both" | tr ' ' '\n' | sort)" = "$(echo "$listed" | tr ' ' '\n' | sort -u)" ]; then
   pass "1496 AC-1: every listed test is in exactly one half"
 else
@@ -1698,21 +1698,21 @@ if [ "$(halves_of "a_new_test home_opens_once" 'a_new_test) echo brand-new ;;' |
 else
   fail "1496 AC-1: a new start that is in no half is red"
 fi
-if (setup halves > /dev/null; tests_of 3 || tests_of "") > /dev/null 2>&1; then
+if (setup halves > /dev/null; tests_of 4 || tests_of "") > /dev/null 2>&1; then
   fail "1496 AC-1: a half that does not exist lists no test"
 else
   pass "1496 AC-1: a half that does not exist lists no test"
 fi
 # A test with no start of its own runs in the start before it, so it goes where that start goes.
-got=$(halves_of "home_opens_once first_loose esc_ends_a_stalled_dictation second_loose" 'first_loose | second_loose) echo "" ;;' | command paste -sd '|' -)
-if [ "$got" = "home_opens_once first_loose|esc_ends_a_stalled_dictation second_loose" ]; then
+got=$(halves_of "home_opens_once first_loose esc_ends_a_stalled_dictation second_loose panel_holds_cards third_loose" 'first_loose | second_loose | third_loose) echo "" ;;' | command paste -sd '|' -)
+if [ "$got" = "home_opens_once first_loose|esc_ends_a_stalled_dictation second_loose|panel_holds_cards third_loose" ]; then
   pass "1496 AC-2: a test with no start of its own stays with the start before it"
 else
   fail "1496 AC-2: a test with no start of its own stays with the start before it (got: $got)"
 fi
 # The line scripts/rig-e2e.sh writes in a half's report, which the ledger reads (rig-ledger.sh).
 # shellcheck disable=SC2016 # the line of the script, as it is written there
-if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 2" ] \
+if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 3" ] \
   && grep -qxF 'if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi' "$root/scripts/rig-e2e.sh"; then
   pass "1496 AC-3: a half's report says which part of the run it is"
 else
@@ -1720,8 +1720,9 @@ else
 fi
 # What the end of a whole run checks of every start, each half checks of its own.
 ends=$(echo "$both" | grep -oE '[a-z_]*saw_nothing_forbidden' | command paste -sd ' ' -)
-if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden" ] \
-  && [[ $(echo "$both" | head -1) == *" the_first_half_saw_nothing_forbidden" ]]; then
+if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden" ] \
+  && [[ $(echo "$both" | head -1) == *" the_first_half_saw_nothing_forbidden" ]] \
+  && [[ $(echo "$both" | tail -1) == *" the_alerts_part_saw_nothing_forbidden" ]]; then
   pass "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets"
 else
   fail "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets (got: $ends)"

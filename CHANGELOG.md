@@ -31,8 +31,8 @@ All notable changes to HyperMe are recorded here. The format follows
   back; then only the mark on Hyper stays. A to-do you finish, drop or move takes its alert with it
   (#1291).
 - **Later** on an alert now asks when: in 30 minutes, 1 hour or 3 hours, tomorrow, Monday, or a day and
-  time you pick. **Remind me later** offers the same for a to-do in Today and in the quick panel, where it
-  takes the place of Tomorrow (#1291).
+  time you pick. **Remind me later** offers the same for a to-do in Today, where it takes the place of
+  Tomorrow, and in the quick panel (#1291).
 - The card that says what Hyper did, with Undo, stays for 10 seconds, and longer while the pointer is on
   it (#1361).
 - If the Mac was asleep when a meeting was about to start, its alert now comes when the Mac wakes,
