@@ -8,8 +8,8 @@ use std::sync::Mutex;
 
 use hyperme_core::agent::access::READ_LIMIT;
 use hyperme_core::agent::calendar::{Account, Calendar, Seen};
-use hyperme_core::agent::label::{Label, Used};
-use hyperme_core::agent::request::{Reply, Request, UNANSWERED, work_it_out};
+use hyperme_core::agent::label::{Label, Mark, Used};
+use hyperme_core::agent::request::{MORE_THAN_ONE, Reply, Request, UNANSWERED, work_it_out};
 use hyperme_core::chat::{AnswerEvent, AnswerModel, Earlier, Message};
 use hyperme_core::commands::stages::Context;
 use hyperme_core::commands::tools::Tool;
@@ -357,10 +357,89 @@ async fn what_cannot_be_noted_is_not_read() {
     assert!(!model.sent()[1].contains("Lunch with"));
 }
 
-/// R-14: an account that cannot be read is named in the answer by HyperMe, whatever the model
-/// says, and its name never goes to the model; a list seen in part says so too.
+/// R-19 (the pass on slice 6's design): with two accounts, the words of a second look could carry
+/// what one holds to the other. Until they are checked, nothing is asked of a model or a calendar,
+/// and the reason is said.
 #[tokio::test]
-async fn a_failed_account_and_a_partial_list_are_said() {
+async fn two_accounts_are_not_looked_at_yet() {
+    let lunch = || PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-03-02")]]);
+    let model = Scripted::new(vec![last_time(), say("In March [e1].")]);
+    let accounts = vec![
+        account("personal", Some(lunch())),
+        account("studio", Some(lunch())),
+    ];
+    let went = go(&model, accounts, ASKED, &[], true).await;
+    let Reply::Failed(error) = &went.reply else {
+        panic!("{:?}", went.reply)
+    };
+    assert_eq!(error.message, MORE_THAN_ONE);
+    assert!(model.sent().is_empty() && went.kept.is_empty() && went.steps.is_empty());
+    for account in &went.accounts {
+        assert!(account.caller.as_ref().unwrap().calls().is_empty());
+    }
+}
+
+/// R-19, R-22 (review of slice 6's design): a chat goes on only while every account it read is
+/// among those in use, so what one held never reaches another turned on after it. A new chat has
+/// read none; one whose accounts are not known does not go on.
+#[test]
+fn a_chat_does_not_go_on_with_another_account() {
+    let mark = |sources: Option<&[&str]>| Mark {
+        agent: true,
+        label: Label::Private,
+        sources: sources.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
+    };
+    type Row = (
+        Option<&'static [&'static str]>,
+        &'static [&'static str],
+        bool,
+    );
+    let rows: [Row; 6] = [
+        (Some(&[]), &["google:studio"], true),
+        (Some(&["google:studio"]), &["google:studio"], true),
+        (Some(&["google:personal"]), &["google:studio"], false),
+        (
+            Some(&["google:studio", "google:personal"]),
+            &["google:studio"],
+            false,
+        ),
+        (Some(&["google:studio"]), &[], false),
+        (None, &["google:studio"], false),
+    ];
+    for (sources, in_use, goes_on) in rows {
+        let read = mark(sources).read_only_from(in_use.iter().copied());
+        assert_eq!(read, goes_on, "{sources:?} with {in_use:?}");
+    }
+}
+
+/// R-14: an account that cannot be read is kept to be named by HyperMe, and the model hears that
+/// there is one, never its name.
+#[tokio::test]
+async fn a_failed_account_is_named_to_the_user_alone() {
+    use hyperme_core::chat::ToolRunner;
+    let connector = google(&Connectors::default());
+    let events = PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-03-02")]]);
+    let calendar = Calendar {
+        pull: connector.pulls.iter().find(|p| p.into == "events").unwrap(),
+        accounts: vec![account("personal", Some(events)), account("studio", None)],
+        now: datetime!(2026-12-22 08:00 UTC).to_utc(),
+        zone: &Madrid,
+        keep: &|_| Ok(()),
+        step: &|_| {},
+        seen: Seen::default(),
+    };
+    let days = json!({"from": "2026-01-01", "to": "now"});
+    let told = calendar.run("read_calendar", &days).await.unwrap();
+    assert!(told.contains("Lunch with Alex"), "{told}");
+    assert!(told.contains("Another calendar of the user's could not be read."));
+    assert!(!told.contains("studio"));
+    assert_eq!(calendar.seen.failed(), ["studio"]);
+}
+
+/// R-14: a list seen in part is said by HyperMe, whatever the model says; what it says is not sent
+/// in a follow-up.
+#[tokio::test]
+async fn a_partial_list_is_said() {
     let endless = PagedCalendar {
         endless: true,
         ..PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-03-02")]])
@@ -368,7 +447,7 @@ async fn a_failed_account_and_a_partial_list_are_said() {
     let model = Scripted::new(vec![last_time(), say("In March [e1].")]);
     let went = go(
         &model,
-        vec![account("personal", Some(endless)), account("studio", None)],
+        vec![account("personal", Some(endless))],
         ASKED,
         &[],
         true,
@@ -378,18 +457,12 @@ async fn a_failed_account_and_a_partial_list_are_said() {
     assert_eq!(text, "In March.");
     assert_eq!(
         note(&went.reply),
-        Some(
-            "I could not read this calendar: studio.\n\n\
-             There were more events than I saw."
-        )
+        Some("There were more events than I saw.")
     );
     assert_eq!(used.len(), 1);
-    let sent = model.sent();
-    assert!(sent[1].contains("There are more events than these."));
-    assert!(sent[1].contains("Another calendar of the user's could not be read."));
-    assert!(!sent[1].contains("studio"));
+    assert!(model.sent()[1].contains("There are more events than these."));
 
-    // A follow-up sends the answer as it was kept, and the account's name is not in it.
+    // A follow-up sends the answer as it was kept, without HyperMe's own line.
     let earlier = [Earlier {
         question: ASKED.to_owned(),
         answer: text.to_owned(),
@@ -398,7 +471,7 @@ async fn a_failed_account_and_a_partial_list_are_said() {
     let personal = account("personal", Some(PagedCalendar::default()));
     go(&model, vec![personal], "And before that?", &earlier, true).await;
     let sent = model.sent();
-    assert!(sent[0].contains("In March.") && !sent[0].contains("studio"));
+    assert!(sent[0].contains("In March.") && !sent[0].contains("events than I saw"));
 }
 
 /// R-14 (review of PR 1413): an account that failed is no longer named once it answers for the same
@@ -498,27 +571,32 @@ async fn an_account_whose_read_was_cut_is_named() {
 /// named, well before the reads of a request end, and what the others found is in the answer.
 #[tokio::test(start_paused = true)]
 async fn agent_slow_account_is_named() {
+    use hyperme_core::chat::ToolRunner;
     let slow = PagedCalendar {
         hangs: true,
         ..PagedCalendar::default()
     };
     let quick = PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-03-02")]]);
-    let accounts = vec![
-        account("studio", Some(slow)),
-        account("personal", Some(quick)),
-    ];
-    let model = Scripted::new(vec![last_time(), say("In March [e1].")]);
+    let connector = google(&Connectors::default());
+    let calendar = Calendar {
+        pull: connector.pulls.iter().find(|p| p.into == "events").unwrap(),
+        accounts: vec![
+            account("studio", Some(slow)),
+            account("personal", Some(quick)),
+        ],
+        now: datetime!(2026-12-22 08:00 UTC).to_utc(),
+        zone: &Madrid,
+        keep: &|_| Ok(()),
+        step: &|_| {},
+        seen: Seen::default(),
+    };
     let began = tokio::time::Instant::now();
-    let went = go(&model, accounts, ASKED, &[], true).await;
+    let days = json!({"words": "Alex", "from": "2024-12-22", "to": "now"});
+    let told = calendar.run("read_calendar", &days).await.unwrap();
     assert_eq!(began.elapsed().as_secs(), 8);
-    let (text, used) = answered(&went.reply);
-    assert_eq!(text, "In March.");
-    assert_eq!(used[0].title, "Lunch with Alex");
-    assert_eq!(
-        note(&went.reply),
-        Some("I could not read this calendar: studio.")
-    );
-    assert!(model.sent()[1].contains("Another calendar of the user's could not be read."));
+    assert!(told.contains("[e1] Mon 2026-03-02 13:00 to 14:00: Lunch with Alex"));
+    assert!(told.contains("Another calendar of the user's could not be read."));
+    assert_eq!(calendar.seen.failed(), ["studio"]);
 }
 
 /// R-14 (review of PR 1413): "the last time" is asked for, and listed, newest first though its
