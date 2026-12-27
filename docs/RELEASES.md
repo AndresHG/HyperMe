@@ -35,6 +35,7 @@ In conversation, "version 3" means 0.3.
 | **0.4** | 5 | Meetings: on-device live transcript, "Transcribe?" on a call, notes to proposed tickets, the Meetings page; deep runs: a reply draft, call summary or Chat question handed to the user's own Claude Code or Codex, read-only, result back behind Enter (decided 2 December 2026) | Tickets from a real meeting accepted with few edits | No date |
 | **0.5** | 6 | Agents (owner, 21 December 2026, by button: 0.4 meetings, 0.5 agents, 0.5 before 1.0): Hyper's own agent, "Hyper, do something" when no fixed command fits (feedback items 33 and 43; research in draft PR #928), on the small in-process tool-calling loop, no agent framework; and full delegation of a task to the user's own Claude Code or Codex, coding work included (it leaves Later) | To be specified, in the version's own spec | No date |
 | **0.6** | 7 | The personal knowledge base (owner, 22 December 2026, [VISION.md](VISION.md) V-7 to V-12): facts, decisions and data linked to people, companies and projects, in a Markdown folder on the Mac; learned without confirmation from meetings HyperMe transcribed (behind a switch, with a model chosen for cost and quality), from what the user tells Hyper, Chat and agent sessions, and through an accept card from work mail and calendar; a new person or company, or a merge, waits for a yes; pending tasks from a meeting arrive on the to-do list as proposals. Used first to answer questions, then to prepare meetings and work with only the relevant knowledge. Research on how to build it comes first, then its functional definition and spec | To be specified, in the version's own definition | No date |
+| **0.6.1** | 7 | After a meeting, as one experience: tickets, sending the notes, what was said to Hyper during the call, and what goes to the knowledge base (owner, 26 and 27 December 2026). Designed whole before any of it is built | To be specified | No date |
 | **1.0** | | The six above (0.1 to 0.6), stable | A month with no breaking change | after 0.6 |
 | Later | | After 1.0, all wanted and in no set order (owner, 22 December 2026, V-13): spoken answers and a keyless "Hyper" wake word, Linux and Windows, a local mode with downloaded models and no keys, more work connectors (Microsoft 365 first); also the graph view in the app; local speech models and self-hosted providers on your own network (#261), research on cleaning text while the user speaks, with the speed pass (#220), Linux and Windows, Microsoft 365 | | |
 
@@ -78,6 +79,23 @@ routine tuning does not.
 
 Each version is a GitHub milestone of the same name. Every issue carries the milestone it ships
 in, or none for Later.
+
+## Feature groups
+
+A version is described by what a person can do with it, in groups (owner, 27 December 2026: "Sí, me
+valen", to this table). A new ask finds its group first, and its version from the group.
+
+| Group | What a person can do | Where it stands | Version |
+| --- | --- | --- | --- |
+| Dictate | Speak, and clean text appears in any app | Released; small improvements go on | 0.1 on |
+| Your day | To-dos, alerts, calendar and email | Released; the new alerts come with 0.4 | 0.2, 0.3, 0.4 |
+| Meetings | Turn a call into text, read it live, and have notes | Built, being tested | 0.4 |
+| Deep tasks | Hand one long task to your own Claude Code, read-only; anyone can check it and turn it on in Settings | Built; the page that checks it is approved | 0.4 |
+| Hyper works it out | Ask for what no command covers, or pass work to Claude Code or Codex | Partly built, off | 0.5 |
+| Hyper your way | Its animations, your providers, and which one does each job | Partly designed | 0.5 |
+| First steps | A guide for somebody who has just installed HyperMe | Design chosen from a prototype | 0.5 |
+| Hyper remembers | People, projects and facts, kept in a folder on your Mac | Partly built, off | 0.6 |
+| After a meeting | Tickets, sending the notes, "Hyper, remember …" said in a call | Not designed; its design comes before any code | 0.6.1 |
 
 ## Triage: where a new ask goes
 
