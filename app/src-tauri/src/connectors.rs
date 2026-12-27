@@ -721,7 +721,12 @@ pub fn connectors_set_enabled(
     save(&app, |connectors, registry| {
         shown(registry, &account)?;
         cs::set_enabled(connectors, &account, enabled)
-    })
+    })?;
+    // An answer of the agent's being written may be reading the account just turned off (spec 922).
+    if !enabled {
+        crate::chats::cancel_agent_answers();
+    }
+    Ok(())
 }
 
 /// "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a

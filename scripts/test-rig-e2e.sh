@@ -2053,10 +2053,47 @@ print(len(s["speech"]["transcripts"]), len(s["commands"]), len(s["cleanup"]["rep
 EOF
 )
 presses=$(sed -n '/^agent_door_closed()/,/^# These tests run in three starts/p' "$root/scripts/rig-e2e-lib.sh" | grep -cE '! say_(next|over)')
-if [ "$agent_said" = "10 18 14" ] && [ "$presses" = 9 ]; then # one press is in a loop of two
+if [ "$agent_said" = "11 39 22" ] && [ "$presses" = 10 ]; then # one press is in a loop of two
   pass "the agent's start has its calls, its words and a transcript for each press"
 else
   fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"
+fi
+# A reply's words are looked for in the whole request: words that the agent's tools or rules hold too
+# would give that answer to every question.
+agent_words=$(
+  setup agentwords > /dev/null
+  agent_script > "$work/s.toml"
+  python3 - "$work/s.toml" "$root"/crates/hyperme-core/src/agent/{calendar,mail,todos,request}.rs << 'EOF'
+import re, sys, tomllib
+code = "".join(open(f, encoding="utf-8").read().split("#[cfg(test)]")[0] for f in sys.argv[2:])
+code = re.sub(r"(?m)^\s*//.*$", "", code)
+said = [r["said_has"] for r in tomllib.load(open(sys.argv[1], "rb"))["cleanup"]["replies"] if "system_has" in r]
+print(len(said), [w for w in said if w in code])
+EOF
+)
+if [ "$agent_words" = "18 []" ]; then
+  pass "no reply of the agent's answers by words its tools or rules hold"
+else
+  fail "no reply of the agent's answers by words its tools or rules hold: $agent_words"
+fi
+# The two accounts of the agent's starts read as TOML: the same events, no mail in both, their newest
+# inbox mail of one date (both are moved by the same days), and a thread too long to be read whole.
+agent_seeded=$(
+  setup agentseeds > /dev/null
+  agent_seeds "$root/rig/google" "$work"
+  python3 - "$work/seed.toml" "$work/studio.toml" << 'EOF'
+import sys, tomllib
+diary, studio = (tomllib.load(open(f, "rb")) for f in sys.argv[1:])
+ids = [{t["id"] for t in s["threads"]} for s in (diary, studio)]
+newest = [max(m["internal_date"] for t in s["threads"] for m in t["messages"] if "INBOX" in m.get("labels", [])) for s in (diary, studio)]
+long = sum(len(m["body"]) for t in diary["threads"] if t["id"] == "thread-minutes" for m in t["messages"])
+print(diary["events"] == studio["events"], not ids[0] & ids[1], newest[0] == newest[1], long > 16000)
+EOF
+)
+if [ "$agent_seeded" = "True True True True" ]; then
+  pass "the agent's two accounts have the same events and other mail"
+else
+  fail "the agent's two accounts have the same events and other mail: $agent_seeded"
 fi
 # When the card says an event starts, moved with the seed: the same time of day, the day before the
 # run's when the newest mail is, and the year only when it is another.

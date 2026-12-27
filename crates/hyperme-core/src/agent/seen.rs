@@ -132,6 +132,22 @@ impl Seen {
         mail
     }
 
+    /// Whether an answer that used `used` may rest on the first lines of a mail alone (R-14): it uses one
+    /// that was not opened, or uses nothing and none of those listed was opened.
+    pub(super) fn first_lines(&self, used: &[Used]) -> bool {
+        let found = self.found();
+        let listed = &found.mail.listed;
+        let closed = |item: &Used| {
+            let number = found.place(item).map(|at| at + 1);
+            listed.iter().any(|m| Some(m.number) == number && !m.opened)
+        };
+        if used.is_empty() {
+            !listed.is_empty() && listed.iter().all(|m| !m.opened)
+        } else {
+            used.iter().any(closed)
+        }
+    }
+
     /// Whether some event could not be read (R-14).
     pub fn unreadable(&self) -> bool {
         self.found().unreadable

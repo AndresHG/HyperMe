@@ -1,8 +1,7 @@
 //! The agent's mail (specs/922-hyper-agent, R-14 to R-16, R-20, R-21): a search and the reading of one
 //! thread it found, over the mail pull's own tools. The model gives words and a mark; our code
 //! writes the query. Subjects, senders and texts are written by strangers: each goes on a line that
-//! starts with words or a `>` of ours, with no square bracket of its own. No request is offered these
-//! reads yet.
+//! starts with words or a `>` of ours, with no square bracket of its own.
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -14,11 +13,11 @@ use super::label::Used;
 use super::seen::{AROUND, ListedMail, Seen, cut, one_line, plain_brackets};
 use crate::commands::event::start_text;
 use crate::commands::tools::Tool;
-use crate::mail::message_text;
+use crate::mail::{message_text, thread_link};
 use crate::people::Mailbox;
 use crate::registry::{Connector, Look, Pull};
 use crate::schedule::Zone;
-use crate::sync::{self, FoundMail, SyncError, ThreadMessage, ToolCaller};
+use crate::sync::{self, FoundMail, MailMeta, SyncError, ThreadMessage, ToolCaller};
 
 /// The reads' names for the model.
 pub const SEARCH_MAIL: &str = "search_mail";
@@ -120,6 +119,8 @@ pub struct Mail<'a, C> {
     /// From [`reads_of`].
     pub pull: &'a Pull,
     pub accounts: Vec<Account<C>>,
+    /// The address of each account, by its id, where it is known: a mail opens in the account it is of.
+    pub addresses: Vec<(String, String)>,
     pub now: UtcDateTime,
     pub zone: &'a (dyn Zone + Sync),
     /// Hears each step as it starts, with the exact words searched for (R-21).
@@ -260,6 +261,14 @@ impl<C: ToolCaller + Sync> Mail<'_, C> {
         in_time(search).await
     }
 
+    /// The page of `mail` in the browser.
+    fn page(&self, mail: &MailMeta) -> Option<String> {
+        let mut addresses = self.addresses.iter();
+        let address = addresses.find(|(account, _)| *account == mail.account);
+        let address = address.map(|(_, address)| address.as_str());
+        thread_link(self.pull.link.as_deref()?, &mail.id, address)
+    }
+
     /// The mails of one account for the model, each with its mark, as many as fit whole in `room`.
     fn list(&self, mails: &[FoundMail], room: usize) -> Vec<Piece> {
         let mut found = self.seen.found();
@@ -276,8 +285,7 @@ impl<C: ToolCaller + Sync> Mail<'_, C> {
                 title: one_line(&mail.subject),
                 when: starts.clone(),
                 starts,
-                // Its link, in the right account, comes with the app's part.
-                page: None,
+                page: self.page(mail),
             };
             let number = found.number(&item);
             let when = match *dated {

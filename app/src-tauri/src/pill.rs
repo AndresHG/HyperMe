@@ -4015,6 +4015,15 @@ mod level_tests {
             "Solo he mirado tus calendarios principales.",
             "You have more to-dos than I saw.",
             "Tienes más tareas de las que he visto.",
+            "I did not read a whole thread.",
+            "No he leído un hilo entero.",
+            "I cannot read attachments.",
+            "No puedo leer los adjuntos.",
+            "There were more mails than I saw.",
+            "Había más correos de los que he visto.",
+            "A mail I opened has no text I can read.",
+            "Gmail held back mails I did not see.",
+            "Gmail ha retenido correos que no he visto.",
         ] {
             assert_eq!(lines(&card(Some(one), 0)), 1.0, "{one}");
         }

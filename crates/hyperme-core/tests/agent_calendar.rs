@@ -3,6 +3,8 @@
 
 #[path = "common/pages.rs"]
 mod pages;
+#[path = "common/scripted.rs"]
+mod scripted;
 #[path = "common/sources.rs"]
 mod sources;
 
@@ -11,24 +13,23 @@ use std::sync::Mutex;
 use hyperme_core::agent::access::{READ_LIMIT, Source};
 use hyperme_core::agent::calendar::{Account, Calendar, read_of};
 use hyperme_core::agent::label::{Label, Mark, Used};
+use hyperme_core::agent::mail::{Mail, reads_of};
 use hyperme_core::agent::request::{Reply, Request, UNANSWERED, work_it_out};
 use hyperme_core::agent::todos::{Todos, read_todos};
-use hyperme_core::chat::{AnswerEvent, AnswerModel, Earlier, Message, ToolRunner};
+use hyperme_core::chat::{AnswerEvent, Earlier, ToolRunner};
 use hyperme_core::commands::stages::Context;
-use hyperme_core::commands::tools::Tool;
 use hyperme_core::config::{Connectors, ModelEntry};
 use hyperme_core::connector_settings as cs;
 use hyperme_core::cost::TokenPrices;
 use hyperme_core::registry::{Connector, ToolAccess};
 use hyperme_core::schedule::Zone;
 use hyperme_core::tasks::{DayRules, Due, Reminder, Source as TaskSource, Task};
-use hyperme_core::traits::Error;
 use pages::PagedCalendar;
+use scripted::{Scripted, call, say};
 use serde_json::{Value, json};
 use sources::{Chat, access_over};
 use time::macros::{date, datetime, time};
 use time::{UtcDateTime, UtcOffset};
-use tokio::sync::mpsc::UnboundedSender;
 
 /// Madrid in winter.
 struct Madrid;
@@ -37,61 +38,6 @@ impl Zone for Madrid {
     fn offset_at(&self, _: UtcDateTime) -> UtcOffset {
         UtcOffset::from_hms(1, 0, 0).unwrap()
     }
-}
-
-/// A model that plays its rounds in order and records each request, tools and all.
-struct Scripted {
-    rounds: Mutex<Vec<Vec<AnswerEvent>>>,
-    sent: Mutex<Vec<String>>,
-}
-
-impl Scripted {
-    fn new(mut rounds: Vec<Vec<AnswerEvent>>) -> Self {
-        rounds.reverse();
-        Scripted {
-            rounds: Mutex::new(rounds),
-            sent: Mutex::default(),
-        }
-    }
-
-    fn sent(&self) -> Vec<String> {
-        self.sent.lock().unwrap().clone()
-    }
-}
-
-impl AnswerModel for Scripted {
-    fn model(&self) -> &str {
-        "scripted"
-    }
-
-    async fn stream(
-        &self,
-        messages: &[Message],
-        tools: &[&Tool],
-        events: UnboundedSender<AnswerEvent>,
-    ) -> Result<(), Error> {
-        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-        self.sent
-            .lock()
-            .unwrap()
-            .push(format!("{names:?} {messages:?}"));
-        for event in self.rounds.lock().unwrap().pop().expect("a round left") {
-            let _ = events.send(event);
-        }
-        Ok(())
-    }
-}
-
-fn say(text: &str) -> Vec<AnswerEvent> {
-    vec![AnswerEvent::Text(text.to_owned())]
-}
-
-fn call(name: &str, arguments: Value) -> Vec<AnswerEvent> {
-    vec![AnswerEvent::ToolCall {
-        id: "c1".to_owned(),
-        name: name.to_owned(),
-        arguments,
-    }]
 }
 
 fn last_time() -> Vec<AnswerEvent> {
@@ -270,7 +216,17 @@ async fn go_with(
         earlier,
         context: &context,
     };
-    let reads = (&calendar, &todos);
+    // No account with mail on.
+    let mail: Mail<'_, PagedCalendar> = Mail {
+        pull: reads_of(connector).unwrap().0,
+        accounts: Vec::new(),
+        addresses: Vec::new(),
+        now: calendar.now,
+        zone: calendar.zone,
+        step: calendar.step,
+        seen: calendar.seen,
+    };
+    let reads = (&calendar, &mail, &todos);
     let reply = work_it_out(model, prices, connector, reads, &chat, &request).await;
     let logged = format!("{calendar:?} {todos:?}");
     let accounts = calendar.accounts;

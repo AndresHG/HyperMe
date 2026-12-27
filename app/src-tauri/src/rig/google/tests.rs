@@ -29,11 +29,13 @@ fn google(seed: PathBuf) -> Google {
                 label: "rig".to_owned(),
                 features: vec!["gmail".into(), "gmail.drafts".into(), "calendar".into()],
                 signed_in: true,
+                seed: None,
             },
             GoogleAccount {
                 label: "later".to_owned(),
                 features: vec!["gmail".into()],
                 signed_in: false,
+                seed: None,
             },
         ],
         scripts: Vec::new(),
@@ -316,7 +318,7 @@ fn one_registry_builder() {
 #[tokio::test]
 async fn the_drafts_are_counted_per_account() {
     let given = google(seed_file());
-    let seed = seed(&given).unwrap();
+    let seed = seed(&given.seed).unwrap();
     let standin = StandIn::try_google(
         vec![hyperme_standin::Account {
             label: "rig".to_owned(),
@@ -341,7 +343,7 @@ fn the_seed_is_dated_to_the_run() {
     use time::format_description::well_known::Rfc3339;
     use time::{Duration, OffsetDateTime, macros::datetime};
 
-    let file = seed(&google(seed_file())).unwrap();
+    let file = seed(&seed_file()).unwrap();
     let now = datetime!(2027-01-15 08:00 UTC);
     let dated = dated_to(file.clone(), now).unwrap();
     let ms = |at: OffsetDateTime| (at.unix_timestamp_nanos() / 1_000_000) as i64;
@@ -391,6 +393,21 @@ fn the_seed_is_dated_to_the_run() {
     }
 }
 
+/// Spec 922 AC-21: two accounts can hold other mail; one with no seed of its own has the scenario's.
+#[test]
+fn an_account_may_have_its_own_seed() {
+    let mut google = google(seed_file());
+    google.accounts[1].seed = Some(seed_file().with_file_name("agent.toml"));
+    let seeds: Vec<Seed> = google
+        .accounts
+        .iter()
+        .map(|account| seed(seed_of(&google, account)).unwrap())
+        .collect();
+    assert_eq!(seeds[0], rig_seed("two-threads.toml"));
+    assert_eq!(seeds[1], rig_seed("agent.toml"));
+    assert_ne!(seeds[0], seeds[1]);
+}
+
 fn panel_seed() -> Seed {
     rig_seed("panel.toml")
 }
@@ -402,7 +419,7 @@ fn rig_seed(name: &str) -> Seed {
             .join(name),
     )
     .unwrap();
-    seed(&google(file)).unwrap()
+    seed(&file).unwrap()
 }
 
 /// Spec 1049 AC-7 (the seeded event, with Join): the panel seed's event marked `later_today` is

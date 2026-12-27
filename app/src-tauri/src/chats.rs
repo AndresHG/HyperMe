@@ -1064,7 +1064,7 @@ pub fn cancel_every_answer() {
 }
 
 /// Stops the agent's answers, those that go on without a card too: an account they may read is
-/// signed in again.
+/// signed in again or turned off.
 pub fn cancel_agent_answers() {
     slot().cancel_agents();
 }
@@ -1788,9 +1788,12 @@ fn used_at(turns: &[Turn], turn: i64, at: u32) -> Option<&Used> {
     used.get(usize::try_from(at).ok()?)
 }
 
-/// The page of what `turn` used at `at`, only if it is still a Google Calendar one.
+/// The page of what `turn` used at `at`, only if it is still a Google Calendar or a Gmail one.
 fn used_page(turns: &[Turn], turn: i64, at: u32) -> Option<String> {
     let page = used_at(turns, turn, at)?.page.as_ref()?;
+    if page.starts_with(crate::pill::GMAIL_WEB) {
+        return Some(page.clone());
+    }
     hyperme_core::commands::event::open_link(&serde_json::json!({ "htmlLink": page }))
 }
 
@@ -2921,7 +2924,7 @@ mod tests {
 
     /// Spec 922 AC-14 (R-14, R-21, R-30): the card shows the agent's steps as they start, then
     /// its answer with what HyperMe adds and what it used, as they are kept. An item opens the
-    /// page kept with it and nothing else.
+    /// page kept with it and nothing else, in Google Calendar or (AC-14a) in Gmail.
     #[test]
     fn spec922_the_card_shows_steps_then_what_the_answer_used() {
         use super::{CardStream, TurnKept, used_page};
@@ -2941,10 +2944,16 @@ mod tests {
             page: page.map(str::to_owned),
         };
         let page = "https://calendar.google.com/calendar/event?eid=1";
+        let mail = "https://mail.google.com/mail/?authuser=me%40example.test#all/t-1";
         let used = [
             item("e-1", Some(page)),
             item("e-2", None),
             item("e-3", Some("https://example.com/calendar/")),
+            item("t-1", Some(mail)),
+            item(
+                "t-2",
+                Some("https://mail.google.com.example.com/mail/#all/t-2"),
+            ),
         ];
         let note = "I could not read this calendar: work.";
         let card = |state| Some(answer_card(thread, "last lunch?", state));
@@ -2974,7 +2983,8 @@ mod tests {
 
         let turns = threads.lock().unwrap().turns(thread).unwrap();
         assert_eq!(used_page(&turns, turn, 0).as_deref(), Some(page));
-        for (turn, at) in [(turn, 1), (turn, 2), (turn, 3), (turn + 1, 0)] {
+        assert_eq!(used_page(&turns, turn, 3).as_deref(), Some(mail));
+        for (turn, at) in [(turn, 1), (turn, 2), (turn, 4), (turn, 5), (turn + 1, 0)] {
             assert_eq!(used_page(&turns, turn, at), None, "{turn} {at}");
         }
     }
@@ -3108,10 +3118,11 @@ mod tests {
         }
     }
 
-    /// Spec 922, AC-17a (R-19, R-22): a chat that read an account goes on when only its calendar is
-    /// switched off, and that calendar is not read. With the account itself off, or gone, it does not.
+    /// Spec 922, AC-14a, AC-17a (R-16, R-19, R-22): a chat that read an account goes on when only its
+    /// calendar or its mail is switched off, and what is off is not read: either is read without the
+    /// other. With the account itself off, or gone, the chat does not go on.
     #[test]
-    fn a_chat_goes_on_with_its_calendar_off() {
+    fn a_chat_goes_on_with_its_calendar_or_mail_off() {
         use hyperme_core::agent::label::{Label, Mark};
         use hyperme_core::config::DEFAULT_CONFIG;
         let mark = Mark {
@@ -3120,27 +3131,60 @@ mod tests {
             sources: Some(vec!["google:work".to_owned()]),
         };
         let home = "google:home";
-        for (work, goes_on, read) in [
-            ("label = \"work\"", true, &["google:work", home][..]),
-            ("label = \"work\"\nfeatures = [\"gmail\"]", true, &[home]),
-            ("label = \"work\"\nenabled = false", false, &[home]),
-            ("label = \"other\"", false, &["google:other", home]),
+        let work_id = "google:work";
+        for (work, goes_on, calendars, mails) in [
+            (
+                "label = \"work\"\nfeatures = [\"calendar\", \"gmail\"]",
+                true,
+                &[work_id, home][..],
+                &[work_id][..],
+            ),
+            (
+                "label = \"work\"\nfeatures = [\"gmail\"]",
+                true,
+                &[home],
+                &[work_id],
+            ),
+            (
+                "label = \"work\"\nfeatures = [\"calendar\"]",
+                true,
+                &[work_id, home],
+                &[],
+            ),
+            (
+                "label = \"work\"\nfeatures = [\"calendar\", \"gmail\"]\nenabled = false",
+                false,
+                &[home],
+                &[],
+            ),
+            (
+                "label = \"other\"\nfeatures = [\"calendar\"]",
+                false,
+                &["google:other", home],
+                &[],
+            ),
         ] {
             let text = format!(
                 "{DEFAULT_CONFIG}\n[[connectors.accounts]]\nconnector = \"google\"\n{work}\n\n\
-                 [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"home\"\n"
+                 [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"home\"\n\
+                 features = [\"calendar\"]\n"
             );
             let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
             let registry =
                 hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
             let google = registry.get("google").unwrap();
-            let in_use = || crate::calendar::in_use(&config, google);
-            let ids: Vec<String> = in_use().map(|(account, _)| account.id()).collect();
+            let in_use = crate::calendar::in_use(&config, google);
+            let ids: Vec<String> = in_use.map(|account| account.id()).collect();
             let goes = mark.read_only_from(ids.iter().map(String::as_str));
             assert_eq!(goes, goes_on, "{work}");
-            let calendars = in_use().filter(|(_, calendar)| *calendar);
-            let calendars: Vec<String> = calendars.map(|(account, _)| account.id()).collect();
-            assert_eq!(calendars, read, "{work}");
+            let read = |into: &str| {
+                let accounts = crate::calendar::with_pull(&config, google, into);
+                accounts
+                    .map(|account| account.id())
+                    .collect::<Vec<String>>()
+            };
+            assert_eq!(read("events"), calendars, "{work}");
+            assert_eq!(read("mail"), mails, "{work}");
         }
     }
 

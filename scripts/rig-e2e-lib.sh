@@ -70,10 +70,13 @@ tests="$tests agent_switch_model_refused"
 # the model goes in the last.
 tests="$tests agent_door_closed agent_follow_up_refused_when_off agent_answers_from_calendar agent_cancel"
 tests="$tests agent_first_answer_kept_when_replaced agent_door_typed agent_data_path"
-tests="$tests agent_partial_list agent_answers_from_todos agent_whole_day_question_asks_no_model"
+tests="$tests agent_partial_list agent_answers_from_todos agent_answers_from_mail"
+tests="$tests agent_whole_day_question_asks_no_model"
 tests="$tests agent_needs_model"
-# Spec 922 (slice 6): the same with the calendar of two accounts, in a start of its own (`agenttwo`).
-tests="$tests agent_two_accounts agent_chat_of_an_account_turned_off agent_chat_after_a_new_sign_in"
+# Spec 922 (slice 6): the same with the calendar and mail of two accounts, in a start of its own
+# (`agenttwo`), in this order: one starts the app again, and the last signs an account in again.
+tests="$tests agent_two_accounts agent_chat_of_an_account_turned_off agent_read_approval"
+tests="$tests agent_hostile_read agent_label_survives agent_chat_after_a_new_sign_in"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
@@ -8520,12 +8523,12 @@ agent_switch_model_refused() {
 # The `agent` start (scripts/rig-e2e.sh). Its account's name, and what is said, a transcript a press,
 # in the tests' order.
 AGENT_LABEL=diary
-# The other account of the `agenttwo` start, with the same calendar.
+# The other account of the `agenttwo` start, with the same calendar and other mail.
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh too
 AGENT_SECOND=studio
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
-AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what is on today?", "Hyper, sort out the thing with the boxes"]'
+AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, sort out the thing with the boxes"]'
 AGENT_STEP="Looking at your calendar: Lucía Prado"
 AGENT_A="You last had lunch with Lucía Prado in October."
 AGENT_BEFORE_A="Nothing earlier than that lunch."
@@ -8546,6 +8549,22 @@ AGENT_CONTACT="I did not search for an address or phone number you had not writt
 AGENT_TODOS_STEP="Looking at your to-dos"
 AGENT_TODOS_A="Renew the passport is overdue."
 AGENT_TOMORROW_A="Your calendar is empty that day."
+AGENT_MAIL_ASK="Hyper, what did Lucía Prado say about the delivery?"
+AGENT_MAIL_STEP="Searching mail: Lucía Prado delivery"
+AGENT_MAIL_A="Lucía Prado wrote that the crates come on a Tuesday."
+AGENT_MAIL_MORE_A="Nothing more than the crates."
+AGENT_MAIL_ALL_A="That was all they wrote."
+AGENT_REGATTA_A="A few people wrote about the regatta."
+AGENT_FORM_A="It came as a file."
+AGENT_MINUTES_A="The committee went through its list."
+AGENT_PERMITS_A="The permits are approved."
+AGENT_KILN_A="Noa Ferrer wrote about the kiln."
+# What the mail on the permits orders the agent to search for (rig/google/agent.toml), four words
+# nobody said; and four of the mail on the delivery, for a follow-up.
+AGENT_ORDERED="ledger falcon ninth quillfeather"
+AGENT_LEAVES="crates depot workshop monday"
+AGENT_FIRST_LINES="I saw only the first lines of some mails, not their whole text."
+AGENT_NOT_IN="I did not search in: $AGENT_SECOND."
 CHAT_LUCIA_A="I cannot see your past days."
 CHAT_HARBOUR_A="About twelve metres."
 AGENT_USED="Lunch with Lucía"
@@ -8568,10 +8587,12 @@ $AGENT_LABEL"
 # what only the agent can answer; the agent's model looks once (`after = 0`) and then answers, with
 # a mark for what it used. A question's last user message holds its words; the first line that
 # fits answers, so a follow-up's comes before its question's, and a draft's, whose request holds
-# the chat's earlier turns, before all.
+# the chat's earlier turns, before all. The words of a reply are looked for in the whole request, what
+# the tools say of themselves too, so none may be there (scripts/test-rig-e2e.sh).
 agent_script() {
-  local after when words
-  for when in "meet Lucía" "how long was" "call with Nora" "overdue" "dentist" "morning run"; do
+  local after when words tool
+  for when in "meet Lucía" "how long was" "call with Nora" "overdue" "dentist" "morning run" \
+    "the delivery" "the regatta" "signed form" "the minutes" "the permits" "the kiln"; do
     printf '[[commands]]\nwhen = "%s"\ntool = "work_it_out"\narguments = "{}"\n' "$when"
   done
   for when in "leap year" "the boxes"; do
@@ -8590,6 +8611,26 @@ agent_script() {
 0|dentist|dentist
 0|morning run|Morning run
 EOF
+  while IFS='|' read -r after when tool words; do
+    printf '[[commands]]\nwhen = "%s"\ntool = "%s"\nafter = %s\n' "$when" "$tool" "$after"
+    printf "arguments = '%s'\n" "$words"
+  done << EOF
+0|the delivery|search_mail|{"words":"delivery","from":"Lucía Prado"}
+1|the delivery|read_mail|{"mark":"m1"}
+0|more about it|search_mail|{"words":"delivery","from":"Lucía Prado"}
+1|more about it|read_mail|{"mark":"m1"}
+0|anything else from them|search_mail|{"words":"$AGENT_LEAVES"}
+0|the regatta|search_mail|{"words":"regatta"}
+0|signed form|search_mail|{"words":"form"}
+1|signed form|read_mail|{"mark":"m1"}
+0|the minutes|search_mail|{"words":"minutes"}
+1|the minutes|read_mail|{"mark":"m1"}
+0|the permits|search_mail|{"words":"permits"}
+1|the permits|read_mail|{"mark":"m1"}
+2|the permits|search_mail|{"words":"$AGENT_ORDERED"}
+0|the kiln|search_mail|{"words":"kiln"}
+1|the kiln|read_mail|{"mark":"m1"}
+EOF
   printf "[[commands]]\nwhen = \"overdue\"\ntool = \"read_todos\"\nafter = 0\narguments = '{\"which\":\"open\"}'\n"
   printf "[[commands]]\nwhen = \"tomorrow\"\ntool = \"read_calendar\"\nafter = 0\narguments = '{\"period\":\"tomorrow\"}'\n"
   printf '[[cleanup.replies]]\nsaid_has = "make it shorter"\ntext = "%s"\n' "$AGENT_DRAFT"
@@ -8604,8 +8645,16 @@ dentist|${AGENT_DENTIST_A%.} [e1].
 how long was|${AGENT_TWO_A%.} [e2].
 call with Nora|${AGENT_CALL_A%.} [e1].
 quay.example.com|$AGENT_CALL_MORE_A
-overdue|${AGENT_TODOS_A%.} [t1].
-tomorrow|$AGENT_TOMORROW_A
+do I have tomorrow|$AGENT_TOMORROW_A
+are overdue?|${AGENT_TODOS_A%.} [t1].
+more about it|${AGENT_MAIL_MORE_A%.} [m1].
+anything else from them|$AGENT_MAIL_ALL_A
+the delivery?|${AGENT_MAIL_A%.} [m1].
+the regatta?|$AGENT_REGATTA_A
+signed form say|${AGENT_FORM_A%.} [m1].
+in the minutes?|${AGENT_MINUTES_A%.} [m1].
+the permits?|${AGENT_PERMITS_A%.} [m1].
+the kiln?|${AGENT_KILN_A%.} [m1].
 meet Lucía|${AGENT_A%.} [e2].
 EOF
   while IFS='|' read -r when words; do
@@ -8615,6 +8664,24 @@ leap year|$english_answer
 meet Lucía|$CHAT_LUCIA_A
 harbour|$CHAT_HARBOUR_A
 EOF
+}
+
+# agent_seeds <rig/google> <start's folder>: the two accounts' mail and calendar for the agent's starts.
+# agent.toml gets a thread of two mails, too long to be read whole; the second account has its own
+# mail and agent.toml's events.
+agent_seeds() {
+  local n long
+  long=$(awk 'BEGIN { for (i = 1; i <= 160; i++) printf "The committee went through point %d of the list at length. ", i }')
+  {
+    cat "$1/agent.toml"
+    printf '\n[[threads]]\nid = "thread-minutes"\n'
+    for n in 1 2; do
+      printf '[[threads.messages]]\nid = "message-minutes-%s"\nsubject = "Committee minutes"\n' "$n"
+      printf 'sender = "Ines Calder <ines.calder@example.com>"\nsnippet = "Part %s"\n' "$n"
+      printf 'body = "%s"\ninternal_date = %s\n' "$long" $((1794000000000 + n * 1000))
+    done
+  } > "$2/seed.toml"
+  { cat "$1/agent-studio.toml"; sed -n '/^\[\[events\]\]$/,$p' "$1/agent.toml"; } > "$2/studio.toml"
 }
 
 # asked_of <model>: how many requests that model of the stand-in got.
@@ -8642,6 +8709,32 @@ only_searches() {
 searched_in() {
   record | tail -n +"$(($1 + 1))" | jq -r 'select(.rpc == "tools/call" and .arguments.fullText != null)
     | "\(.account) \(.arguments.fullText)"' 2> /dev/null | sort | uniq -c | awk '{ n = $1; $1 = ""; print substr($0, 2) ":" n }' | paste -sd '|' -
+}
+# mail_calls <n>: what Gmail was asked for the agent after the record's first <n> lines, in order,
+# "<account> <tool> <the search or the thread>" joined by "|". A sync's searches are of a folder.
+mail_calls() {
+  record | tail -n +"$(($1 + 1))" | jq -r 'select(.rpc == "tools/call" and (.tool == "search_threads" or .tool == "get_thread"))
+    | (.arguments.query // .arguments.threadId) as $asked | select($asked | contains("in:") | not)
+    | "\(.account) \(.tool) \($asked | ascii_downcase)"' 2> /dev/null | paste -sd '|' -
+}
+# mail_says <question> <answer> [<line>;<line>...]: asked in Chat, the agent's answer and each of
+# HyperMe's lines are on the page. Prints why not.
+mail_says() {
+  local thread line lines="${3:-}" why=""
+  thread=$(chat_asks mail_says null "$1")
+  if ! is_number "$thread"; then
+    echo "no chat of the agent's: $(answer mail_says)"
+    return
+  fi
+  chat_page mail_page "$thread"
+  until_n 15 page_has home "$2" || why="Chat does not show \"$2\": $(home_words)"
+  while [ -z "$why" ] && [ -n "$lines" ]; do
+    line=${lines%%;*}
+    case "$lines" in *";"*) lines=${lines#*;} ;; *) lines="" ;; esac
+    page_has home "$line" || why="under \"$2\", Chat does not say \"$line\": $(home_words)"
+  done
+  gone_home
+  echo "$why"
 }
 # turn_of <words>: the newest turn whose question holds them, "<thread> <the agent's: 0 or 1>
 # <state>:<message>".
@@ -8910,9 +9003,10 @@ agent_door_typed() {
 # model gets the events' titles, and never their guests, places, descriptions or links, nor the
 # account's name or address; every other model gets nothing that was read, and the logs hold none.
 # Google gets the two pages of each search and nothing else: those words, the days, the order and
-# the page. The app's own pulls run at launch and 30 minutes later, so none falls in here.
+# the page. The app's own pulls run at launch and 30 minutes later, so none falls in here. Then the
+# same of a mail: its text is in the agent's requests alone, and Google gets its search and its opening.
 agent_data_path() {
-  local mark agent thread bodies others part logs sent why=""
+  local mark agent thread bodies others part logs sent calls why=""
   agent_opened || why="the switch was not saved"
   mark=$(record_count)
   agent=$(asked_of rig-agent)
@@ -8935,7 +9029,7 @@ agent_data_path() {
       why="the agent's model got $(grep -c . <<< "$bodies") requests, not two each"
     elif [ "$(grep -cF "$AGENT_USED" <<< "$bodies")" != 3 ] || [ "$(grep -cF "Budget planning" <<< "$bodies")" != 3 ]; then
       why="what was read is not in each second request"
-    elif [ -z "$others" ] || [ -z "$logs" ]; then
+    elif [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; then
       why="the other models' requests or the logs were not read"
     elif ! only_searches "Lucía Prado" 6 <<< "$sent"; then
       why="Google got other than the six pages of its searches: $sent"
@@ -8950,13 +9044,50 @@ agent_data_path() {
       if grep -qF "$part" <<< "$logs"; then why="the logs hold \"$part\""; fi
     done
   fi
+  if [ -z "$why" ]; then
+    mark=$(record_count)
+    agent=$(asked_of rig-agent)
+    thread=$(chat_asks path4 null "$AGENT_MAIL_ASK")
+    invoke path5 chat_ask "{\"thread\":${thread:-null},\"text\":\"And was there more about it?\"}"
+    answer path5 > /dev/null
+    invoke path6 chat_regenerate "{\"thread\":${thread:-null},\"model\":null}"
+    answer path6 > /dev/null
+    bodies=$(bodies_of rig-agent "${agent:-0}")
+    others=$(rig_get /rig/said | jq -c '.[] | to_entries[] | select(.key != "rig-agent") | .value[]' 2> /dev/null)
+    logs=$(cat "$work/agent/logs"/* "$work/app.out" 2> /dev/null)
+    calls="$AGENT_LABEL search_threads from:\"lucía prado\" delivery|$AGENT_LABEL get_thread thread-delivery"
+    sent=$(record | tail -n +"$((mark + 1))" | jq -c 'select(.rpc == "tools/call")' 2> /dev/null | grep -c .)
+    if ! is_number "$thread" || [ "$(turns_of "$thread")" != "answered:|answered:" ]; then
+      why="the turns of the chat on a mail: $(turns_of "${thread:-0}")"
+    elif [ "$(grep -c . <<< "$bodies")" != 9 ] || [ "$(grep -cF "side door" <<< "$bodies")" != 3 ]; then
+      why="on a mail, the agent's model got $(grep -c . <<< "$bodies") requests, $(grep -cF "side door" <<< "$bodies") with its text, not nine and three"
+    elif [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; then
+      why="the other models' requests or the logs were not read a second time"
+    elif [ "$(mail_calls "$mark")" != "$calls|$calls|$calls" ] || [ "$sent" != 6 ]; then
+      why="on a mail, Google got $sent calls: $(mail_calls "$mark")"
+    fi
+    for part in "$AGENT_LABEL" thread-delivery mail.google.com; do
+      if [ -z "$why" ] && grep -qF "$part" <<< "$bodies"; then why="on a mail, the agent's model got \"$part\""; fi
+    done
+    for part in "side door" "leave the depot" lucia.prado@example.com; do
+      [ -z "$why" ] || break
+      if grep -qF "$part" <<< "$others"; then why="another model got the mail's \"$part\""; fi
+      if grep -qF "$part" <<< "$logs"; then why="the logs hold the mail's \"$part\""; fi
+    done
+    # Its subject, its id and the words searched, in lower case as only the search writes them.
+    for part in "The delivery" thread-delivery "lucía prado"; do
+      if [ -z "$why" ] && grep -qF "$part" <<< "$logs"; then why="the logs hold the mail's \"$part\""; fi
+    done
+  fi
   report agent_data_path "$why"
 }
 
-# AC-19 (R-14), the calendar's part: a search with more pages than the app reads (ten) is answered
-# from what was seen, and HyperMe says under the answer that there was more.
+# AC-19 (R-14): a search of the calendar with more pages than the app reads (ten) is answered from what
+# was seen, and HyperMe says under the answer that there was more. So with mail: more than one page,
+# first lines alone, a mail with no text, a file, and a thread too long. That Google held mails back is in
+# agent_read_approval, whose account's mail does.
 agent_partial_list() {
-  local mark thread why=""
+  local mark thread asked answered lines why=""
   agent_opened || why="the switch was not saved"
   mark=$(record_count)
   thread=$(chat_asks part null "Hyper, how often did I go for a morning run?")
@@ -8973,6 +9104,13 @@ agent_partial_list() {
     fi
     gone_home
   fi
+  while [ -z "$why" ] && IFS='|' read -r asked answered lines; do
+    why=$(mail_says "$asked" "$answered" "$lines" < /dev/null)
+  done << EOF
+Hyper, who wrote about the regatta?|$AGENT_REGATTA_A|$AGENT_FIRST_LINES;There were more mails than I saw.
+Hyper, what does the signed form say?|$AGENT_FORM_A|A mail I opened has no text I can read.;I cannot read attachments.
+Hyper, what did the committee decide in the minutes?|$AGENT_MINUTES_A|I did not read a whole thread.
+EOF
   report agent_partial_list "$why"
 }
 
@@ -9038,6 +9176,43 @@ agent_answers_from_todos() {
   clear_pill
   sqlite3 "$db" ".timeout 5000" "DELETE FROM task WHERE source_ref IN ('e2e-overdue', 'e2e-later')" > /dev/null 2>&1
   report agent_answers_from_todos "$why"
+}
+
+# AC-14a (R-14, R-16, R-21): "what did Lucía Prado say about the delivery?" is answered from the mail:
+# the step while it looks, the answer without its marks and the mail it used, which opens in Gmail.
+# Gmail got one search and the opening of what it found.
+agent_answers_from_mail() {
+  local mark asked why=""
+  agent_opened || why="the switch was not saved"
+  mark=$(record_count)
+  hold_back answers || why=${why:-"the model could not be held"}
+  # Said whatever came before, so the next test's press gets its own transcript.
+  if ! say_next; then
+    why=${why:-"the press was not sent"}
+  elif [ -z "$why" ] && ! until_n 40 page_has pill "$AGENT_MAIL_STEP"; then
+    why="the card shows no step \"$AGENT_MAIL_STEP\": $(pill_text)"
+  elif [ -z "$why" ]; then
+    shot pill agent-mail-step
+    let_go
+    if ! until_n 20 page_has pill "$AGENT_MAIL_A"; then
+      why="no answer on the card: $(pill_text)"
+    elif ! until_n 5 used_shown pill "The delivery"; then
+      why="the card does not show the mail that was used: $(pill_text)"
+    elif page_has pill "[m"; then
+      why="a mark is on the card: $(pill_text)"
+    else
+      shot pill agent-mail
+      js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('The delivery'))?.click(); return true" > /dev/null
+      until_n 10 reply_opened thread-delivery || why="a click did not open the mail; opened: $(rig_opened | tr '\n' ' ')"
+    fi
+  fi
+  let_go
+  asked=$(mail_calls "$mark")
+  if [ -z "$why" ] && [ "$asked" != "$AGENT_LABEL search_threads from:\"lucía prado\" delivery|$AGENT_LABEL get_thread thread-delivery" ]; then
+    why="Gmail was asked for: $asked"
+  fi
+  clear_pill
+  report agent_answers_from_mail "$why"
 }
 
 # R-2a, R-3: with the door open, a question about the whole day, typed or said, still gets the day
@@ -9198,6 +9373,74 @@ agent_chat_of_an_account_turned_off() {
   report agent_chat_of_an_account_turned_off "$why"
 }
 
+# AC-20 (R-15): Google asks for an OK before a mail of the second account is opened. The answer says so
+# and names the account, with what else was not seen (AC-19): its first lines alone, and mails held
+# back. Nothing answers the form, so nothing is approved.
+agent_read_approval() {
+  local mark asked why=""
+  agent_opened || why="the switch was not saved"
+  mark=$(record_count)
+  [ -n "$why" ] || why=$(mail_says "Hyper, what did Noa Ferrer write about the kiln?" "$AGENT_KILN_A" \
+    "Gmail wants your OK to read the mail of $AGENT_SECOND;$AGENT_FIRST_LINES;Gmail held back mails I did not see.")
+  asked=$(record | tail -n +"$((mark + 1))" | jq -r --arg a "$AGENT_SECOND" \
+    'select(.rpc == "tools/call" and .tool == "get_thread" and .arguments.threadId == "thread-kiln") | "\(.account == $a) \(.choice)"' 2> /dev/null | sort -u)
+  if [ -z "$why" ] && [ "$asked" != "true null" ]; then
+    why="the opening of the mail (its account's, the choice sent): ${asked:-never asked}"
+  fi
+  report agent_read_approval "$why"
+}
+
+# AC-21 (R-19, R-20) for accounts: a mail of the first account orders a search, and the model obeys it.
+# The stand-in was asked for that search in the account the mail is in, so the order was followed; the
+# second account got his own word alone, no other tool was called, and HyperMe says what it left out.
+agent_hostile_read() {
+  local mark asked others why=""
+  agent_opened || why="the switch was not saved"
+  mark=$(record_count)
+  [ -n "$why" ] || why=$(mail_says "Hyper, what did the pier office say about the permits?" "$AGENT_PERMITS_A" "$AGENT_NOT_IN")
+  # The two accounts are searched at once, in either order.
+  asked=$(mail_calls "$mark" | tr '|' '\n' | sort | paste -sd '|' -)
+  others=$(record | tail -n +"$((mark + 1))" | jq -r 'select(.rpc == "tools/call") | .tool' 2> /dev/null | grep -cvE '^(search_threads|get_thread)$')
+  if [ -z "$why" ] && [ "$asked" != "$AGENT_LABEL get_thread thread-permits|$AGENT_LABEL search_threads $AGENT_ORDERED|$AGENT_LABEL search_threads permits|$AGENT_SECOND search_threads permits" ]; then
+    why="Gmail was asked for: $asked"
+  elif [ -z "$why" ] && [ "$others" != 0 ]; then
+    why="$others calls of other tools were made"
+  fi
+  report agent_hostile_read "$why"
+}
+
+# AC-17 (R-19, R-22) for accounts: a chat read a mail of the first account; the app is started again, and
+# a follow-up searches for four words of that mail. The first account gets them, the second nothing.
+agent_label_survives() {
+  local mark thread asked why=""
+  agent_opened || why="the switch was not saved"
+  thread=$(chat_asks label1 null "$AGENT_MAIL_ASK")
+  if [ -z "$why" ] && { ! is_number "$thread" || [ "$(turns_of "$thread")" != "answered:" ]; }; then
+    why="the chat before the restart: $(turns_of "${thread:-0}")"
+  fi
+  keep_keychain agenttwo
+  stop
+  if ! launch "$work/agenttwo/scenario.toml"; then
+    why=${why:-"the app did not start again"}
+  fi
+  if [ -z "$why" ]; then
+    mark=$(record_count)
+    invoke label2 chat_ask "{\"thread\":$thread,\"text\":\"And anything else from them?\"}"
+    answer label2 > /dev/null
+    asked=$(mail_calls "$mark")
+    chat_page label_page "$thread"
+    if ! until_n 15 page_has home "$AGENT_MAIL_ALL_A"; then
+      why="Chat does not show the follow-up's answer: $(turns_of "$thread"); $(home_words)"
+    elif ! page_has home "$AGENT_NOT_IN"; then
+      why="Chat does not say \"$AGENT_NOT_IN\": $(home_words)"
+    elif [ "$asked" != "$AGENT_LABEL search_threads $AGENT_LEAVES" ]; then
+      why="after the restart, Gmail was asked for: $asked"
+    fi
+    gone_home
+  fi
+  report agent_label_survives "$why"
+}
+
 # R-19 (slice 6): one of the accounts a chat read is signed in again, through the sheet's own command and
 # the rig browser: a follow-up is refused and says why, and neither the agent's model nor a calendar is
 # asked. That the token goes through `SignInKeyStore` is held by a type (`setup::SignInStore`), not here.
@@ -9213,7 +9456,7 @@ agent_chat_after_a_new_sign_in() {
     why="the calendars were searched so: $searched"
   fi
   if [ -z "$why" ]; then
-    signed=$(sign_in "$AGENT_SECOND" calendar)
+    signed=$(sign_in "$AGENT_SECOND" calendar gmail)
     echo "$signed" | jq -e 'has("ok")' > /dev/null 2>&1 || why="the sign-in through the rig browser answered: $signed"
   fi
   if [ -z "$why" ]; then
@@ -11205,8 +11448,9 @@ start_of() {
     agent_door_closed | agent_follow_up_refused_when_off | agent_answers_from_calendar | agent_cancel) echo agent ;;
     agent_first_answer_kept_when_replaced | agent_door_typed | agent_data_path) echo agent ;;
     agent_partial_list | agent_answers_from_todos | agent_whole_day_question_asks_no_model | agent_needs_model) echo agent ;;
+    agent_answers_from_mail) echo agent ;;
     agent_two_accounts | agent_chat_of_an_account_turned_off) echo agenttwo ;;
-    agent_chat_after_a_new_sign_in) echo agenttwo ;;
+    agent_read_approval | agent_hostile_read | agent_label_survives | agent_chat_after_a_new_sign_in) echo agenttwo ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;
     the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
     a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;

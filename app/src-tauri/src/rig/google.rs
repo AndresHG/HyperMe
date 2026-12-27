@@ -14,6 +14,7 @@
 //! label = "rig"
 //! features = ["gmail", "gmail.drafts", "calendar"]
 //! signed_in = true                                 # tokens in the in-memory keychain at start
+//! seed = "/abs/path/other.toml"                    # its own mail; left out, the seed above
 //! [[google.scripts]]
 //! tool = "create_draft"
 //! approval = 1
@@ -68,6 +69,9 @@ pub struct GoogleAccount {
     /// Starts signed in: its refresh token is in the keychain at start.
     #[serde(default = "yes")]
     pub signed_in: bool,
+    /// Its own seed, an absolute path too; left out, the scenario's (spec 922 AC-21).
+    #[serde(default)]
+    pub seed: Option<PathBuf>,
 }
 
 fn yes() -> bool {
@@ -127,17 +131,22 @@ pub fn addresses() -> Option<Addresses> {
         .map(|(_, a)| a.clone())
 }
 
-/// Reads the seed file: invented data in the repository (R-19).
-pub fn seed(google: &Google) -> Result<Seed, String> {
-    if !google.seed.is_absolute() {
+/// The seed's file of `account`.
+fn seed_of<'a>(google: &'a Google, account: &'a GoogleAccount) -> &'a Path {
+    account.seed.as_deref().unwrap_or(&google.seed)
+}
+
+/// Reads a seed file: invented data in the repository (R-19).
+pub fn seed(file: &Path) -> Result<Seed, String> {
+    if !file.is_absolute() {
         return Err(format!(
             "google.seed must be an absolute path: {}",
-            google.seed.display()
+            file.display()
         ));
     }
-    let text = std::fs::read_to_string(&google.seed)
-        .map_err(|e| format!("cannot read the seed {}: {e}", google.seed.display()))?;
-    toml::from_str(&text).map_err(|e| format!("the seed {}: {e}", google.seed.display()))
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| format!("cannot read the seed {}: {e}", file.display()))?;
+    toml::from_str(&text).map_err(|e| format!("the seed {}: {e}", file.display()))
 }
 
 /// Issue #1072: `seed` with every date moved by the same whole number of days, so that its newest
@@ -267,16 +276,18 @@ pub fn start(google: &Google, data_dir: &Path) -> Result<Addresses, String> {
     use hyperme_core::schedule::Zone;
     let now = OffsetDateTime::now_utc();
     let offset = hyperme_platform::presence::MacClock.offset_at(now.to_utc());
-    let seed = later_today(dated_to(seed(google)?, now)?, now, offset)?;
     let accounts = google
         .accounts
         .iter()
-        .map(|a| Account {
-            label: a.label.clone(),
-            token: access_token(&a.label),
-            seed: seed.clone(),
+        .map(|a| {
+            let seed = seed(seed_of(google, a))?;
+            Ok(Account {
+                label: a.label.clone(),
+                token: access_token(&a.label),
+                seed: later_today(dated_to(seed, now)?, now, offset)?,
+            })
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     let record = data_dir.join(RECORD);
     let standin = tauri::async_runtime::block_on(StandIn::try_google(accounts, Some(record)))
         .map_err(|e| format!("the stand-in Google connector cannot start: {e}"))?;

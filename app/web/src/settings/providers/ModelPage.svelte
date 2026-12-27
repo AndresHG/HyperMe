@@ -367,15 +367,15 @@
         <!-- Spec 922, R-7, R-18, R-48: the one switch for what no command answers, off by default. -->
         {@const agent = s.view.commands.agent}
         <div class="card-rows languages">
-          <div class="row" data-search data-words="let hyper work things out agent calendar steps">
+          <div class="row" data-search data-words="let hyper work things out agent calendar mail steps">
             <div class="what">Let Hyper work things out<small id="work-it-out-note">
-              Hyper searches your Google Calendar and reads your to-dos for what no command answers, and shows the words it searches for.
+              Hyper searches your Google Calendar and Gmail and reads your to-dos for what no command answers, and shows the words it searches for.
               {#if agent.why_not}
                 {agent.why_not}
               {:else if agent.on_this_mac}
-                {agent.model} runs on this Mac, so the events and to-dos stay here; only the search words and days go to Google. Spoken questions go to your voice commands model first.
+                {agent.model} runs on this Mac, so the events, mails and to-dos stay here; only the search words and days go to Google. Spoken questions go to your voice commands model first.
               {:else}
-                Your words, the date and time zone, the titles and times of the events it finds, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to {agent.provider_name} ({agent.model}), for that request and its follow-ups only. Spoken questions go to your voice commands model first.
+                Your words, the date and time zone, the titles and times of the events it finds, who wrote the mails it finds and to whom, their dates, subjects, text and attachment names, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to {agent.provider_name} ({agent.model}), for that request and its follow-ups only. Spoken questions go to your voice commands model first.
               {/if}
             </small></div>
             <Setting section="commands" key="work_it_out" field="work_it_out" label="Let Hyper work things out" describedby="work-it-out-note" />
