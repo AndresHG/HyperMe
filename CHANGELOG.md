@@ -15,7 +15,8 @@ All notable changes to HyperMe are recorded here. The format follows
   asks "Transcribe?"; for any other call, press **Start meeting** in the menu. Nothing is recorded
   without your yes, and a red sign shows while it records. It stops 30 seconds after the call ends,
   unless you press Keep going, and when the Mac sleeps or locks. The sound becomes text on your Mac,
-  never leaves it, and is deleted after 30 days, or sooner if you choose so in Settings → Meetings.
+  never leaves it, and is deleted after 30 days, or sooner if you choose so in Settings → Meetings;
+  sound that could not be read stays until you delete the meeting.
   Text and notes stay until you delete the meeting. The text goes to a service only if you press
   **Make notes** for it, on the meeting's page: your cleanup provider, or another one that you
   already use in HyperMe. Or choose Cloud in Settings to have your cleanup provider make the notes
@@ -33,7 +34,8 @@ All notable changes to HyperMe are recorded here. The format follows
   did not answer the first alert. A to-do you set with less than ten minutes left alerts at its time; it
   used to say nothing. If the Mac was asleep or HyperMe was closed at that time, the alert comes when it
   is back. An alert stays for a minute, and if you are away it waits and its minute starts when you come
-  back; then only the mark on Hyper stays. A to-do you finish, drop or move takes its alert with it
+  back; then only the mark on Hyper stays. During a call, or while HyperMe records a meeting, these alerts wait
+  until it ends, for an hour at most. A to-do you finish, drop or move takes its alert with it
   (#1291).
 - **Later** on an alert now asks when: in 30 minutes, 1 hour or 3 hours, tomorrow, Monday, or a day and
   time you pick. **Remind me later** offers the same for a to-do in Today, where it takes the place of
@@ -101,7 +103,8 @@ All notable changes to HyperMe are recorded here. The format follows
 - HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
   press Stop, or until it asks "Still in the meeting?", after two hours at most (#1293).
 - HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,
-  the sound is kept but not turned into text (#1293).
+  the sound is kept but not turned into text (#1293). Sound that never became text is not deleted by
+  age: it stays until you delete the meeting.
 - Without headphones, what the others say may also appear as said by you (#1611).
 - Notes of a long call do not fit in Groq's free plan, of 8,000 tokens a minute. Count on them for
   calls of up to about 10 minutes. From there to about 50 it depends on how much is said, and on
