@@ -1294,10 +1294,13 @@ async fn run_check(
         "mail pull lists the seeded mail",
         pulled.is_ok_and(|report| report.threads > 0),
     );
-    // Google's reference says that `sender` is an address alone: said here, and no step.
+    // Google's reference says that `sender` is an address alone: said here, and no step. Nothing
+    // is said when no mail was recent enough to be kept: that is no "no".
     let kept = kept.all(Some(account)).unwrap_or_default();
-    let named = kept.iter().any(|mail| mail.sender.name.is_some());
-    out.yes_no("the sender of a mail holds a name", named);
+    if !kept.is_empty() {
+        let named = kept.iter().any(|mail| mail.sender.name.is_some());
+        out.yes_no("the sender of a mail holds a name", named);
+    }
 
     // The agent's two reads (spec 922, R-14, R-16), over the seeded mail: words between our quotes,
     // since they have a hyphen, and a period.
@@ -2369,7 +2372,11 @@ exit 0
             };
             let gmail = FakeMcp::start_stateless(accept.clone()).await;
             let calendar = FakeMcp::start_stateless(accept).await;
-            gmail.answer_tool("search_threads", &google::search_threads().to_string());
+            // Dated now, since old mail is not kept.
+            let mut threads = google::search_threads();
+            let now_ms = UtcDateTime::now().unix_timestamp() * 1_000;
+            threads["threads"][1]["messages"][0]["internalDate"] = json!(now_ms.to_string());
+            gmail.answer_tool("search_threads", &threads.to_string());
             gmail.answer_tool(
                 "create_draft",
                 &google::create_draft("draft-check-1").to_string(),
@@ -2907,17 +2914,10 @@ exit 0
     #[tokio::test]
     async fn ac7_check_never_answers_googles_approval_itself() {
         let rig = CheckRig::new().await;
-        rig.gmail.script(vec![json!({
-            "resultType": "input_required",
-            "inputRequests": {"approval_choice": {
-                "method": "elicitation/create",
-                "params": {"mode": "form", "message": "Allow?", "requestedSchema": {
-                    "type": "object",
-                    "properties": {"choice": {"type": "string", "enum": ["ALLOW_ONCE"]}}
-                }}
-            }},
-            "requestState": "state-1"
-        })]);
+        rig.gmail.add_script(hyperme_standin::Script::Approval {
+            tool: "create_draft".to_owned(),
+            count: 1,
+        });
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(out.0.contains(&"draft made: no".to_owned()));
