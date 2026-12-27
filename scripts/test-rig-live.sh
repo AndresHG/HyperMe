@@ -1297,6 +1297,11 @@ good_folder() {
       s5_state 1 1 4,0 4 > "$d/after.state"
       echo 3612 > "$d/moved"
       ;;
+    undo)
+      echo yes | tee "$d/started" "$d/held" "$d/kept" > "$d/up"
+      echo pasted > "$d/outcome.txt"
+      echo 'keydown code=6' > "$d/after-keys.txt"
+      ;;
     pointer)
       echo yes | tee "$d/started" "$d/held" "$d/stopped" "$d/kept" "$d/up" > "$d/left"
       echo '"Put off to 16:50 Undo Close Click to confirm"' > "$d/on.txt"
@@ -1526,6 +1531,13 @@ s5_case 1 "1361 AC-4: a card that goes with that ⌘Z is red" pointer done_card_
 s5_case 1 "1361 AC-4: a card that never leaves is red" pointer done_card_held_verdict 'rm left'
 s5_case 1 "1361 AC-4a: a card held by a pointer that rests is red" pointer done_card_held_verdict 'echo 30 > still'
 s5_case 1 "1361 AC-4a: no second card is red" pointer done_card_held_verdict 'rm still'
+s5_case 0 "1361 AC-5: ⌘Z after a dictation is the fixture's" undo undo_after_dictation_verdict
+s5_case 3 "1361 AC-5: an app that did not start is not measured" undo undo_after_dictation_verdict 'rm started'
+s5_case 1 "1361 AC-5: a card that never held ⌘Z is red" undo undo_after_dictation_verdict 'rm held'
+s5_case 1 "1361 AC-5: a dictation only copied is red" undo undo_after_dictation_verdict 'echo copied > outcome.txt'
+s5_case 1 "1361 AC-5: a ⌘Z the card took is red" undo undo_after_dictation_verdict ': > after-keys.txt'
+s5_case 1 "1361 AC-5: a put-off undone is red" undo undo_after_dictation_verdict 'rm kept'
+s5_case 1 "1361 AC-5: a card gone is red" undo undo_after_dictation_verdict 'rm up'
 s5_case 0 "1291 AC-20: a click on a choice puts the to-do off" pick later_pick_verdict
 s5_case 3 "1291 AC-20: a click on a choice in an app that did not start is not measured" pick later_pick_verdict 'rm started'
 s5_case 1 "1291 AC-20: a click on choices that never opened is red" pick later_pick_verdict 'cp after.txt opened.txt'
@@ -2006,6 +2018,7 @@ verdict_for() {
     click_on_a_choice_puts_off) echo later_pick_verdict ;;
     click_elsewhere_closes_the_choices) echo later_elsewhere_verdict ;;
     pointer_holds_the_done_card) echo done_card_held_verdict ;;
+    undo_key_after_a_dictation_goes_to_the_app) echo undo_after_dictation_verdict ;;
     panel_remind_keys) echo panel_remind_keys_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;

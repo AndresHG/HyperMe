@@ -1867,27 +1867,30 @@ done_card_stays() {
 # line_stopped: the card's line is there and does not run (AC-5: a dictation stops it).
 line_stopped() { [ "$(js pill "return !!document.querySelector('#card .time-left:not(.running)')")" = true ]; }
 card_shows_keys() { js pill "return document.querySelector('#card').innerText.includes('⌘Z')"; }
+# shellcheck disable=SC2329 # called through until_n, in scripts/rig-live.sh
 keys_on_card() { [ "$(card_shows_keys)" = true ]; }
-# after_dictation_verdict <keys before> <stopped> <up at 6 s after> <keys after> <pressed> <ended>:
-# AC-5. The card showed 4 s before the press, so 6 s after the dictation its first 10 s are long
-# over. Says each fault.
+undone_card_up() { [ "$(js pill "return document.querySelector('#card:not([hidden]) h1')?.innerText ?? ''")" = '"Undone"' ]; }
+# undone_as <words>: the card that says Undone is up, and once it is closed the log has the command as
+# undone. A command is written there when its last card goes, and that one stays for its own time.
+undone_as() {
+  until_n 10 undone_card_up || return 1
+  clear_pill
+  until_n 10 command_ended_as "$1" undone
+}
+# after_dictation_verdict <stopped> <up at 6 s after> <pressed> <ended>: AC-5. The card showed 4 s before
+# the press, so 6 s after the dictation its first 10 s are long over. Its ⌘Z is a real key's: this copy
+# holds none, so live::undo_key_after_a_dictation_goes_to_the_app looks at that. Says each fault.
 after_dictation_verdict() {
   local bad=0
-  if [ "$1" != true ]; then echo "nothing measured: the card never showed its keys: '$1'"; return 1; fi
-  shift
   if [ "$1" != yes ]; then echo "the line did not stop for the dictation"; bad=1; fi
   if [ "$2" != yes ]; then echo "the card was gone 6 s after the dictation"; return 1; fi
-  if [ "$3" != false ]; then echo "the card still shows its keys after the dictation: '$3'"; bad=1; fi
-  if [ "$4" != true ]; then echo "no Undo to press after the dictation: '$4'"; bad=1; fi
-  if [ "$5" != undone ]; then echo "the command did not end as undone: '$5'"; bad=1; fi
+  if [ "$3" != true ]; then echo "no Undo to press after the dictation: '$3'"; bad=1; fi
+  if [ "$4" != undone ]; then echo "the command did not end as undone: '$4'"; bad=1; fi
   return "$bad"
 }
 done_card_after_a_dictation() {
-  local t=done_card_after_a_dictation held="" stopped=no up=no keys="" pressed=""
+  local t=done_card_after_a_dictation stopped=no up=no pressed=""
   if done_card_for "Hyper, add a task: feed the cat" "Feed the cat"; then
-    # The page hears about the keys a moment after the card.
-    until_n 3 keys_on_card
-    held=$(card_shows_keys)
     sleep 4
     rig_post /rig/press > /dev/null
     if until_n 5 line_stopped; then stopped=yes; fi
@@ -1895,15 +1898,14 @@ done_card_after_a_dictation() {
     sleep 6
     if done_card_up; then
       up=yes
-      keys=$(card_shows_keys)
       pressed=$(js pill "const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
         if (undo) undo.click(); return !!undo")
-      until_n 10 command_ended_as "feed the cat" undone
+      undone_as "feed the cat"
     fi
     # Text left on the clipboard has a card of its own to show, so the done card rightly goes.
     say "#   the dictation ended as (outcome and ms): $(insert_times | tail -1)"
   fi
-  report "$t" "$(after_dictation_verdict "$held" "$stopped" "$up" "$keys" "$pressed" "$(command_ended "feed the cat")")"
+  report "$t" "$(after_dictation_verdict "$stopped" "$up" "$pressed" "$(command_ended "feed the cat")")"
   clear_pill
 }
 # undo_late_verdict <pressed> <ended> <task>: AC-3: Undo pressed 7 s after the card showed took
@@ -1921,7 +1923,7 @@ undo_late_on_the_card() {
     sleep 7
     pressed=$(js pill "const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
       if (undo) undo.click(); return !!undo")
-    until_n 10 command_ended_as "buy the stamps" undone
+    undone_as "buy the stamps"
   fi
   report "$t" "$(undo_late_verdict "$pressed" "$(command_ended "buy the stamps")" "$(task_status "$(task_id "$title")")")"
   clear_pill
@@ -6991,6 +6993,9 @@ a_join_passes_a_draft_and_no_word_is_lost() {
     untouched 130
     alert_at $((start + 782)) "Wrap up"; form=$saw
     kept=$(form_text)
+    # Someone is back at the form: its press alone is no input, so it would not touch the Draft (#1627).
+    form_type "$typed"
+    sleep 1
     press_pill "Apply"
     until_n 10 page_has pill "$typed" && applied=yes
     untouched 130
