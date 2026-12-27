@@ -1,0 +1,80 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Knowledge, mockup (invented data)</title>
+<!-- Mockup of specs/12-knowledge-base/learned.md. Open with #page, #sheet, #empty, #settings or #home. -->
+<link rel="stylesheet" href="../../app/web/src/lib/ui/tokens.css"><link rel="stylesheet" href="../../app/web/src/lib/ui/components.css">
+<style>
+html,body{height:100%}body{display:grid;grid-template-columns:208px 1fr;overflow:hidden;background:var(--color-content-bg)}
+nav{background:var(--color-sidebar-bg);border-right:1px solid var(--color-separator);padding:calc(var(--title-bar-height) + var(--space-3)) var(--space-3) var(--space-3);display:flex;flex-direction:column;gap:var(--space-1)}
+.brand{display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-2) var(--space-4);font:700 var(--text-title3) var(--font-system)}
+.brand i{width:22px;height:12px;border-radius:var(--radius-capsule);background:var(--color-pill-bg);box-shadow:0 0 0 2px var(--color-accent)}
+nav a{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2);border-radius:var(--radius-control)}nav a span{flex:1}nav a.on{background:var(--color-accent-selected);font-weight:600}
+nav kbd{font:var(--text-subheadline) var(--font-system);color:var(--color-label-secondary);font-weight:400}nav .end{margin-top:auto;color:var(--color-label-secondary)}
+nav .dot{flex:none;width:7px;height:7px;border-radius:var(--radius-capsule);background:var(--color-accent)}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+main{overflow:auto;padding:var(--space-8)}main>section{display:none;max-width:860px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-6);margin-bottom:var(--space-5)}
+h1{font:700 var(--text-large-title) var(--font-system);margin:0 0 var(--space-1)}.lead{color:var(--color-label-secondary);margin:0}
+h2{font-size:var(--text-subheadline);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--color-label-secondary);margin:var(--space-5) 0 var(--space-2);display:flex;align-items:center;justify-content:space-between;min-height:var(--control-height-small)}
+h2 .ui-button{letter-spacing:0;text-transform:none;font-weight:400;color:var(--color-label)}
+.search{display:flex;align-items:center;gap:var(--space-2);width:200px;flex:none;padding:var(--space-2) var(--space-3);border:1px solid var(--color-separator);border-radius:var(--radius-control);color:var(--color-label-secondary)}
+.card{border:1px solid var(--color-separator);border-radius:var(--radius-card);background:var(--color-content-bg)}
+.r{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3);border-bottom:1px solid var(--color-separator)}.r:last-child{border-bottom:0}
+.r.top{align-items:flex-start}.w{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--space-1)}
+.m{color:var(--color-label-secondary);font-size:var(--text-subheadline);line-height:var(--leading-subheadline)}.t{color:var(--color-label-tertiary);font-size:var(--text-subheadline);width:36px;flex:none}
+.a{display:flex;gap:var(--space-1);flex:none;align-items:center}.o{display:flex;flex-wrap:wrap;gap:var(--space-1);margin-top:var(--space-1)}
+.tag{font-size:var(--text-subheadline);padding:var(--space-1) var(--space-2);border-radius:var(--radius-capsule);background:var(--color-fill);color:var(--color-label-secondary);white-space:nowrap}.tag.warn{background:var(--color-orange-soft);color:var(--color-orange-text)}
+s{color:var(--color-label-secondary)}
+.scrim{display:none;position:fixed;inset:0;background:var(--color-scrim);align-items:center;justify-content:center}
+.sheet{width:560px;background:var(--color-content-bg);border-radius:var(--radius-sheet);box-shadow:var(--shadow-sheet);padding:var(--space-5)}.sheet:not(.set) h2:first-of-type{margin-top:0}.sheet p{margin:0 0 var(--space-1)}
+.act{display:grid;grid-template-columns:96px 1fr;gap:var(--space-2) var(--space-3);align-items:center;margin-top:var(--space-2)}
+.set{display:grid;grid-template-columns:168px 1fr;width:760px;height:520px;padding:0;overflow:hidden}.set nav{padding:var(--space-4) var(--space-3)}.set nav a{padding:var(--space-1) var(--space-2)}.set div.b{padding:var(--space-6) var(--space-6)}
+.set .r{padding:var(--space-3) var(--space-4)}.set h1{font-size:var(--text-title1)}
+a.l{color:var(--color-accent-text)}
+</style></head><body>
+<nav><div class="brand"><i></i>HyperMe</div>
+<a data-n="home"><svg><path d="M2.5 7 8 2.5 13.5 7v6.5h-11z"/></svg><span>Home</span><i class="dot"></i><kbd>⌘1</kbd></a>
+<a><svg><path d="M2.5 3.5h11v7H7l-3 2.5v-2.5H2.5z"/></svg><span>Chat</span><kbd>⌘2</kbd></a>
+<a><svg><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1"/></svg><span>History</span><kbd>⌘3</kbd></a>
+<a><svg><path d="m3 5 3 3-3 3M8.5 11.5H13"/></svg><span>Commands</span><kbd>⌘4</kbd></a>
+<a><svg><path d="M3.5 2.5h9v11h-9zM3.5 10.5h9"/></svg><span>Dictionary</span><kbd>⌘5</kbd></a>
+<a><svg><path d="M3.5 13V8M8 13V3M12.5 13V6"/></svg><span>Insights</span><kbd>⌘6</kbd></a>
+<a><svg><path d="M2.5 3.5h11v10h-11zM2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg><span>Calendar</span><kbd>⌘7</kbd></a>
+<a data-n="page sheet empty"><svg><circle cx="4" cy="4.5" r="1.8"/><circle cx="12" cy="5.5" r="1.8"/><circle cx="7" cy="12" r="1.8"/><path d="m5.7 4.8 4.5.5M4.7 6.2l1.7 4.1M11 7.1l-2.9 3.5"/></svg><span>Knowledge</span><kbd>⌘8</kbd></a>
+<a class="end"><svg><circle cx="8" cy="8" r="2"/><path d="M8 2.5v1.5M8 12v1.5M2.5 8H4M12 8h1.5M4.1 4.1l1 1M10.9 10.9l1 1M4.1 11.9l1-1M10.9 5.1l1-1"/></svg><span>Settings</span><kbd>⌘,</kbd></a></nav>
+<main>
+<section id="page"><header><div><h1>Knowledge</h1><p class="lead">What Hyper has learned about your work, and where each thing came from.</p></div>
+<label class="search"><svg style="width:14px;height:14px"><circle cx="6" cy="6" r="4"/><path d="m9 9 3.5 3.5"/></svg>Search</label></header>
+<h2>Waiting for you</h2><div class="card">
+<div class="r"><span class="w"><span>Beta Studio's offer goes out on Friday</span><span class="m">For Beta Studio · Chat, today · “since the Beta offer goes out on Friday”</span></span><span class="a"><button class="ui-button small">Keep</button><button class="ui-button small borderless">Discard</button></span></div>
+<div class="r"><span class="w"><span>Sam Example is off until the 12th for an operation</span><span class="m">For Sam Example · Chat, today · “Sam is off until the 12th for an operation”</span></span><span class="tag warn">Private</span><span class="a"><button class="ui-button small">Keep private</button><button class="ui-button small borderless">Discard</button></span></div>
+<div class="r top"><span class="w"><span>Alex reviews the contract before it is signed</span><span class="m">Chat, yesterday · “Alex has to review the contract first”</span><span class="o"><span class="m" style="align-self:center">Which Alex?</span><button class="ui-button small">Alex Example, Acme</button><button class="ui-button small">Alex Sample, Beta Studio</button><button class="ui-button small">Someone else…</button></span></span><button class="ui-button small borderless">Discard</button></div>
+<div class="r top"><span class="w"><span>Which is right about Acme?</span><span class="o"><button class="ui-button small">Pays in 30 days · you, 3 December</button><button class="ui-button small">Pays in 60 days · Chat, 18 December</button><button class="ui-button small borderless">Both</button></span></span></div>
+</div>
+<h2>Today</h2><div class="card">
+<div class="r"><span class="t">14:10</span><span class="w"><span>Prefers calls to mail</span><span class="m">Alex Example · you told Hyper</span></span><button class="ui-button small">Undo</button></div>
+<div class="r"><span class="t">11:32</span><span class="w"><span>The launch moves to 20 January</span><span class="m">Website redesign · Chat</span></span><button class="ui-button small">Undo</button></div>
+</div>
+<h2>Yesterday</h2><div class="card">
+<div class="r"><span class="t">17:05</span><span class="w"><span><s>The launch is on 12 January</s></span><span class="m">Website redesign · Chat</span></span><span class="tag">Replaced</span></div>
+<div class="r"><span class="t">09:41</span><span class="w"><span><s>Leads sales at Acme</s></span><span class="m">Sam Example · Chat</span></span><span class="tag">Wrong</span></div>
+</div></section>
+<section id="empty"><header><div><h1>Knowledge</h1><p class="lead">What Hyper has learned about your work, and where each thing came from.</p></div></header><p class="lead" style="padding:var(--space-5) 0">Nothing yet. Say “Hyper, remember that Alex prefers calls” and it shows here.<br><br>Hyper can also learn from what you ask in Chat. It is off. <a class="l">Open Settings</a></p></section>
+<section id="home"><header style="margin-bottom:var(--space-4)"><div><h1>Good morning</h1><p class="lead">Friday 18 December · 1,840 words this week · 41 min saved</p></div></header><p class="lead">4 facts wait for you · <a class="l"><u>Review</u></a></p></section>
+</main>
+<div class="scrim" id="s-sheet"><div class="sheet">
+<h2>Hyper knows</h2><p style="font-size:var(--text-title3);line-height:var(--leading-title3)">The launch moves to 20 January</p><p class="m">On the page of Website redesign · current</p>
+<h2>Where it comes from</h2><p>“the launch moves to 20 January, so when should we send the invitations?”</p><p class="m">You, in Chat, today at 11:32 · <a class="l">Open the chat</a></p>
+<h2>It replaced</h2><p><s>The launch is on 12 January</s></p>
+<h2>Names in it</h2><p>launch → Website redesign <span class="m">· the only project that fits · <a class="l">Not this one</a></span></p>
+<h2>If it is not right</h2><div class="act"><button class="ui-button">Undo</button><span class="m">Takes it back, and 12 January is current again.</span>
+<button class="ui-button">Wrong</button><span class="m">Crosses it out, and does not learn it again about this project.</span>
+<button class="ui-button">Forget…</button><span class="m">Erases it here and wherever HyperMe keeps it. Shows you what goes first.</span></div></div></div>
+<div class="scrim" id="s-settings"><div class="sheet set"><nav><a><span>General</span></a><a><span>Shortcuts</span></a><a><span>Speech to text</span></a><a><span>Language model</span></a><a><span>Voice commands</span></a><a><span>Connectors</span></a><a class="on"><span>Knowledge</span></a><a><span>Privacy</span></a><a><span>About</span></a></nav>
+<div class="b"><h1>Knowledge</h1><p class="lead" style="margin-bottom:var(--space-4)">Kept in a folder on this Mac, as pages you can open and edit.</p>
+<div class="card"><div class="r"><span class="w"><span>Folder</span><span class="m">HyperMe, in your home folder</span></span><button class="ui-button small">Show in Finder</button></div></div>
+<h2 style="margin-top:var(--space-5)">Learning by itself</h2><div class="card">
+<div class="r"><span class="w"><span>Model</span><span class="m">Writes down the facts. Hyper chooses none for you.</span></span><select class="ui-field"><option>Claude Sonnet 5.6</option></select></div>
+<div class="r"><span class="w"><span>Most a month</span><span class="m">$0.12 of $3.00 spent in December. When it is reached, learning stops until the next month.</span></span><input class="ui-field" style="width:72px" value="$3.00"></div>
+<div class="r"><span class="w"><span>Learn from what you ask in Chat</span><span class="m">Your questions about people, companies and projects Hyper knows go to Anthropic, private matters in them included. Only chats that begin from now on. What comes of it waits for your yes.</span></span><input type="checkbox" class="ui-switch" checked></div>
+</div></div></div></div>
+<script>const h=(location.hash||'#page').slice(1),b=h==='sheet'||h==='settings'?'page':h;document.getElementById(b).style.display='block';const o=document.getElementById('s-'+h);if(o)o.style.display='flex';document.querySelectorAll('[data-n]').forEach(e=>e.dataset.n.split(' ').includes(b)&&e.classList.add('on'));document.querySelector('main').scrollTop=0;requestAnimationFrame(()=>document.querySelector('main').scrollTop=0)</script>
+</body></html>
