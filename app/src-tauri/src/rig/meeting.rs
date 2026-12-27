@@ -317,18 +317,18 @@ mod tests {
 
     use hyperme_core::call_sense::{AppKey, At};
     use hyperme_core::config::Config;
+    use hyperme_core::config_file::ConfigFile;
     use hyperme_core::lang::Lang;
-    use hyperme_core::meeting::Hearing;
     use hyperme_core::meeting_card::TranscribeCard;
-    use hyperme_core::meeting_recorder::{Recorder, SignSeen};
+    use hyperme_core::meeting_recorder::SignSeen;
     use hyperme_core::meeting_store::{MeetingId, StartedBy};
-    use hyperme_platform::meeting_files::SoundFiles;
-    use hyperme_platform::meeting_loop::{follow, inbox};
-    use hyperme_platform::meeting_store::SqliteMeetingStore;
+    use hyperme_platform::meeting_loop::inbox;
     use hyperme_platform::task_store::SqliteTaskStore;
+    use tauri::Manager;
 
     use super::super::{Scenario, forced};
     use super::*;
+    use crate::meetings::{inbox_of, open_beside};
 
     fn scenario(meetings: bool) -> forced::Guard {
         let text = format!(
@@ -381,7 +381,7 @@ mod tests {
     }
 
     /// Spec 1293, section 9 (row 1b-3): the routes run a meeting on the app's recorder, and none of
-    /// them gives a yes.
+    /// them gives a yes. AC-6 (#1588): the app's own wiring tells the recorder of the hang-up.
     #[test]
     fn the_routes_run_a_meeting() {
         let clock = &crate::rig::clock::MOVING;
@@ -392,23 +392,22 @@ mod tests {
         let sound = dir.join("meetings");
         std::fs::create_dir_all(&sound).unwrap();
         let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
-        let store = SqliteMeetingStore::open(Arc::new(tasks), sound.clone()).unwrap();
-        let store = Arc::new(store);
-        let files = SoundFiles::after_the_last_run(sound, &*store).unwrap();
-        let (news, waiting) = inbox();
-        let dictating = Dictating::default();
-        let streams = capture(dictating.clone(), &news).expect("the made-up streams");
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        app.manage(ConfigFile::new(dir.join("config.toml")));
         let sense = crate::call_sense::make();
         let readings = sense.subscribe();
+        app.manage(sense);
         let in_a_call = || {
             let app = AppKey::Bundle(APP.to_owned());
             let uses = readings.borrow().app(&app).and_then(|a| a.microphone);
             uses.is_some()
         };
-        // As the app does it (`meetings::wiring`).
-        tauri::async_runtime::spawn(follow(sense.subscribe(), news.clone()));
-        let recorder = Recorder::new(Hearing::Nothing, streams, files, store, sense);
-        waiting.start(recorder, dictating, now, |_, _| {}).unwrap();
+        // The app's own wiring: what tells the recorder of a hang-up is in it (#1630).
+        let dictating = Some(Dictating::default());
+        let launch = open_beside(app.handle(), Arc::new(tasks), sound, dictating);
+        launch.expect("the store opened").join().unwrap();
+        let news = inbox_of(app.handle());
         // The reading from before the call is in, as it is in the app long before a yes.
         let ready = (0..100).any(|_| {
             std::thread::sleep(Duration::from_millis(50));

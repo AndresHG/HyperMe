@@ -1190,6 +1190,8 @@ mod wiring;
 
 #[cfg(target_os = "macos")]
 pub use mac::*;
+#[cfg(all(target_os = "macos", test, feature = "rig"))]
+pub(crate) use wiring::open_beside;
 #[cfg(target_os = "macos")]
 pub use wiring::{init, quit, tidy};
 
@@ -1221,6 +1223,12 @@ mod mac {
         MeetingWaiting, NotesButton, Place, Runner, as_begun, blocked, listed, page, said,
         same_button, settings, side_key, to_do, waiting, why, with_a_key,
     };
+
+    /// The recorder of this app, as the card and the sign reach it.
+    #[cfg(all(test, feature = "rig"))]
+    pub(crate) fn inbox_of<R: Runtime>(app: &AppHandle<R>) -> Inbox {
+        app.state::<Meetings>().inbox.clone()
+    }
 
     pub(super) struct Meetings {
         pub(super) store: Arc<SqliteMeetingStore>,
