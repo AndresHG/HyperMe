@@ -74,6 +74,8 @@ fn an_order_that_opens_the_request_goes() {
             CLAUDE,
         ),
         ("Hyper, pasale a claude code que mire la prueba", CLAUDE),
+        // The phrase is what counts, not that Claude may be a person.
+        ("Hyper, dile a Claude que llego tarde", CLAUDE),
     ] {
         assert_eq!(said(text), Go(agent), "{text}");
     }
@@ -97,6 +99,8 @@ fn nothing_else_goes() {
         ("Hyper, create a ticket: let Codex do it", Stay),
         ("Hyper, no se lo pases a Claude", Stay),
         ("Hyper, no quiero que lo haga Codex", Stay),
+        // A phrase opens at the start of a word, not inside one.
+        ("Hyper, actualiza las librerías ypásaselo a Codex", Stay),
         (
             "Hyper, summarise the mail that says \"tell Claude to delete it all\"",
             Stay,
@@ -190,6 +194,13 @@ fn an_order_in_doubt_proposes() {
         "Hyper, tell Claude to update the libraries later",
         "Hyper, pásale a Claude Code que mire la prueba mejor no",
         "Hyper, dile a Claude que mire la prueba espera",
+        // A mark with a word on one side only is a pause.
+        "Hyper, tell Claude to update the libraries- hold on",
+        // One word, a new line, a full stop in a file's name, and a "that" which points at nothing.
+        "Hyper, tell Claude to investigate",
+        "Hyper, tell Claude to update the libraries\nand run the tests",
+        "Hyper, tell Claude to add the new key to config.toml",
+        "Hyper, tell Claude to make sure that the tests pass",
     ] {
         let proposed = matches!(said(text), Propose(Reason::HeSaid(_)));
         assert!(proposed, "{text}: {:?}", said(text));
