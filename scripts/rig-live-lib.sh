@@ -1197,7 +1197,7 @@ recording_sign_verdict() {
   [ -r "$d/started" ] || { echo "not measured: the app did not start for the red sign"; return 3; }
   if [ "$(cat "$d/hyper" 2> /dev/null)" != hidden ]; then echo "Hyper was not hidden, so the sign was not seen without it"; bad=1; fi
   if [ "$(cat "$d/sign-none" 2> /dev/null)" != yes ]; then echo "a sign before the yes, or no list of the windows"; bad=1; fi
-  if ! grep -qx "fullscreen on" "$d/fullscreen.txt" 2> /dev/null; then echo "the fixture did not go into full screen"; bad=1; fi
+  if ! grep -qx fullscreen "$d/fullscreen.txt" 2> /dev/null; then echo "the fixture did not go into full screen"; bad=1; fi
   for n in window full; do
     if ! meet_state "$d" "$n" '.recording and .open'; then echo "$n: nothing was recorded: '$(head -c 200 "$d/$n.json" 2> /dev/null)'"; bad=1; fi
     if [ "$(cat "$d/$n-over" 2> /dev/null)" != yes ]; then echo "$n: the sign is not on the screen, over the fixture"; bad=1; fi

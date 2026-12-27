@@ -2599,7 +2599,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "
     from=$(wc -l < "$flog")
     fx "fullscreen on"
     # shellcheck disable=SC2329 # called through until_n
-    fixture_fills() { tail -n +$((from + 1)) "$flog" | grep -x 'fullscreen on' > "$d/fullscreen.txt"; }
+    fixture_fills() { tail -n +$((from + 1)) "$flog" | grep -x fullscreen > "$d/fullscreen.txt"; }
     until_n 10 fixture_fills || say "#   run 2l: the fixture is not in full screen after 10 s"
     sleep 2
     fx "focus text"
@@ -2607,7 +2607,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "
     from=$(wc -l < "$flog")
     fx "fullscreen off"
     # shellcheck disable=SC2329 # called through until_n
-    fixture_back() { grep -qx 'fullscreen off' <<< "$(tail -n +$((from + 1)) "$flog")"; }
+    fixture_back() { grep -qx windowed <<< "$(tail -n +$((from + 1)) "$flog")"; }
     until_n 10 fixture_back || say "#   run 2l: the fixture is still in full screen 10 s later"
     sleep 2
     invoke meet_sign_end meetings_stop "{\"id\":\"$id\",\"asks\":false}"
@@ -2623,6 +2623,7 @@ else
 fi
 stop
 report_check recording_sign_is_always_there recording_sign_verdict "$meet_dir/sign"
+unset RIG_GESTURE
 data_dir=""
 
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------

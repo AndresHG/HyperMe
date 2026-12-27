@@ -1434,7 +1434,7 @@ good_folder() {
     meetsign)
       echo yes | tee "$d/started" "$d/sign-none" "$d/sign-gone" "$d/icon-gone" > "$d/window-over"
       echo hidden > "$d/hyper"
-      echo "fullscreen on" > "$d/fullscreen.txt"
+      echo fullscreen > "$d/fullscreen.txt"
       for n in window full; do
         echo '{"state":"Recording","recording":true,"open":true}' | tee "$d/$n.json" > "$d/$n-after.json"
         echo yes | tee "$d/$n-over" > "$d/$n-opened"
