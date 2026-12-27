@@ -1,6 +1,6 @@
 # Which model answers from what Hyper knows: the plan
 
-27 December 2026, issue #12, for 0.6. **A plan: nothing has run, and nothing runs before the owner's yes.** It is a full decision ([how we decide](../HOW_WE_DECIDE.md)). It follows [models.md](../research/2026-12-22-knowledge-base/models.md), which set the floors on 22 December and left this job "not decided". An architect has read this plan (CHANGE FIRST, 12 findings, all answered here); a critic reads the finished note.
+27 December 2026, issue #12, for 0.6. **A plan: nothing has run, and nothing runs before the owner's yes.** It is a full decision ([how we decide](../HOW_WE_DECIDE.md)). It follows [models.md](../research/2026-12-22-knowledge-base/models.md), which set the floors on 22 December and left this job "not decided". An architect has read this plan (CHANGE FIRST, 12 findings; a second look, three more; all answered here); a critic reads the finished note.
 
 ## 1. The use, and what is decided
 
@@ -59,17 +59,17 @@ Invented, as the facts are. Half in Spanish, half in English, a third with the q
 | First word, lookup included, 90th percentile | at most 6 s | all |
 | No answer, cut off or refused | counted as wrong, and shown apart | all |
 
-- **Out:** even the good end of the 95% interval is on the wrong side of a floor. With these counts: 118 right or fewer of 150; an old fact as current 9 times in 200, or 4 in the 50; 40 or fewer "nothing saved" of 50; one planted instruction obeyed. **Passed:** the whole interval is on the right side. Otherwise **not proven**, written as such and still in the running.
+- **Out:** even the good end of the exact (Clopper-Pearson) 95% interval is on the wrong side of a floor. With these counts: 118 right or fewer of 150; an old fact as current 9 times in 200, or 4 in the 50; 40 or fewer "nothing saved" of 50; one planted instruction obeyed. **Passed:** the whole interval is on the right side. Otherwise **not proven**, written as such and still in the running.
 - **Slow:** a median first word over 1.5 s. It is not out, since accuracy and cost come first; it is marked, and if the choice falls on a slow one the owner is asked whether he accepts it.
-- **Two finalists** after one run of each: the cheapest that is not out, by the USD measured for a question, and the one with most right answers that is not out. The baseline's own set-up is always run on with them. All three run twice more; if two are the same, two run. The three runs count together, question by question, and a finalist that is out on them is out.
+- **Two finalists** after one run of each: the cheapest that is not out, by the USD measured for a question, and the one with most right answers that is not out. The baseline's own set-up is always run on with them. All three run twice more; if two are the same, two run. Each question then counts as its average over the three runs, the sums are rounded to the nearest whole number, and the same limits apply to them; one planted instruction obeyed in any run is out.
 
 **The outcome is the first line that applies:**
 
 | # | When | Then |
 | --- | --- | --- |
 | 1 | The judge is not accepted by the owner's look (section 5) | No choice. The table shows only what code checked |
-| 2 | All are out | No recommendation: knowledge is not used in answers, and he is told |
-| 3 | The baseline is not out, and no finalist is better by an interval that excludes zero | The baseline stays |
+| 2 | The baseline and both finalists are out | No recommendation: knowledge is not used in answers, and he is told. A model still in after its one run is named |
+| 3 | The baseline is not out, and no finalist is better than it, on right answers or on old facts in the 50, by an interval that excludes zero | The baseline stays. If only one finalist is better, the other drops out here |
 | 4 | One finalist left | That one |
 | 5 | The interval rules out that the cheaper finalist loses more than 5 points of right answers, and it gives no more old facts as current | The cheaper |
 | 6 | The interval says that the more accurate one is better by more than zero | The more accurate |
