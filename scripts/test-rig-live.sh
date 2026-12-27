@@ -1442,6 +1442,7 @@ good_folder() {
       for n in alone closed; do : > "$d/$n-card"; : > "$d/$n-gone"; echo "0 0" > "$d/$n-kept"; done
       for n in alone closed after-32 killed-after held-after; do echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
       for n in recording killed-before held-before; do echo '{"open": 31.2, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
+      echo '{"open": 4.9, "others": ["com.brave.Browser"]}' > "$d/held-closing.json"
       echo 33.4 > "$d/yes-to-end"
       live_side 000000000000000000000000000000000 011111111111000000111111111111110 > "$d/me.json"
       live_side 001111111111111111111111111111110 000000000000000000000000000000000 > "$d/them.json"
@@ -1655,9 +1656,9 @@ s5_case 1 "1293 AC-4: a meeting that never closed is red" meetcard meeting_retur
 # #1630: the meetings with real streams, on the files of a run that went well, and with each fault.
 s5_case 0 "1293 AC-3: nothing before the yes" streams nothing_before_yes_verdict
 s5_case 3 "1293 AC-3: an app that did not start is not measured" streams nothing_before_yes_verdict 'rm started'
-s5_case 1 "1293 AC-3: a recording the witness did not see is red" streams nothing_before_yes_verdict 'echo "{\"open\": 0.0, \"others\": [\"x\"]}" > recording.json'
+s5_case 1 "1293 AC-3: a recording the witness did not see is red" streams nothing_before_yes_verdict 'echo "{\"open\": 0.0, \"others\": [\"com.brave.Browser\"]}" > recording.json'
 for n in alone closed; do
-  s5_case 1 "1293 AC-3: a stream before the yes is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.2, \"others\": [\"x\"]}' > $n.json"
+  s5_case 1 "1293 AC-3: a stream before the yes is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.2, \"others\": [\"com.brave.Browser\"]}' > $n.json"
   s5_case 1 "1293 AC-3: a witness that saw nobody is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n.json"
   s5_case 1 "1293 AC-3: no answer of the witness is red ($n)" streams nothing_before_yes_verdict ": > $n.json"
   s5_case 1 "1293 AC-3: a file before the yes is red ($n)" streams nothing_before_yes_verdict "echo '1 0' > $n-kept"
@@ -1686,7 +1687,7 @@ s5_case 1 "1293 AC-14: a user's side that does not come back is red" streams dic
 s5_case 1 "1293 AC-14: a call's side that stops meanwhile is red" streams dictation_inside_verdict 'live_side 011111111111000000111111111111110 000000000000000000000000000000000 > them.json'
 s5_case 0 "1293 AC-6: closed after the hang-up" streams after_hang_up_verdict
 s5_case 1 "1293 AC-6: no Call ended is red" streams after_hang_up_verdict 'rm ended-card'
-s5_case 1 "1293 AC-6: a stream 32 s later is red" streams after_hang_up_verdict 'echo "{\"open\": 3.0, \"others\": [\"x\"]}" > after-32.json'
+s5_case 1 "1293 AC-6: a stream 32 s later is red" streams after_hang_up_verdict 'echo "{\"open\": 3.0, \"others\": [\"com.brave.Browser\"]}" > after-32.json'
 s5_case 1 "1293 AC-6: a witness that saw nobody is red" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-32.json'
 s5_case 1 "1293 AC-6: a meeting still open is red" streams after_hang_up_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
 s5_case 1 "1293 AC-6: the held sound left behind is red" streams after_hang_up_verdict 'echo "held-me.wav me.wav them.wav" > files'
@@ -1694,16 +1695,19 @@ s5_case 1 "1293 AC-6: words of after the hang-up in the file are red" streams af
 s5_case 1 "1293 AC-6: tones of after the hang-up that were not played are red" streams after_hang_up_verdict 'echo 1 > late-tones'
 s5_case 0 "1293 AC-9: killed, and its loop held" streams killed_recording_verdict
 s5_case 1 "1293 AC-9: a meeting that ended by itself proves no deadline" streams killed_recording_verdict 'cp ended.json held.json'
+s5_case 1 "1293 AC-9: streams lost before the hold prove no deadline" streams killed_recording_verdict 'echo "{\"open\": 0.5, \"others\": [\"com.brave.Browser\"]}" > held-closing.json'
+s5_case 1 "1293 AC-9: another program than the call app does not vouch for the witness" streams killed_recording_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > held-after.json'
+s5_case 0 "1293 AC-6: after the hang-up any other program does" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > after-32.json'
 s5_case 1 "1293 AC-9: a loop that was not held is red" streams killed_recording_verdict 'rm held-asked'
 s5_case 1 "1293 AC-9: an app that did not answer while held is red" streams killed_recording_verdict ': > held.json'
 for n in killed held; do
-  s5_case 1 "1293 AC-9: a stream left is red ($n)" streams killed_recording_verdict "echo '{\"open\": 1.0, \"others\": [\"x\"]}' > $n-after.json"
+  s5_case 1 "1293 AC-9: a stream left is red ($n)" streams killed_recording_verdict "echo '{\"open\": 1.0, \"others\": [\"com.brave.Browser\"]}' > $n-after.json"
   s5_case 1 "1293 AC-9: a witness that saw nobody is red ($n)" streams killed_recording_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n-after.json"
   s5_case 1 "1293 AC-9: not recording before is red ($n)" streams killed_recording_verdict "rm $n-before.json"
 done
 s5_case 0 "1293 AC-8: a real lock closes it" reallock lock_ends_verdict
 s5_case 3 "1293 AC-8: a screen that was not locked is not measured" reallock lock_ends_verdict 'echo "macOS does not say so" > locked'
-s5_case 1 "1293 AC-8: a stream after the lock is red" reallock lock_ends_verdict 'echo "{\"open\": 9.0, \"others\": [\"x\"]}" > after-lock.json'
+s5_case 1 "1293 AC-8: a stream after the lock is red" reallock lock_ends_verdict 'echo "{\"open\": 9.0, \"others\": [\"com.brave.Browser\"]}" > after-lock.json'
 s5_case 1 "1293 AC-8: a witness that saw nobody is red" reallock lock_ends_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-lock.json'
 s5_case 1 "1293 AC-8: a meeting still open is red" reallock lock_ends_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
 s5_case 1 "1293 AC-8: another that starts by itself is red" reallock lock_ends_verdict 'echo 2 > rows'

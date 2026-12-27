@@ -19,11 +19,14 @@ LIVE_THEM_LATE=660
 
 # live_open <file>: the seconds HyperMe had a stream open in that stretch, or empty when the witness did not
 # see the call app's own stream meanwhile, which it must for its "none" to count.
-live_open() { jq -er 'select(.others | length > 0) | .open | numbers' "$1" 2> /dev/null; }
-# live_none <folder> <stretch> <what>: none at all.
+live_open() { # <file> [any]: with `any`, another program than the call app will do
+  jq -er --arg app "$MEET_BRAVE" --arg any "${2:-}" \
+    'select(if $any == "any" then .others | length > 0 else .others | index($app) end) | .open | numbers' "$1" 2> /dev/null
+}
+# live_none <folder> <stretch> <what> [any]: none at all.
 live_none() {
   local got
-  got=$(live_open "$1/$2.json")
+  got=$(live_open "$1/$2.json" "${4:-}")
   if [ -z "$got" ]; then echo "$3: the witness saw no stream of the call app either, so it proves nothing: '$(head -c 200 "$1/$2.json" 2> /dev/null)'"; return 1; fi
   if awk -v g="$got" 'BEGIN { exit !(g != 0) }'; then echo "$3: HyperMe had a stream open for $got s"; return 1; fi
 }
@@ -108,7 +111,7 @@ after_hang_up_verdict() {
   local d=$1 bad=0 n hz got
   live_recorded "$d" || return $?
   [ -e "$d/ended-card" ] || { echo "no Call ended after the hang-up"; bad=1; }
-  live_none "$d" after-32 "32 s after the hang-up" || bad=1
+  live_none "$d" after-32 "32 s after the hang-up" any || bad=1
   jq -e '.recording == false and .meeting == null' "$d/ended.json" > /dev/null 2>&1 || { echo "the meeting is not closed: '$(head -c 200 "$d/ended.json" 2> /dev/null)'"; bad=1; }
   if [ "$(cat "$d/files" 2> /dev/null)" != "me.wav them.wav" ]; then echo "its files are '$(cat "$d/files" 2> /dev/null)'"; bad=1; fi
   for n in me them; do
@@ -133,8 +136,11 @@ killed_recording_verdict() {
   done
   live_none "$d" killed-after "2 s after it was killed" || bad=1
   live_none "$d" held-after "7 s after its loop stood still" || bad=1
+  # It was the deadline that closed them: they were open when the hold began, and for some 4 to 6 s of it.
+  got=$(live_open "$d/held-closing.json")
+  if ! awk -v g="${got:-0}" 'BEGIN { exit !(g > 3.5) }'; then echo "held: the streams were open for ${got:-no known} s after the hold was asked for, so something else closed them"; bad=1; fi
   [ -e "$d/held-asked" ] || { echo "held: the rig refused to hold the loop"; bad=1; }
-  # The loop still stood, and it was not the meeting's own end that closed them.
+  # Nor was it the meeting's own end.
   jq -e '.recording == true and .meeting != null' "$d/held.json" > /dev/null 2>&1 || { echo "held: the meeting had ended by itself: '$(head -c 200 "$d/held.json" 2> /dev/null)'"; bad=1; }
   return "$bad"
 }
@@ -210,7 +216,11 @@ meeting_budgets_verdict() {
 
 live_now() { python3 -I "$root/rig/live/streams.py" now; }
 # live_stretch <name> <from> [to]: what the witness saw of HyperMe in that stretch, by default until now.
-live_stretch() { python3 -I "$root/rig/live/streams.py" "$live_dir/witness.jsonl" "$pid" "$2" "${3:-$(live_now)}" > "$live_dir/$1.json" 2>> "$live_dir/tools.txt"; }
+# Nothing when the witness has died, and every verdict is red without its file.
+live_stretch() {
+  kill -0 "$live_witness" 2> /dev/null || { echo "the witness had ended before $1" >> "$live_dir/tools.txt"; return 1; }
+  python3 -I "$root/rig/live/streams.py" "$live_dir/witness.jsonl" "$pid" "$2" "${3:-$(live_now)}" > "$live_dir/$1.json" 2>> "$live_dir/tools.txt"
+}
 live_tones() { python3 -I "$root/rig/live/tones.py" "$1" "$LIVE_ME" "$LIVE_THEM" "$LIVE_ME_LATE" "$LIVE_THEM_LATE" 2>> "$live_dir/tools.txt"; }
 live_kept() { echo "$(meet_files) $(task_db 'SELECT count(*) FROM meeting')"; }
 # live_call_on: a call in the owner's browser: it holds the microphone and plays the call's tone.
@@ -394,7 +404,9 @@ meetings_with_real_streams() {
       # The hold is of 12 s and begins within one turn of the loop. Looked at while it lasts: once the loop
       # goes on it asks for the streams again.
       sleep 10
-      live_stretch held-after "$(awk -v f="$from" 'BEGIN { print f + 7 }')"
+      # Not until now: a slow look would reach the moment in which the loop asks for them again.
+      live_stretch held-closing "$from" "$(awk -v f="$from" 'BEGIN { print f + 7 }')"
+      live_stretch held-after "$(awk -v f="$from" 'BEGIN { print f + 7 }')" "$(awk -v f="$from" 'BEGIN { print f + 10 }')"
       meet_keep "$live_dir" held
     fi
     sleep 4
