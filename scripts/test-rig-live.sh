@@ -1741,6 +1741,15 @@ expect 0 "1293 AC-8: a lock that closed the meeting leaves the night green" lock
 expect 0 "1293 AC-8: a red lock makes the night red" lock_night "not ok sleep_ends_a_meeting" red
 expect 0 "1293 AC-8: a lock not measured is not green" lock_night "ok sleep_ends_a_meeting # SKIP not measured" red
 expect 0 "1293 AC-8: a lock that said nothing makes the night red" lock_night "#   nothing" red
+# `|| true` in live.yml hides how the lock's run ended, so a run that died leaves no report at all.
+lock_night_without_report() {
+  printf '# live\nok one\nok two\n# exit 0\n' > "$scratch/lock-night.tap"
+  : > "$scratch/lock-none.txt"
+  with_lock "$scratch/no-such-lock.tap" "$scratch/lock-night.tap" \
+    && grep -qx "not ok sleep_ends_a_meeting" "$scratch/lock-night.tap" \
+    && [ "$(night_word "$scratch/checks.txt" "$scratch/lock-night.tap" "$scratch/lock-none.txt" "")" = red ]
+}
+expect 0 "1293 AC-8: a lock's run that died without a report makes the night red" lock_night_without_report
 # By hand, or after everything else: on no list, and each reported once.
 alone_checks() {
   ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets)$' "$here/rig/live-checks.txt" \
